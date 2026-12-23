@@ -215,7 +215,7 @@ test('the node-test help says a test runs in the environment its Vitest root con
   )
   assert.match(
     body.limits.vitest,
-    /Verified on macOS: jsdom with Vitest 5 in VS Code Copilot Chat and Cursor Agent, jsdom with Vitest 4 and happy-dom with Vitest 5 in VS Code Copilot Chat; other combinations are not verified\./,
+    /Verified on macOS: jsdom with Vitest 5 in VS Code Copilot Chat and Cursor Agent, jsdom with Vitest 4, happy-dom with Vitest 5 and the node environment with Vitest 3\.1\.4 in VS Code Copilot Chat; other combinations are not verified\./,
   )
 })
 

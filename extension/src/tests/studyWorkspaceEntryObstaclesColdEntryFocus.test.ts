@@ -2448,7 +2448,7 @@ test('an agent’s run that must focus the first editor group to place the Appli
       assert.deepEqual(
         harness.informationMessages.map((message) => message.message),
         [
-          'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+          'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
         ],
       )
       assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
@@ -2660,7 +2660,7 @@ test('an agent’s run that prepares the Application while a Settings tab is the
       assert.deepEqual(
         harness.informationMessages.map((message) => message.message),
         [
-          'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+          'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
         ],
       )
     } finally {
@@ -2712,7 +2712,7 @@ test('an agent’s first run after a reload that must focus the earlier window�
       assert.deepEqual(
         harness.informationMessages.map((message) => message.message),
         [
-          'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+          'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
         ],
       )
       assert.equal(harness.groups.includes(applicationLeftover), false)
@@ -2947,7 +2947,7 @@ test('an agent’s Study selection during a live run whose Application pane the 
         .slice(messagesBefore)
         .map((message) => message.message),
       [
-        'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+        'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
       ],
     )
   } finally {

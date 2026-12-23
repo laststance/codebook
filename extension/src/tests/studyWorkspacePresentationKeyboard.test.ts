@@ -2933,7 +2933,7 @@ test('an agent’s Return Current after its own Study selection, made while the 
         .slice(messagesBefore)
         .map((message) => message.message),
       [
-        'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+        'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
       ],
     )
   } finally {
@@ -3683,7 +3683,7 @@ test('an agent’s run started right after its own Study selection, while the ch
         .slice(messagesBefore)
         .map((message) => message.message),
       [
-        'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+        'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
       ],
     )
   } finally {
@@ -3742,7 +3742,7 @@ test('an agent’s Return Current that meets a run the reader has not entered ye
         .slice(messagesBefore)
         .map((message) => message.message),
       [
-        'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+        'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
       ],
     )
   } finally {

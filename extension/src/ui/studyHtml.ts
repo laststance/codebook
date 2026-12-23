@@ -3139,6 +3139,23 @@ function studyClient(
     element('selected').hidden = true
   }
   /**
+   * Hides what belongs to an article while no study is open: its observation line, its source links, its understanding check and its flow.
+   * Why: a chat that starts a test, script or server run opens this pane without an article, and "Current source unavailable" in red then blamed a source nobody had chosen (Cycle 0192 native check). Called by the Study render after it set the article's texts and after {@link hideArticleForTestReplay}, which shows the last two again for the next study.
+   * @param isNoStudyOpen - {@link StudyProjection.noStudySelected} of the current Study message.
+   * @example hideArticleWithoutStudy(message.model.noStudySelected)
+   */
+  const hideArticleWithoutStudy = (isNoStudyOpen: boolean): void => {
+    element('observation').hidden = isNoStudyOpen
+    for (const part of Array.from(
+      element('overview').querySelectorAll<HTMLElement>('h2, button'),
+    ))
+      part.hidden = isNoStudyOpen
+    if (!isNoStudyOpen) return
+    element('source-flow').hidden = true
+    const articleSource = element('source-version').closest('section')
+    if (articleSource) articleSource.hidden = true
+  }
+  /**
    * Gives what the status line under "Study view and pane controls" says about the presentation; read on every Study message that carries a presentation.
    * The host sends such a message when a tab or a tab group of the editor changes while the reader is not changing tabs itself, so the line says that the layout is not confirmed as soon as the learner closes a pane's tab or the captured source's tab by hand. A change that no tab event tells (a sash the learner drags) reaches the line only with the next message after the host read the layout, at an agent's status read or at Restore.
    * The line stands outside that disclosure, so it is rendered while the Recording tab keeps the disclosure closed, and its first text changes a status region that exists. The bottom panel's pane has no pane controls: its line stays empty, as it never showed one, and the Study pane alone announces the status.
@@ -5480,6 +5497,7 @@ function studyClient(
         ? 'Current source unavailable — historical understanding retained.'
         : `${model.understoodCount} of ${model.progressByItem.length} understood for current source · ${model.reviewCount} needs review`,
     )
+    hideArticleWithoutStudy(model.noStudySelected)
     // In a replay the selected observation is the projection's: an explanation shown before its saved time says when it was saved.
     const interpretations: ShownInterpretation[] =
       model.observation?.interpretations ?? []

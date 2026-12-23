@@ -25,6 +25,19 @@ test('the bundled skill routes a question about a JavaScript or TypeScript test,
   )
 })
 
+// Value: protects=a learner who asked for an explanation finds their project as they left it; fails_when=the skill does not say so, and the chat adds a test of its own to the learner's spec file to reach the code path (native check of Cycle 0192, desktop-walkthrough's store.spec.ts); seam=none; no_claim=that every chat model follows it
+test('the bundled skill tells the chat to change no file of the project during a live explanation, and to ask before it writes a test', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('SKILL.md')
+
+  // Assert
+  assert.match(
+    skill,
+    /never edits, adds or deletes a project file, tests included: run what the repository already has/,
+  )
+  assert.match(skill, /write it only after the learner agrees/)
+})
+
 // Value: protects=a question about a Rust test answered by a rust-test run only where the profile exists and its toolchain is ready, and a missing prerequisite told to the learner instead of a source-only answer; fails_when=the skill sends a Rust test to node-test, starts rust-test on an API older than 1.52, or lets the chat answer from source as if observed; no_claim=that a chat follows it (native checks)
 test('the bundled skill routes a question about a Rust test to the rust-test profile, only with API 1.52 or later and its prerequisites met', async () => {
   // Arrange / Act
@@ -177,7 +190,7 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.1.7"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.8"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)

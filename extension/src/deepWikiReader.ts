@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { lstat, realpath, type FileHandle } from 'node:fs/promises'
+import { access, lstat, realpath, type FileHandle } from 'node:fs/promises'
 import {
   createServer,
   type IncomingMessage,
@@ -58,6 +58,7 @@ import {
   installWikiUpdateStatus,
   type WikiUpdateStatusAnswer,
 } from './utils/installWikiUpdateStatus'
+import { isAddedWikiSource } from './utils/isAddedWikiSource'
 import { isInsideFolder } from './utils/isInsideFolder'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
@@ -66,6 +67,7 @@ import { readUpToLimit } from './utils/readUpToLimit'
 import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
 import { readWikiPublicationIdentity } from './utils/readWikiPublicationIdentity'
 import { readWikiPublishedAt } from './utils/readWikiPublishedAt'
+import { systemErrorCode } from './utils/systemErrorCode'
 import { takeWikiPagePlace } from './utils/takeWikiPagePlace'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
@@ -73,7 +75,9 @@ import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from './utils/wikiPageRefusalHtml'
+import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
+import { withoutExcludedSources } from './utils/withoutExcludedSources'
 import { servedWikiPageOffThread } from './wikiPageWorker'
 
 /** A started Wiki reader: where the browser opens it, how it is told where the editor forwards it and that a project file changed, and how it is closed. */
@@ -81,8 +85,8 @@ export type DeepWikiReader = {
   url: string
   /** Tells the reader which address the editor forwards it to (a remote window forwards the loopback port, often to another one), so a question from its own page at that address is answered. Only an address on this machine is accepted; any other is ignored. Every accepted address stays accepted, so a second call adds an address and does not replace the first. @param address - The reader's URL as `vscode.env.asExternalUri` resolved it. */
   acceptForwardedOrigin(address: string): void
-  /** Tells the reader that a file of the project was changed, created or deleted, whoever wrote it; the reader raises its source-change stamp when the file can change the Wiki's freshness. @param path - Absolute path of the file. */
-  noteSourceChange(path: string): void
+  /** Tells the reader that a file of the project was changed, created or deleted, whoever wrote it; the reader raises its source-change stamp when the file can change the Wiki's freshness. @param path - Absolute path of the file. @returns Resolves once the change was weighed; the editor's file watcher does not wait for it. */
+  noteSourceChange(path: string): Promise<void>
   close(): Promise<void>
 }
 type WikiQuestionResult = WikiAnswer | { handoff: string }
@@ -92,6 +96,13 @@ type AnswerQuestion = (
   signal: AbortSignal,
   pageGuide: WikiPageGuide[],
 ) => Promise<WikiQuestionResult>
+
+/** Tells whether a path names no file any more. Called when a changed file has no extension and is no script. @example await isMissingFile('/repo/scripts/old') // => true */
+const isMissingFile = async (path: string): Promise<boolean> =>
+  access(path).then(
+    () => false,
+    (error: unknown) => systemErrorCode(error) === 'ENOENT',
+  )
 
 /** Builds the browser reader script with the host-appropriate publisher recovery request so Devin Desktop names `/devin:codebook`. */
 const qaClientFor = (editorScheme: WikiEditorScheme): string => {
@@ -320,7 +331,7 @@ export async function startDeepWikiReader(
   /**
    * Says whether a changed file is one the freshness check weighs, against what the manifest last read covers; asked by {@link DeepWikiReader.noteSourceChange} for every reported change, before it arms the burst timer.
    * @param projectPath - The changed file relative to the project, with forward slashes; it begins with `../` for a file outside the project.
-   * @returns `true` for an indexed source, and for a file of the project the freshness check would count as added; `false` for a file outside the project, in the Wiki folder or excluded.
+   * @returns `true` for an indexed source, for a file of the project the freshness check would count as added, and for one without an extension, whose first line the caller looks at; `false` for a file outside the project, in the Wiki folder or excluded.
    * @example
    * isWeighedByFreshness('src/new.ts')      // => true
    * isWeighedByFreshness('../other/app.ts') // => false
@@ -338,6 +349,14 @@ export async function startDeepWikiReader(
   /** Rises once per burst of file changes that can change the Wiki's freshness; the page reads freshness again when its update state answers a higher one. */
   let sourceChangeStamp = 0
   let sourceChangeTimer: NodeJS.Timeout | undefined
+  /** Raises the source-change stamp once for a burst of changes: the first change arms the timer and the rest is gathered into its one rise, so steady writing cannot hold the stamp back. */
+  const armSourceChange = (): void => {
+    if (!server.listening) return
+    sourceChangeTimer ??= setTimeout(() => {
+      sourceChangeTimer = undefined
+      sourceChangeStamp += 1
+    }, WIKI_SOURCE_CHANGE_DEBOUNCE_MS).unref()
+  }
   const token = randomBytes(24).toString('hex')
   const prefix = `/w/${token}/`
   const server = createServer(async (request, response) => {
@@ -359,6 +378,8 @@ export async function startDeepWikiReader(
   /** The freshness inspection in flight and the generation of the site it reads; requests of that generation that overlap await it. */
   let freshnessInspection:
     { generation: string; result: Promise<WikiFreshness> } | undefined
+  /** The files the last inspection counted as added, scripts among them; {@link DeepWikiReader.noteSourceChange} asks for one that changed. */
+  let pathsCountedAsAdded: ReadonlySet<string> = new Set()
   /** Inspects the Wiki's freshness once for every request that overlaps, because one inspection hashes each indexed source and runs Git; called by the freshness route. A request made after a publish names another generation and starts its own inspection, so it is never answered from the older manifest. @returns The freshness of the site on disk against the source. @throws When the manifest cannot be read (a publish is replacing the site). @example sendJson(response, 200, await inspectFreshnessShared()) */
   async function inspectFreshnessShared(): Promise<WikiFreshness> {
     // Named before the manifest is read, so an inspection a request joins has read a manifest at least as new as the one that request saw.
@@ -378,7 +399,11 @@ export async function startDeepWikiReader(
     const inspection = { generation, result }
     freshnessInspection = inspection
     try {
-      return await result
+      const freshness = await result
+      // An older inspection that ends last must not hide what a newer one found.
+      if (freshnessInspection === inspection)
+        pathsCountedAsAdded = new Set(freshness.addedPaths)
+      return freshness
     } finally {
       if (freshnessInspection === inspection) freshnessInspection = undefined
     }
@@ -574,7 +599,7 @@ export async function startDeepWikiReader(
       return
     }
     // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now.
-    const { sources, pages } = await readManifestShared()
+    const { sources, pages, excludedPaths } = await readManifestShared()
     // A client that went while the body or the manifest was read is closed already, and no model is asked for it; one that goes later stops its question when its answer closes. Both are looked at in one step, so no close falls between them.
     if (response.destroyed) return
     // The guide reads every page's article, so only a question builds it, never a page or asset request.
@@ -587,7 +612,12 @@ export async function startDeepWikiReader(
       sendJson(
         response,
         200,
-        await answerQuestion(question, sources, controller.signal, pageGuide),
+        await answerQuestion(
+          question,
+          await withoutExcludedSources(projectRoot, sources, excludedPaths),
+          controller.signal,
+          pageGuide,
+        ),
       )
     } catch (error) {
       if (!response.writableEnded)
@@ -849,15 +879,30 @@ export async function startDeepWikiReader(
           forwardedHosts.add(forwarded.host.toLowerCase())
         }
       },
-      noteSourceChange(path: string): void {
+      async noteSourceChange(path: string): Promise<void> {
         const projectPath = relative(projectRoot, path).split(sep).join('/')
         // Only a file the freshness check weighs can change the label: an indexed source, or a file of the project it would count as added.
         if (!isWeighedByFreshness(projectPath)) return
-        // The first change of a burst arms the timer and the rest of the burst is gathered into its one rise, so steady writing cannot hold the stamp back.
-        sourceChangeTimer ??= setTimeout(() => {
-          sourceChangeTimer = undefined
-          sourceChangeStamp += 1
-        }, WIKI_SOURCE_CHANGE_DEBOUNCE_MS).unref()
+        if (
+          coveredSource.indexedPaths.has(projectPath) ||
+          wikiSourceKindOf(projectPath) === 'source'
+        ) {
+          armSourceChange()
+          return
+        }
+        // A file without an extension is looked at first: a database or cache file written all day must not start a freshness check each time.
+        const isScript = await isAddedWikiSource(
+          projectRoot,
+          projectPath,
+          coveredSource.excludedPaths,
+        )
+        // One that made the Wiki outdated may be a script no longer, and one that is gone may have been one.
+        if (
+          isScript ||
+          pathsCountedAsAdded.has(projectPath) ||
+          (await isMissingFile(path))
+        )
+          armSourceChange()
       },
       close: (): Promise<void> => {
         clearTimeout(sourceChangeTimer)

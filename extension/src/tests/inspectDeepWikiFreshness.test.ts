@@ -11,6 +11,7 @@ import {
   open,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -1324,4 +1325,89 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
       afterEditAdded: ['src/Added.astro', 'src/Added.svelte', 'src/Added.vue'],
     },
   )
+})
+
+// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file, a link to one, to an excluded file or out of the folder, or a binary with a code extension or a script's first line does; no_claim=edits of indexed files (tested above)
+test('Wiki freshness reports added code of other languages and scripts without an extension', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-languages-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const commit = async (message: string): Promise<void> => {
+    await runGit('git', ['add', '-A'], { cwd: root })
+    await runGit(
+      'git',
+      [
+        '-c',
+        'user.name=Codebook',
+        '-c',
+        'user.email=codebook@example.invalid',
+        'commit',
+        '-qm',
+        message,
+      ],
+      { cwd: root },
+    )
+  }
+  const original = 'export const answer = 1;\n'
+  await writeFile(join(root, 'source.ts'), original)
+  await runGit('git', ['init', '-q'], { cwd: root })
+  await commit('baseline')
+  const { stdout } = await runGit('git', ['rev-parse', 'HEAD'], { cwd: root })
+  await writeFile(join(root, 'Bar.swift'), 'struct Bar {}\n')
+  await writeFile(join(root, 'tool'), '#!/bin/bash\necho hi\n')
+  await commit('more languages')
+  await writeFile(join(root, 'lint.sh'), 'echo lint\n')
+  await writeFile(join(root, 'sections'), '# shellcheck shell=bash\n')
+  await writeFile(join(root, 'LICENSE'), 'MIT License\n')
+  await writeFile(join(root, '.hidden'), '#!/bin/bash\n')
+  // Each of these would count by its own name, or by its first line alone.
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-outside-')),
+  )
+  context.after(() => removeTestFolder(outside))
+  await writeFile(join(outside, 'tool'), '#!/bin/sh\n')
+  await symlink(join(outside, 'tool'), join(root, 'outside'))
+  await symlink(join(outside, 'tool'), join(root, 'Outside.swift'))
+  await symlink(join(root, '.hidden'), join(root, 'hidden-link'))
+  await symlink(join(root, '.hidden'), join(root, 'Env.sh'))
+  await writeFile(
+    join(root, 'zipapp'),
+    Buffer.from('#!/usr/bin/env python3\nPK\u0003\u0004\u0000'),
+  )
+  // A question refuses each of these too: a NUL far behind the first line, and bytes that are no UTF-8.
+  await writeFile(
+    join(root, 'late-binary'),
+    `#!/bin/sh\n${'echo step\n'.repeat(100)}\0`,
+  )
+  await writeFile(join(root, 'Binary.swift'), 'struct A {}\0')
+  await writeFile(join(root, 'latin.sh'), Buffer.from([0x23, 0x20, 0xe9, 0x0a]))
+  await mkdir(join(root, 'internal'))
+  await writeFile(join(root, 'internal/pricing.swift'), 'let price = 1\n')
+  await symlink(
+    join(root, 'internal/pricing.swift'),
+    join(root, 'Pricing.swift'),
+  )
+
+  // Act
+  const freshness = await inspectDeepWikiFreshness(
+    root,
+    [
+      {
+        path: 'source.ts',
+        sha256: createHash('sha256').update(original).digest('hex'),
+      },
+    ],
+    stdout.trim(),
+    ['internal/'],
+  )
+
+  // Assert
+  assert.equal(freshness.status, 'changed')
+  assert.deepEqual(freshness.addedPaths, [
+    'Bar.swift',
+    'lint.sh',
+    'sections',
+    'tool',
+  ])
 })

@@ -14,6 +14,7 @@ import type { WikiIncludedSource } from './answerDeepWikiQuestion'
 import { fullCommitHash } from './fullCommitHash'
 import { gitExecutablePath } from './gitExecutablePath'
 import { hashFileSha256 } from './hashFileSha256'
+import { isAddedWikiSource } from './isAddedWikiSource'
 import { isWikiSourceCandidate } from './isWikiSourceCandidate'
 import { mapWithConcurrencyLimit } from './mapWithConcurrencyLimit'
 import { systemErrorCode } from './systemErrorCode'
@@ -284,18 +285,22 @@ async function findAddedSources(
       gitInFolder(['ls-files', '--deleted', '-z']),
       gitInFolder(['ls-files', '--others', '--exclude-standard', '-z']),
     ])
-    return {
-      kind: 'checked',
-      addedPaths: uncoveredAddedPaths(
-        committed.stdout,
-        deleted.stdout,
-        untracked.stdout,
-        projectRoot,
-        includedSources,
-        excludedPaths,
-        outputDirectory,
-      ),
-    }
+    const candidatePaths = uncoveredAddedPaths(
+      committed.stdout,
+      deleted.stdout,
+      untracked.stdout,
+      projectRoot,
+      includedSources,
+      excludedPaths,
+      outputDirectory,
+    )
+    const isAdded = await mapWithConcurrencyLimit(
+      candidatePaths,
+      WIKI_FRESHNESS_HASH_CONCURRENCY,
+      async (path) => isAddedWikiSource(projectRoot, path, excludedPaths),
+    )
+    const addedPaths = candidatePaths.filter((_path, index) => isAdded[index])
+    return { kind: 'checked', addedPaths }
   } catch (error) {
     return listingFailure(error)
   }

@@ -6,7 +6,7 @@ import {
 } from '../constants'
 
 import { matchesWikiExclusion } from './matchesWikiExclusion'
-import { sourceExclusion } from './sourceExclusion'
+import { wikiSourceKindOf } from './wikiSourceKindOf'
 
 /**
  * Says whether the Wiki output folder lies inside the project, where a project path can be inside it; called by {@link isWikiOutputPath}.
@@ -67,7 +67,7 @@ function isWikiOutputPath(path: string, outputPath: string): boolean {
  * @param path - Project-relative path with `/` separators.
  * @param outputPath - The Wiki output folder, project-relative with `/` separators; empty or starting with `..` when it lies outside the project, where no project path can be inside it.
  * @param excludedPaths - The `excludedPaths` entries of the Wiki manifest.
- * @returns Whether the path counts as source the Wiki does not cover.
+ * @returns Whether the path counts as source the Wiki does not cover. The path alone decides: a link, a folder and a file without an extension that is no script are told apart by {@link isAddedWikiSource}.
  *
  * @example
  * ```ts
@@ -84,7 +84,7 @@ export function isWikiSourceCandidate(
   // The Wiki folder, the backups the publisher keeps beside it, its candidates, its journal and a running update's marker are generated, never added source.
   const isWikiOutput = isWikiOutputPath(path, outputPath)
   return (
-    !sourceExclusion(path, { includeComponents: true }) &&
+    wikiSourceKindOf(path) !== 'excluded' &&
     !isWikiOutput &&
     !excludedPaths.some((exclusion) => matchesWikiExclusion(path, exclusion))
   )

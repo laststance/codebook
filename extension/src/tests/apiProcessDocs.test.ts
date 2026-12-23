@@ -84,10 +84,10 @@ test('the skill and the README describe details.apiProcess of an unreached API s
     'or no request reached the line, `paused` names the repository place where it was paused',
     '`unknown` means Codebook could not read it',
     "The run resource's operation failure carries the same `apiProcess`, and the failure text names the unreached stop first, then the measured state in one sentence, then the possibilities.",
-    'updates to **1.1.7**',
+    'updates to **1.1.8**',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.7"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.8"\n'))
   assert.deepEqual(missingFromSkill, [])
   assert.deepEqual(missingFromReadme, [])
 })

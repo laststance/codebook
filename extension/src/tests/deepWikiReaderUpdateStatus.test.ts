@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import {
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import type * as DeepWikiReaderModule from '../deepWikiReader'
 import type { WikiIncludedSource } from '../utils/answerDeepWikiQuestion'
@@ -463,6 +473,81 @@ test('a source changed outside the editor raises the stamp of the update state o
     assert.equal(stampAfterFilesThatAreNoSource, 0)
     assert.equal(stampInsideTheBurst, 0)
     assert.equal(stampAfterTheBurst, 1)
+  } finally {
+    context.mock.timers.reset()
+    await wiki.close()
+  }
+})
+
+// Value: protects=a new script without an extension wakes an open Wiki page, while a database or licence file written over and over does not start a freshness check each time; fails_when=the path alone decides for such files, or a deleted script, or one that is a script no longer, leaves the label as it was; no_claim=the freshness answer itself
+test('a changed file without an extension raises the stamp only when it is a script, was one that made the Wiki outdated, or is gone', async (context) => {
+  // Arrange
+  const wiki = await serveMinimalWiki()
+  const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
+  await writeFile(join(projectRoot, 'LICENSE'), 'MIT License\n')
+  await writeFile(join(projectRoot, 'tool'), '#!/bin/bash\n')
+  const stampAfter = async (path: string): Promise<number> => {
+    await wiki.reader.noteSourceChange(join(projectRoot, path))
+    context.mock.timers.tick(1_000)
+    const response = await fetch(new URL('api/update-status', wiki.reader.url))
+    return (await response.json()).sourceChangeStamp
+  }
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    // Act
+    const stamps = [
+      await stampAfter('LICENSE'),
+      await stampAfter('tool'),
+      await stampAfter('removed-script'),
+    ]
+
+    // Assert
+    assert.deepEqual(stamps, [0, 1, 2])
+  } finally {
+    context.mock.timers.reset()
+    await wiki.close()
+  }
+})
+
+// Value: protects=an open Wiki page stops calling the Wiki outdated once the new script that made it so holds ordinary text; fails_when=the reader looks at the file as it is now alone, so nothing tells the page to ask again (Codex, /gstack-ship pass 1 of Cycle 0192); no_claim=the page's own reading of the stamp
+test('a new script that made the Wiki outdated and then holds ordinary text raises the stamp', async (context) => {
+  // Arrange: a project in Git whose Wiki was made at its commit, and a script added since.
+  const wiki = await serveMinimalWiki()
+  const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
+  const git = async (...input: string[]): Promise<string> =>
+    (await promisify(execFile)('git', input, { cwd: projectRoot })).stdout
+  await git('init', '-q')
+  await git('add', '-A')
+  await git(
+    '-c',
+    'user.name=Codebook',
+    '-c',
+    'user.email=codebook@example.invalid',
+    'commit',
+    '-qm',
+    'baseline',
+  )
+  const manifest = JSON.parse(await readFile(wiki.manifestPath, 'utf8'))
+  manifest.generated = { revision: (await git('rev-parse', 'HEAD')).trim() }
+  await writeFile(wiki.manifestPath, JSON.stringify(manifest))
+  await writeFile(join(projectRoot, 'tool'), '#!/bin/bash\n')
+  const ask = async (route: string) =>
+    (await fetch(new URL(route, wiki.reader.url))).json()
+  try {
+    const outdated = await ask('api/freshness')
+    context.mock.timers.enable({ apis: ['setTimeout'] })
+
+    // Act
+    await writeFile(join(projectRoot, 'tool'), 'Notes for later.\n')
+    await wiki.reader.noteSourceChange(join(projectRoot, 'tool'))
+    context.mock.timers.tick(1_000)
+    const { sourceChangeStamp } = await ask('api/update-status')
+    const current = await ask('api/freshness')
+
+    // Assert
+    assert.deepEqual(outdated.addedPaths, ['tool'])
+    assert.equal(sourceChangeStamp, 1)
+    assert.deepEqual(current.addedPaths, [])
   } finally {
     context.mock.timers.reset()
     await wiki.close()

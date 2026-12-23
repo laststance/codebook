@@ -6339,8 +6339,9 @@ export function activate(
           const sourceWatcher = vscode.workspace.createFileSystemWatcher(
             new vscode.RelativePattern(projectRoot, '**'),
           )
-          const noteSourceChange = (file: vscode.Uri): void =>
-            openedReader.noteSourceChange(file.fsPath)
+          const noteSourceChange = (file: vscode.Uri): void => {
+            void openedReader.noteSourceChange(file.fsPath)
+          }
           sourceWatcher.onDidChange(noteSourceChange)
           sourceWatcher.onDidCreate(noteSourceChange)
           sourceWatcher.onDidDelete(noteSourceChange)

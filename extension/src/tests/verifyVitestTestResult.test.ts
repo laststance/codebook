@@ -52,6 +52,7 @@ test('a report where exactly the cited test ran confirms the run and gives its s
             ancestorTitles: ['invoice data queries'],
             title: 'converts stored invoice cents to dollars for the edit form',
             status: 'passed',
+            failureMessages: [],
           },
         ],
       },
@@ -82,6 +83,8 @@ test('a cited test that failed its assertions still counts as the cited test run
             ancestorTitles: ['invoice data queries'],
             title: 'converts stored invoice cents to dollars for the edit form',
             status: 'failed',
+            // What Vitest 3 and 5 write for `throw { status: 500 }`, which has no stack and no message.
+            failureMessages: [null],
           },
         ],
       },
@@ -96,6 +99,35 @@ test('a cited test that failed its assertions still counts as the cited test run
     )
     // Assert
     assert.equal(status, 'failed')
+  } finally {
+    await removeTestFolder(report.directory)
+  }
+})
+
+// protects=the values of a failed first attempt are saved and replayed as those of a passed test (hosted review of PR 487); the report shape is that of Vitest 3.1.4 and 5.1.1.
+test('a cited test whose paused first attempt failed and that passed on a retry is refused', async () => {
+  // Arrange
+  const report = await writeReport({
+    testResults: [
+      {
+        name: citedFile,
+        assertionResults: [
+          {
+            ancestorTitles: ['invoice data queries'],
+            title: 'converts stored invoice cents to dollars for the edit form',
+            status: 'passed',
+            failureMessages: ['AssertionError: expected 1 to be 2'],
+          },
+        ],
+      },
+    ],
+  })
+  try {
+    // Act, Assert
+    await assert.rejects(
+      verifyVitestTestResult(report.file, citedFile, citedTitles),
+      /again after a failed attempt, and a later attempt passed\. The declared stops paused the first attempt/,
+    )
   } finally {
     await removeTestFolder(report.directory)
   }

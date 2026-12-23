@@ -499,7 +499,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.190'
+export const EXTENSION_VERSION = '0.2.191'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1045,7 +1045,7 @@ export const PANE_TOOK_CHOSEN_EDITOR_FOCUS_MESSAGE =
  * @example void showPlainNotice(vscode.window, 'information', APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE)
  */
 export const APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE =
-  'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.'
+  'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.'
 /**
  * What the reader tells the learner, once in an editor session, when a Study selection an agent asked for through codebook_presentation placed its panes in the only editor part (VS Code, and Cursor while its Agent chat is a pane of the secondary side bar): the placement gives the captured source the keyboard to hold its own panes against a learner's newer input, and the place the selection found the keyboard in reads the same whether it was a file or the chat view, so Codebook gives the keyboard to no file it cannot prove and says where it is (Cycle 0046 row 613). The learner's own selection (the Study pane's control, a command) returns the keyboard to the active editor as before.
  * @example void showPlainNotice(vscode.window, 'information', AGENT_SELECTION_TOOK_KEYBOARD_MESSAGE)
@@ -1594,8 +1594,46 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.rs',
   '.toml',
 ] as const
+/** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
+export const WIKI_CODE_EXTENSIONS = [
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.py',
+  '.go',
+  '.rs',
+  '.java',
+  '.kt',
+  '.kts',
+  '.rb',
+  '.php',
+  '.cs',
+  '.swift',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.h',
+  '.hpp',
+  '.scala',
+  '.sh',
+] as const
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
-export const WIKI_SOURCE_LIMIT_BYTES = 131_072
+/** The largest source a Wiki question reads: a long script such as a 630 KB command line tool is source a reader asks about. */
+export const WIKI_SOURCE_LIMIT_BYTES = 1_048_576
+/** The bytes read of a file without an extension to see whether its first line marks a script; a `#!` line is far shorter. */
+export const WIKI_FIRST_LINE_LIMIT_BYTES = 256
+/** The longest line, in characters, a Wiki question's excerpt shows; the rest is cut, so a file written on one line cannot fill the prompt. */
+export const WIKI_CONTEXT_LINE_MAX_CHARS = 1_000
+/** The shortest cut of a line that excerpts too large for the prompt come down to, by halves. */
+export const WIKI_CONTEXT_LINE_MIN_CHARS = 62
 export const WIKI_SOURCE_MATCH_LIMIT = 6
 /** The most citation entries (repeats included) a Wiki model reply may carry before it is refused as unbounded; an answer may cite several lines of each of {@link WIKI_SOURCE_MATCH_LIMIT} excerpts. */
 export const WIKI_CITATION_LIMIT = 40
@@ -1604,11 +1642,11 @@ export const WIKI_PROMPT_CITATION_TARGET = 12
 export const WIKI_ROUTE_CANDIDATE_LIMIT_BYTES = 98_304
 /** The most UTF-8 bytes of the `Declared in long sources: {…}` line of a Wiki route request, so the names each long source declares (Cycle 0125 F3b, Issue #320) stay inside {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES} beside the page list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. */
 export const WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES = 16_384
-/** The most code identifiers a Wiki route reply may name for choosing excerpt lines; more are ignored. */
+/** The most code identifiers a Wiki route reply, or the question itself, may name for choosing excerpt lines; more are ignored. */
 export const WIKI_ROUTE_TERM_LIMIT = 8
-/** The longest code identifier, in characters, a Wiki route reply may name; a longer one is ignored. */
+/** The longest code identifier, in characters, a Wiki route reply or the question may name; a longer one is ignored. */
 export const WIKI_ROUTE_TERM_MAX_CHARS = 64
-/** The shortest code identifier, in characters, a Wiki route reply may name; a one-character name would match most lines of a file, so it is ignored, as the question's own one-character words are. */
+/** The shortest code identifier, in characters, a Wiki route reply or the question may name; a one-character name would match most lines of a file, so it is ignored, as the question's own one-character words are. */
 export const WIKI_ROUTE_TERM_MIN_CHARS = 2
 /** The characters of a Wiki page's first paragraph its route guide entry keeps, enough to say what the page explains. */
 export const WIKI_PAGE_GUIDE_SUMMARY_CHARS = 240
@@ -2116,6 +2154,8 @@ export const WIKI_MISSING_PAGE_TEXT_DELAY_MS = 150
 export const WIKI_MISSING_PAGE_PATH_LIMIT_CHARS = 200
 export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536
 export const WIKI_CURSOR_PROMPT_LIMIT_BYTES = 131_072
+/** The most UTF-8 bytes of a Wiki question's excerpts, which leaves room for the instructions and the longest question ({@link WIKI_QUESTION_LIMIT_CHARS}) below {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}. */
+export const WIKI_EXCERPTS_LIMIT_BYTES = 114_688
 export const WIKI_HTTP_BODY_LIMIT_BYTES = 8_192
 /** How long the Wiki reader lets a worker thread prepare one page (bind its addresses and read its tags) before it stops the worker and answers the learner that the page is not shown. An ordinary page of more than 1 MB took 0.17 to 0.22 s through a new worker on the development host (16 CPUs, Node 24), the worker's start included, and 0.48 to 0.54 s under coverage; a two-core runner takes several times as long. A page built to make the HTML parser slow takes from 13 s to minutes. Ten seconds leave an ordinary page a margin of about eighteen times under coverage, and a crafted page stops its worker by then while the editor's own thread runs on. */
 export const WIKI_PAGE_SERVE_DEADLINE_MS = 10_000
@@ -2176,6 +2216,8 @@ export const BOOK_FILE_LIMIT_BYTES = 8_388_608
 export const BOOK_PREPARE_TIMEOUT_MS = 20_000
 export const BOOK_SOURCE_CONCURRENCY = 4
 export const REPOSITORY_BROWSER_PROFILE = 'repository-browser'
+/** The item the reader selects while no study is shown. A study may name an article with the same id, so {@link isNoStudySelection} tells the two apart. */
+export const NO_STUDY_ITEM_ID = 'repository/workspace/overview'
 /** The `repository-browser` adapters a version 1 or 2 configuration may name; `adapter` stays the Next default for older readers. */
 export const REPOSITORY_BROWSER_ADAPTERS = [
   'next-dev-webpack',

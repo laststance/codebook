@@ -17,6 +17,7 @@ import {
   isComponentSourcePath,
   type ComponentScriptBlock,
 } from './componentScriptLines'
+import { declarationViewOf } from './declarationView'
 import { declaresPriorityTerm } from './declaresPriorityTerm'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
 import { isQualifiedRouteMember } from './routeIdentifierMember'
@@ -81,7 +82,8 @@ function declaresPriorityOnTexts(
  * Ranks every line matching `terms` or `priorityTerms` by score, then route-reply declaration order, then line order.
  * Called by {@link selectWikiSourceLines}.
  *
- * @param lines - Complete verified source lines.
+ * @param lines - Complete verified source lines, on which words are matched.
+ * @param ruleLines - The same lines as the declaration rules read them ({@link declarationViewOf}).
  * @param terms - Normalized question words.
  * @param priorityTerms - Lowercased route identifiers.
  * @param scriptTextsByLine - Extracted SFC script segments by line, or `undefined` for non-SFC sources.
@@ -89,6 +91,7 @@ function declaresPriorityOnTexts(
  */
 function rankedAnchorsOf(
   lines: readonly string[],
+  ruleLines: readonly string[],
   terms: readonly string[],
   priorityTerms: readonly string[],
   scriptTextsByLine: ReadonlyMap<number, readonly string[]> | undefined,
@@ -101,14 +104,14 @@ function rankedAnchorsOf(
           line,
           terms,
           priorityTerms,
-          declarationTextsAt(lines, index, scriptTextsByLine),
+          declarationTextsAt(ruleLines, index, scriptTextsByLine),
         ),
       }))
       .filter((match) => match.score > 0)
       .map((match) => ({
         ...match,
         place: replyPlaceOf(
-          declarationTextsAt(lines, match.index, scriptTextsByLine),
+          declarationTextsAt(ruleLines, match.index, scriptTextsByLine),
           priorityTerms,
         ),
       }))
@@ -157,7 +160,7 @@ function fillAroundAnchors(
 /**
  * Keeps matching source and nearby control flow when Wiki Q&A builds bounded excerpts.
  * In a long file each ranked anchor first brings the code unit it documents or opens (a declaration with its brace block, {@link codeUnitOfLine}) while the budget allows; a route-named function too long for a whole unit that holds route-identifier anchors brings, at its declaration line's rank, its named window; before the first anchor that brings only its own line, the named functions still waiting bring theirs, then each long function holding several route-identifier anchors brings its window ({@link longFunctionWindowsOf}, Cycle 0124), a named function holding no other route identifier bringing its head among them; then any other function too long for a whole unit brings its first lines ({@link longDeclarationHeadOfLine}, Cycle 0123); lines around the anchors fill what is left.
- * Called by {@link answerDeepWikiQuestionWithPrompt} before optional model routing, and by its route step for a routed file, with the code identifiers the route reply named as priority terms.
+ * Called by {@link answerDeepWikiQuestionWithPrompt} before optional model routing, by its route step for a routed file with the code identifiers the route reply named as priority terms, and for a file the question names with the identifiers the question names itself.
  * @param lines - Complete verified source, indexed from zero.
  * @param terms - Normalized words from the repository question.
  * @param priorityTerms - Terms whose lines come before any line that matches only `terms`: the identifiers a route reply names to mark the answering lines (Cycle 0119 hosted review: lines matching a common question word filled the excerpt first).
@@ -180,8 +183,11 @@ export function selectWikiSourceLines(
   const scriptTextsByLine = scriptBlocks
     ? componentScriptTextsByLine(scriptBlocks)
     : undefined
+  // Swift and shell declarations are found on a rewritten copy of the lines; the question's words are matched on the lines themselves.
+  const ruleLines = declarationViewOf(lines, path)
   const anchors = rankedAnchorsOf(
     lines,
+    ruleLines,
     terms,
     priorityTerms,
     scriptTextsByLine,
@@ -189,9 +195,9 @@ export function selectWikiSourceLines(
   if (!anchors.length)
     return Array.from({ length: WIKI_CONTEXT_LINE_LIMIT }, (_, index) => index)
   const selected = codeUnitsOfAnchors(
-    lines,
+    ruleLines,
     anchors,
-    keptAnchorsOf(lines, anchors, priorityTerms),
+    keptAnchorsOf(ruleLines, anchors, priorityTerms),
     priorityTerms,
     scriptBlocks,
     scriptTextsByLine,

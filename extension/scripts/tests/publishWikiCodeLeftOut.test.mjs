@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  prepareWikiStage,
+  publishWiki,
+} from '../../skills/codebook/publish-wiki.mjs'
+
+/**
+ * Makes a project with the given files and a prepared candidate whose one page explains `a.ts`.
+ * @param context - The test, which removes the folder.
+ * @param files - File text by relative path.
+ * @returns The arguments of a publish.
+ */
+async function candidateOf(context, files) {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-left-out-')),
+  )
+  context.after(() => rm(root, { recursive: true, force: true }))
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+  const outputDirectory = join(root, '.codebook/wiki')
+  const { stage } = await prepareWikiStage({
+    projectRoot: root,
+    outputDirectory,
+  })
+  await writeFile(
+    join(stage, 'codebook-wiki.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      readerVersion: 2,
+      repositoryRoot: root,
+      assets: [],
+      excludedPaths: [],
+      generated: { at: '2026-12-23T00:00:00Z', workingTree: 'clean' },
+      includedSources: [
+        {
+          path: 'a.ts',
+          sha256: createHash('sha256').update(files['a.ts']).digest('hex'),
+        },
+      ],
+      pages: [
+        {
+          path: 'index.html',
+          title: 'Overview',
+          section: 'Guide',
+          contentHtml: '<h2 id="flow">Flow</h2><p>Text.</p>',
+          sources: [{ path: 'a.ts', line: 1 }],
+          outline: [{ id: 'flow', label: 'Flow' }],
+        },
+      ],
+    }),
+  )
+  return { projectRoot: root, outputDirectory, stageDirectory: stage }
+}
+
+const FILES = {
+  'a.ts': 'export const a = 1;\n',
+  'hud/Bar.swift': 'struct Bar {}\n',
+  'scripts/dw': '#!/bin/bash\necho hi\n',
+  LICENSE: 'MIT License\n',
+}
+
+// Value: protects=the agent hears, before and at the publish, that its Wiki forgot the Swift part and the main script of the repository; fails_when=either answer names nothing, or the publish is refused; no_claim=that the agent acts on it
+test('a preview and a publish both name tracked code that the Wiki leaves out, and neither is refused', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  execFileSync('git', ['init', '-q'], { cwd: candidate.projectRoot })
+  execFileSync('git', ['add', 'a.ts', 'hud', 'scripts', 'LICENSE'], {
+    cwd: candidate.projectRoot,
+  })
+
+  // Act
+  const preview = await publishWiki({ ...candidate, renderOnly: true })
+  const publish = await publishWiki(candidate)
+
+  // Assert
+  const expected = { count: 2, paths: ['hud/Bar.swift', 'scripts/dw'] }
+  assert.deepEqual(preview.codeLeftOut, expected)
+  assert.deepEqual(publish.codeLeftOut, expected)
+  assert.equal(publish.publishedFiles > 0, true)
+})
+
+// Value: protects=a folder without Git publishes as before; fails_when=the missing file list refuses the publish or invents a list; no_claim=which files such a folder holds
+test('a project without a Git repository publishes without the list', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+
+  // Act
+  const publish = await publishWiki(candidate)
+
+  // Assert
+  assert.equal('codeLeftOut' in publish, false)
+})
+
+// Value: protects=every named path can be indexed, so the list can become empty; fails_when=a new file is missing from it, or a deleted file, a submodule folder named like code or a link out of the project stands in it; no_claim=sparse checkouts and merge conflicts (codeLeftOutOf's own tests)
+test('the list names new files and leaves out paths that are no file of the project', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const root = candidate.projectRoot
+  const git = (...command) => execFileSync('git', command, { cwd: root })
+  git('init', '-q')
+  await writeFile(join(root, 'gone.swift'), 'struct Gone {}\n')
+  await symlink('/etc/hosts', join(root, 'outside.ts'))
+  git('add', 'a.ts', 'hud', 'scripts', 'LICENSE', 'gone.swift', 'outside.ts')
+  git(
+    'update-index',
+    '--add',
+    '--cacheinfo',
+    `160000,${'1'.repeat(40)},third_party/llama.cpp`,
+  )
+  await mkdir(join(root, 'third_party/llama.cpp'), { recursive: true })
+  await rm(join(root, 'gone.swift'))
+  await writeFile(join(root, 'New.swift'), 'struct New {}\n')
+
+  // Act
+  const { codeLeftOut } = await publishWiki({ ...candidate, renderOnly: true })
+
+  // Assert
+  assert.deepEqual([...codeLeftOut.paths].sort(), [
+    'New.swift',
+    'hud/Bar.swift',
+    'scripts/dw',
+  ])
+})
+
+// Value: protects=a cloned repository cannot have its own program run in Git's place, also when PATH names its folder through a link; fails_when=the publisher starts it; no_claim=a program the learner put into another folder of PATH
+test('a git program that lies in the project is never started', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const root = candidate.projectRoot
+  await mkdir(join(root, 'bin'))
+  await writeFile(join(root, 'bin/git'), '#!/bin/sh\n')
+  await chmod(join(root, 'bin/git'), 0o755)
+  const links = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-links-')),
+  )
+  context.after(() => rm(links, { recursive: true, force: true }))
+  await symlink(join(root, 'bin'), join(links, 'bin'))
+  const started = []
+  const system = {
+    platform: process.platform,
+    environment: {
+      PATH: [join(root, 'bin'), join(links, 'bin'), 'bin'].join(':'),
+    },
+    run: async (program, args) => {
+      if (args.includes('ls-files')) started.push(program)
+      return undefined
+    },
+  }
+
+  // Act
+  await publishWiki({ ...candidate, renderOnly: true, system })
+
+  // Assert
+  assert.deepEqual(started, [])
+})
+
+// Value: protects=the listing starts no program that a repository's own configuration names; fails_when=Git runs with the fsmonitor program or may fetch missing objects; no_claim=what Git does with both switches
+test('Git lists the files without the repository fsmonitor and without fetching', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const calls = []
+  const system = {
+    platform: process.platform,
+    environment: process.env,
+    run: async (_program, args, environment) => {
+      if (args.includes('ls-files'))
+        calls.push({ args, noFetch: environment.GIT_NO_LAZY_FETCH })
+      return undefined
+    },
+  }
+
+  // Act
+  await publishWiki({ ...candidate, renderOnly: true, system })
+
+  // Assert
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].noFetch, '1')
+  assert.ok(calls[0].args.includes('core.fsmonitor=false'))
+})

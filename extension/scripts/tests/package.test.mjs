@@ -106,7 +106,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
-  assert.equal(checked.extension.version, '0.2.190')
+  assert.equal(checked.extension.version, '0.2.191')
   assert.equal(checked.extension.apiVersion, '1.61')
   assert.equal(checked.entries, 47)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -677,7 +677,7 @@ test('the packaged tool inventory records actual pnpm and resolved compiler vers
   // Assert
   assert.deepEqual(inventory.tools, {
     node: process.versions.node,
-    pnpm: '12.4.2',
+    pnpm: '12.30.1',
     esbuild: '0.28.2',
     bundleTarget: 'node20.19',
     vsce: '4.0.0',

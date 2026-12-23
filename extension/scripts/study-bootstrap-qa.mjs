@@ -59,6 +59,20 @@ const message = {
   studies: [],
 }
 
+/** What the host sends while no study is open: the reader's own selection, with no article behind it. */
+const noStudyMessage = {
+  ...message,
+  model: projectStudy({
+    selection: {
+      profile: 'repository-browser',
+      itemId: 'repository/workspace/overview',
+      follow: true,
+      tab: 'overview',
+    },
+    baselines: { server: baseline, browser: baseline },
+  }),
+}
+
 /** Records each owned CLI operation for delayed-snapshot renderer verification; {@link readerDomCommandOptions} gives the call labelled `flow` the flow's own limit. @example await command(['open', 'about:blank'], 'open') */
 async function command(arguments_, label) {
   const result = await new Promise((resolve) =>
@@ -1516,6 +1530,53 @@ async function check(page, options, collected) {
             }) &&
           JSON.stringify(articleAfterReplayLeft) ===
             JSON.stringify([true, true, true, true]),
+      })
+      // Value: protects=a learner whose chat runs a test beside this pane is not told that a source nobody chose is unavailable; fails_when=the pane without an open study shows the article's red "Current source unavailable" line, its source links or its understanding check, or keeps them hidden for the next study; why_new=native check of Cycle 0192; seam=none; no_claim=which selection the host sends (configuredPresentation tests) (stand-ins: the Study messages the host posts)
+      // Arrange
+      const paneNow = () =>
+        page.evaluate(() => ({
+          title: document.getElementById('title').textContent,
+          shown: [
+            'observation',
+            'source-version',
+            'source-drift',
+            'understood',
+            'source-flow',
+          ].filter((id) => document.getElementById(id).checkVisibility()),
+          sourceLinks: Array.from(
+            document.querySelectorAll(
+              '#selected button[data-action="source"],#selected button[data-action="current-file"]',
+            ),
+          ).filter((link) => link.checkVisibility()).length,
+          warnsAboutSource: document
+            .getElementById('study-content')
+            .innerText.includes('ource unavailable'),
+        }))
+      // Act: no study is open, then one opens.
+      await publish({ ...options.noStudyMessage, revision: revisionAt(6) })
+      const withoutStudy = await paneNow()
+      await publish({ ...options.message, revision: revisionAt(6) })
+      const withStudy = await paneNow()
+      // Assert
+      cases.push({
+        name: 'without an open study the pane says so and shows no source warning, source link, understanding check or flow, and the next study shows them again',
+        actual: { withoutStudy, withStudy },
+        passed:
+          JSON.stringify(withoutStudy) ===
+            JSON.stringify({
+              title: 'No study is open',
+              shown: [],
+              sourceLinks: 0,
+              warnsAboutSource: false,
+            }) &&
+          JSON.stringify(withStudy.shown) ===
+            JSON.stringify([
+              'observation',
+              'source-version',
+              'understood',
+              'source-flow',
+            ]) &&
+          withStudy.sourceLinks === 2,
       })
       // Value: protects=a keyboard learner on the selected content tab keeping a focused control when a selected test replay hides the content tabs: the focus goes to the summary's fallback (the step heading, else the title heading; Cycle 0051, DS-E), not to the document body; fails_when=the pane hands the lost focus to the selected content tab, which the test replay hid, so nothing takes it and the keyboard rests on the body; why_new=F567 (hosted CodeRabbit on #121); why_changed=F570 (local CodeRabbit CLI): the case publishes its own starting message instead of relying on the state the case before it left; seam=none; no_claim=which transport control the host enables for a real history (stand-ins: the Study messages the host posts, and the flow's test replay message nodeReader)
       // Arrange: no test replay is selected, so the article and its content tabs show; the keyboard stands on the selected content tab.
@@ -12924,6 +12985,7 @@ try {
         )
       ).trimEnd(),
       message,
+      noStudyMessage,
       output,
       url: `http://127.0.0.1:${server.address().port}/`,
     }),

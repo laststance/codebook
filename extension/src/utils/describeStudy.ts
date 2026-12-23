@@ -11,6 +11,7 @@ import type { RetainedStudySelection } from '../retainedStudySchemas'
 import type { RuntimeAction } from '../runtime'
 
 import { configuredStops } from './configuredStops'
+import { isNoStudySelection } from './isNoStudySelection'
 
 export type StudyDescriptor = {
   title: string
@@ -56,6 +57,19 @@ function describedAction(
   }
 }
 
+/** What the reader shows while no study is open; {@link describeStudy} uses it for the reader's own selection. */
+const NO_STUDY = {
+  title: 'No study is open',
+  overview:
+    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved studies open from the Codebook view.',
+}
+/** What the reader shows for an article whose preparation gave no title or source. */
+const UNPREPARED_ARTICLE = {
+  title: 'Repository article',
+  overview:
+    'The configured article remains selected. Recorded source and values are unavailable at this position.',
+}
+
 /** Gives Study, history and replay one presentation identity, including failed configured preparation without invented evidence. @example describeStudy(study).items[0]?.id // 'repository/interface/theme' */
 export function describeStudy(input: DescriptorInput): StudyDescriptor {
   const configuration =
@@ -66,6 +80,7 @@ export function describeStudy(input: DescriptorInput): StudyDescriptor {
         `repository/${input.configuration.book.bookId}/${input.configuration.book.nodeId}`)
       : input.itemId
   const descriptor = 'descriptor' in input ? input.descriptor : undefined
+  const unprepared = isNoStudySelection(input) ? NO_STUDY : UNPREPARED_ARTICLE
   // Versions 2 and 3 name the first stop's participant.
   const participant =
     configuration && configuration.version !== 1
@@ -95,12 +110,12 @@ export function describeStudy(input: DescriptorInput): StudyDescriptor {
     items: [
       {
         id: itemId,
-        title: descriptor?.nodeTitle ?? 'Repository article',
+        title: descriptor?.nodeTitle ?? unprepared.title,
         participant,
         capturePhase,
         overview: configuration
           ? `Read the article and its cited source at ${configuration.source.path}:${configuration.source.line}. Runtime values appear only after the configured action reaches its verified pause.`
-          : 'The configured article remains selected. Recorded source and values are unavailable at this position.',
+          : unprepared.overview,
       },
     ],
     actions: [describedAction(configuration)],

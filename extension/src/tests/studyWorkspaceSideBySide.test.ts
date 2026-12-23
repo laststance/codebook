@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { LIVE_EDITOR_LAYOUT, STUDY_PRESENTATIONS } from '../constants'
 import { RunOutputTerminal } from '../nodeTestOutputTerminal'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
 
 import {
   readerSeams,
@@ -323,6 +324,290 @@ test('manual orientation toggle and sash resize persist across Run 2, select, an
     await harness.close()
   }
 })
+
+// protects=a Study that opens while a run opens its own output terminal says "Native pane, group or focus changed while presentation waited" although the learner moved nothing, and keeps saying it into the saved replay (Cycle 0191 native check).
+test("a Study opened while a run's output terminal is opening waits for it and shows no refusal", async () => {
+  // Arrange: the Application of an earlier run is open; the next run reserved its place in that group and has not opened its terminal yet.
+  const harness = await workspaceHarness(false)
+  harness.acknowledgeContext()
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  harness.focusMutableDraft('actions.ts', 1)
+  await harness.reader.presentation.createViewport(
+    'earlier-run',
+    () => {},
+    () => {},
+    'normal',
+  )
+  // The keyboard is in the Application, whose group the terminal takes.
+  harness.activatePaneByHand('codebook.scopedBrowser')
+  const logged: CodebookDiagnostic[] = []
+  harness.reader.diagnostics = {
+    log: (entry) => logged.push(entry),
+    show: () => undefined,
+  }
+  const executeCommand = harness.editor.commands.executeCommand
+  let terminal: RunOutputTerminal | undefined
+  const openTerminal = (viewColumn: number): void => {
+    terminal ??= new RunOutputTerminal({
+      name: 'Codebook · Test output 12345678',
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+  }
+  try {
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    // The terminal arrives while an entry that did not wait would be measuring the groups.
+    harness.editor.commands.executeCommand = async (...args) => {
+      if (args[0] === 'vscode.getEditorLayout')
+        openTerminal(placement.viewColumn)
+      return executeCommand.apply(harness.editor.commands, args)
+    }
+
+    // Act
+    const opening = harness.reader.open()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    openTerminal(placement.viewColumn)
+    await terminal!.ready(new AbortController().signal)
+    await placement.finalizeAfterOpen(
+      undefined,
+      'Codebook · Test output 12345678',
+    )
+    await opening
+
+    // Assert
+    assert.deepEqual(
+      logged.filter(
+        ({ surface }) => surface === 'presentation:placement-refused',
+      ),
+      [],
+    )
+  } finally {
+    harness.editor.commands.executeCommand = executeCommand
+    terminal?.dispose()
+    await harness.close()
+  }
+})
+
+// protects=a test run started from an open Study gets a fourth column, the stopped source opens in the Application's group and the Study asks for a layout the learner never touched (native check of Cycle 0192, desktop-walkthrough's Mirror test).
+for (const host of ['Visual Studio Code', 'Cursor'])
+  test(`in ${host} a run's output terminal takes the Application's place in an open Study and keeps its three columns`, async () => {
+    // Arrange: the Study shows its Application in the learner's own first group.
+    const harness = await workspaceHarness(false)
+    harness.acknowledgeContext()
+    if (host === 'Cursor') harness.useHostAppName('Cursor')
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.focusMutableDraft('actions.ts', 1)
+    let terminal: RunOutputTerminal | undefined
+    const columns = (): string[][] =>
+      harness.groups.map((group) => group.tabs.map((tab) => tab.label))
+    try {
+      await harness.reader.open()
+
+      // Act
+      const placement =
+        await harness.reader.presentation.prepareOutputTerminalPlace!()
+      terminal = new RunOutputTerminal({
+        name: 'Codebook · Test output 12345678',
+        editor: harness.editor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        location: { viewColumn: placement.viewColumn, preserveFocus: true },
+        strictSequence: false,
+      })
+      await terminal.ready(new AbortController().signal)
+      await placement.finalizeAfterOpen(
+        undefined,
+        'Codebook · Test output 12345678',
+      )
+      const columnsOfTheRun = columns()
+      const stopFileColumn = harness.lastActiveMainColumn()
+      const isConfirmed = (await harness.reader.readPresentationState())
+        .layoutConfirmed
+      terminal.dispose()
+      await placement.release()
+
+      // Assert
+      assert.deepEqual(columnsOfTheRun, [
+        ['codebook · Application', 'Codebook · Test output 12345678'],
+        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['codebook · Study'],
+      ])
+      // The debugger opens a stop's file in the group used last: the source column, not the Study's.
+      assert.equal(stopFileColumn, 2)
+      assert.equal(isConfirmed, true)
+      assert.deepEqual(columns(), [
+        ['codebook · Application'],
+        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['codebook · Study'],
+      ])
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
+
+// protects=a learner who moved the captured source into a window of its own loses the keyboard to that window at every run (Codex on Cycle 0192): only a column of the main editor may take a run's stop files.
+test('a run beside a Study whose source stands in a floating window does not focus that window', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.acknowledgeContext()
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  harness.focusMutableDraft('actions.ts', 1)
+  let terminal: RunOutputTerminal | undefined
+  try {
+    await harness.reader.open()
+    harness.addFloatingEditorWindow(['notes.ts'])
+    const floatingColumn = harness.groups.length
+    harness.moveSource(floatingColumn)
+
+    // Act
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    terminal = new RunOutputTerminal({
+      name: 'Codebook · Test output 12345678',
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    const commandsBefore = harness.commands.length
+    await placement.finalizeAfterOpen(
+      undefined,
+      'Codebook · Test output 12345678',
+    )
+
+    // Assert
+    assert.equal(floatingColumn, 4)
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBefore)
+        .filter((command) =>
+          /^workbench\.action\.focus\w+EditorGroup$/.test(command),
+        ),
+      // The first group is focused for its lock; the floating window's fourth group is not.
+      ['workbench.action.focusFirstEditorGroup'],
+    )
+  } finally {
+    terminal?.dispose()
+    await harness.close()
+  }
+})
+
+// protects=a learner who had two editor groups open before the Study gets a fourth column that stays after the run (Codex on Cycle 0192): the Study's source stands in the learner's own second group, which Codebook may not give up.
+test("a run beside a Study that uses the learner's own two groups leaves those columns as they were", async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.acknowledgeContext()
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({
+    orientation: 0,
+    groups: [{ size: 550 }, { size: 550 }],
+  })
+  harness.focusMutableDraft('actions.ts', 1)
+  harness.focusMutableDraft('schema.ts', 2)
+  let terminal: RunOutputTerminal | undefined
+  const columns = (): string[][] =>
+    harness.groups.map((group) => group.tabs.map((tab) => tab.label))
+  try {
+    await harness.reader.open()
+    const columnsBeforeRun = columns()
+
+    // Act
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    terminal = new RunOutputTerminal({
+      name: 'Codebook · Test output 12345678',
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    await placement.finalizeAfterOpen(
+      undefined,
+      'Codebook · Test output 12345678',
+    )
+    const columnsOfTheRun = columns()
+    terminal.dispose()
+    await placement.release()
+
+    // Assert
+    assert.equal(columnsBeforeRun.length, 3)
+    assert.deepEqual(columnsOfTheRun, [
+      ['Codebook · Test output 12345678'],
+      ...columnsBeforeRun,
+    ])
+    assert.deepEqual(columns(), columnsBeforeRun)
+  } finally {
+    terminal?.dispose()
+    await harness.close()
+  }
+})
+
+// protects=in Cursor, whose Agent chat is an editor part of its own, a Study that opens beside a starting run is refused after up to 5 s, because the terminal it finds is not yet known as the run's (/gstack-ship pass 1 of Cycle 0192).
+for (const reusesApplication of [true, false])
+  test(`in Cursor a Study opened while a run's output terminal is opening finds the place completed${reusesApplication ? ' in the open Application group' : ' in a group of its own'}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.acknowledgeContext()
+    harness.useHostAppName('Cursor')
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.replaceGroupObjectsOnTabChanges()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.focusMutableDraft('actions.ts', 1)
+    let terminal: RunOutputTerminal | undefined
+    try {
+      if (reusesApplication)
+        await harness.reader.presentation.createViewport(
+          'earlier-run',
+          () => {},
+          () => {},
+          'normal',
+        )
+      harness.addSeparateEditorPart().focusTab()
+      const placement =
+        await harness.reader.presentation.prepareOutputTerminalPlace!()
+
+      // Act: the Study's entry asks for its turn before the terminal is there.
+      const opening = harness.reader.open(undefined, 'study', false, true)
+      terminal = new RunOutputTerminal({
+        name: 'Codebook · Test output 12345678',
+        editor: harness.editor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        location: { viewColumn: placement.viewColumn, preserveFocus: true },
+        strictSequence: false,
+      })
+      await terminal.ready(new AbortController().signal)
+      await placement.finalizeAfterOpen(
+        undefined,
+        'Codebook · Test output 12345678',
+      )
+      await opening
+
+      // Assert: neither refused, and the terminal's group is locked.
+      assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
+      assert.equal(harness.groups[0]!.locked, true)
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
 
 // Value: protects=StudyWorkspace.prepareOutputTerminalPlace two-phase left-column reservation (unlocked during terminal creation, locked in finalizeAfterOpen, source column focused beside Cursor's separate chat part, keyboard returned to chat, reused locked Application groups temporarily unlocked so terminal lands in column 1 and re-locked on finalize or early failure without retiring them, and empty owned groups unlocked+retired on release without closing learner tabs); fails_when=column 1 stays locked before createTerminal causing redirection to column 2, chat focus is lost after finalizeAfterOpen, release retires a group with a learner tab or reused Application pane, or unfocused window creates an orphan group; no_claim=real VS Code PTY rendering
 test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns Cursor chat focus, unlocks+relocks reused Application groups, and retires only empty owned groups', async () => {

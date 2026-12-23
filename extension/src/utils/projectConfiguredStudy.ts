@@ -3,7 +3,15 @@ import type { StudyProjection, StudyProjectionInput } from '../studyModel'
 
 import { citationLearningState } from './citationLearningState'
 import { describeStudy } from './describeStudy'
+import { isNoStudySelection } from './isNoStudySelection'
 import { movedStopDeclaredLine } from './movedStopDeclaredLine'
+
+/** What the source pane shows without a captured source, by whether no study is open ({@link isNoStudySelection}). */
+const SOURCE_PLACEHOLDERS: Readonly<Record<string, string>> = {
+  true: '// No study is open. The source of a run opens beside this file.\n',
+  false:
+    '// Configured source is unavailable. Open the article or retry preparation.\n',
+}
 
 /** Projects one sealed browser item and its complete citation ledger for {@link projectStudy}, never granting control to another run. @example projectConfiguredStudy(input).progressByItem.length // 1 */
 export function projectConfiguredStudy(
@@ -34,8 +42,8 @@ export function projectConfiguredStudy(
   const captured = study?.descriptor?.sources.find(
     (source) => source.path === study.configuration.source.path,
   )
-  const placeholder =
-    '// Configured source is unavailable. Open the article or retry preparation.\n'
+  const noStudySelected = isNoStudySelection(selection)
+  const placeholder = SOURCE_PLACEHOLDERS[String(noStudySelected)]!
   // Before the first pause of the live run the highlight stands where the stop is expected: a binding the adapter acknowledged, else the line the breakpoint was requested at. Any other study shows its declared line.
   const isLiveRun =
     study?.instanceId === live?.instanceId && study?.runId === live?.runId
@@ -122,6 +130,7 @@ export function projectConfiguredStudy(
     selectedItem,
     observation,
     source,
+    noStudySelected,
     sourceDeclaredLine: movedStopDeclaredLine(study, observation),
     currentSourceAvailable,
     sourceChanged,

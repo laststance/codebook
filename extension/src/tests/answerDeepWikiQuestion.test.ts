@@ -2918,7 +2918,7 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   assert.equal(deepAnswer.citations[0]!.path, 'src/deepTemplate.ts')
 })
 
-test('Wiki question excludes in-repo symlinks to excluded files, resolves line-continued specifiers, ignores spaced member import(), and rejects concurrent file edits before excerpt read', async (t) => {
+test('Wiki question excludes in-repo symlinks to excluded files, resolves line-continued specifiers, and ignores spaced member import()', async (t) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-cr-'))
   const root = await realpath(directory)
@@ -2991,34 +2991,6 @@ test('Wiki question excludes in-repo symlinks to excluded files, resolves line-c
     'vscode',
   )
 
-  // Verify concurrent save between resolveDeepWikiSource and readFile sets sourceChanged and refuses stale hash pairing.
-  const fsPromises = await import('node:fs/promises')
-  let entryReads = 0
-  const toctouBoundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
-    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
-    {
-      vscode: {
-        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
-      },
-      'node:fs/promises': {
-        ...fsPromises,
-        readFile: async (
-          filePath: Parameters<typeof fsPromises.readFile>[0],
-          options?: Parameters<typeof fsPromises.readFile>[1],
-        ) => {
-          if (String(filePath).endsWith('entry.ts')) {
-            entryReads += 1
-            if (entryReads === 1)
-              return Buffer.from('export function mutatedDuringRead() {}\n')
-          }
-          return options === undefined
-            ? fsPromises.readFile(filePath)
-            : fsPromises.readFile(filePath, options)
-        },
-      },
-    },
-  )
-
   // Assert
   const excerptsSection = capturedPrompt.slice(
     capturedPrompt.indexOf('Source excerpts: '),
@@ -3047,20 +3019,4 @@ test('Wiki question excludes in-repo symlinks to excluded files, resolves line-c
     'whitespace-separated member call loader . import(...) must not resolve src/zdecoy.ts',
   )
   assert.equal(answer.citations[0]!.path, 'src/entry.ts')
-
-  await assert.rejects(
-    () =>
-      toctouBoundary.answerDeepWikiQuestionWithPrompt(
-        async () =>
-          JSON.stringify({
-            answer: 'should not run',
-            citations: [{ id: 'S1', line: 1 }],
-          }),
-        root,
-        [{ path: 'src/entry.ts', sha256: sha(entryText) }],
-        'How does src/entry.ts work?',
-        'vscode',
-      ),
-    /No unchanged, readable Wiki source is available/,
-  )
 })

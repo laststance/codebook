@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { renderWikiPages } from '../../skills/codebook/render-wiki.mjs'
+import {
+  codeLeftOutOf,
+  renderWikiPages,
+} from '../../skills/codebook/render-wiki.mjs'
 
 /**
  * Writes the given files into a project folder and answers the Wiki manifest of one overview page.
@@ -666,4 +676,108 @@ test('a source address only in an HTML comment, in escaped code text or in a tit
       title: UNEXPLAINED_B,
     })
   })
+})
+
+// Value: protects=a Wiki cannot leave the repository's main script unexplained because its name has no extension (desktop-walkthrough's scripts/dw, 10,835 lines); fails_when=an indexed script without an extension owes nothing, or a LICENSE owes a citation; no_claim=a script the index leaves out (next test)
+test('an indexed script without an extension must be cited or excepted, and a licence need not', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-coverage-')),
+  )
+  context.after(() => rm(root, { recursive: true, force: true }))
+  const files = {
+    'a.ts': 'export const a = 1;\n',
+    'scripts/dw': '#!/bin/bash\necho hi\n',
+    LICENSE: 'MIT License\n',
+  }
+
+  // Act
+  const uncited = await outcomeOf(await manifestOf(root, files), root)
+  const excepted = await outcomeOf(
+    await manifestOf(
+      root,
+      files,
+      {},
+      { coverageExceptions: [{ path: 'scripts/dw', reason: 'A wrapper.' }] },
+    ),
+    root,
+  )
+  const cited = await outcomeOf(
+    await manifestOf(root, files, {
+      sources: [
+        { path: 'a.ts', line: 1 },
+        { path: 'scripts/dw', line: 2 },
+      ],
+    }),
+    root,
+  )
+
+  // Assert
+  assert.match(uncited, /leaves 1 included code file unexplained: scripts\/dw/)
+  assert.equal(excepted, 'rendered')
+  assert.equal(cited, 'rendered')
+})
+
+// Value: protects=the agent hears of a subsystem its index forgot; fails_when=a tracked Swift file or script that is neither indexed nor excluded is not named, or a generated, hidden, secret-named or excluded file is; no_claim=that the agent adds it
+test('code that a Wiki neither indexes nor excludes is named', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-left-out-')),
+  )
+  context.after(() => rm(root, { recursive: true, force: true }))
+  const manifest = await manifestOf(
+    root,
+    { 'a.ts': 'export const a = 1;\n' },
+    {},
+    { excludedPaths: ['fixtures/'] },
+  )
+  const repository = {
+    'hud/Bar.swift': 'struct Bar {}\n',
+    'scripts/dw': '#!/bin/bash\n',
+    LICENSE: 'MIT License\n',
+    'README.md': '# Read me\n',
+    'dist/app.js': 'run()\n',
+    '.github/deploy.sh': 'echo deploy\n',
+    'fixtures/page.ts': 'export {}\n',
+    'keys/client-secret.ts': 'export {}\n',
+  }
+  for (const [path, text] of Object.entries(repository)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+
+  // Links that lend a readable name to a file the question box never reads, and binaries that only look like code.
+  const links = {
+    'hud/Key.swift': 'keys/client-secret.ts',
+    'tools/deploy': '.github/deploy.sh',
+    'hud/Page.swift': 'fixtures/page.ts',
+    'tools/dw': 'scripts/dw',
+    'docs/notes.txt': 'hud/Bar.swift',
+  }
+  await mkdir(join(root, 'tools'), { recursive: true })
+  await mkdir(join(root, 'docs'), { recursive: true })
+  for (const [path, target] of Object.entries(links))
+    await symlink(join(root, target), join(root, path))
+  const binaries = {
+    'lib/Data.swift': 'let a = 1\0',
+    'tools/zipapp': '#!/usr/bin/env python3\nPK\0',
+  }
+  await mkdir(join(root, 'lib'), { recursive: true })
+  for (const [path, text] of Object.entries(binaries))
+    await writeFile(join(root, path), text)
+
+  // Act
+  const leftOut = await codeLeftOutOf(
+    manifest,
+    [
+      'a.ts',
+      ...Object.keys(repository),
+      ...Object.keys(links),
+      ...Object.keys(binaries),
+    ],
+    root,
+  )
+
+  // Assert
+  assert.deepEqual(leftOut, ['hud/Bar.swift', 'scripts/dw', 'tools/dw'])
 })

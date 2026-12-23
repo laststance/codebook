@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.191.0] - 2026-12-24 (development candidate)
+
+Cycle 0192 ([Issue #488](https://github.com/laststance/codebook/issues/488)), a feature cycle. **The LLM Wiki's question box and its freshness label now know every kind of code the Wiki explains: Swift, shell, Python, Go, Java and more, beside TypeScript, JavaScript and Rust. PRODUCT_GOAL.md (goal version 18) names Swift and Bash as supported languages. MCP API `1.61` and every saved study, history and Wiki format are unchanged.**
+
+### Added
+
+- **Wiki questions read other languages (`wikiSourceKindOf.ts`, `readWikiQuestionSource.ts`, `declarationView.ts`).** A question about a repository whose app is written in Swift or whose tool is a shell script is answered from that code, with citations that open the right line. The model gets Swift, Python, Go, Java, Kotlin, Ruby, PHP, C#, C, C++, Scala and shell files, and scripts without an extension (a `#!` line or a `# shellcheck shell=` line). When a question names a file and a function in it, the model gets the lines that declare that function in TypeScript, JavaScript, Rust, Swift and shell. A file of up to 1 MiB is read, instead of 128 KiB; a line longer than 1,000 characters is cut around the words or the name it was chosen for, and shorter when several long documents would not fit the prompt. A file that is not UTF-8 text is no longer read, in any language.
+- **The Wiki is marked as outdated by new code of these languages (`isAddedWikiSource.ts`).** A new Swift file, shell file or script without an extension counts as a TypeScript file does. A binary file, a link that leads out of the project or to an excluded file, and a file without an extension that is no script, such as `LICENSE`, do not; a new Markdown, HTML, CSS, JSON or TOML file counts, as before.
+- **The publisher names code the Wiki leaves out (`codeLeftOut`).** Its answer lists code files that the Wiki neither indexes nor excludes, so the agent can add them; it refuses nothing for them. An indexed script without an extension owes a citation or an exception, as other code does.
+
+### Changed
+
+- **Names that can hold secrets are closed in more spellings.** For the newly read languages, `AppSecrets.swift`, `Secrets 2.swift`, `env.prod.sh` and `envrc` are never read for a question; `SecretsManager.swift` is. An excluded path is left out of a question even when the Wiki indexes it, and it also counts with `./` or `/` before it (`./internal/`, `/internal`), with spaces around it and in either Unicode form.
+- **PRODUCT_GOAL.md, goal versions 17 and 18:** Swift and Bash are supported languages beside TypeScript, JavaScript and Rust (owner, 2026-12-24). Live explanations still pause TypeScript, JavaScript and Rust code only; Swift and Bash follow in cycles of their own.
+- **Bundled skill `1.1.8`** tells the agent to leave the learner's project as it is during a live explanation: it runs a test, page, server or script the repository already has, and writes a new test only after the learner agrees. It also says which files count as code that a page must cite, and what to do with `codeLeftOut`.
+- **Dependencies:** pnpm `12.30.1` (12.0.0 and later versions before 12.10.0 can write outside the global virtual store when a project turns it on, [GHSA-jg5c-8mvg-5wph](https://github.com/advisories/GHSA-jg5c-8mvg-5wph)), `devtools-protocol` `0.0.1779893`, `hono` `4.13.28` and `semver` `7.8.6`.
+
+### Fixed
+
+- **A Study beside a starting run no longer blames the learner.** A Study that opened while a run opened its own output terminal could show "Native pane, group or focus changed while presentation waited", from the start of the run into its saved replay. It now waits for the terminal, for at most five seconds, in Cursor beside the Agent chat too.
+- **A test, script or server run started from an open Study keeps the Study's three columns.** Its output terminal opened in a fourth column, the stopped source opened in the Application's group, and the Study asked the learner to restore a layout nobody had touched. The terminal now takes the Application view's place, as a browser run does. A Study that uses a second editor group the learner had open keeps its place.
+- **A Study without an open study says so.** Beside a test run it showed "Current source unavailable" in red about an article nobody had chosen. It now says `No study is open` and shows no links to an article.
+- **A Vitest test that passed only on a retry is refused at its end.** Its stops show the first attempt, which failed; they were kept as those of the passed test.
+- **Native verification on macOS with OBS 30 fps recordings.** VS Code `1.151.1` with Copilot Chat (MAI Code 2, High, Local session) on macOS 26.5.2, on `ryota-murakami/desktop-walkthrough` 0.22.14: a Wiki of 30 pages over its TypeScript, Swift and shell code; two questions answered from `hud/BorderGlow.swift` and `scripts/dw`, each citation opened at its line; new Swift files and scripts that mark the Wiki as outdated; and the Mirror's Vitest tests explained with real values, saved and replayed after the test had ended. Cursor, Devin Desktop and Antigravity were not run for this version.
+
 ## [0.2.190.0] - 2026-12-24 (development candidate)
 
 Cycle 0191 ([Issue #485](https://github.com/laststance/codebook/issues/485)), a feature cycle. **Codebook now runs Expo SDK 58 web apps in `expo-web-dev`, reading the indexed source map their Metro server sends, and Vitest 3 tests in `node-test`, where each pause is checked against the test that Vitest is running (MCP API `1.61`, bundled skill `1.1.7`). Every saved study and history format is unchanged.**

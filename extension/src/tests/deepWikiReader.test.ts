@@ -502,6 +502,69 @@ test('a failed editor-model answer reaches the browser reader as its message alo
   }
 })
 
+// Value: protects=what the owner excluded reaches no prompt although the manifest also lists it, or lists a link to it; fails_when=the reader hands the answer every listed source; no_claim=how the answer reads the sources it gets
+test('a reader question gets no source that the Wiki excludes, by its own path or through a link', async (context) => {
+  // Arrange
+  const projectDirectory = await mkdtemp(
+    join(tmpdir(), 'codebook-wiki-reader-excluded-'),
+  )
+  context.after(() => removeTestFolder(projectDirectory))
+  const projectRoot = await realpath(projectDirectory)
+  const output = join(projectRoot, '.codebook', 'wiki')
+  await mkdir(output, { recursive: true })
+  await mkdir(join(projectRoot, 'internal'))
+  await mkdir(join(projectRoot, 'src'))
+  await writeFile(join(projectRoot, 'internal/pricing.swift'), 'let a = 1\n')
+  await writeFile(join(projectRoot, 'src/app.swift'), 'let b = 1\n')
+  await symlink(
+    join(projectRoot, 'internal/pricing.swift'),
+    join(projectRoot, 'src/pricing.swift'),
+  )
+  await writeFile(
+    join(output, 'index.html'),
+    '<!doctype html><body><form id="qa-form"><textarea></textarea><div class="qa-answer"></div></form></body>',
+  )
+  await writeFile(
+    join(output, 'codebook-wiki.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      repositoryRoot: projectRoot,
+      pages: [],
+      assets: [],
+      excludedPaths: ['internal/'],
+      includedSources: [
+        'internal/pricing.swift',
+        'src/pricing.swift',
+        'src/app.swift',
+        'src/deleted.swift',
+      ].map((path) => ({ path, sha256: 'a'.repeat(64) })),
+    }),
+  )
+  const asked: string[][] = []
+  const reader = await startDeepWikiReader(
+    output,
+    projectRoot,
+    async (_question, sources) => {
+      asked.push(sources.map((source) => source.path))
+      return { handoff: 'done' }
+    },
+  )
+  context.after(() => reader.close())
+
+  // Act
+  await fetch(new URL('api/ask', reader.url), {
+    method: 'POST',
+    headers: {
+      Origin: new URL(reader.url).origin,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ question: 'What does it cost?' }),
+  })
+
+  // Assert: a source that is gone stays, so the answer can tell it as changed.
+  assert.deepEqual(asked, [['src/app.swift', 'src/deleted.swift']])
+})
+
 // Value: protects=a reader question on a large Wiki can route through the Wiki's own pages: the reader hands the answer each published page's title, the start of its first paragraph and the sources its list and its diagrams cite; fails_when=the answer gets no page guide, or a guide without a page's diagram sources (Cycle 0119 F1: a Cursor question on TanStack/query's Wiki routed through raw paths in path order and never reached the core); why_new=Cycle 0119 (H1 E2 step 6, F1); seam=the reader's real api/ask endpoint with a recording answer function; no_claim=how the answer uses the guide (answerDeepWikiQuestion's tests) or that a real model picks the right page
 test('a reader question hands the answer the guide of the published Wiki pages', async () => {
   // Arrange
