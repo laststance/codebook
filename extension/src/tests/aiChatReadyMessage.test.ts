@@ -3,14 +3,14 @@ import { test } from 'node:test'
 
 import { aiChatReadyMessage } from '../utils/aiChatReadyMessage'
 
-// Value: protects=a learner whose VS Code opens chat requests in a Copilot CLI session is told which session reaches Codebook and how to get it; fails_when=the setup message only says "open a new chat", so the agent answers that no Codebook tool is connected and the learner has no next step (0038-N7-a); why_new=the message named no session; seam=none
-test('after setup in VS Code the learner is told to use a Local chat session and how to leave the Copilot CLI harness', () => {
+// Value: protects=a learner on VS Code's default settings, whose new chat opens in the Copilot harness: the message no longer sends them to a Local session or to settings that VS Code dropped; fails_when=the message calls the default chat unable to reach Codebook, or names no way out when no tool is connected
+test('after setup in VS Code the learner is told that a new chat on default settings reaches Codebook, and what to run when no tool is connected', () => {
   // Arrange / Act
   const message = aiChatReadyMessage('vscode')
   // Assert
   assert.equal(
     message,
-    'Codebook AI chat is ready for this workspace. Open a new chat in a Local session and choose /codebook. A Copilot CLI session cannot reach Codebook: if the agent says that no Codebook tool is connected, turn off chat.defaultToCopilotHarness and chat.editor.preferCopilotHarness in Settings and start a Local chat.',
+    'Codebook AI chat is ready for this workspace. Open a new chat and choose /codebook; the default Copilot harness and a Local session both reach Codebook. If the agent says that no Codebook tool is connected, run Codebook: Start Agent Server, then send your message again.',
   )
 })
 

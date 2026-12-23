@@ -9,7 +9,7 @@ type AiChatHost = 'vscode' | 'cursor' | 'devin' | 'claude' | 'antigravity'
 /** What each editor's learner reads when setup has finished. */
 const READY_MESSAGES: Record<AiChatHost, string> = {
   vscode:
-    'Codebook AI chat is ready for this workspace. Open a new chat in a Local session and choose /codebook. A Copilot CLI session cannot reach Codebook: if the agent says that no Codebook tool is connected, turn off chat.defaultToCopilotHarness and chat.editor.preferCopilotHarness in Settings and start a Local chat.',
+    'Codebook AI chat is ready for this workspace. Open a new chat and choose /codebook; the default Copilot harness and a Local session both reach Codebook. If the agent says that no Codebook tool is connected, run Codebook: Start Agent Server, then send your message again.',
   cursor:
     'Codebook skill and workspace setup saved. Check Cursor Customize > MCPs for Codebook before using /codebook; if absent, close and reopen this work window.',
   claude:
@@ -25,8 +25,8 @@ const DEVIN_ENTRY_TURNED_OFF_MESSAGE =
   "Codebook skill and MCP server saved for Devin Local, but the codebook server is turned off in Devin's Customize. Turn it on there, reload this window, then type /devin:codebook in a Local session."
 
 /**
- * Words what the learner reads when **Codebook: Set Up AI Chat** has finished, so the next step names the chat session that can reach Codebook's tools; called by the setup command in {@link activate}.
- * VS Code can open a chat request in a Copilot CLI session (its `chat.defaultToCopilotHarness` and `chat.editor.preferCopilotHarness` settings), whose own MCP client cannot reach Codebook's server; the agent then says that no Codebook tool is connected. Devin Desktop's Devin Local reads its MCP config only when a window loads, and offers the skill under its source-qualified name `/devin:codebook`.
+ * Words what the learner reads when **Codebook: Set Up AI Chat** has finished, so the learner knows the next step in that editor; called by the setup command in {@link activate}.
+ * VS Code opens a new chat in its Copilot harness, or in a Local session where the learner chose that; both get Codebook's server from the definition of {@link vscodeBridgeLaunch}, which stands only while the window's agent server runs. Devin Desktop's Devin Local reads its MCP config only when a window loads, and offers the skill under its source-qualified name `/devin:codebook`.
  * @param host - The editor the setup ran in: Cursor registers Codebook under Customize > MCPs, and Devin Desktop and Antigravity need a reload.
  * @param options - `devinEntryDisabled`: the Devin entry kept `"disabled": true`, so the notice sends the learner to Devin's Customize instead of promising that the reload loads the server; read only for `devin`.
  * @returns The sentence for the editor's information message.

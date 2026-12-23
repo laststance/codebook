@@ -10,7 +10,7 @@ metadata:
 Use this skill for the user's request in the current editor workspace. First route the request:
 
 - **DeepWiki generation, update, reading or repository questions:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. Use normal editor-agent workspace capabilities. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
-- **Live explanation or learning replay:** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, identify the missing capability and direct the user to **Codebook: Set Up AI Chat**. In a Copilot-harness chat (VS Code's default new chat), whose own MCP client cannot reach Codebook, tell the learner to open a Local chat session, as Set Up AI Chat's message says. A generic source explanation is not an observed Codebook result.
+- **Live explanation or learning replay:** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, identify the missing capability and direct the user to **Codebook: Set Up AI Chat**. When the chat saves a long Codebook answer to a file and shows only its start (VS Code's Copilot harness does), read that whole file before you act on it. A generic source explanation is not an observed Codebook result.
 
 If a request spans both branches, complete each independently and label its source/version and evidence. A Wiki article documents source; a replay describes captured execution.
 
