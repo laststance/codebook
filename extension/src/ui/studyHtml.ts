@@ -3139,20 +3139,21 @@ function studyClient(
     element('selected').hidden = true
   }
   /**
-   * Says that no study is open instead of naming an article whose source is missing, and hides that article's source links and understanding check.
-   * Why: a chat that starts a test, script or server run opens this pane without an article, and "Current source unavailable" in red then blamed a source nobody had chosen (Cycle 0192 native check). Called by the Study render after it set the article's texts; {@link hideArticleForTestReplay} shows that section again for the next study.
-   * @param model - The projected selection of the current Study message.
-   * @example showNoStudy(message.model) // => 'No study is open in this pane.'
+   * Hides what belongs to an article while no study is open: its observation line, its source links, its understanding check and its flow.
+   * Why: a chat that starts a test, script or server run opens this pane without an article, and "Current source unavailable" in red then blamed a source nobody had chosen (Cycle 0192 native check). Called by the Study render after it set the article's texts and after {@link hideArticleForTestReplay}, which shows the last two again for the next study.
+   * @param isNoStudyOpen - {@link StudyProjection.noStudySelected} of the current Study message.
+   * @example hideArticleWithoutStudy(message.model.noStudySelected)
    */
-  const showNoStudy = (model: StudyViewMessage['model']): void => {
-    if (!model.noStudySelected) return
+  const hideArticleWithoutStudy = (isNoStudyOpen: boolean): void => {
+    element('observation').hidden = isNoStudyOpen
+    for (const part of Array.from(
+      element('overview').querySelectorAll<HTMLElement>('h2, button'),
+    ))
+      part.hidden = isNoStudyOpen
+    if (!isNoStudyOpen) return
+    element('source-flow').hidden = true
     const articleSource = element('source-version').closest('section')
     if (articleSource) articleSource.hidden = true
-    text('observation', 'No study is open in this pane.')
-    text(
-      'overview-text',
-      'A run of a test, script or server shows its stops in the editor and in the debugger. Saved studies open from the Codebook view.',
-    )
   }
   /**
    * Gives what the status line under "Study view and pane controls" says about the presentation; read on every Study message that carries a presentation.
@@ -5496,7 +5497,7 @@ function studyClient(
         ? 'Current source unavailable — historical understanding retained.'
         : `${model.understoodCount} of ${model.progressByItem.length} understood for current source · ${model.reviewCount} needs review`,
     )
-    showNoStudy(model)
+    hideArticleWithoutStudy(model.noStudySelected)
     // In a replay the selected observation is the projection's: an explanation shown before its saved time says when it was saved.
     const interpretations: ShownInterpretation[] =
       model.observation?.interpretations ?? []

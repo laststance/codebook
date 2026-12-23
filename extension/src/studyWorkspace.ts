@@ -13635,6 +13635,8 @@ export class StudyWorkspace {
       lifetime = this.lifetime
     if (this.lastOutlineSelection === itemId) return
     this.lastOutlineSelection = itemId
+    // Without an open study the outline lists no article to select.
+    if (itemId === NO_STUDY_ITEM_ID) return
     const isCurrent = () =>
       !this.closing &&
       !this.disposed &&
@@ -16154,7 +16156,7 @@ export class StudyWorkspace {
   /**
    * Gives the Application of an open Study a left group of its own before a run's output terminal opens, exactly as a browser run's Application gets one ({@link prepareApplicationLayout}).
    * Why: a Study opened by itself shows its Application in the learner's first group, which Codebook does not own. The terminal then got a new column beside it: four columns, the stopped source in the Application's group, and a Study that asked the learner to restore a layout they had not touched (Cycle 0192 native check).
-   * Called by {@link reserveOutputTerminalPlace}; does nothing without an open Application, and for one that has its group.
+   * Called by {@link reserveOutputTerminalPlace}; does nothing without an open Application, for one that has its group, and for a Study whose source stands in a group of the learner's.
    * @param signal - Cancellation of the reservation.
    * @param queued - The kept turn's reader lifetime and current check.
    * @returns Whether the arrangement took the keyboard, which the terminal's finalization gives back.
@@ -16166,6 +16168,8 @@ export class StudyWorkspace {
     queued: { lifetime: number; assertCurrent: () => void },
   ): Promise<boolean> {
     if (!this.app || this.applicationGroup) return false
+    // A Study that borrowed the learner's own second group has no source group to give up: its Application stays, and only the terminal's column comes and goes.
+    if (!this.retirableSource(vscode.window.tabGroups.all)) return false
     const { restoreFocus } = await this.prepareApplicationLayout(signal, {
       ...queued,
       placesStopFileDestination: true,
@@ -20893,18 +20897,39 @@ export class StudyWorkspace {
         currentSource: vscode.TextEditor | undefined
       }
     | undefined {
-    const owned = this.sourceDerivedGroup,
+    const retirable = this.retirableSource(groups),
       original = groups.find(
         (group) =>
           group.viewColumn ===
           STUDY_PRESENTATIONS['study-workspace'].sourceColumn,
-      ),
+      )
+    if (!retirable || !original || retirable.source === original)
+      return undefined
+    const { owned, currentSource } = retirable
+    return { owned, original, currentSource }
+  }
+
+  /**
+   * Finds the source group this reader created, while nothing of the learner's stands in it: the one group an Application preparation may give up.
+   * {@link sourceGroupRetirement} asks it once the Application has its new left group; {@link claimStudyApplicationGroup} asks it before anything moves.
+   * @param groups - The editor's groups of this moment.
+   * @returns The ownership, its group and its visible source; `undefined` for a borrowed, changed or closed group.
+   * @example if (!this.retirableSource(vscode.window.tabGroups.all)) return false
+   */
+  private retirableSource(groups: readonly vscode.TabGroup[]):
+    | {
+        owned: NonNullable<StudyWorkspace['sourceDerivedGroup']>
+        source: vscode.TabGroup
+        currentSource: vscode.TextEditor | undefined
+      }
+    | undefined {
+    const owned = this.sourceDerivedGroup,
       source = groups.find(
         (group) =>
           owned && this.editorGroupIdentities.get(group) === owned.identity,
       )
-    if (!owned || !original || !source || source === original) return undefined
-    if (!this.isRetirableSourceGroup(owned, source)) return undefined
+    if (!owned || !source || !this.isRetirableSourceGroup(owned, source))
+      return undefined
     const currentSource = vscode.window.visibleTextEditors.find(
       (editor) =>
         editor.viewColumn === source.viewColumn &&
@@ -20912,7 +20937,7 @@ export class StudyWorkspace {
     )
     // A nonempty source group needs its actual visible editor before a copy can retain the document and selection.
     if (source.tabs.length && !currentSource) return undefined
-    return { owned, original, currentSource }
+    return { owned, source, currentSource }
   }
 
   /**
@@ -23767,7 +23792,9 @@ export class StudyWorkspace {
         onDidChangeTreeData: this.treeChanges.event,
         getChildren: async () => {
           await this.initialize()
-          return this.message().model.progressByItem.map((item) => item.id)
+          const { noStudySelected, progressByItem } = this.message().model
+          // Without an open study there is no article to list.
+          return noStudySelected ? [] : progressByItem.map((item) => item.id)
         },
         getParent: () => undefined,
         getTreeItem: (itemId) => {

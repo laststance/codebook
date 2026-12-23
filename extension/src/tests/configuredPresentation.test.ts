@@ -273,6 +273,11 @@ test('a reader without an open study says so and names no unavailable source', (
   })
   // Assert
   assert.equal(model.noStudySelected, true)
+  assert.equal(model.selectedItem.title, 'No study is open')
+  assert.equal(
+    model.selectedItem.overview,
+    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved studies open from the Codebook view.',
+  )
   assert.equal(
     model.source.text,
     '// No study is open. The source of a run opens beside this file.\n',
