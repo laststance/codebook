@@ -2216,6 +2216,8 @@ export const BOOK_FILE_LIMIT_BYTES = 8_388_608
 export const BOOK_PREPARE_TIMEOUT_MS = 20_000
 export const BOOK_SOURCE_CONCURRENCY = 4
 export const REPOSITORY_BROWSER_PROFILE = 'repository-browser'
+/** The item the reader selects while no study is shown: no article stands behind it, so nothing about it can be unavailable. */
+export const NO_STUDY_ITEM_ID = 'repository/workspace/overview'
 /** The `repository-browser` adapters a version 1 or 2 configuration may name; `adapter` stays the Next default for older readers. */
 export const REPOSITORY_BROWSER_ADAPTERS = [
   'next-dev-webpack',

@@ -394,6 +394,63 @@ test("a Study opened while a run's output terminal is opening waits for it and s
   }
 })
 
+// protects=a test run started from an open Study gets a fourth column, the stopped source opens in the Application's group and the Study asks for a layout the learner never touched (native check of Cycle 0192, desktop-walkthrough's Mirror test).
+for (const host of ['Visual Studio Code', 'Cursor'])
+  test(`in ${host} a run's output terminal takes the Application's place in an open Study and keeps its three columns`, async () => {
+    // Arrange: the Study shows its Application in the learner's own first group.
+    const harness = await workspaceHarness(false)
+    harness.acknowledgeContext()
+    if (host === 'Cursor') harness.useHostAppName('Cursor')
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.focusMutableDraft('actions.ts', 1)
+    let terminal: RunOutputTerminal | undefined
+    const columns = (): string[][] =>
+      harness.groups.map((group) => group.tabs.map((tab) => tab.label))
+    try {
+      await harness.reader.open()
+
+      // Act
+      const placement =
+        await harness.reader.presentation.prepareOutputTerminalPlace!()
+      terminal = new RunOutputTerminal({
+        name: 'Codebook · Test output 12345678',
+        editor: harness.editor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        location: { viewColumn: placement.viewColumn, preserveFocus: true },
+        strictSequence: false,
+      })
+      await terminal.ready(new AbortController().signal)
+      await placement.finalizeAfterOpen(
+        undefined,
+        'Codebook · Test output 12345678',
+      )
+      const columnsOfTheRun = columns()
+      const isConfirmed = (await harness.reader.readPresentationState())
+        .layoutConfirmed
+      terminal.dispose()
+      await placement.release()
+
+      // Assert
+      assert.deepEqual(columnsOfTheRun, [
+        ['codebook · Application', 'Codebook · Test output 12345678'],
+        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['codebook · Study'],
+      ])
+      assert.equal(isConfirmed, true)
+      assert.deepEqual(columns(), [
+        ['codebook · Application'],
+        ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
+        ['codebook · Study'],
+      ])
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
+
 // protects=in Cursor, whose Agent chat is an editor part of its own, a Study that opens beside a starting run is refused after up to 5 s, because the terminal it finds is not yet known as the run's (/gstack-ship pass 1 of Cycle 0192).
 for (const reusesApplication of [true, false])
   test(`in Cursor a Study opened while a run's output terminal is opening finds the place completed${reusesApplication ? ' in the open Application group' : ' in a group of its own'}`, async () => {

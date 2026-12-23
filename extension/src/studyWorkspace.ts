@@ -71,6 +71,7 @@ import {
   RECORDING_WINDOW_FOCUS_WAIT_MS,
   REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_SOURCE_SCHEME,
+  NO_STUDY_ITEM_ID,
   REPOSITORY_BROWSER_PROFILE,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_MIN_EDITOR_GROUP_COUNT,
@@ -858,7 +859,7 @@ type WorkspaceContext = Pick<
 // What the reader selects while no saved study is shown: at first start, and after the last study that could be opened was removed.
 const NO_STUDY_SELECTION: RetainedStudySelection = {
   profile: 'repository-browser',
-  itemId: 'repository/workspace/overview',
+  itemId: NO_STUDY_ITEM_ID,
   follow: true,
   tab: 'overview',
 }
@@ -13604,9 +13605,11 @@ export class StudyWorkspace {
     void this.contextPanel?.webview.postMessage(compact)
     this.postToReplayViews(compact)
     if (this.outline)
-      this.outline.message = message.model.currentSourceAvailable
-        ? `${message.model.understoodCount} of ${message.model.progressByItem.length} understood for current source · ${message.model.reviewCount} needs review`
-        : 'Current source unavailable · historical understanding retained'
+      this.outline.message = message.model.noStudySelected
+        ? 'No study is open'
+        : message.model.currentSourceAvailable
+          ? `${message.model.understoodCount} of ${message.model.progressByItem.length} understood for current source · ${message.model.reviewCount} needs review`
+          : 'Current source unavailable · historical understanding retained'
     const outlineKey = JSON.stringify([
       message.model.progressByItem,
       message.model.currentSourceAvailable,
@@ -16003,9 +16006,12 @@ export class StudyWorkspace {
     const turn = createKeptTurn()
     signal?.addEventListener('abort', turn.end, { once: true })
     return new Promise((resolve, reject) => {
-      this.withLayout(signal, async (_lifetime, assertCurrent) => {
+      this.withLayout(signal, async (lifetime, assertCurrent) => {
         resolve(
-          await this.reserveOutputTerminalPlace(turn, signal, assertCurrent),
+          await this.reserveOutputTerminalPlace(turn, signal, {
+            lifetime,
+            assertCurrent,
+          }),
         )
         await turn.keep(assertCurrent, PRESENTATION_READY_TIMEOUT_MS)
       })
@@ -16024,19 +16030,20 @@ export class StudyWorkspace {
 
   /**
    * Measures the main editor and prepares the column of {@link prepareOutputTerminalPlace} inside its turn of the layout queue.
-   * Reuses an already-open {@link applicationGroup} when present; otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
+   * Reuses an already-open {@link applicationGroup} when present, or the Application of an open Study once it has a group of its own ({@link claimStudyApplicationGroup}); otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
    * @param turn - The reservation's kept turn, in which the place is completed.
    * @param signal - Cancellation of the reservation.
-   * @param assertCurrent - Rejects once a newer navigation owns the layout.
+   * @param queued - The turn's reader lifetime, and the check that rejects once a newer navigation owns the layout.
    * @returns The reserved place.
    * @throws When the work window is unfocused or left-group creation fails.
-   * @example const placement = await this.reserveOutputTerminalPlace(turn, signal, assertCurrent)
+   * @example const placement = await this.reserveOutputTerminalPlace(turn, signal, { lifetime, assertCurrent })
    */
   private async reserveOutputTerminalPlace(
     turn: KeptTurn,
     signal: AbortSignal | undefined,
-    assertCurrent: () => void,
+    queued: { lifetime: number; assertCurrent: () => void },
   ): Promise<OutputTerminalPlacement> {
+    const { assertCurrent } = queued
     this.assertFocusedForOutputTerminal()
     // Capture focus return before readMainEditorGrid or unlock borrows main-editor focus from Cursor's Agent chat.
     const returnFocus = this.captureApplicationPreparationReturn(
@@ -16044,12 +16051,15 @@ export class StudyWorkspace {
       undefined,
       undefined,
     )
+    const claimTookKeyboard = await this.claimStudyApplicationGroup(
+      signal,
+      queued,
+    )
     const reused = this.reusableApplicationGroupForTerminal()
     if (reused)
       return this.prepareReusedOutputTerminalGroup(
         turn,
-        reused.group,
-        reused.identity,
+        { ...reused, claimTookKeyboard },
         returnFocus,
         signal,
         assertCurrent,
@@ -16139,6 +16149,28 @@ export class StudyWorkspace {
   private isReusedApplicationStillOwned(identity: symbol): boolean {
     const owned = this.liveOwnedApplicationGroup()
     return owned !== undefined && owned.identity === identity
+  }
+
+  /**
+   * Gives the Application of an open Study a left group of its own before a run's output terminal opens, exactly as a browser run's Application gets one ({@link prepareApplicationLayout}).
+   * Why: a Study opened by itself shows its Application in the learner's first group, which Codebook does not own. The terminal then got a new column beside it: four columns, the stopped source in the Application's group, and a Study that asked the learner to restore a layout they had not touched (Cycle 0192 native check).
+   * Called by {@link reserveOutputTerminalPlace}; does nothing without an open Application, and for one that has its group.
+   * @param signal - Cancellation of the reservation.
+   * @param queued - The kept turn's reader lifetime and current check.
+   * @returns Whether the arrangement took the keyboard, which the terminal's finalization gives back.
+   * @throws What the preparation of a browser run throws, such as leftover panes; the run then opens its terminal without a reserved place.
+   * @example const claimTookKeyboard = await this.claimStudyApplicationGroup(signal, { lifetime, assertCurrent })
+   */
+  private async claimStudyApplicationGroup(
+    signal: AbortSignal | undefined,
+    queued: { lifetime: number; assertCurrent: () => void },
+  ): Promise<boolean> {
+    if (!this.app || this.applicationGroup) return false
+    const { restoreFocus } = await this.prepareApplicationLayout(signal, {
+      ...queued,
+      placesStopFileDestination: true,
+    })
+    return restoreFocus !== undefined
   }
 
   /** Finds an existing, non-parked {@link applicationGroup} whose live Application webview still sits in it so a non-page run's output terminal can reuse that group without hijacking closed or learner-moved groups. */
@@ -16740,8 +16772,11 @@ export class StudyWorkspace {
   /** Temporarily unlocks an existing locked Application group so `createTerminal` lands inside it rather than redirecting to column 2; `finalizeAfterOpen` (and `release` on failure) re-locks it without retiring the group. */
   private async prepareReusedOutputTerminalGroup(
     turn: KeptTurn,
-    reused: vscode.TabGroup,
-    identity: symbol,
+    {
+      group: reused,
+      identity,
+      claimTookKeyboard,
+    }: { group: vscode.TabGroup; identity: symbol; claimTookKeyboard: boolean },
     returnFocus: ReturnType<
       StudyWorkspace['captureApplicationPreparationReturn']
     >,
@@ -16775,7 +16810,7 @@ export class StudyWorkspace {
       reused: true,
       onlyEditorPart,
       mainGroupCount,
-      sourceFocusTookKeyboard,
+      sourceFocusTookKeyboard: sourceFocusTookKeyboard || claimTookKeyboard,
       returnFocus,
       priorTerminalCounts,
       expectedTerminalLabel: undefined as string | undefined,
