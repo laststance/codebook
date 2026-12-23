@@ -443,12 +443,12 @@ export async function runCursorMcpBridge(
   // Takes over the token the window's server switched to since a refused request's session was opened, so the next session carries it; `false` for any other failure and for every bridge that follows no switch.
   const hasTakenSwitchedToken = async (
     error: unknown,
-    refusedToken: string,
+    refused: string,
   ): Promise<boolean> => {
     if (!followsTokenSwitch || !isRefusal(error)) return false
     const switched = await readSwitchedToken(
       descriptorPath,
-      { ...descriptor, token: refusedToken },
+      { ...descriptor, token: refused },
       connectTimeoutMs,
     )
     if (switched === undefined) return false
