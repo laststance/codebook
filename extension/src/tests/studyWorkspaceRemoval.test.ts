@@ -5496,7 +5496,7 @@ test('the line “History not saved: …” of a study that still waits stays, w
       () =>
         harness.service.state(second.record).historyOutcome.status === 'saved',
       'the save of the second run',
-      1_000,
+      READER_RESULT_BOUND_MS,
     )
     // The save decides about the line only once its write left the queue, after it reported 'saved': the pane is read after that decision, with the first study alone waiting (Cycle 0052 task 47).
     await waitUntil(
