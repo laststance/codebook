@@ -55,7 +55,8 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
       return resolved && typeof resolved === 'object' ? resolved : globalThis;
     } catch { return globalThis; }
   })();
-  const isArr = (x) => !!(g.Array && g.Array.isArray && g.Array.isArray(x));
+  // A length says enough here, and no function of the test's realm is called, so a spy on Array.isArray stays untouched.
+  const isArr = (x) => !!x && typeof x === 'object' && typeof x.length === 'number';
   const fnToStr = g.Function && g.Function.prototype && g.Function.prototype.toString;
   const w = g && g.__vitest_worker__;
   if (!w || typeof w !== 'object') {
@@ -67,20 +68,24 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   }
   const res = cur.result && typeof cur.result === 'object' ? cur.result : undefined;
   const hooks = res && res.hooks && typeof res.hooks === 'object' ? res.hooks : undefined;
-  // The cited title pattern leaves every other test of the file skipped, so a concurrent test usually runs alone and shares the worker state with no other test. Any mode but skip and todo counts as able to run, and an unlisted current test proves nothing.
+  // The cited title pattern leaves every other test of the file skipped, so a concurrent test usually runs alone and shares the worker state with no other test.
+  // A test that began counts as running even once skip() marks it skipped, because its suite's hooks can still run; a skipped or todo suite runs nothing. An unlisted current test proves nothing.
   const runsAloneInFile = () => {
     const pending = [cur.file];
     let runnable = null;
     for (let next = 0; next < pending.length; next++) {
-      if (next >= ${VITEST_WINDOW_TASK_LIMIT}) return false;
       const task = pending[next];
       if (!task || typeof task !== 'object') continue;
-      if (task.type !== 'suite' && task.mode !== 'skip' && task.mode !== 'todo') {
+      const isLeftOut = task.mode === 'skip' || task.mode === 'todo';
+      if (task.type !== 'suite') {
+        if (isLeftOut && !task.result) continue;
         if (runnable) return false;
         runnable = task;
-      }
-      if (isArr(task.tasks)) {
-        for (let i = 0; i < task.tasks.length; i++) pending[pending.length] = task.tasks[i];
+      } else if (!isLeftOut && isArr(task.tasks)) {
+        for (let i = 0; i < task.tasks.length; i++) {
+          if (pending.length >= ${VITEST_WINDOW_TASK_LIMIT}) return false;
+          pending[pending.length] = task.tasks[i];
+        }
       }
     }
     return !!runnable && (cur.type !== 'test' || runnable === cur);
