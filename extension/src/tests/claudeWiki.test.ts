@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import {
@@ -14,6 +14,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
 import { thrownMessage } from '../utils/thrownMessage'
 
+import { ID_OF_NO_PROCESS } from './utils/idOfNoProcess'
 import {
   exists,
   openProjectWithoutWiki,
@@ -518,4 +519,39 @@ test('a Claude Code retry that fails before its draft leaves the wait for the st
     project.chatRequests.map(({ name }) => name),
     ['workbench.action.chat.open'],
   )
+})
+
+// Value: protects=a Wiki that Claude Code still writes after its window crashed (it goes on after a reload): a second window starts no second run on the same folder; fails_when=the marker of the crashed window counts as nobody's at once, or holds the Wiki for longer than a generation lasts
+test('a generation in Claude Code whose window crashed holds back other windows for the 55 minutes it may last, and no longer', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    wikiChat: 'claude-code',
+  })
+  await mkdir(dirname(project.markerPath), { recursive: true })
+  const leaveCrashedRun = (minutesAgo: number): Promise<void> =>
+    writeFile(
+      project.markerPath,
+      JSON.stringify({
+        pid: ID_OF_NO_PROCESS,
+        windowId: 'crashed-window',
+        host: 'vscode',
+        editorHost: 'claude',
+        startedAtMs: Date.now() - minutesAgo * 60_000,
+        runKind: 'generate',
+      }),
+    )
+  // Act
+  await leaveCrashedRun(54)
+  await project.runCommand(GENERATE_COMMAND)
+  const refusal = project.errors.at(-1) ?? ''
+  const requestsWhileHeld = project.chatRequests.length
+  await leaveCrashedRun(56)
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.match(
+    refusal,
+    /^Codebook did not start the LLM Wiki generation: Another editor window is generating this Wiki/,
+  )
+  assert.equal(requestsWhileHeld, 0)
+  assert.equal(project.chatRequests.length, 1)
 })
