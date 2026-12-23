@@ -170,7 +170,8 @@ export type HeldUpdateStep =
  * @param options.cursorSkill - Stands in for the managed Cursor skill a generation readies ({@link verifyManagedCursorSkill}, {@link deployCursorSkill}): each resolves without touching the learner's home unless the test says otherwise; `skillCalls` records which ran.
  * @param options.answerConfirmation - Answers a modal confirmation with the button the test chooses: it gets the confirmation's title and its buttons; the first button is chosen when omitted, none with `declineConfirmation`.
  * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `verifySkill` stands in for the check of that skill.
- * @param options.wikiChat - The value of `codebook.wikiChat`; `ask`, its default, when omitted.
+ * @param options.wikiChat - The value of `codebook.wikiChat` in the user settings; `ask`, its default, when omitted.
+ * @param options.workspaceWikiChat - The value of `codebook.wikiChat` in the workspace settings, which wins over the user's; none when omitted.
  * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
  * @param options.refuseSettingWrite - Makes every write of a setting fail, as a broken settings file does.
  * @param options.editorModels - The models `vscode.lm` lists; an editor without `vscode.lm` when omitted.
@@ -194,6 +195,7 @@ export async function openWikiUpdateWindow(options: {
     verifySkill?: () => Promise<unknown>
   }
   wikiChat?: string
+  workspaceWikiChat?: string
   answerWikiChatQuestion?: string
   refuseSettingWrite?: boolean
   editorModels?: Array<{ id: string; name: string }>
@@ -320,7 +322,7 @@ export async function openWikiUpdateWindow(options: {
   clipboard: string[]
   /** The titles of the questions the window asked in a quick pick. */
   questions: string[]
-  /** Every setting the extension wrote, as `<key>=<value>`. */
+  /** Every setting the extension wrote, as `<user or workspace>: <key>=<value>`. */
   writtenSettings: string[]
   /** Changes whether the editor trusts the folder; trust is granted during a session, never revoked. */
   grantTrust(): void
@@ -356,6 +358,10 @@ export async function openWikiUpdateWindow(options: {
   askReaderQuestion(question: string, signal?: AbortSignal): Promise<unknown>
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
   setOutputSetting(value: string): void
+  /** Changes `codebook.wikiChat` in the user settings from now on, as the learner does in the settings. */
+  setWikiChat(value: string): void
+  /** Turns the Claude Code extension of this window off, as the learner does in the Extensions view. */
+  turnClaudeCodeOff(): void
   setFreshness(freshness: WikiFreshness): void
   /** Makes every read of the publish token reject with the message from now on, the start checks' and the one a run's end begins with; `undefined` mends the read. */
   breakPublishTokenRead(message: string | undefined): void
@@ -453,7 +459,12 @@ export async function openWikiUpdateWindow(options: {
   const clipboard: string[] = []
   const questions: string[] = []
   const writtenSettings: string[] = []
-  let wikiChatSetting = options.wikiChat ?? 'ask'
+  // `codebook.wikiChat` as the user settings and the workspace settings hold it; the workspace's value wins, as in the editor.
+  const wikiChatSettings: { user?: string; workspace?: string } = {
+    user: options.wikiChat,
+    workspace: options.workspaceWikiChat,
+  }
+  let claudeVersion = options.claude?.version
   const contextKeys: Record<string, unknown> = {}
   const configurationListeners: Array<
     (event: { affectsConfiguration: (id: string) => boolean }) => void
@@ -730,12 +741,23 @@ export async function openWikiUpdateWindow(options: {
         workspace: {
           getConfiguration: () => ({
             get: (key: string) =>
-              key === 'wikiChat' ? wikiChatSetting : outputSetting,
-            update: async (key: string, value: string): Promise<void> => {
+              key === 'wikiChat'
+                ? (wikiChatSettings.workspace ?? wikiChatSettings.user ?? 'ask')
+                : outputSetting,
+            inspect: () => ({
+              globalValue: wikiChatSettings.user,
+              workspaceValue: wikiChatSettings.workspace,
+            }),
+            update: async (
+              key: string,
+              value: string,
+              target: number,
+            ): Promise<void> => {
               if (options.refuseSettingWrite)
                 throw new Error('Unable to write into user settings.')
-              writtenSettings.push(`${key}=${value}`)
-              if (key === 'wikiChat') wikiChatSetting = value
+              const scope = target === 2 ? 'workspace' : 'user'
+              writtenSettings.push(`${scope}: ${key}=${value}`)
+              if (key === 'wikiChat') wikiChatSettings[scope] = value
             },
           }),
           onDidChangeWorkspaceFolders: (listener: () => void) =>
@@ -795,16 +817,16 @@ export async function openWikiUpdateWindow(options: {
             readonly collapsibleState?: number,
           ) {}
         },
-        ConfigurationTarget: { Global: 1 },
+        ConfigurationTarget: { Global: 1, Workspace: 2 },
         ...(options.editorModels
           ? { lm: { selectChatModels: async () => options.editorModels } }
           : {}),
         extensions: {
           getExtension: (id: string) =>
-            id === 'anthropic.claude-code' && options.claude
+            id === 'anthropic.claude-code' && claudeVersion !== undefined
               ? {
                   extensionPath: '/claude-code',
-                  packageJSON: { version: options.claude.version },
+                  packageJSON: { version: claudeVersion },
                 }
               : undefined,
           onDidChange: () => ({ dispose(): void {} }),
@@ -1422,6 +1444,12 @@ export async function openWikiUpdateWindow(options: {
         listener({
           affectsConfiguration: (id) => id === 'codebook.wikiOutputDirectory',
         })
+    },
+    setWikiChat(value: string): void {
+      wikiChatSettings.user = value
+    },
+    turnClaudeCodeOff(): void {
+      claudeVersion = undefined
     },
     setFreshness(next: WikiFreshness): void {
       freshness = next

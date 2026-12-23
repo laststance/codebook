@@ -389,6 +389,7 @@ import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
 import { wikiHostOf } from './utils/wikiHostOf'
 import { wikiManifestIdentity } from './utils/wikiManifestIdentity'
+import { wikiMarkerHostFields } from './utils/wikiMarkerHostFields'
 import { wikiOutputLabel } from './utils/wikiOutputLabel'
 import { wikiRunBoundMs } from './utils/wikiRunBoundMs'
 import { wikiRunRecord } from './utils/wikiRunRecord'
@@ -431,18 +432,6 @@ type WikiMarkerChangeEntry = {
   change: () => Promise<boolean>
   timer?: NodeJS.Timeout
   running?: Promise<boolean>
-}
-
-/**
- * Returns the additive editor-host tag persisted on disk markers and last-run records for non-VS-Code watched panel editors.
- * @param host - The active Wiki update host.
- * @returns `'antigravity'`, `'devin'`, `'claude'`, or `undefined` for VS Code's own chat and Cursor.
- * @example watchedPanelEditorHost('devin') // => 'devin'
- */
-function watchedPanelEditorHost(
-  host: WikiUpdateHost,
-): Exclude<WikiUpdateHost, 'vscode' | 'cursor'> | undefined {
-  return host === 'vscode' || host === 'cursor' ? undefined : host
 }
 
 /** Registers explicit trusted commands without reading auto-run instructions from repository files. @example VS Code calls activate(context) */
@@ -868,8 +857,8 @@ export function activate(
     /** When that watch ended and the kind of its run. */
     watchEndedAtMs: number
     runKind: WikiRunKind
-    /** Editor host whose watch left this reservation; Antigravity keeps its disk reservation across window close/reload because its out-of-process Agent panel can still publish. */
-    host?: WikiUpdateHost
+    /** The chat whose watch left this reservation, which its marker names; a chat outside this window's process (Antigravity, Devin Local, Claude Code) keeps the reservation on disk across a close or reload, as it can still publish. */
+    host: WikiUpdateHost
     /** Whether this window wrote back another window's marker after a refused start: that marker is the original owner's, whose chat may still publish, so this window's shutdown leaves it on disk. A later start reads that owner's marker from the disk, never from this entry ({@link claimWikiRunMarker}). Absent for this window's own reservation. */
     isWrittenBack?: boolean
   }
@@ -984,7 +973,7 @@ export function activate(
         isWindowClosing,
         lastRun?.mayAgentStillWork,
         storedWikiRunWriteOf(outputDirectory),
-        reservation.host ?? lastRun?.host,
+        reservation.host,
       )
     )
       return
@@ -4275,7 +4264,7 @@ export function activate(
       !hasNewPublication &&
       run.takenOverReservation,
     )
-    const persistedHost = watchedPanelEditorHost(run.host)
+    const persistedHost = wikiMarkerHostFields(run.host).editorHost
     const recordWritten = shouldRestoreTakenOver
       ? Promise.resolve(true)
       : rememberLastWikiRun({
@@ -4492,6 +4481,12 @@ export function activate(
       failure: didAgentFail ? thrownMessage(agentError) : undefined,
     })
   }
+  /** What the learner settled for a start: the chat, decided once ({@link chooseWikiRunHost}), and for the browser's link the checkout and folder they confirmed. It travels with every retry of that start, so no later step reads the chat again. */
+  type ConfirmedWikiStart = {
+    host: WikiUpdateHost
+    projectRoot?: string
+    outputDirectory?: string
+  }
   /** What the start checks of an update hand to the run they let begin. */
   type WikiUpdateStart = Pick<
     WikiRun,
@@ -4531,27 +4526,20 @@ export function activate(
    * Starts the update again when the learner presses "Update anyway", with only the leftovers the refusals named ignored; called by the button of a refusal {@link lookAtWikiStart} words for an earlier chat's leftover, and by the "Update it instead?" offer of a generation.
    * @param leftovers - The leftovers of the earlier presses and of this refusal ({@link updateDeepWiki}).
    * @param refusedAttempt - The start whose refusal or offer showed the button, which may still be unwinding at the press; another start or run of this window at the press meets the update as any press does ({@link runWikiAttempt}), never queued behind it (/ship review pass 3, Cycle 0055 pt1).
+   * @param confirmed - What the refused or offering start had settled; its chat gets the request, or the start is refused when that chat can no longer take it.
    * @returns Nothing; a start that throws is told in a notice.
    * @example
-   * startWikiUpdateAnyway([{ kind: 'last-run', endedAtMs: 1_790_000_000_000 }], refusedAttempt)
+   * startWikiUpdateAnyway([{ kind: 'last-run', endedAtMs: 1_790_000_000_000 }], refusedAttempt, { host: 'claude' })
    */
   const startWikiUpdateAnyway = (
     leftovers: WikiLeftover[],
-    refusedAttempt?: Promise<void>,
-    confirmedProjectRoot?: string,
-    confirmedOutputDirectory?: string,
+    refusedAttempt: Promise<void> | undefined,
+    confirmed: ConfirmedWikiStart,
   ): void => {
     // The refused attempt may still be unwinding when the button is pressed; the override is a start of its own, after it.
     Promise.resolve(attemptToAwaitBeforeOverride(refusedAttempt))
       .catch(() => undefined)
-      .then(() =>
-        updateDeepWiki(
-          leftovers,
-          true,
-          confirmedProjectRoot,
-          confirmedOutputDirectory,
-        ),
-      )
+      .then(() => updateDeepWiki(leftovers, true, confirmed))
       .catch((error: unknown) => {
         void showNotice(
           'error',
@@ -4733,13 +4721,10 @@ export function activate(
       >
     | ClaimedWikiRunMarker
   > => {
-    const persistedEditorHost = watchedPanelEditorHost(host)
     const claim = await claimWikiMarkerForStart(outputDirectory, {
       pid: process.pid,
       windowId: wikiWindowId,
-      // Older releases recognize only 'vscode' | 'cursor'; Antigravity and Devin Desktop write host: 'vscode' with optional editorHost so older windows still honor their live marker and reservation while current windows display the exact editor.
-      host: host === 'cursor' ? 'cursor' : 'vscode',
-      ...(persistedEditorHost ? { editorHost: persistedEditorHost } : {}),
+      ...wikiMarkerHostFields(host),
       startedAtMs,
       // An update's marker stays as earlier versions wrote it.
       ...(runKind === 'generate' ? { runKind } : {}),
@@ -4758,12 +4743,13 @@ export function activate(
         ? {
             watchEndedAtMs: ownReservation.watchEndedAtMs,
             runKind: ownReservation.runKind,
+            host: ownReservation.host,
           }
         : undefined)
     return { ...claim, takenOver }
   }
   /**
-   * Leaves the marker of a start that was refused after its claim: it is removed, or, when the claim took a stopped watch's reservation over, written back as that marker was (its owner, the watch's end and its run's kind) and registered as this window's reservation again ({@link registerWikiReservation}); the change is retried like every change of the marker ({@link changeWikiMarker}).
+   * Leaves the marker of a start that was refused after its claim: it is removed, or, when the claim took a stopped watch's reservation over, written back as that marker was (its owner, its chat, the watch's end and its run's kind) and registered as this window's reservation again ({@link registerWikiReservation}); the change is retried like every change of the marker ({@link changeWikiMarker}).
    * @param outputDirectory - The Wiki output the start claimed.
    * @param claim - The start's claimed marker.
    * @example await leaveWikiMarkerOfRefusedStart('/repo/.codebook/wiki', start.claim)
@@ -4777,7 +4763,7 @@ export function activate(
       await changeWikiMarker(outputDirectory, claim.release)
       return
     }
-    // The reservation keeps its end, its run's kind and its owner, so its bound is the one it had.
+    // The reservation keeps its end, its run's kind, its chat and its owner, so its bound is the one it had.
     await changeWikiMarker(outputDirectory, () =>
       claim.reserve(takenOver.watchEndedAtMs, takenOver),
     )
@@ -4786,10 +4772,7 @@ export function activate(
       release: claim.release,
       watchEndedAtMs: takenOver.watchEndedAtMs,
       runKind: takenOver.runKind,
-      // Keep the host of the run that left it (such as Antigravity, Devin Desktop or Claude Code) when restoring this window's own reservation so window close preserves it.
-      ...(takenOver.replacedMarker === undefined
-        ? { host: lastWikiRuns.get(outputDirectory)?.host ?? wikiHost }
-        : {}),
+      host: takenOver.host,
       // Another window's marker was read from the disk under the claim; this window's own reservation names none.
       isWrittenBack: takenOver.replacedMarker !== undefined,
     })
@@ -4798,7 +4781,7 @@ export function activate(
    * Makes the checks of a start once, for one generation of the Wiki: those of the Wiki folder ({@link inspectWikiToUpdate}), another window's marker, an earlier chat's leftover ({@link findUnacknowledgedWikiLeftover}), and last the claim of the marker; called by {@link checkWikiUpdateStart}, a second time when a publish landed while the first look ran.
    * @param projectRoot - Canonical opened project.
    * @param wikiOutput - Resolved Wiki folder and its label.
-   * @param host - Editor host that was asked.
+   * @param confirmed - What the learner settled for this start, its chat included; "Update anyway" carries it on.
    * @param acknowledgedLeftovers - The leftovers "Update anyway" passed so far ({@link checkWikiUpdateStart}).
    * @returns
    * - The start may go ahead: what the run begins with; the Wiki's marker is claimed for it
@@ -4806,17 +4789,16 @@ export function activate(
    * - A publish landed while the checks ran: `published-meanwhile`, with nothing recorded and no marker claimed
    * @throws What a check threw (a manifest of another checkout, a file system error).
    * @example
-   * await lookAtWikiStart('/repo', wikiOutput, 'vscode', []) // => 'published-meanwhile'
+   * await lookAtWikiStart('/repo', wikiOutput, { host: 'vscode' }, []) // => 'published-meanwhile'
    */
   const lookAtWikiStart = async (
     projectRoot: string,
     wikiOutput: WikiUpdateOutput,
-    host: WikiUpdateHost,
+    confirmed: ConfirmedWikiStart,
     acknowledgedLeftovers: readonly WikiLeftover[],
-    confirmedProjectRoot?: string,
-    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined | 'published-meanwhile'> => {
     const { outputDirectory } = wikiOutput
+    const { host } = confirmed
     const wikiToUpdate = await inspectWikiToUpdate(
       projectRoot,
       wikiOutput,
@@ -4830,12 +4812,7 @@ export function activate(
       acknowledgedLeftovers,
       'update',
       (leftovers, refusedAttempt) =>
-        startWikiUpdateAnyway(
-          leftovers,
-          refusedAttempt,
-          confirmedProjectRoot,
-          confirmedOutputDirectory,
-        ),
+        startWikiUpdateAnyway(leftovers, refusedAttempt, confirmed),
     )
     // Another window's run, which nothing overrides, or an earlier chat's leftover, which "Update anyway" passes.
     if (inTheWay)
@@ -4876,38 +4853,34 @@ export function activate(
    *
    * @param projectRoot - Canonical opened project.
    * @param wikiOutput - Resolved Wiki folder and its label.
-   * @param host - Editor host that was asked.
+   * @param confirmed - What the learner settled for this start, its chat included.
    * @param acknowledgedLeftovers - The leftovers named by the refusals on which the learner chose "Update anyway", one press after the other: each press adds what its refusal named (one chat's leftovers); empty for an ordinary press. Only a leftover equal to one of them ({@link isAcknowledgedWikiLeftover}) lets the start go on; every other leftover, there already or appeared since, refuses it with a notice of its own, and another window's running update refuses it whatever was pressed.
    * @returns
    * - The start may go ahead: what the run begins with; the Wiki's marker is claimed for it
    * - The start was refused or nothing needs updating: undefined, after the state was recorded and the learner told
    * @throws What a check threw (a manifest of another checkout, a file system error); the caller records it as a failed start.
    * @example
-   * const start = await checkWikiUpdateStart('/repo', { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, 'vscode', [])
+   * const start = await checkWikiUpdateStart('/repo', { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, { host: 'vscode' }, [])
    */
   const checkWikiUpdateStart = async (
     projectRoot: string,
     wikiOutput: WikiUpdateOutput,
-    host: WikiUpdateHost,
+    confirmed: ConfirmedWikiStart,
     acknowledgedLeftovers: readonly WikiLeftover[],
-    confirmedProjectRoot?: string,
-    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined> => {
     for (const isLastAttempt of [false, true]) {
       const look = await lookAtWikiStart(
         projectRoot,
         wikiOutput,
-        host,
+        confirmed,
         acknowledgedLeftovers,
-        confirmedProjectRoot,
-        confirmedOutputDirectory,
       )
       // A start that may go ahead, or one that was refused or found nothing to update, ends the checks; only a publish that landed meanwhile asks for another look.
       if (look !== 'published-meanwhile') return look
       // A second publish while the checks ran leaves no generation to check.
       if (isLastAttempt)
         return refuseWikiStart(
-          host,
+          confirmed.host,
           wikiOutput,
           'This Wiki was published again while Codebook checked it. Press Update LLM Wiki again.',
         )
@@ -5248,11 +5221,10 @@ export function activate(
     folderGeneration: startContext.folderGeneration,
     devinRemovalsBefore: startContext.devinRemovalsBefore,
   })
-  /** Resolves the opened project, its Wiki folder with the label the learner reads, and the editor host, for a run's start. @example await wikiRunPlace() // => { projectRoot: '/repo', wikiOutput: { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, host: 'vscode' } */
+  /** Resolves the opened project and its Wiki folder with the label the learner reads, for a run's start. @example await wikiRunPlace() // => { projectRoot: '/repo', wikiOutput: { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' } } */
   const wikiRunPlace = async (): Promise<{
     projectRoot: string
     wikiOutput: WikiUpdateOutput
-    host: WikiUpdateHost
   }> => {
     const { projectRoot, outputDirectory } = await wikiLocation()
     return {
@@ -5261,32 +5233,28 @@ export function activate(
         outputDirectory,
         outputLabel: wikiOutputLabel(projectRoot, outputDirectory),
       },
-      host: wikiHost,
     }
   }
-  /** Resolves the opened project, Wiki folder, and editor host, refusing the update when a browser-confirmed checkout or destination folder no longer matches the active workspace. */
-  const wikiRunPlaceFor = async (
-    confirmedProjectRoot?: string,
-    confirmedOutputDirectory?: string,
-  ) => {
+  /** Resolves the opened project and Wiki folder, refusing the update when a browser-confirmed checkout or destination folder no longer matches the active workspace. */
+  const wikiRunPlaceFor = async (confirmed?: ConfirmedWikiStart) => {
     const place = await wikiRunPlace()
     if (
-      confirmedProjectRoot !== undefined &&
-      place.projectRoot !== confirmedProjectRoot
+      confirmed?.projectRoot !== undefined &&
+      place.projectRoot !== confirmed.projectRoot
     )
       throw new Error('The Wiki update link belongs to another checkout.')
     if (
-      confirmedOutputDirectory !== undefined &&
-      place.wikiOutput.outputDirectory !== confirmedOutputDirectory
+      confirmed?.outputDirectory !== undefined &&
+      place.wikiOutput.outputDirectory !== confirmed.outputDirectory
     ) {
       // Record the refusal against the confirmed output folder so the browser tab serving that Wiki receives the failure instead of idle.
       refuseWikiStart(
-        place.host,
+        confirmed.host,
         {
-          outputDirectory: confirmedOutputDirectory,
+          outputDirectory: confirmed.outputDirectory,
           outputLabel: wikiOutputLabel(
             place.projectRoot,
-            confirmedOutputDirectory,
+            confirmed.outputDirectory,
           ),
         },
         'The Wiki output folder changed while you confirmed the update. Press Update LLM Wiki again to confirm the new destination.',
@@ -5350,13 +5318,11 @@ export function activate(
     else if (host === 'claude')
       await prepareManagedSkillForUpdate(start, host, wikiOutput, 'claude')
   }
-  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmedProjectRoot - When started from a browser `/update` link, the canonical checkout root confirmed by the learner so the update target is bound to it directly. @param confirmedOutputDirectory - When started from a browser `/update` link, the resolved Wiki output folder shown when the modal opened so a setting change while the modal was open requires fresh confirmation. @param confirmedHost - When started from a browser `/update` link, the chat the modal named. @example await updateDeepWiki() */
+  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmed - What the learner settled before: the chat a refused start or the modal named and, from a browser `/update` link, the checkout root and the resolved output folder the modal showed, so a change of either since is refused. Without it the chat is chosen here. @example await updateDeepWiki() */
   const updateDeepWiki = (
     acknowledgedLeftovers: readonly WikiLeftover[] = [],
     isChoiceCarried = false,
-    confirmedProjectRoot?: string,
-    confirmedOutputDirectory?: string,
-    confirmedHost?: WikiUpdateHost,
+    confirmed?: ConfirmedWikiStart,
   ): Promise<void> =>
     runWikiAttempt(
       'update',
@@ -5366,13 +5332,10 @@ export function activate(
           antigravity: antigravityRemovalsConfirmed,
           devin: devinRemovalsBegun,
         }
-        const place = await wikiRunPlaceFor(
-          confirmedProjectRoot,
-          confirmedOutputDirectory,
-        )
+        const place = await wikiRunPlaceFor(confirmed)
         if (!place) return
         const { projectRoot, wikiOutput } = place
-        const host = confirmedHost ?? (await chooseWikiRunHost())
+        const host = confirmed?.host ?? (await chooseWikiRunHost())
         // The learner dismissed the question which chat takes the request.
         if (host === undefined) return
         // Fail fast before checking files or claiming a marker if the chat cannot take the request (an Antigravity or Devin Desktop build without its panel commands, a Claude Code extension that is not set up).
@@ -5386,10 +5349,8 @@ export function activate(
           start = await checkWikiUpdateStart(
             projectRoot,
             wikiOutput,
-            host,
+            { ...confirmed, host },
             acknowledgedLeftovers,
-            confirmedProjectRoot,
-            confirmedOutputDirectory,
           )
         } catch (error) {
           // The page waits for this start; a check that threw must reach it as a failed start with the reason, not as silence, and the Output record names it as every refused start's does.
@@ -5482,24 +5443,29 @@ export function activate(
       () => undefined,
     )
   }
-  /** Starts the generation again when the learner presses "Generate anyway", with only the leftovers the refusals named passed, after the refused attempt has settled; another start or run of this window at the press meets it as any press does, never queued behind it. A start that throws is told and recorded as a refusal ({@link refuseThrownWikiGenerate}). @param leftovers - The leftovers of the earlier presses and of this refusal. @param refusedAttempt - The start whose refusal showed the button. @example startWikiGenerateAnyway([{ kind: 'last-run', endedAtMs: 1_790_000_000_000 }], refusedAttempt) */
+  /** Starts the generation again when the learner presses "Generate anyway", with only the leftovers the refusals named passed, after the refused attempt has settled; another start or run of this window at the press meets it as any press does, never queued behind it. A start that throws is told and recorded by {@link generateDeepWiki}. @param leftovers - The leftovers of the earlier presses and of this refusal. @param refusedAttempt - The start whose refusal showed the button. @param host - The chat that refused start had settled on, which gets the request. @example startWikiGenerateAnyway([{ kind: 'last-run', endedAtMs: 1_790_000_000_000 }], refusedAttempt, 'claude') */
   const startWikiGenerateAnyway = (
     leftovers: WikiLeftover[],
-    refusedAttempt?: Promise<void>,
+    refusedAttempt: Promise<void> | undefined,
+    host: WikiUpdateHost,
   ): void => {
     Promise.resolve(attemptToAwaitBeforeOverride(refusedAttempt))
       .catch(() => undefined)
-      .then(() => generateDeepWiki(leftovers, true))
-      .catch(refuseThrownWikiGenerate)
+      .then(() => generateDeepWiki(leftovers, true, host))
+      // The generation told and recorded its own failure.
+      .catch(() => undefined)
   }
   /**
-   * Tells and records a generation's start that threw (a link on the folder's path, an unwritable folder, the Cursor skill's conflict, a read that failed) as a refusal ({@link refuseWikiGenerate}); called by Codebook: Generate LLM Wiki and by Generate anyway, so both say it in one sentence and both leave the Output record.
+   * Tells and records a generation's start that threw (a link on the folder's path, an unwritable folder, the Cursor skill's conflict, a read that failed) as a refusal ({@link refuseWikiGenerate}); called by {@link generateDeepWiki}, so the command and Generate anyway say it in one sentence and both leave the Output record.
    * @param error - What the start threw.
-   * @example await refuseThrownWikiGenerate(new Error('EACCES: permission denied'))
+   * @param host - The chat of that start.
+   * @example await refuseThrownWikiGenerate(new Error('EACCES: permission denied'), 'vscode')
    */
-  const refuseThrownWikiGenerate = async (error: unknown): Promise<void> => {
-    const { host, wikiOutput } = await wikiRunPlace().catch(() => ({
-      host: wikiHost,
+  const refuseThrownWikiGenerate = async (
+    error: unknown,
+    host: WikiUpdateHost,
+  ): Promise<void> => {
+    const { wikiOutput } = await wikiRunPlace().catch(() => ({
       wikiOutput: { outputDirectory: '', outputLabel: '' },
     }))
     refuseWikiGenerate(host, wikiOutput, thrownMessage(error))
@@ -5799,23 +5765,28 @@ export function activate(
    * Starts a first LLM Wiki generation from Codebook's entry (Codebook: Generate LLM Wiki), coalescing repeated presses: the start's checks, the confirmation, the folder, the agent and the marker ({@link startWikiGenerate}), then the run of kind `generate` ({@link launchWikiRun}) with the generate request ({@link buildWikiGeneratePrompt}).
    * @param acknowledgedLeftovers - Given when the learner pressed "Generate anyway": the leftovers named by the refusals it was pressed on, which alone are ignored.
    * @param isChoiceCarried - Whether the press carries the learner's choice (Generate anyway), which a start under way would not apply ({@link runWikiAttempt}).
-   * @throws What a start threw (a link on the folder's path, an unwritable parent folder, the Cursor skill's conflict); no marker is left.
+   * @param confirmedHost - The chat the refused start had settled on (Generate anyway); chosen here when omitted.
+   * @throws What a start threw (a link on the folder's path, an unwritable parent folder, the Cursor skill's conflict), after it was told and recorded ({@link refuseThrownWikiGenerate}); no marker is left.
    * @example await generateDeepWiki()
    */
   const generateDeepWiki = (
     acknowledgedLeftovers: readonly WikiLeftover[] = [],
     isChoiceCarried = false,
-  ): Promise<void> =>
-    runWikiAttempt(
+    confirmedHost?: WikiUpdateHost,
+  ): Promise<void> => {
+    // The chat a start that throws is recorded with: the window's own until this start settled on one.
+    let askedHost = confirmedHost ?? wikiHost
+    return runWikiAttempt(
       'generate',
       async () => {
         const startFolderGeneration = workspaceFolderGeneration
         const antigravityRemovalsBefore = antigravityRemovalsConfirmed
         const devinRemovalsBefore = devinRemovalsBegun
         const { projectRoot, wikiOutput } = await wikiRunPlace()
-        const host = await chooseWikiRunHost()
+        const host = confirmedHost ?? (await chooseWikiRunHost())
         // The learner dismissed the question which chat takes the request.
         if (host === undefined) return
+        askedHost = host
         // Refuse cleanly before modal confirmation or marker claim if the chat cannot take the request: an Antigravity or Devin Desktop build without its panel commands (bounded so stalled discovery never blocks retries), a Claude Code extension that is not set up.
         const unavailable = await checkWikiPanelUnavailable('generate', host)
         if (unavailable !== undefined) {
@@ -5835,7 +5806,8 @@ export function activate(
               outputDirectory,
               acknowledgedLeftovers,
               'generate',
-              startWikiGenerateAnyway,
+              (leftovers, refusedAttempt) =>
+                startWikiGenerateAnyway(leftovers, refusedAttempt, host),
             ),
           confirm: () => confirmWikiGenerate(projectRoot, wikiOutput, host),
           openLocationSetting: async () =>
@@ -5898,7 +5870,7 @@ export function activate(
             ).then(
               (choice) => {
                 if (choice === UPDATE_WIKI_ACTION)
-                  startWikiUpdateAnyway([], offeringAttempt)
+                  startWikiUpdateAnyway([], offeringAttempt, { host })
               },
               () => undefined,
             )
@@ -5940,7 +5912,11 @@ export function activate(
         )
       },
       isChoiceCarried,
-    )
+    ).catch(async (error: unknown) => {
+      await refuseThrownWikiGenerate(error, askedHost)
+      throw error
+    })
+  }
   /** Builds the agent-access warning detail and resolved destination shown before confirming a browser-triggered Wiki update. */
   const wikiUpdateUriAccessSummary = async (
     projectRoot: string,
@@ -6003,7 +5979,7 @@ export function activate(
     // Re-check workspace ownership before coalescing with any existing run in runWikiAttempt, and keep wikiRunPlaceFor bound to both projectRoot and outputDirectory for fresh starts.
     if ((await realpath(requireWorkspace())) !== projectRoot)
       throw new Error('The Wiki update link belongs to another checkout.')
-    await updateDeepWiki([], false, projectRoot, outputDirectory, host)
+    await updateDeepWiki([], false, { host, projectRoot, outputDirectory })
   }
   /** Handles `/update` browser links: verifies checkout ownership first, records the truthful refusal directly when this Antigravity build lacks its Agent-panel hand-over commands (never invoking the unconfirmed update starter), and otherwise asks for modal confirmation. */
   const handleWikiUpdateUri = async (
@@ -6024,7 +6000,7 @@ export function activate(
     const unavailable = await checkWikiPanelUnavailable('update', host)
     if (unavailable !== undefined) {
       await runWikiAttempt('update', async () => {
-        const place = await wikiRunPlaceFor(projectRoot)
+        const place = await wikiRunPlaceFor({ host, projectRoot })
         if (!place) return
         refuseWikiStart(host, place.wikiOutput, unavailable)
       })
@@ -6508,15 +6484,7 @@ export function activate(
     registerCommand(WIKI_CHAT_WATCH_CANCEL_COMMAND, () => {
       cancelShownWikiChatWatch?.()
     }),
-    registerCommand(GENERATE_DEEP_WIKI_COMMAND, async () => {
-      try {
-        await generateDeepWiki()
-      } catch (error) {
-        // A start that threw (a link on the folder's path, an unwritable folder, the Cursor skill's conflict) is told like a refusal, with its record.
-        await refuseThrownWikiGenerate(error)
-        throw error
-      }
-    }),
+    registerCommand(GENERATE_DEEP_WIKI_COMMAND, () => generateDeepWiki()),
     // Stops this window's run, generation or update: a VS Code watch, also while it still waits for the chat's first sign, or the Cursor agent. The chat itself is not stopped.
     registerCommand(CANCEL_WIKI_RUN_COMMAND, cancelWikiRun),
     registerCommand(SHOW_WIKI_OUTPUT_COMMAND, () => {
