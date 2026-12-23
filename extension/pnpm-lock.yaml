@@ -207,8 +207,8 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       devtools-protocol:
-        specifier: 0.0.1778351
-        version: 0.0.1778351
+        specifier: 0.0.1778591
+        version: 0.0.1778591
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -222,14 +222,14 @@ importers:
         specifier: 3.59.1
         version: 3.59.1
       lint-staged:
-        specifier: 17.7.0
-        version: 17.7.0
+        specifier: 17.7.1
+        version: 17.7.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3
       webpack:
-        specifier: 5.114.1
-        version: 5.114.1(esbuild@0.28.2)
+        specifier: 5.114.2
+        version: 5.114.2(esbuild@0.28.2)
       xml2js:
         specifier: 0.6.2
         version: 0.6.2
@@ -1257,8 +1257,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devtools-protocol@0.0.1778351:
-    resolution: {integrity: sha512-5OnXmMeyq6xDymZ0pUUU1oQ8hBFb9Rle3LhPWBuXj7POCmMr+3WSoUikA/1uC7IR7JslyEI7+T9BodrPe5yy4g==}
+  devtools-protocol@0.0.1778591:
+    resolution: {integrity: sha512-IQYSeGC0xn+izmVtyvpNzgvsPZsT2TqFZtBTuGhhG6EDe+HBHDiMhQfHLWoRQMMz1kq2upmB5q3WIkPmL5fB+Q==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -1690,8 +1690,8 @@ packages:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
 
-  lint-staged@17.7.0:
-    resolution: {integrity: sha512-Sd6NxkMgy7tSRicpCTSUWxnE6gIdAdaZvHGqo/AVlhkosx5YbN+TGAY5Vz8qMn/4KKTceXRQidrkYd6paMybRw==}
+  lint-staged@17.7.1:
+    resolution: {integrity: sha512-JdwpDBcnWeHQY1XLVQVErxcpt5ty2s0u4gAEQ36n8GuJIa32R6w9FDg6uRJlPHt9jPigKHpM/TQkpWqkTvxj5Q==}
     engines: {node: '>=22.22.1'}
     hasBin: true
 
@@ -2202,8 +2202,8 @@ packages:
     resolution: {integrity: sha512-b4GEBcvmxmkU8v5be9hcdtEKgV7TvtToOhCR/RZN2yqA5M02lAH00v1f7JzUhhmgcsrXFQXOYIeyHzdhHzItvQ==}
     engines: {node: '>=10.13.0'}
 
-  webpack@5.114.1:
-    resolution: {integrity: sha512-4Qn2TjFK4qojchebykPuxbCMuivN1Ohzr7TtjfsnAsILgHoLBEhEXySI5TaHItJwJMpeyzXcMr889+tRVl5TSg==}
+  webpack@5.114.2:
+    resolution: {integrity: sha512-2AQAmMaht1vlg1IVmge7XN4NHKCLjSy4WxrvfmKRODUksGi/OpOJh8uHUzuGCLfk5dDdD5rYNwRIEt3vbXdsOA==}
     engines: {node: '>=10.13.0'}
     hasBin: true
     peerDependencies:
@@ -3246,7 +3246,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devtools-protocol@0.0.1778351: {}
+  devtools-protocol@0.0.1778591: {}
 
   dunder-proto@1.0.1:
     dependencies:
@@ -3757,7 +3757,7 @@ snapshots:
       prelude-ls: 1.2.1
       type-check: 0.4.0
 
-  lint-staged@17.7.0:
+  lint-staged@17.7.1:
     dependencies:
       picomatch: 4.0.7
       string-argv: 0.4.0
@@ -3820,12 +3820,12 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
 
-  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2)):
+  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.2(esbuild@0.28.2)):
     dependencies:
       jest-worker: 27.5.1
-      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.2(esbuild@0.28.2))
       terser: 5.51.4
-      webpack: 5.114.1(esbuild@0.28.2)
+      webpack: 5.114.2(esbuild@0.28.2)
     optionalDependencies:
       esbuild: 0.28.2
 
@@ -3971,14 +3971,14 @@ snapshots:
 
   sax@1.6.1: {}
 
-  schema-utils@4.8.7(webpack@5.114.1(esbuild@0.28.2)):
+  schema-utils@4.8.7(webpack@5.114.2(esbuild@0.28.2)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.114.1(esbuild@0.28.2)
+      webpack: 5.114.2(esbuild@0.28.2)
 
   semver@7.8.5: {}
 
@@ -4215,7 +4215,7 @@ snapshots:
 
   webpack-sources@3.8.0: {}
 
-  webpack@5.114.1(esbuild@0.28.2):
+  webpack@5.114.2(esbuild@0.28.2):
     dependencies:
       '@types/estree': 1.0.9
       '@types/json-schema': 7.0.15
@@ -4228,8 +4228,8 @@ snapshots:
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2))
-      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.2(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.2(esbuild@0.28.2))
       tapable: 2.3.6
       watchpack: 2.6.4
       webpack-sources: 3.8.0
