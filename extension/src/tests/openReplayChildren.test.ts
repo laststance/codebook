@@ -37,7 +37,7 @@ async function replayedVariables(
     locals: { listed: locals },
     opened: new Map(),
   }
-  const { opened, shortened } = await openReplayChildren(
+  const { opened, cut } = await openReplayChildren(
     reads,
     async (reference, count) => {
       asked.push(reference)
@@ -52,7 +52,7 @@ async function replayedVariables(
       moreFrames: false,
       ...reads,
       opened,
-      shortened,
+      cut,
     },
     stop: { citedPath: 'Sources/Price.swift', hash: sha256('let a = 1\n') },
     citedSources: [{ path: 'Sources/Price.swift', text: 'let a = 1\n' }],
@@ -135,7 +135,7 @@ test('an array that a declared value opened is recorded with its first 16 elemen
   let clockMs = 0
 
   // Act
-  const { opened, shortened } = await openReplayChildren(
+  const { opened, cut } = await openReplayChildren(
     {
       locals: { listed: [variable('price', 'Price', 'Price', 3)] },
       opened: new Map([[2, [...rows, raw]]]),
@@ -146,9 +146,10 @@ test('an array that a declared value opened is recorded with its first 16 elemen
   )
 
   // Assert
-  assert.equal(opened.get(2)?.length, 16)
-  assert.equal(opened.get(2)?.at(-1)?.name, '[15]')
-  assert.deepEqual([...shortened], [[2, 601]])
+  assert.equal(opened.has(2), false)
+  assert.equal(cut.get(2)?.rows.length, 16)
+  assert.equal(cut.get(2)?.rows.at(-1)?.name, '[15]')
+  assert.equal(cut.get(2)?.total, 601)
 })
 
 // Protects from: a password saved because it is a field of a struct, or a value in a dictionary beside its key.
@@ -182,6 +183,119 @@ test('a secret field and the value beside a secret key are masked in the replay'
     '    key = "password"',
     '    value = [masked]',
   ])
+})
+
+/** A list of texts with the name of a secret at one place. */
+function textsNaming(place: number, count: number): DebugProtocol.Variable[] {
+  return Array.from({ length: count }, (_value, index) =>
+    variable(
+      `[${index}]`,
+      index === place ? '"password"' : `"word ${index}"`,
+      'String',
+    ),
+  )
+}
+
+// Protects from: a password that is masked while the run is live and saved readable, because the element that names it lies behind the first 16.
+test('an element that a later one names a secret is masked in the replay, whoever read the collection', async () => {
+  // Arrange
+  const words = textsNaming(20, 40)
+
+  // Act
+  const walked = await replayedVariables(
+    [variable('words', '40 values', '[String]', 2, 40)],
+    { 2: words },
+  )
+  const { cut } = await openReplayChildren(
+    { locals: { listed: [] }, opened: new Map([[2, words]]) },
+    async () => [],
+  )
+
+  // Assert
+  assert.deepEqual(walked.lines.slice(0, 3), [
+    'words = 40 values (The first 16 of 40 elements were recorded.)',
+    '  [0] = [masked]',
+    '  [1] = [masked]',
+  ])
+  assert.equal(walked.lines.join().includes('word 5'), false)
+  assert.deepEqual(
+    [...(cut.get(2)?.secretIndexes ?? [])].slice(0, 3),
+    [0, 1, 2],
+  )
+})
+
+// Protects from: texts saved from a collection nobody read to its end, where the rest can name one of them a secret.
+test('of a long collection of texts that is not read whole no element is recorded, and the replay says why', async () => {
+  // Act
+  const texts = await replayedVariables(
+    [variable('words', '5,000 values', '[String]', 2, 5_000)],
+    { 2: textsNaming(4_000, 5_000) },
+  )
+  // The debugger stops answering after the first elements.
+  const mixed = await replayedVariables(
+    [variable('list', '300 values', '[Any]', 2, 300)],
+    {
+      2: Array.from({ length: 300 }, (_value, index) =>
+        variable(`[${index}]`, String(index), 'Int'),
+      ),
+    },
+  )
+
+  // Assert
+  assert.deepEqual(texts, {
+    lines: [
+      'words = 5,000 values (None of the 5,000 elements were recorded: Codebook could not check them all for names of secrets.)',
+    ],
+    asked: [2],
+  })
+  assert.deepEqual(mixed.lines, [
+    'list = 300 values (None of the 300 elements were recorded: Codebook could not check them all for names of secrets.)',
+  ])
+})
+
+// Protects from: a long list of structs or a long dictionary that shows nothing, although its type says that no element is a text.
+test('a long collection of one closed type is recorded from its first elements alone', async () => {
+  // Arrange
+  const rules = Array.from({ length: 5_000 }, (_value, index) =>
+    variable(`[${index}]`, 'main.Rule', 'main.Rule', 100 + index),
+  )
+  const prices = Array.from({ length: 5_000 }, (_value, index) =>
+    variable(
+      `[${index}]`,
+      '(key: String, value: Int)',
+      '(key: String, value: Int)',
+    ),
+  )
+
+  // Act
+  const { lines, asked } = await replayedVariables(
+    [
+      variable('rules', '5,000 values', '[main.Rule]', 2, 5_000),
+      variable('prices', '5,000 pairs', '[String : Int]', 3, 5_000),
+    ],
+    {
+      2: rules,
+      3: prices,
+      ...Object.fromEntries(
+        rules.map((_rule, index) => [
+          100 + index,
+          [variable('percent', String(index), 'Int')],
+        ]),
+      ),
+    },
+  )
+
+  // Assert
+  assert.equal(
+    lines[0],
+    'rules = 5,000 values (The first 16 of 5,000 elements were recorded.)',
+  )
+  assert.equal(lines[2], '    percent = 0')
+  assert.equal(
+    lines[33],
+    'prices = 5,000 pairs (The first 16 of 5,000 elements were recorded.)',
+  )
+  assert.deepEqual(asked.slice(0, 2), [2, 3])
 })
 
 // Protects from: a stop that is lost, or a run that waits, because one value cannot be opened.

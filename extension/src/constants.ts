@@ -2471,6 +2471,8 @@ export const LLDB_TEST_SCOPE_MAX_THREADS = 64
 export const LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS = 100
 /** How many of a collection's first elements a swift-test replay records. */
 export const SWIFT_REPLAY_MAX_ELEMENTS = 16
+/** The longest collection of texts a swift-test replay reads whole, to see whether an element behind the cut names one before it a secret; LLDB took under 2 ms for an element when measured, and a longer one is not recorded. */
+export const SWIFT_REPLAY_MAX_JUDGED_ELEMENTS = 256
 /** How many levels below a local a swift-test replay opens: a struct's fields, their fields, and once more for the entries of a dictionary. */
 export const SWIFT_REPLAY_CHILD_LEVELS = 3
 /** The most reads one stop asks for its replay, and how long they may take in all; each took 3 to 20 ms when measured. */
