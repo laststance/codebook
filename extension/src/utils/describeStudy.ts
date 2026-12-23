@@ -1,7 +1,6 @@
 import type { ConfiguredStudy } from '../configuredStudySchemas'
 import {
   CONFIGURED_CAPTURE_PHASES,
-  NO_STUDY_ITEM_ID,
   OPERATIONS_CONFIG_VERSION,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
@@ -12,6 +11,7 @@ import type { RetainedStudySelection } from '../retainedStudySchemas'
 import type { RuntimeAction } from '../runtime'
 
 import { configuredStops } from './configuredStops'
+import { isNoStudySelection } from './isNoStudySelection'
 
 export type StudyDescriptor = {
   title: string
@@ -80,10 +80,7 @@ export function describeStudy(input: DescriptorInput): StudyDescriptor {
         `repository/${input.configuration.book.bookId}/${input.configuration.book.nodeId}`)
       : input.itemId
   const descriptor = 'descriptor' in input ? input.descriptor : undefined
-  const unprepared =
-    !configuration && itemId === NO_STUDY_ITEM_ID
-      ? NO_STUDY
-      : UNPREPARED_ARTICLE
+  const unprepared = isNoStudySelection(input) ? NO_STUDY : UNPREPARED_ARTICLE
   // Versions 2 and 3 name the first stop's participant.
   const participant =
     configuration && configuration.version !== 1

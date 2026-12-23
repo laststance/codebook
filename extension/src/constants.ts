@@ -1045,7 +1045,7 @@ export const PANE_TOOK_CHOSEN_EDITOR_FOCUS_MESSAGE =
  * @example void showPlainNotice(vscode.window, 'information', APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE)
  */
 export const APPLICATION_GROUP_TOOK_KEYBOARD_MESSAGE =
-  'Codebook opened its Application pane in a new editor group, and that group has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.'
+  'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.'
 /**
  * What the reader tells the learner, once in an editor session, when a Study selection an agent asked for through codebook_presentation placed its panes in the only editor part (VS Code, and Cursor while its Agent chat is a pane of the secondary side bar): the placement gives the captured source the keyboard to hold its own panes against a learner's newer input, and the place the selection found the keyboard in reads the same whether it was a file or the chat view, so Codebook gives the keyboard to no file it cannot prove and says where it is (Cycle 0046 row 613). The learner's own selection (the Study pane's control, a command) returns the keyboard to the active editor as before.
  * @example void showPlainNotice(vscode.window, 'information', AGENT_SELECTION_TOOK_KEYBOARD_MESSAGE)
@@ -2216,7 +2216,7 @@ export const BOOK_FILE_LIMIT_BYTES = 8_388_608
 export const BOOK_PREPARE_TIMEOUT_MS = 20_000
 export const BOOK_SOURCE_CONCURRENCY = 4
 export const REPOSITORY_BROWSER_PROFILE = 'repository-browser'
-/** The item the reader selects while no study is shown: no article stands behind it, so nothing about it can be unavailable. */
+/** The item the reader selects while no study is shown. A study may name an article with the same id, so {@link isNoStudySelection} tells the two apart. */
 export const NO_STUDY_ITEM_ID = 'repository/workspace/overview'
 /** The `repository-browser` adapters a version 1 or 2 configuration may name; `adapter` stays the Next default for older readers. */
 export const REPOSITORY_BROWSER_ADAPTERS = [

@@ -389,6 +389,7 @@ import { isCurrentRunRememberedWhileClosed } from './utils/isCurrentRunRemembere
 import { isDiffTabOfDocument } from './utils/isDiffTabOfDocument'
 import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
 import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
+import { isNoStudySelection } from './utils/isNoStudySelection'
 import { isProportionalEditorLayout } from './utils/isProportionalEditorLayout'
 import { isSameEditorLayoutShape } from './utils/isSameEditorLayoutShape'
 import { isShownRefusal } from './utils/isShownRefusal'
@@ -13633,10 +13634,13 @@ export class StudyWorkspace {
       return
     const itemId = this.selection.itemId,
       lifetime = this.lifetime
+    // Without an open study the outline lists no article to select; the next article is selected even when it has the same id.
+    if (isNoStudySelection(this.selection)) {
+      this.lastOutlineSelection = undefined
+      return
+    }
     if (this.lastOutlineSelection === itemId) return
     this.lastOutlineSelection = itemId
-    // Without an open study the outline lists no article to select.
-    if (itemId === NO_STUDY_ITEM_ID) return
     const isCurrent = () =>
       !this.closing &&
       !this.disposed &&
@@ -17180,7 +17184,9 @@ export class StudyWorkspace {
     readonly mainGroupCount: number
   }): vscode.TabGroup | undefined {
     const studySource = this.openStudySourceGroup()
-    if (studySource) return studySource
+    // A source the learner moved into a window of its own is no column beside the terminal.
+    if (studySource && studySource.viewColumn <= state.mainGroupCount)
+      return studySource
     if (!this.stopFileDestinationApplies(state.onlyEditorPart)) return undefined
     const terminalGroup = this.findTabGroupByIdentity(state.identity)
     if (!terminalGroup) return undefined

@@ -454,6 +454,57 @@ for (const host of ['Visual Studio Code', 'Cursor'])
     }
   })
 
+// protects=a learner who moved the captured source into a window of its own loses the keyboard to that window at every run (Codex on Cycle 0192): only a column of the main editor may take a run's stop files.
+test('a run beside a Study whose source stands in a floating window does not focus that window', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  harness.acknowledgeContext()
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  harness.focusMutableDraft('actions.ts', 1)
+  let terminal: RunOutputTerminal | undefined
+  try {
+    await harness.reader.open()
+    harness.addFloatingEditorWindow(['notes.ts'])
+    const floatingColumn = harness.groups.length
+    harness.moveSource(floatingColumn)
+
+    // Act
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    terminal = new RunOutputTerminal({
+      name: 'Codebook · Test output 12345678',
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    const commandsBefore = harness.commands.length
+    await placement.finalizeAfterOpen(
+      undefined,
+      'Codebook · Test output 12345678',
+    )
+
+    // Assert
+    assert.equal(floatingColumn, 4)
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBefore)
+        .filter((command) =>
+          /^workbench\.action\.focus\w+EditorGroup$/.test(command),
+        ),
+      // The first group is focused for its lock; the floating window's fourth group is not.
+      ['workbench.action.focusFirstEditorGroup'],
+    )
+  } finally {
+    terminal?.dispose()
+    await harness.close()
+  }
+})
+
 // protects=a learner who had two editor groups open before the Study gets a fourth column that stays after the run (Codex on Cycle 0192): the Study's source stands in the learner's own second group, which Codebook may not give up.
 test("a run beside a Study that uses the learner's own two groups leaves those columns as they were", async () => {
   // Arrange
