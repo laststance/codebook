@@ -106,6 +106,7 @@ test('a project without a Git repository publishes without the list', async (con
 
   // Assert
   assert.equal('codeLeftOut' in publish, false)
+  assert.equal('codeLeftOutUnchecked' in publish, false)
 })
 
 // Value: protects=every named path can be indexed, so the list can become empty; fails_when=a new file is missing from it, or a deleted file, a submodule folder named like code or a link out of the project stands in it; no_claim=sparse checkouts and merge conflicts (codeLeftOutOf's own tests)
@@ -139,6 +140,75 @@ test('the list names new files and leaves out paths that are no file of the proj
   ])
 })
 
+// Value: protects=a code file whose name begins with a space is named as it is, also when Git lists it first; fails_when=the space at the edge of Git's whole answer is trimmed, so another name is looked for and the file is told nowhere; no_claim=names that hold a line end
+test('a left-out file whose name begins with a space is named with the space', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const root = candidate.projectRoot
+  execFileSync('git', ['init', '-q'], { cwd: root })
+  await writeFile(join(root, ' App.swift'), 'struct App {}\n')
+
+  // Act
+  const { codeLeftOut } = await publishWiki({ ...candidate, renderOnly: true })
+
+  // Assert
+  assert.deepEqual(codeLeftOut, {
+    count: 3,
+    paths: [' App.swift', 'hud/Bar.swift', 'scripts/dw'],
+  })
+})
+
+// Value: protects=the agent does not take an unfinished look for a complete Wiki; fails_when=a Git that ran into the time or the output limit, failed or is missing answers like a Wiki that leaves nothing out, or refuses the publish; no_claim=that the agent compares the files itself
+for (const { when, git, sentence } of [
+  {
+    when: 'runs longer than three seconds',
+    git: '#!/bin/sh\nexec /bin/sleep 30\n',
+    sentence:
+      "Git did not list the repository's files within 3 seconds, so code files that the Wiki leaves out were not looked for.",
+  },
+  {
+    when: 'lists more than 16 MiB of names',
+    git: '#!/bin/sh\nexec /usr/bin/yes a-long-file-name\n',
+    sentence:
+      'Git listed more than 16 MiB of file names, so code files that the Wiki leaves out were not looked for.',
+  },
+  {
+    when: 'fails in the repository',
+    git: "#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n",
+    sentence:
+      "Git could not list the repository's files, so code files that the Wiki leaves out were not looked for.",
+  },
+  {
+    when: 'is not on PATH',
+    git: undefined,
+    sentence:
+      'Git was not found on PATH, so code files that the Wiki leaves out were not looked for.',
+  },
+])
+  test(`the answer says that left-out code was not looked for when Git ${when}, and the Wiki is published`, async (context) => {
+    // Arrange: the only folder of PATH holds the Git of this case.
+    const candidate = await candidateOf(context, FILES)
+    const programs = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-wiki-git-')),
+    )
+    const path = process.env.PATH
+    context.after(async () => {
+      process.env.PATH = path
+      await rm(programs, { recursive: true, force: true })
+    })
+    if (git !== undefined)
+      await writeFile(join(programs, 'git'), git, { mode: 0o755 })
+    process.env.PATH = programs
+
+    // Act
+    const publish = await publishWiki(candidate)
+
+    // Assert
+    assert.equal(publish.codeLeftOutUnchecked, sentence)
+    assert.equal('codeLeftOut' in publish, false)
+    assert.equal(publish.publishedFiles > 0, true)
+  })
+
 // Value: protects=a cloned repository cannot have its own program run in Git's place, also when PATH names its folder through a link; fails_when=the publisher starts it; no_claim=a program the learner put into another folder of PATH
 test('a git program that lies in the project is never started', async (context) => {
   // Arrange
@@ -158,9 +228,10 @@ test('a git program that lies in the project is never started', async (context) 
     environment: {
       PATH: [join(root, 'bin'), join(links, 'bin'), 'bin'].join(':'),
     },
-    run: async (program, args) => {
-      if (args.includes('ls-files')) started.push(program)
-      return undefined
+    run: async () => undefined,
+    runWhole: async (program) => {
+      started.push(program)
+      return { error: null, stdout: '', stderr: '' }
     },
   }
 
@@ -179,10 +250,10 @@ test('Git lists the files without the repository fsmonitor and without fetching'
   const system = {
     platform: process.platform,
     environment: process.env,
-    run: async (_program, args, environment) => {
-      if (args.includes('ls-files'))
-        calls.push({ args, noFetch: environment.GIT_NO_LAZY_FETCH })
-      return undefined
+    run: async () => undefined,
+    runWhole: async (_program, args, environment) => {
+      calls.push({ args, noFetch: environment.GIT_NO_LAZY_FETCH })
+      return { error: null, stdout: '', stderr: '' }
     },
   }
 
