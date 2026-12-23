@@ -11,6 +11,7 @@ import {
   LLM_WIKI_ROW_ACTIONS,
 } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { createWikiChatChoice } from '../utils/createWikiChatChoice'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
 import { thrownMessage } from '../utils/thrownMessage'
 
@@ -87,7 +88,7 @@ test('Generate LLM Wiki asks once which chat writes it, fills Claude Code’s pr
     project.confirmationDetails[0] ?? '',
     /Codebook opens a new Claude Code session in the side bar and prefills the generate request for this project \(your other sessions stay in the session history\)\. Press Enter in Claude Code to start it\. Keep Claude Code open: it asks you to approve its commands and uses your Claude plan\./,
   )
-  assert.deepEqual(project.skillCalls, ['verify-claude'])
+  assert.deepEqual(project.skillCalls, ['ensure-claude'])
   assert.deepEqual(
     project.chatRequests.map(({ name, query }) => ({
       name,
@@ -329,7 +330,7 @@ test('a Claude Code skill that Codebook refuses to use ends the generation befor
   const project = await openVsCodeWithBothChats(context, {
     claude: {
       version: '2.1.352',
-      verifySkill: async () => {
+      readySkill: async () => {
         throw new Error('The Codebook skill for Claude Code was edited.')
       },
     },
@@ -472,7 +473,7 @@ test('a Claude Code retry that fails before its draft leaves the wait for the st
   const project = await openVsCodeWithBothChats(context, {
     claude: {
       version: '2.1.352',
-      verifySkill: async () => {
+      readySkill: async () => {
         throw new Error('The Codebook skill for Claude Code was edited.')
       },
     },
@@ -681,4 +682,91 @@ test('an answer to a workspace that asks for the chat is kept in that workspace,
   assert.deepEqual(project.writtenSettings, ['workspace: wikiChat=claude-code'])
   assert.equal(project.questions.length, 1)
   assert.match(project.confirmationDetails[1] ?? '', /Claude Code/)
+})
+
+// Value: protects=a learner who has only the Claude Code extension and whose Codebook server never started: their first Wiki, its update and a question all reach Claude Code with the skill placed first; fails_when=the request is refused until Set Up AI Chat ran, goes to a Copilot Chat that cannot answer, or is placed without the skill it names
+test('without a model and before any setup, a generation, an update and a question place the skill and go to Claude Code', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithClaude(context, {
+    claude: { version: '2.1.352', isSkillInstalled: false },
+    editorModels: [],
+  })
+  const project = await openVsCodeWithBothChats(context, {
+    claude: { version: '2.1.352', isSkillInstalled: false },
+    editorModels: [],
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await window.askReaderQuestion('Where is the total computed?')
+  await window.clickUpdate()
+  // Assert
+  assert.deepEqual(
+    { generation: project.skillCalls, page: window.skillCalls },
+    {
+      generation: ['ensure-claude'],
+      page: ['ensure-claude', 'ensure-claude'],
+    },
+  )
+  assert.deepEqual(
+    [...project.chatRequests, ...window.chatRequests].map(({ name }) => name),
+    [CLAUDE_COMMAND, CLAUDE_COMMAND, CLAUDE_COMMAND],
+  )
+})
+
+// Value: protects=a learner who removes the Claude Code setup while a generation still readies the skill: no request that names the removed skill appears in Claude Code; fails_when=the draft is placed after the removal, or the skill is installed again behind the learner's back
+test('a generation that meets the removal of the Claude Code skill places nothing in Claude Code', async (context) => {
+  // Arrange
+  let finishSkillStep = (): void => {}
+  const project = await openVsCodeWithBothChats(context, {
+    wikiChat: 'claude-code',
+    claude: {
+      version: '2.1.352',
+      readySkill: () =>
+        new Promise((resolve) => {
+          finishSkillStep = resolve
+        }),
+    },
+  })
+  const generation = project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.skillCalls.includes('ensure-claude'),
+    'the skill step',
+    6_000,
+  )
+  // Act
+  await project.runCommand('codebook.removeManagedClaudeSetup')
+  finishSkillStep()
+  await generation
+  // Assert
+  assert.deepEqual(project.chatRequests, [])
+  assert.equal(
+    project.errors.some((error) =>
+      error.includes(
+        'Codebook is removing the managed Claude Code skill in this window. Try again when the removal has finished.',
+      ),
+    ),
+    true,
+  )
+})
+
+// Value: protects=a learner on Windows, where Codebook places no skill for Claude Code: their question goes to Copilot Chat, and a chosen Claude Code is refused with the way back; fails_when=the request is sent on to a skill step that can only fail after the confirmation
+test('on Windows a question without a model goes to Copilot Chat, and a chosen Claude Code is refused with the setting to change', () => {
+  // Arrange
+  const choice = createWikiChatChoice({
+    editor: {
+      workspace: { getConfiguration: () => ({ get: () => 'ask' }) },
+    } as unknown as Parameters<typeof createWikiChatChoice>[0]['editor'],
+    platform: 'win32',
+    readClaudeVersion: () => '2.1.352',
+    isClaudeSkillInstalled: async () => false,
+  })
+  // Act
+  const chat = choice.chooseWithoutModel()
+  const refusal = choice.claudeRefusal()
+  // Assert
+  assert.equal(chat, 'copilot')
+  assert.equal(
+    refusal,
+    'Codebook uses the Claude Code extension on macOS and Linux only in this version. Set codebook.wikiChat to copilot.',
+  )
 })

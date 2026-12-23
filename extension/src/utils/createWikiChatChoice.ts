@@ -8,7 +8,6 @@ import {
 
 import { isNewerExtensionVersion } from './isNewerExtensionVersion'
 import { sleepUntilAborted } from './sleepUntilAborted'
-import { SET_UP_AI_CHAT_COMMAND } from './startOverBy'
 import { waitWithin } from './waitWithin'
 
 /** The chat of a VS Code window that gets Codebook's LLM Wiki requests, as the setting `codebook.wikiChat` names it. */
@@ -22,9 +21,11 @@ const isWikiChat = (setting: unknown): setting is WikiChat =>
 interface WikiChatChoiceOptions {
   editor: Pick<typeof vscode, 'workspace' | 'window' | 'ConfigurationTarget'> &
     Partial<Pick<typeof vscode, 'lm'>>
+  /** The system this window's extensions run on. */
+  platform: NodeJS.Platform
   /** The version of the Claude Code extension in this window; `undefined` when it is not installed or turned off. */
   readClaudeVersion: () => string | undefined
-  /** Whether Codebook's managed skill stands for Claude Code ({@link hasInstalledClaudeSkill}). */
+  /** Whether Codebook already placed its skill for Claude Code ({@link hasInstalledClaudeSkill}): the sign that the learner uses Codebook there, too. */
   isClaudeSkillInstalled: () => Promise<boolean>
 }
 
@@ -51,34 +52,33 @@ const CHAT_ITEMS: ReadonlyArray<vscode.QuickPickItem & { chat: WikiChat }> = [
  * Called once by {@link activate}.
  * @param options - The editor API and the two looks at the Claude Code setup.
  * @returns
- * - `choose`: the chat for one generation or update, asked for only when both can take it and none was chosen before; `undefined` when the learner dismissed the question. A chosen chat is named ready or not: the caller refuses with the reason instead of sending the request elsewhere
+ * - `choose`: the chat for one generation or update, asked for only when both are set up and none was chosen before; `undefined` when the learner dismissed the question. A chosen chat is named ready or not: the caller refuses with the reason instead of sending the request elsewhere
  * - `chooseWithoutModel`: the chat for a question of the reader page, whose caller found that the editor offers no model. Copilot Chat cannot answer then, so this never asks and lists no models again
  * - `claudeRefusal`: why Claude Code cannot take a request in this window now, with the next step; `undefined` when it can
  * @example
- * const wikiChatChoice = createWikiChatChoice({ editor: vscode, readClaudeVersion, isClaudeSkillInstalled })
+ * const wikiChatChoice = createWikiChatChoice({ editor: vscode, platform: process.platform, readClaudeVersion, isClaudeSkillInstalled })
  * await wikiChatChoice.choose() // => 'copilot' in a window without the Claude Code extension
  */
 export function createWikiChatChoice(options: WikiChatChoiceOptions): {
   choose: () => Promise<WikiChat | undefined>
-  chooseWithoutModel: () => Promise<WikiChat>
-  claudeRefusal: () => Promise<string | undefined>
+  chooseWithoutModel: () => WikiChat
+  claudeRefusal: () => string | undefined
 } {
   const { editor } = options
   const configuration = (): vscode.WorkspaceConfiguration =>
     editor.workspace.getConfiguration('codebook')
   // The learner's answers while the setting could not be written, so the window does not ask again.
   const unsavedPicks: WikiChat[] = []
-  const claudeRefusal = async (): Promise<string | undefined> => {
+  const claudeRefusal = (): string | undefined => {
+    if (options.platform === 'win32')
+      return `Codebook uses the Claude Code extension on macOS and Linux only in this version. Set codebook.${WIKI_CHAT_SETTING_KEY} to copilot.`
     const version = options.readClaudeVersion()
     if (version === undefined)
       return `Codebook sends LLM Wiki requests to Claude Code, but the Claude Code extension is not installed or is turned off in this window. Install it, ${OR_COPILOT}`
     // An older extension opens its side bar and leaves the prompt box empty.
     if (isNewerExtensionVersion(CLAUDE_PROMPT_MIN_VERSION, version))
       return `Codebook can fill the prompt box of the Claude Code extension from its version ${CLAUDE_PROMPT_MIN_VERSION} on, and this window has ${version}. Update that extension, ${OR_COPILOT}`
-    // A receipt that cannot be read is no usable setup; Set Up AI Chat names what is wrong with it.
-    return (await options.isClaudeSkillInstalled().catch(() => false))
-      ? undefined
-      : `Codebook's skill is not set up for the Claude Code extension. Run ${SET_UP_AI_CHAT_COMMAND}, then try again, ${OR_COPILOT}`
+    return undefined
   }
   /** Says whether the editor offers a model; a list that does not come in time counts as one, so the learner is asked. */
   const hasEditorModel = async (): Promise<boolean> => {
@@ -122,17 +122,21 @@ export function createWikiChatChoice(options: WikiChatChoiceOptions): {
     const setting = configuration().get<unknown>(WIKI_CHAT_SETTING_KEY)
     return isWikiChat(setting) ? setting : unsavedPicks.at(-1)
   }
-  const chooseWithoutModel = async (): Promise<WikiChat> =>
+  const chooseWithoutModel = (): WikiChat =>
     chosenBefore() ??
-    ((await claudeRefusal()) === undefined ? 'claude-code' : 'copilot')
+    (claudeRefusal() === undefined ? 'claude-code' : 'copilot')
   return {
     claudeRefusal,
     chooseWithoutModel,
     choose: async () => {
       const chosen = chosenBefore()
       if (chosen) return chosen
-      if ((await claudeRefusal()) !== undefined) return 'copilot'
-      return (await hasEditorModel()) ? pick() : 'claude-code'
+      if (claudeRefusal() !== undefined) return 'copilot'
+      if (!(await hasEditorModel())) return 'claude-code'
+      // Copilot Chat can answer, and Codebook was never set up for Claude Code: nothing to ask. A receipt that cannot be read is no setup.
+      return (await options.isClaudeSkillInstalled().catch(() => false))
+        ? pick()
+        : 'copilot'
     },
   }
 }

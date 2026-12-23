@@ -172,7 +172,7 @@ type EditorModels = Array<{ id: string; name: string }>
  * @param options.realFreshnessCheck - Runs the real freshness check against the project on disk instead of answering what `setFreshness` was given.
  * @param options.cursorSkill - Stands in for the managed Cursor skill a generation readies ({@link verifyManagedCursorSkill}, {@link deployCursorSkill}): each resolves without touching the learner's home unless the test says otherwise; `skillCalls` records which ran.
  * @param options.answerConfirmation - Answers a modal confirmation with the button the test chooses: it gets the confirmation's title and its buttons; the first button is chosen when omitted, none with `declineConfirmation`.
- * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `verifySkill` stands in for the check of that skill.
+ * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for the skill step of a Wiki request ({@link ensureClaudeWikiSkill}), which `skillCalls` records.
  * @param options.wikiChat - The value of `codebook.wikiChat` in the user settings; `ask`, its default, when omitted.
  * @param options.workspaceWikiChat - The value of `codebook.wikiChat` in the workspace settings, which wins over the user's; none when omitted.
  * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
@@ -195,7 +195,7 @@ export async function openWikiUpdateWindow(options: {
   claude?: {
     version: string
     isSkillInstalled?: boolean
-    verifySkill?: () => Promise<unknown>
+    readySkill?: () => Promise<void>
   }
   wikiChat?: string
   workspaceWikiChat?: string
@@ -992,10 +992,6 @@ export async function openWikiUpdateWindow(options: {
         hasInstalledClaudeSkill: async () =>
           options.claude !== undefined &&
           options.claude.isSkillInstalled !== false,
-        verifyManagedClaudeSkill: async () => {
-          skillCalls.push('verify-claude')
-          return options.claude?.verifySkill?.()
-        },
         hasInstalledDevinSkill: async () => {
           skillCalls.push('has-installed-devin')
           return (await options.devinSkill?.hasInstalled?.()) ?? false
@@ -1019,6 +1015,21 @@ export async function openWikiUpdateWindow(options: {
           options.readManagedSkillDocumentPaths
             ? [...(await options.readManagedSkillDocumentPaths())]
             : [...(options.managedSkillDocumentPaths ?? [])],
+      },
+      // The Claude Code setup stays hermetic in Wiki tests and never touches the developer's home directory.
+      './claudeCodeSetup': {
+        ensureClaudeWikiSkill: async () => {
+          skillCalls.push('ensure-claude')
+          await options.claude?.readySkill?.()
+        },
+        refreshClaudeCode: async () => 'none',
+        removeClaudeCodeSetup: async () => {
+          skillCalls.push('remove-claude')
+          return { entry: 'not-installed', skill: 'removed' }
+        },
+        claudeRemovalMessage: () =>
+          'Codebook removed its skill from the Claude Code extension.',
+        setUpClaudeCode: async () => ({ projectServerNotice: undefined }),
       },
       // Antigravity skill readiness and removal stay hermetic in tests and never touch the developer's home directory.
       './antigravitySetup': {

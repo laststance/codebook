@@ -59,6 +59,10 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
   },
 }
 
+/** Names a host as every sentence about its managed skill does; for callers outside {@link runForSkillHost}. @example skillHostLabel('devin') // => 'Devin Desktop' */
+export const skillHostLabel = (host: SkillHost): string =>
+  SKILL_HOSTS[host].label
+
 /** Optional per-call policy flags for managed skill operations ({@link runForSkillHost}). */
 export type SkillDeploymentOptions = {
   /** When `true` on macOS/Linux, permits verified user-owned ancestor directory symlinks strictly inside `$HOME` above the managed `codebook` skill folder; defaults to `false`. */

@@ -194,6 +194,45 @@ async function setUpInOrder(
 }
 
 /**
+ * Readies Codebook's skill for an LLM Wiki request in Claude Code: a placed skill is brought to this installation, a missing one is installed. Nothing else of the setup runs.
+ * Why: the Wiki needs no runtime connection, so a learner whose Codebook server cannot start, or who has no external Node.js, still gets a Wiki from Claude Code.
+ * Called by the skill step of a Wiki generation, update or question that goes to Claude Code, in the same step order and under the same lock as the setup and the removal.
+ * @param input - The parts of {@link ClaudeCodeSetupInput} the skill needs, and `isAborted`, asked before each write so a stopped or timed-out step places nothing.
+ * @returns Once the skill of this installation (or of a newer window) stands.
+ * @throws {@link CLAUDE_WINDOWS_SENTENCE} on Windows, the busy sentence while another window changes the setup, and the deployment's refusal for a skill the learner owns or edited, which stays as it is.
+ * @example await ensureClaudeWikiSkill({ extensionPath, storageRoot, isAborted: () => signal.aborted })
+ */
+export function ensureClaudeWikiSkill(
+  input: Pick<
+    ClaudeCodeSetupInput,
+    | 'extensionPath'
+    | 'storageRoot'
+    | 'homeRoot'
+    | 'platform'
+    | 'allowHomeDirectorySymlinks'
+  > & { isAborted: () => boolean },
+): Promise<void> {
+  return inStepOrder(async () => {
+    if ((input.platform ?? process.platform) === 'win32')
+      throw new Error(CLAUDE_WINDOWS_SENTENCE)
+    if (input.isAborted()) throw new Error('Claude Code skill step aborted.')
+    const skill = [
+      input.extensionPath,
+      input.storageRoot,
+      input.homeRoot,
+      { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
+    ] as const
+    await claudeSetupLock(input.storageRoot, () =>
+      verifyManagedClaudeSkill(...skill).catch(async (verifyError: unknown) => {
+        if (input.isAborted()) throw verifyError
+        // A missing or outdated skill is deployed; one the learner owns or edited refuses with the deployment's own sentence.
+        return deployClaudeSkill(...skill)
+      }),
+    )
+  })
+}
+
+/**
  * Brings an earlier Claude Code setup to this installation after an extension update, with no `claude` command and no Node lookup.
  * Called once at activation. The entry names the launcher in Codebook's storage, which an update never moves, so only the launcher's pointer follows this installation, and only when a setup placed a launcher (the learner's own entry that runs it, added by hand, follows too). A window whose storage never ran the setup changes nothing. The skill is checked only while its receipt says it is installed, so a skill the learner removed with the removal command is never reported. When the entry's record exists, the Node it names is checked for being startable. The pieces are independent: every piece is tried, and the first failure is thrown once all were tried.
  * @param input - See {@link ClaudeCodeSetupInput}.

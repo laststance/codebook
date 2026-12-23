@@ -48,7 +48,7 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
         lines: [
           "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
           '[Generate LLM Wiki](command:codebook.generateDeepWiki)',
-          "It runs in a new Copilot Chat session, or in the Claude Code extension once Codebook: Set Up AI Chat prepared it, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
+          "It runs in a new Copilot Chat session, or in the Claude Code extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
