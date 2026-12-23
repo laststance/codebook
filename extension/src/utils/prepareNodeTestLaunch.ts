@@ -51,6 +51,7 @@ import {
   assertVitestProjectSupportedForVersion,
   formatVitestProjectOption,
 } from './vitestProjectOption'
+import { hasVitestWorkerCallDeadlines } from './vitestWorkerCallDeadlines'
 
 type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
@@ -77,6 +78,8 @@ export type PreparedNodeTestLaunch = {
   program: string
   args: string[]
   report: NodeTestReportLocation
+  /** Present when this Vitest limits its worker's calls to 60 seconds ({@link hasVitestWorkerCallDeadlines}), which each pause then ends. */
+  hasWorkerCallDeadlines?: true
 }
 /** Asks the owned Vitest which files a run would select; see {@link listVitestTestFiles}. */
 type ListVitestTestFiles = (
@@ -698,6 +701,9 @@ export async function prepareNodeTestLaunch(
     program,
     args,
     report,
+    ...(hasVitestWorkerCallDeadlines(major)
+      ? { hasWorkerCallDeadlines: true as const }
+      : {}),
   }
 }
 

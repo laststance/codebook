@@ -153,6 +153,7 @@ import {
   VITEST_TEST_WINDOW_JSON_EXPRESSION,
   type VitestTestWindow,
 } from './utils/vitestTestWindow'
+import { VITEST_WORKER_CALL_RELEASE_EXPRESSION } from './utils/vitestWorkerCallDeadlines'
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
@@ -732,6 +733,8 @@ export class OwnedNodeTestRun {
   }
   /** Whether a Bun wait looks at each new pause now, so that its records wait until it is told apart ({@link pendingPauseRecords}): {@link captureStop}'s wait for a stop. */
   private looksAtEachPause = false
+  /** Whether the run journaled that it ended Vitest 3's worker call limits, or why it could not ({@link journalWorkerCallRelease}). */
+  private isWorkerCallReleaseJournaled = false
 
   /**
    * Journals one event of the run, after the records of a pause that waited until it was told apart ({@link journalPauseRecords}), so the run's events keep the order they happened in.
@@ -887,6 +890,47 @@ export class OwnedNodeTestRun {
       this.journalPauseRecords()
       this.pendingPauseRecords = { pause, records: [arrival] }
     } else this.record(arrival.type, arrival.detail)
+    if (session.id === this.bound?.session.id) this.releaseWorkerCallDeadlines()
+  }
+
+  /**
+   * Ends the 60-second limit of the calls a paused Vitest 3 worker waits on ({@link VITEST_WORKER_CALL_RELEASE_EXPRESSION}), so that reading at a pause never fails the run; a Vitest that sets no limit is asked nothing.
+   * Why at the pause and not before Codebook's Continue: the learner may continue in the native debugger, and a learner's own breakpoint pauses the worker too.
+   * Called by {@link onStopped} for each pause of the bound session. The run goes on without the answer: when the limits cannot be ended, only a pause of a minute or more can fail the run, as before.
+   * @example this.releaseWorkerCallDeadlines() // journals node-test.worker-call-deadlines { released: 1 } at the run's first pause with a waiting call
+   */
+  private releaseWorkerCallDeadlines(): void {
+    const launch = this.launch
+    if (!launch || !('hasWorkerCallDeadlines' in launch)) return
+    void this.evaluateInTest(
+      VITEST_WORKER_CALL_RELEASE_EXPRESSION,
+      "the time limits of Vitest's worker calls",
+      this.abort.signal,
+      BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+    ).then(
+      (released) => {
+        // A pause with no waiting call has nothing to journal.
+        if (released !== 0) this.journalWorkerCallRelease({ released })
+      },
+      (error: unknown) =>
+        this.journalWorkerCallRelease({
+          reason: this.sanitizeWindowReadError(error, ''),
+        }),
+    )
+  }
+
+  /**
+   * Journals the first answer of {@link releaseWorkerCallDeadlines} alone, so a hook that pauses again and again spends one of the run's events on it.
+   * @param detail - How many limits ended, or why they could not be.
+   * @example this.journalWorkerCallRelease({ released: 1 })
+   */
+  private journalWorkerCallRelease(
+    detail: { released: unknown } | { reason: string },
+  ): void {
+    // A run that ended meanwhile has nothing left to protect.
+    if (this.isWorkerCallReleaseJournaled || this.abort.signal.aborted) return
+    this.isWorkerCallReleaseJournaled = true
+    this.record('node-test.worker-call-deadlines', detail)
   }
 
   /**
@@ -1909,7 +1953,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Evaluates one expression in the test process through the bound session's CDP connection, as the ownership check does; used for the Bun test bootstrap's hold, the test process's working folder at the hold and the cited test's window.
+   * Evaluates one expression in the test process through the bound session's CDP connection, as the ownership check does; used for the Bun test bootstrap's hold, the test process's working folder at the hold, the cited test's window and the end of Vitest 3's worker call limits.
    * @param expression - The expression ({@link bunTestHoldReachedExpression}, {@link BUN_TEST_WORKING_FOLDER_EXPRESSION}, {@link bunTestHoldReleaseExpression}, {@link bunTestWindowExpression}).
    * @param description - What is asked, named when the answer does not come in time.
    * @param signal - Ends the wait for the answer: the run's cancellation unless a caller stops reading earlier ({@link evaluateUnlessPaused}).

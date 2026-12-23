@@ -289,6 +289,8 @@ test('discovers Vitest 3 workspace configs, detects workspace drift, refuses wor
   assert.equal(listCalls[0]?.project, 'pg')
   assert.equal(listCalls[1]?.excludes.length, 1)
   assert.ok(launch.args.includes('--project=pg'))
+  // Vitest 3 gives its worker's calls 60 seconds, which each pause then ends.
+  assert.equal(launch.hasWorkerCallDeadlines, true)
 
   // Act 3: adding vitest.projects.json between planning and launch is caught as drift
   await put(join(root, 'vitest.projects.json'), '["packages/*"]\n')
