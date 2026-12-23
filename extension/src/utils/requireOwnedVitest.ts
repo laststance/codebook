@@ -211,7 +211,7 @@ export function ownedVitestEntryPath(
 }
 
 /**
- * Requires the Vitest a node-test run launches for the cited test: direct `node_modules/vitest` or bundled under `node_modules/vite-plus`, inside the repository, version 4 or later, with its regular-file `vitest.mjs` program.
+ * Requires the Vitest a node-test run launches for the cited test: direct `node_modules/vitest` or bundled under `node_modules/vite-plus`, inside the repository, version 3 or later, with its regular-file `vitest.mjs` program.
  * Called by {@link planNodeTestExecution} and {@link prepareNodeTestLaunch}.
  * @param root - The opened repository's real root.
  * @param vitestRoot - The real Vitest root of the cited test.

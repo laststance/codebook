@@ -45,7 +45,7 @@ function bundleCacheOf(origin: string): SingleBundleCache {
 }
 
 /**
- * The Expo SDK 57 web development server behind {@link DevelopmentServerAdapter}: the app's own Expo CLI runs through the shared launcher on the web script's declared port, readiness is Metro's served bundle and map (entry page, bundle, map), and stops are sealed from the one entry bundle and its map.
+ * The Expo SDK 57 or 58 web development server behind {@link DevelopmentServerAdapter}: the app's own Expo CLI runs through the shared launcher on the web script's declared port, readiness is Metro's served bundle and map (entry page, bundle, map), and stops are sealed from the one entry bundle and its map.
  * Selected by {@link developmentServerAdapterOf} for `adapter: "expo-web-dev"`; browser stops only. The browser maps stops through `webRoot` with js-debug's default source-map handling (Cycle 0089, E1c).
  */
 export const EXPO_WEB_DEV_ADAPTER: DevelopmentServerAdapter = {

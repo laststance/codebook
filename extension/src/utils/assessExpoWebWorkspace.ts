@@ -29,7 +29,7 @@ import type { ResolvedPackage } from './resolveNextPackage'
 export type ExpoWebWorkspace = {
   /** The installed `expo` folder; its `bin/cli` is what runs. */
   installationDirectory: string
-  /** The installed Expo version, a short semantic version (SDK 57 is judged from it). */
+  /** The installed Expo version, a short semantic version (the SDK is judged from it). */
   version: string
   /** The leading `NAME=value` assignments of the accepted web script. */
   assignments: Record<string, string>

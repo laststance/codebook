@@ -128,15 +128,15 @@ async function leavesRepository(root: string, path: string): Promise<boolean> {
  * @param root - The opened repository's real root.
  * @param directory - The real directory whose `node_modules/vitest` exists, the root or a folder inside it.
  * @returns
- * - `usable`: version 4 or later with its program, both inside the repository.
+ * - `usable`: version 3 or later with its program, both inside the repository.
  * - `links-outside`: the package folder, its package file or its program resolves outside the repository.
  * - `unreadable-version`: the package file is missing, unreadable, too large or names no short semantic version.
- * - `too-old`: a version below 4.
+ * - `too-old`: a version below 3.
  * - `program-missing`: a supported version without `vitest.mjs`.
  * @example
  * await readVitestPrerequisite('/repo', '/repo/packages/query-core')
  * // => { state: 'usable', version: '5.0.5', major: 5, program: '/repo/node_modules/.pnpm/vitest@5.0.5/node_modules/vitest/vitest.mjs', packageDirectory: '/repo/node_modules/.pnpm/vitest@5.0.5/node_modules/vitest' }
- * await readVitestPrerequisite('/repo', '/repo') // => { state: 'too-old', version: '3.2.4' }
+ * await readVitestPrerequisite('/repo', '/repo') // => { state: 'too-old', version: '2.1.8' }
  */
 export async function readVitestPrerequisite(
   root: string,

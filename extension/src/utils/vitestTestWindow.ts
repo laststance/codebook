@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { VITEST_WINDOW_TASK_LIMIT } from '../constants'
 import type { NodeNativeTestWindowPhase } from '../nodeTestNativeConstants'
 
 /** Structured test identity observed synchronously from Vitest's worker state (`globalThis.__vitest_worker__.current`) at a live debugger pause. */
@@ -66,6 +67,25 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   }
   const res = cur.result && typeof cur.result === 'object' ? cur.result : undefined;
   const hooks = res && res.hooks && typeof res.hooks === 'object' ? res.hooks : undefined;
+  // The cited title pattern leaves every other test of the file skipped, so a concurrent test usually runs alone and shares the worker state with no other test. Any mode but skip and todo counts as able to run, and an unlisted current test proves nothing.
+  const runsAloneInFile = () => {
+    const pending = [cur.file];
+    let runnable = null;
+    for (let next = 0; next < pending.length; next++) {
+      if (next >= ${VITEST_WINDOW_TASK_LIMIT}) return false;
+      const task = pending[next];
+      if (!task || typeof task !== 'object') continue;
+      if (task.type !== 'suite' && task.mode !== 'skip' && task.mode !== 'todo') {
+        if (runnable) return false;
+        runnable = task;
+      }
+      if (isArr(task.tasks)) {
+        for (let i = 0; i < task.tasks.length; i++) pending[pending.length] = task.tasks[i];
+      }
+    }
+    return !!runnable && (cur.type !== 'test' || runnable === cur);
+  };
+  let runsAlone = null;
   // Walk task and enclosing suites first using indexed loops (no Array.prototype methods) so concurrent tasks/suites and cyclic chains fail closed without triggering test spies.
   const titles = [];
   const seen = [];
@@ -79,7 +99,8 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
       }
     }
     seen[seen.length] = task;
-    if (task.concurrent === true) {
+    if (task.concurrent === true && runsAlone === null) runsAlone = runsAloneInFile();
+    if (task.concurrent === true && !runsAlone) {
       return { kind: 'absent', reason: 'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity' };
     }
     if (cur.type === 'test') {
