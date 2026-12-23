@@ -186,7 +186,7 @@ test('the README documents API-route stops under API 1.29 and no longer lists Pa
     '`SERVER_STOP_NOT_REACHED`',
     '`apiRouteStops.configuration`',
     'is saved as format 14 (`.study.v14.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), which also keeps the fields of format 13; Codebook 0.2.87 and older list it as saved by a newer Codebook',
-    'updates to **1.1.8**',
+    'updates to **1.1.9**',
     '- **Not supported.** Stops in `_document` (see `NEXT_SERVER_ONLY_STOP` below)',
     'and a Pages API route from MCP API 1.29, see **API routes** below)',
     '(except an App Router route handler and a Pages API route, see **Route handlers** and **API routes** above)',
@@ -208,7 +208,7 @@ test('the bundled skill gates Pages API-route stops by API 1.29 and afterOperati
     )
   ).join('\n')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.8"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.9"\n'))
   assert.ok(
     skill.includes(
       'A Pages API route (`pages/api` or `src/pages/api`) takes a `participant: "server"` stop only when `codebook_status` reports API 1.29 or later',

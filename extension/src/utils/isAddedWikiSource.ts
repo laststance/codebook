@@ -80,7 +80,7 @@ async function beginsAsScript(file: FileHandle): Promise<boolean> {
 }
 
 /**
- * Reads a file as text for {@link isAddedWikiSource}, as a question would ({@link losslessTextOf}). Of a file larger than {@link WIKI_SOURCE_LIMIT_BYTES} only that much is looked at, for a NUL alone, since the cut may fall inside a character.
+ * Reads a file as text for {@link isAddedWikiSource}, as a question would ({@link losslessTextOf}). Of a file larger than {@link WIKI_SOURCE_LIMIT_BYTES} only that much is looked at, and the cut may fall inside a character.
  * @param file - The open regular file.
  * @returns The text, or `undefined` for a file that is none.
  * @example await sourceTextOf(file) // => 'import SwiftUI\n…'
@@ -88,17 +88,18 @@ async function beginsAsScript(file: FileHandle): Promise<boolean> {
 async function sourceTextOf(file: FileHandle): Promise<string | undefined> {
   const chunks: Buffer[] = []
   let length = 0
-  while (length <= WIKI_SOURCE_LIMIT_BYTES) {
+  while (length < WIKI_SOURCE_LIMIT_BYTES) {
+    // No byte behind the limit is looked at, as the publisher's `isText` does.
+    const size = Math.min(READ_CHUNK_BYTES, WIKI_SOURCE_LIMIT_BYTES - length)
     const { buffer, bytesRead } = await file.read(
-      Buffer.alloc(READ_CHUNK_BYTES),
+      Buffer.alloc(size),
       0,
-      READ_CHUNK_BYTES,
+      size,
       length,
     )
     if (bytesRead === 0) return losslessTextOf(Buffer.concat(chunks))
     chunks.push(buffer.subarray(0, bytesRead))
     length += bytesRead
   }
-  const start = Buffer.concat(chunks)
-  return start.includes(0) ? undefined : start.toString('utf8')
+  return losslessTextOf(Buffer.concat(chunks), true)
 }

@@ -119,6 +119,8 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
     bash: '#!/bin/bash\n',
     sourced: '# shellcheck shell=bash\n',
     prose: '# Paths on this Mac.\n',
+    // The second line of a file decides nothing.
+    split: '#\nshellcheck shell=bash\n',
   }
   for (const [path, text] of [
     ...[...paths, ...cargoPaths, ...secretNamedPaths].map(
@@ -199,7 +201,7 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
   assert.deepEqual(scriptsByRenderer, ['bash', 'sourced'])
   assert.deepEqual(
     Object.values(scripts).map((text) => isScriptFirstLine(text)),
-    [true, true, false],
+    [true, true, false, false],
   )
 })
 

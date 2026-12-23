@@ -306,6 +306,7 @@ async function editorWindow(
     },
     EventEmitter: Emitter,
     McpHttpServerDefinition: HttpDefinition,
+    McpStdioServerDefinition: class {},
     Uri: {
       parse: (value: string) => value,
       file: (fsPath: string) => ({

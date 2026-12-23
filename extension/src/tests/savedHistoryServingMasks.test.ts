@@ -225,7 +225,6 @@ test('a Node server history saved with Cookie output and code or token URLs serv
     body: '',
     bodyBytes: 0,
     readCut: false,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
     location: `/welcome?token=${RESET_TOKEN}&page=2`,
     requestDurationMs: 10,
   })
@@ -272,7 +271,6 @@ test('a Node server history saved with Cookie output and code or token URLs serv
   )
   assert.equal(
     (response?.parsed as { location: string }).location,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
     '/welcome?token=[masked]&page=2',
   )
 })

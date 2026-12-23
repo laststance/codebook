@@ -40,7 +40,9 @@ import {
 import { readWikiRegularFile } from './readWikiRegularFile'
 import { removeWithoutFollowing } from './removeWithoutFollowing'
 import { systemErrorCode } from './systemErrorCode'
-import type { WikiRunKind } from './wikiUpdateRun'
+import { wikiMarkerHostFields } from './wikiMarkerHostFields'
+import { wikiMarkerHostOf } from './wikiMarkerHostOf'
+import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 import { withoutBootTime } from './withoutBootTime'
 
 /** A marker that is in the way at the moment another window removes or replaces it under its claim: it is no run that holds the Wiki, and this window may not remove it either. @example const inChange: WikiUpdateMarkerInChange = { isMarkerInChange: true } */
@@ -50,27 +52,29 @@ type WikiUpdateMarkerInChange = { isMarkerInChange: true }
 type WikiUpdateHolder =
   WikiUpdateMarker | WikiUpdateMarkerBeingWritten | WikiUpdateMarkerInChange
 
-/** The reservation of a stopped watch that a start's claim took over, which a start refused after its claim writes back as it was: when the watch ended, the kind of the run it came from and, where another window's marker was read under the claim, that marker, so the written-back reservation keeps its owner (host, process, window, start) and so its own bound rather than the refused start's. */
+/** The reservation of a stopped watch that a start's claim took over, which a start refused after its claim writes back as it was: when the watch ended, the kind and the chat of the run it came from and, where another window's marker was read under the claim, that marker, so the written-back reservation keeps its owner (host, process, window, start) and so its own bound rather than the refused start's. */
 export type TakenOverWikiReservation = {
   watchEndedAtMs: number
   runKind: WikiRunKind
-  /** The marker the claim removed; absent for this window's own reservation, which the claim's record already names. */
+  /** The chat that may still publish: the one the reservation was left for, never the chat of the start that took it over. */
+  host: WikiUpdateHost
+  /** The marker the claim removed; absent for this window's own reservation, whose process and window the claim's record already names. */
   replacedMarker?: WikiUpdateMarker
   /** The text of that marker file exactly as it was read under the claim; a write-back restores these bytes, so the original owner's release, bound timer and close still find their own text ({@link changeOwnMarker}). Set with `replacedMarker`. */
   replacedText?: string
 }
 
-/** What a refused start hands back to the `reserve` of {@link WikiUpdateMarkerClaim} to write a taken-over reservation back as it was: the run's kind and, where another window's marker was replaced, that marker and its exact text. The one shape the claim, the start ({@link WikiRunMarkerClaim}) and the extension's write-back share. */
+/** What a refused start hands back to the `reserve` of {@link WikiUpdateMarkerClaim} to write a taken-over reservation back as it was: the run's kind and chat and, where another window's marker was replaced, that marker and its exact text. The one shape the claim, the start ({@link WikiRunMarkerClaim}) and the extension's write-back share. */
 export type WikiReservationHandoff = Pick<
   TakenOverWikiReservation,
-  'runKind' | 'replacedMarker' | 'replacedText'
+  'runKind' | 'host' | 'replacedMarker' | 'replacedText'
 >
 
 /** The claimed marker of this window's run (`release` removes it when the run ends; `reserve` turns it into the reservation of a stopped watch, which other windows read until the watch bound; each answers `false` while this run's marker stayed as it was because the claim on it could not be had or the marker could not be read, and may be asked again), or what holds the Wiki instead: the marker of the other window's run, the time since which another window is writing its marker (with the marker file's path and its last counting moment when that file cannot be read), or the note that another window is changing the marker. */
 export type WikiUpdateMarkerClaim =
   | {
       release: () => Promise<boolean>
-      /** Turns the marker into a reservation that ends its watch at `watchEndedAtMs`; `takenOver` names the reservation a refused start writes back, which keeps its kind and so the bound of the run it came from (`update` leaves `runKind` out, as an update's marker always did) and, where another window's marker was replaced, that marker's exact text, so its owner still recognizes it. */
+      /** Turns the marker into a reservation that ends its watch at `watchEndedAtMs`; `takenOver` names the reservation a refused start writes back, which keeps its chat, its kind and so the bound of the run it came from (`update` leaves `runKind` out, as an update's marker always did) and, where another window's marker was replaced, that marker's exact text, so its owner still recognizes it. */
       reserve: (
         watchEndedAtMs: number,
         takenOver?: WikiReservationHandoff,
@@ -148,19 +152,31 @@ function machineAndProcessOf(
   return { machineKey, hostKey, boot, processStart }
 }
 
+/** The fields of a marker that say what runs and in which chat, beside the owner's. */
+type RunFields = Pick<WikiUpdateMarker, 'runKind' | 'host' | 'editorHost'>
+
 /**
- * Gives a marker the run kind of a reservation written back; called by `reserve` of {@link claimWikiUpdateMarker}.
- * @param record - The marker this claim wrote.
- * @param runKind - The kind to keep: `generate` is written, `update` is left out as an update's marker always left it.
- * @returns A copy of the marker with that kind.
- * @example withRunKind({ pid: 4242, windowId: '3f6c', host: 'vscode', startedAtMs: 1, runKind: 'generate' }, 'update') // => { pid: 4242, windowId: '3f6c', host: 'vscode', startedAtMs: 1 }
+ * Gives a marker the run kind and the chat of a reservation written back; called by `reserve` of {@link claimWikiUpdateMarker}.
+ * @param record - The marker this claim wrote, which names the refused start's own kind and chat.
+ * @param takenOver - The kind and chat to keep: `generate` is written, `update` is left out as an update's marker always left it.
+ * @returns A copy of the marker with that kind and chat.
+ * @example withRunOf({ pid: 4242, windowId: '3f6c', host: 'vscode', editorHost: 'claude', startedAtMs: 1, runKind: 'generate' }, { runKind: 'update', host: 'vscode' }) // => { pid: 4242, windowId: '3f6c', host: 'vscode', startedAtMs: 1 }
  */
-function withRunKind<Record extends { runKind?: unknown }>(
-  record: Record,
-  runKind: WikiRunKind,
-): Omit<Record, 'runKind'> & { runKind?: 'generate' } {
-  const { runKind: _ownRunKind, ...withoutKind } = record
-  return runKind === 'generate' ? { ...withoutKind, runKind } : withoutKind
+function withRunOf<Marker extends RunFields>(
+  record: Marker,
+  { runKind, host }: Pick<TakenOverWikiReservation, 'runKind' | 'host'>,
+): Omit<Marker, keyof RunFields> & RunFields {
+  const {
+    runKind: _ownRunKind,
+    host: _ownHost,
+    editorHost: _ownEditorHost,
+    ...owner
+  } = record
+  return {
+    ...owner,
+    ...wikiMarkerHostFields(host),
+    ...(runKind === 'generate' ? { runKind } : {}),
+  }
 }
 
 /**
@@ -529,6 +545,7 @@ async function removeUnownedMarker(
         return {
           watchEndedAtMs: look.heldBy.watchEndedAtMs,
           runKind: look.heldBy.runKind ?? 'update',
+          host: wikiMarkerHostOf(look.heldBy),
           replacedMarker: look.heldBy,
           replacedText: reservationText.text,
         }
@@ -674,10 +691,7 @@ export async function claimWikiUpdateMarker(
             JSON.stringify({
               ...(takenOver === undefined
                 ? record
-                : withRunKind(
-                    takenOver.replacedMarker ?? record,
-                    takenOver.runKind,
-                  )),
+                : withRunOf(takenOver.replacedMarker ?? record, takenOver)),
               watchEndedAtMs,
             })
           return changeOwnMarker(

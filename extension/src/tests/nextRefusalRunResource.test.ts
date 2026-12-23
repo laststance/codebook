@@ -216,7 +216,6 @@ test('a Pages entry redirect recorded as a failure text shows router pages and s
 test('a Next refusal whose message carries a token keeps it out of the static recovery, and the cause sanitizer leaves key=value tokens to the message producer', async (context) => {
   // Arrange
   const message =
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- the seeded secret this test keeps out of the recovery.
     'Codebook loaded / and was redirected to /login?token=SECRET. The server printed API_KEY=SECRET.'
   // Act
   const error = await runResourceErrorAfterPreparationFailure(

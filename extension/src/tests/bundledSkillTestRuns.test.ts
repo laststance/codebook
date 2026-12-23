@@ -190,7 +190,7 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.1.8"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.9"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
@@ -316,8 +316,8 @@ test('the bundled skill points the learner to Save learning replay and Open repl
   )
 })
 
-// Value: protects=a learner whose new chat opened in the Copilot harness (VS Code 1.143's default), where Codebook's MCP server asks for authentication and no tool is reachable: the skill sends them to a Local chat session, as Set Up AI Chat's message does (F94, D11); fails_when=the missing-connection rule names only Set Up AI Chat and leaves the learner in a chat that cannot reach Codebook; why_new=pilot C49-11 attempt 1a; seam=none; no_claim=what the chat model does with the sentence, and the harness settings (aiChatReadyMessage tests)
-test('the bundled skill sends a learner in a Copilot-harness chat to a Local chat session when the connection is unavailable', async () => {
+// Value: protects=a learner in VS Code's default chat, the Copilot harness, which writes a tool result over 20 KB to a temporary file and shows the model its first 500 characters (codebook_status is longer): the chat must read the rest instead of guessing the profiles; fails_when=the rule is dropped, or the skill again sends such a chat away to a Local session; no_claim=what the chat model does with the sentence
+test('the bundled skill tells a chat that got only the start of a long Codebook answer to read the whole file, and sends no chat to another session', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('SKILL.md')
 
@@ -328,8 +328,9 @@ test('the bundled skill sends a learner in a Copilot-harness chat to a Local cha
   )
   assert.match(
     skill,
-    /In a Copilot-harness chat[^\n]*cannot reach Codebook, tell the learner to open a Local chat session/,
+    /When the chat saves a long Codebook answer to a file and shows only its start[^\n]*read that whole file before you act on it/,
   )
+  assert.doesNotMatch(skill, /Local chat session/)
 })
 
 // Value: protects=a chat summary or table of a test run labelling a value observed only when the run recorded it (a stop's captured facts or the test result), a value derived from test or source code staying source reasoning even inside a table of observed values; fails_when=the Test runs paragraph drops the rule, so a chat tabulates a mock's return value or an assertion's expected value as observed (Cycle 0067 F2, Cursor Agent Grok 4.6 High); why_new=skill 1.0.62 separated observed facts from source reasoning only in general, not for summaries and tables; seam=none; no_claim=model behavior (text pin only)

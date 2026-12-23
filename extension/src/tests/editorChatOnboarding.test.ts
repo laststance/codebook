@@ -24,9 +24,18 @@ type Definition = {
   headers: Record<string, string>
   version?: string
 }
+type ForwardedDefinition = {
+  label: string
+  command: string
+  args: string[]
+  env: Record<string, string>
+  version?: string
+}
 type Provider = {
-  provideMcpServerDefinitions: () => Definition[]
-  resolveMcpServerDefinition: (definition: Definition) => Promise<Definition>
+  provideMcpServerDefinitions: () => ForwardedDefinition[]
+  resolveMcpServerDefinition: (
+    definition: ForwardedDefinition,
+  ) => Promise<Definition>
 }
 
 /** Loads the real activation boundary with isolated editor/server effects so chat setup cannot touch a user profile. @example await boundary(t, 'Cursor') */
@@ -89,6 +98,15 @@ async function boundary(
       public version?: string,
     ) {}
   }
+  class StdioDefinition implements ForwardedDefinition {
+    constructor(
+      public label: string,
+      public command: string,
+      public args: string[],
+      public env: Record<string, string>,
+      public version?: string,
+    ) {}
+  }
   class Service {
     instanceId = `instance-${++instance}`
     repository: unknown
@@ -128,6 +146,7 @@ async function boundary(
     },
     EventEmitter: Emitter,
     McpHttpServerDefinition: HttpDefinition,
+    McpStdioServerDefinition: StdioDefinition,
     Uri: { parse: (value: string) => value },
     lm: {
       registerMcpServerDefinitionProvider(_id: string, received: Provider) {
@@ -446,7 +465,8 @@ async function boundary(
   }
 }
 
-test('VS Code discovers Codebook without credentials and supplies the current token only when starting it', async (context) => {
+// Value: protects=the bearer token of a VS Code window: the Copilot harness copies the definition, headers included, into a file of mode 0644, and the Local harness gets the token in memory; fails_when=the definition carries the token, or lacks what the Copilot harness needs to start the bridge on its own (it never asks the resolver), so the first call ends in "MCP authentication required"
+test('VS Code offers its chats a complete Codebook server without a credential, and gives the Local harness the current token only when it starts the server', async (context) => {
   // Arrange
   const editor = await boundary(context, 'Visual Studio Code'),
     provider = editor.provider()
@@ -456,16 +476,35 @@ test('VS Code discovers Codebook without credentials and supplies the current to
     // Act
     await editor.commands.get('codebook.setupAiChat')!()
     const initial = provider.provideMcpServerDefinitions()[0]!
-    assert.equal(Object.keys(initial.headers).length, 0)
-    assert.equal(JSON.stringify(initial).includes('token-instance-1'), false)
     await editor.commands.get('codebook.stopAgentServer')!()
     const afterStop = provider.provideMcpServerDefinitions()
     const refreshed = await provider.resolveMcpServerDefinition(initial)
+    const afterRestart = provider.provideMcpServerDefinitions()[0]!
     // Assert
-    assert.equal(initial.label, 'Codebook')
+    const agentFolder = join(await realpath(editor.directory), 'agent')
+    assert.deepEqual(
+      { label: initial.label, command: initial.command, env: initial.env },
+      {
+        label: 'Codebook',
+        command: process.execPath,
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+    )
+    assert.deepEqual(initial.args, [
+      join(editor.directory, 'dist', 'cursorMcpBridge.js'),
+      join(agentFolder, 'instance-1.connection.json'),
+      'vscode',
+    ])
+    assert.equal(JSON.stringify(initial).includes('token-instance-1'), false)
     assert.equal(afterStop.length, 0)
+    assert.equal(refreshed.label, 'Codebook')
     assert.equal(refreshed.uri, 'http://127.0.0.1/instance-2/mcp')
     assert.equal(refreshed.headers.Authorization, 'Bearer token-instance-2')
+    // The restarted server's own descriptor: the changed definition is what makes VS Code connect an open chat again.
+    assert.equal(
+      afterRestart.args[1],
+      join(agentFolder, 'instance-2.connection.json'),
+    )
     const setup = editor.state.get('codebook.aiChatSetup')
     assert.equal(editor.skillDeployments(), 0)
     assert.equal(

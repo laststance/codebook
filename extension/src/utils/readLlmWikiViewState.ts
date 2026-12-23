@@ -1,6 +1,9 @@
 import {
   LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
   LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE,
+  LLM_WIKI_CLAUDE_OPENING_MESSAGE,
+  LLM_WIKI_CLAUDE_RESERVATION_MESSAGE,
+  LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
   LLM_WIKI_DEVIN_OPENING_MESSAGE,
   LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
   LLM_WIKI_DEVIN_WATCHING_MESSAGE,
@@ -20,7 +23,25 @@ import {
   type WikiGeneration,
 } from './describeWikiGeneration'
 import { formatClockTime } from './formatClockTime'
+import { wikiDraftChatOf, type WikiDraftChat } from './wikiDraftChatOf'
 import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
+
+/** The view's wrapping messages of a run whose request Codebook only filled in: while the chat opens, while the publish is watched, and once only a stopped watch's reservation stands. */
+const DRAFT_CHAT_MESSAGES: Record<
+  WikiDraftChat,
+  { opening: string; watching: string; reservation: string }
+> = {
+  'Devin Local': {
+    opening: LLM_WIKI_DEVIN_OPENING_MESSAGE,
+    watching: LLM_WIKI_DEVIN_WATCHING_MESSAGE,
+    reservation: LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
+  },
+  'Claude Code': {
+    opening: LLM_WIKI_CLAUDE_OPENING_MESSAGE,
+    watching: LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+    reservation: LLM_WIKI_CLAUDE_RESERVATION_MESSAGE,
+  },
+}
 
 /** The key of one inline action of a row ({@link LLM_WIKI_ROW_ACTIONS}); the manifest shows the command of each key on the rows whose context value names it. */
 type LlmWikiRowActionKey = keyof typeof LLM_WIKI_ROW_ACTIONS
@@ -66,6 +87,8 @@ export type LlmWikiRow = {
   command?: { command: string; arguments?: string[] }
   /** The inline actions of the row, also in its context menu. */
   actions: LlmWikiRowActionKey[]
+  /** The chat Open Chat shows, on a row that offers it: the one the row's own words name. */
+  chatHost?: WikiUpdateHost
   /** The full sentence of an attention or last-attempt row, shown by {@link SHOW_LLM_WIKI_ATTENTION_COMMAND}. */
   detail?: string
 }
@@ -121,8 +144,9 @@ export type LlmWikiViewFacts =
       publication?: string
       /** A published Wiki that reads as a Wiki of this project. */
       wiki?: { freshness: LlmWikiFreshness; generation: WikiGeneration }
-      /** This window's run. `isAwaitingChat` marks a VS Code run that still waits for the chat's first sign. */
+      /** This window's run. `isAwaitingChat` marks a VS Code run that still waits for the chat's first sign, and one whose draft is not placed yet; `host` is set when the request went to another chat than the window's own editor names, the Claude Code extension in VS Code. */
       run?: {
+        host?: WikiUpdateHost
         kind: WikiRunKind
         startedAtMs: number
         timeoutMs: number
@@ -386,17 +410,16 @@ function runRowCopy(
       tooltip:
         'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
     }
-  if (host === 'devin')
+  const draftChat = wikiDraftChatOf(host)
+  if (draftChat)
     return isAwaitingChat
       ? {
-          description: 'Opening Devin Local',
-          tooltip:
-            'Codebook is opening Devin Local and placing the LLM Wiki request. Wait for it to appear before pressing Enter.',
+          description: `Opening ${draftChat}`,
+          tooltip: `Codebook is opening ${draftChat} and placing the LLM Wiki request. Wait for it to appear before pressing Enter.`,
         }
       : {
-          description: `Ready in Devin Local${progress}`,
-          tooltip:
-            'Codebook placed the request in Devin Local — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Devin Local.',
+          description: `Ready in ${draftChat}${progress}`,
+          tooltip: DRAFT_CHAT_MESSAGES[draftChat].watching,
         }
   return {
     description: isAwaitingChat
@@ -423,8 +446,9 @@ function runRow(
   const progress = Number.isFinite(run.startedAtMs)
     ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min of ${wholeMinutes(run.timeoutMs)}`
     : ''
+  const chatHost = run.host ?? facts.host
   const { description, tooltip } = runRowCopy(
-    facts.host,
+    chatHost,
     run.isAwaitingChat,
     progress,
   )
@@ -434,9 +458,9 @@ function runRow(
     description,
     tooltip,
     icon: 'sync~spin',
-    actions: isCursor
-      ? ['cancel-run', 'show-output']
-      : ['stop-watching', 'open-chat', 'show-output'],
+    ...(isCursor
+      ? { actions: ['cancel-run', 'show-output'] }
+      : { actions: ['stop-watching', 'open-chat', 'show-output'], chatHost }),
   }
 }
 
@@ -488,10 +512,21 @@ function reservationOpenStep(
     return isSameHost
       ? 'Open Chat focuses Devin Local; stop or clear the session there if you do not want it to publish.'
       : 'Open Devin Local in Devin Desktop and stop or clear the session there if you do not want it to publish.'
+  if (host === 'claude')
+    return isSameHost
+      ? 'Open Chat focuses Claude Code; stop or clear the session there if you do not want it to publish.'
+      : 'Open Claude Code in VS Code and stop or clear the session there if you do not want it to publish.'
   return isSameHost
     ? 'Open Chat opens the chat view; find the session in the chat history to stop it.'
     : 'Open VS Code’s Chat view and find the session in its chat history to stop it.'
 }
+
+/** Says whether Open Chat of a window can show the chat a stopped watch left: the chat of the window's own editor, or Claude Code in VS Code. @example isChatOfWindow('claude', 'vscode') // => true */
+const isChatOfWindow = (
+  chatHost: WikiUpdateHost,
+  windowHost: WikiUpdateHost,
+): boolean =>
+  chatHost === windowHost || (chatHost === 'claude' && windowHost === 'vscode')
 
 /** Names the reservation row label and background actor noun for a stopped watch host. */
 function reservationHostWords(host: WikiUpdateHost): {
@@ -500,8 +535,8 @@ function reservationHostWords(host: WikiUpdateHost): {
 } {
   if (host === 'antigravity')
     return { label: 'Waiting for Agent panel', actor: 'agent' }
-  if (host === 'devin')
-    return { label: 'Waiting for Devin Local', actor: 'session' }
+  const draftChat = wikiDraftChatOf(host)
+  if (draftChat) return { label: `Waiting for ${draftChat}`, actor: 'session' }
   return { label: 'Waiting for chat', actor: 'chat' }
 }
 
@@ -521,7 +556,7 @@ function reservationRow(
   const startedAt = Number.isFinite(reservation.startedAtMs)
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
-  const isSameHost = reservation.host === facts.host
+  const isSameHost = isChatOfWindow(reservation.host, facts.host)
   const openStep = reservationOpenStep(reservation.host, isSameHost)
   const { label, actor } = reservationHostWords(reservation.host)
   return {
@@ -530,7 +565,9 @@ function reservationRow(
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
     tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. ${openStep} Codebook allows a new start after ${retryTime} even if the ${actor} stopped earlier.`,
     icon: 'clock',
-    actions: isSameHost ? ['open-chat'] : [],
+    ...(isSameHost
+      ? { actions: ['open-chat'], chatHost: reservation.host }
+      : { actions: [] }),
   }
 }
 
@@ -680,19 +717,21 @@ function watchMessageOf(
   if (facts.run) {
     if (facts.host === 'antigravity')
       return { message: LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE }
-    if (facts.host === 'devin')
+    const draftChat = wikiDraftChatOf(facts.run.host ?? facts.host)
+    if (draftChat)
       return {
         message: facts.run.isAwaitingChat
-          ? LLM_WIKI_DEVIN_OPENING_MESSAGE
-          : LLM_WIKI_DEVIN_WATCHING_MESSAGE,
+          ? DRAFT_CHAT_MESSAGES[draftChat].opening
+          : DRAFT_CHAT_MESSAGES[draftChat].watching,
       }
     return { message: LLM_WIKI_WATCHING_MESSAGE }
   }
   if (facts.reservation) {
     if (facts.reservation.host === 'antigravity')
       return { message: LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE }
-    if (facts.reservation.host === 'devin')
-      return { message: LLM_WIKI_DEVIN_RESERVATION_MESSAGE }
+    const draftChat = wikiDraftChatOf(facts.reservation.host)
+    if (draftChat)
+      return { message: DRAFT_CHAT_MESSAGES[draftChat].reservation }
     return { message: LLM_WIKI_RESERVATION_MESSAGE }
   }
   return {}

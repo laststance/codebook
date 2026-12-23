@@ -5,6 +5,7 @@ import {
 } from '../constants'
 
 import type { WikiFreshness } from './inspectDeepWikiFreshness'
+import { wikiDraftChatOf } from './wikiDraftChatOf'
 import type {
   WikiPublishedIdentity,
   WikiRunKind,
@@ -385,10 +386,11 @@ function unexplainedEnd(
   facts: WikiUpdateEndFacts,
   site: WikiUpdateSite,
 ): WikiUpdateEnd {
+  const draftChat = wikiDraftChatOf(facts.host)
   let agent = 'The editor agent'
   if (facts.host === 'cursor') agent = 'Cursor Agent'
   else if (facts.host === 'antigravity') agent = 'Antigravity’s Agent panel'
-  else if (facts.host === 'devin') agent = 'Devin Local'
+  else agent = draftChat ?? agent
   if (site === 'replaced')
     return {
       state: 'failed',
@@ -396,7 +398,7 @@ function unexplainedEnd(
       isCodebookSentence: true,
       site,
     }
-  // An agent can end its turn without publishing and without an error. VS Code's chat shows its reply in the Chat view; Antigravity shows its reply in the Agent panel; Devin Desktop shows its reply in Devin Local; the Cursor CLI's reply is shown nowhere.
+  // An agent can end its turn without publishing and without an error. VS Code's chat shows its reply in the Chat view; Antigravity shows its reply in the Agent panel; Devin Desktop shows its reply in Devin Local and the Claude Code extension in its own chat; the Cursor CLI's reply is shown nowhere.
   let reason =
     'The editor chat finished its reply without publishing a new Wiki. Read its reply in the Chat view, then press Update LLM Wiki again.'
   if (facts.host === 'cursor')
@@ -404,9 +406,8 @@ function unexplainedEnd(
   else if (facts.host === 'antigravity')
     reason =
       'Antigravity’s Agent panel finished without publishing a new Wiki. Read its reply in the Agent panel, then press Update LLM Wiki again.'
-  else if (facts.host === 'devin')
-    reason =
-      'Devin Local finished without publishing a new Wiki. Read its reply in Devin Local, then press Update LLM Wiki again.'
+  else if (draftChat)
+    reason = `${draftChat} finished without publishing a new Wiki. Read its reply in ${draftChat}, then press Update LLM Wiki again.`
   return {
     state: 'failed',
     reason,
@@ -499,6 +500,7 @@ function unpublishedGenerationEnd(
   site: WikiUpdateSite,
 ): WikiUpdateEnd {
   const folder = facts.outputLabel ?? 'the Wiki folder'
+  const draftChat = wikiDraftChatOf(facts.host)
   // Only the publisher writes a receipt that names the new manifest; a manifest anything else wrote is no generated Wiki.
   if (site === 'replaced')
     return {
@@ -512,8 +514,8 @@ function unpublishedGenerationEnd(
     reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to see what it says.`
   else if (facts.host === 'antigravity')
     reason = `Antigravity’s Agent panel finished without publishing an LLM Wiki in ${folder}. Read its reply in the Agent panel, then press Generate LLM Wiki again.`
-  else if (facts.host === 'devin')
-    reason = `Devin Local finished without publishing an LLM Wiki in ${folder}. Read its reply in Devin Local, then press Generate LLM Wiki again.`
+  else if (draftChat)
+    reason = `${draftChat} finished without publishing an LLM Wiki in ${folder}. Read its reply in ${draftChat}, then press Generate LLM Wiki again.`
   return {
     state: 'failed',
     reason,

@@ -69,6 +69,24 @@ test('a file that is no script, no text or too large is left out', async (contex
   ])
 })
 
+// Value: protects=notes without an extension stay out of a model prompt; fails_when=`#` on the first line and `shellcheck shell=` on the second make a script of them, with a lone carriage return between the lines too; no_claim=how other tools read a carriage return
+test('a second line does not make a file without an extension a script', async (context) => {
+  // Arrange
+  const { root, indexed } = await repository(context)
+  const sources = [
+    await indexed('notes', '#\nshellcheck shell=bash\n'),
+    await indexed('old-notes', '#\rshellcheck shell=bash\r'),
+  ]
+
+  // Act
+  const reads = await Promise.all(
+    sources.map((source) => readWikiQuestionSource(root, source)),
+  )
+
+  // Assert
+  assert.deepEqual(reads, [{ kind: 'skip' }, { kind: 'skip' }])
+})
+
 // Value: protects=a source saved after the Wiki was generated is told as changed, never quoted under the old hash; fails_when=the text of another version is returned; no_claim=the reader's freshness notice
 test('a source that changed since the generation is reported as changed', async (context) => {
   // Arrange

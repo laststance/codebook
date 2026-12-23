@@ -201,6 +201,7 @@ test('a VS Code generation row shows the chat progress and carries Stop watching
       'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
     icon: 'sync~spin',
     actions: ['stop-watching', 'open-chat', 'show-output'],
+    chatHost: 'vscode',
   })
 })
 
@@ -312,6 +313,7 @@ test('a stopped watch’s reservation reads Waiting for chat with its retry time
       'Generating started at 12:00 in VS Code. Open Chat opens the chat view; find the session in the chat history to stop it. Codebook allows a new start after 12:55 even if the chat stopped earlier.',
     icon: 'clock',
     actions: ['open-chat'],
+    chatHost: 'vscode',
   })
 })
 

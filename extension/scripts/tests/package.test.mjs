@@ -106,7 +106,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
-  assert.equal(checked.extension.version, '0.2.191')
+  assert.equal(checked.extension.version, '0.2.192')
   assert.equal(checked.extension.apiVersion, '1.61')
   assert.equal(checked.entries, 47)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -286,6 +286,32 @@ test('the packaged Devin bridge exits 1 with the recovery line when no Codebook 
   assert.equal(
     result.stderr.trim(),
     `Codebook is not running for ${workspace} in this Devin Desktop window. Open Codebook here, run Codebook: Set Up AI Chat, then reload the window.`,
+  )
+})
+
+// Value: protects=the server definition VS Code hands to its Copilot harness, which starts dist/cursorMcpBridge.js of the installed VSIX with `vscode` as its last argument; fails_when=the bundled bridge ignores the argument and answers with Cursor's sentence, or lets the read error with its path through; no_claim=a connection to a live window (the bridge tests cover it), only the packaged file and its refusal
+test("the packaged bridge started as VS Code's definition exits 1 with VS Code's recovery line when its window is gone", async () => {
+  // Arrange
+  const bridge = original.get('extension/dist/cursorMcpBridge.js')
+  assert.ok(bridge, 'The VSIX holds extension/dist/cursorMcpBridge.js.')
+  const unpacked = await mkdtemp(join(tmpdir(), 'codebook-vscode-bridge-')),
+    bridgePath = join(unpacked, 'cursorMcpBridge.js')
+  await writeFile(bridgePath, bridge)
+  // Act
+  const result = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [bridgePath, join(unpacked, 'gone.connection.json'), 'vscode'],
+      { cwd: unpacked, env: { PATH: process.env.PATH }, timeout: 60_000 },
+      (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+    ),
+  )
+  await rm(unpacked, { recursive: true, force: true })
+  // Assert
+  assert.equal(result.error?.code, 1)
+  assert.equal(
+    result.stderr.trim(),
+    'Codebook VS Code bridge could not connect; nothing ran. Run Codebook: Set Up AI Chat in the VS Code window of this project, then send your message again.',
   )
 })
 

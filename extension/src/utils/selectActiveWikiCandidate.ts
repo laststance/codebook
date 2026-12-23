@@ -16,9 +16,9 @@ export const wikiLastRunSchema = z.object({
   candidateNames: z.array(z.string()).optional(),
   /** What the run did (Cycle 0055): a generation's stopped watch is waited for as long as a generation runs. Absent in an update's record and in one an earlier version kept, and a value this version does not know reads as absent: both are an update's. */
   runKind: z.enum(['generate', 'update']).optional().catch(undefined),
-  /** Editor host that ran the update, so leftover wording names Antigravity's Agent panel or Devin Local instead of VS Code chat after a reload; absent in older records, which default to VS Code wording. */
+  /** Editor host that ran the update, so leftover wording names Antigravity's Agent panel, Devin Local or Claude Code instead of VS Code chat after a reload; absent in older records, which default to VS Code wording. */
   host: z
-    .enum(['vscode', 'cursor', 'antigravity', 'devin'])
+    .enum(['vscode', 'cursor', 'antigravity', 'devin', 'claude'])
     .optional()
     .catch(undefined),
 })

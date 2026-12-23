@@ -13,6 +13,7 @@ import {
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
+import { holdKeyboardInUnlistedChat } from './utils/holdKeyboardInUnlistedChat'
 import {
   hostTraceWindow,
   parseHostTrace,
@@ -603,6 +604,56 @@ for (const reusesApplication of [true, false])
       // Assert: neither refused, and the terminal's group is locked.
       assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
       assert.equal(harness.groups[0]!.locked, true)
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
+
+// Value: protects=a Cursor 3.36.4 learner who closed every editor and asks again (Cycle 0193 native check: the run showed no output, and an empty column pushed the chat out of the window); fails_when=Codebook takes the listed groups for every editor part in Cursor and skips the focus command before newGroupLeft or the group lock; no_claim=Cursor's real drawing
+for (const run of ['a test run', 'a browser run'] as const)
+  test(`${run} in Cursor after Close All Editors gets its left column in the main editor while the unlisted Agent chat has the keyboard`, async () => {
+    // Arrange: the main editor's one group is empty; Cursor lists no group for the chat.
+    const harness = await workspaceHarness(false)
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.closeEmptiedGroupAtInsertion()
+    harness.groups[0]!.tabs.splice(0)
+    harness.groups[0]!.activeTab = undefined
+    const actedInChat = holdKeyboardInUnlistedChat(harness)
+    let terminal: RunOutputTerminal | undefined
+    try {
+      // Act
+      if (run === 'a test run') {
+        const placement =
+          await harness.reader.presentation.prepareOutputTerminalPlace!()
+        terminal = new RunOutputTerminal({
+          name: 'Codebook · Test output 19300001',
+          editor: harness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await terminal.ready(new AbortController().signal)
+        await placement.finalizeAfterOpen()
+      } else
+        await harness.reader.presentation.createViewport(
+          'live-unlisted-chat',
+          () => {},
+          () => {},
+          'normal',
+        )
+
+      // Assert: no command acted beside the chat, and column 1 shows the run with an empty group for the source at its right.
+      assert.deepEqual(actedInChat, [])
+      assert.equal(harness.groups.length, 2)
+      assert.equal(harness.groups[0]!.locked, true)
+      if (run === 'a test run')
+        assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
+      else assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
     } finally {
       terminal?.dispose()
       await harness.close()

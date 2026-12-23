@@ -7,6 +7,7 @@ import {
 } from '../constants'
 
 import { secondsText } from './secondsText'
+import { skillHostLabel, type SkillHost } from './skillHost'
 import { SET_UP_AI_CHAT_COMMAND } from './startOverBy'
 import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
 import type { WikiRunKind } from './wikiUpdateRun'
@@ -33,20 +34,10 @@ export type WikiSkillStepEnd =
  * describeWikiSkillStepEnd('bound', 'update', 30_000, '21:10')     // => 'Codebook stopped readying the Cursor skill after 30 seconds; no agent was started. Press Update LLM Wiki again, or run Codebook: Set Up AI Chat.'
  * describeWikiSkillStepEnd('skill-removal', 'generate', 30_000, '21:10') // => 'Codebook is removing the managed Cursor skill in this window; no agent was started. Press Generate LLM Wiki again when the removal has finished, and Codebook installs its skill again.'
  */
-/** Names the editor for managed skill step notices (`cursor`, `antigravity`, or `devin`). */
-const skillHostName = (
-  skillHost: 'cursor' | 'antigravity' | 'devin',
-): string => {
-  if (skillHost === 'antigravity') return 'Antigravity'
-  return skillHost === 'devin' ? 'Devin Desktop' : 'Cursor'
-}
-
 /** Names the earlier-running sentence for one managed skill host. */
-const earlierStepRunningSentence = (
-  skillHost: 'cursor' | 'antigravity' | 'devin',
-): string => {
+const earlierStepRunningSentence = (skillHost: SkillHost): string => {
   if (skillHost === 'cursor') return WIKI_SKILL_STEP_EARLIER_RUNNING_SENTENCE
-  const hostName = skillHostName(skillHost)
+  const hostName = skillHostLabel(skillHost)
   return `Codebook could not ready the ${hostName} skill: an earlier ${hostName} skill step in this window is still running. Reload the window (Developer: Reload Window) to end it`
 }
 
@@ -55,10 +46,10 @@ export function describeWikiSkillStepEnd(
   runKind: WikiRunKind,
   boundMs: number,
   stoppedAt: string,
-  skillHost: 'cursor' | 'antigravity' | 'devin' = 'cursor',
+  skillHost: SkillHost = 'cursor',
 ): string {
   const { noun, button } = WIKI_RUN_KIND_WORDS[runKind]
-  const hostName = skillHostName(skillHost)
+  const hostName = skillHostLabel(skillHost)
   if (end === WIKI_SKILL_STEP_STOPPED_REASON)
     return `The LLM Wiki ${noun} was cancelled at ${stoppedAt} while Codebook readied the ${hostName} skill; no agent was started. Press ${button} LLM Wiki when you want to start again.`
   if (end === WIKI_SKILL_STEP_EARLIER_RUNNING_END)

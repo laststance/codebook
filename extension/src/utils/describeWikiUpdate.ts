@@ -195,37 +195,58 @@ export function describeWikiUpdate(
         bound +
         '.',
     )
+  /** Names the chat that only gets a draft, as {@link wikiDraftChatOf} does; the browser page runs this function alone, so it can call nothing outside itself. */
+  const draftChatName = (
+    host: WikiUpdateStatusOf<'running'>['host'],
+  ): string | undefined => {
+    if (host === 'devin') return 'Devin Local'
+    return host === 'claude' ? 'Claude Code' : undefined
+  }
   /**
-   * Words the running line of a Devin Desktop update, whose request was placed in Devin Local for the learner to send; called by {@link describeRunning}.
+   * Words the running line of an update whose request was placed in Devin Local or Claude Code for the learner to send; called by {@link describeRunning}.
    * @param running - The running state.
    * @param since - When the request was placed, as the learner's local time.
    * @param bound - The watch's bound in whole minutes, for example "15 minutes".
-   * @returns The description naming Devin Local, pressing Enter there, and Stop watching.
-   * @example describeRunningInDevin(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   * @param chat - The chat's name.
+   * @returns The description naming the chat, pressing Enter there, and Stop watching.
+   * @example describeRunningAsDraft(running, '21:00', '15 minutes', 'Devin Local').lead // => 'Updating LLM Wiki…'
    */
-  const describeRunningInDevin = (
+  const describeRunningAsDraft = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
     bound: string,
+    chat: string,
   ): WikiUpdateDescription => {
     if (running.isAwaitingPlacement)
       return describe(
         'Updating LLM Wiki…',
-        ' Preparing the request in Devin Local (started ' +
+        ' Preparing the request in ' +
+          chat +
+          ' (started ' +
           since +
           '). Wait for it to appear there before pressing Enter. This site stays readable.',
       )
     return describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
-        ? ' Devin Local is preparing a new site (placed in Devin Local at ' +
+        ? ' ' +
+          chat +
+          ' is preparing a new site (placed in ' +
+          chat +
+          ' at ' +
           since +
           '). Codebook watches for the publish for up to '
-        : ' Ready in Devin Local (placed at ' +
+        : ' Ready in ' +
+          chat +
+          ' (placed at ' +
           since +
-          ') — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to ') +
+          ') — if the request is still a draft, press Enter in ' +
+          chat +
+          ' to start it; if you already sent it, Codebook watches for the new site for up to ') +
         bound +
-        '. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
+        '. This site stays readable. If you do not send it or stop it in ' +
+        chat +
+        ', press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
         bound +
         '.',
     )
@@ -233,7 +254,7 @@ export function describeWikiUpdate(
   /**
    * Words a run that is still under way, by its host; called by {@link describeWikiUpdate} for the state `running`.
    * @param running - The running state.
-   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, {@link describeRunningInDevin} for Devin Desktop, or {@link describeRunningInVsCode} otherwise.
+   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, {@link describeRunningAsDraft} for Devin Desktop and Claude Code, or {@link describeRunningInVsCode} otherwise.
    * @example describeRunning(running).lead // => 'Updating LLM Wiki…'
    */
   const describeRunning = (
@@ -245,8 +266,9 @@ export function describeWikiUpdate(
       return describeRunningInCursor(running, since, bound)
     if (running.host === 'antigravity')
       return describeRunningInAntigravity(running, since, bound)
-    if (running.host === 'devin')
-      return describeRunningInDevin(running, since, bound)
+    const draftChat = draftChatName(running.host)
+    if (draftChat !== undefined)
+      return describeRunningAsDraft(running, since, bound, draftChat)
     return describeRunningInVsCode(running, since, bound)
   }
   /**
@@ -374,8 +396,7 @@ export function describeWikiUpdate(
     host: WikiUpdateStatusOf<'cancelled'>['host'],
   ): string => {
     if (host === 'antigravity') return 'Antigravity’s Agent panel'
-    if (host === 'devin') return 'Devin Local'
-    return 'The VS Code chat'
+    return draftChatName(host) ?? 'The VS Code chat'
   }
   const describeCancelled = (
     cancelled: WikiUpdateStatusOf<'cancelled'>,
@@ -393,13 +414,16 @@ export function describeWikiUpdate(
             : '. Cursor Agent was stopped. The last usable site is kept.'),
       )
     const watchedAgent = watchedAgentName(cancelled.host)
+    const draftChat = draftChatName(cancelled.host)
     if (cancelled.wasRequestNeverSent && !replaced)
       return describe(
         'Stopped before sending',
         ' at ' +
           at +
-          (cancelled.host === 'devin'
-            ? '. Nothing was placed in Devin Local. The last usable site is kept.'
+          (draftChat !== undefined
+            ? '. Nothing was placed in ' +
+              draftChat +
+              '. The last usable site is kept.'
             : '. No request was sent to ' +
               watchedAgent +
               '. The last usable site is kept.'),
@@ -412,12 +436,16 @@ export function describeWikiUpdate(
           '. A new site was published just before; ' +
           freshnessStep,
       )
-    if (cancelled.host === 'devin')
+    if (draftChat !== undefined)
       return describe(
         'Stopped watching',
         ' at ' +
           at +
-          '. Devin Local may still publish if the request is running or if you press Enter on that draft later; stop or clear it in Devin Local to cancel the update itself. Nothing has been replaced so far.',
+          '. ' +
+          draftChat +
+          ' may still publish if the request is running or if you press Enter on that draft later; stop or clear it in ' +
+          draftChat +
+          ' to cancel the update itself. Nothing has been replaced so far.',
       )
     const stopPlace =
       cancelled.host === 'antigravity' ? 'the Agent panel' : 'the chat'
@@ -457,7 +485,8 @@ export function describeWikiUpdate(
             ? ' after it replaced the site on disk; ' + freshnessStep
             : '. The last usable site is kept. Press Update LLM Wiki to try again.'),
       )
-    if (timedOut.host === 'devin')
+    const draftChat = draftChatName(timedOut.host)
+    if (draftChat !== undefined)
       return describe(
         'No new site appeared',
         ' within ' +
@@ -466,7 +495,11 @@ export function describeWikiUpdate(
           at +
           (replaced
             ? '. The site on disk changed during the watch; ' + freshnessStep
-            : '. Nothing had been replaced by then. Check Devin Local: press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Devin Local.'),
+            : '. Nothing had been replaced by then. Check ' +
+              draftChat +
+              ': press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+              draftChat +
+              '.'),
       )
     const checkTarget =
       timedOut.host === 'antigravity'

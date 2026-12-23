@@ -11,6 +11,7 @@ import {
   selectActiveWikiCandidate,
   type WikiLastRun,
 } from './selectActiveWikiCandidate'
+import { wikiDraftChatOf } from './wikiDraftChatOf'
 import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiRunBoundMs } from './wikiRunBoundMs'
 import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
@@ -19,16 +20,17 @@ import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 /** Names the watched chat surface for a stopped-watch refusal. */
 const watchedChatSurface = (host: WikiUpdateHost | undefined): string => {
   if (host === 'antigravity') return 'Antigravity’s Agent panel'
-  return host === 'devin' ? 'Devin Local' : 'The VS Code chat'
+  return wikiDraftChatOf(host) ?? 'The VS Code chat'
 }
 
-/** Words the override guidance sentence at the end of a stopped-watch refusal; Devin Desktop also mentions clearing an unsent draft so a replacement run never races a late Enter press. */
+/** Words the override guidance sentence at the end of a stopped-watch refusal; Devin Local and Claude Code also mention clearing an unsent draft so a replacement run never races a late Enter press. */
 const overrideGuidanceSentence = (
   host: WikiUpdateHost | undefined,
   overrideAction: string,
 ): string => {
-  if (host === 'devin')
-    return `Clear any unsent draft in Devin Local or stop the running session there, then choose ${overrideAction} in the editor’s notification.`
+  const draftChat = wikiDraftChatOf(host)
+  if (draftChat)
+    return `Clear any unsent draft in ${draftChat} or stop the running session there, then choose ${overrideAction} in the editor’s notification.`
   const actor = host === 'antigravity' ? 'agent' : 'chat'
   return `If that ${actor} was stopped, choose ${overrideAction} in the editor’s notification.`
 }

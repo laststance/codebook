@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
+import { constants } from 'node:fs'
+import fileSystem, {
   mkdir,
   mkdtemp,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   codeLeftOutOf,
@@ -781,3 +786,142 @@ test('code that a Wiki neither indexes nor excludes is named', async (context) =
   // Assert
   assert.deepEqual(leftOut, ['hud/Bar.swift', 'scripts/dw', 'tools/dw'])
 })
+
+// Value: protects=the list names no file that a question refuses to read, so it can become empty; fails_when=a Latin-1 or binary file with a code extension stands in it, or a large text whose looked-at part ends inside a character is missing from it; no_claim=bytes behind the part that is looked at
+test('a code file that is no UTF-8 text is not named as left out, and a large one that is stays named', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(root, { 'a.ts': A })
+    const repository = {
+      // Its first 256 bytes are plain ASCII.
+      'Data.swift': Buffer.concat([
+        Buffer.alloc(300, 0x61),
+        Buffer.from([0xe9, 0x0a]),
+      ]),
+      'Cut.swift': Buffer.from([0x61, 0xc3]),
+      'Huge.swift': Buffer.alloc(1_200_000, 0xff),
+      // 1 + 4 × 300,000 bytes: every part whose length is a multiple of four ends inside a character.
+      'Text.swift': `a${'😀'.repeat(300_000)}`,
+    }
+    for (const [path, content] of Object.entries(repository))
+      await writeFile(join(root, path), content)
+
+    // Act
+    const leftOut = await codeLeftOutOf(manifest, Object.keys(repository), root)
+
+    // Assert
+    assert.deepEqual(leftOut, ['Text.swift'])
+  })
+})
+
+// Value: protects=a file without an extension owes a citation and is named as left out only for its own first line; fails_when=`#` on the first line and `shellcheck shell=` on the second make it a script, which a question does not read; no_claim=other first lines
+test('a second line does not make a file without an extension a script', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(root, {
+      'a.ts': A,
+      notes: '#\nshellcheck shell=bash\n',
+      'old-notes': '#\rshellcheck shell=bash\r',
+    })
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+    const leftOut = await codeLeftOutOf(
+      { includedSources: [], excludedPaths: [] },
+      ['notes', 'old-notes'],
+      root,
+    )
+
+    // Assert
+    assert.equal(outcome, 'rendered')
+    assert.deepEqual(leftOut, [])
+  })
+})
+
+/**
+ * Runs a look at the project while another process changes it: right before the first open of a path that ends with `name`, `change` runs.
+ * @param context - The test, after which `open` is the system's again.
+ * @param name - The end of the opened path.
+ * @param change - What replaces the entry between the look at its path and its open.
+ */
+function changeBeforeOpen(context, name, change) {
+  const { open } = fileSystem
+  let isChanged = false
+  fileSystem.open = async (path, ...rest) => {
+    if (!isChanged && String(path).endsWith(name)) {
+      isChanged = true
+      await change()
+    }
+    return open(path, ...rest)
+  }
+  syncBuiltinESMExports()
+  context.after(() => {
+    fileSystem.open = open
+    syncBuiltinESMExports()
+  })
+}
+
+// Value: protects=the publisher reads files of the project alone and never hangs, also while the working tree changes; fails_when=the file is opened by its path again after the look, so a link or a folder that took its place leads out of the project, or a named pipe holds the publish; no_claim=an entry swapped twice around the open
+for (const { what, replace } of [
+  {
+    what: 'a link to a file outside the project',
+    replace: async (root, outside) => {
+      await rm(join(root, 'hud/Bar.swift'))
+      await symlink(join(outside, 'Bar.swift'), join(root, 'hud/Bar.swift'))
+    },
+  },
+  {
+    what: 'a file below a folder that became a link out of the project',
+    replace: async (root, outside) => {
+      await rename(join(root, 'hud'), join(root, 'hud-before'))
+      await symlink(outside, join(root, 'hud'))
+    },
+  },
+  {
+    what: 'a named pipe',
+    replace: async (root) => {
+      await rm(join(root, 'hud/Bar.swift'))
+      execFileSync('mkfifo', [join(root, 'hud/Bar.swift')])
+    },
+  },
+])
+  test(`${what} that takes a code file's place before it is opened is neither read nor waited for`, async (context) => {
+    // Arrange
+    const [root, outside] = await Promise.all(
+      ['project', 'outside'].map(async (name) =>
+        realpath(await mkdtemp(join(tmpdir(), `codebook-wiki-${name}-`))),
+      ),
+    )
+    context.after(() =>
+      Promise.all(
+        [root, outside].map((folder) =>
+          rm(folder, { recursive: true, force: true }),
+        ),
+      ),
+    )
+    const manifest = await manifestOf(root, { 'a.ts': A })
+    await mkdir(join(root, 'hud'))
+    await writeFile(join(root, 'hud/Bar.swift'), 'struct Bar {}\n')
+    await writeFile(join(outside, 'Bar.swift'), 'struct Outside {}\n')
+    changeBeforeOpen(context, 'hud/Bar.swift', () => replace(root, outside))
+
+    // Act
+    const leftOut = codeLeftOutOf(manifest, ['hud/Bar.swift'], root)
+    const answer = await Promise.race([
+      leftOut,
+      delay(5_000, 'still waiting', { ref: false }),
+    ])
+    // An open that waits for the pipe's writer ends once one opened it, so a failure ends too.
+    if (answer === 'still waiting') {
+      const writer = await fileSystem.open(
+        join(root, 'hud/Bar.swift'),
+        constants.O_RDWR | constants.O_NONBLOCK,
+      )
+      await writer.write('x')
+      await writer.close()
+      await leftOut
+    }
+
+    // Assert
+    assert.deepEqual(answer, [])
+  })

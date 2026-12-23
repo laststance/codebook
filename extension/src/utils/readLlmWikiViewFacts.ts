@@ -211,6 +211,7 @@ function readRunFacts(
   if (status.state === 'running')
     return {
       run: {
+        ...(status.host === dependencies.host ? {} : { host: status.host }),
         kind: status.runKind ?? 'update',
         startedAtMs: Date.parse(status.startedAt),
         timeoutMs: status.timeoutMs,

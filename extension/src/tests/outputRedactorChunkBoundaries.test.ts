@@ -380,12 +380,10 @@ test('a query or fragment cut inside its first parameter name is masked although
     },
     {
       chunks: ['?to', `ken=${SESSION_VALUE}\n`],
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- the expected text holds the mask, not a credential.
       expected: `?token=${MASK}\n`,
     },
     {
       chunks: ['app.html?tok', `en=${SESSION_VALUE}\n`],
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- the expected text holds the mask, not a credential.
       expected: `app.html?token=${MASK}\n`,
     },
     {

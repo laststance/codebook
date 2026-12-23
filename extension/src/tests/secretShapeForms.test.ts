@@ -240,7 +240,6 @@ test('secret parameters in a URL fragment, in a nested query and after a semicol
     'https://app.test/cb#access_token=abc123&state=xyz',
     '/login?next=/cb?code=abc123',
     '/cb?a=1;token=abc123',
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a made-up value whose shape the test checks.
     '/cb#/route?token=abc123',
     '/x?y=1&code=7#k=1',
   ]
@@ -254,7 +253,6 @@ test('secret parameters in a URL fragment, in a nested query and after a semicol
     'https://app.test/cb#access_token=[masked]&state=xyz',
     '/login?next=/cb?code=[masked]',
     '/cb?a=1;token=[masked]',
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a made-up value whose shape the test checks.
     '/cb#/route?token=[masked]',
     '/x?y=1&code=[masked]#k=1',
   ])

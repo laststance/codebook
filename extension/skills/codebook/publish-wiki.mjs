@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { codeLeftOutOf, renderWikiPages } from './render-wiki.mjs';
+import { codeLeftOutOf, READ_WITHOUT_WAITING, renderWikiPages } from './render-wiki.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -24,8 +24,6 @@ const RENAME_TRIES = 10, RENAME_RETRY_STEP_MS = 50;
 const REFUSAL_MARKS = ['unreadRecordPath', 'isHoldRefusal', 'isCandidateReadFailure', 'isUnsyncedCandidate', 'isSupersededRestore'];
 /** The permission bits a copy of a learner's file takes from its original: read, write and execute for the owner, the group and others (octal 777), never a setuid, setgid or sticky bit. Read by {@link copyLearnerFiles}. */
 const COPIED_MODE_BITS = 0o777;
-/** The flags with which a file is opened to be read whole after a look at its path: read-only, never waiting (`O_NONBLOCK`: the open of a FIFO that no writer has open would wait for one for ever, with the publish lock held) and never through a link at the last name of the path (`O_NOFOLLOW`). Windows has neither flag and no FIFO in its file namespace, so only the read-only flag stays there. Read by {@link readRegularFile}. */
-const READ_WITHOUT_WAITING = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 /** The flags with which a file or a folder is opened to be synced: read-only and never waiting on a FIFO put at the path since the look (`O_NONBLOCK`; none on Windows). A link is followed as before. Read by {@link syncFolder}. */
 const SYNC_WITHOUT_WAITING = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 /** The errors with which a system answers the open with `O_NOFOLLOW` of a link: `ELOOP` on Linux and macOS, `EMLINK` on FreeBSD. Read by {@link readRegularFile}. */
@@ -1116,7 +1114,7 @@ function requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedT
   if (renderOnly || !requireCheckedTree || checkedTree === chapterTreeDigestOf(manifest)) return;
   throw uncheckedTreeRefusalOf(manifest, checkedTree);
 }
-/** How many paths of code left out the publisher's answer names, and how many bytes of Git's file list it reads. Read by {@link codeLeftOutAnswerOf}. */
+/** How many paths of code left out the publisher's answer names, and how many bytes of Git's file list it reads. Read by {@link codeLeftOutAnswerOf} and {@link repositoryFilesOf}. */
 const MAX_NAMED_LEFT_OUT = 40, GIT_LIST_MAX_BYTES = 16 * 1024 * 1024;
 /** Whether a real folder lies outside the project: above it, beside it or, on Windows, on another drive, whose folder comes back absolute. Called by {@link gitOnPath}. @example isOutsideProject('/repo', '/usr/bin') // => true */
 const isOutsideProject = (root, folder) => {
@@ -1125,7 +1123,22 @@ const isOutsideProject = (root, folder) => {
 };
 /** The absolute folders of the system's `PATH`, in order; a relative one would be searched in the current folder. Called by {@link gitOnPath}. @example pathFoldersOf({ platform: 'linux', environment: { PATH: '/usr/bin:bin' } }) // => ['/usr/bin'] */
 const pathFoldersOf = system => (system.environment.PATH ?? system.environment.Path ?? '').split(system.platform === 'win32' ? ';' : ':').filter(folder => isAbsolute(folder));
-/** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link codeLeftOutAnswerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
+/** What kept Git from listing the repository's files, as the first half of the answer's sentence: the output or the time limit, or any other failure. Called by {@link repositoryFilesOf}. @param failed - What the system's `runWhole` ({@link SYSTEM_HERE}) answered. @returns `undefined` for a folder that is in no repository, which has no files to list. @example listFailureOf({ error: { killed: true }, stderr: '' }) // => 'Git did not list the repository's files within 3 seconds' */
+const listFailureOf = ({ error, stderr }) => {
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return `Git listed more than ${GIT_LIST_MAX_BYTES / 1024 / 1024} MiB of file names`;
+  if (error.killed) return `Git did not list the repository's files within ${START_QUERY_TIMEOUT_MS / 1000} seconds`;
+  return /not a git repository/i.test(stderr) ? undefined : "Git could not list the repository's files";
+};
+/** Asks Git for the files of the repository, tracked and new ones. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names, and in the C locale, whose words {@link listFailureOf} reads. The names are kept as Git wrote them: one may begin or end with a space. Called by {@link codeLeftOutAnswerOf}. @returns `{ paths }`, empty for a folder without a repository, or `{ failure }` with what kept Git from it. @example await repositoryFilesOf('/repo', SYSTEM_HERE) // => { paths: ['a.ts', 'hud/Bar.swift'] } */
+async function repositoryFilesOf(root, system) {
+  const git = await gitOnPath(root, system);
+  if (git === undefined) return { failure: 'Git was not found on PATH' };
+  const listing = await system.runWhole(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES);
+  if (!listing.error) return { paths: listing.stdout.split('\0').filter(Boolean) };
+  const failure = listFailureOf(listing);
+  return failure === undefined ? { paths: [] } : { failure };
+}
+/** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link repositoryFilesOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
 async function gitOnPath(root, system) {
   const name = system.platform === 'win32' ? 'git.exe' : 'git';
   for (const named of pathFoldersOf(system)) {
@@ -1138,22 +1151,22 @@ async function gitOnPath(root, system) {
 }
 /**
  * The part of the publisher's answer that names code files of the repository the Wiki neither indexes nor excludes ({@link codeLeftOutOf}), so the agent adds them or excludes them on purpose.
- * Called by {@link publishWiki} for a preview and for a publish. New files count as tracked ones do, since the freshness check counts them too. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names. A folder without Git, a Git that fails and a Wiki that leaves nothing out answer nothing; the publish never fails for it.
+ * Called by {@link publishWiki} for a preview and for a publish. New files count as tracked ones do, since the freshness check counts them too. A folder without a Git repository and a Wiki that leaves nothing out answer nothing; when the files could not be listed or looked at, the answer says so, so it does not read as nothing left out. The publish never fails for it.
  * @param manifest - The candidate's manifest, validated.
  * @param root - The canonical project root.
  * @param system - The system the publisher runs on.
- * @returns `{ codeLeftOut: { count, paths } }` with up to {@link MAX_NAMED_LEFT_OUT} paths, or `{}`.
+ * @returns `{ codeLeftOut: { count, paths } }` with up to {@link MAX_NAMED_LEFT_OUT} paths, `{ codeLeftOutUnchecked }` with the sentence that says why nothing was looked for, or `{}`.
  * @example await codeLeftOutAnswerOf(manifest, '/repo', SYSTEM_HERE) // => { codeLeftOut: { count: 1, paths: ['hud/Bar.swift'] } }
  */
 async function codeLeftOutAnswerOf(manifest, root, system) {
+  const uncheckedFor = failure => ({ codeLeftOutUnchecked: `${failure}, so code files that the Wiki leaves out were not looked for.` });
   try {
-    const git = await gitOnPath(root, system);
-    const listing = git && await system.run(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1' }, GIT_LIST_MAX_BYTES);
-    if (!listing) return {};
-    const leftOut = await codeLeftOutOf(manifest, listing.split('\0').filter(Boolean), root);
+    const { paths, failure } = await repositoryFilesOf(root, system);
+    if (failure !== undefined) return uncheckedFor(failure);
+    const leftOut = await codeLeftOutOf(manifest, paths, root);
     return leftOut.length ? { codeLeftOut: { count: leftOut.length, paths: leftOut.slice(0, MAX_NAMED_LEFT_OUT) } } : {};
   } catch {
-    return {};
+    return uncheckedFor("The repository's files could not be looked at");
   }
 }
 /** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). A publish the command line runs (`requireCheckedTree`) is refused, before anything is written, until `checkedTree` names the digest of the candidate's current chapter tree, which only that refusal shows ({@link requireTreeChecked}). Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before anything is written ({@link requireApartFromScratch}). @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
@@ -1489,17 +1502,23 @@ async function restorePreparedFiles(files, id, stage, requireHeld) {
 
 /** How far apart two boot times, each the wall clock minus the uptime, may lie and still name one boot of a machine that names its boot by no id (Windows, and a Mac whose boot session could not be read): a correction of the clock moves them. Read by {@link isOfEarlierBootTime}. */
 const BOOT_TIME_TOLERANCE_MS = 60_000;
-/** How long a query of a process's start (`ps` on macOS, PowerShell on Windows), of the boot session (`sysctl` on macOS) or of the computer's id ({@link machineHere}) may run before it is ended, and how many bytes a query may print unless its caller names another bound. Read by {@link queryText}. */
+/** How long a query of a process's start (`ps` on macOS, PowerShell on Windows), of the boot session (`sysctl` on macOS) or of the computer's id ({@link machineHere}) may run before it is ended, as may Git's list of the repository's files, and how many bytes a query may print unless its caller names another bound. Read by {@link runBounded}, {@link queryText} and {@link listFailureOf}. */
 const START_QUERY_TIMEOUT_MS = 3_000, START_QUERY_MAX_BYTES = 1024;
 /** The field of `/proc/<pid>/stat`, counted from the first after the command name, that holds the process's start in clock ticks since the boot (field 22). Read by {@link linuxStartOf}. */
 const LINUX_STAT_START_INDEX = 19;
 
-/** Runs a query program by its full path, without a shell, bounded in time and in output ({@link START_QUERY_TIMEOUT_MS}): the runner of {@link SYSTEM_HERE}, which {@link macStartOf}, {@link windowsStartOf}, {@link bootHere}, {@link macMachineIdOf} and {@link windowsMachineIdOf} run their queries with. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print ({@link START_QUERY_MAX_BYTES} unless named). @returns What it printed, trimmed; undefined when it fails, runs too long, prints too much or prints nothing. @example await queryText('/bin/ps', ['-o', 'lstart=', '-p', '4242'], { LC_ALL: 'C', TZ: 'UTC' }) // => 'Mon Oct  5 09:12:33 2026' */
-const queryText = (program, args, env, maxBytes = START_QUERY_MAX_BYTES) => new Promise(resolve => execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true },
-  (error, stdout) => resolve(error ? undefined : String(stdout).trim() || undefined)));
+/** Runs a program by its full path, without a shell, bounded in time ({@link START_QUERY_TIMEOUT_MS}) and in output. The `runWhole` of {@link SYSTEM_HERE}, which {@link repositoryFilesOf} runs Git with, since a file's name may begin with a space; {@link queryText} trims its output. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print. @returns What it printed, byte for byte, and `error`, null when it ended well: `killed` names the time limit, the code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` the output limit. @example await runBounded('/usr/bin/git', ['ls-files', '-z'], process.env, 1024) // => { error: null, stdout: ' App.swift\0', stderr: '' } */
+const runBounded = (program, args, env, maxBytes) => new Promise(resolve => execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true },
+  (error, stdout, stderr) => resolve({ error, stdout, stderr })));
 
-/** The system the publisher runs on, as the owner judgement asks it about processes, the boot and the computer: its `platform`, which picks the query of a process's start ({@link START_QUERIES}), the boot's form ({@link bootHere}), the space of process ids ({@link processSpaceHere}) and the query of the computer's id ({@link MACHINE_ID_QUERIES}); its `environment`, which names the Windows folder PowerShell and `reg.exe` are started from ({@link windowsStartOf}, {@link windowsMachineIdOf}); and `run`, the runner of the bounded queries ({@link queryText}). The CLI passes it to the step it runs, and a step called without one asks it too; the publisher's tests name another system with a stand-in runner, so the queries of macOS and Windows run on every system. Read by {@link publishWiki} and {@link recoverWikiPublication}. */
-const SYSTEM_HERE = Object.freeze({ platform: process.platform, environment: process.env, run: queryText });
+/** Runs a query program ({@link runBounded}): the runner of {@link SYSTEM_HERE}, which {@link macStartOf}, {@link windowsStartOf}, {@link bootHere}, {@link macMachineIdOf} and {@link windowsMachineIdOf} run their queries with. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print ({@link START_QUERY_MAX_BYTES} unless named). @returns What it printed, trimmed; undefined when it fails, runs too long, prints too much or prints nothing. @example await queryText('/bin/ps', ['-o', 'lstart=', '-p', '4242'], { LC_ALL: 'C', TZ: 'UTC' }) // => 'Mon Oct  5 09:12:33 2026' */
+const queryText = async (program, args, env, maxBytes = START_QUERY_MAX_BYTES) => {
+  const { error, stdout } = await runBounded(program, args, env, maxBytes);
+  return error ? undefined : stdout.trim() || undefined;
+};
+
+/** The system the publisher runs on, as the owner judgement asks it about processes, the boot and the computer: its `platform`, which picks the query of a process's start ({@link START_QUERIES}), the boot's form ({@link bootHere}), the space of process ids ({@link processSpaceHere}) and the query of the computer's id ({@link MACHINE_ID_QUERIES}); its `environment`, which names the Windows folder PowerShell and `reg.exe` are started from ({@link windowsStartOf}, {@link windowsMachineIdOf}); `run`, the runner of the bounded queries ({@link queryText}); and `runWhole`, the runner whose output is kept as it was printed ({@link runBounded}). The CLI passes it to the step it runs, and a step called without one asks it too; the publisher's tests name another system with a stand-in runner, so the queries of macOS and Windows run on every system. Read by {@link publishWiki} and {@link recoverWikiPublication}. */
+const SYSTEM_HERE = Object.freeze({ platform: process.platform, environment: process.env, run: queryText, runWhole: runBounded });
 
 /** The start of a Linux process: the clock ticks since the boot in `/proc/<pid>/stat`. The query of {@link START_QUERIES} on Linux. @returns `linux:<ticks>`; undefined when the file cannot be read or holds no start. @example await linuxStartOf(process.pid) // => 'linux:16362446' */
 async function linuxStartOf(pid) {

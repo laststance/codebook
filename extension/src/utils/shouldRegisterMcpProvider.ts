@@ -5,6 +5,7 @@ interface McpProviderEditorApi {
   lm?: { registerMcpServerDefinitionProvider?: unknown }
   EventEmitter?: unknown
   McpHttpServerDefinition?: unknown
+  McpStdioServerDefinition?: unknown
   Uri?: unknown
 }
 
@@ -27,6 +28,7 @@ export function shouldRegisterMcpProvider(
     editor.lm?.registerMcpServerDefinitionProvider &&
     editor.EventEmitter &&
     editor.McpHttpServerDefinition &&
+    editor.McpStdioServerDefinition &&
     editor.Uri,
   )
 }

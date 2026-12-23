@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.191",
+  "version": "0.2.192",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -320,6 +320,22 @@
           "scope": "resource",
           "description": "Folder for the editor agent's generated DeepWiki site. Relative paths resolve inside the opened project; absolute paths select another local folder."
         },
+        "codebook.wikiChat": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "copilot",
+            "claude-code"
+          ],
+          "enumDescriptions": [
+            "Ask once when both Copilot Chat and the Claude Code extension are ready for Codebook, and keep the answer here. With only one of them ready, no question comes.",
+            "Send LLM Wiki requests to a new Copilot Chat session.",
+            "Fill the prompt box of a new Claude Code session; you press Enter to start it."
+          ],
+          "default": "ask",
+          "scope": "window",
+          "description": "Which chat of VS Code writes the LLM Wiki: Copilot Chat or the Claude Code extension. Other editors use their own chat."
+        },
         "codebook.nodeExecutable": {
           "type": "string",
           "default": "node",
@@ -417,7 +433,7 @@
       {
         "view": "codebook.llmWiki",
         "when": "codebook.llmWiki.state == none && codebook.host == vscode",
-        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt runs in a new Copilot Chat session and uses your chat plan. The chat asks you to approve its commands and may ask you to Continue; keep the Chat view open.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
+        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt runs in a new Copilot Chat session, or in the Claude Code extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
       },
       {
         "view": "codebook.llmWiki",

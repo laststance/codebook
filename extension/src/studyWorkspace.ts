@@ -15691,8 +15691,7 @@ export class StudyWorkspace {
     const grid = await this.readMainEditorGrid(signal, assertCurrent)
     assertCurrent()
     grid.assertUnchanged()
-    const onlyEditorPart =
-      grid.groups.length === vscode.window.tabGroups.all.length
+    const onlyEditorPart = this.isOnlyEditorPart(grid.groups.length)
     if (recordLayoutBeforeOpen)
       this.noteLayoutBeforeOpen(grid.layout, grid.groups)
     return { grid, onlyEditorPart }
@@ -16190,10 +16189,25 @@ export class StudyWorkspace {
     return group ? { group, identity: owned.identity } : undefined
   }
 
-  /** Reports whether any open tab group belongs to a separate editor part (such as Cursor's Agent chat) or exceeds `mainGroupCount`. */
+  /**
+   * Says that the main editor is the only editor part, so a command without an argument (`newGroupLeft`, the group lock and unlock) acts on the group the editor names as active, and needs no focus command before it.
+   * Counting the groups proves it outside Cursor. In Cursor it proves nothing: 3.36.4 lists no group for its Agent part, names the main editor's group while the chat holds the keyboard, and then adds a new group beside the chat, which leaves the window (Cycle 0193: a run after View: Close All Editors showed no output and pushed the chat out; the probe that skipped the focus command did the same).
+   * Asked by {@link focusApplicationSourceGroup}, {@link reserveApplicationGroup}, {@link prepareRetainedStopFileDestination}, {@link readVerifiedMainEditorGrid} and {@link hasSeparateOutputTerminalEditorPart}.
+   * @param mainGroupCount - The main editor's measured group count.
+   * @returns `true` when the listed groups are all the main editor's and the editor is not Cursor; `false` otherwise.
+   * @example this.isOnlyEditorPart(1) // => true in VS Code with one group; false in Cursor, whose chat may stand beside it unlisted
+   */
+  private isOnlyEditorPart(mainGroupCount: number): boolean {
+    return (
+      !this.isCursorHost() &&
+      mainGroupCount === vscode.window.tabGroups.all.length
+    )
+  }
+
+  /** Reports whether a separate editor part (such as Cursor's Agent chat) stands, or in Cursor may stand unlisted, beside the main editor's `mainGroupCount` groups. */
   private hasSeparateOutputTerminalEditorPart(mainGroupCount: number): boolean {
     return (
-      mainGroupCount < vscode.window.tabGroups.all.length ||
+      !this.isOnlyEditorPart(mainGroupCount) ||
       vscode.window.tabGroups.all.some((group) =>
         this.namesAnotherEditorPartsTab(group),
       )
@@ -18244,8 +18258,7 @@ export class StudyWorkspace {
     assertCurrent()
     grid.assertUnchanged()
     // The measured main grid accounts for every group: the main editor is the only editor part, where a chat can only be a view.
-    const onlyEditorPart =
-      grid.groups.length === vscode.window.tabGroups.all.length
+    const onlyEditorPart = this.isOnlyEditorPart(grid.groups.length)
     this.noteLayoutBeforeOpen(grid.layout, grid.groups)
     const originals = this.snapshotTabGroupOrigins()
     let allocated: symbol | undefined,
@@ -18507,8 +18520,7 @@ export class StudyWorkspace {
     const grid = await this.readMainEditorGrid(signal, assertCurrent)
     assertCurrent()
     grid.assertUnchanged()
-    const onlyEditorPart =
-      grid.groups.length === vscode.window.tabGroups.all.length
+    const onlyEditorPart = this.isOnlyEditorPart(grid.groups.length)
     if (!this.stopFileDestinationApplies(onlyEditorPart)) return undefined
     const createdGroups = await this.prepareStopFileDestination(
       retained,
@@ -21018,7 +21030,7 @@ export class StudyWorkspace {
     )
     // In the only editor part whose first group is the active one already, the new group and its lock act on that group with the keyboard left where it is.
     const takesKeyboard = !(
-      mainCount === vscode.window.tabGroups.all.length &&
+      this.isOnlyEditorPart(mainCount) &&
       vscode.window.tabGroups.activeTabGroup.viewColumn ===
         vscode.ViewColumn.One
     )

@@ -10,10 +10,8 @@ import { redactNextEntryPath } from '../utils/redactNextEntryPath'
 // Value: protects=a redirect target's query and fragment values never reach a Next refusal while their names stay readable; fails_when=a value (a token) is kept or a name is lost; why_new=Cycle 0065 lane C (the service sanitizer masks no query value); seam=none; no_claim=the service's own sanitizer
 test('a quoted Next path keeps its query and fragment names and hides every value', () => {
   // Act
-  // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
   const redacted = redactNextEntryPath('/login?token=SECRET&next=%2F#frag')
   // Assert
-  // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
   assert.equal(redacted, '/login?token=<redacted>&next=<redacted>#<redacted>')
 })
 
@@ -40,7 +38,6 @@ test('a same-origin redirect of the entry page is described by its redacted path
   // Act
   const entry = describeNextEntryResponse(
     307,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
     'http://localhost:4321/login?token=SECRET#frag',
     'http://127.0.0.1:4321/dashboard',
     'http://127.0.0.1:4321',
@@ -50,7 +47,6 @@ test('a same-origin redirect of the entry page is described by its redacted path
     status: 307,
     location: {
       sameOrigin: true,
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
       path: '/login?token=<redacted>#<redacted>',
     },
   })
@@ -107,7 +103,6 @@ test('quoted Next server output hides cookie, authorization, query and secret-na
     'cookie: theme=dark; sid=SECRET',
     'Authorization: Bearer [masked]',
     "{ 'set-cookie': 's=SECRET' }",
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
     ' GET /login?token=SECRET&next=%2F 200 in 12ms',
     'API_KEY=SECRET NODE_ENV=development',
   ].join('\n')
@@ -121,7 +116,6 @@ test('quoted Next server output hides cookie, authorization, query and secret-na
       'cookie: <redacted>',
       'Authorization: <redacted>',
       "{ 'set-cookie': <redacted>",
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
       ' GET /login?token=<redacted>&next=<redacted> 200 in 12ms',
       'API_KEY=<redacted> NODE_ENV=development',
     ].join('\n'),

@@ -82,7 +82,6 @@ test('an entry page that redirects on the same origin is refused naming both pat
     entryPath: '/dashboard',
     entry: {
       status: 307,
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
       location: { sameOrigin: true, path: '/login?token=<redacted>' },
     },
     manifests: {
@@ -97,7 +96,6 @@ test('an entry page that redirects on the same origin is refused naming both pat
   assert.equal(refusal.code, 'NEXT_ENTRY_REDIRECTED')
   assert.equal(
     refusal.message,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
     'The entry path /dashboard answered HTTP 307 and redirects to /login?token=<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
   )
 })

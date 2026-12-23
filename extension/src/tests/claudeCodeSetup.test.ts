@@ -13,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -22,6 +22,7 @@ import {
   CLAUDE_WINDOWS_SENTENCE,
   claudeEntrySpec,
   claudeRemovalMessage,
+  ensureClaudeWikiSkill,
   refreshClaudeCode,
   removeClaudeCodeSetup,
   setUpClaudeCode,
@@ -34,6 +35,7 @@ import {
   claudeEntryReceiptPath,
 } from '../claudeMcpEntry'
 import * as skillDeployment from '../cursorSkillDeployment'
+import { thrownMessage } from '../utils/thrownMessage'
 
 import {
   mergeIntoFakeClaudeConfig,
@@ -1595,5 +1597,117 @@ test(
       projectServerNotice:
         "This project's .mcp.json declares an MCP server named codebook, and Claude Code uses it in this project instead of Codebook's. Rename or remove it in .mcp.json to let Claude Code use Codebook's server.",
     })
+  },
+)
+
+// Value: protects=a learner who wants a Wiki from Claude Code while Codebook's server cannot start or no Node.js 24 is there: the skill alone is enough; fails_when=the skill step needs a Node or the claude program, adds the MCP server the learner did not ask for, or leaves the skill out
+test(
+  'an LLM Wiki request places the Claude Code skill alone, without a launcher, an MCP server or a run of the claude program',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    const { extensionPath, storageRoot, homeRoot } = paths.input
+    // Act
+    await ensureClaudeWikiSkill({
+      extensionPath,
+      storageRoot,
+      homeRoot,
+      isAborted: () => false,
+    })
+    // Assert
+    assert.match(
+      await readFile(paths.skillPath, 'utf8'),
+      /Publish with node .*publish-wiki\.mjs\./,
+    )
+    assert.equal(await exists(paths.launcherPath), false)
+    assert.deepEqual(await paths.calls(), [])
+  },
+)
+
+// Value: protects=a skill the learner wrote or edited under the name codebook: a Wiki request never replaces it; fails_when=the bytes change, or the request goes on with instructions that are not Codebook's
+test(
+  'an LLM Wiki request keeps a Claude Code skill that the learner owns or edited, and refuses with its sentence',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const owned = await fixture(context)
+    const edited = await fixture(context)
+    await mkdir(dirname(owned.skillPath), { recursive: true })
+    await writeFile(owned.skillPath, 'my own skill')
+    await setUpClaudeCode(edited.input)
+    await writeFile(edited.skillPath, 'my edit')
+    // Act
+    const refusals = await Promise.all(
+      [owned, edited].map(({ input }) =>
+        ensureClaudeWikiSkill({ ...input, isAborted: () => false }).then(
+          () => 'placed',
+          (error: unknown) => thrownMessage(error),
+        ),
+      ),
+    )
+    // Assert
+    assert.match(
+      refusals[0] ?? '',
+      /^A codebook skill directory already exists in Claude Code: .* Codebook left it untouched/,
+    )
+    assert.match(
+      refusals[1] ?? '',
+      /^The managed Claude Code skill was edited after setup: .* Codebook preserved it\./,
+    )
+    assert.deepEqual(
+      [
+        await readFile(owned.skillPath, 'utf8'),
+        await readFile(edited.skillPath, 'utf8'),
+      ],
+      ['my own skill', 'my edit'],
+    )
+  },
+)
+
+// Value: protects=a learner who pressed Stop during the skill step: nothing appears in ~/.claude afterwards; fails_when=a stopped step still writes the skill
+test(
+  'an LLM Wiki request that was stopped before its skill step places no Claude Code skill',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    // Act
+    const outcome = await ensureClaudeWikiSkill({
+      ...paths.input,
+      isAborted: () => true,
+    }).then(
+      () => 'placed',
+      () => 'stopped',
+    )
+    // Assert
+    assert.equal(outcome, 'stopped')
+    assert.equal(await exists(paths.skillPath), false)
+  },
+)
+
+// Value: protects=a learner who pressed Stop while the skill step waited for the setup's lock: the skill every Claude Code session shares stays as it was; fails_when=the step goes on once it has the lock and brings the outdated skill to this version
+test(
+  'an LLM Wiki request stopped while its skill step waits for the lock leaves an outdated Claude Code skill as it is',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange: a setup of the earlier installation; the request is stopped after the step began.
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const skillBefore = await readFile(paths.skillPath, 'utf8')
+    const updatedExtension = await nextInstall(paths.directory)
+    const answers = [false]
+    // Act
+    const outcome = await ensureClaudeWikiSkill({
+      ...paths.input,
+      extensionPath: updatedExtension,
+      isAborted: () => answers.shift() ?? true,
+    }).then(
+      () => 'placed',
+      (error: unknown) => thrownMessage(error),
+    )
+    // Assert
+    assert.equal(outcome, 'Claude Code skill step aborted.')
+    assert.equal(await readFile(paths.skillPath, 'utf8'), skillBefore)
   },
 )
