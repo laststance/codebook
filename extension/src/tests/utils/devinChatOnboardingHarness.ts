@@ -455,6 +455,7 @@ export async function devinWindow(
     },
     EventEmitter: Emitter,
     McpHttpServerDefinition: HttpDefinition,
+    McpStdioServerDefinition: class {},
     Uri: { parse: (value: string) => value },
     lm: {
       registerMcpServerDefinitionProvider: (

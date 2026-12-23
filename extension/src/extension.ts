@@ -363,6 +363,7 @@ import {
 import { thrownMessage } from './utils/thrownMessage'
 import { trackClaudeCodeExtension } from './utils/trackClaudeCodeExtension'
 import { unreadWikiUpdateEnd } from './utils/unreadWikiUpdateEnd'
+import { vscodeBridgeLaunch } from './utils/vscodeBridgeLaunch'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { waitWithin } from './utils/waitWithin'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
@@ -3661,7 +3662,7 @@ export function activate(
   }
   if (shouldRegisterMcpProvider(editorKind, vscode)) {
     const changes = new vscode.EventEmitter<void>()
-    /** The definition's version: it changes with the token generation, so the editor resolves the definition again, with the new bearer, after the token was switched. */
+    /** The definition's version: it changes with the token generation, so the Local harness resolves the definition again, with the new bearer, after the token was switched. */
     const mcpDefinitionVersion = (
       current: NonNullable<typeof running>,
     ): string =>
@@ -3675,31 +3676,46 @@ export function activate(
           onDidChangeMcpServerDefinitions: changes.event,
           provideMcpServerDefinitions: () => {
             if (!running || !setupMatchesCurrentWorkspace()) return []
-            const descriptor = running.endpoint.descriptor
-            // Discovery runs eagerly; only the start-time resolver may receive the short-lived bearer.
+            const version = mcpDefinitionVersion(running)
+            // Devin Local reads its own MCP config, so Devin Desktop lists the server without its bearer and nothing else can connect.
+            if (isDevinHost)
+              return [
+                new vscode.McpHttpServerDefinition(
+                  'Codebook',
+                  vscode.Uri.parse(running.endpoint.descriptor.url),
+                  {},
+                  version,
+                ),
+              ]
+            const bridge = vscodeBridgeLaunch(
+              context.extensionPath,
+              running.descriptorPath,
+            )
             return [
-              new vscode.McpHttpServerDefinition(
+              new vscode.McpStdioServerDefinition(
                 'Codebook',
-                vscode.Uri.parse(descriptor.url),
-                {},
-                mcpDefinitionVersion(running),
+                bridge.command,
+                bridge.args,
+                bridge.env,
+                version,
               ),
             ]
           },
+          // Only the Local harness resolves a definition: it starts a stopped server here and gets the bearer in memory, over HTTP as before.
           resolveMcpServerDefinition: async (definition) => {
             if (!setupMatchesCurrentWorkspace())
               throw new Error(
                 `Run ${SET_UP_AI_CHAT_COMMAND} for this workspace.`,
               )
-            if (!(definition instanceof vscode.McpHttpServerDefinition))
-              throw new Error('Codebook requires an HTTP MCP definition.')
             await start()
             if (!running) throw new Error('Codebook server did not start.')
             const descriptor = running.endpoint.descriptor
-            definition.uri = vscode.Uri.parse(descriptor.url)
-            definition.headers = { Authorization: `Bearer ${descriptor.token}` }
-            definition.version = mcpDefinitionVersion(running)
-            return definition
+            return new vscode.McpHttpServerDefinition(
+              definition.label,
+              vscode.Uri.parse(descriptor.url),
+              { Authorization: `Bearer ${descriptor.token}` },
+              mcpDefinitionVersion(running),
+            )
           },
         },
       ),

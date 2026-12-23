@@ -3,11 +3,12 @@ import { test } from 'node:test'
 
 import { shouldRegisterMcpProvider } from '../utils/shouldRegisterMcpProvider'
 
-/** What the editor API of VS Code 1.107 or later holds for the provider: Antigravity IDE 2.10.0 holds all four too (measured in Issue 412's experiment E1). */
+/** What the editor API of VS Code 1.107 or later holds for the provider: Antigravity IDE 2.10.0 holds the provider, its events, the HTTP definition and `Uri` too (measured in Issue 412's experiment E1). */
 const fullApi = {
   lm: { registerMcpServerDefinitionProvider: () => ({ dispose(): void {} }) },
   EventEmitter: class {},
   McpHttpServerDefinition: class {},
+  McpStdioServerDefinition: class {},
   Uri: {},
 }
 

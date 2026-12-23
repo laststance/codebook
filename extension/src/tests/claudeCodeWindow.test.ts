@@ -173,6 +173,7 @@ async function claudeWindow(
     },
     EventEmitter: Emitter,
     McpHttpServerDefinition: HttpDefinition,
+    McpStdioServerDefinition: class {},
     Uri: { parse: (value: string) => value },
     lm: languageModels,
   }

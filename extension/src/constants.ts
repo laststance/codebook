@@ -631,6 +631,10 @@ export const DEVIN_BRIDGE_REFUSAL_EXIT_MS = 1_000
 export const ANTIGRAVITY_URI_SCHEME = 'antigravity-ide'
 /** The second argument of the stdio entry Antigravity's setup hands out; the bridge of the Claude Code extension reads it to word its refusals for Antigravity and to take the window's folder from its own working folder (Issue 412). */
 export const ANTIGRAVITY_BRIDGE_ARGUMENT = 'antigravity'
+/** The last argument of the stdio definition VS Code gets ({@link vscodeBridgeLaunch}): the bridge entry reads it to word its refusals for VS Code and to follow a switched bearer token. */
+export const VSCODE_BRIDGE_ARGUMENT = 'vscode'
+/** The longest the VS Code bridge gives its first connection: the read of the window's descriptor and the MCP handshake together. */
+export const VSCODE_BRIDGE_CONNECT_TIMEOUT_MS = 10_000
 /** The MCP configuration file of Antigravity's App, CLI and IDE as every sentence names it; the home folder's `~` is the learner's own. Codebook only reads it. */
 export const ANTIGRAVITY_MCP_CONFIG_LABEL = '~/.gemini/config/mcp_config.json'
 /** The command that removes the `codebook` entry from that file, by the editor's own program (it is not on PATH); Codebook never runs it, the removal's sentence names it for the learner. */
