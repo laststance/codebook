@@ -275,7 +275,10 @@ for (const host of ['VS Code', 'Cursor'] as const)
           paneWithKeyboard: 'codebook.scopedBrowser',
           shownWithKeyboard: [],
           messages: [
-            'Codebook arranged the Study workspace an agent asked for with its Application pane in a new editor group. If you were typing in a file or another editor tab, the Application pane has the keyboard now: click where you want to type. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
+            // Cursor needs the main editor's focus before each new group (3.36.4 lists no group for its Agent chat); VS Code does not.
+            host === 'Cursor'
+              ? 'Codebook arranged the Study workspace an agent asked for with its Application pane in a new editor group, and the Application pane has the keyboard now: placing the pane needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.'
+              : 'Codebook arranged the Study workspace an agent asked for with its Application pane in a new editor group. If you were typing in a file or another editor tab, the Application pane has the keyboard now: click where you want to type. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
           ],
         },
       )
@@ -1829,8 +1832,8 @@ test('an agent’s replay open in VS Code while the learner types in the bottom 
   }
 })
 
-// Value: protects=the learner's terminal and its keyboard in the bottom panel when an agent opens a recording through codebook_playback in Cursor: the Observed moments view's focus command switches the bottom panel's container there too (Cursor 3.23.12 18332:33062 -> 17501:95332, 17501:98812), while the Learning summary, which Cursor puts in the primary side bar, brings the replay's controls to the front without touching the panel; fails_when=the agent's replay open still focuses the moments view while it is not shown, so the terminal is hidden and its keyboard dropped; why_new=Cycle 0046 row 621; seam=recordedReaderHarness, useHostAppName('Cursor'), the reader's close, useNativeLayout, focusMutableDraft, focusTerminalInBottomPanel, the service's playback, viewFocusCommands, keyboardInView and terminalInFrontOfPanel
-test('an agent’s replay open in Cursor while the learner types in the bottom panel’s terminal shows the Learning summary and keeps the terminal in front with its keyboard', async () => {
+// Value: protects=the learner's terminal and its keyboard in the bottom panel when an agent opens a recording through codebook_playback in Cursor: the Observed moments view's focus command switches the bottom panel's container there too (Cursor 3.23.12 18332:33062 -> 17501:95332, 17501:98812), while the Learning summary, which Cursor puts in the primary side bar, brings the replay's controls to the front without touching the panel. The placement itself needs the main editor's focus in Cursor, which lists no group for its Agent chat (3.36.4, Cycle 0193), and says so; fails_when=the agent's replay open still focuses the moments view while it is not shown, so the terminal is hidden, or the keyboard moves without a word; why_new=Cycle 0046 row 621; seam=recordedReaderHarness, useHostAppName('Cursor'), the reader's close, useNativeLayout, focusMutableDraft, focusTerminalInBottomPanel, the service's playback, viewFocusCommands, keyboardInView and terminalInFrontOfPanel
+test('an agent’s replay open in Cursor while the learner types in the bottom panel’s terminal shows the Learning summary, keeps the terminal in front and says where the keyboard is', async () => {
   // Arrange
   const harness = await recordedReaderHarness(true, true)
   try {
@@ -1851,12 +1854,17 @@ test('an agent’s replay open in Cursor while the learner types in the bottom p
     })
     await harness.controller.settle()
 
-    // Assert: only the summary, with its transport, was brought to the front without the keyboard; the terminal keeps the panel and the keyboard.
+    // Assert: only the summary, with its transport, was brought to the front without the keyboard; the terminal stays in front of the panel, and the learner is told that the editor group has the keyboard.
     assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [
       { command: 'codebook.learningSummary.focus', preserveFocus: true },
     ])
     assert.equal(harness.terminalInFrontOfPanel(), true)
-    assert.equal(harness.keyboardInView(), true)
+    assert.deepEqual(
+      harness.informationMessages.slice(0, 1).map((message) => message.message),
+      [
+        'Codebook placed its panes in the editor, and an editor group has the keyboard now: placing them needed the focus of an editor group, and this editor does not tell Codebook whether you were typing in a file, the terminal, a view or the chat. Click where you want to type.',
+      ],
+    )
     assert.equal(harness.controller.state().readiness, 'ready')
   } finally {
     await harness.close()

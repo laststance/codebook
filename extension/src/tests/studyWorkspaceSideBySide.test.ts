@@ -609,6 +609,85 @@ for (const reusesApplication of [true, false])
     }
   })
 
+/**
+ * Gives the harness Cursor 3.36.4's Agent part: no tab group is listed for it, the main editor's group stays the named one, and a command without an argument acts in the chat until a focus command reaches the main editor.
+ * @param harness - The window whose editor commands are watched.
+ * @returns The commands that acted beside the chat instead of in the main editor.
+ */
+function holdKeyboardInUnlistedChat(
+  harness: Awaited<ReturnType<typeof workspaceHarness>>,
+): string[] {
+  const actedInChat: string[] = []
+  const execute = harness.editor.commands.executeCommand.bind(
+    harness.editor.commands,
+  )
+  let chatPartActive = true
+  harness.editor.commands.executeCommand = async (command, ...args) => {
+    if (/^workbench\.action\.focus\w+EditorGroup$/.test(command))
+      chatPartActive = false
+    // What the probe measured: the new group stands beside the chat, or the chat's group gets the lock, and nothing is reported.
+    if (
+      chatPartActive &&
+      /^workbench\.action\.(newGroup\w+|(un)?lockEditorGroup)$/.test(command)
+    ) {
+      actedInChat.push(command)
+      return undefined
+    }
+    return execute(command, ...args)
+  }
+  return actedInChat
+}
+
+// Value: protects=a Cursor 3.36.4 learner who closed every editor and asks again (Cycle 0193 native check: the run showed no output, and an empty column pushed the chat out of the window); fails_when=Codebook takes the listed groups for every editor part in Cursor and skips the focus command before newGroupLeft or the group lock; no_claim=Cursor's real drawing
+for (const run of ['a test run', 'a browser run'] as const)
+  test(`${run} in Cursor after Close All Editors gets its left column in the main editor while the unlisted Agent chat has the keyboard`, async () => {
+    // Arrange: the main editor's one group is empty; Cursor lists no group for the chat.
+    const harness = await workspaceHarness(false)
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.closeEmptiedGroupAtInsertion()
+    harness.groups[0]!.tabs.splice(0)
+    harness.groups[0]!.activeTab = undefined
+    const actedInChat = holdKeyboardInUnlistedChat(harness)
+    let terminal: RunOutputTerminal | undefined
+    try {
+      // Act
+      if (run === 'a test run') {
+        const placement =
+          await harness.reader.presentation.prepareOutputTerminalPlace!()
+        terminal = new RunOutputTerminal({
+          name: 'Codebook · Test output 19300001',
+          editor: harness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await terminal.ready(new AbortController().signal)
+        await placement.finalizeAfterOpen()
+      } else
+        await harness.reader.presentation.createViewport(
+          'live-unlisted-chat',
+          () => {},
+          () => {},
+          'normal',
+        )
+
+      // Assert: no command acted beside the chat, and column 1 shows the run with an empty group for the source at its right.
+      assert.deepEqual(actedInChat, [])
+      assert.equal(harness.groups.length, 2)
+      assert.equal(harness.groups[0]!.locked, true)
+      if (run === 'a test run')
+        assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
+      else assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
+
 // Value: protects=StudyWorkspace.prepareOutputTerminalPlace two-phase left-column reservation (unlocked during terminal creation, locked in finalizeAfterOpen, source column focused beside Cursor's separate chat part, keyboard returned to chat, reused locked Application groups temporarily unlocked so terminal lands in column 1 and re-locked on finalize or early failure without retiring them, and empty owned groups unlocked+retired on release without closing learner tabs); fails_when=column 1 stays locked before createTerminal causing redirection to column 2, chat focus is lost after finalizeAfterOpen, release retires a group with a learner tab or reused Application pane, or unfocused window creates an orphan group; no_claim=real VS Code PTY rendering
 test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns Cursor chat focus, unlocks+relocks reused Application groups, and retires only empty owned groups', async () => {
   // Arrange: 1-group Cursor editor with learner source beside a focused separate chat part
