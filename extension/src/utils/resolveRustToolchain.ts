@@ -2,13 +2,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import {
-  MILLISECONDS_PER_SECOND,
-  RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES,
-  RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES,
-  RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
-  RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS,
-} from '../constants'
+import { RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS } from '../constants'
 import type {
   MacDeveloperModeState,
   RustToolchainStatus,
@@ -21,14 +15,18 @@ import {
   type RustPrettyPrinterCommands,
 } from './buildRustEnvironment'
 import { findProgramOnPath } from './findProgramOnPath'
-import { runRustCommand } from './runRustCommand'
+import {
+  checkMacDeveloperMode,
+  createToolProbe,
+  developerModeDisabledSentence,
+  firstLineOf,
+  lldbDapVersionOf,
+  toolTimedOutSentence,
+  type ToolProbe,
+} from './lldbToolProbe'
 
-/** Injectable probe runner for testing toolchain detection without spawning real OS binaries. `timedOut` says the program ran but did not finish in time, which is not the same as a missing program. */
-export type RustToolProbe = (
-  program: string,
-  args: readonly string[],
-  cwd: string,
-) => Promise<{ ok: boolean; stdout: string; timedOut?: boolean }>
+/** The injectable probe runner of the Rust toolchain ({@link ToolProbe}). */
+export type RustToolProbe = ToolProbe
 
 /** What the version probes of one tool found: the tool at the absolute path whose version answered, or why none of its candidate paths answered. */
 type RustToolLookup =
@@ -61,38 +59,6 @@ async function defaultFileExists(path: string): Promise<boolean> {
   }
 }
 
-/** Runs one short isolated tool probe using `runRustCommand` with restricted Rust environment. */
-function createDefaultProbe(
-  env: NodeJS.ProcessEnv,
-  signal: AbortSignal,
-  spawner?: BuildSpawner,
-  clock?: BuildClock,
-): RustToolProbe {
-  return async (program, args, cwd) => {
-    const lines: string[] = []
-    const end = await runRustCommand({
-      executable: program,
-      arguments: args,
-      cwd,
-      environment: env,
-      timeoutMs: RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
-      signal,
-      maxLineBytes: RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES,
-      maxStdoutBytes: RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES,
-      onStdoutLine(line) {
-        lines.push(line)
-      },
-      spawner,
-      clock,
-    })
-    return {
-      ok: end.ending === 'exited' && end.exit?.code === 0 && end.treeEnded,
-      stdout: lines.join('\n').trim(),
-      timedOut: end.ending === 'timeout',
-    }
-  }
-}
-
 /**
  * Lists where a Cargo or rustup program may be: its bare name, found on `PATH` before its probe, then `$CARGO_HOME/bin` and `~/.cargo/bin`.
  * Called by {@link probeTools} for `cargo` and `rustc`; Windows never gets here ({@link statusWithoutProbing}).
@@ -112,38 +78,6 @@ function cargoBinaryCandidates(
   const fallback = join(home, '.cargo', 'bin', name)
   if (!candidates.includes(fallback)) candidates.push(fallback)
   return candidates
-}
-
-/**
- * Reads the version of a tool that prints it on one line (`cargo --version`, `rustc --version`): the first line.
- * Called by {@link findToolByVersion} by default, and by {@link lldbDapVersionOf} when no line names a version.
- * @param stdout - The trimmed output of `--version`.
- * @returns The first line, trimmed; empty for an empty output.
- * @example firstLineOf('cargo 1.100.0 (8f1c2a3b4 2026-11-14)') // => 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)'
- */
-function firstLineOf(stdout: string): string {
-  return stdout.split('\n')[0]?.trim() ?? ''
-}
-
-/**
- * Reads the version of `lldb-dap --version`, whose first line is only a header (`lldb-dap: LLVM (http://llvm.org/):`); called by {@link findLldbDap} through {@link findToolByVersion}.
- * @param stdout - The trimmed output of `lldb-dap --version`.
- * @returns
- * - The first line that holds `version`, trimmed, followed by the `liblldb:` line's value in parentheses when there is one
- * - The first line ({@link firstLineOf}) when no line holds `version`
- * @example
- * lldbDapVersionOf('lldb-dap: LLVM (http://llvm.org/):\n  LLVM version 21.0.0\n  Optimized build.\nliblldb: lldb-2100.0.17.203\nApple Swift version 6.3.3') // => 'LLVM version 21.0.0 (lldb-2100.0.17.203)'
- * lldbDapVersionOf('lldb-dap 21.0.0') // => 'lldb-dap 21.0.0'
- */
-function lldbDapVersionOf(stdout: string): string {
-  const lines = stdout.split('\n').map((line) => line.trim())
-  const versionLine = lines.find((line) => line.includes('version'))
-  if (!versionLine) return firstLineOf(stdout)
-  const liblldb = lines
-    .find((line) => line.startsWith('liblldb:'))
-    ?.slice('liblldb:'.length)
-    .trim()
-  return liblldb ? `${versionLine} (${liblldb})` : versionLine
 }
 
 /** How {@link findToolByVersion} probes candidates: the probe, the folder it runs them in, and how it finds a bare name on `PATH`. */
@@ -188,11 +122,6 @@ async function findToolByVersion(
   return { status: didAnyTimeOut ? 'timed-out' : 'missing' }
 }
 
-/** The sentence for a tool whose version probe ran out of time: the tool may be installed, so no install advice. */
-function toolTimedOutSentence(tool: string): string {
-  return `\`${tool} --version\` did not answer within ${RUST_TOOLCHAIN_PROBE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; the machine may be busy. Start the run again.`
-}
-
 /** What the version probes found for each tool. */
 type ProbedTools = {
   cargo: RustToolLookup
@@ -203,10 +132,6 @@ type ProbedTools = {
 /** Why a Windows editor reads `rust-test` not ready: this version neither captures Cargo's environment nor debugs there. */
 const WINDOWS_UNSUPPORTED_SENTENCE =
   'Rust test runs are not available on Windows in this version of Codebook.'
-
-/** What `DevToolsSecurity -status` reporting disabled asks of the learner. */
-const DEVELOPER_MODE_DISABLED_SENTENCE =
-  'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes without hanging.'
 
 /**
  * The sentence for one tool the probe did not find (its install step) or that did not answer in time (no install step).
@@ -252,7 +177,9 @@ function missingPrerequisites(
         ? 'Install Xcode Command Line Tools (`xcode-select --install`) so `lldb-dap` is available.'
         : 'Install LLVM `lldb-dap` on PATH so Codebook can debug Rust tests.',
     ),
-    developerMode === 'disabled' ? DEVELOPER_MODE_DISABLED_SENTENCE : undefined,
+    developerMode === 'disabled'
+      ? developerModeDisabledSentence('Rust')
+      : undefined,
   ]
   return sentences.filter((sentence) => sentence !== undefined)
 }
@@ -329,19 +256,6 @@ async function findLldbDap(
   return findToolByVersion(candidates, search, lldbDapVersionOf)
 }
 
-/** Checks macOS Developer Mode (`DevToolsSecurity -status`) so disabled Developer Mode fails fast instead of hanging `lldb-dap`. */
-async function checkMacDeveloperMode(
-  probe: RustToolProbe,
-  cwd: string,
-): Promise<MacDeveloperModeState> {
-  const res = await probe('/usr/sbin/DevToolsSecurity', ['-status'], cwd)
-  if (!res.ok) return 'unknown'
-  const lower = res.stdout.toLowerCase()
-  if (lower.includes('currently enabled')) return 'enabled'
-  if (lower.includes('currently disabled')) return 'disabled'
-  return 'unknown'
-}
-
 /**
  * Probes passive Rust toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS `DevToolsSecurity`, and root `Cargo.toml` presence) without running any repository build or `cargo metadata` command. Windows is answered not ready with no file read, and a workspace without a root `Cargo.toml` from that one `stat`, both with no process and no folder ({@link statusWithoutProbing}).
  *
@@ -376,7 +290,7 @@ export async function probeRustToolchain(
     : await mkdtemp(join(tmpdir(), 'codebook-rust-probe-'))
   const probe =
     deps.probe ??
-    createDefaultProbe(
+    createToolProbe(
       buildRustEnvironment(deps.env ?? process.env),
       signal,
       deps.spawner,
@@ -505,7 +419,7 @@ export async function resolveWorkspaceRustPrettyPrinter(
   if (signal.aborted) return undefined
   const env = buildRustEnvironment(deps.env ?? process.env)
   const probe =
-    deps.probe ?? createDefaultProbe(env, signal, deps.spawner, deps.clock)
+    deps.probe ?? createToolProbe(env, signal, deps.spawner, deps.clock)
   const result = await probe(rustcExecutable, ['--print', 'sysroot'], workspace)
   const sysroot = result.stdout.split('\n')[0]?.trim()
   if (!result.ok || !sysroot) return undefined

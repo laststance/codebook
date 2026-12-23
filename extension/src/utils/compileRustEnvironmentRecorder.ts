@@ -1,4 +1,4 @@
-import { lstat, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -9,6 +9,7 @@ import {
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import { isOwnRunnableFile } from './isOwnRunnableFile'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
 /**
@@ -106,15 +107,6 @@ type RecorderCompileDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
-}
-
-/**
- * Says whether a path is a regular file, not a link, that its owner may run.
- * @example await isOwnRunnableFile('/repo/target/.codebook-rust-environment-x/codebook-rust-recorder') // => true
- */
-async function isOwnRunnableFile(path: string): Promise<boolean> {
-  const status = await lstat(path).catch(() => undefined)
-  return Boolean(status?.isFile() && (status.mode & 0o100) !== 0)
 }
 
 /**

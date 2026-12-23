@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { dirname, relative } from 'node:path'
 
 import { z } from 'zod'
@@ -10,7 +10,6 @@ import {
   RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 import {
   CARGO_NAME_PATTERN,
   type RustTargetSelector,
@@ -18,13 +17,17 @@ import {
 } from '../rustTestConfigSchemas'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
+import {
+  assertOneStopPerLine,
+  checkDeclaredSourceFile,
+  type SourceRefusal,
+} from './checkDeclaredSourceFile'
 import { isInsideFolder } from './isInsideFolder'
 import {
   type CargoManifestFailure,
   readCargoTargetHarness,
 } from './readCargoTargetHarness'
 import { repositoryPosixPath } from './repositoryPosixPath'
-import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import type { RustCommandEnd } from './runRustCommand'
 import {
   collectCargoWorkspaceMembers,
@@ -150,62 +153,6 @@ function metadataTimeout(
       ...(isInstalling ? { rustupOutput: [...stderrTail] } : {}),
     },
   )
-}
-
-/** Verifies one repository-relative `.rs` file resolves inside `workspaceRoot` and matches its expected SHA-256 hash. */
-async function checkRustSourceFile(
-  workspaceRoot: string,
-  declaredPath: string,
-  expectedHash: string,
-  label: string,
-): Promise<{ declaredPath: string; realPath: string; hash: string }> {
-  const realPath = await resolveOwnedRepositoryFile(workspaceRoot, declaredPath)
-  if (!realPath)
-    throw rustSourceRefusal(
-      'stop-file',
-      `${label} "${declaredPath}" does not resolve inside the opened repository.`,
-      { path: declaredPath },
-    )
-  const bytes = await readFile(realPath).catch(() => undefined)
-  if (!bytes)
-    throw rustSourceRefusal(
-      'stop-file',
-      `${label} "${declaredPath}" could not be read.`,
-      { path: declaredPath },
-    )
-  const actualHash = sha256(bytes)
-  if (actualHash !== expectedHash)
-    throw new StudyError(
-      'SOURCE_CHANGED',
-      `${label} "${declaredPath}" has SHA-256 ${actualHash}, not declared ${expectedHash}.`,
-      undefined,
-      undefined,
-      undefined,
-      { path: declaredPath },
-    )
-  return { declaredPath, realPath, hash: actualHash }
-}
-
-/**
- * Refuses a declaration with two stops on one line of one file, judged by canonical path, so two spellings of a file meet the same check: a line binds one breakpoint, so the second stop would take the first one's pause and leave it listed as never reached.
- * Called by {@link planRustTestExecution} once every stop's real path is known, before any Cargo command runs.
- * @param stops - The checked stops, in declared order.
- * @throws `RUST_TEST_SOURCE_REFUSED` with `stop-file`, naming both stops by index and their line.
- * @example assertOneStopPerLine([stopAt('src/lib.rs', 18, 0), stopAt('src/lib.rs', 18, 1)]) // throws 'Stops 0 and 1 both pause at line 18 of "src/lib.rs". A line holds one stop: …'
- */
-function assertOneStopPerLine(stops: readonly CheckedRustStop[]): void {
-  const firstStopByLine = new Map<string, CheckedRustStop>()
-  for (const stop of stops) {
-    const lineKey = `${stop.line}:${stop.realPath}`
-    const earlier = firstStopByLine.get(lineKey)
-    if (earlier)
-      throw rustSourceRefusal(
-        'stop-file',
-        `Stops ${earlier.index} and ${stop.index} both pause at line ${stop.line} of "${stop.declaredPath}". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.`,
-        { path: stop.declaredPath, line: stop.line },
-      )
-    firstStopByLine.set(lineKey, stop)
-  }
 }
 
 /** Canonicalizes a Cargo target's kind array into the supported `'lib' | 'bin' | 'test'` kind, or `undefined` for unsupported kinds (`example`, `bench`, `custom-build`). */
@@ -614,11 +561,13 @@ export async function planRustTestExecution(
 ): Promise<RustTestExecutionPlan> {
   signal.throwIfAborted()
   const workspaceRoot = await realpath(workspace)
-  const testFile = await checkRustSourceFile(
+  const refuse: SourceRefusal = (message, details) =>
+    rustSourceRefusal('stop-file', message, details)
+  const testFile = await checkDeclaredSourceFile(
     workspaceRoot,
-    configuration.testFile,
-    configuration.testHash,
+    { path: configuration.testFile, hash: configuration.testHash },
     'Test file',
+    refuse,
   )
   // The first stop is the configuration's own source; the rest are its additional stops, in declared order.
   const declaredStops = [
@@ -630,9 +579,14 @@ export async function planRustTestExecution(
     declaredStops,
     signal,
     (root, path, hash, index) =>
-      checkRustSourceFile(root, path, hash, `Stop ${index} source`),
+      checkDeclaredSourceFile(
+        root,
+        { path, hash },
+        `Stop ${index} source`,
+        refuse,
+      ),
   )
-  assertOneStopPerLine(stops)
+  assertOneStopPerLine(stops, refuse)
   const { packages, targetDirectory } = await readWorkspacePackages(
     workspaceRoot,
     cargoExecutable,

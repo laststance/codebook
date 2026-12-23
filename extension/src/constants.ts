@@ -92,6 +92,12 @@ export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
 /** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
 export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
 
+/** The API that first serves the `swift-test` profile (`adapter: "swiftc-command"`, Cycle 0194): live run, saving and replay. */
+export const SWIFT_TEST_API = '1.62'
+
+/** The first extension version that offers the `swift-test` profile, for `codebook_status`. */
+export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.191'
+
 /** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
 export const RUST_BIN_API = '1.54'
 
@@ -2428,6 +2434,38 @@ export const RUST_TEST_FAILURE_REASONS = [
   'debugger-exited',
   'developer-mode-disabled',
 ] as const
+/** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
+export const SWIFT_TEST_PROFILE = 'swift-test'
+/** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
+export const SWIFT_TEST_LLDB_SESSION_NAME_PREFIX = 'codebook swift test '
+/** The longest `testName` a swift-test declaration takes. */
+export const SWIFT_TEST_NAME_LIMIT_CHARS = 240
+/** How many lines above `testLine` the declared `testName` may stand: the call that names a test and opens its body can span several lines. */
+export const SWIFT_TEST_NAME_SEARCH_LINES = 40
+/** How long the compile of Codebook's command recorder (one small C file) may take. */
+export const SWIFT_RECORDER_COMPILE_TIMEOUT_MS = 30_000
+/** How long the project's command may take from its start until it starts the program it built; it compiles nothing meanwhile, so this is the command's own work. */
+export const SWIFT_COMMAND_RECORD_TIMEOUT_MS = 30_000
+/** How often Codebook looks whether the recorder wrote a record. */
+export const SWIFT_COMMAND_RECORD_POLL_MS = 20
+/** How long a recorder waits for Codebook before it ends by itself, so none outlives an editor that went away; longer than {@link SWIFT_COMMAND_RECORD_TIMEOUT_MS}. */
+export const SWIFT_RECORDER_HOLD_SECONDS = 60
+/** The most bytes of the recorder's file Codebook reads: a few records of one environment and one argument list each. */
+export const SWIFT_COMMAND_RECORD_MAX_BYTES = 8 * 1024 * 1024
+/** The most bytes of one line, and of the whole standard output, a recorded command or a `swiftc` call may write. */
+export const SWIFT_COMMAND_MAX_LINE_BYTES = 1024 * 1024
+export const SWIFT_COMMAND_MAX_STDOUT_BYTES = 16 * 1024 * 1024
+/** How long the one `swiftc` build of a swift-test run may take. */
+export const SWIFT_TEST_BUILD_TIMEOUT_MS = 300_000
+/** How many error lines of `swiftc` a `SWIFT_TEST_BUILD_FAILED` message quotes. */
+export const SWIFT_TEST_BUILD_FAILURE_LINES = 6
+/** How long the test program may run in all, outside its pauses: it runs every test of the program, the declared one among them. */
+export const SWIFT_TEST_RUN_TIMEOUT_MS = 60_000
+/** The most bytes of a test program's output Codebook reads for the lines that name the test. */
+export const SWIFT_TEST_RESULT_OUTPUT_MAX_BYTES = 4 * 1024 * 1024
+/** The most output lines naming the test a result quotes, and the most characters of one. */
+export const SWIFT_TEST_RESULT_LINES = 8
+export const SWIFT_TEST_RESULT_LINE_CHARS = 1_024
 /** The most stack frames a rust-test stop's replay snapshot keeps, the levels the attribution's one `stackTrace` asks for while a history records the run; a starting value the native check sets. */
 export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
 /** The most locals of the stopped frame a rust-test replay snapshot lists; a Locals scope with more reads as not listed, never cut in the middle. A starting value the native check sets. */

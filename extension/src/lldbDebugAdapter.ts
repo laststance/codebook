@@ -17,6 +17,7 @@ import {
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
+import type { LldbRunProfile } from './utils/lldbRunWords'
 import {
   LldbSessionGate,
   type LldbGateNotice,
@@ -61,14 +62,20 @@ const REFUSED_REQUESTS = new Set(['restart', 'attach'])
 const RUNS_ONCE =
   'Codebook runs the test once; start a new Codebook run to run it again.'
 
+/** How a refusal names the run: a Rust binary's session has always read as `rust-test`. */
+function runNameOf(profile: LldbRunProfile | undefined): string {
+  return profile === 'swift-test' ? profile : 'rust-test'
+}
+
 /** The answer to a `launch` that arrives after the owner admitted a stop or a failure of the run: no test is started for a run that ended. */
-const LAUNCH_AFTER_END =
-  'This Codebook rust-test run ended before its test was launched; nothing ran. Start a new run from Codebook.'
+function launchAfterEnd(profile: LldbRunProfile | undefined): string {
+  return `This Codebook ${runNameOf(profile)} run ended before its test was launched; nothing ran. Start a new run from Codebook.`
+}
 
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
-  /** Which Rust run profile registered this launch (`'rust-test'` by default). */
-  runProfile?: 'rust-test' | 'rust-bin'
+  /** Which run profile registered this launch (`'rust-test'` by default). */
+  runProfile?: LldbRunProfile
   workspace: string
   sessionName: string
   lldbDapExecutable: string
@@ -414,7 +421,7 @@ function validateLaunchConfiguration(
   }
   if (!matchesRegisteredLaunch(config, expected))
     throw new Error(
-      'codebook-lldb launch configuration did not match the registered Codebook rust-test launch.',
+      `codebook-lldb launch configuration did not match the registered Codebook ${runNameOf(expected.runProfile)} launch.`,
     )
   if (session.workspaceFolder) {
     const folderReal = tryCanonicalPath(session.workspaceFolder.uri.fsPath)
@@ -595,7 +602,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     if (REFUSED_REQUESTS.has(request.command)) return RUNS_ONCE
     if (request.command !== 'launch') return undefined
     if (this.gate.targetEvidence().target !== 'not-launched') return RUNS_ONCE
-    return this.expected.isStopAdmitted() ? LAUNCH_AFTER_END : undefined
+    return this.expected.isStopAdmitted()
+      ? launchAfterEnd(this.expected.runProfile)
+      : undefined
   }
 
   /**
