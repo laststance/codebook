@@ -14,6 +14,7 @@ import { describeLastNodeServerEntry } from './utils/evaluateNodeServerCapture'
 import { evaluateSwiftTestCapture } from './utils/evaluateSwiftTestCapture'
 import { acceptSwiftTestEntry } from './utils/nodeServerJournalRules'
 import { recordSwiftTestFailure } from './utils/recordSwiftTestFailure'
+import { SwiftHitCounter } from './utils/swiftHitCounter'
 
 /** What {@link NodeRunWriterRules} needs to know of the swift-test profile. */
 const SWIFT_TEST_RULE_PROFILE: NodeRunRuleProfile<SwiftTestHistoryTypes> = {
@@ -40,6 +41,9 @@ export class SwiftTestHistoryWriter extends RustRunHistoryWriterBase<
   SwiftTestEndInput,
   SwiftTestSealCause
 > {
+  /** Hits of declared stops that Codebook could not call the test's. */
+  private readonly unattributedHits = new SwiftHitCounter()
+
   constructor(
     directory: string,
     header: SwiftTestHistoryHeader,
@@ -55,6 +59,17 @@ export class SwiftTestHistoryWriter extends RustRunHistoryWriterBase<
     facts: Omit<SwiftTestTargetEntry, 'type' | 'sequence'>,
   ): Promise<void> {
     return this.appendEntry({ type: 'target', ...facts })
+  }
+
+  /** Counts one hit nobody can call the test's; the end names it, whatever ends the run. */
+  // Called through the sink's writer port.
+  // fallow-ignore-next-line unused-class-member
+  countUnattributedHit(stopIndex: number): void {
+    this.unattributedHits.add(stopIndex)
+  }
+
+  override appendEnd(end: SwiftTestEndInput): Promise<void> {
+    return super.appendEnd({ ...end, ...this.unattributedHits.fields() })
   }
 
   protected override derivedEnd(

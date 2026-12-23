@@ -82,21 +82,22 @@ const swiftTestResultSchema = z.strictObject({
   testLines: z
     .array(z.string().max(SWIFT_TEST_RESULT_LINE_CHARS))
     .max(SWIFT_TEST_RESULT_LINES),
-  unattributedHits: z
-    .array(
-      z.strictObject({
-        stopIndex: z
-          .number()
-          .int()
-          .min(0)
-          .max(CONFIGURED_OBSERVATION_LIMIT - 1),
-        hits: z.number().int().positive(),
-      }),
-    )
-    .min(1)
-    .max(CONFIGURED_OBSERVATION_LIMIT)
-    .optional(),
 })
+
+/** How often each declared stop was hit where nothing said whose work it was; no stop is listed without a hit. */
+const swiftUnattributedHitsSchema = z
+  .array(
+    z.strictObject({
+      stopIndex: z
+        .number()
+        .int()
+        .min(0)
+        .max(CONFIGURED_OBSERVATION_LIMIT - 1),
+      hits: z.number().int().positive(),
+    }),
+  )
+  .min(1)
+  .max(CONFIGURED_OBSERVATION_LIMIT)
 
 const swiftTestEndEntrySchema = z
   .strictObject({
@@ -113,6 +114,8 @@ const swiftTestEndEntrySchema = z
       .optional(),
     stopsReached: declaredRustStopIndexListSchema,
     stopsNotReached: declaredRustStopIndexListSchema,
+    /** Counted by {@link SwiftTestHistoryWriter} while the program runs, so every end has them, also one no exit made. */
+    unattributedHits: swiftUnattributedHitsSchema.optional(),
   })
   .refine(
     (end) =>
@@ -155,3 +158,5 @@ export type SwiftTestHistorySeal = z.infer<typeof swiftTestHistorySealSchema>
 export type SwiftTestTargetEntry = z.infer<typeof swiftTestTargetEntrySchema>
 export type SwiftTestEndEntry = z.infer<typeof swiftTestEndEntrySchema>
 export type SwiftTestEndInput = Omit<SwiftTestEndEntry, 'type' | 'sequence'>
+/** How often declared stops were hit on a thread that did not hold the test's body, while another thread did: work the test handed on, or another test that ran at the same time. Such a hit is no pause and records no value. */
+export type SwiftUnattributedHits = z.infer<typeof swiftUnattributedHitsSchema>

@@ -55,6 +55,12 @@ export class SwiftTestHistorySinkImpl
     })
   }
 
+  unattributedHit(stopIndex: number): void {
+    this.guard(() => {
+      if (!this.ended) this.input.writer.countUnattributedHit(stopIndex)
+    })
+  }
+
   protected override recordedEnd(
     at: number,
     end: SwiftTestEnd,
@@ -70,8 +76,7 @@ export class SwiftTestHistorySinkImpl
     if (end.kind === 'stopped') return { ...stops, kind: 'stopped' }
     const kept = (text: string): string =>
       cutTextToLength(this.hide(text), SWIFT_TEST_RESULT_LINE_CHARS)
-    const { testReached, testFunction, exitCode, testLines, unattributedHits } =
-      end.result
+    const { testReached, testFunction, exitCode, testLines } = end.result
     return {
       ...stops,
       kind: 'exited',
@@ -80,7 +85,6 @@ export class SwiftTestHistorySinkImpl
         ...(testFunction ? { testFunction: kept(testFunction) } : {}),
         exitCode,
         testLines: testLines.map(kept),
-        ...(unattributedHits ? { unattributedHits } : {}),
       },
     }
   }

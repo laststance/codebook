@@ -9,7 +9,7 @@ import { stripTerminalControls } from './stripTerminalControls'
 /** The fields of a `swift-test` `end` entry its words read. */
 type SwiftTestEndWords = Pick<
   SwiftTestEndEntry,
-  'kind' | 'result' | 'failure' | 'stopsNotReached'
+  'kind' | 'result' | 'failure' | 'stopsNotReached' | 'unattributedHits'
 >
 
 /**
@@ -35,7 +35,7 @@ export function describeSwiftTestEndHeadline(
 
 /** Words the hits that could be another test's, for the learner who sees a stop hit and no value; empty without one. Called by {@link describeSwiftTestEndRegion}. @example unattributedHitsNote([{ stopIndex: 0, hits: 3 }]) // => 'Stop 1 was hit 3 times on a thread that did not hold the test, …' */
 function unattributedHitsNote(
-  hits: NonNullable<SwiftTestEndEntry['result']>['unattributedHits'] = [],
+  hits: SwiftTestEndEntry['unattributedHits'] = [],
 ): string {
   return hits
     .map(
@@ -62,7 +62,7 @@ export function describeSwiftTestEndRegion(end: SwiftTestEndWords): {
   const notes = [
     ...(printed ? [`The program printed about this test: ${printed}`] : []),
     rustStopsNotReachedNote(end.stopsNotReached) ?? '',
-    unattributedHitsNote(end.result?.unattributedHits),
+    unattributedHitsNote(end.unattributedHits),
   ].filter((note) => note !== '')
   return {
     state: describeSwiftTestEndHeadline(end),

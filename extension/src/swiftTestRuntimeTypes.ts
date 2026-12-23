@@ -10,6 +10,7 @@ import type {
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { MacDeveloperModeState } from './rustTestRuntimeTypes'
+import type { SwiftUnattributedHits } from './swiftTestHistorySchemas'
 
 /** The states of a `swift-test` run ({@link ConfirmedLldbRunState}). */
 export type SwiftTestState = ConfirmedLldbRunState
@@ -52,12 +53,7 @@ export type SwiftTestResult = {
   exitCode: number | null
   /** The output lines that hold the test's name, as shown. */
   testLines: string[]
-  /** The hits of declared stops that Codebook could not call the test's ({@link SwiftUnattributedHits}); absent without one. */
-  unattributedHits?: SwiftUnattributedHits[]
 }
-
-/** How often a declared stop was hit on a thread that did not hold the test's body, while another thread did: work the test handed on, or another test that ran at the same time. Such a hit is no pause and records no value. */
-type SwiftUnattributedHits = { stopIndex: number; hits: number }
 
 /** How a run ended, as it tells its history. */
 export type SwiftTestEnd =
@@ -72,6 +68,8 @@ export type SwiftTestEnd =
 export interface SwiftTestHistorySink {
   output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
   target(elapsedMs: number, facts: SwiftTestTargetFacts): void
+  /** A declared stop was hit where nothing says whose work it was ({@link SwiftUnattributedHits}). */
+  unattributedHit(stopIndex: number): void
   stop(
     elapsedMs: number,
     generation: number,
@@ -97,7 +95,7 @@ export type SwiftTestView = {
   heldPause?: LldbRunHeldPause
   captures: LldbRunCapture[]
   /** The hits so far of declared stops that Codebook could not call the test's; absent without one. */
-  unattributedHits?: SwiftUnattributedHits[]
+  unattributedHits?: SwiftUnattributedHits
   /** Set once the program exited by itself. */
   result?: SwiftTestResult
   /** The run's own failure, never a failing test. */

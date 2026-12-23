@@ -16,8 +16,8 @@ import { swiftStopCapture } from './utils/fakeSwiftTestRuntime'
 import { openServerRepository } from './utils/nodeServerHistoryFixture'
 import { swiftTestDeclaration } from './utils/swiftTestHarness'
 
-/** Records one run with both stops through the real recorder and seals it. */
-async function recordSwiftHistory(context: TestContext, end: SwiftTestEnd) {
+/** Records one run with both stops and two hits nobody can call the test's through the real recorder and seals it; without an end of its own, as Save does at a pause. */
+async function recordSwiftHistory(context: TestContext, end?: SwiftTestEnd) {
   const { repository, learningDirectory } = await openServerRepository(context)
   const instanceId = randomUUID()
   const runId = randomUUID()
@@ -50,7 +50,9 @@ async function recordSwiftHistory(context: TestContext, end: SwiftTestEnd) {
   sink.stop(10, 1, first.capture, first.snapshot)
   const second = swiftStopCapture(1, '200')
   sink.stop(20, 2, second.capture, second.snapshot)
-  sink.end(30, end)
+  sink.unattributedHit(0)
+  sink.unattributedHit(0)
+  if (end) sink.end(30, end)
   await begun.recorder.seal(undefined, 10_000)
   const studyId = `${instanceId}_${runId}`
   const { entries } = await repository.swiftTestHistories.read(studyId)
@@ -67,7 +69,6 @@ test('a recorded Swift test run is a complete replay that names the build by ver
       testFunction: 'closure #2 in price tests',
       exitCode: 0,
       testLines: ['ok P2 a discount cuts the price (/private/build-folder/x)'],
-      unattributedHits: [{ stopIndex: 0, hits: 2 }],
     },
     stopsReached: [0, 1],
     stopsNotReached: [],
@@ -87,7 +88,7 @@ test('a recorded Swift test run is a complete replay that names the build by ver
   assert.deepEqual(end?.type === 'end' && end.result?.testLines, [
     'ok P2 a discount cuts the price (<private>/x)',
   ])
-  assert.deepEqual(end?.type === 'end' && end.result?.unattributedHits, [
+  assert.deepEqual(end?.type === 'end' && end.unattributedHits, [
     { stopIndex: 0, hits: 2 },
   ])
   assert.equal(JSON.stringify(entries).includes('/private/build-folder'), false)
@@ -96,6 +97,39 @@ test('a recorded Swift test run is a complete replay that names the build by ver
     describeSwiftTestReplayRow(summary),
     "How does a discount cut the price? · Swift test replay · P2 → exit code 0 · 2 of 2 stops · Partial: the chat's explanation is not saved yet",
   )
+})
+
+// Protects from: a replay that says nothing of the hits Codebook passed, because the run was saved at a pause, stopped or failed.
+test('the hits nobody can call the test’s stand at the end of the replay, however the run ended', async (context) => {
+  // Arrange
+  const stops = { stopsReached: [0, 1], stopsNotReached: [] }
+  const ends: Array<SwiftTestEnd | undefined> = [
+    undefined,
+    { ...stops, kind: 'stopped' },
+    {
+      ...stops,
+      kind: 'failed',
+      failure: { code: 'SWIFT_TEST_FAILED', reason: 'debugger-exited' },
+    },
+  ]
+
+  // Act
+  const recorded: Array<[string, string | undefined]> = []
+  for (const end of ends) {
+    const { entries } = await recordSwiftHistory(context, end)
+    const kept = entries.find((entry) => entry.type === 'end')
+    if (kept?.type === 'end')
+      recorded.push([kept.kind, describeSwiftTestEndRegion(kept).note])
+  }
+
+  // Assert
+  const note =
+    'Stop 1 was hit 2 times on a thread that did not hold the test, while the test ran. Codebook cannot tell whose work that was, so it recorded no values there.'
+  assert.deepEqual(recorded, [
+    ['stopped', note],
+    ['stopped', note],
+    ['failed', note],
+  ])
 })
 
 // Protects: the library and the replay never call a test passed or failed on the exit code of a program that runs every test.
@@ -116,9 +150,9 @@ test('the end of a Swift test replay gives the exit code, what the program print
       testReached: true,
       exitCode: 0,
       testLines: [],
-      unattributedHits: [{ stopIndex: 1, hits: 3 }],
     },
     stopsNotReached: [],
+    unattributedHits: [{ stopIndex: 1, hits: 3 }],
   }
   const missed = {
     kind: 'exited' as const,

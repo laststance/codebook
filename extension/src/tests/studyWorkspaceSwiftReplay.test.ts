@@ -30,10 +30,11 @@ before(async () => {
 
 const PRICE_HASH = sha256(SWIFT_PRICE_SOURCE)
 
-/** Saves a sealed Swift test run with two stops and the chat's explanation of both and of the end. */
+/** Saves a sealed Swift test run with two stops and the chat's explanation of both and of the end; `atPause` saves it before the program ended, after a hit nobody can call the test's. */
 async function saveSwiftTestReplay(
   repository: NodeHistoryRepository,
   workspace: string,
+  { atPause = false } = {},
 ) {
   const instanceId = randomUUID()
   const runId = randomUUID()
@@ -61,17 +62,19 @@ async function saveSwiftTestReplay(
   sink.stop(20, 1, first.capture, first.snapshot)
   const second = swiftStopCapture(1, '200')
   sink.stop(30, 2, second.capture, second.snapshot)
-  sink.end(40, {
-    kind: 'exited',
-    result: {
-      testReached: true,
-      testFunction: 'closure #2 in price tests',
-      exitCode: 0,
-      testLines: ['ok P2 a discount cuts the price'],
-    },
-    stopsReached: [0, 1],
-    stopsNotReached: [],
-  })
+  if (atPause) sink.unattributedHit(1)
+  else
+    sink.end(40, {
+      kind: 'exited',
+      result: {
+        testReached: true,
+        testFunction: 'closure #2 in price tests',
+        exitCode: 0,
+        testLines: ['ok P2 a discount cuts the price'],
+      },
+      stopsReached: [0, 1],
+      stopsNotReached: [],
+    })
   await begun.recorder.seal(undefined, 10_000)
   const { entries } = await repository.swiftTestHistories.read(studyId)
   const stops = entries.filter((entry) => entry.type === 'stop')
@@ -171,6 +174,36 @@ test('a Swift test replay opens from Saved studies with its source, native debug
     assert.deepEqual(againDebug?.snapshot, secondDebug?.snapshot)
     assert.equal(runs, 0)
     assert.equal(harness.createdTerminals.length, terminalsBefore)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Protects from: a learner who opens a replay saved at a pause and never learns that a stop was hit without a value.
+test('a Swift test replay saved at a pause says at its end that a stop was hit on another thread', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId, end } = await saveSwiftTestReplay(
+      repositoryOf(harness),
+      harness.directory,
+      { atPause: true },
+    )
+
+    // Act
+    await openServerReplay(harness, studyId)
+    await selectEvent(harness, studyId, end.sequence)
+    const atEnd = shownApplicationView(harness)
+
+    // Assert
+    assert.equal(
+      atEnd?.response?.state,
+      'Stopped by Codebook before the test program ended',
+    )
+    assert.equal(
+      atEnd?.response?.note,
+      'Stop 2 was hit once on a thread that did not hold the test, while the test ran. Codebook cannot tell whose work that was, so it recorded no values there.',
+    )
   } finally {
     await harness.close()
   }

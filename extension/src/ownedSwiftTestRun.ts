@@ -46,6 +46,7 @@ import {
 import type { ResolveSwiftToolchainDependencies } from './utils/resolveSwiftToolchain'
 import { settlesBeforeOnClock } from './utils/rustRunShared'
 import { swiftBuildError } from './utils/swiftBuildError'
+import { SwiftHitCounter } from './utils/swiftHitCounter'
 
 /** What {@link OwnedSwiftTestRun} runs with; everything but the declaration has a stand-in in tests. */
 export type OwnedSwiftTestRunDependencies = Omit<
@@ -91,8 +92,7 @@ export class OwnedSwiftTestRun
   private privateFolder?: string
   private history?: SwiftTestHistorySink
   private testFunction?: string
-  /** Hits by stop index, in the order of their first hit. */
-  private readonly unattributedHits = new Map<number, number>()
+  private readonly unattributedHits = new SwiftHitCounter()
   private result?: SwiftTestResult
 
   constructor(private readonly deps: OwnedSwiftTestRunDependencies) {
@@ -143,19 +143,8 @@ export class OwnedSwiftTestRun
       testName,
       testLine,
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
-      ...this.unattributedHitFields(),
+      ...this.unattributedHits.fields(),
       ...(this.result ? { result: this.result } : {}),
-    }
-  }
-
-  /** What the run and its result say about hits nobody can call the test's. */
-  private unattributedHitFields(): Pick<SwiftTestView, 'unattributedHits'> {
-    if (this.unattributedHits.size === 0) return {}
-    return {
-      unattributedHits: [...this.unattributedHits].map(([stopIndex, hits]) => ({
-        stopIndex,
-        hits,
-      })),
     }
   }
 
@@ -302,10 +291,8 @@ export class OwnedSwiftTestRun
             this.listeners.notify()
           },
           onUnattributedHit: (stopIndex) => {
-            this.unattributedHits.set(
-              stopIndex,
-              (this.unattributedHits.get(stopIndex) ?? 0) + 1,
-            )
+            this.unattributedHits.add(stopIndex)
+            this.tellHistory((history) => history.unattributedHit(stopIndex))
             this.listeners.notify()
           },
           readableValue: readableSwiftValue,
@@ -380,7 +367,6 @@ export class OwnedSwiftTestRun
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
       exitCode,
       testLines: this.testLines.lines(),
-      ...this.unattributedHitFields(),
     }
     this.result = result
     this.tellHistory((history) =>

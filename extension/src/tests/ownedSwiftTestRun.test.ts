@@ -73,11 +73,13 @@ async function swiftRun(
   const told = {
     target: [] as SwiftTestTargetFacts[],
     output: [] as string[],
+    unattributedHits: [] as number[],
     end: [] as SwiftTestEnd[],
   }
   const history: SwiftTestHistorySink = {
     output: (_elapsedMs, _channel, text) => told.output.push(text),
     target: (_elapsedMs, facts) => told.target.push(facts),
+    unattributedHit: (stopIndex) => told.unattributedHits.push(stopIndex),
     stop: () => undefined,
     end: (_elapsedMs, end) => told.end.push(end),
   }
@@ -219,8 +221,9 @@ test(
       testFunction: 'closure #2 in main',
       exitCode: 0,
       testLines: ['ok P2 a discount cuts the price'],
-      unattributedHits: [{ stopIndex: 0, hits: 2 }],
     })
+    assert.deepEqual(run.view().unattributedHits, [{ stopIndex: 0, hits: 2 }])
+    assert.deepEqual(told.unattributedHits, [0, 0])
     assert.equal(launched.runProfile, 'swift-test')
     assert.equal(launched.cwd, repository.root)
     assert.deepEqual(launched.args, ['--all'])
