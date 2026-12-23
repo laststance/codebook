@@ -15,7 +15,7 @@ const ENVIRONMENT_OR_KEY_FILE =
  * Tells whether a file or one of its folders is named for the secrets it holds, in the ways the languages of a Wiki write names.
  *
  * Why: {@link sourceExclusion} knows `api-secrets.ts` by its separators; an app in Swift, Kotlin or Java keeps its keys in `AppSecrets.swift`, and the Finder calls a copy `Secrets 2.swift`. The last word decides, so `SecretsManager.swift` and `CredentialFields.kt`, which only handle secrets, stay readable.
- * Called by {@link wikiSourceKindOf} for the files that a Wiki reads beside TypeScript, JavaScript and Rust; the bundled renderer has the same rules (`isNamedForSecrets`), which a test compares.
+ * Called by {@link wikiSourceKindOf} for the files that a Wiki reads beside TypeScript, JavaScript and Rust, and by {@link sourceExclusion} for the Swift files that a live explanation cites; the bundled renderer has the same rules (`isNamedForSecrets`), which a test compares.
  *
  * @param path - Project-relative path with `/` separators.
  * @returns `true` for a name that can hold secrets.

@@ -13,10 +13,10 @@ export type SourceRefusal = (
 ) => StudyError
 
 /**
- * Verifies that a declared file resolves inside the repository and still holds the bytes the article cites.
+ * Verifies that a declared file resolves inside the repository and, where the declaration has its hash, still holds the bytes the article cites.
  * Called by {@link planRustTestExecution} and {@link planSwiftTestExecution} for the test file, the command and every stop's file.
  * @param workspaceRoot - The canonical repository root.
- * @param declared - The declared path and its SHA-256.
+ * @param declared - The declared path and its SHA-256; a command has none, since `codebook_source` reads no script without an extension.
  * @param label - How the refusal names the file (`Stop 0 source`).
  * @param refuse - Builds the profile's refusal.
  * @returns The declared path, the real one and the hash.
@@ -25,7 +25,7 @@ export type SourceRefusal = (
  */
 export async function checkDeclaredSourceFile(
   workspaceRoot: string,
-  declared: { path: string; hash: string },
+  declared: { path: string; hash?: string },
   label: string,
   refuse: SourceRefusal,
 ): Promise<{ declaredPath: string; realPath: string; hash: string }> {
@@ -42,7 +42,7 @@ export async function checkDeclaredSourceFile(
       path: declaredPath,
     })
   const actualHash = sha256(bytes)
-  if (actualHash !== declared.hash)
+  if (declared.hash !== undefined && actualHash !== declared.hash)
     throw new StudyError(
       'SOURCE_CHANGED',
       `${label} "${declaredPath}" has SHA-256 ${actualHash}, not declared ${declared.hash}.`,

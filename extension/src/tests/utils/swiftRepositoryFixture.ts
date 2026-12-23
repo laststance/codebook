@@ -101,7 +101,6 @@ export async function swiftRepository(
           anchorIndex: 0,
         },
         command: 'scripts/unit-tests',
-        commandHash: hashOf('scripts/unit-tests'),
         testFile: 'Tests/main.swift',
         testHash: hashOf('Tests/main.swift'),
         testName: 'P2',

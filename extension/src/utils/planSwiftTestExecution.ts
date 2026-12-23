@@ -20,7 +20,7 @@ import { resolveRustDeclaredStops } from './rustCargoShared'
 export type SwiftTestPlan = {
   workspace: string
   /** The project's command. */
-  command: { declaredPath: string; realPath: string; hash: string }
+  command: { declaredPath: string; realPath: string }
   /** The test's own place: the first statement of its body. */
   test: {
     name: string
@@ -79,7 +79,7 @@ function assertNamedTest(
 }
 
 /**
- * Checks a `swift-test` declaration against the repository before the learner is asked: the command is an executable file, the test and every stop are cited bytes, and the test's name stands at the test.
+ * Checks a `swift-test` declaration against the repository before the learner is asked: the command is an executable file, the test file and every stop hold the declared bytes, and the test's name stands at the test.
  *
  * Why it exists: everything the chat can have wrong is refused here, before a dialog opens or a script of the project starts.
  * Called by {@link OwnedSwiftTestRun}.
@@ -100,7 +100,7 @@ export async function planSwiftTestExecution(
   const root = await realpath(workspace)
   const command = await checkDeclaredSourceFile(
     root,
-    { path: configuration.command, hash: configuration.commandHash },
+    { path: configuration.command },
     'Command',
     (message, details) => sourceRefusal('command-file', message, details),
   )

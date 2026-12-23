@@ -1602,6 +1602,7 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.json',
   '.jsonc',
   '.rs',
+  '.swift',
   '.toml',
 ] as const
 /** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */

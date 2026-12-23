@@ -15,7 +15,6 @@ function declaration(overrides: Record<string, unknown> = {}) {
       anchorIndex: 0,
     },
     command: 'scripts/unit-tests',
-    commandHash: 'c'.repeat(64),
     testFile: 'Tests/main.swift',
     testHash: 'b'.repeat(64),
     testName: 'P2',

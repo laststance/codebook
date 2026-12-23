@@ -76,7 +76,6 @@ const swiftAdditionalStopSchema = nodeTestStopSchema.extend({
  *   adapter: 'swiftc-command',
  *   book,
  *   command: 'scripts/unit-tests',
- *   commandHash,
  *   testFile: 'Tests/PriceTests.swift',
  *   testHash,
  *   testName: 'P7',
@@ -98,7 +97,6 @@ export const swiftTestConfigSchema = z
     command: plainPathSchema.describe(
       "Repository-relative path of the project's own executable file that builds and runs the tests, for example `scripts/unit-tests`. Codebook starts it without arguments, in the repository's root, after the learner confirmed.",
     ),
-    commandHash: repositoryHashSchema,
     testFile: swiftSourcePathSchema.describe(
       'Repository-relative `.swift` file that holds the test.',
     ),
