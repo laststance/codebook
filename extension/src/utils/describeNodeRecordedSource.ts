@@ -24,6 +24,9 @@ export const NODE_RECORDED_SOURCE_TEXT = {
   /** The placeholder of a Rust binary replay's slot: the same, naming the Rust binary journal; line comments are comments in a `.rs` file too. */
   rustBinPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The Rust binary journal holds no source state for this moment.\n',
+  /** The placeholder of a Swift test replay's slot: the same, naming the Swift test journal; line comments are comments in a `.swift` file too. */
+  swiftTestPlaceholder:
+    '// Recorded source · Not recorded at this moment\n// The Swift test journal holds no source state for this moment.\n',
   /** The placeholder of an Extension replay's slot: the same, naming the extension journal. */
   extensionPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The extension journal holds no source state for this moment.\n',
@@ -54,6 +57,8 @@ export type NodeRecordedSourceMessage =
       rustTest?: { hit: number; repeated: boolean }
       /** For a Rust binary replay: the same, and the thread then names a Rust binary stop and its hit. */
       rustBin?: { hit: number; repeated: boolean }
+      /** For a Swift test replay: the same, and the thread then names a Swift test stop and its hit. */
+      swiftTest?: { hit: number; repeated: boolean }
     }
   | {
       /** The Study row of a slot that cannot open. */
@@ -82,15 +87,15 @@ export type NodeRecordedSourceMessage =
 function describeRecordedThread(
   message: Extract<NodeRecordedSourceMessage, { kind: 'thread' }>,
 ): string {
-  const [subject, hits]: [string, typeof message.server] = message.rustBin
-    ? ['Rust binary', message.rustBin]
-    : message.rustTest
-      ? ['Rust test', message.rustTest]
-      : message.script
-        ? ['script', message.script]
-        : message.server
-          ? ['server', message.server]
-          : ['test', undefined]
+  // At most one kind of replay is named; a test replay names none.
+  const kinds: readonly [string, typeof message.server][] = [
+    ['Swift test', message.swiftTest],
+    ['Rust binary', message.rustBin],
+    ['Rust test', message.rustTest],
+    ['script', message.script],
+    ['server', message.server],
+  ]
+  const [subject, hits] = kinds.find(([, hit]) => hit) ?? ['test', undefined]
   return `Recorded ${subject} stop ${message.stop}${hits?.repeated ? ` · hit ${hits.hit}` : ''} · ${stripTerminalControls(message.path)}:${message.line}`
 }
 

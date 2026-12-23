@@ -3,6 +3,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
 import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
+import type { SwiftTestHistoryEntry } from '../swiftTestHistorySchemas'
 
 import { createOutputRedactor } from './createOutputRedactor'
 
@@ -13,6 +14,7 @@ type OutputJournalEntry =
   | NodeScriptHistoryEntry
   | RustTestHistoryEntry
   | RustBinHistoryEntry
+  | SwiftTestHistoryEntry
 
 /**
  * Masks the chunks of one output stream in order, as the live output redactor masks them, so a Cookie or Authorization line or a printed `rawHeaders` list split over chunks is judged whole.
@@ -56,6 +58,9 @@ export function maskSavedOutputEntries(
 export function maskSavedOutputEntries(
   entries: readonly RustBinHistoryEntry[],
 ): RustBinHistoryEntry[]
+export function maskSavedOutputEntries(
+  entries: readonly SwiftTestHistoryEntry[],
+): SwiftTestHistoryEntry[]
 export function maskSavedOutputEntries(
   entries: readonly OutputJournalEntry[],
 ): OutputJournalEntry[] {

@@ -47,7 +47,7 @@ import { settlesBeforeOnClock } from './utils/rustRunShared'
 import { swiftBuildError } from './utils/swiftBuildError'
 
 /** What {@link OwnedSwiftTestRun} runs with; everything but the declaration has a stand-in in tests. */
-type OwnedSwiftTestRunDependencies = Omit<
+export type OwnedSwiftTestRunDependencies = Omit<
   SharedLldbRunInput,
   'configuration'
 > & {

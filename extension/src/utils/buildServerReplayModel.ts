@@ -19,6 +19,11 @@ import type {
   RustTestHistoryEntry,
   RustTestHistoryHeader,
 } from '../rustTestHistorySchemas'
+import type {
+  SwiftTestEndEntry,
+  SwiftTestHistoryEntry,
+  SwiftTestHistoryHeader,
+} from '../swiftTestHistorySchemas'
 
 import { describeLibraryCorrespondence } from './describeLibraryCorrespondence'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
@@ -38,6 +43,7 @@ export type ServerReplayEvent =
   | NodeScriptEndEntry
   | RustTestEndEntry
   | RustBinEndEntry
+  | SwiftTestEndEntry
 
 /** A script journal as the store reads it, which {@link buildServerReplayModel} dresses in the same replay model as a server journal. */
 type ScriptHistoryShape = {
@@ -63,12 +69,19 @@ type RustBinHistoryShape = {
   entries: readonly RustBinHistoryEntry[]
 }
 
+/** A Swift test journal as the store reads it, dressed in the same replay model as a script/Rust test journal. */
+type SwiftTestHistoryShape = {
+  header: SwiftTestHistoryHeader
+  entries: readonly SwiftTestHistoryEntry[]
+}
+
 /** The journal a replay model is built from: a server's, a script's, a Rust test's or a Rust binary's, told apart by its header's profile. */
 type RunHistoryShape =
   | ServerHistoryShape
   | ScriptHistoryShape
   | RustTestHistoryShape
   | RustBinHistoryShape
+  | SwiftTestHistoryShape
 
 /** One entry of any journal a replay model is built from. */
 type RunHistoryEntry =
@@ -76,6 +89,7 @@ type RunHistoryEntry =
   | NodeScriptHistoryEntry
   | RustTestHistoryEntry
   | RustBinHistoryEntry
+  | SwiftTestHistoryEntry
 
 /** What the store's read adds to either journal: its status and its seal. */
 type ReadHistoryExtras = {
@@ -111,6 +125,13 @@ function isRustBinHistory(
   return history.header.profile === 'rust-bin'
 }
 
+/** Says whether a run history is a Swift test's. */
+function isSwiftTestHistory(
+  history: RunHistoryShape,
+): history is SwiftTestHistoryShape {
+  return history.header.profile === 'swift-test'
+}
+
 /**
  * Reads a journal's entries as the replay shows them: a server journal's output masked, its request paths masked and its stops rehydrated; a script, Rust test or Rust binary journal's output masked and its stops rehydrated by the same two steps, as only the server's request paths need the third.
  * @param history - The verified history.
@@ -123,6 +144,8 @@ function replayEntriesOf(history: RunHistoryShape): readonly RunHistoryEntry[] {
   if (isRustTestHistory(history))
     return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
   if (isRustBinHistory(history))
+    return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
+  if (isSwiftTestHistory(history))
     return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
   return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
 }
@@ -154,6 +177,7 @@ export type ServerReplayModel = {
     | NodeScriptHistoryHeader
     | RustTestHistoryHeader
     | RustBinHistoryHeader
+    | SwiftTestHistoryHeader
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
@@ -199,6 +223,10 @@ export function buildServerReplayModel(
   history: RustBinHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel & { header: RustBinHistoryHeader }
+export function buildServerReplayModel(
+  history: SwiftTestHistoryShape & ReadHistoryExtras,
+  verdicts: ServerReplayVerdicts,
+): ServerReplayModel & { header: SwiftTestHistoryHeader }
 export function buildServerReplayModel(
   history: RunHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,

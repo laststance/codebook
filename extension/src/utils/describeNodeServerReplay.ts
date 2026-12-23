@@ -355,6 +355,7 @@ const NO_ANSWER_WORDS: Record<ServerReplayModel['header']['profile'], string> =
     'node-script': 'No end recorded',
     'rust-test': 'No result recorded',
     'rust-bin': 'No exit recorded',
+    'swift-test': 'No result recorded',
   }
 
 /**
@@ -370,7 +371,7 @@ export function describeServerAnswer(
 ): string {
   if (terminal?.type === 'response')
     return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${terminal.status}`
-  // A script, Rust test or Rust binary replay answers with how its run ended.
+  // A script, Rust test, Rust binary or Swift test replay answers with how its run ended.
   if (terminal?.type === 'end') return describeRunEndHeadline(terminal, profile)
   if (terminal?.type === 'sign-in')
     return `Sign-in failed: ${terminal.code ?? 'unknown'}`

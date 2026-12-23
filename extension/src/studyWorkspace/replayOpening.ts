@@ -8,6 +8,7 @@ import {
   NODE_TEST_PROFILE,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  SWIFT_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
@@ -46,6 +47,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustBinHistoryTypes } from '../rustBinHistoryTypes'
 import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
 import { studyIdSchema } from '../studyModel'
+import type { SwiftTestHistoryTypes } from '../swiftTestHistoryTypes'
 import {
   adaptExtensionReplay,
   type ExtensionReplayPresentation,
@@ -82,6 +84,10 @@ import {
   RUST_TEST_REPLAY_TEXT,
 } from '../utils/describeRustTestReplay'
 import {
+  describeSwiftTestSummaryFailure,
+  SWIFT_TEST_REPLAY_TEXT,
+} from '../utils/describeSwiftTestReplay'
+import {
   describeViewportDelivery,
   type ViewportDeliveryLog,
 } from '../utils/describeViewportDelivery'
@@ -91,6 +97,7 @@ import { parseForeignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackController'
 import {
   presentRustBinHistory,
+  presentSwiftTestHistory,
   presentRustTestHistory,
   presentScriptHistory,
   presentServerHistory,
@@ -153,6 +160,11 @@ const REPLAY_OPEN_IDENTITIES = [
     surface: 'open:rust-bin-replay',
     profile: RUST_BIN_PROFILE,
     catalog: 'nodeRustBinHistoryCatalog',
+  },
+  {
+    surface: 'open:swift-test-replay',
+    profile: SWIFT_TEST_PROFILE,
+    catalog: 'nodeSwiftTestHistoryCatalog',
   },
   {
     surface: 'open:extension-replay',
@@ -814,6 +826,9 @@ export class ReplayOpening {
       this.host.nodeRustBinHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
+      this.host.nodeSwiftTestHistoryCatalog.some(
+        (history) => history.studyId === studyId,
+      ) ||
       this.host.nodeExtensionHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
@@ -824,6 +839,7 @@ export class ReplayOpening {
         NODE_SCRIPT_PROFILE,
         RUST_TEST_PROFILE,
         RUST_BIN_PROFILE,
+        SWIFT_TEST_PROFILE,
         CHROME_EXTENSION_PROFILE,
       ].some((profile) => this.host.recordOfStudy(studyId)?.profile === profile)
     )
@@ -1159,6 +1175,7 @@ export class ReplayOpening {
       ...this.host.nodeScriptHistoryCatalog,
       ...this.host.nodeRustTestHistoryCatalog,
       ...this.host.nodeRustBinHistoryCatalog,
+      ...this.host.nodeSwiftTestHistoryCatalog,
       ...this.host.nodeExtensionHistoryCatalog,
     ].find((history) => history.studyId === studyId)
     return titled ? (titled.title ?? titled.question) : studyId
@@ -1485,6 +1502,18 @@ export class ReplayOpening {
             present: presentRustBinHistory,
           },
         )
+      case 'swift-test':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: SWIFT_TEST_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeSwiftTestSummaryFailure,
+            present: presentSwiftTestHistory,
+          },
+        )
       default:
         // A test history has no opening path of its own here.
         return undefined
@@ -1507,7 +1536,8 @@ export class ReplayOpening {
       | NodeServerHistoryTypes
       | NodeScriptHistoryTypes
       | RustTestHistoryTypes
-      | RustBinHistoryTypes,
+      | RustBinHistoryTypes
+      | SwiftTestHistoryTypes,
   >(
     store: NodeHistoryStore<Types>,
     studyId: string,

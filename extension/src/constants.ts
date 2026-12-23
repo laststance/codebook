@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.62 is additive: the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
  * 1.59 is additive: `vite-dev` accepts standalone `appType: "custom"` servers (`server.middlewareMode: false`, browser stops only unless `apiServer` is declared, verifying HTTP 200 non-empty `text/html` without redirects at `entryPath`, refusing non-HTML or redirected responses with `VITE_UNSUPPORTED` carrying `details.reason: "custom-app-not-html"`, `details.entryPath`, `details.status`, and `details.sideEffects: "unknown"`, and refusing unknown `appType` values) and seals unmodified direct plain-JS modules (`.js`, `.mjs`, `.cjs` in both app source and unpacked workspace libraries where the served real file equals the stop file) whose Vite synthetic identity source map differs from disk exclusively in single-line ESM module specifier rewrites verified by the owned Vite launcher's pre-`vite:import-analysis` AST observer (`transform: { order: 'post' }` with a plain-`RegExp` `transform.filter.id` on Vite `>= 6.3.0`, legacy hook order on Vite `< 6.3.0`) and complete identity `mappings` check (refusing changed specifiers from the stop line through the end of its citation, keeping packed libraries and built modules strict exact-match, adding `details.cause: "unverified-transform"` for unverified direct raw-JS library transforms, aligning `?import` cache-busting query policy, and filtering comment-interior boundary mappings).
@@ -66,7 +67,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.61'
+export const API_VERSION = '1.62'
 
 /** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
 export const EXPO_WEB_58_MINIMUM_API = '1.61'
@@ -96,7 +97,7 @@ export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
 export const SWIFT_TEST_API = '1.62'
 
 /** The first extension version that offers the `swift-test` profile, for `codebook_status`. */
-export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.191'
+export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.192'
 
 /** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
 export const RUST_BIN_API = '1.54'
@@ -2480,6 +2481,56 @@ export const SWIFT_TEST_RESULT_OUTPUT_MAX_BYTES = 4 * 1024 * 1024
 /** The most output lines naming the test a result quotes, and the most characters of one. */
 export const SWIFT_TEST_RESULT_LINES = 8
 export const SWIFT_TEST_RESULT_LINE_CHARS = 1_024
+/** The folder of swift-test histories beside `rust-bins.v1`, so older Codebooks never read it. */
+export const SWIFT_TEST_HISTORY_DIRECTORY = 'swift-tests.v1'
+/** The `formatVersion` of a swift-test history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const SWIFT_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a swift-test history's seal. */
+export const SWIFT_TEST_HISTORY_SEAL_VERSION = 1
+/** How a swift-test run ended, as the `end` entry of its history records it. */
+export const SWIFT_TEST_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** The error codes of a swift-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const SWIFT_TEST_END_FAILURE_CODES = [
+  'SWIFT_TEST_SOURCE_REFUSED',
+  'SWIFT_TEST_NOT_CONFIRMED',
+  'SWIFT_TEST_BUILD_FAILED',
+  'SWIFT_TEST_FAILED',
+] as const
+/** Every `details.reason` word the swift-test run modules throw, as the recovery texts of the `SWIFT_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const SWIFT_TEST_FAILURE_REASONS = [
+  'command-file',
+  'test-file',
+  'test-name',
+  'stop-file',
+  'declined',
+  'recorder-failed',
+  'swiftc-not-called',
+  'unsupported-tool',
+  'several-compiles',
+  'unsupported-argument',
+  'optimized',
+  'input-outside-repository',
+  'source-not-compiled',
+  'output-in-repository',
+  'output-exists',
+  'output-folder',
+  'program-not-started',
+  'build-error',
+  'debug-info-missing',
+  'source-changed',
+  'timeout',
+  'cancelled',
+  'cleanup-unconfirmed',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'developer-mode-disabled',
+] as const
 /** The most stack frames a rust-test stop's replay snapshot keeps, the levels the attribution's one `stackTrace` asks for while a history records the run; a starting value the native check sets. */
 export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
 /** The most locals of the stopped frame a rust-test replay snapshot lists; a Locals scope with more reads as not listed, never cut in the middle. A starting value the native check sets. */
@@ -4237,6 +4288,22 @@ export const RUST_BIN_HISTORY_REASON_CODES = {
   sizeLimit: 'RUST_BIN_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'RUST_BIN_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'RUST_BIN_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a swift-test history is partial; every code in its `captureMissing` is one of these. */
+export const SWIFT_TEST_HISTORY_REASON_CODES = {
+  endMissing: 'SWIFT_TEST_HISTORY_END_MISSING',
+  runStopped: 'SWIFT_TEST_HISTORY_RUN_STOPPED',
+  runFailed: 'SWIFT_TEST_HISTORY_RUN_FAILED',
+  testNotReached: 'SWIFT_TEST_HISTORY_TEST_NOT_REACHED',
+  targetMissing: 'SWIFT_TEST_HISTORY_TARGET_MISSING',
+  stopNotReached: 'SWIFT_TEST_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'SWIFT_TEST_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'SWIFT_TEST_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'SWIFT_TEST_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'SWIFT_TEST_HISTORY_APPEND_FAILED',
+  sizeLimit: 'SWIFT_TEST_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'SWIFT_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'SWIFT_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

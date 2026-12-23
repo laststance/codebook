@@ -982,7 +982,7 @@ test('the server instructions and the explain tools route a Rust test explanatio
   )
   assert.match(
     describe('codebook_explain_node_history'),
-    /whose profile is node-test, node-server, node-script, rust-test, rust-bin or chrome-extension/,
+    /whose profile is node-test, node-server, node-script, rust-test, rust-bin, swift-test or chrome-extension/,
   )
   assert.match(
     describe('codebook_explain_node_history'),

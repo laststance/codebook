@@ -4,9 +4,10 @@ import type { NodeServerHistorySummary } from './nodeServerHistoryTypes'
 import type { NodeTestHistorySummary } from './nodeTestHistoryTypes'
 import type { RustBinHistorySummary } from './rustBinHistoryTypes'
 import type { RustTestHistorySummary } from './rustTestHistoryTypes'
+import type { SwiftTestHistorySummary } from './swiftTestHistoryTypes'
 
 /**
- * One saved history as Saved studies, the history resources and Save read it, whatever its profile (test, server, chrome-extension, script, rust-test or rust-bin), told apart by `profile`.
+ * One saved history as Saved studies, the history resources and Save read it, whatever its profile (test, server, chrome-extension, script, rust-test, rust-bin or swift-test), told apart by `profile`.
  * Produced by {@link NodeHistoryRepository.list}; the Study workspace words each row through the profile's UI adapter.
  */
 export type NodeHistorySummary =
@@ -16,3 +17,4 @@ export type NodeHistorySummary =
   | NodeScriptHistorySummary
   | RustTestHistorySummary
   | RustBinHistorySummary
+  | SwiftTestHistorySummary

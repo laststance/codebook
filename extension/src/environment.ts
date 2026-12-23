@@ -51,6 +51,7 @@ import { managedProfileRoot } from './runtimeSupport/utils/managedProfileRoot'
 import type { RustTestHistorySink } from './rustTestHistorySink'
 import type { RustToolchainStatus } from './rustTestRuntimeTypes'
 import { startSavedSessionServer } from './savedSessionServer'
+import type { SwiftToolchainStatus } from './swiftTestRuntimeTypes'
 import { createStateChangingRequestAsker } from './utils/askToSendStateChangingRequest'
 import { assertBunTestPreparationActive } from './utils/assertBunTestPreparationActive'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
@@ -71,6 +72,8 @@ import { createNodeServerRunUtilities } from './utils/createNodeServerRunUtiliti
 import { createRustBinRunAsker } from './utils/createRustBinRunAsker'
 import { createRustToolchainStatusCheck } from './utils/createRustToolchainStatusCheck'
 import { createSavedSessionOperationsAsker } from './utils/createSavedSessionOperationsAsker'
+import { createSwiftTestRunAsker } from './utils/createSwiftTestRunAsker'
+import { createToolchainStatusCheck } from './utils/createToolchainStatusCheck'
 import { createViteLibraryRunAsker } from './utils/createViteLibraryRunAsker'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeOperationsConfirmationNotice } from './utils/describeOperationsConfirmationNotice'
@@ -100,6 +103,7 @@ import {
   resolveExternalNodeExecutable,
 } from './utils/resolveExternalNodeExecutable'
 import { probeRustToolchain } from './utils/resolveRustToolchain'
+import { probeSwiftToolchain } from './utils/resolveSwiftToolchain'
 import { sanitizeCause } from './utils/sanitizeCause'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { savedSessionPortOf } from './utils/savedSessionPortOf'
@@ -248,6 +252,37 @@ function rustTestReadinessOf(
 }
 
 /**
+ * Words what the passive check of Apple's developer tools found as the swift-test readiness, without the tools' paths.
+ * Called by the environment's `prerequisites` and its `swiftTestStartPrerequisites`.
+ * @param workspaceGaps - What {@link workspaceIdentityGaps} named.
+ * @param toolchain - What the check found.
+ * @returns `ready` and `missing`, and `swiftToolchain` with the versions and machine facts.
+ * @example swiftTestReadinessOf([], status).swiftToolchain.swiftVersion // => 'Apple Swift version 6.4.4 (…)'
+ */
+function swiftTestReadinessOf(
+  workspaceGaps: string[],
+  {
+    missing: toolGaps,
+    swiftVersion,
+    lldbDapVersion,
+    hasSwiftSources,
+    developerMode,
+  }: SwiftToolchainStatus,
+) {
+  const missing = [...workspaceGaps, ...toolGaps]
+  return {
+    ready: missing.length === 0,
+    missing,
+    swiftToolchain: {
+      swiftVersion,
+      lldbDapVersion,
+      hasSwiftSources,
+      developerMode,
+    },
+  }
+}
+
+/**
  * Words the missing Chrome for the platform, when the prerequisite check of {@link createEnvironment} found no executable.
  * @param platform - The platform of the extension host.
  * @returns On Linux the names that were looked for on PATH and the install remedy; elsewhere the request to configure an installed Chrome.
@@ -346,6 +381,15 @@ export async function createEnvironment(
   // One passive toolchain check for the window's life: status polls and starts reuse its answer for a short time.
   const checkRustToolchain = createRustToolchainStatusCheck({
     probe: () => probeRustToolchain(workspace),
+  })
+  // The same for Swift: a JavaScript repository costs one `git ls-files`.
+  const checkSwiftToolchain = createToolchainStatusCheck<SwiftToolchainStatus>({
+    probe: () => probeSwiftToolchain(workspace),
+    words: {
+      toolchain: 'Swift toolchain',
+      tools: '`swiftc`, `lldb-dap`, macOS Developer Mode',
+    },
+    notReady: (missing) => ({ ready: false, missing: [missing] }),
   })
   const focus = vscode.debug.onDidChangeActiveDebugSession((session) => {
     // Closed history must not grow with unrelated future editor activity.
@@ -534,6 +578,21 @@ export async function createEnvironment(
         `Codebook did not build or run the Rust binary: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
       ),
   )
+  // One asker for the window's life: a swift-test run asks before the project's command starts.
+  const confirmSwiftTestRun = createSwiftTestRunAsker(
+    (message, detail, ...items) =>
+      vscode.window.showWarningMessage(
+        message,
+        { modal: true, detail },
+        ...items,
+      ),
+    (shortRunId) =>
+      void showPlainNotice(
+        vscode.window,
+        'information',
+        `Codebook did not build or run the Swift test: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+      ),
+  )
   // One asker for the window's life: a Vite library run asks before it builds anything.
   const confirmViteLibraryRun = createViteLibraryRunAsker(
     (message, detail, ...items) =>
@@ -611,6 +670,7 @@ export async function createEnvironment(
         machineMissing,
         scriptMachineMissing,
         rustToolchain,
+        swiftToolchain,
       ] = await Promise.all([
         resolvePrerequisites(),
         // Even during a run, recheck dependencies and directories; only its exact live lock is permitted.
@@ -634,6 +694,7 @@ export async function createEnvironment(
         nodeServerMachineGaps({ profile: 'node-script' }),
         // The machine's part of rust-test: the passive toolchain probe, never a Cargo command of the workspace; a probe slower than the wait reads as still running, and its answer serves the next call.
         checkRustToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
+        checkSwiftToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
       ])
       // WXT projects the chrome-extension profile can build (read without running any config); the external Node is reported only when one is listed.
       const wxtStatus = await readWxtProjectStatus(
@@ -768,6 +829,10 @@ export async function createEnvironment(
             workspaceIdentityGaps(workspace),
             rustToolchain,
           ),
+          'swift-test': swiftTestReadinessOf(
+            workspaceIdentityGaps(workspace),
+            swiftToolchain,
+          ),
           'chrome-extension': (() => {
             // The editor's gaps (a disabled js-debug, a workspace mismatch) count; the Node executable does not.
             const gaps = chromeExtensionGaps(
@@ -880,6 +945,13 @@ export async function createEnvironment(
       const { ready, missing } = rustTestReadinessOf(
         workspaceIdentityGaps(workspace),
         await checkRustToolchain(),
+      )
+      return { ready, missing }
+    },
+    async swiftTestStartPrerequisites() {
+      const { ready, missing } = swiftTestReadinessOf(
+        workspaceIdentityGaps(workspace),
+        await checkSwiftToolchain(),
       )
       return { ready, missing }
     },
@@ -1149,6 +1221,31 @@ export async function createEnvironment(
         editor: vscode,
         prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
         privateRoots,
+        runClock: {
+          now: () => performance.now(),
+          set: REAL_DEADLINE_TIMERS.set,
+        },
+      })
+    },
+    async createSwiftTestRun(input) {
+      const [{ OwnedSwiftTestRun }, { VscodeRustLldbDebugger }] =
+        await Promise.all([
+          import('./ownedSwiftTestRun.js'),
+          import('./vscodeRustLldbDebugger.js'),
+        ])
+      // After the import, so a workspace switch meanwhile never starts a build in the old workspace.
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the Swift test run.',
+        )
+      return new OwnedSwiftTestRun({
+        ...input,
+        workspace,
+        confirmRun: confirmSwiftTestRun,
+        debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
+        editor: vscode,
+        prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
         runClock: {
           now: () => performance.now(),
           set: REAL_DEADLINE_TIMERS.set,

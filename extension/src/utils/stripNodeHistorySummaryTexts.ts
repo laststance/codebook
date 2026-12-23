@@ -3,6 +3,7 @@ import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
+import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 
 import { stripTerminalControls } from './stripTerminalControls'
 
@@ -22,7 +23,8 @@ function stripRunSummaryTexts(
     | NodeServerHistorySummary
     | NodeScriptHistorySummary
     | RustTestHistorySummary
-    | RustBinHistorySummary,
+    | RustBinHistorySummary
+    | SwiftTestHistorySummary,
 ) {
   return {
     question: stripTerminalControls(summary.question),
@@ -53,6 +55,28 @@ function stripServerSummaryTexts(
   }
 }
 
+/** The declared test of a Rust or Swift test history, free of controls. Called by {@link stripNodeHistorySummaryTexts}. @example stripNamedTest({ testFile: 'a.rs', testName: 'x\u202Ey' }).testName // => 'xy' */
+function stripNamedTest(summary: { testFile: string; testName: string }) {
+  return {
+    testFile: stripTerminalControls(summary.testFile),
+    testName: stripTerminalControls(summary.testName),
+  }
+}
+
+/** The file and titles of a node-test history, free of controls. Called by {@link stripNodeHistorySummaryTexts}. @example stripTestSummaryTexts({ testFile: 'a.test.ts' }) // => { testFile: 'a.test.ts' } */
+function stripTestSummaryTexts(summary: {
+  testFile: string
+  testTitles?: string[]
+}) {
+  return {
+    ...summary,
+    testFile: stripTerminalControls(summary.testFile),
+    ...(summary.testTitles
+      ? { testTitles: summary.testTitles.map(stripTerminalControls) }
+      : {}),
+  }
+}
+
 /**
  * Removes terminal and bidirectional controls from the recorded test file and titles of a Saved studies catalog entry, so a U+202E in a test title cannot reorder the text the Study message or a notice prints about a saved test replay (F131); called by the Study workspace for each catalog entry it sends or names, and by {@link sanitizeNodeTestHistory} for an opened replay's configuration.
  * The entry's identity and every other field are untouched.
@@ -73,6 +97,9 @@ export function stripNodeHistorySummaryTexts(
   summary: RustBinHistorySummary,
 ): RustBinHistorySummary
 export function stripNodeHistorySummaryTexts(
+  summary: SwiftTestHistorySummary,
+): SwiftTestHistorySummary
+export function stripNodeHistorySummaryTexts(
   summary: NodeHistorySummary | { testFile: string; testTitles?: string[] },
 ): unknown {
   if ('profile' in summary && summary.profile === 'node-server')
@@ -89,8 +116,7 @@ export function stripNodeHistorySummaryTexts(
     return {
       ...summary,
       ...stripRunSummaryTexts(summary),
-      testFile: stripTerminalControls(summary.testFile),
-      testName: stripTerminalControls(summary.testName),
+      ...stripNamedTest(summary),
     }
   // A Rust binary history's recorded words are its question, saved title, optional package/bin names, cwd and capture reasons.
   if ('profile' in summary && summary.profile === 'rust-bin')
@@ -105,12 +131,13 @@ export function stripNodeHistorySummaryTexts(
         : {}),
       cwd: stripTerminalControls(summary.cwd),
     }
-  if (!('testFile' in summary)) return summary
-  return {
-    ...summary,
-    testFile: stripTerminalControls(summary.testFile),
-    ...(summary.testTitles
-      ? { testTitles: summary.testTitles.map(stripTerminalControls) }
-      : {}),
-  }
+  // A Swift test history's recorded words are its question, saved title, command, test file, test name and capture reasons.
+  if ('profile' in summary && summary.profile === 'swift-test')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      ...stripNamedTest(summary),
+      command: stripTerminalControls(summary.command),
+    }
+  return 'testFile' in summary ? stripTestSummaryTexts(summary) : summary
 }

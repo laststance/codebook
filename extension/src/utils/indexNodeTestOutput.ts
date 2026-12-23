@@ -3,6 +3,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import type { RustBinEndEntry } from '../rustBinHistorySchemas'
 import type { RustTestEndEntry } from '../rustTestHistorySchemas'
+import type { SwiftTestEndEntry } from '../swiftTestHistorySchemas'
 
 import { countCodePoints } from './countCodePoints'
 import { isNodeInspectorLine } from './isNodeInspectorLine'
@@ -17,6 +18,7 @@ type OutputReadableEntry =
   | NodeScriptEndEntry
   | RustTestEndEntry
   | RustBinEndEntry
+  | SwiftTestEndEntry
 
 /** One line of a test's recorded output, as the Application pane shows it: the channel that wrote it and its text without a line end. */
 export type NodeTestOutputLine = {

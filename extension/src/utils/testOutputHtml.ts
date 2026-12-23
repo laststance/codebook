@@ -11,6 +11,7 @@ import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
 import { RUST_BIN_REPLAY_TEXT } from './describeRustBinReplay'
 import { RUST_TEST_REPLAY_TEXT } from './describeRustTestReplay'
+import { SWIFT_TEST_REPLAY_TEXT } from './describeSwiftTestReplay'
 import { escapeHtml } from './escapeHtml'
 import { installClampedTitleStop } from './installClampedTitleStop'
 import {
@@ -35,6 +36,8 @@ function applicationWordsOf(profile: NodeTestApplicationView['profile']) {
       return RUST_TEST_REPLAY_TEXT
     case 'rust-bin':
       return RUST_BIN_REPLAY_TEXT
+    case 'swift-test':
+      return SWIFT_TEST_REPLAY_TEXT
     case 'chrome-extension':
       return NODE_EXTENSION_REPLAY_TEXT
     case undefined:

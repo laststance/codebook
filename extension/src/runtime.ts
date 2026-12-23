@@ -39,6 +39,7 @@ import type {
   REVERSE_PROXY_STATES,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  SWIFT_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
 import type { ErrorCode, StudyError } from './errors'
@@ -61,6 +62,7 @@ import type {
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import type { OwnedRustBinRunDependencies } from './ownedRustBinRun'
 import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
+import type { OwnedSwiftTestRunDependencies } from './ownedSwiftTestRun'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type { Evidence, RecordedEvent } from './runtimeSupport/evidence'
@@ -82,6 +84,10 @@ import type {
   RustToolchainStatus,
 } from './rustTestRuntimeTypes'
 import type { SourceMapLimits } from './sourceMapLimits'
+import type {
+  SwiftTestRuntime,
+  SwiftToolchainStatus,
+} from './swiftTestRuntimeTypes'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
@@ -803,6 +809,7 @@ export interface StudyEnvironment {
         | typeof NODE_SCRIPT_PROFILE
         | typeof RUST_TEST_PROFILE
         | typeof RUST_BIN_PROFILE
+        | typeof SWIFT_TEST_PROFILE
         | typeof CHROME_EXTENSION_PROFILE,
         {
           ready: boolean
@@ -821,6 +828,11 @@ export interface StudyEnvironment {
           rustToolchain?: Omit<
             RustToolchainStatus,
             'ready' | 'missing' | 'executables'
+          >
+          /** swift-test only: the versions and machine facts the passive check of the developer tools read, never the tools' paths. */
+          swiftToolchain?: Omit<
+            SwiftToolchainStatus,
+            'ready' | 'missing' | 'tools'
           >
         }
       >
@@ -853,6 +865,11 @@ export interface StudyEnvironment {
   }>
   /** The prerequisites a `rust-bin` start waits on: same passive Rust toolchain & workspace check as `rust-test`. */
   rustBinStartPrerequisites?(): Promise<{
+    ready: boolean
+    missing: string[]
+  }>
+  /** The prerequisites a `swift-test` start waits on: the window's workspace and the passive check of Apple's developer tools. */
+  swiftTestStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
   }>
@@ -960,6 +977,18 @@ export interface StudyEnvironment {
     privateRoots?: OwnedRustBinRunDependencies['privateRoots'],
     onConfirmed?: () => Promise<RustBinHistorySink | undefined>,
   ): Promise<RustBinRuntime>
+  /** Creates one live `swift-test` run ({@link OwnedSwiftTestRun}); the environment adds the debugger, the dialog and the output terminal's place. */
+  createSwiftTestRun?(
+    input: Pick<
+      OwnedSwiftTestRunDependencies,
+      | 'configuration'
+      | 'record'
+      | 'citedSources'
+      | 'runId'
+      | 'privateRoots'
+      | 'onConfirmed'
+    >,
+  ): Promise<SwiftTestRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.
    */

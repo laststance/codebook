@@ -5,6 +5,7 @@ import type {
   NODE_SERVER_PROFILE,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  SWIFT_TEST_PROFILE,
 } from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
@@ -22,6 +23,8 @@ import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 import type { StudyService } from '../service'
+import type { SwiftTestHistoryEntry } from '../swiftTestHistorySchemas'
+import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -97,7 +100,11 @@ export function leanEvidenceEvent(
  * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
  */
 export function leanEndClosedRunEvent(
-  entry: NodeScriptHistoryEntry | RustTestHistoryEntry | RustBinHistoryEntry,
+  entry:
+    | NodeScriptHistoryEntry
+    | RustTestHistoryEntry
+    | RustBinHistoryEntry
+    | SwiftTestHistoryEntry,
 ): LeanRunEvent | undefined {
   switch (entry.type) {
     case 'stop':
@@ -158,7 +165,8 @@ export function nodeRunVerdicts(
     | typeof NODE_SERVER_PROFILE
     | typeof NODE_SCRIPT_PROFILE
     | typeof RUST_TEST_PROFILE
-    | typeof RUST_BIN_PROFILE,
+    | typeof RUST_BIN_PROFILE
+    | typeof SWIFT_TEST_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -173,6 +181,7 @@ export function nodeRunVerdicts(
     | NodeScriptHistorySummary
     | RustTestHistorySummary
     | RustBinHistorySummary
+    | SwiftTestHistorySummary
     | undefined,
   sealed: boolean,
 ) {

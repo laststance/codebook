@@ -10,7 +10,8 @@ import { projectPauseControl } from './projectNodePause'
 /** Shared fields of a Rust run view projected identically for `rust-test` and `rust-bin`. */
 type RustProjectionCommonView<TState extends string> = {
   state: TState
-  prettyPrintersLoaded: boolean
+  /** Whether the Rust formatters were loaded; absent for a language that needs none. */
+  prettyPrintersLoaded?: boolean
   stops: RustTestStop[]
   stopsReached: number[]
   pauseGeneration: number
@@ -105,7 +106,9 @@ export function projectRustCommonState<TState extends string>(
       view && pauseAndCaptures
         ? {
             state,
-            prettyPrintersLoaded: view.prettyPrintersLoaded,
+            ...(view.prettyPrintersLoaded === undefined
+              ? {}
+              : { prettyPrintersLoaded: view.prettyPrintersLoaded }),
             stops: view.stops,
             stopsReached: view.stopsReached,
             ...rustStopsNotReached(

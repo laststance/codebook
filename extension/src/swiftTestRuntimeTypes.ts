@@ -14,6 +14,13 @@ import type { MacDeveloperModeState } from './rustTestRuntimeTypes'
 /** The states of a `swift-test` run ({@link ConfirmedLldbRunState}). */
 export type SwiftTestState = ConfirmedLldbRunState
 
+/** The states in which a `swift-test` run is over: the service seals its history then, and Save asks no question about stopping it. */
+export const SWIFT_TEST_ENDED_STATES: ReadonlySet<SwiftTestState> = new Set([
+  'ended',
+  'failed',
+  'stopped',
+])
+
 /** What the learner is asked before the project's command starts. */
 export type SwiftTestRunQuestion = {
   runId: string

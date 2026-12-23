@@ -41,6 +41,7 @@ import {
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  SWIFT_TEST_PROFILE,
   REPOSITORY_BROWSER_PROFILE,
   VITE_PLUS_MINIMUM_API,
   VITEST_3_MINIMUM_API,
@@ -73,6 +74,7 @@ import { serverRenderHelp } from './serverRenderHelp'
 import type { StudyService } from './service'
 import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import { staticPageHelp } from './staticPageHelp'
+import { swiftTestHelp } from './swiftTestHelp'
 import { COMPONENT_SOURCE_EXTENSIONS } from './utils/componentScriptLines'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
@@ -99,6 +101,7 @@ import { readRustBinHistoryResource } from './utils/readRustBinHistoryResource'
 import { readRustTestHistoryResource } from './utils/readRustTestHistoryResource'
 import { readScriptHistoryResource } from './utils/readScriptHistoryResource'
 import { readServerHistoryResource } from './utils/readServerHistoryResource'
+import { readSwiftTestHistoryResource } from './utils/readSwiftTestHistoryResource'
 import {
   readTestEntryDetail,
   readTestEventsPage,
@@ -165,6 +168,7 @@ const PROFILE_HELP_RESOURCES: ReadonlyMap<string, () => unknown> = new Map<
   ['codebook://help/node-script', nodeScriptHelp],
   ['codebook://help/rust-test', rustTestHelp],
   ['codebook://help/rust-bin', rustBinHelp],
+  ['codebook://help/swift-test', swiftTestHelp],
   ['codebook://help/chrome-extension', chromeExtensionHelp],
 ])
 
@@ -186,6 +190,8 @@ const IMAGELESS_PROFILE_REFUSALS: Record<
     'Rust test runs have no application images: read the run resource for the stops, the verdict and the output.',
   [RUST_BIN_PROFILE]:
     'Rust binary runs have no application images: read the run resource for the stops, the exit outcome and the output.',
+  [SWIFT_TEST_PROFILE]:
+    'Swift test runs have no application images: read the run resource for the stops, the result and the output.',
   [NODE_TEST_PROFILE]:
     'Node test images are unavailable until video capture is implemented for this profile.',
 }
@@ -282,6 +288,13 @@ function readOwnProfileHistoryResource(
       )
     case 'rust-bin':
       return readRustBinHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
+    case 'swift-test':
+      return readSwiftTestHistoryResource(
         resolved.store,
         studyId,
         suffix,
@@ -611,6 +624,7 @@ export async function readResource(
     await service.refreshNodeScriptVerdicts(record)
     await service.refreshRustTestVerdicts(record)
     await service.refreshRustBinVerdicts(record)
+    await service.refreshSwiftTestVerdicts(record)
     await service.refreshExtensionVerdicts(record)
     return json(service.state(record))
   }
@@ -743,6 +757,7 @@ export async function readResource(
         record.profile === NODE_SCRIPT_PROFILE ||
         record.profile === RUST_TEST_PROFILE ||
         record.profile === RUST_BIN_PROFILE ||
+        record.profile === SWIFT_TEST_PROFILE ||
         record.profile === CHROME_EXTENSION_PROFILE
           ? (record.nodeEvents ?? [])
           : (record.runtime?.view().events ?? [])

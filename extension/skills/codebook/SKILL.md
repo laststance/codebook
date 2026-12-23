@@ -35,6 +35,7 @@ Follow the public Codebook help/resources and the returned current state to sele
 | What a repository's own Node or Bun script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
 | A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
+| A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
 
 Publishing an immutable source article supplies the citations needed by a managed run. `codebook_open_book` opens the separate repository reader; it is not a preparation step for `codebook_start`. For a live request, use source reads to check citations and keep the Study app/source layout in place. Open the repository reader when the learner asks to read the article, or after the live run, because its native tabs can change the Study layout receipt.
 
@@ -62,7 +63,7 @@ When linking an observed moment in a later article revision, copy `studyId` from
 
 Separate directly observed facts, source-based inferences and unverified points in the answer. Use connection identifiers only in tool arguments; do not repeat credentials, endpoints or temporary instance IDs in chat prose. If a prerequisite or capability is unavailable, explain the limit and the next normal setup step. The learner alone decides whether an understanding check is complete; never mark one on their behalf.
 
-Bounded evidence resources return `content`, `contentHash`, byte offsets and `nextUri`. Follow each returned `nextUri`, concatenate `content` in order, and parse the completed JSON before claiming that you inspected all facts or saved learning. On a stale page/context error, rediscover the resource and restart reading; preserve the prior failed result. These reads do not require chat temporary files or application re-execution.
+Bounded evidence resources return `content`, `contentHash`, byte offsets and `nextUri`. Follow each returned `nextUri`, concatenate `content` in order, and parse the completed JSON before claiming that you inspected all facts or saved learning. On a stale page/context error, rediscover the resource and restart reading.
 
 ## DeepWiki generation and update
 
