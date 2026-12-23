@@ -431,6 +431,19 @@ test('a long line is cut around the words of the question', () => {
   assert.equal(excerptLineOf('a short line', ['short']), 'a short line')
 })
 
+// Value: protects=a long line with Turkish text shows the model the code the question names; fails_when=the place found in the lower-case line, where each `İ` takes two characters, is used in the line itself, so only the comment behind the code is shown; no_claim=other languages' lower case, which keeps the length
+test('a long line with İ before the words of the question is cut around those words', () => {
+  // Arrange
+  const line = `label('${'İ'.repeat(1_000)}'); target() // ${'later '.repeat(500)}`
+
+  // Act
+  const shown = excerptLineOf(line, ['target'])
+
+  // Assert
+  assert.ok(shown.includes("İİ'); target() // later"))
+  assert.equal(shown.length, 1_002)
+})
+
 // Value: protects=the evidence for which the model's routing chose a long line stays in the prompt; fails_when=the cut follows the question's words alone, which the line repeats far away from the named identifier; no_claim=lines with two far identifiers
 test('a long line chosen for an identifier is cut around the identifier, not around the words of the question', () => {
   // Arrange

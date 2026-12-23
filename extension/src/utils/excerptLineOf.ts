@@ -61,9 +61,30 @@ export function excerptLineOf(
     }
   }
   // Near the end of the line, the part moves back so it stays full.
-  start = Math.min(start, line.length - maxChars)
+  start = Math.min(placeInLine(line, start), line.length - maxChars)
   const end = start + maxChars
   return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`
+}
+
+/**
+ * Turns a place in a line's lower-case form into the place in the line itself.
+ * Why: `İ` (U+0130) is one character and its lower-case form two, the only one that changes a text's length, so every `İ` before a place moves it by one.
+ * Called by {@link excerptLineOf}, which searches the lower-case form and cuts the line.
+ * @param line - The source's line.
+ * @param lowerPlace - A place in `line.toLowerCase()`.
+ * @returns The place in the line; that of the `İ` itself for a place inside its lower-case form.
+ * @example
+ * placeInLine('İİ target', 5) // => 3
+ */
+function placeInLine(line: string, lowerPlace: number): number {
+  let place = lowerPlace
+  for (
+    let at = line.indexOf('İ');
+    at >= 0 && at < place;
+    at = line.indexOf('İ', at + 1)
+  )
+    place -= 1
+  return place
 }
 
 /** Lists the first {@link PLACES_PER_TERM} places a search finds, each after the one before. Called by {@link excerptLineOf}. @example firstPlaces((from) => 'a b a'.indexOf('a', from)) // => [0, 4] */
