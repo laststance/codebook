@@ -13,6 +13,8 @@ const reportSchema = z.object({
           ancestorTitles: z.array(z.string()),
           title: z.string(),
           status: z.string(),
+          // The errors of every attempt; a test that passed on a retry keeps those of its failed attempts.
+          failureMessages: z.array(z.string()).nullish(),
         }),
       ),
     }),
@@ -22,10 +24,30 @@ const reportSchema = z.object({
 const EXECUTED_STATUSES = new Set(['passed', 'failed'])
 
 /**
+ * Refuses a test that passed only after a failed attempt: Codebook pauses only the first attempt of a retried test, so the run's stops belong to the attempt that failed.
+ * Called by {@link verifyVitestTestResult} for the one test that ran.
+ *
+ * @param ran - The test's entry in Vitest's report.
+ * @param titles - Its titles, for the sentence.
+ * @throws When the passed test keeps the errors of an earlier attempt.
+ * @example assertNotPassedOnRetry({ status: 'passed', failureMessages: ['AssertionError: …'] }, '["cart","adds"]') // throws
+ */
+function assertNotPassedOnRetry(
+  ran: { status: string; failureMessages?: string[] | null | undefined },
+  titles: string,
+): void {
+  if (ran.status !== 'passed' || !ran.failureMessages?.length) return
+  throw new Error(
+    `Vitest ran the cited test ${titles} again after a failed attempt, and a later attempt passed. The declared stops paused the first attempt, so they do not show the attempt that passed.`,
+  )
+}
+
+/**
  * Confirms from Vitest's JSON report that the finished run executed exactly the cited test, once, in exactly the cited file.
  *
  * A declared source stop and an exit code cannot prove this: Vitest imports the test module before applying its name filter, so a stop can be
  * reached by module code while the cited test is skipped, and one anchored name pattern can select two tests in Vitest 5.
+ * A test that passed on a retry is refused too: Codebook pauses only the first attempt of a retried test, which failed then, so its stops would be read as those of the attempt that passed.
  * Called by {@link OwnedNodeTestRun.complete} after the owned process exits.
  *
  * @param reportFile - The `--outputFile.json` path given to this run.
@@ -33,7 +55,7 @@ const EXECUTED_STATUSES = new Set(['passed', 'failed'])
  * @param testTitles - The cited enclosing `describe` titles followed by the test title.
  * @param limitBytes - Largest report read.
  * @returns The cited test's status, `passed` or `failed`.
- * @throws When the report is missing, too large or unreadable, names another file, or shows zero, several or a different executed test.
+ * @throws When the report is missing, too large or unreadable, names another file, shows zero, several or a different executed test, or shows that the cited test passed only on a retry.
  * @example
  * ```ts
  * await verifyVitestTestResult('/tmp/codebook-vitest-report-x/vitest-report.json', '/repo/src/scheduler.test.ts', ['job scheduler', 'runs a delayed job after its timer']) // => 'passed'
@@ -95,6 +117,7 @@ export async function verifyVitestTestResult(
     throw new Error(
       `Vitest ran a different test instead of the cited test: ${describe(ran)}.`,
     )
+  assertNotPassedOnRetry(ran, describe(ran))
   // The executed-status set admits only these two values.
   return ran.status === 'failed' ? 'failed' : 'passed'
 }
