@@ -41,10 +41,10 @@ test("the packaged README's Cursor setup step names the tool and resource counts
 
   // Assert
   assert.equal(tools.length, 16)
-  assert.equal(resources.length, 11)
+  assert.equal(resources.length, 12)
   assert.ok(
     readme.includes(
-      'for the connected Codebook entry with 16 tools and 11 resources before chatting.',
+      'for the connected Codebook entry with 16 tools and 12 resources before chatting.',
     ),
   )
 })
