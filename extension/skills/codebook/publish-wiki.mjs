@@ -1118,19 +1118,20 @@ function requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedT
 }
 /** How many paths of code left out the publisher's answer names, and how many bytes of Git's file list it reads. Read by {@link codeLeftOutAnswerOf}. */
 const MAX_NAMED_LEFT_OUT = 40, GIT_LIST_MAX_BYTES = 16 * 1024 * 1024;
-/** Finds Git in the absolute folders of `PATH`, never in the project or the current folder, where a cloned repository could hold a program of that name. Called by {@link codeLeftOutAnswerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
+/** Whether a real folder lies outside the project: above it, beside it or, on Windows, on another drive, whose folder comes back absolute. Called by {@link gitOnPath}. @example isOutsideProject('/repo', '/usr/bin') // => true */
+const isOutsideProject = (root, folder) => {
+  const fromRoot = relative(root, folder);
+  return fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
+};
+/** The absolute folders of the system's `PATH`, in order; a relative one would be searched in the current folder. Called by {@link gitOnPath}. @example pathFoldersOf({ platform: 'linux', environment: { PATH: '/usr/bin:bin' } }) // => ['/usr/bin'] */
+const pathFoldersOf = system => (system.environment.PATH ?? system.environment.Path ?? '').split(system.platform === 'win32' ? ';' : ':').filter(folder => isAbsolute(folder));
+/** Finds Git in the folders of `PATH` that lie outside the project, by their real place, since a cloned repository could hold a program of that name and `PATH` may name its folder through a link. Called by {@link codeLeftOutAnswerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
 async function gitOnPath(root, system) {
-  const isWindows = system.platform === 'win32', searched = system.environment.PATH ?? system.environment.Path ?? '';
-  for (const named of searched.split(isWindows ? ';' : ':')) {
-    if (!isAbsolute(named)) continue;
-    // The real folder is compared: PATH may name a folder of the project through a link.
+  const name = system.platform === 'win32' ? 'git.exe' : 'git';
+  for (const named of pathFoldersOf(system)) {
     const folder = await realpath(named).catch(() => undefined);
-    if (folder === undefined) continue;
-    const fromRoot = relative(root, folder);
-    // On Windows another drive's folder comes back absolute.
-    const isOutside = fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
-    if (!isOutside) continue;
-    const program = join(folder, isWindows ? 'git.exe' : 'git');
+    if (folder === undefined || !isOutsideProject(root, folder)) continue;
+    const program = join(folder, name);
     if (await stat(program).then(found => found.isFile(), () => false)) return program;
   }
   return undefined;
