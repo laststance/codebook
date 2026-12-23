@@ -1912,6 +1912,20 @@ export function activate(
     turn,
   })
   /**
+   * Reads the descriptor's fields for one turn of a late mark: the answer of the read the previous turn started, when that turn came right before this one, else a fresh read ({@link readFieldsAtStart}); called by {@link markLateInQueue}.
+   * @param earlier - The own answer of the fresh read an earlier turn started, and that turn's number.
+   * @param turn - This turn's number.
+   * @returns The fields to decide with, or the read that is still in flight.
+   * @example await fieldsForLateMark({ fields, turn: 3 }, 4) // => { fields }
+   */
+  const fieldsForLateMark = async (
+    earlier: { fields: DevinChatFields | undefined; turn: number } | undefined,
+    turn: number,
+  ): ReturnType<typeof readFieldsAtStart> =>
+    earlier?.fields && earlier.turn === turn - 1
+      ? { fields: earlier.fields }
+      : readFieldsAtStart()
+  /**
    * Marks the descriptor of `server` in its turn of {@link inDescriptorQueue} when a fresh read ({@link readFieldsAtStart}, bounded by its own deadline), or the late answer of the fresh read its previous turn started, finds the setup standing; it writes nothing (and never renews the token) when the window is already marked or the mark is no longer its to give (a newer late mark of this window took over included), and it turns the in-memory mark on only while it still is, so a removal or take-back that took the mark off during the write keeps it off. Called by {@link markLateUntilAnswered}.
    * @param server - The server whose start or sync read answered late.
    * @param lateMark - The number {@link markDevinChatLate} gave this late mark.
@@ -1934,12 +1948,10 @@ export function activate(
       if (isDevinChatMarked || !isLateMarkTarget(server, lateMark))
         return lateMarkSetAside(server, lateMark, turn)
       // The late mark's own read, answered after its deadline, decides only when no descriptor turn of this window came since the turn that started it; a turn means a stop, a start, a setup's mark, a removal's unmark or a sync may have changed what that read saw.
-      const earlierFields =
-        earlier?.turn === turn - 1 ? earlier.fields : undefined
-      const read: Awaited<ReturnType<typeof readFieldsAtStart>> = earlierFields
-        ? { fields: earlierFields }
-        : await readFieldsAtStart()
-      const { fields, lateRead, lateFields } = read
+      const { fields, lateRead, lateFields } = await fieldsForLateMark(
+        earlier,
+        turn,
+      )
       // A fresh read still in flight at its own deadline decides nothing yet; its own answer may decide in the next turn.
       if (lateRead) return { isMarked: false, lateRead, lateFields, turn }
       // A read that finds no standing setup, or no answer within its budget, ends the late mark, as a mark no longer its to give does, unless a run of this window started meanwhile: the run is asked about now, not when the read began up to its budget earlier.
@@ -5289,6 +5301,26 @@ export function activate(
       })
     return undefined
   }
+  /**
+   * Records an update's start that threw as a failed start with its reason, for the page that waits for it and for the Output record, and throws the error on; called by {@link updateDeepWiki} and {@link prepareManagedSkillForUpdate}.
+   * @param host - The chat that was asked.
+   * @param wikiOutput - The Wiki folder and its label.
+   * @param error - What the start threw.
+   * @throws The same error.
+   * @example refuseThrownWikiUpdate('vscode', wikiOutput, new Error('EACCES'))
+   */
+  const refuseThrownWikiUpdate = (
+    host: WikiUpdateHost,
+    wikiOutput: WikiUpdateOutput,
+    error: unknown,
+  ): never => {
+    wikiUpdateRun.refuseStart(host, wikiOutput, {
+      kind: 'failed',
+      reason: thrownMessage(error),
+    })
+    writeWikiRunRecord({ runKind: 'update' })
+    throw error
+  }
   /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmed - What the learner settled before: the chat a refused start or the modal named and, from a browser `/update` link, the checkout root and the resolved output folder the modal showed, so a change of either since is refused. Without it the chat is chosen here. @example await updateDeepWiki() */
   const updateDeepWiki = (
     acknowledgedLeftovers: readonly WikiLeftover[] = [],
@@ -5312,32 +5344,23 @@ export function activate(
           refuseWikiStart(host, wikiOutput, unavailable)
           return
         }
-        let start: WikiUpdateStart | undefined
-        try {
-          start = await checkWikiUpdateStart(
-            projectRoot,
-            wikiOutput,
-            { ...confirmed, host },
-            acknowledgedLeftovers,
-          )
-        } catch (error) {
-          // The page waits for this start; a check that threw must reach it as a failed start with the reason, not as silence, and the Output record names it as every refused start's does.
-          wikiUpdateRun.refuseStart(host, wikiOutput, {
-            kind: 'failed',
-            reason: thrownMessage(error),
-          })
-          writeWikiRunRecord({ runKind: 'update' })
-          throw error
-        }
+        // The page waits for this start: a check that threw reaches it as a failed start.
+        const start = await checkWikiUpdateStart(
+          projectRoot,
+          wikiOutput,
+          { ...confirmed, host },
+          acknowledgedLeftovers,
+        ).catch((error: unknown) =>
+          refuseThrownWikiUpdate(host, wikiOutput, error),
+        )
         if (!start) return
         // The update request names the managed skill's procedure, so every chat but Copilot Chat, which reads the skill from this extension, has its user-level skill readied once the start checks pass, without the runtime MCP. A closing window readies nothing.
-        if (host !== 'vscode' && !isExtensionStopping)
-          await prepareManagedSkillForUpdate(
-            start,
-            host,
-            wikiOutput,
-            removalsBefore,
-          )
+        await prepareManagedSkillForUpdate(
+          start,
+          host,
+          wikiOutput,
+          removalsBefore,
+        )
         // The checks and the skill take time (the freshness inspection hashes every source). A window that began to close meanwhile has already looked for a run to stop, so it starts none: no watch and no unattended agent.
         if (isExtensionStopping) {
           await leaveWikiMarkerOfRefusedStart(
@@ -5690,7 +5713,7 @@ export function activate(
    * Readies the managed Cursor, Antigravity, Devin Desktop or Claude Code skill for an update whose start checks passed and whose marker is claimed ({@link prepareManagedWikiSkill}); called by {@link updateDeepWiki} right before the agent's launch.
    * Why: a press that starts no agent (no Wiki, a current Wiki, another window's run) writes no skill, and a skill in the learner's way never hides what the checks found.
    * @param start - The passed start, whose marker is released when the skill cannot be readied.
-   * @param host - The chat that was asked, whose user-level skill directory is readied.
+   * @param host - The chat that was asked, whose user-level skill directory is readied; nothing is done for VS Code's Copilot Chat, which reads the skill from this extension, and in a closing window.
    * @param wikiOutput - The Wiki folder and its label, which the refused start records.
    * @param removalsBefore - The removals counted when the update began ({@link skillRemovalsNow}).
    * @throws The deployment's refusal, after the marker was released and the refused start recorded.
@@ -5698,10 +5721,11 @@ export function activate(
    */
   const prepareManagedSkillForUpdate = async (
     start: WikiUpdateStart,
-    host: SkillHost,
+    host: WikiUpdateHost,
     wikiOutput: WikiUpdateOutput,
     removalsBefore: SkillRemovalCounts,
   ): Promise<void> => {
+    if (host === 'vscode' || isExtensionStopping) return
     try {
       await prepareManagedWikiSkill('update', host, removalsBefore)
     } catch (error) {
@@ -5710,12 +5734,7 @@ export function activate(
         wikiOutput.outputDirectory,
         start.claim,
       )
-      wikiUpdateRun.refuseStart(host, wikiOutput, {
-        kind: 'failed',
-        reason: thrownMessage(error),
-      })
-      writeWikiRunRecord({ runKind: 'update' })
-      throw error
+      refuseThrownWikiUpdate(host, wikiOutput, error)
     }
   }
   /** Says whether the opened folder is inside a Git repository, by the freshness check's own Git look with no sources ({@link inspectDeepWikiFreshness}); the generate request names only the conditions that can hold in it. @example await isInGitRepository('/repo', '/repo/.codebook/wiki') // => true */
