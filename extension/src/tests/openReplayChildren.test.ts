@@ -125,6 +125,32 @@ test('a long array is recorded with its first 16 elements and says so', async ()
   assert.equal(lines[16], '  [15] = 15')
 })
 
+// Protects from: an inspected element such as `rows.[0]` bringing its whole array into the replay, which can use up the room for every other value.
+test('an array that a declared value opened is recorded with its first 16 elements too, also when nothing is read after it', async () => {
+  // Arrange
+  const rows = Array.from({ length: 601 }, (_value, index) =>
+    variable(`[${index}]`, String(index), 'Int'),
+  )
+  const raw = variable('[raw]', '', '[Int]')
+  let clockMs = 0
+
+  // Act
+  const { opened, shortened } = await openReplayChildren(
+    {
+      locals: { listed: [variable('price', 'Price', 'Price', 3)] },
+      opened: new Map([[2, [...rows, raw]]]),
+    },
+    async () => [],
+    // The time for reads is over at once.
+    () => (clockMs += 60_000),
+  )
+
+  // Assert
+  assert.equal(opened.get(2)?.length, 16)
+  assert.equal(opened.get(2)?.at(-1)?.name, '[15]')
+  assert.deepEqual([...shortened], [[2, 601]])
+})
+
 // Protects from: a password saved because it is a field of a struct, or a value in a dictionary beside its key.
 test('a secret field and the value beside a secret key are masked in the replay', async () => {
   // Act

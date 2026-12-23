@@ -32,6 +32,14 @@ function closedValuesOf(
   )
 }
 
+/** The name `lldb-dap` gives an element of a collection. */
+const ELEMENT_NAME = /^\[\d+\]$/
+
+/** Counts the elements of a list that is a collection's; 0 for the fields of a struct, class or enum. */
+function elementCountOf(children: readonly DebugProtocol.Variable[]): number {
+  return children.filter(({ name }) => ELEMENT_NAME.test(name)).length
+}
+
 /** Reads a value's children, or the first elements of a long collection; `undefined` when the read fails. */
 function readFirst(
   { variablesReference, indexedVariables = 0 }: DebugProtocol.Variable,
@@ -64,6 +72,13 @@ export async function openReplayChildren(
 ): Promise<Required<Pick<RustStopReads, 'opened' | 'shortened'>>> {
   const opened = new Map(reads.opened)
   const shortened = new Map<number, number>()
+  // A declared value such as `rows.[0]` had its whole collection read; the limit holds for it too, also when the walk ends before it.
+  for (const [reference, children] of reads.opened) {
+    const count = elementCountOf(children)
+    if (count <= SWIFT_REPLAY_MAX_ELEMENTS) continue
+    opened.set(reference, children.slice(0, SWIFT_REPLAY_MAX_ELEMENTS))
+    shortened.set(reference, count)
+  }
   const endAtMs = now() + SWIFT_REPLAY_READS_BUDGET_MS
   let readsLeft = SWIFT_REPLAY_MAX_READS
   /** Gives a value's children, read now unless a declared value opened it; `undefined` ends the walk (no budget, the pause ended, the debugger refused). */
