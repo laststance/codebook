@@ -61,6 +61,7 @@ import {
 import { isInsideFolder } from './utils/isInsideFolder'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
+import { matchesWikiExclusion } from './utils/matchesWikiExclusion'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
@@ -574,7 +575,7 @@ export async function startDeepWikiReader(
       return
     }
     // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now.
-    const { sources, pages } = await readManifestShared()
+    const { sources, pages, excludedPaths } = await readManifestShared()
     // A client that went while the body or the manifest was read is closed already, and no model is asked for it; one that goes later stops its question when its answer closes. Both are looked at in one step, so no close falls between them.
     if (response.destroyed) return
     // The guide reads every page's article, so only a question builds it, never a page or asset request.
@@ -587,7 +588,18 @@ export async function startDeepWikiReader(
       sendJson(
         response,
         200,
-        await answerQuestion(question, sources, controller.signal, pageGuide),
+        await answerQuestion(
+          question,
+          // A path the manifest both lists and excludes stays out of every prompt.
+          sources.filter(
+            (source) =>
+              !excludedPaths.some((exclusion) =>
+                matchesWikiExclusion(source.path, exclusion),
+              ),
+          ),
+          controller.signal,
+          pageGuide,
+        ),
       )
     } catch (error) {
       if (!response.writableEnded)

@@ -14,9 +14,11 @@ import type { WikiIncludedSource } from './answerDeepWikiQuestion'
 import { fullCommitHash } from './fullCommitHash'
 import { gitExecutablePath } from './gitExecutablePath'
 import { hashFileSha256 } from './hashFileSha256'
+import { isScriptFile } from './isScriptFile'
 import { isWikiSourceCandidate } from './isWikiSourceCandidate'
 import { mapWithConcurrencyLimit } from './mapWithConcurrencyLimit'
 import { systemErrorCode } from './systemErrorCode'
+import { wikiSourceKindOf } from './wikiSourceKindOf'
 
 const runGit = promisify(execFile)
 
@@ -284,18 +286,25 @@ async function findAddedSources(
       gitInFolder(['ls-files', '--deleted', '-z']),
       gitInFolder(['ls-files', '--others', '--exclude-standard', '-z']),
     ])
-    return {
-      kind: 'checked',
-      addedPaths: uncoveredAddedPaths(
-        committed.stdout,
-        deleted.stdout,
-        untracked.stdout,
-        projectRoot,
-        includedSources,
-        excludedPaths,
-        outputDirectory,
-      ),
+    const candidatePaths = uncoveredAddedPaths(
+      committed.stdout,
+      deleted.stdout,
+      untracked.stdout,
+      projectRoot,
+      includedSources,
+      excludedPaths,
+      outputDirectory,
+    )
+    const addedPaths: string[] = []
+    // A file without an extension is source only as a script; one after the other, so many added files hold one open file at a time.
+    for (const path of candidatePaths) {
+      if (
+        wikiSourceKindOf(path) === 'source' ||
+        (await isScriptFile(projectRoot, path))
+      )
+        addedPaths.push(path)
     }
+    return { kind: 'checked', addedPaths }
   } catch (error) {
     return listingFailure(error)
   }

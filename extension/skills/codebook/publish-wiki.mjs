@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { renderWikiPages } from './render-wiki.mjs';
+import { codeLeftOutOf, renderWikiPages } from './render-wiki.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -1116,6 +1116,40 @@ function requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedT
   if (renderOnly || !requireCheckedTree || checkedTree === chapterTreeDigestOf(manifest)) return;
   throw uncheckedTreeRefusalOf(manifest, checkedTree);
 }
+/** How many paths of code left out the publisher's answer names, and how many bytes of Git's file list it reads. Read by {@link codeLeftOutAnswerOf}. */
+const MAX_NAMED_LEFT_OUT = 40, GIT_LIST_MAX_BYTES = 16 * 1024 * 1024;
+/** Finds Git in the absolute folders of `PATH`, never in the project or the current folder, where a cloned repository could hold a program of that name. Called by {@link codeLeftOutAnswerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
+async function gitOnPath(root, system) {
+  const isWindows = system.platform === 'win32', searched = system.environment.PATH ?? system.environment.Path ?? '';
+  for (const folder of searched.split(isWindows ? ';' : ':')) {
+    const fromRoot = isAbsolute(folder) ? relative(root, folder) : '';
+    // A folder of PATH inside the project, or a relative one, is not searched; on Windows another drive's folder comes back absolute.
+    if (!fromRoot.startsWith('..') && !isAbsolute(fromRoot)) continue;
+    const program = join(folder, isWindows ? 'git.exe' : 'git');
+    if (await stat(program).then(found => found.isFile(), () => false)) return program;
+  }
+  return undefined;
+}
+/**
+ * The part of the publisher's answer that names code files of the repository the Wiki neither indexes nor excludes ({@link codeLeftOutOf}), so the agent adds them or excludes them on purpose.
+ * Called by {@link publishWiki} for a preview and for a publish. A folder without Git, a Git that fails and a Wiki that leaves nothing out answer nothing; the publish never fails for it.
+ * @param manifest - The candidate's manifest, validated.
+ * @param root - The canonical project root.
+ * @param system - The system the publisher runs on.
+ * @returns `{ codeLeftOut: { count, paths } }` with up to {@link MAX_NAMED_LEFT_OUT} paths, or `{}`.
+ * @example await codeLeftOutAnswerOf(manifest, '/repo', SYSTEM_HERE) // => { codeLeftOut: { count: 1, paths: ['hud/Bar.swift'] } }
+ */
+async function codeLeftOutAnswerOf(manifest, root, system) {
+  try {
+    const git = await gitOnPath(root, system);
+    const listing = git && await system.run(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '-z'], undefined, GIT_LIST_MAX_BYTES);
+    if (!listing) return {};
+    const leftOut = await codeLeftOutOf(manifest, listing.split('\0').filter(Boolean), root);
+    return leftOut.length ? { codeLeftOut: { count: leftOut.length, paths: leftOut.slice(0, MAX_NAMED_LEFT_OUT) } } : {};
+  } catch {
+    return {};
+  }
+}
 /** Publishes a prepared candidate while retaining exact prior metadata, generated files and manual files, or, with `renderOnly`, writes its pages alone for a preview and answers their chapter tree ({@link chapterTreeOf}). A publish the command line runs (`requireCheckedTree`) is refused, before anything is written, until `checkedTree` names the digest of the candidate's current chapter tree, which only that refusal shows ({@link requireTreeChecked}). Nothing is written before the publish lock ({@link underPublishLock}), so a second publish or preview of the same Wiki, by another agent or another editor window, is refused before it writes a page, with a sentence that names the lock. A journal that cannot be removed after the swap, after every try ({@link unlinkRetried}), does not fail the publish, whose Wiki stands: the answer names it as `publishJournalKept`, which --recover ends once this process exits. Each file the publish writes is synced before its close ({@link writeOwnFile}), the folder that holds the journal and the lock once the journal has its name, every file and folder of the candidate before the last check of the learner's files and the swap ({@link syncCandidate}; a failed sync keeps the journal), the folder of the Wiki again after it ({@link syncFolder}), and the learner's files in the prior Wiki are compared with their copies after it ({@link manualFilesChangedSince}; the answer names a file saved late as `manualFilesSavedAfterCheck`), so a power cut leaves a journal that a recovery can read wherever it guards a change; that a crash leaves these bytes is the file system's promise, which no test here can show. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before anything is written ({@link requireApartFromScratch}). @param options.system - The system whose process and boot the lock and the journal record of their owner ({@link SYSTEM_HERE}, which the CLI passes). @example await publishWiki({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki', stageDirectory: '/repo/.codebook/wiki.stage' }) */
 export async function publishWiki({ projectRoot, outputDirectory, stageDirectory, renderOnly = false, requireCheckedTree = false, checkedTree, system = SYSTEM_HERE }) {
   // The read of the owner the lock and the journal name (PowerShell and reg.exe on Windows, sysctl, ps and ioreg on macOS) starts now and runs beside the rendering.
@@ -1136,13 +1170,14 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
   assertBaseline(receipt.baseline, prior);
   // A command-line publish waits for the agent's check of the chapter tree (skill step 6): its refusal shows the tree and the digest that lets the publish through.
   requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedTree });
+  const leftOutAnswer = await codeLeftOutAnswerOf(manifest, root, system);
   return underPublishLock(paths, requireParentHeld, system, async lock => {
     await requireCandidateHere(stage, isFolderWhereItWas);
     // The pages and the learner's files this publish wrote into the candidate, and the folders it made there: every refusal before the swap removes what is still its own ({@link removeWritten}), so no copy of a learner's file is left to refuse the next publish as a file outside the manifest.
     const written = [], made = [], writeHeld = heldWriterOf(requirePathHeld, isFolderWhereItWas, written, made);
     await writePagesHeld(rendered, stage, writeHeld, written, made);
     // The preview answers the chapter tree so the editor AI can check it before publishing (skill step 6).
-    if (renderOnly) return { stage, renderedPages: rendered.size, chapterTree: chapterTreeOf(manifest) };
+    if (renderOnly) return { stage, renderedPages: rendered.size, chapterTree: chapterTreeOf(manifest), ...leftOutAnswer };
     const manifestText = await finalizedManifestTextOf(manifest, owned, stage);
     const { record, backup, finalizedReceiptText, preparedText } = await publishJournalOf(paths, prior, receipt, manifestText, bytes, receiptBytes, system, lock.id);
     const journalNow = publishJournalWriterOf(record, preparedText, journal, requirePathHeld);
@@ -1178,7 +1213,7 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
       const journalKept = await syncFolder(dirname(output)).then(() => journalNow.remove()).then(() => ({}), () => ({ publishJournalKept: journal }));
       // A learner's file saved after the last check went into the prior Wiki, now at `backup`: the answer names it instead of counting it preserved.
       const manualAnswer = await manualFilesAnswerOf(manual.length, manualHashes, backup);
-      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept };
+      return { output, previousOutput: backup, publishedFiles: owned.size, ...manualAnswer, ...journalKept, ...leftOutAnswer };
     } catch (error) {
       if (swapped) throw error; // Cleanup failure must not roll back an already usable new generation.
       const undoFailure = await undoRefusedPublish({ output, stage, backup, movedOld, written, made, finalized, requirePathHeld, isFolderWhereItWas, refusal: error });

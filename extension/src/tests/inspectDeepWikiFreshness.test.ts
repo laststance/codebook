@@ -11,6 +11,7 @@ import {
   open,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -1324,4 +1325,63 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
       afterEditAdded: ['src/Added.astro', 'src/Added.svelte', 'src/Added.vue'],
     },
   )
+})
+
+// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file or a link out of the folder does; no_claim=edits of indexed files (tested above)
+test('Wiki freshness reports added code of other languages and scripts without an extension', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-languages-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const commit = async (message: string): Promise<void> => {
+    await runGit('git', ['add', '-A'], { cwd: root })
+    await runGit(
+      'git',
+      [
+        '-c',
+        'user.name=Codebook',
+        '-c',
+        'user.email=codebook@example.invalid',
+        'commit',
+        '-qm',
+        message,
+      ],
+      { cwd: root },
+    )
+  }
+  const original = 'export const answer = 1;\n'
+  await writeFile(join(root, 'source.ts'), original)
+  await runGit('git', ['init', '-q'], { cwd: root })
+  await commit('baseline')
+  const { stdout } = await runGit('git', ['rev-parse', 'HEAD'], { cwd: root })
+  await writeFile(join(root, 'Bar.swift'), 'struct Bar {}\n')
+  await writeFile(join(root, 'tool'), '#!/bin/bash\necho hi\n')
+  await commit('more languages')
+  await writeFile(join(root, 'lint.sh'), 'echo lint\n')
+  await writeFile(join(root, 'sections'), '# shellcheck shell=bash\n')
+  await writeFile(join(root, 'LICENSE'), 'MIT License\n')
+  await writeFile(join(root, '.hidden'), '#!/bin/bash\n')
+  await symlink('/bin/sh', join(root, 'outside'))
+
+  // Act
+  const freshness = await inspectDeepWikiFreshness(
+    root,
+    [
+      {
+        path: 'source.ts',
+        sha256: createHash('sha256').update(original).digest('hex'),
+      },
+    ],
+    stdout.trim(),
+    [],
+  )
+
+  // Assert
+  assert.equal(freshness.status, 'changed')
+  assert.deepEqual(freshness.addedPaths, [
+    'Bar.swift',
+    'lint.sh',
+    'sections',
+    'tool',
+  ])
 })

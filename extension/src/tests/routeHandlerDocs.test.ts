@@ -109,7 +109,7 @@ test('the bundled skill gates route-handler stops by API 1.28 and afterOperation
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.7"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.8"\n'))
   assert.ok(
     skill.includes(
       'A route handler (`route.ts` under `app/`) takes a `participant: "server"` stop only when `codebook_status` reports API 1.28 or later',

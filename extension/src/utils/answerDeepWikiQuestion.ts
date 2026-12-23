@@ -1,6 +1,4 @@
-import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
-import { posix, relative, sep } from 'node:path'
+import { posix } from 'node:path'
 import { URLSearchParams } from 'node:url'
 
 import type * as vscode from 'vscode'
@@ -8,6 +6,8 @@ import type * as vscode from 'vscode'
 import {
   WIKI_ANSWER_LIMIT_CHARS,
   WIKI_CITATION_LIMIT,
+  WIKI_CODE_EXTENSIONS,
+  WIKI_CONTEXT_LINE_MAX_CHARS,
   WIKI_PAGE_ROUTE_FIRST_SOURCES,
   WIKI_PROMPT_CITATION_TARGET,
   WIKI_QUESTION_LIMIT_CHARS,
@@ -15,7 +15,6 @@ import {
   WIKI_ROUTE_TERM_LIMIT,
   WIKI_ROUTE_TERM_MAX_CHARS,
   WIKI_ROUTE_TERM_MIN_CHARS,
-  WIKI_SOURCE_LIMIT_BYTES,
   WIKI_SOURCE_MATCH_LIMIT,
 } from '../constants'
 
@@ -29,15 +28,18 @@ import {
   skipRegexLiteral,
   skipTemplateLiteral,
 } from './componentScriptLines'
+import { declarationViewOf } from './declarationView'
 import { declaredNamesLineOf } from './declaredNamesLineOf'
+import { declaresPriorityTerm } from './declaresPriorityTerm'
+import { questionIdentifiersOf } from './questionIdentifiersOf'
+import { readWikiQuestionSource } from './readWikiQuestionSource'
 import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
-import { resolveDeepWikiSource } from './resolveDeepWikiSource'
 import { routeTermLeafName } from './routeIdentifierMember'
 import { rustModuleImportCandidates } from './rustModuleImportCandidates'
 import { selectWikiSourceLines } from './selectWikiSourceLines'
-import { sourceExclusion } from './sourceExclusion'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 import type { WikiPageGuide } from './wikiPageGuideOf'
+import { wikiSourceKindOf } from './wikiSourceKindOf'
 
 export type WikiIncludedSource = { path: string; sha256: string }
 export type WikiAnswer = {
@@ -218,6 +220,19 @@ const JS_CODE_IMPORT_EXTENSIONS = new Set<string>([
   '.cjs',
   ...COMPONENT_SOURCE_EXTENSIONS,
 ])
+const WIKI_CODE_EXTENSION_SET: ReadonlySet<string> = new Set(
+  WIKI_CODE_EXTENSIONS,
+)
+
+/** Tells whether a source is code of another language than TypeScript and JavaScript, a script without an extension included, so its text holds no JavaScript import and no JavaScript import means it. Called by {@link importTargetsForNamedSources}. @example isOtherLanguageCode('scripts/dw') // => true */
+function isOtherLanguageCode(path: string): boolean {
+  const extension = posix.extname(path).toLowerCase()
+  return (
+    extension === '' ||
+    (WIKI_CODE_EXTENSION_SET.has(extension) &&
+      !JS_CODE_IMPORT_EXTENSIONS.has(extension))
+  )
+}
 
 /** Tells whether `/` at `cursor` belongs to a JSX closing (`</`) or self-closing (`/>`, excluding a `/>/` regex literal) tag rather than starting a JS regex literal. Called by {@link skipJsNonStringAt}. */
 const isJsxTagSlash = (text: string, cursor: number): boolean =>
@@ -570,11 +585,18 @@ function importTargetsForNamedSources(
   const indexed = new Map(
     candidates.map((candidate) => [candidate.path, candidate]),
   )
+  const importable = new Map(
+    candidates
+      .filter((candidate) => !isOtherLanguageCode(candidate.path))
+      .map((candidate) => [candidate.path, candidate]),
+  )
   const targets: SourceCandidate[] = []
   for (const source of namedSources) {
-    const found = source.path.toLowerCase().endsWith('.rs')
-      ? rustImportTargetsOf(source, indexed)
-      : jsImportTargetsOf(source, indexed)
+    let found: SourceCandidate[] = []
+    if (source.path.toLowerCase().endsWith('.rs'))
+      found = rustImportTargetsOf(source, indexed)
+    else if (!isOtherLanguageCode(source.path))
+      found = jsImportTargetsOf(source, importable)
     for (const target of found) {
       if (!targets.includes(target)) targets.push(target)
     }
@@ -980,34 +1002,42 @@ export async function answerDeepWikiQuestion(
   )
 }
 
+/** Shows one excerpt line, cut at {@link WIKI_CONTEXT_LINE_MAX_CHARS} so a file written on one line cannot fill the prompt. Called by {@link answerDeepWikiQuestionWithPrompt} for every excerpt line. @example excerptLineOf('a'.repeat(2_000)).length // => 1_001 */
+function excerptLineOf(line: string): string {
+  return line.length > WIKI_CONTEXT_LINE_MAX_CHARS
+    ? `${line.slice(0, WIKI_CONTEXT_LINE_MAX_CHARS)}…`
+    : line
+}
+
 /**
- * Resolves one Wiki source candidate, re-checks exclusions on the canonical realpath (preventing in-repo symlink exposure of excluded or sensitive files), enforces the byte limit, and verifies the excerpt bytes still match `source.sha256`.
- * Called by {@link answerDeepWikiQuestionWithPrompt}.
+ * Chooses the excerpt lines of a source the question names again, with the identifiers the question names and that source declares, so the declaration comes first although no routing step named it.
+ * Called by {@link answerDeepWikiQuestionWithPrompt} for each named source; an identifier the source only mentions changes nothing.
+ * @param source - A candidate the question names by its path.
+ * @param terms - The question's normalized words.
+ * @param identifiers - The question's identifiers ({@link questionIdentifiersOf}).
+ * @returns The source with its new lines, or the same source when it declares none of them.
+ * @example
+ * withNamedDeclarations(dwScript, ['cmd_end'], ['cmd_end']).selectedLines.includes(9_797) // => true
  */
-async function readVerifiedQuestionSourceLines(
-  projectRoot: string,
-  source: WikiIncludedSource,
-): Promise<
-  { kind: 'ok'; lines: string[] } | { kind: 'changed' } | { kind: 'skip' }
-> {
-  const resolved = await resolveDeepWikiSource(
-    projectRoot,
-    projectRoot,
-    source.path,
-    source.sha256,
+function withNamedDeclarations(
+  source: SourceCandidate,
+  terms: string[],
+  identifiers: readonly string[],
+): SourceCandidate {
+  const ruleLines = declarationViewOf(source.lines, source.path)
+  const declared = identifiers.filter((identifier) =>
+    ruleLines.some((line) => declaresPriorityTerm(line, [identifier])),
   )
-  if (resolved.changed) return { kind: 'changed' }
-  const resolvedRelativePath = relative(projectRoot, resolved.filePath)
-    .split(sep)
-    .join('/')
-  if (sourceExclusion(resolvedRelativePath, { includeComponents: true }))
-    return { kind: 'skip' }
-  if ((await stat(resolved.filePath)).size > WIKI_SOURCE_LIMIT_BYTES)
-    return { kind: 'skip' }
-  const bytes = await readFile(resolved.filePath)
-  const actualHash = createHash('sha256').update(bytes).digest('hex')
-  if (actualHash !== source.sha256.toLowerCase()) return { kind: 'changed' }
-  return { kind: 'ok', lines: bytes.toString('utf8').split(/\r?\n/) }
+  if (!declared.length) return source
+  return {
+    ...source,
+    selectedLines: selectWikiSourceLines(
+      source.lines,
+      terms,
+      declared,
+      source.path,
+    ),
+  }
 }
 
 /** Checks included source and citations for any read-only provider when a browser Wiki question arrives. @param requestText - Provider called only with bounded source excerpts. @param projectRoot - Canonical opened repository. @param sources - Published source identities. @param question - Browser reader's question. @param editorScheme - Current editor URI scheme. @param pageGuide - The published Wiki's page guide ({@link WikiPageGuide}), which a routed question lists; empty for a caller that has none. @returns Answer with validated local citations. @example await answerDeepWikiQuestionWithPrompt(async () => '{"answer":"Yes","citations":[{"id":"S1","line":1}]}', '/repo', sources, 'Is it enabled?', 'cursor', pageGuide) */
@@ -1033,12 +1063,12 @@ export async function answerDeepWikiQuestionWithPrompt(
   let sourceChanged = false
   for (const source of sources) {
     if (
-      sourceExclusion(source.path, { includeComponents: true }) ||
+      wikiSourceKindOf(source.path) === 'excluded' ||
       !/^[a-f0-9]{64}$/i.test(source.sha256)
     )
       continue
     try {
-      const read = await readVerifiedQuestionSourceLines(projectRoot, source)
+      const read = await readWikiQuestionSource(projectRoot, source)
       if (read.kind !== 'ok') {
         if (read.kind === 'changed') sourceChanged = true
         continue
@@ -1085,9 +1115,13 @@ export async function answerDeepWikiQuestionWithPrompt(
         terms,
         pageGuide,
       )) ?? selected
-  const importedTargets = importTargetsForNamedSources(namedSources, candidates)
-  if (importedTargets.length) {
+  if (namedSources.length) {
+    const importedTargets = importTargetsForNamedSources(
+      namedSources,
+      candidates,
+    )
     const namedInQuestion = namedSources.slice(0, WIKI_SOURCE_MATCH_LIMIT)
+    const identifiers = questionIdentifiersOf(trimmedQuestion)
     const remaining = selected.filter(
       (source) =>
         !namedInQuestion.includes(source) && !importedTargets.includes(source),
@@ -1097,7 +1131,9 @@ export async function answerDeepWikiQuestionWithPrompt(
       .slice(0, Math.max(0, WIKI_SOURCE_MATCH_LIMIT - namedInQuestion.length))
     // Keep directly named sources first, fill with their local imports (preserving matched selectedLines), then remaining ranked matches.
     selected = [
-      ...namedInQuestion,
+      ...namedInQuestion.map((source) =>
+        withNamedDeclarations(source, terms, identifiers),
+      ),
       ...remaining.slice(
         0,
         Math.max(
@@ -1112,7 +1148,10 @@ export async function answerDeepWikiQuestionWithPrompt(
     id: `S${index + 1}`,
     path: source.path,
     lines: source.selectedLines
-      .map((lineIndex) => `${lineIndex + 1}: ${source.lines[lineIndex]}`)
+      .map(
+        (lineIndex) =>
+          `${lineIndex + 1}: ${excerptLineOf(source.lines[lineIndex]!)}`,
+      )
       .join('\n'),
   }))
   const prompt = [

@@ -3,6 +3,7 @@ import {
   WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES,
 } from '../constants'
 
+import { declarationViewOf } from './declarationView'
 import { declaredNamesOf } from './declaredNamesOf'
 
 /** Start of the line {@link declaredNamesLineOf} writes; the byte limit counts from here to the closing brace. */
@@ -24,7 +25,10 @@ export function declaredNamesLineOf(
   const entries: string[] = []
   for (const source of offeredSources) {
     if (source.lines.length <= WIKI_CONTEXT_LINE_LIMIT) continue
-    const names = declaredNamesOf(source.lines, source.path)
+    const names = declaredNamesOf(
+      declarationViewOf(source.lines, source.path),
+      source.path,
+    )
     if (!names.length) continue
     const entry = `${JSON.stringify(source.path)}:${JSON.stringify(names)}`
     const withEntry = lineOf([...entries, entry])

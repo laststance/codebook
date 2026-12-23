@@ -17,6 +17,7 @@ import {
   isComponentSourcePath,
   type ComponentScriptBlock,
 } from './componentScriptLines'
+import { declarationViewOf } from './declarationView'
 import { declaresPriorityTerm } from './declaresPriorityTerm'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
 import { isQualifiedRouteMember } from './routeIdentifierMember'
@@ -180,8 +181,10 @@ export function selectWikiSourceLines(
   const scriptTextsByLine = scriptBlocks
     ? componentScriptTextsByLine(scriptBlocks)
     : undefined
+  // Swift and shell declarations are found on a rewritten copy of the lines; only line numbers leave this function.
+  const ruleLines = declarationViewOf(lines, path)
   const anchors = rankedAnchorsOf(
-    lines,
+    ruleLines,
     terms,
     priorityTerms,
     scriptTextsByLine,
@@ -189,9 +192,9 @@ export function selectWikiSourceLines(
   if (!anchors.length)
     return Array.from({ length: WIKI_CONTEXT_LINE_LIMIT }, (_, index) => index)
   const selected = codeUnitsOfAnchors(
-    lines,
+    ruleLines,
     anchors,
-    keptAnchorsOf(lines, anchors, priorityTerms),
+    keptAnchorsOf(ruleLines, anchors, priorityTerms),
     priorityTerms,
     scriptBlocks,
     scriptTextsByLine,

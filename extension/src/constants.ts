@@ -1594,8 +1594,44 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.rs',
   '.toml',
 ] as const
+/** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
+export const WIKI_CODE_EXTENSIONS = [
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.py',
+  '.go',
+  '.rs',
+  '.java',
+  '.kt',
+  '.kts',
+  '.rb',
+  '.php',
+  '.cs',
+  '.swift',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.h',
+  '.hpp',
+  '.scala',
+  '.sh',
+] as const
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
-export const WIKI_SOURCE_LIMIT_BYTES = 131_072
+/** The largest source a Wiki question reads: a long script such as a 630 KB command line tool is source a reader asks about. */
+export const WIKI_SOURCE_LIMIT_BYTES = 1_048_576
+/** The bytes read of a file without an extension to see whether its first line marks a script; a `#!` line is far shorter. */
+export const WIKI_FIRST_LINE_LIMIT_BYTES = 256
+/** The longest line, in characters, a Wiki question's excerpt shows; the rest is cut, so a file written on one line cannot fill the prompt. */
+export const WIKI_CONTEXT_LINE_MAX_CHARS = 1_000
 export const WIKI_SOURCE_MATCH_LIMIT = 6
 /** The most citation entries (repeats included) a Wiki model reply may carry before it is refused as unbounded; an answer may cite several lines of each of {@link WIKI_SOURCE_MATCH_LIMIT} excerpts. */
 export const WIKI_CITATION_LIMIT = 40

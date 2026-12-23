@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
 
@@ -211,6 +211,30 @@ function requireReadablePage(path, pageHtml) {
 
 /** The file extensions of included sources that count as application code: {@link requireCodeCoverage} refuses a Wiki that leaves such a file unexplained. Configuration, data, style and documentation files (`.json`, `.yaml`, `.css`, `.md`) are not listed, so they need no citation. */
 const CODE_FILE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro', '.py', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php', '.cs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.scala', '.sh']);
+/** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place. Such a file without an extension (`scripts/build`) is code too. Read by {@link isScriptWithoutExtension}. */
+const SCRIPT_FIRST_LINE = /^#!|^#\s*shellcheck\s+shell=/;
+/** How many bytes {@link isScriptWithoutExtension} reads for a first line. */
+const SCRIPT_FIRST_LINE_BYTES = 256;
+/** Whether a repository path is a script without an extension: a regular file inside the project, after links, whose first line matches {@link SCRIPT_FIRST_LINE}. Called by {@link markScripts} for indexed sources and by {@link codeLeftOutOf} for the rest of the repository. @returns `false` for a path with an extension, and for a file that is missing, outside the project or unreadable. @example await isScriptWithoutExtension('scripts/build', '/repo') // => true */
+async function isScriptWithoutExtension(path, projectRoot) {
+  if (extname(path) !== '' || !await isProjectFile(path, projectRoot)) return false;
+  const file = await open(await realpath(join(projectRoot, path)), 'r').catch(() => undefined);
+  if (!file) return false;
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(SCRIPT_FIRST_LINE_BYTES), 0, SCRIPT_FIRST_LINE_BYTES, 0);
+    return SCRIPT_FIRST_LINE.test(buffer.toString('utf8', 0, bytesRead));
+  } catch {
+    return false;
+  } finally {
+    await file.close();
+  }
+}
+/** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link codeFilePathsOf} counts it as code. Called by {@link renderWikiPages} after the credential check. @example await markScripts(indexedSources, '/repo') */
+async function markScripts(indexedSources, projectRoot) {
+  for (const [path, source] of indexedSources) {
+    if (await isScriptWithoutExtension(path, projectRoot)) indexedSources.set(path, { ...source, isScript: true });
+  }
+}
 /** How many uncovered paths the refusal of {@link requireCodeCoverage} names. */
 const MAX_NAMED_UNCOVERED = 40;
 /** The longest reason, in characters, a coverage exception may give. */
@@ -400,8 +424,8 @@ function requireValidException(entry, seen, codeFiles) {
   seen.add(entry.path);
   if (!codeFiles.some(path => isExceptionFor(entry, path))) throw new Error(`The coverage exception for ${entry.path} matches no included code file; remove it.`);
 }
-/** Lists the included sources that count as application code, by {@link CODE_FILE_EXTENSIONS}. Called by {@link requireCodeCoverage} and {@link explainedCodeFilesOf}. @example codeFilePathsOf(new Map([['a.ts', {}], ['b.json', {}]])) // => ['a.ts'] */
-const codeFilePathsOf = indexedSources => [...indexedSources.keys()].filter(path => CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()));
+/** Lists the included sources that count as application code, by {@link CODE_FILE_EXTENSIONS} or as a script without an extension ({@link markScripts}). Called by {@link requireCodeCoverage} and {@link explainedCodeFilesOf}. @example codeFilePathsOf(new Map([['a.ts', {}], ['b.json', {}]])) // => ['a.ts'] */
+const codeFilePathsOf = indexedSources => [...indexedSources].filter(([path, source]) => source.isScript || CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase())).map(([path]) => path);
 /** The explained code files of a Wiki: included code files ({@link codeFilePathsOf}) that no entry of the manifest's `coverageExceptions` covers. Called by {@link wikiDepthShortfallsOf} and {@link workspaceShortfallsOf}, so a file the Wiki explicitly leaves unexplained owes neither depth nor a sentence about its imports. @example explainedCodeFilesOf({ coverageExceptions: [{ path: 'gen/', reason: 'generated' }] }, new Map([['gen/a.ts', {}], ['b.ts', {}]])) // => ['b.ts'] */
 const explainedCodeFilesOf = (manifest, indexedSources) => codeFilePathsOf(indexedSources).filter(path => !(manifest.coverageExceptions ?? []).some(entry => isExceptionFor(entry, path)));
 /** The tags of inline elements, which a reader sees joined to the text beside them: `<code>QueryCache</code>.` reads `QueryCache.`. A tag ends at the first `>` outside its quoted attribute values. */
@@ -2285,10 +2309,12 @@ function appendBlockWorkspaceImports(imports, path, owner, block, packages) {
     imports.push(...names.map(name => ({ path, owner, target, name })), ...(wholeModule ? [{ path, owner, target }] : []));
   }
 }
+/** A file whose text can hold JavaScript imports; an `import` line inside a shell script's here-document is none. Read by {@link workspaceImportsOf}. */
+const JS_MODULE_FILE = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|astro)$/i;
 /** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of each executable script block ({@link scriptBlocksOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
 async function workspaceImportsOf(packages, codeFiles, textOf) {
   const imports = [];
-  for (const path of codeFiles.filter(file => !RUST_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file))) {
+  for (const path of codeFiles.filter(file => JS_MODULE_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file))) {
     const owner = ownerOf(path, packages);
     if (!owner || PACKAGE_BENCH_PATH.test(path.slice(owner.folder.length))) continue;
     for (const block of scriptBlocksOf(path, await textOf(path))) {
@@ -2557,6 +2583,33 @@ function isExcludedEntry(path, entry) {
 }
 /** Answers whether the Wiki manifest's `excludedPaths` covers a path ({@link isExcludedEntry}); a missing or malformed list covers nothing. Called by {@link leftOutDeclaredFilesOf}. @example isExcludedPath('dist/sw.js', ['dist']) // => true */
 const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && excludedPaths.some(entry => typeof entry === 'string' && isExcludedEntry(path, entry));
+/** The folders whose files are no source of a repository, at any depth: the same names as `REPOSITORY_EXCLUDED_DIRECTORIES` of the extension, which a test compares. Read by {@link isIndexablePath}. */
+const NON_SOURCE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'coverage', 'artifacts', 'vendor']);
+/** A path segment that names secrets, as the extension's source rules read it. Read by {@link isIndexablePath}. */
+const SECRET_NAME = /(?:^|[-_.])(?:credentials?|secrets?|private[-_]?key)(?:[-_.]|$)/i;
+/** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS}, and with no name that can hold secrets. Called by {@link codeLeftOutOf}. @example isIndexablePath('hud/Bar.swift') // => true */
+const isIndexablePath = path => {
+  const segments = path.split('/');
+  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCredentialPath(path);
+};
+/**
+ * Lists the repository's code files that a Wiki neither indexes nor excludes, so its author sees a subsystem the index forgot.
+ * Why: every other rule judges the indexed sources alone, so a Wiki that left out a whole folder, or the one script the repository is about, passed them all.
+ * Called by the publisher for its answer to a preview and to a publish; it refuses nothing, because a Wiki published before this list existed may lack such files on purpose.
+ * @param manifest - The Wiki manifest, for `includedSources` and `excludedPaths`.
+ * @param repositoryPaths - The repository's tracked files, relative to the project.
+ * @param projectRoot - The repository root.
+ * @returns The paths in the order given.
+ * @example await codeLeftOutOf(manifest, ['hud/Bar.swift', 'LICENSE'], '/repo') // => ['hud/Bar.swift']
+ */
+export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
+  const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
+  for (const path of repositoryPaths) {
+    if (indexed.has(path) || !isIndexablePath(path) || isExcludedPath(path, manifest.excludedPaths)) continue;
+    if (CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()) || await isScriptWithoutExtension(path, projectRoot)) leftOut.push(path);
+  }
+  return leftOut;
+}
 /** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf}. @example await isProjectFile('background/sw.js', '/repo') // => true */
 async function isProjectFile(path, projectRoot) {
   try {
@@ -2741,6 +2794,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   }
   await requireNoCredentialSources(manifest.includedSources, projectRoot);
   await requireNoCredentialLinks(manifest, projectRoot);
+  await markScripts(indexedSources, projectRoot);
   // A Windows checkout with core.autocrlf (and a VSIX packaged from one) holds the shell with CRLF line endings; a browser reads every CRLF and lone CR as LF before it hashes an inline script, so the pages are written, and their script hashed, with LF line endings.
   const template = (await readFile(new URL('./reader-shell.html', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n'), shellScriptHash = shellScriptHashOf(template);
   const sourceLines = new Map(), pages = new Map();
