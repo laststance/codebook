@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.2.192.0] - 2026-12-24 (development candidate)
+
+Cycle 0193 ([Issue #490](https://github.com/laststance/codebook/issues/490)), a feature cycle. **A new Copilot Chat on VS Code's default settings now reaches Codebook, and the Claude Code extension can write the LLM Wiki. MCP API `1.61` and every saved study, history and Wiki format are unchanged.**
+
+### Added
+
+- **VS Code's default Copilot harness (`vscodeMcpBridge.ts`, `vscodeBridgeLaunch.ts`).** VS Code opens new chats in its Copilot harness and will remove the Local harness. There the first Codebook call stopped with "MCP authentication required". Codebook now gives VS Code a complete server definition: a bridge that the editor's own Node.js runs. The definition holds no access token, because VS Code copies it into files whose mode does not keep them private; the bridge reads the token from the window's private file. A chat reaches only the window it belongs to, and follows a changed token. When that window or its server is gone, a call over the open connection says so and what to do; a later message finds no Codebook tool, and the skill names **Codebook: Set Up AI Chat**.
+- **The Claude Code extension writes the LLM Wiki (`handWikiRequestToClaude.ts`, `createWikiChatChoice.ts`).** With that extension set up beside Copilot Chat, the first **Generate LLM Wiki** or **Update LLM Wiki** asks which chat writes the Wiki and keeps the answer in `codebook.wikiChat`. Codebook fills the prompt of a new Claude Code session; you press **Enter**. The **Update LLM Wiki** button of the reader page follows the same choice, and a question on the page goes to Claude Code when the editor offers no model and the setting does not name Copilot Chat.
+
+### Changed
+
+- **Set Up AI Chat, the skill and the README no longer say that only a Local session reaches Codebook.** The README's new section on the Copilot harness says what differs there: long answers arrive as a file the chat reads, and VS Code's sandbox setting, off by default, keeps the bridge from starting on macOS.
+- **Bundled skill `1.1.9`** tells the chat to read a long answer's whole file.
+
+### Fixed
+
+- **Cursor: a run after View: Close All Editors shows its output again (`studyWorkspace.ts`).** Cursor 3.36.4 lists no editor group for its Agent chat, so Codebook added the run's left column beside the chat: the chat left the window, and a test run showed no output. In Cursor, Codebook now gives the main editor the keyboard before it adds a column, also when you were typing in the terminal, and says so once.
+- **LLM Wiki (`publish-wiki.mjs`, `render-wiki.mjs`, `deepWikiReader.ts`, `isAddedWikiSource.ts`, `excerptLineOf.ts`, `losslessTextOf.ts`).** The publisher no longer names a file that is not text among the left-out code; when Git could not list the files, its answer says that left-out code was not looked for. The reader does not count a large binary as new source, notices a script that became text, and cuts a long line in the right place when it holds a letter such as `İ`.
+
+### Dependencies
+
+- Transitive packages moved to their newest releases, `typescript-eslint` 8.77.0 and `express` 5.3.0 among them. Direct packages, Fallow, c8 and Bun were current.
+
+### Verified in the editors
+
+- macOS 26.5.2, `desktop-walkthrough`: VS Code 1.151.1 with Copilot Chat's default harness (MAI Code 2, High), Cursor 3.36.4 (Grok 4.6 High) and Devin Desktop 3.18.2 (SWE-2 Max) each explained a live run, saved it and replayed it; VS Code also updated the LLM Wiki from the page's button. The Claude Code extension was set up and offered; its runs wait for a sign-in and were not made.
+
 ## [0.2.191.0] - 2026-12-24 (development candidate)
 
 Cycle 0192 ([Issue #488](https://github.com/laststance/codebook/issues/488)), a feature cycle. **The LLM Wiki's question box and its freshness label now know every kind of code the Wiki explains: Swift, shell, Python, Go, Java and more, beside TypeScript, JavaScript and Rust. PRODUCT_GOAL.md (goal version 18) names Swift and Bash as supported languages. MCP API `1.61` and every saved study, history and Wiki format are unchanged.**
