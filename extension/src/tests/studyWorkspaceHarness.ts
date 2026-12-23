@@ -544,6 +544,7 @@ export async function workspaceHarness(
     readonly viewColumn: number | undefined
     setDecorations(decoration?: unknown, ranges?: readonly unknown[]): void
     selections: { active: Position; anchor: Position }[]
+    readonly selection: Range | undefined
     visibleRanges: Range[]
     revealRange(range: Range, revealType?: number): void
   }
@@ -912,6 +913,11 @@ export async function workspaceHarness(
       decoratedRangeCounts.push(ranges.length)
     },
     selections: [{ anchor: new Position(22, 0), active: new Position(22, 0) }],
+    // As the editor's own `selection`: the first of `selections`.
+    get selection() {
+      const [first] = this.selections
+      return first && new Range(first.anchor, first.active)
+    },
     get visibleRanges() {
       return [
         retainedReadingRange ??
@@ -7993,6 +7999,25 @@ export async function workspaceHarness(
      */
     openPausedFileKeepingFocus(filename: string, column: number): void {
       openPausedFileKeepingFocus(filename, column)
+    },
+    /**
+     * Tells extensions the selection of a paused file, as both editors do some time after they opened it at the stopped line: until then the file's text editor reports line 1 (VS Code 1.151.1, Cycle 0194: a hand-over that passed that line back moved `ExplainRules.swift` from line 214 to line 1).
+     * @param filename - The paused file.
+     * @param line - The stopped line, from 1.
+     * @example harness.reportStoppedLine('actions.ts', 214)
+     */
+    reportStoppedLine(filename: string, line: number): void {
+      const caret = new Position(line - 1, 0)
+      for (const editor of visibleSourceEditors)
+        if (basename(editor.document.uri.path) === filename)
+          editor.selections = [{ anchor: caret, active: caret }]
+    },
+    /** The line the caret of a visible file stands on, from 1. @example harness.caretLineOf('actions.ts') // => 214 */
+    caretLineOf(filename: string): number | undefined {
+      const line = visibleSourceEditors.find(
+        (editor) => basename(editor.document.uri.path) === filename,
+      )?.selections[0]?.active.line
+      return line === undefined ? undefined : line + 1
     },
     /**
      * Reports the frame of a session's current stop, the one the adapter answered as its top frame: the second half of `showStopKeepingFocus`.

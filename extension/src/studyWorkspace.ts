@@ -14867,6 +14867,7 @@ export class StudyWorkspace {
 
   /**
    * Gives a stop's paused file the keyboard and marks the stop done; the step of {@link handOverStopKeyboard} and {@link handOverAtPausedFileOpening}.
+   * The file is shown without a selection: the editor stands at the stopped line already, but reports that selection to extensions only later (until then a new editor reads line 1), and both editors select and centre whatever range a show names, so a selection handed back would move the file away from the stop. Without one they move nothing.
    * @param paused - The stop's session and the text editor that shows its paused file.
    * @example this.giveStopKeyboard({ sessionId: 'learner-node', editor })
    */
@@ -14879,7 +14880,6 @@ export class StudyWorkspace {
     void this.showTextDocumentNoted(paused.editor.document, {
       viewColumn: paused.editor.viewColumn,
       preserveFocus: false,
-      selection: paused.editor.selection,
     }).then(undefined, () => undefined)
   }
 
