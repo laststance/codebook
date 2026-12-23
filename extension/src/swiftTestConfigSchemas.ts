@@ -110,14 +110,14 @@ export const swiftTestConfigSchema = z
         'Use the text as the source writes it, on one line and with no space around it.',
       )
       .describe(
-        `The text that names the test in \`testFile\`, copied from \`testLine\` or at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above it: an id the test passes to its runner (\`U12\`), or the name of its function. The result quotes the output lines that hold it, so an id the program prints is the best choice.`,
+        `The text that names the test in \`testFile\`, copied from where the test that holds \`testLine\` begins, at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above it: an id the test passes to its runner (\`U12\`), or the name of its function. A name of another test is refused, and so is a mention (in a comment or a title) of a name that another test has. The result quotes the output lines that hold it, so an id the program prints is the best choice.`,
       ),
     testLine: z
       .number()
       .int()
       .positive()
       .describe(
-        "The line of the first statement inside the test's body (its closure or function), not the line that opens it. The run waits for the program to reach it, and shows a declared stop only while that body runs.",
+        "The line of the first statement inside the test's body (its closure or function), not the line that opens it. The run waits for the program to reach it, and shows a declared stop only where that body is on the stopped thread's own stack.",
       ),
     source: swiftStopSchema,
     inspections: swiftStopInspectionsSchema,
