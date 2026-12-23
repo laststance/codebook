@@ -428,6 +428,7 @@ for (const host of ['Visual Studio Code', 'Cursor'])
         'Codebook · Test output 12345678',
       )
       const columnsOfTheRun = columns()
+      const stopFileColumn = harness.lastActiveMainColumn()
       const isConfirmed = (await harness.reader.readPresentationState())
         .layoutConfirmed
       terminal.dispose()
@@ -439,6 +440,8 @@ for (const host of ['Visual Studio Code', 'Cursor'])
         ['article-source.ts', 'actions.ts', 'Captured-overview.mts'],
         ['codebook · Study'],
       ])
+      // The debugger opens a stop's file in the group used last: the source column, not the Study's.
+      assert.equal(stopFileColumn, 2)
       assert.equal(isConfirmed, true)
       assert.deepEqual(columns(), [
         ['codebook · Application'],

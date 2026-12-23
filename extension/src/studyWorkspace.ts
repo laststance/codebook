@@ -17156,12 +17156,31 @@ export class StudyWorkspace {
     )
   }
 
-  /** Returns the right-hand main-editor source group beside the terminal's column when Cursor needs stop files directed beside a separate chat part; otherwise `undefined`. */
+  /**
+   * Finds the source column of an open Study, where the stop files of a run belong in every editor.
+   * Why: the debugger opens a stop's file in the last group the learner used, which is the Study's own group right after the Study opened; the stopped source then covered the Study while the source column stood empty beside it (Cycle 0192 native check).
+   * @returns The group of the Study's captured source; `undefined` without an open Study, or while its source shares a column with another pane.
+   * @example this.openStudySourceGroup()?.viewColumn // => 2 beside an Application at 1 and a Study at 3
+   */
+  private openStudySourceGroup(): vscode.TabGroup | undefined {
+    const { appColumn, sourceColumn, contextColumn } = this.studyPanePositions()
+    if (contextColumn === undefined || sourceColumn === undefined)
+      return undefined
+    if (sourceColumn === contextColumn || sourceColumn === appColumn)
+      return undefined
+    return vscode.window.tabGroups.all.find(
+      (group) => group.viewColumn === sourceColumn,
+    )
+  }
+
+  /** Returns the group for a run's stop files: the source column of an open Study ({@link openStudySourceGroup}), else the right-hand main-editor source group beside the terminal's column when Cursor needs stop files directed beside a separate chat part; otherwise `undefined`. */
   private findOutputTerminalStopDestinationGroup(state: {
     readonly identity: symbol
     readonly onlyEditorPart: boolean
     readonly mainGroupCount: number
   }): vscode.TabGroup | undefined {
+    const studySource = this.openStudySourceGroup()
+    if (studySource) return studySource
     if (!this.stopFileDestinationApplies(state.onlyEditorPart)) return undefined
     const terminalGroup = this.findTabGroupByIdentity(state.identity)
     if (!terminalGroup) return undefined
@@ -17234,7 +17253,7 @@ export class StudyWorkspace {
     return createdMain
   }
 
-  /** Focuses the right-hand source group (or creates one after Close All Editors) after locking the left output terminal in Cursor beside a separate chat part. */
+  /** Focuses the group for stop files ({@link findOutputTerminalStopDestinationGroup}), or creates one after Close All Editors in Cursor beside a separate chat part, after locking the left output terminal. */
   private async focusOutputTerminalStopDestination(
     state: {
       readonly identity: symbol
@@ -17535,7 +17554,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Locks a freshly allocated or temporarily unlocked output terminal group after its terminal tab has opened inside it, focuses the right-hand source group for stop files in Cursor beside a separate chat part, and returns keyboard focus to the chat outside the layout queue.
+   * Locks a freshly allocated or temporarily unlocked output terminal group after its terminal tab has opened inside it, focuses the group for stop files ({@link findOutputTerminalStopDestinationGroup}), and returns keyboard focus to the chat outside the layout queue.
    * It runs in the reservation's kept turn, before any waiting entry of the Study; a terminal that opened after that turn's limit gets a turn of its own.
    * @param turn - The reservation's kept turn.
    * @param state - Mutable ownership record for the output terminal group.
