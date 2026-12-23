@@ -129,6 +129,10 @@ test('a passing Node test run with every declared stop is demonstrated and seale
       elapsedMs: 7,
       variables: ['private value'],
     })
+    record('node-test.worker-call-deadlines', { released: 1, workspace: '/w' })
+    record('node-test.worker-call-deadlines', {
+      reason: 'The worker did not answer.',
+    })
     await record('node-test.output', {
       sequence: 1,
       elapsedMs: 3,
@@ -262,6 +266,12 @@ test('a passing Node test run with every declared stop is demonstrated and seale
     assert.match(events.text, /RUN src\/theme\.test\.ts/)
     assert.match(events.text, /"requestedLine":224/)
     assert.match(events.text, /"observedLine":225/)
+    // A long pause of a Vitest 3 run shows whether its worker's call limits ended.
+    assert.match(events.text, /"detail":\{"released":1\}/)
+    assert.match(
+      events.text,
+      /"detail":\{"reason":"The worker did not answer\."\}/,
+    )
     assert.doesNotMatch(
       events.text,
       /private source|private value|"workspace"|"processGroup"/,

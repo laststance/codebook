@@ -12,93 +12,102 @@ type ReadableTimer = NodeJS.Timeout & { _destroyed: boolean }
 
 const started: NodeJS.Timeout[] = []
 const realSetTimeout = globalThis.setTimeout
-const safeTimers = Symbol('vitest:SAFE_TIMERS')
+const realToString = Function.prototype.toString
 
 afterEach(() => {
-  for (const timer of started.splice(0)) clearTimeout(timer)
   globalThis.setTimeout = realSetTimeout
-  Reflect.deleteProperty(globalThis, safeTimers)
+  Function.prototype.toString = realToString
+  for (const timer of started.splice(0)) clearTimeout(timer)
 })
 
-/** Starts the timer Vitest 3's call library (`birpc`) sets for one call from the worker: 60 seconds, unreferenced, with its own callback. */
-function waitingVitestCall(method: string): ReadableTimer {
-  const options: { onTimeoutError?: (method: string) => unknown } = {}
-  const timer = realSetTimeout(() => {
-    if (options.onTimeoutError?.(method) !== true)
-      throw new Error(`[birpc] timeout on calling "${method}"`)
-  }, 60_000).unref()
-  started.push(timer)
+/** Keeps the release function as the run does before the test file runs, on the realm's own functions. */
+const prepareRelease = () =>
+  runInThisContext(VITEST_WORKER_CALL_RELEASE_EXPRESSION) as () => unknown
+
+/** Starts a timer and has it cleared once the test ends. */
+function keep(timer: NodeJS.Timeout): ReadableTimer {
+  started.push(timer.unref())
   return timer as ReadableTimer
 }
 
-/** Starts a timer of the studied test. */
-function testTimer(milliseconds: number): ReadableTimer {
-  const timer = realSetTimeout(() => undefined, milliseconds).unref()
-  started.push(timer)
-  return timer as ReadableTimer
+/** Starts the timer Vitest 3.1.4's call library (`birpc`) sets for one call from the worker. */
+function waitingVitestCall(method: string): ReadableTimer {
+  const options: { onTimeoutError?: (name: string) => unknown } = {}
+  const rpcPromiseMap = new Map<string, unknown>()
+  const id = method
+  return keep(
+    realSetTimeout(() => {
+      try {
+        const handleResult = options.onTimeoutError?.(method)
+        if (handleResult !== true)
+          throw new Error(`[birpc] timeout on calling "${method}"`)
+      } finally {
+        rpcPromiseMap.delete(id)
+      }
+    }, 60_000),
+  )
 }
 
 // protects=a learner who reads for over a minute at a pause of a Vitest 3 test gets a run that failed with `Timeout calling "onTaskUpdate"`, although the test passed.
 test("a pause ends the time limit of every call Vitest 3's worker waits on", () => {
   // Arrange
+  const release = prepareRelease()
   const update = waitingVitestCall('onTaskUpdate')
   const fetched = waitingVitestCall('fetch')
 
   // Act
-  const released: unknown = runInThisContext(
-    VITEST_WORKER_CALL_RELEASE_EXPRESSION,
-  )
+  const released = release()
 
   // Assert
   assert.equal(released, 2)
   assert.equal(update._destroyed, true)
   assert.equal(fetched._destroyed, true)
+  assert.equal(release(), 0)
 })
 
-// protects=a studied test's own 60-second timer (a cache's lifetime, for example) never fires after a pause, so the explained behavior is not the code's.
-test("a pause leaves the test's own timers running, one of 60 seconds included", () => {
+// protects=a studied test's own 60-second timer (a cache's lifetime, or one that also names onTimeoutError) never fires after a pause, so the explained behavior is not the code's (Codex, focused check of cbd24e261).
+test("a pause leaves the test's own 60-second timers running, also those that name onTimeoutError", () => {
   // Arrange
-  const before = testTimer(60_000)
+  const release = prepareRelease()
+  const options = { onTimeoutError: () => undefined }
+  const cache = keep(realSetTimeout(() => undefined, 60_000))
+  const named = keep(realSetTimeout(function onTimeoutError() {}, 60_000))
+  const repeated = keep(setInterval(() => options.onTimeoutError(), 60_000))
   const call = waitingVitestCall('onTaskUpdate')
-  const after = testTimer(60_000)
-  const shorter = testTimer(59_000)
 
   // Act
-  const released: unknown = runInThisContext(
-    VITEST_WORKER_CALL_RELEASE_EXPRESSION,
-  )
+  const released = release()
 
   // Assert
   assert.equal(released, 1)
   assert.equal(call._destroyed, true)
-  assert.equal(before._destroyed, false)
-  assert.equal(after._destroyed, false)
-  assert.equal(shorter._destroyed, false)
+  assert.equal(cache._destroyed, false)
+  assert.equal(named._destroyed, false)
+  assert.equal(repeated._destroyed, false)
 })
 
-// protects=a test that uses vi.useFakeTimers() still fails after a long pause, or finds a timer of Codebook's in its fake clock.
-test('a pause while the test uses fake timers still ends the limit, and sets no fake timer', () => {
+// protects=a test that fakes the timers or watches Function.prototype.toString counts a call of Codebook's, or still fails after a long pause.
+test('a pause while the test uses fake timers and spies ends the limit through the functions kept before the test ran', () => {
   // Arrange
+  const release = prepareRelease()
   const call = waitingVitestCall('onTaskUpdate')
-  let fakeTimers = 0
-  Object.defineProperty(globalThis, safeTimers, {
-    configurable: true,
-    value: { setTimeout: realSetTimeout, clearTimeout },
-  })
+  const seen: string[] = []
   globalThis.setTimeout = (() => {
-    fakeTimers += 1
-    return { id: fakeTimers }
+    seen.push('setTimeout')
+    return {}
   }) as unknown as typeof setTimeout
+  Function.prototype.toString = function (this: () => unknown) {
+    seen.push('toString')
+    return realToString.call(this)
+  }
 
   // Act
-  const released: unknown = runInThisContext(
-    VITEST_WORKER_CALL_RELEASE_EXPRESSION,
-  )
+  const released = release()
 
   // Assert
   assert.equal(released, 1)
   assert.equal(call._destroyed, true)
-  assert.equal(fakeTimers, 0)
+  assert.deepEqual(seen, [])
 })
 
 // protects=Codebook touches the timers of a Vitest that sets no limit.

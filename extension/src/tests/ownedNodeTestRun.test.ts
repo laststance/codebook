@@ -885,12 +885,20 @@ async function nodeRunHarness({
               workspace: workingDirectory,
             },
             cdp: {
-              async request(method: string, params: { expression: string }) {
-                // The one expression that names Vitest's own limit callback.
-                if (params.expression.includes('onTimeoutError')) {
+              async request(
+                method: string,
+                params: { expression?: string; objectId?: string },
+              ) {
+                // The one function the run keeps in the worker, and each call of it.
+                if (params.expression?.includes('onTimeoutError')) {
+                  calls.push('prepare-worker-call-release')
+                  return { result: { type: 'function', objectId: 'release' } }
+                }
+                if (method === 'Runtime.callFunctionOn') {
+                  assert.equal(params.objectId, 'release')
                   calls.push('end-worker-call-limits')
                   const value = await endWorkerCallLimits?.()
-                  return { result: { type: 'number', value } }
+                  return { result: { type: typeof value, value } }
                 }
                 if (method === 'Runtime.evaluate') {
                   const value = vitestWindow
@@ -1486,9 +1494,10 @@ test('Codebook finishes a two-stop Node test even though its own continue reques
 // protects=a Vitest 3 test explained with pauses of more than a minute ends with exit code 1 and `Timeout calling "onTaskUpdate"`, although it passed.
 test("each pause of a Vitest 3 test ends the 60-second limits of its worker's calls, and the run journals it once", async () => {
   // Arrange
+  const answers = [0, 1, 1]
   const harness = await nodeRunHarness({
     declaredStops: 2,
-    endWorkerCallLimits: () => 1,
+    endWorkerCallLimits: () => answers.shift(),
   })
   try {
     // Act
@@ -1498,9 +1507,15 @@ test("each pause of a Vitest 3 test ends the 60-second limits of its worker's ca
 
     // Assert
     assert.equal(result.exitCode, 0)
-    assert.equal(
-      harness.calls.filter((call) => call === 'end-worker-call-limits').length,
-      2,
+    // The pause the debugger was bound at, and the two declared stops.
+    assert.deepEqual(
+      harness.calls.filter((call) => /worker-call/.test(call)),
+      [
+        'prepare-worker-call-release',
+        'end-worker-call-limits',
+        'end-worker-call-limits',
+        'end-worker-call-limits',
+      ],
     )
     // The run's module is loaded in a realm of its own, so its details are compared as JSON.
     assert.deepEqual(
@@ -1542,6 +1557,28 @@ test('a Vitest 3 run whose worker cannot end its call limits goes on and journal
   }
 })
 
+// protects=a worker whose timers cannot be read journals an empty answer, which reads as if the limits had ended (Codex, focused check of cbd24e261).
+test("a Vitest 3 run whose worker's timers cannot be read journals that they could not", async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ endWorkerCallLimits: () => undefined })
+  try {
+    // Act
+    await harness.run.prepare()
+    await harness.run.complete()
+
+    // Assert
+    assert.deepEqual(
+      harness.events
+        .filter(({ type }) => type === 'node-test.worker-call-deadlines')
+        .map(({ detail }) => JSON.stringify(detail)),
+      ['{"reason":"The test process\'s timers could not be read."}'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
 // protects=Codebook evaluates code about timers in a Vitest 4 or 5 worker, which has no such limit.
 test('a run on a later Vitest is not asked to end any call limit', async () => {
   // Arrange
@@ -1552,7 +1589,10 @@ test('a run on a later Vitest is not asked to end any call limit', async () => {
     await harness.run.complete()
 
     // Assert
-    assert.equal(harness.calls.includes('end-worker-call-limits'), false)
+    assert.deepEqual(
+      harness.calls.filter((call) => /worker-call/.test(call)),
+      [],
+    )
   } finally {
     await harness.run.stop()
     await harness.cleanup()

@@ -6852,7 +6852,23 @@ export class StudyService {
                                                             elapsedMs:
                                                               input.elapsedMs,
                                                           }
-                                                        : { omitted: true }
+                                                        : // How many call limits of a Vitest 3 worker the run ended at a pause, or why it could not.
+                                                          type ===
+                                                            'node-test.worker-call-deadlines'
+                                                          ? typeof input.released ===
+                                                            'number'
+                                                            ? {
+                                                                released:
+                                                                  input.released,
+                                                              }
+                                                            : {
+                                                                reason:
+                                                                  boundedText(
+                                                                    input.reason,
+                                                                    BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
+                                                                  ),
+                                                              }
+                                                          : { omitted: true }
             const serialized = JSON.stringify(safe)
             const byteLength = Buffer.byteLength(serialized)
             if (
