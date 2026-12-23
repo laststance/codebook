@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { LIVE_EDITOR_LAYOUT, STUDY_PRESENTATIONS } from '../constants'
 import { RunOutputTerminal } from '../nodeTestOutputTerminal'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
 
 import {
   readerSeams,
@@ -320,6 +321,75 @@ test('manual orientation toggle and sash resize persist across Run 2, select, an
       true,
     )
   } finally {
+    await harness.close()
+  }
+})
+
+// protects=a Study that opens while a run opens its own output terminal says "Native pane, group or focus changed while presentation waited" although the learner moved nothing, and keeps saying it into the saved replay (Cycle 0191 native check).
+test("a Study opened while a run's output terminal is opening waits for it and shows no refusal", async () => {
+  // Arrange: the Application of an earlier run is open; the next run reserved its place in that group and has not opened its terminal yet.
+  const harness = await workspaceHarness(false)
+  harness.acknowledgeContext()
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  harness.focusMutableDraft('actions.ts', 1)
+  await harness.reader.presentation.createViewport(
+    'earlier-run',
+    () => {},
+    () => {},
+    'normal',
+  )
+  // The keyboard is in the Application, whose group the terminal takes.
+  harness.activatePaneByHand('codebook.scopedBrowser')
+  const logged: CodebookDiagnostic[] = []
+  harness.reader.diagnostics = {
+    log: (entry) => logged.push(entry),
+    show: () => undefined,
+  }
+  const executeCommand = harness.editor.commands.executeCommand
+  let terminal: RunOutputTerminal | undefined
+  const openTerminal = (viewColumn: number): void => {
+    terminal ??= new RunOutputTerminal({
+      name: 'Codebook · Test output 12345678',
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+  }
+  try {
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    // The terminal arrives while an entry that did not wait would be measuring the groups.
+    harness.editor.commands.executeCommand = async (...args) => {
+      if (args[0] === 'vscode.getEditorLayout')
+        openTerminal(placement.viewColumn)
+      return executeCommand.apply(harness.editor.commands, args)
+    }
+
+    // Act
+    const opening = harness.reader.open()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    openTerminal(placement.viewColumn)
+    await terminal!.ready(new AbortController().signal)
+    await placement.finalizeAfterOpen(
+      undefined,
+      'Codebook · Test output 12345678',
+    )
+    await opening
+
+    // Assert
+    assert.deepEqual(
+      logged.filter(
+        ({ surface }) => surface === 'presentation:placement-refused',
+      ),
+      [],
+    )
+  } finally {
+    harness.editor.commands.executeCommand = executeCommand
+    terminal?.dispose()
     await harness.close()
   }
 })

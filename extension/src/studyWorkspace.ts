@@ -15985,8 +15985,9 @@ export class StudyWorkspace {
   }
 
   /**
-   * Reserves an unlocked left editor column (the Application view's place) for a non-page run's live read-only output terminal.
-   * Reuses an already-open {@link applicationGroup} when present; otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
+   * Reserves an unlocked left editor column (the Application view's place) for a non-page run's live read-only output terminal, and keeps the layout queue until the run's terminal opened there.
+   * Why the queue is kept: the caller opens its terminal after the reservation answered. An entry of the Study that began in between measured the groups, saw the terminal's tab arrive and refused with "Native pane, group or focus changed while presentation waited", as if the learner had moved something; the sentence then stayed in the Study into the saved replay (Cycle 0191 native check, 12 ms apart).
+   * The queue is free again once the caller finalizes or releases the place, once `signal` aborts, and at the latest after {@link PRESENTATION_READY_TIMEOUT_MS}, so a caller that does neither never holds the Study.
    * Called by {@link StudyPresentation.prepareOutputTerminalPlace} from {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun}.
    * @param signal - Optional cancellation signal for reservation waits.
    * @returns An {@link OutputTerminalPlacement} describing the target column, post-open lock/focus handoff, and empty-group release.
@@ -15996,66 +15997,112 @@ export class StudyWorkspace {
   private async prepareOutputTerminalPlace(
     signal?: AbortSignal,
   ): Promise<OutputTerminalPlacement> {
+    // An unfocused window is refused at once, also while another arrangement holds the queue.
+    this.assertFocusedForOutputTerminal()
+    let endWait = (): void => {}
+    const opened = new Promise<void>((resolve) => {
+      endWait = resolve
+    })
+    signal?.addEventListener('abort', endWait, { once: true })
+    return new Promise((resolve, reject) => {
+      this.withLayout(signal, async (_lifetime, assertCurrent) => {
+        const placement = await this.reserveOutputTerminalPlace(
+          signal,
+          assertCurrent,
+        )
+        resolve({
+          ...placement,
+          finalizeAfterOpen: (finalizeSignal, expectedTerminalName) => {
+            endWait()
+            return placement.finalizeAfterOpen(
+              finalizeSignal,
+              expectedTerminalName,
+            )
+          },
+          release: () => {
+            endWait()
+            return placement.release()
+          },
+        })
+        await settledWithin(opened, PRESENTATION_READY_TIMEOUT_MS)
+      })
+        .catch(reject)
+        .finally(() => signal?.removeEventListener('abort', endWait))
+    })
+  }
+
+  /** Refuses a reservation of {@link prepareOutputTerminalPlace} while another window has the focus. @throws The sentence that names the window to focus. @example this.assertFocusedForOutputTerminal() */
+  private assertFocusedForOutputTerminal(): void {
     if (!vscode.window.state.focused)
       throw new Error(
         'Focus this Codebook window before preparing its output terminal group.',
       )
-    return this.withLayout(signal, async (_lifetime, assertCurrent) => {
-      if (!vscode.window.state.focused)
-        throw new Error(
-          'Focus this Codebook window before preparing its output terminal group.',
-        )
-      // Capture focus return before readMainEditorGrid or unlock borrows main-editor focus from Cursor's Agent chat.
-      const returnFocus = this.captureApplicationPreparationReturn(
-        undefined,
-        undefined,
-        undefined,
-      )
-      const reused = this.reusableApplicationGroupForTerminal()
-      if (reused)
-        return this.prepareReusedOutputTerminalGroup(
-          reused.group,
-          reused.identity,
-          returnFocus,
-          signal,
-          assertCurrent,
-        )
-      const grid = await this.readMainEditorGrid(signal, assertCurrent)
-      assertCurrent()
-      grid.assertUnchanged()
-      const onlyEditorPart = !this.hasSeparateOutputTerminalEditorPart(
-        grid.groups.length,
-      )
-      const originals = this.snapshotTabGroupOrigins()
-      const allocated = await this.allocateOutputTerminalGroup(
-        grid.groups.length,
-        originals,
+  }
+
+  /**
+   * Measures the main editor and prepares the column of {@link prepareOutputTerminalPlace} inside its turn of the layout queue.
+   * Reuses an already-open {@link applicationGroup} when present; otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
+   * @param signal - Cancellation of the reservation.
+   * @param assertCurrent - Rejects once a newer navigation owns the layout.
+   * @returns The reserved place.
+   * @throws When the work window is unfocused or left-group creation fails.
+   * @example const placement = await this.reserveOutputTerminalPlace(signal, assertCurrent)
+   */
+  private async reserveOutputTerminalPlace(
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<OutputTerminalPlacement> {
+    this.assertFocusedForOutputTerminal()
+    // Capture focus return before readMainEditorGrid or unlock borrows main-editor focus from Cursor's Agent chat.
+    const returnFocus = this.captureApplicationPreparationReturn(
+      undefined,
+      undefined,
+      undefined,
+    )
+    const reused = this.reusableApplicationGroupForTerminal()
+    if (reused)
+      return this.prepareReusedOutputTerminalGroup(
+        reused.group,
+        reused.identity,
+        returnFocus,
         signal,
         assertCurrent,
       )
-      const state = {
-        identity: allocated.identity,
-        reused: false,
-        openedWithMultipleGroups: vscode.window.tabGroups.all.length > 1,
-        onlyEditorPart,
-        mainGroupCount:
-          grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
-        sourceFocusTookKeyboard: allocated.sourceFocusTookKeyboard,
-        returnFocus,
-        priorTerminalCounts: new Map<string, number>(),
-        expectedTerminalLabel: undefined as string | undefined,
-        ownedTerminalLabel: undefined as string | undefined,
-        finalized: false,
-        locked: false,
-        released: false,
-      }
-      this.knownMainEditorGroupIdentities.add(allocated.identity)
-      this.ownedOutputTerminalStates.set(allocated.identity, state)
-      return this.createOutputTerminalPlacementHandle(
-        vscode.ViewColumn.One,
-        state,
-      )
-    })
+    const grid = await this.readMainEditorGrid(signal, assertCurrent)
+    assertCurrent()
+    grid.assertUnchanged()
+    const onlyEditorPart = !this.hasSeparateOutputTerminalEditorPart(
+      grid.groups.length,
+    )
+    const originals = this.snapshotTabGroupOrigins()
+    const allocated = await this.allocateOutputTerminalGroup(
+      grid.groups.length,
+      originals,
+      signal,
+      assertCurrent,
+    )
+    const state = {
+      identity: allocated.identity,
+      reused: false,
+      openedWithMultipleGroups: vscode.window.tabGroups.all.length > 1,
+      onlyEditorPart,
+      mainGroupCount:
+        grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
+      sourceFocusTookKeyboard: allocated.sourceFocusTookKeyboard,
+      returnFocus,
+      priorTerminalCounts: new Map<string, number>(),
+      expectedTerminalLabel: undefined as string | undefined,
+      ownedTerminalLabel: undefined as string | undefined,
+      finalized: false,
+      locked: false,
+      released: false,
+    }
+    this.knownMainEditorGroupIdentities.add(allocated.identity)
+    this.ownedOutputTerminalStates.set(allocated.identity, state)
+    return this.createOutputTerminalPlacementHandle(
+      vscode.ViewColumn.One,
+      state,
+    )
   }
 
   /** Builds the {@link OutputTerminalPlacement} handle binding finalize, release, and unexpected-close callbacks to `state`. */
