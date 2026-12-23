@@ -2,5 +2,9 @@ allowBuilds:
   '@vscode/vsce-sign': false
   'esbuild@0.28.2': true
   unrs-resolver: true
+# Fallow ships an agent skill; this repository links none from its packages.
+permissions:
+  fallow:
+    skills: false
 patchedDependencies:
   '@modelcontextprotocol/sdk@1.32.3': patches/@modelcontextprotocol__sdk@1.32.3.patch
