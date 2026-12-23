@@ -88,11 +88,13 @@ async function beginsAsScript(file: FileHandle): Promise<boolean> {
 async function sourceTextOf(file: FileHandle): Promise<string | undefined> {
   const chunks: Buffer[] = []
   let length = 0
-  while (length <= WIKI_SOURCE_LIMIT_BYTES) {
+  while (length < WIKI_SOURCE_LIMIT_BYTES) {
+    // No byte behind the limit is looked at, as the publisher's `isText` does.
+    const size = Math.min(READ_CHUNK_BYTES, WIKI_SOURCE_LIMIT_BYTES - length)
     const { buffer, bytesRead } = await file.read(
-      Buffer.alloc(READ_CHUNK_BYTES),
+      Buffer.alloc(size),
       0,
-      READ_CHUNK_BYTES,
+      size,
       length,
     )
     if (bytesRead === 0) return losslessTextOf(Buffer.concat(chunks))

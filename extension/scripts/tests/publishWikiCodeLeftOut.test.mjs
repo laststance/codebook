@@ -96,6 +96,23 @@ test('a preview and a publish both name tracked code that the Wiki leaves out, a
   assert.equal(publish.publishedFiles > 0, true)
 })
 
+// Value: protects=the publisher and the reader judge a large file alike; fails_when=the bytes right behind the first 1 MiB are looked at, so a file whose looked-at part is text is named nowhere
+test('a left-out file with a NUL right behind its first 1 MiB is named as code', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, { 'a.ts': FILES['a.ts'] })
+  execFileSync('git', ['init', '-q'], { cwd: candidate.projectRoot })
+  await writeFile(
+    join(candidate.projectRoot, 'Large.swift'),
+    Buffer.concat([Buffer.alloc(1_048_576, 'a'), Buffer.from([0])]),
+  )
+
+  // Act
+  const { codeLeftOut } = await publishWiki({ ...candidate, renderOnly: true })
+
+  // Assert
+  assert.deepEqual(codeLeftOut, { count: 1, paths: ['Large.swift'] })
+})
+
 // Value: protects=a folder without Git publishes as before; fails_when=the missing file list refuses the publish or invents a list; no_claim=which files such a folder holds
 test('a project without a Git repository publishes without the list', async (context) => {
   // Arrange

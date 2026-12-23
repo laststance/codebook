@@ -1871,6 +1871,9 @@ export const WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
 /** What Codebook says when a Wiki generate/update hand-over and a browser Wiki Q&A hand-over target Antigravity's Agent panel at the same moment; the second request is refused before it touches the panel so the two commands never interleave on the shared conversation input. */
 export const WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE =
   'Antigravity’s Agent panel is receiving another Codebook request right now. Wait a moment and try again.'
+/** What Codebook says when Remove Claude Code Setup meets a Wiki skill step of this window that is still running after the grace, so a late deploy could write the skill again; nothing is removed. */
+export const WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
+  'Codebook did not remove its Claude Code setup: a Claude Code skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Managed Claude Code Setup again.'
 /** What Codebook says when Remove Devin Desktop Setup meets a Devin Desktop Wiki skill step of this window that is still running after the grace, so a late deploy could write the skill again; nothing is removed. */
 export const WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
   'Codebook did not remove its Devin Desktop setup: a Devin Desktop skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Devin Desktop Setup again.'

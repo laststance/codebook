@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import {
-  CLAUDE_VIEW_FOCUS_COMMAND,
-  LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE,
-  LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
-  LLM_WIKI_ROW_ACTIONS,
-} from '../constants'
+import { CLAUDE_VIEW_FOCUS_COMMAND, LLM_WIKI_ROW_ACTIONS } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { createWikiChatChoice } from '../utils/createWikiChatChoice'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
@@ -66,7 +61,9 @@ test('Generate LLM Wiki asks once which chat writes it, fills Claude Code’s pr
   // Act
   await project.runCommand(GENERATE_COMMAND)
   await waitUntil(
-    () => project.llmWiki.message() === LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+    () =>
+      project.llmWiki.message() ===
+      'Codebook placed the request in Claude Code — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Claude Code.',
     'the watch of Claude Code',
     6_000,
   )
@@ -265,7 +262,9 @@ test('after Stop watching, the LLM Wiki view waits for Claude Code, says how to 
   })
   await project.runCommand(GENERATE_COMMAND)
   await waitUntil(
-    () => project.llmWiki.message() === LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+    () =>
+      project.llmWiki.message() ===
+      'Codebook placed the request in Claude Code — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Claude Code.',
     'the watch of Claude Code',
     6_000,
   )
@@ -290,7 +289,9 @@ test('after Stop watching, the LLM Wiki view waits for Claude Code, says how to 
   )
   assert.equal(project.executedCommands.at(-1), CLAUDE_VIEW_FOCUS_COMMAND)
   assert.equal(
-    project.notices.includes(LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE),
+    project.notices.includes(
+      'Codebook could not open Claude Code automatically. Open it from its icon to check the prepared LLM Wiki request.',
+    ),
     true,
   )
   assert.equal(
@@ -713,12 +714,15 @@ test('without a model and before any setup, a generation, an update and a questi
   )
 })
 
-// Value: protects=a learner who removes the Claude Code setup while a generation still readies the skill: no request that names the removed skill appears in Claude Code; fails_when=the draft is placed after the removal, or the skill is installed again behind the learner's back
-test('a generation that meets the removal of the Claude Code skill places nothing in Claude Code', async (context) => {
-  // Arrange
+/** Starts a generation for Claude Code whose skill step waits until {@link finishSkillStep} runs. */
+const generateWithWaitingSkillStep = async (
+  context: TestContext,
+  constants = {},
+) => {
   let finishSkillStep = (): void => {}
   const project = await openVsCodeWithBothChats(context, {
     wikiChat: 'claude-code',
+    constants,
     claude: {
       version: '2.1.352',
       readySkill: () =>
@@ -727,26 +731,54 @@ test('a generation that meets the removal of the Claude Code skill places nothin
         }),
     },
   })
-  const generation = project.runCommand(GENERATE_COMMAND)
+  const generation = project
+    .runCommand(GENERATE_COMMAND)
+    .then(() => 'ended', thrownMessage)
   await waitUntil(
     () => project.skillCalls.includes('ensure-claude'),
     'the skill step',
     6_000,
   )
+  return { project, generation, finishSkillStep: (): void => finishSkillStep() }
+}
+
+// Value: protects=a learner who removes the Claude Code setup while a generation still readies the skill: the step ends first, the skill goes, and no request that names it appears in Claude Code; fails_when=the draft is placed after the removal, or the skill is installed again behind the learner's back
+test('the removal of the Claude Code setup ends a skill step that runs, then removes, and nothing is placed in Claude Code', async (context) => {
+  // Arrange
+  const { project, generation, finishSkillStep } =
+    await generateWithWaitingSkillStep(context)
+  // Act
+  const removal = project.runCommand('codebook.removeManagedClaudeSetup')
+  finishSkillStep()
+  await removal
+  // Assert
+  assert.match(
+    await generation,
+    /^The LLM Wiki generation was cancelled at .+ while Codebook readied the Claude Code skill; no agent was started\./,
+  )
+  assert.deepEqual(project.skillCalls, ['ensure-claude', 'remove-claude'])
+  assert.deepEqual(project.chatRequests, [])
+})
+
+// Value: protects=a learner whose removal meets a skill step that never answers: they hear what to do, and later Wiki requests are not refused for good; fails_when=the removal waits without an end behind the step, or removes the skill while the step can still write it again
+test('the removal of the Claude Code setup leaves everything in place when a skill step does not end, and says how to go on', async (context) => {
+  // Arrange
+  const { project, generation, finishSkillStep } =
+    await generateWithWaitingSkillStep(context, {
+      WIKI_CURSOR_TERMINATION_GRACE_MS: 60,
+    })
   // Act
   await project.runCommand('codebook.removeManagedClaudeSetup')
-  finishSkillStep()
-  await generation
   // Assert
-  assert.deepEqual(project.chatRequests, [])
+  assert.deepEqual(project.skillCalls, ['ensure-claude'])
   assert.equal(
-    project.errors.some((error) =>
-      error.includes(
-        'Codebook is removing the managed Claude Code skill in this window. Try again when the removal has finished.',
-      ),
+    project.warnings.includes(
+      'Codebook did not remove its Claude Code setup: a Claude Code skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Managed Claude Code Setup again.',
     ),
     true,
   )
+  finishSkillStep()
+  await generation
 })
 
 // Value: protects=a learner who removes the Claude Code setup while the editor still lists its models for a question of the reader page: the removal holds; fails_when=the removals are counted only after that wait, so the question takes this one for an older removal and installs the skill again

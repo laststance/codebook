@@ -77,6 +77,7 @@ import {
   WIKI_CURSOR_UPDATE_TIMEOUT_MS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   WIKI_DEVIN_PANEL_STALLED_SENTENCE,
+  WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_DEVIN_WATCH_TOOLTIP,
@@ -2958,14 +2959,7 @@ export function activate(
       devinRemovalsInFlight += 1
       try {
         // A Devin Desktop Wiki skill step of this window that is still running would rewrite the skill after removal: abort and await it within grace, leaving everything untouched if it does not settle.
-        if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
-        questionSkillStepStop?.abort(WIKI_SKILL_STEP_STOPPED_REASON)
-        if (
-          !(await settledWithin(
-            wikiSkillStepInFlight,
-            WIKI_CURSOR_TERMINATION_GRACE_MS,
-          ))
-        ) {
+        if (!(await endWikiSkillSteps())) {
           void showNotice(
             'warning',
             WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
@@ -3160,9 +3154,17 @@ export function activate(
       confirmAction,
     )
     if (choice !== confirmAction) return
-    claudeRemovalsBegun += 1
     claudeRemovalsInFlight += 1
     try {
+      // A Wiki skill step that still runs holds the removal's place in the setup's order: it is ended first, and one that does not settle leaves everything in place.
+      if (!(await endWikiSkillSteps())) {
+        void showNotice(
+          'warning',
+          WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
+        )
+        return
+      }
+      claudeRemovalsBegun += 1
       // An earlier setup queues its Claude Code step only after its Copilot Chat part; its step would then install again what this removal took away.
       await allAiChatSetupRunsSettled
       void showNotice(
@@ -3549,13 +3551,7 @@ export function activate(
     antigravityRemovalsInFlight += 1
     try {
       // An Antigravity Wiki skill step of this window that is still running would rewrite the skill after removal: abort and await it within grace, leaving everything untouched if it does not settle.
-      if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
-      if (
-        !(await settledWithin(
-          wikiSkillStepInFlight,
-          WIKI_CURSOR_TERMINATION_GRACE_MS,
-        ))
-      ) {
+      if (!(await endWikiSkillSteps())) {
         void showNotice(
           'warning',
           WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
@@ -5576,6 +5572,19 @@ export function activate(
       )
     }
   }
+  /**
+   * Ends the skill steps of this window's Wiki requests and page questions before a removal of the managed skill, which such a step would write again; called by the removal of the Cursor, Antigravity, Devin Desktop and Claude Code setups.
+   * @returns `true` once no step runs; `false` when the one that runs did not settle within {@link WIKI_CURSOR_TERMINATION_GRACE_MS}, and the removal then leaves everything in place.
+   * @example if (!(await endWikiSkillSteps())) return
+   */
+  const endWikiSkillSteps = (): Promise<boolean> => {
+    if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
+    questionSkillStepStop?.abort(WIKI_SKILL_STEP_STOPPED_REASON)
+    return settledWithin(
+      wikiSkillStepInFlight,
+      WIKI_CURSOR_TERMINATION_GRACE_MS,
+    )
+  }
   /** Tracks an in-flight managed skill step on {@link wikiSkillStepInFlight} so later steps serialize behind it and removal can await it within grace. */
   const runTrackedWikiSkillStep = (
     step: Promise<void>,
@@ -6122,13 +6131,7 @@ export function activate(
         cursorRemoving = true
         try {
           // A Cursor skill step of this window that is still running would write the skill again after it is removed: the step is ended and waited for within the grace, and a step that does not settle in time leaves everything in place, with the learner told.
-          if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
-          if (
-            !(await settledWithin(
-              wikiSkillStepInFlight,
-              WIKI_CURSOR_TERMINATION_GRACE_MS,
-            ))
-          ) {
+          if (!(await endWikiSkillSteps())) {
             void showNotice('warning', WIKI_SKILL_REMOVAL_STEP_RUNNING_SENTENCE)
             return
           }

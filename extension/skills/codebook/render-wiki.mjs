@@ -242,8 +242,10 @@ async function holdsReadableText(place, projectRoot, { asScript }) {
 /** Whether an open file is text as a question reads it: UTF-8 without a NUL. Of a file larger than {@link QUESTION_SOURCE_LIMIT_BYTES} only that much is looked at, as the extension's freshness check does, and the last character of that part may be unfinished. Called by {@link holdsReadableText}. @throws A `TypeError` for bytes that are no UTF-8, and what a read throws. @example await isText(file) // => false for a file with a NUL */
 async function isText(file) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  for (let length = 0; length <= QUESTION_SOURCE_LIMIT_BYTES;) {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(READ_CHUNK_BYTES), 0, READ_CHUNK_BYTES, length);
+  for (let length = 0; length < QUESTION_SOURCE_LIMIT_BYTES;) {
+    // No byte behind the limit is looked at.
+    const size = Math.min(READ_CHUNK_BYTES, QUESTION_SOURCE_LIMIT_BYTES - length);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(size), 0, size, length);
     // While bytes come, the decoder keeps an unfinished character for the next read; at the end of the file it refuses one.
     if (decoder.decode(buffer.subarray(0, bytesRead), { stream: bytesRead > 0 }).includes('\0')) return false;
     if (bytesRead === 0) return true;

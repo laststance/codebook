@@ -27,3 +27,22 @@ test('a new file above 1 MiB counts as source only when it is UTF-8 text', async
   assert.equal(isBinaryAdded, false)
   assert.equal(isTextAdded, true)
 })
+
+// Value: protects=the reader and the publisher judge a large file alike; fails_when=the bytes right behind the first 1 MiB are looked at, so a file whose looked-at part is text counts as binary in one of them
+test('a NUL right behind the first 1 MiB does not make a new file binary', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-added-')),
+  )
+  context.after(() => removeTestFolder(root))
+  await writeFile(
+    join(root, 'Large.swift'),
+    Buffer.concat([Buffer.alloc(1_048_576, 'a'), Buffer.from([0])]),
+  )
+
+  // Act
+  const isAdded = await isAddedWikiSource(root, 'Large.swift', [])
+
+  // Assert
+  assert.equal(isAdded, true)
+})

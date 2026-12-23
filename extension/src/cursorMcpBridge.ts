@@ -440,17 +440,23 @@ export async function runCursorMcpBridge(
   const checkInterruptedRequests = (): void => {
     if (requestsInFlight > 0) void checkSetupOnStop()
   }
+  // The reads of a switched token run one after another: the last to finish is the last that began, so an old answer never replaces a newer token.
+  let tokenReads: Promise<unknown> = Promise.resolve()
   // Takes over the token the window's server switched to since a refused request's session was opened, so the next session carries it; `false` for any other failure and for every bridge that follows no switch.
   const hasTakenSwitchedToken = async (
     error: unknown,
     refused: string,
   ): Promise<boolean> => {
     if (!followsTokenSwitch || !isRefusal(error)) return false
-    const next = await readSwitchedToken(
-      descriptorPath,
-      { ...descriptor, token: refused },
-      connectTimeoutMs,
+    const read = tokenReads.then(() =>
+      readSwitchedToken(
+        descriptorPath,
+        { ...descriptor, token: refused },
+        connectTimeoutMs,
+      ),
     )
+    tokenReads = read.catch(() => undefined)
+    const next = await read
     if (next === undefined) return false
     token = next
     return true
