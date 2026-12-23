@@ -17,13 +17,14 @@ import {
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
+import type { LldbTestEntry } from './utils/lldbBreakpointTables'
 import type { LldbRunProfile } from './utils/lldbRunWords'
 import {
   LldbSessionGate,
   type LldbGateNotice,
   type LldbGateStop,
 } from './utils/lldbSessionGate'
-import { type LldbTestEntry, LldbTestScope } from './utils/lldbTestScope'
+import { LldbTestScope } from './utils/lldbTestScope'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
@@ -99,6 +100,8 @@ export type ExpectedLldbLaunch = {
     entry: LldbTestEntry
     /** The program reached the test; `functionName` is the function that holds the test's body. */
     onEntered(functionName: string): void
+    /** A declared stop was hit on a thread that does not hold the test's body, while another one does; it was not shown. */
+    onUnattributedHit(stopIndex: number): void
     /** Whether the learner has a breakpoint of their own on the line of this stop. */
     hasLearnerBreakpoint(stopIndex: number): boolean
   }
@@ -527,6 +530,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         ...expected.testScope,
         send: (request) => this.proc.writeStdin(encodeDapMessage(request)),
         deliver: (message) => this.deliverMessage(message),
+        takeRequest: (request) => this.handleRequest(request),
+        isPaused: () => this.gate.isPaused(),
         onWithdrawn: () => this.settleHeldConfigurationDone(),
         fail: (reason) => this.failStream(reason),
       })
@@ -555,6 +560,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
    * @example this.handleRequest({ seq: 9, type: 'request', command: 'next', arguments: { threadId: 1 } }) // forwarded; the pause is reserved until lldb-dap answers
    */
   private handleRequest(request: DebugProtocol.Request): void {
+    // Nothing may move the program while the test scope judges a stop; the request comes again right after.
+    if (this.testScope?.holdsBack(request)) return
     const refusal = this.refusalOf(request)
     // A refused request never reaches lldb-dap, and the owner never counts it as sent.
     if (refusal) {
@@ -577,8 +584,11 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       return
     }
     this.expected.onDapRequest?.(admission.request)
-    if (this.testScope?.admitRequest(admission.request) ?? true)
-      this.proc.writeStdin(encodeDapMessage(admission.request))
+    this.proc.writeStdin(
+      encodeDapMessage(
+        this.testScope?.admitRequest(admission.request) ?? admission.request,
+      ),
+    )
     // A request that ends the session refuses a held `configurationDone` at once.
     this.settleHeldConfigurationDone()
   }

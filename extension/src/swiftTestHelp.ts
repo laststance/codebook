@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
+  LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS,
   REPOSITORY_RUN_TIMEOUT_MS,
   SWIFT_COMMAND_RECORD_TIMEOUT_MS,
   SWIFT_REPLAY_MAX_ELEMENTS,
@@ -24,7 +25,7 @@ function swiftTestSaveHelp() {
     recorded: [
       "The project's command, the test's name, file and line, the number of Swift files compiled, and the versions of Swift and lldb-dap.",
       'Each output line of the program, with secrets masked, private folders hidden and terminal colors left out. The debugger hands over standard error together with standard output, so a line reads as standard output.',
-      `At each declared stop: the executed source, up to 16 stack frames, and the locals of the stopped function with the fields of structs, classes and enums and the first ${SWIFT_REPLAY_MAX_ELEMENTS} elements of collections. A caller keeps its name and place, no values.`,
+      `At each declared stop: the executed source, up to 16 stack frames, and the locals of the stopped function with the fields of structs, classes and enums and the first ${SWIFT_REPLAY_MAX_ELEMENTS} elements of collections. A caller keeps its name and place, no values. A required value the debugger answers with \`<error: …>\` counts as unavailable.`,
       "The end: whether the test was reached, in which function, the program's exit code and the output lines that hold the test's name; or that the run was stopped or failed.",
     ],
     complete:
@@ -66,8 +67,10 @@ export function swiftTestHelp() {
     ],
     test: [
       "`testLine` is the first statement inside the test's body, not the line that opens the closure or function. The program pauses there unseen, and Codebook reads which function holds it: `swiftTest.testFunction` in the run resource. It is the proof of the test that paused; tell the learner its name.",
-      `\`testName\` is copied from the source, on \`testLine\` or at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above it. Prefer the id the program prints: \`swiftTest.result.testLines\` quotes the output lines that hold it.`,
-      'A declared stop counts only while that function is on a stack. A stop only other tests reach reads as not reached. The part of an `async` test after its first `await` is not followed.',
+      `\`testName\` is copied from the source, from where the test that holds \`testLine\` begins, at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above it; the name of another test is refused before the learner is asked. Prefer the id the program prints: \`swiftTest.result.testLines\` quotes the output lines that hold it.`,
+      "A declared stop is the test's only when that function is on the stopped thread's own stack, below the stopped line. A stop only other tests reach reads as not reached.",
+      `Work the test hands to another thread (a dispatch queue, a \`Task\`, an operation queue) runs without that function on its stack, and so does another test that runs at the same time; the debugger cannot tell them apart. Such a hit is passed without a pause and without values, and counted in \`swiftTest.unattributedHits\` (\`stopIndex\`, \`hits\`), also in \`swiftTest.result\`. After ${LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS} of them the declared stops are taken back. Tell the learner, and put a stop where the test itself calls the code or reads the outcome.`,
+      'An `async` test is followed up to its first `await`; what it runs after that is not.',
     ],
     confirmation: [
       'Before the command starts, the learner is asked in an editor dialog that names the command and the test. The run reads `confirming`; tell the learner to answer there. The chat cannot answer it, and another start is refused with `BUSY` meanwhile.',

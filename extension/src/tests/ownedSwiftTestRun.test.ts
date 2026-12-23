@@ -26,6 +26,8 @@ class RunningDebugger extends FakeRustDebugger {
   ): Promise<void> {
     await super.launch(input, signal)
     input.onTestEntered?.('closure #2 in main')
+    input.onUnattributedHit?.(0)
+    input.onUnattributedHit?.(0)
     const program = spawn(input.executable, [...(input.args ?? [])], {
       cwd: input.cwd,
       env: input.environment,
@@ -217,6 +219,7 @@ test(
       testFunction: 'closure #2 in main',
       exitCode: 0,
       testLines: ['ok P2 a discount cuts the price'],
+      unattributedHits: [{ stopIndex: 0, hits: 2 }],
     })
     assert.equal(launched.runProfile, 'swift-test')
     assert.equal(launched.cwd, repository.root)

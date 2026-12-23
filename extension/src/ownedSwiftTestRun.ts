@@ -31,6 +31,7 @@ import { checkProbedSwiftToolchain } from './utils/checkProbedSwiftToolchain'
 import { compileSwiftCommandRecorder } from './utils/compileSwiftCommandRecorder'
 import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createSwiftTestLineFinder } from './utils/createSwiftTestLineFinder'
+import { isLldbErrorValue } from './utils/isLldbErrorValue'
 import { OwnedProcessTrees } from './utils/ownedProcessTrees'
 import {
   planSwiftTestExecution,
@@ -90,6 +91,8 @@ export class OwnedSwiftTestRun
   private privateFolder?: string
   private history?: SwiftTestHistorySink
   private testFunction?: string
+  /** Hits by stop index, in the order of their first hit. */
+  private readonly unattributedHits = new Map<number, number>()
   private result?: SwiftTestResult
 
   constructor(private readonly deps: OwnedSwiftTestRunDependencies) {
@@ -140,7 +143,19 @@ export class OwnedSwiftTestRun
       testName,
       testLine,
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
+      ...this.unattributedHitFields(),
       ...(this.result ? { result: this.result } : {}),
+    }
+  }
+
+  /** What the run and its result say about hits nobody can call the test's. */
+  private unattributedHitFields(): Pick<SwiftTestView, 'unattributedHits'> {
+    if (this.unattributedHits.size === 0) return {}
+    return {
+      unattributedHits: [...this.unattributedHits].map(([stopIndex, hits]) => ({
+        stopIndex,
+        hits,
+      })),
     }
   }
 
@@ -286,7 +301,15 @@ export class OwnedSwiftTestRun
             this.testFunction = this.hideRoots(functionName)
             this.listeners.notify()
           },
+          onUnattributedHit: (stopIndex) => {
+            this.unattributedHits.set(
+              stopIndex,
+              (this.unattributedHits.get(stopIndex) ?? 0) + 1,
+            )
+            this.listeners.notify()
+          },
           readableValue: readableSwiftValue,
+          isUnreadableValue: isLldbErrorValue,
           opensLocalsForReplay: true,
         },
       }),
@@ -357,6 +380,7 @@ export class OwnedSwiftTestRun
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
       exitCode,
       testLines: this.testLines.lines(),
+      ...this.unattributedHitFields(),
     }
     this.result = result
     this.tellHistory((history) =>

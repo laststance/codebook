@@ -1,3 +1,5 @@
+import { isLldbErrorValue } from './isLldbErrorValue'
+
 /** LLDB's text of a Swift `Bool`: the stored number, then the word; also as the payload of an optional. */
 const NUMBERED_BOOL = /^(some )?[01] (true|false)$/
 /** A value whose text is a string: nothing inside its quotes is LLDB's. */
@@ -32,7 +34,7 @@ export function readableSwiftValue(
 ): string {
   if (value === 'nil nil') return 'nil'
   if (NULL_ADDRESS.test(value)) return 'nil'
-  if (QUOTED_VALUE.test(value) || value.startsWith('<error:')) return value
+  if (QUOTED_VALUE.test(value) || isLldbErrorValue(value)) return value
   const bool = NUMBERED_BOOL.exec(value)
   if (bool) return `${bool[1] ?? ''}${bool[2]}`
   const text = value

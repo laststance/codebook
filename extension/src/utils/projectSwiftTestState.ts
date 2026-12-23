@@ -33,6 +33,8 @@ export function projectSwiftTestState(input: SwiftTestProjectionInput) {
       testLine,
       /** Which function the debugger saw at `testLine`: the proof of the test that paused. */
       testFunction,
+      /** Hits of declared stops that could be another test's: not recorded, and said so. */
+      unattributedHits: view.unattributedHits,
       result,
     },
   }

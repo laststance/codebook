@@ -237,6 +237,7 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
  * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
+ * @param isUnreadable - Says whether a value's text is the debugger's word that it could not read the value ({@link isLldbErrorValue}); such an inspection is unavailable. Without it every text counts as the value.
  * @returns Captured redacted facts, each display with its private folders hidden and its backslashes and control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
@@ -251,6 +252,7 @@ export async function inspectRustVariables(
   inspections: readonly RepositoryInspection[],
   signal: AbortSignal,
   hideRoots: (text: string) => string = (text) => text,
+  isUnreadable: (value: string) => boolean = () => false,
 ): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
   const allowedScopes = scopes.filter(isAllowedRustScope)
   const read = cachedVariablesReader(requestVariables, signal)
@@ -259,7 +261,11 @@ export async function inspectRustVariables(
   for (const inspection of inspections) {
     signal.throwIfAborted()
     const match = await walkRustPath(read, allowedScopes, inspection.path)
-    const fact = factOf(inspection, match, hideRoots)
+    const isMissing =
+      inspection.mode === 'value' &&
+      match?.kind === 'variable' &&
+      isUnreadable(match.variable.value)
+    const fact = isMissing ? undefined : factOf(inspection, match, hideRoots)
     if (fact) facts.push(fact)
     // A required inspection the frame cannot read is reported; an optional one is left out.
     else if (inspection.required)

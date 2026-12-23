@@ -1,6 +1,6 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
-import { type FakeDapScript, FakeLldbDap } from './fakeLldbDap'
+import { dapFrame, type FakeDapScript, FakeLldbDap } from './fakeLldbDap'
 
 /** One frame of a running program. */
 type ProgramFrame = { name: string; path: string; line: number }
@@ -10,6 +10,8 @@ export type ProgramStep = {
   stack: ProgramFrame[]
   /** The executing thread; 1 by default. */
   thread?: number
+  /** Lines other threads execute at the same moment, so one stop of the process can hold several breakpoints; each is reported after the one before it. */
+  together?: Array<{ thread: number; stack: ProgramFrame[] }>
   /** What other threads hold meanwhile. */
   otherStacks?: Record<number, ProgramFrame[]>
   /** The program waits before this line until the test calls {@link FakeManyTestsProgram.goOn}. */
@@ -27,6 +29,7 @@ export class FakeManyTestsProgram extends FakeLldbDap {
   private hasGoneOn = false
   /** Commands of the debugger's own that stay unanswered. */
   readonly unanswered = new Set<string>()
+  private readonly held: DebugProtocol.Request[] = []
 
   constructor(
     environment: NodeJS.ProcessEnv,
@@ -47,8 +50,22 @@ export class FakeManyTestsProgram extends FakeLldbDap {
     ) as DebugProtocol.Request
     if (this.unanswered.has(request.command)) {
       this.requests.push(request)
+      this.held.push(request)
       return
     }
+    this.answerRequest(request, data)
+  }
+
+  /** Answers the requests that stayed unanswered, and every later one at once. */
+  answerHeld(): void {
+    this.unanswered.clear()
+    for (const request of this.held.splice(0)) {
+      this.requests.splice(this.requests.indexOf(request), 1)
+      this.answerRequest(request, dapFrame(request))
+    }
+  }
+
+  private answerRequest(request: DebugProtocol.Request, data: Buffer): void {
     switch (request.command) {
       case 'setBreakpoints':
         this.requests.push(request)
@@ -56,6 +73,7 @@ export class FakeManyTestsProgram extends FakeLldbDap {
         return
       case 'configurationDone':
       case 'continue':
+      case 'next':
         this.requests.push(request)
         this.reply(request, { allThreadsContinued: true })
         this.event('continued', { allThreadsContinued: true })
@@ -79,6 +97,11 @@ export class FakeManyTestsProgram extends FakeLldbDap {
   /** Lets a program that waits before a line go on. */
   goOn(): void {
     this.hasGoneOn = true
+    this.run()
+  }
+
+  /** Resumes a paused program without a word, as a command of the learner in the Debug Console does. */
+  resumeUnreported(): void {
     this.run()
   }
 
@@ -124,15 +147,21 @@ export class FakeManyTestsProgram extends FakeLldbDap {
       if (next.waits && !this.hasGoneOn) return
       this.position += 1
       this.hasGoneOn = false
-      const [top] = next.stack
-      const id = top && this.armed.get(top.path)?.get(top.line)
-      if (id === undefined) continue
-      this.event('stopped', {
-        reason: 'breakpoint',
-        threadId: next.thread ?? 1,
-        hitBreakpointIds: [id],
-        allThreadsStopped: true,
+      const hits = [
+        { thread: next.thread ?? 1, stack: next.stack },
+        ...(next.together ?? []),
+      ].flatMap(({ thread, stack: [top] }) => {
+        const id = top && this.armed.get(top.path)?.get(top.line)
+        return id === undefined ? [] : [{ thread, id }]
       })
+      if (hits.length === 0) continue
+      for (const { thread, id } of hits)
+        this.event('stopped', {
+          reason: 'breakpoint',
+          threadId: thread,
+          hitBreakpointIds: [id],
+          allThreadsStopped: true,
+        })
       return
     }
   }
@@ -142,7 +171,14 @@ export class FakeManyTestsProgram extends FakeLldbDap {
     const others = Object.entries(step?.otherStacks ?? {}).map(
       ([id, stack]) => [Number(id), stack] as const,
     )
-    return new Map([[step?.thread ?? 1, step?.stack ?? []] as const, ...others])
+    const together = (step?.together ?? []).map(
+      ({ thread, stack }) => [thread, stack] as const,
+    )
+    return new Map([
+      [step?.thread ?? 1, step?.stack ?? []] as const,
+      ...together,
+      ...others,
+    ])
   }
 
   private framesOf(request: DebugProtocol.Request) {

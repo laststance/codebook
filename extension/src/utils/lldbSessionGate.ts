@@ -121,6 +121,17 @@ const MOVING_REQUESTS = new Set([
   'restartFrame',
 ])
 
+/**
+ * Says whether a request resumes or moves the program from a pause.
+ * Called by {@link LldbSessionGate} to reserve the pause, and by {@link LldbTestScope} to hold such a request back while a stop is judged.
+ * @param command - The request's command.
+ * @returns `true` for `continue`, every step and a jump.
+ * @example movesProgram('stepIn') // => true
+ */
+export function movesProgram(command: string): boolean {
+  return MOVING_REQUESTS.has(command)
+}
+
 /** Requests that end the session: the debuggee is killed or detached, so nothing is resumed through it any more. */
 const ENDING_REQUESTS = new Set(['disconnect', 'terminate'])
 
@@ -297,7 +308,7 @@ export class LldbSessionGate {
     if (codebookScopeFrame)
       return this.admitCodebookScopeRead(request, codebookScopeFrame)
     const notices: LldbGateNotice[] = []
-    if (MOVING_REQUESTS.has(request.command)) this.reserveFor(request.seq)
+    if (movesProgram(request.command)) this.reserveFor(request.seq)
     else if (ENDING_REQUESTS.has(request.command)) this.endDebuggee(notices)
     else if (request.command === 'evaluate')
       notices.push(...this.takeAt(request))
@@ -338,6 +349,16 @@ export class LldbSessionGate {
     return (
       this.debuggee.kind === 'paused' && this.debuggee.generation === generation
     )
+  }
+
+  /**
+   * Says whether a pause the editor was told of stands, whoever it belongs to.
+   * Called through {@link InlineLldbDebugAdapter} by {@link LldbTestScope} before it lets the program go on past a stop it showed nobody.
+   * @returns `true` from a `stopped` that passed the gate until something resumed the program.
+   * @example gate.isPaused() // => false once lldb-dap answered the learner's `continue`
+   */
+  isPaused(): boolean {
+    return this.debuggee.kind === 'paused'
   }
 
   /**

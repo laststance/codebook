@@ -376,7 +376,12 @@ export abstract class OwnedLldbRunBase<
     /** What a program that runs many tests, or a language with its own value texts, adds to the launch. */
     language?: Pick<
       RustLldbLaunchInput,
-      'testEntry' | 'onTestEntered' | 'readableValue' | 'opensLocalsForReplay'
+      | 'testEntry'
+      | 'onTestEntered'
+      | 'onUnattributedHit'
+      | 'readableValue'
+      | 'isUnreadableValue'
+      | 'opensLocalsForReplay'
     >
   }): RustLldbLaunchInput {
     return {

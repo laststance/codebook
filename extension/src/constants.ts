@@ -2467,6 +2467,8 @@ export const LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ = 1_000_000_000
 export const LLDB_TEST_SCOPE_STACK_LEVELS = 1_024
 /** How many threads are searched for the test's body when the paused one does not hold it. */
 export const LLDB_TEST_SCOPE_MAX_THREADS = 64
+/** How many hits on threads without the test's body are looked at before the declared stops are taken back: each one pauses the program for a moment, and work spread over threads can reach a line thousands of times. */
+export const LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS = 100
 /** How many of a collection's first elements a swift-test replay records. */
 export const SWIFT_REPLAY_MAX_ELEMENTS = 16
 /** How many levels below a local a swift-test replay opens: a struct's fields, their fields, and once more for the entries of a dictionary. */

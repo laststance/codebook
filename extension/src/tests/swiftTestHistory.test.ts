@@ -67,6 +67,7 @@ test('a recorded Swift test run is a complete replay that names the build by ver
       testFunction: 'closure #2 in price tests',
       exitCode: 0,
       testLines: ['ok P2 a discount cuts the price (/private/build-folder/x)'],
+      unattributedHits: [{ stopIndex: 0, hits: 2 }],
     },
     stopsReached: [0, 1],
     stopsNotReached: [],
@@ -85,6 +86,9 @@ test('a recorded Swift test run is a complete replay that names the build by ver
   assert.equal(target?.type === 'target' && target.sourceFileCount, 2)
   assert.deepEqual(end?.type === 'end' && end.result?.testLines, [
     'ok P2 a discount cuts the price (<private>/x)',
+  ])
+  assert.deepEqual(end?.type === 'end' && end.result?.unattributedHits, [
+    { stopIndex: 0, hits: 2 },
   ])
   assert.equal(JSON.stringify(entries).includes('/private/build-folder'), false)
   assert.equal(JSON.stringify(entries).includes(homedir()), false)
@@ -106,6 +110,16 @@ test('the end of a Swift test replay gives the exit code, what the program print
     },
     stopsNotReached: [1],
   }
+  const shared = {
+    kind: 'exited' as const,
+    result: {
+      testReached: true,
+      exitCode: 0,
+      testLines: [],
+      unattributedHits: [{ stopIndex: 1, hits: 3 }],
+    },
+    stopsNotReached: [],
+  }
   const missed = {
     kind: 'exited' as const,
     result: { testReached: false, exitCode: 0, testLines: [] },
@@ -119,6 +133,10 @@ test('the end of a Swift test replay gives the exit code, what the program print
     state: 'Test program exited with code 1',
     note: 'The program printed about this test: NOT OK P2 a discount cuts the price Stops not reached: 2.',
   })
+  assert.equal(
+    describeSwiftTestEndRegion(shared).note,
+    'Stop 2 was hit 3 times on a thread that did not hold the test, while the test ran. Codebook cannot tell whose work that was, so it recorded no values there.',
+  )
   assert.equal(
     describeSwiftTestEndHeadline(missed),
     'Test program exited with code 0 without reaching the test',

@@ -82,6 +82,20 @@ const swiftTestResultSchema = z.strictObject({
   testLines: z
     .array(z.string().max(SWIFT_TEST_RESULT_LINE_CHARS))
     .max(SWIFT_TEST_RESULT_LINES),
+  unattributedHits: z
+    .array(
+      z.strictObject({
+        stopIndex: z
+          .number()
+          .int()
+          .min(0)
+          .max(CONFIGURED_OBSERVATION_LIMIT - 1),
+        hits: z.number().int().positive(),
+      }),
+    )
+    .min(1)
+    .max(CONFIGURED_OBSERVATION_LIMIT)
+    .optional(),
 })
 
 const swiftTestEndEntrySchema = z

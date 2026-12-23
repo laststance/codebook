@@ -101,6 +101,10 @@ export type RustLldbLaunchInput = {
   readableValue?(value: string, type: string | undefined): string
   /** The program reached {@link RustLldbLaunchInput.testEntry}; `functionName` is the function that holds the test's body. */
   onTestEntered?(functionName: string): void
+  /** A declared stop was hit on a thread without the test's body while the test ran, and the program went on. */
+  onUnattributedHit?(stopIndex: number): void
+  /** Whether a value's text says that the debugger could not read it; without it every text counts as the value. */
+  isUnreadableValue?(value: string): boolean
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
   /** The test paused at a declared stop and its values were read. */
   onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
@@ -880,6 +884,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         // Its work is done: the editor shows the declared stops alone.
         if (entry.isTestEntry && !entry.removed) this.takeBack(entry)
       },
+      onUnattributedHit: (stopIndex) => input.onUnattributedHit?.(stopIndex),
       hasLearnerBreakpoint: (stopIndex) => {
         const stop = this.bindings.find(
           (binding) => binding.stop.index === stopIndex,
@@ -1850,6 +1855,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         inspections,
         signal,
         this.launchInput?.hideRoots,
+        this.launchInput?.isUnreadableValue,
       )
     } catch (error) {
       if (error instanceof ScopeFrameChangedError)

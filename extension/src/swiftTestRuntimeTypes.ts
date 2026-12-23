@@ -52,7 +52,12 @@ export type SwiftTestResult = {
   exitCode: number | null
   /** The output lines that hold the test's name, as shown. */
   testLines: string[]
+  /** The hits of declared stops that Codebook could not call the test's ({@link SwiftUnattributedHits}); absent without one. */
+  unattributedHits?: SwiftUnattributedHits[]
 }
+
+/** How often a declared stop was hit on a thread that did not hold the test's body, while another thread did: work the test handed on, or another test that ran at the same time. Such a hit is no pause and records no value. */
+type SwiftUnattributedHits = { stopIndex: number; hits: number }
 
 /** How a run ended, as it tells its history. */
 export type SwiftTestEnd =
@@ -91,6 +96,8 @@ export type SwiftTestView = {
   pause?: LldbRunPause
   heldPause?: LldbRunHeldPause
   captures: LldbRunCapture[]
+  /** The hits so far of declared stops that Codebook could not call the test's; absent without one. */
+  unattributedHits?: SwiftUnattributedHits[]
   /** Set once the program exited by itself. */
   result?: SwiftTestResult
   /** The run's own failure, never a failing test. */

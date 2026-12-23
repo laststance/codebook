@@ -86,6 +86,37 @@ test('the recovery texts, the README and the saved replay know the same reasons 
   assert.ok(rowOf('SWIFT_TEST_NOT_CONFIRMED').length > 0)
 })
 
+// Protects: a learner and a chat know why code on a dispatch queue, in a Task or after an await shows no pause, instead of taking it for code that never ran.
+test('the README, the help and the skill say what happens to stops on other threads and after an await', async () => {
+  // Arrange
+  const texts = {
+    readme: await readPackaged('README.md'),
+    help: swiftTestHelp().test.join(' '),
+    skill: await readPackaged(
+      'skills',
+      'codebook',
+      'references',
+      'test-extension-script-runs.md',
+    ),
+  }
+
+  // Act
+  const missing = Object.entries(texts).flatMap(([place, text]) =>
+    [
+      'swiftTest.unattributedHits',
+      'dispatch queue',
+      '`Task`',
+      'up to its first `await`',
+    ]
+      .filter((phrase) => !text.includes(phrase))
+      .map((phrase) => `${place}: ${phrase}`),
+  )
+
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.match(texts.help, /After 100 of them the declared stops are taken/)
+})
+
 // Protects: a chat that follows the help can write a declaration the start accepts.
 test('the swift-test help carries the declaration schema and an example that names every required field', () => {
   // Arrange

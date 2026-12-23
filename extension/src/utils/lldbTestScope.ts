@@ -3,20 +3,17 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 import {
   LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ,
   LLDB_TEST_SCOPE_MAX_THREADS,
+  LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS,
   LLDB_TEST_SCOPE_STACK_LEVELS,
   MILLISECONDS_PER_SECOND,
   RUST_LLDB_INSPECTION_TIMEOUT_MS,
 } from '../constants'
 
-import { type LldbGateStop, plainEntryPosition } from './lldbSessionGate'
-
-/** The first statement of the test's body, among the stops of the launch. */
-export type LldbTestEntry = {
-  /** Its index in the launch's stops. */
-  readonly stopIndex: number
-  /** Whether it is there for the scope alone; `false` when the chat declared a stop on the same line, whose pause is shown. */
-  readonly isHidden: boolean
-}
+import {
+  LldbBreakpointTables,
+  type LldbTestEntry,
+} from './lldbBreakpointTables'
+import { type LldbGateStop, movesProgram } from './lldbSessionGate'
 
 /** What {@link LldbTestScope} acts through; {@link InlineLldbDebugAdapter} supplies it. */
 type LldbTestScopePort = {
@@ -26,10 +23,16 @@ type LldbTestScopePort = {
   send(request: DebugProtocol.Request): void
   /** Hands a message of `lldb-dap` to the gate, the owner and the editor. */
   deliver(message: DebugProtocol.ProtocolMessage): void
+  /** Takes a request of the editor that was held back, as if it arrived now. */
+  takeRequest(request: DebugProtocol.Request): void
+  /** Whether a pause the editor was told of stands ({@link LldbSessionGate.isPaused}). */
+  isPaused(): boolean
   /** The declared stops are withdrawn: the program may be let go. */
   onWithdrawn(): void
   /** The program reached the test's body; `functionName` is the body's name in the debugger. */
   onEntered(functionName: string): void
+  /** A declared stop was hit on a thread that does not hold the test's body, while another thread does. */
+  onUnattributedHit(stopIndex: number): void
   /** Whether the learner has a breakpoint of their own on a stop's line: a pause there is theirs, and it is never withdrawn. */
   hasLearnerBreakpoint(stopIndex: number): boolean
   /** The session cannot be followed any more. */
@@ -38,20 +41,18 @@ type LldbTestScopePort = {
   requestTimeoutMs?: number
 }
 
-/** The latest `setBreakpoints` of one stop's file, as the editor sent it, with the answer the editor got. */
-type SentFile = {
-  seq: number
-  source: DebugProtocol.Source
-  entries: readonly DebugProtocol.SourceBreakpoint[]
-  answer: readonly DebugProtocol.Breakpoint[]
-}
-
 /** A `stopped` event as the scope reads it. */
 type BreakpointStop = {
   threadId: number
-  /** The ids the editor knows. */
-  hitIds: readonly number[]
+  /** The launch's stop of each breakpoint hit; `undefined` for one that is no stop. */
+  stops: ReadonlyArray<number | undefined>
 }
+
+/** The function that holds the test's body, as the debugger names it, with its file: two files can hold functions of one name. */
+type TestBody = { name: string; path: string | undefined }
+
+/** Requests that wait while a stop is judged, beside those that move the program: a pause asked of a stopped program is lost, and a Debug Console command can resume it. */
+const HELD_REQUESTS: ReadonlySet<string> = new Set(['pause', 'evaluate'])
 
 /** Thrown into a waiting request when the program or the session ended first. */
 class SessionEndedError extends Error {
@@ -72,34 +73,27 @@ function isEvent(
   )
 }
 
-/** Gives an event another body. */
-function withBody(
-  event: DebugProtocol.Event,
-  body: Record<string, unknown>,
-): DebugProtocol.Event {
-  return { ...event, body }
-}
-
-/** Reads a stop at breakpoints on a known thread; any other pause (a step, a signal, the learner's Pause) is not the scope's. */
-function breakpointStopOf(
-  message: DebugProtocol.ProtocolMessage,
-): BreakpointStop | undefined {
-  if (!isEvent(message, 'stopped')) return undefined
-  const body = message.body as DebugProtocol.StoppedEvent['body'] | undefined
-  if (
-    body?.reason !== 'breakpoint' ||
-    typeof body.threadId !== 'number' ||
-    !Array.isArray(body.hitBreakpointIds)
-  )
-    return undefined
-  return { threadId: body.threadId, hitIds: body.hitBreakpointIds }
+/** Gives a stop that Codebook would have passed as a pause of nobody's breakpoint, so no one takes it for a declared stop of the test. */
+function withoutHits(event: DebugProtocol.Event): DebugProtocol.Event {
+  return {
+    ...event,
+    body: {
+      ...(event.body as DebugProtocol.StoppedEvent['body']),
+      hitBreakpointIds: [],
+    },
+  }
 }
 
 /**
- * Keeps the declared stops of a `codebook-lldb` session to one test of a program that runs many: the stops are armed only once the program reached the test's first statement, and a stop is shown only while the test's body is on a stack.
+ * Keeps the declared stops of a `codebook-lldb` session to one test of a program that runs many: the stops are armed only once the program reached the test's first statement, and a stop is the test's only when the function that holds the test's body is on the stopped thread's own stack.
  *
- * Why it exists: a Swift program that holds its own tests has no common way to choose one, so every test runs and another one can reach a declared line first, or later. A pause there would be explained as the declared test's.
- * It stands between `lldb-dap` and the session's gate ({@link LldbSessionGate}). The gate first sees every stop bound; the scope then withdraws the declared ones, lets the program run, reads the name of the function it pauses in at the test's first statement, arms the stops and continues. The editor sees none of this: the scope's own requests and answers stay here, and breakpoint ids that changed are given back as the editor knows them.
+ * Why it exists: a Swift program that holds its own tests has no common way to choose one, so every test runs and another one can reach a declared line first, later or at the same time. A pause there would be explained as the declared test's.
+ * It stands between `lldb-dap` and the session's gate ({@link LldbSessionGate}). The gate first sees every stop bound; the scope then withdraws the declared ones, lets the program run, reads which function it pauses in at the test's first statement, arms the stops and continues.
+ *
+ * Two things here have more than one owner, and each has one place that decides:
+ * - **Who may resume the program.** `lldb-dap` reports one stop of the process with one event for each thread, and one `continue` resumes them all. So the threads of a stop are judged together ({@link LldbTestScope.judge}), in whatever order they were reported, and Codebook resumes only a stop of which nothing is anyone else's: no thread's stop is shown, the gate holds no pause, and the learner is not stepping. Else the program stays stopped and the editor shows it.
+ * - **What a file's breakpoint table holds.** {@link LldbBreakpointTables} is its one writer.
+ *
  * Created by {@link InlineLldbDebugAdapter} for a launch with a test entry; a launch without one has no scope.
  *
  * @example
@@ -108,25 +102,21 @@ function breakpointStopOf(
  */
 export class LldbTestScope {
   /**
-   * - `binding`: the editor sends its breakpoints, and each request goes on
+   * - `binding`: the editor sends its breakpoints, and the program does not run
    * - `withdrawing`: the declared stops are being taken back
-   * - `waiting`: the program runs, and only the test's first statement can pause it
-   * - `inside`: the test's body was reached, and the declared stops are armed
+   * - `waiting`: the program runs, and of the launch's stops only the test's first statement can pause it
+   * - `inside`: the test's body was reached
    */
   private phase: 'binding' | 'withdrawing' | 'waiting' | 'inside' = 'binding'
-  private bodyName?: string
-  private readonly sentByPath = new Map<string, SentFile>()
-  /** The id `lldb-dap` gave a breakpoint when it was armed again, and the id the editor knows it by. */
-  private readonly knownIds = new Map<number, number>()
-  /** Which stop a breakpoint is, by the id the editor knows. */
-  private readonly stopOfId = new Map<number, number>()
-  /** Stops whose breakpoint the editor took back: a later one on the line is the learner's. */
-  private readonly releasedStops = new Set<number>()
-  /** Whether a stop is being judged; what arrives meanwhile waits in {@link LldbTestScope.waitingMessages}. */
+  private body?: TestBody
+  private readonly tables: LldbBreakpointTables
+  private unattributedHits = 0
+  /** Whether the learner's step is under way: the next stop is where it ended. */
+  private isStepping = false
+  /** Whether a stop is being judged; what `lldb-dap` sends meanwhile waits in {@link LldbTestScope.waitingMessages}. */
   private isJudging = false
   private waitingMessages: DebugProtocol.ProtocolMessage[] = []
-  /** `setBreakpoints` requests of the stops' files that arrived while their stops were withdrawn. */
-  private waitingRequests: DebugProtocol.Request[] = []
+  private heldRequests: DebugProtocol.Request[] = []
   private nextSeq = LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ
   private readonly unanswered = new Map<
     number,
@@ -137,32 +127,39 @@ export class LldbTestScope {
     }
   >()
 
-  constructor(private readonly port: LldbTestScopePort) {}
+  constructor(private readonly port: LldbTestScopePort) {
+    this.tables = new LldbBreakpointTables(port.stops, port.entry, (index) =>
+      port.hasLearnerBreakpoint(index),
+    )
+  }
 
   /**
-   * Takes one request the gate let through: a `setBreakpoints` of a stop's file is kept, and waits while the file's stops are withdrawn, because it would arm them.
+   * Holds back a request that would move the program while a stop is judged, so nothing resumes it under the judgement; it is taken again right after.
+   * Called by {@link InlineLldbDebugAdapter} before anything else sees the request.
+   * @param request - The editor's request.
+   * @returns Whether the request was held back.
+   */
+  holdsBack(request: DebugProtocol.Request): boolean {
+    const { command } = request
+    if (
+      !this.isJudging ||
+      !(movesProgram(command) || HELD_REQUESTS.has(command))
+    )
+      return false
+    this.heldRequests.push(request)
+    return true
+  }
+
+  /**
+   * Takes one request the gate let through.
    * Called by {@link InlineLldbDebugAdapter} before it writes the request.
    * @param request - The editor's request.
-   * @returns Whether the request goes to `lldb-dap` now.
+   * @returns The request to write; a `setBreakpoints` of a stop's file without the stops that are withdrawn.
    */
-  admitRequest(request: DebugProtocol.Request): boolean {
-    if (request.command !== 'setBreakpoints') return true
-    const args = request.arguments as
-      DebugProtocol.SetBreakpointsArguments | undefined
-    const path = args?.source?.path
-    if (!path || !this.port.stops.some((stop) => stop.realPath === path))
-      return true
-    if (this.phase === 'withdrawing' || this.phase === 'waiting') {
-      this.waitingRequests.push(request)
-      return false
-    }
-    this.sentByPath.set(path, {
-      seq: request.seq,
-      source: args.source,
-      entries: args.breakpoints ?? [],
-      answer: [],
-    })
-    return true
+  admitRequest(request: DebugProtocol.Request): DebugProtocol.Request {
+    if (movesProgram(request.command))
+      this.isStepping = request.command !== 'continue'
+    return this.tables.take(request)
   }
 
   /**
@@ -172,8 +169,11 @@ export class LldbTestScope {
   withdrawStops(): void {
     if (this.phase !== 'binding') return
     this.phase = 'withdrawing'
-    this.setStops('withdrawn').then(
-      () => this.finishWithdrawal(),
+    this.armStops(false).then(
+      () => {
+        this.phase = 'waiting'
+        this.port.onWithdrawn()
+      },
       (error: unknown) => this.report(error),
     )
   }
@@ -189,285 +189,218 @@ export class LldbTestScope {
    * @param message - The message as `lldb-dap` sent it.
    */
   receive(message: DebugProtocol.ProtocolMessage): void {
-    if (this.settleOwnRequest(message)) return
+    const known = this.tables.translate(message)
+    if (this.settleOwnRequest(known)) return
     // The program is gone: no answer the scope waits for will come.
-    if (isEvent(message, 'exited', 'terminated')) this.rejectUnanswered()
-    if (this.isJudging) {
-      this.waitingMessages.push(message)
-      return
-    }
-    const known = this.withKnownIds(message)
-    const stop = this.stopToJudge(known)
-    if (stop) void this.judge(known, stop)
-    else this.port.deliver(known)
+    if (isEvent(known, 'exited', 'terminated')) this.rejectUnanswered()
+    if (this.isJudging) this.waitingMessages.push(known)
+    else this.pass(known)
   }
 
   /** Forgets every waiting request; called when the adapter is closed. */
   dispose(): void {
+    this.heldRequests = []
     this.rejectUnanswered()
   }
 
-  private finishWithdrawal(): void {
-    // The learner changed a breakpoint meanwhile: that request goes first and the stops are withdrawn again after its answer.
-    if (this.waitingRequests.length > 0) {
-      this.phase = 'binding'
-      this.sendWaitingRequests()
-      return
-    }
-    this.phase = 'waiting'
-    this.port.onWithdrawn()
+  /** Hands a message on, or begins to judge the stop it reports. */
+  private pass(message: DebugProtocol.ProtocolMessage): void {
+    if (this.phase !== 'binding' && isEvent(message, 'stopped'))
+      void this.judge(message)
+    else this.port.deliver(message)
   }
 
-  /** Sends the editor's requests that waited, as if they arrived now. */
-  private sendWaitingRequests(): void {
-    for (const request of this.waitingRequests.splice(0))
-      if (this.admitRequest(request)) this.port.send(request)
-  }
-
-  /** The stop the scope must judge before anyone sees it: one at a declared stop or at the test's first statement. */
-  private stopToJudge(
-    message: DebugProtocol.ProtocolMessage,
-  ): BreakpointStop | undefined {
-    const stop = breakpointStopOf(message)
-    if (!stop || this.phase === 'binding') return undefined
-    return stop.hitIds.some((id) => this.stopOfId.has(id)) ? stop : undefined
-  }
-
-  /** Judges one stop, then shows it or lets the program go on, and hands on what waited. */
-  private async judge(
-    message: DebugProtocol.ProtocolMessage,
-    stop: BreakpointStop,
-  ): Promise<void> {
+  /**
+   * Judges one stop of the process, whichever of its threads was reported first, then shows it or lets the program go on.
+   * Called by {@link LldbTestScope.pass} for the first `stopped` event of a stop.
+   */
+  private async judge(first: DebugProtocol.Event): Promise<void> {
     this.isJudging = true
     try {
-      const isShown = await this.isShown(stop)
-      // Another thread that stopped with this one is the learner's to see, and one `continue` would resume both.
-      const isShared = this.waitingMessages.some((waiting) =>
-        isEvent(waiting, 'stopped'),
-      )
-      if (isShown || isShared) this.port.deliver(message)
-      else await this.request('continue', { threadId: stop.threadId })
+      // The answer comes after the stops of the other threads, and after the answer to whatever resumed the program before.
+      const threadIds = await this.threadIds()
+      const passed = new Set<DebugProtocol.ProtocolMessage>()
+      const judged = new Set<DebugProtocol.ProtocolMessage>()
+      const nextStop = (): DebugProtocol.Event | undefined =>
+        [first, ...this.waitingMessages].find(
+          (message): message is DebugProtocol.Event =>
+            isEvent(message, 'stopped') && !judged.has(message),
+        )
+      for (let stop = nextStop(); stop; stop = nextStop()) {
+        judged.add(stop)
+        if (!(await this.isShown(stop, threadIds))) passed.add(stop)
+      }
+      await this.settleStop(first, passed, judged.size)
     } catch (error) {
       this.report(error)
     }
     this.isJudging = false
-    for (const waiting of this.waitingMessages.splice(0)) this.receive(waiting)
+    this.releaseWaiting()
   }
 
-  /** Says whether a stop at one of the launch's lines is shown: it is the declared test's, or the learner has a breakpoint of their own there. Arms the stops when it is the test's start and withdraws them when the test is over. */
-  private async isShown(stop: BreakpointStop): Promise<boolean> {
+  /**
+   * Shows the stops that are someone's, and resumes the program only when there is none. The one place where Codebook lets a program go on past a stop; nothing is awaited between the decision and the request.
+   * @param first - The event that reported the stop first.
+   * @param passed - The stops nobody asked for.
+   * @param count - How many threads stopped.
+   */
+  private async settleStop(
+    first: DebugProtocol.Event,
+    passed: ReadonlySet<DebugProtocol.ProtocolMessage>,
+    count: number,
+  ): Promise<void> {
+    // In order, so the gate knows of a resume before it hears of the stop after it.
+    for (const message of [first, ...this.waitingMessages.splice(0)])
+      if (!passed.has(message)) this.port.deliver(message)
+    const isShown = passed.size < count
+    const wasStepping = this.isStepping
+    this.isStepping = false
+    if (isShown) return
+    // A pause stands in the editor, or the learner's step ended here: the program is not Codebook's to resume.
+    if (wasStepping || this.port.isPaused()) {
+      this.port.deliver(withoutHits(first))
+      return
+    }
+    const { threadId } = first.body as DebugProtocol.StoppedEvent['body']
+    await this.request('continue', () => ({ threadId }))
+  }
+
+  /** Hands on what waited for the judgement: messages first, then the editor's requests, unless a message began another one. */
+  private releaseWaiting(): void {
+    for (const message of this.waitingMessages.splice(0))
+      if (this.isJudging) this.waitingMessages.push(message)
+      else this.pass(message)
+    if (this.isJudging) return
+    for (const request of this.heldRequests.splice(0))
+      this.port.takeRequest(request)
+  }
+
+  /** Reads a stop at the launch's breakpoints; `undefined` for any other pause (a step, a signal, the learner's Pause or breakpoint). */
+  private launchStopOf(event: DebugProtocol.Event): BreakpointStop | undefined {
+    const body = event.body as DebugProtocol.StoppedEvent['body'] | undefined
+    if (body?.reason !== 'breakpoint' || typeof body.threadId !== 'number')
+      return undefined
+    const stops = (body.hitBreakpointIds ?? []).map((id) =>
+      this.tables.stopOf(id),
+    )
+    return stops.some((index) => index !== undefined)
+      ? { threadId: body.threadId, stops }
+      : undefined
+  }
+
+  /** Says whether one thread's stop is shown: it is the declared test's, or the learner's. Arms the stops when it is the test's start and withdraws them when the test is over. */
+  private async isShown(
+    event: DebugProtocol.Event,
+    threadIds: readonly number[],
+  ): Promise<boolean> {
+    const stop = this.launchStopOf(event)
+    if (!stop) return true
     const { entry } = this.port
-    const stops = stop.hitIds.map((id) => this.stopOfId.get(id))
-    const isLearners = stops.some(
+    const isLearners = stop.stops.some(
       (index) => index === undefined || this.port.hasLearnerBreakpoint(index),
     )
-    const isAtEntry = stops.includes(entry.stopIndex)
-    if (this.phase === 'waiting' && isAtEntry) {
+    if (this.phase === 'waiting' && stop.stops.includes(entry.stopIndex)) {
       await this.enter(stop.threadId)
       return isLearners || !entry.isHidden
     }
     if (isLearners) return true
     // The test's first line was reached again, before the editor took its breakpoint back.
-    if (entry.isHidden && stops.every((index) => index === entry.stopIndex))
+    if (
+      entry.isHidden &&
+      stop.stops.every((index) => index === entry.stopIndex)
+    )
       return false
-    if (await this.isBodyRunning(stop.threadId)) return true
-    await this.setStops('withdrawn')
-    return false
+    return this.isTheTests(stop, threadIds)
   }
 
   /** The program is at the test's first statement: its function is the test's body, and the declared stops are armed. */
   private async enter(threadId: number): Promise<void> {
     const [top] = await this.stackOf(threadId, 1)
     if (!top) throw new Error('lldb-dap gave no frame at the test')
-    this.bodyName = top.name
-    await this.setStops('armed')
+    this.body = { name: top.name, path: top.source?.path }
+    this.tables.isEntryAwaited = false
+    await this.armStops(true)
     this.phase = 'inside'
     this.port.onEntered(top.name)
-    this.sendWaitingRequests()
   }
 
-  /** Says whether the test's body is on the stopped thread's stack, or on another's while it waits for work it started. */
-  private async isBodyRunning(stoppedThreadId: number): Promise<boolean> {
-    if (await this.isBodyOn(stoppedThreadId)) return true
-    const { body } = await this.request('threads', {})
-    const threads =
-      (body as DebugProtocol.ThreadsResponse['body'] | undefined)?.threads ?? []
-    for (const { id } of threads.slice(0, LLDB_TEST_SCOPE_MAX_THREADS))
-      if (id !== stoppedThreadId && (await this.isBodyOn(id))) return true
+  /** Says whether a stop is the test's: only its own stack proves that. The body on another thread's stack proves that both run, not which test the stopped thread works for, so that hit is counted and passed. */
+  private async isTheTests(
+    { threadId, stops }: BreakpointStop,
+    threadIds: readonly number[],
+  ): Promise<boolean> {
+    if (await this.isBodyOn(threadId)) return true
+    if (await this.isBodyOnOneOf(threadIds.filter((id) => id !== threadId))) {
+      this.unattributedHits += 1
+      for (const index of stops)
+        if (index !== undefined) this.port.onUnattributedHit(index)
+      if (this.unattributedHits < LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS)
+        return false
+    }
+    await this.armStops(false)
+    return false
+  }
+
+  private async isBodyOnOneOf(threadIds: readonly number[]): Promise<boolean> {
+    for (const id of threadIds.slice(0, LLDB_TEST_SCOPE_MAX_THREADS))
+      if (await this.isBodyOn(id)) return true
     return false
   }
 
   private async isBodyOn(threadId: number): Promise<boolean> {
     const frames = await this.stackOf(threadId, LLDB_TEST_SCOPE_STACK_LEVELS)
-    return frames.some((frame) => frame.name === this.bodyName)
+    return frames.some(
+      ({ name, source }) =>
+        name === this.body?.name && source?.path === this.body.path,
+    )
   }
 
   private async stackOf(
     threadId: number,
     levels: number,
   ): Promise<DebugProtocol.StackFrame[]> {
-    const { body } = await this.request('stackTrace', {
+    const { body } = await this.request('stackTrace', () => ({
       threadId,
       startFrame: 0,
       levels,
-    })
+    }))
     return (
       (body as DebugProtocol.StackTraceResponse['body'] | undefined)
         ?.stackFrames ?? []
     )
   }
 
+  private async threadIds(): Promise<number[]> {
+    const { body } = await this.request('threads', () => ({}))
+    return (
+      (body as DebugProtocol.ThreadsResponse['body'] | undefined)?.threads ?? []
+    ).map(({ id }) => id)
+  }
+
   /**
-   * Arms or withdraws the declared stops in every file at once, leaving the learner's breakpoints as they are. The test's first statement stays armed until it was reached; a hidden one goes then.
-   * @param state - What the declared stops shall be.
+   * Arms or withdraws the declared stops in every file at once.
    * @throws When `lldb-dap` refuses, or an armed stop is not bound on its line again.
    */
-  private async setStops(state: 'armed' | 'withdrawn'): Promise<void> {
+  private async armStops(areStopsArmed: boolean): Promise<void> {
+    this.tables.areStopsArmed = areStopsArmed
     await Promise.all(
-      [...this.sentByPath].map(([path, sent]) =>
-        this.setStopsOfFile(state, path, sent),
-      ),
+      this.tables
+        .paths()
+        .map((path) =>
+          this.request('setBreakpoints', (seq) =>
+            this.tables.rewrite(path, seq),
+          ),
+        ),
     )
-  }
-
-  private async setStopsOfFile(
-    state: 'armed' | 'withdrawn',
-    path: string,
-    sent: SentFile,
-  ): Promise<void> {
-    const own = this.ownEntries(path, sent.entries)
-    const leftOut = new Set(
-      own
-        .filter(({ stop }) => this.isLeftOut(stop.index, state))
-        .map(({ position }) => position),
-    )
-    const kept = sent.entries
-      .map((_entry, position) => position)
-      .filter((position) => !leftOut.has(position))
-    const { body } = await this.request('setBreakpoints', {
-      source: sent.source,
-      breakpoints: kept.map((position) => sent.entries[position]),
-      sourceModified: false,
-    })
-    const reported =
-      (body as DebugProtocol.SetBreakpointsResponse['body'] | undefined)
-        ?.breakpoints ?? []
-    this.keepIds(sent, kept, reported)
-    for (const { stop, position } of own) {
-      const report = reported[kept.indexOf(position)]
-      const isBound = report?.verified && report.line === stop.line
-      if (!leftOut.has(position) && !isBound)
-        throw new Error(
-          `a stop on line ${stop.line} did not bind a second time`,
-        )
-    }
-  }
-
-  /** Whether a stop's breakpoint is taken back in a state; one that is also the learner's never is. */
-  private isLeftOut(stopIndex: number, state: 'armed' | 'withdrawn'): boolean {
-    if (this.port.hasLearnerBreakpoint(stopIndex)) return false
-    const { entry } = this.port
-    return stopIndex === entry.stopIndex
-      ? entry.isHidden && this.bodyName !== undefined
-      : state === 'withdrawn'
-  }
-
-  /** The launch's stops of one file with the positions of their breakpoints in a request; a stop the editor took back has none. */
-  private ownEntries(
-    path: string,
-    entries: readonly DebugProtocol.SourceBreakpoint[],
-  ): Array<{ stop: LldbGateStop; position: number }> {
-    return this.port.stops
-      .filter(
-        (stop) => stop.realPath === path && !this.releasedStops.has(stop.index),
-      )
-      .map((stop) => ({
-        stop,
-        position: plainEntryPosition(entries, stop.line),
-      }))
-      .filter(({ position }) => position !== -1)
-  }
-
-  /** Remembers under which id the editor knows each breakpoint `lldb-dap` just named. */
-  private keepIds(
-    sent: SentFile,
-    kept: readonly number[],
-    reported: readonly DebugProtocol.Breakpoint[],
-  ): void {
-    kept.forEach((position, index) => {
-      const id = reported[index]?.id
-      const known = sent.answer[position]?.id
-      if (id !== undefined && known !== undefined && id !== known)
-        this.knownIds.set(id, known)
-    })
-  }
-
-  /** Gives a message its breakpoint ids as the editor knows them, and keeps the answer to a stop file's request. */
-  private withKnownIds(
-    message: DebugProtocol.ProtocolMessage,
-  ): DebugProtocol.ProtocolMessage {
-    if (isEvent(message, 'stopped')) {
-      const body = message.body as
-        DebugProtocol.StoppedEvent['body'] | undefined
-      if (!body?.hitBreakpointIds) return message
-      const hitBreakpointIds = body.hitBreakpointIds.map((id) =>
-        this.knownIdOf(id),
-      )
-      return withBody(message, { ...body, hitBreakpointIds })
-    }
-    if (isEvent(message, 'breakpoint')) {
-      const body = message.body as
-        DebugProtocol.BreakpointEvent['body'] | undefined
-      if (body?.breakpoint?.id === undefined) return message
-      const id = this.knownIdOf(body.breakpoint.id)
-      return withBody(message, {
-        ...body,
-        breakpoint: { ...body.breakpoint, id },
-      })
-    }
-    return message.type === 'response'
-      ? this.withKnownAnswer(message as DebugProtocol.Response)
-      : message
-  }
-
-  private knownIdOf(id: number): number {
-    return this.knownIds.get(id) ?? id
-  }
-
-  /** Keeps the answer to the latest request of a stop's file: which breakpoint is which stop, and which stops the editor took back. */
-  private withKnownAnswer(
-    response: DebugProtocol.Response,
-  ): DebugProtocol.Response {
-    const [path, sent] =
-      [...this.sentByPath].find(
-        ([, candidate]) => candidate.seq === response.request_seq,
-      ) ?? []
-    if (path === undefined || !sent || !response.success) return response
-    const body = response.body as DebugProtocol.SetBreakpointsResponse['body']
-    const breakpoints = body.breakpoints.map((breakpoint) =>
-      breakpoint.id === undefined
-        ? breakpoint
-        : { ...breakpoint, id: this.knownIdOf(breakpoint.id) },
-    )
-    sent.answer = breakpoints
-    const own = this.ownEntries(path, sent.entries)
-    for (const { stop, position } of own) {
-      const id = breakpoints[position]?.id
-      if (id !== undefined) this.stopOfId.set(id, stop.index)
-    }
-    for (const stop of this.port.stops)
-      if (
-        stop.realPath === path &&
-        !own.some((entry) => entry.stop.index === stop.index)
-      )
-        this.releasedStops.add(stop.index)
-    return { ...response, body: { ...body, breakpoints } }
+    const line = this.tables.unboundLine()
+    if (line !== undefined)
+      throw new Error(`a stop on line ${line} did not bind a second time`)
   }
 
   /** Sends one request of the scope's own and waits for its answer. */
   private request(
     command: string,
-    args: Record<string, unknown>,
+    argumentsFor: (seq: number) => unknown,
   ): Promise<DebugProtocol.Response> {
     const seq = (this.nextSeq += 1)
     const timeoutMs =
@@ -482,7 +415,12 @@ export class LldbTestScope {
         )
       }, timeoutMs)
       this.unanswered.set(seq, { resolve, reject, timer })
-      this.port.send({ seq, type: 'request', command, arguments: args })
+      this.port.send({
+        seq,
+        type: 'request',
+        command,
+        arguments: argumentsFor(seq),
+      })
     })
   }
 

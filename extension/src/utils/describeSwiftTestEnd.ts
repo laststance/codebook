@@ -33,8 +33,20 @@ export function describeSwiftTestEndHeadline(
   return testReached ? exit : `${exit} without reaching the test`
 }
 
+/** Words the hits that could be another test's, for the learner who sees a stop hit and no value; empty without one. Called by {@link describeSwiftTestEndRegion}. @example unattributedHitsNote([{ stopIndex: 0, hits: 3 }]) // => 'Stop 1 was hit 3 times on a thread that did not hold the test, …' */
+function unattributedHitsNote(
+  hits: NonNullable<SwiftTestEndEntry['result']>['unattributedHits'] = [],
+): string {
+  return hits
+    .map(
+      ({ stopIndex, hits: count }) =>
+        `Stop ${stopIndex + 1} was hit ${count === 1 ? 'once' : `${count} times`} on a thread that did not hold the test, while the test ran. Codebook cannot tell whose work that was, so it recorded no values there.`,
+    )
+    .join(' ')
+}
+
 /**
- * Words what the Application pane says at the end of a Swift test replay: the headline, what the program printed about the test, and the stops not reached.
+ * Words what the Application pane says at the end of a Swift test replay: the headline, what the program printed about the test, the stops not reached, and the hits that could be another test's.
  * Called through {@link describeRunEndRegion}.
  * @param end - The run's `end` entry.
  * @returns The state line and the note under it, absent when there is nothing to add.
@@ -50,6 +62,7 @@ export function describeSwiftTestEndRegion(end: SwiftTestEndWords): {
   const notes = [
     ...(printed ? [`The program printed about this test: ${printed}`] : []),
     rustStopsNotReachedNote(end.stopsNotReached) ?? '',
+    unattributedHitsNote(end.result?.unattributedHits),
   ].filter((note) => note !== '')
   return {
     state: describeSwiftTestEndHeadline(end),

@@ -622,5 +622,9 @@ export async function fakeLldbEditor(
     sendBreakpointsOf: (path: string): void => {
       if (activeSession) void sendBreakpointsOf(activeSession.adapter, path)
     },
+    /** Sends a request of the learner to the running session, as a button of the debug toolbar does. */
+    learnerRequest: (command: string, args?: unknown): void => {
+      if (activeSession) void request(activeSession.adapter, command, args)
+    },
   }
 }
