@@ -31,3 +31,20 @@ test('a generation’s broken watch names the generation and Open LLM Wiki in Br
     'Codebook stopped watching the generation because of an error (EIO: i/o error). The VS Code chat was not stopped and can still publish: let it finish (Codebook: Open LLM Wiki in Browser opens the Wiki once it has), or stop it in the chat.',
   )
 })
+
+// Value: protects=a learner whose Wiki is written by the Claude Code extension or Devin Local when Codebook's watch breaks off: the sentence names the panel that still works; fails_when=it sends them to a VS Code chat that never got the request
+test('a broken watch of a request placed in a panel names that panel', () => {
+  // Act
+  const update = describeBrokenWikiWatch('EIO', 'update', 'Claude Code')
+  const generation = describeBrokenWikiWatch('EIO', 'generate', 'Devin Local')
+
+  // Assert
+  assert.match(
+    update,
+    / Claude Code was not stopped and can still publish: .* or stop it in Claude Code\.$/,
+  )
+  assert.match(
+    generation,
+    / Devin Local was not stopped and can still publish: .* or stop it in Devin Local\.$/,
+  )
+})

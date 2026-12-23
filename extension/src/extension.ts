@@ -4407,7 +4407,11 @@ export function activate(
     } catch (error) {
       // The watch broke off, not the chat: the end says so, and the next press is held back as after a stopped watch, so no second chat starts beside the first.
       return {
-        failure: describeBrokenWikiWatch(thrownMessage(error), run.kind),
+        failure: describeBrokenWikiWatch(
+          thrownMessage(error),
+          run.kind,
+          wikiDraftChatOf(run.host),
+        ),
         isFailureCodebookSentence: true,
         mayBeReplacedLater: true,
       }
