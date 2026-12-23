@@ -202,12 +202,13 @@ function codebookContinueOf(
 
 /**
  * Gives the position of Codebook's own breakpoint for a line in a `setBreakpoints` request: the first entry on the line with no column, condition, hit condition or log message (Codebook places a plain line breakpoint; a learner's inline, conditional or log point on the line is not it).
+ * Called by {@link LldbSessionGate} for its answers and by {@link LldbTestScope} for the requests it repeats.
  * @param entries - The request's breakpoints, in order.
  * @param line - The stop's line.
  * @returns The position, or -1 when the request carries no plain breakpoint on the line.
  * @example plainEntryPosition([{ line: 18, condition: 'x > 1' }, { line: 18 }], 18) // => 1
  */
-function plainEntryPosition(
+export function plainEntryPosition(
   entries: readonly DebugProtocol.SourceBreakpoint[],
   line: number,
 ): number {

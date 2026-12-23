@@ -47,6 +47,8 @@ export type RustStopReads = {
     | { notListed: RustLocalsNotListed }
   /** The children the declared paths opened, by `variablesReference`; a scope's own list is not among them. */
   opened: ReadonlyMap<number, readonly DebugProtocol.Variable[]>
+  /** The full count of each collection of which only the first elements were opened ({@link openReplayChildren}); none for a Rust stop. */
+  shortened?: ReadonlyMap<number, number>
 }
 
 /** What {@link buildRustStopSnapshot} builds a stop's snapshot from. */
@@ -220,7 +222,7 @@ type WaitingFields = {
  * Each value and type is displayed by {@link rustDisplayOf}, and each list's secret siblings are found by {@link findRustSecretSiblingIndexes}, the functions the stop's facts use; a value a sibling names secret never shows its fields.
  * Created by {@link buildRustStopSnapshot} for one stop.
  * @example
- * const recorded = new RecordedVariables(opened, hideRoots)
+ * const recorded = new RecordedVariables({ opened }, hideRoots)
  * const indices = recorded.record(listed, '', 1)
  * recorded.expandAll()
  */
@@ -229,7 +231,7 @@ class RecordedVariables {
   private readonly waiting: WaitingFields[] = []
 
   constructor(
-    private readonly opened: RustStopReads['opened'],
+    private readonly reads: Pick<RustStopReads, 'opened' | 'shortened'>,
     private readonly hideRoots: (text: string) => string,
   ) {}
 
@@ -281,7 +283,7 @@ class RecordedVariables {
    */
   private expand(fields: WaitingFields): void {
     const variable = this.list[fields.index]!
-    const children = this.opened.get(fields.reference)
+    const children = this.reads.opened.get(fields.reference)
     if (children === undefined) {
       this.list[fields.index] = { ...variable, unavailable: NOT_OPENED }
       return
@@ -298,7 +300,16 @@ class RecordedVariables {
       return
     }
     const childIndexes = this.record(children, fields.path, fields.depth + 1)
-    this.list[fields.index] = { ...variable, children: childIndexes }
+    const total = this.reads.shortened?.get(fields.reference)
+    this.list[fields.index] = {
+      ...variable,
+      children: childIndexes,
+      ...(total === undefined
+        ? {}
+        : {
+            unavailable: `The first ${children.length.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} elements were recorded.`,
+          }),
+    }
   }
 
   /**
@@ -387,7 +398,7 @@ function snapshotOf(
   const { reads, hideRoots } = input
   const [top, ...callers] = reads.frames
   if (!top) return undefined
-  const recorded = new RecordedVariables(reads.opened, hideRoots)
+  const recorded = new RecordedVariables(reads, hideRoots)
   const locals = localsScopeOf(reads, recorded)
   const topFrame: RecordedFrame = {
     name: shownText(top.name, hideRoots),

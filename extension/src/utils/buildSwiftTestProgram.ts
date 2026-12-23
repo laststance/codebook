@@ -16,8 +16,8 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
-import { hashFileSha256 } from './hashFileSha256'
 import type { SwiftTestPlan } from './planSwiftTestExecution'
+import { type FileIdentity, readFileIdentity } from './readFileIdentity'
 import type { SwiftCompilePlan } from './readSwiftcArguments'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 import { shortenRustCapturePaths } from './rustRunnerRecordShared'
@@ -26,7 +26,8 @@ import { swiftBuildError } from './swiftBuildError'
 /** The program Codebook built from the recorded command. */
 type BuiltSwiftTestProgram = {
   executable: string
-  executableSha256: string
+  /** The file as it was built; the adapter starts the path only while it still names that file. */
+  executableIdentity: FileIdentity
 }
 
 /** What {@link buildSwiftTestProgram} needs. */
@@ -132,12 +133,12 @@ function isUsable(path: string, mode: number): Promise<boolean> {
  *
  * @param input - The checked declaration, the recorded compile and the private folder.
  * @param deps - Stand-ins for tests.
- * @returns The program and its SHA-256.
+ * @returns The program and its identity.
  * @throws `SWIFT_TEST_BUILD_FAILED` with the reason.
  * @example
  * ```ts
  * await buildSwiftTestProgram({ plan, compile, environment, folder, signal })
- * // => { executable: '/private/var/…/codebook-swift-x/build/tests', executableSha256: '…' }
+ * // => { executable: '/private/var/…/codebook-swift-x/build/tests', executableIdentity: { dev, ino, size, mtimeNs } }
  * ```
  */
 export async function buildSwiftTestProgram(
@@ -176,7 +177,8 @@ export async function buildSwiftTestProgram(
     compilerSays(end, { workspace: plan.workspace, folders: [folder] }),
   )
   await assertSourcesUnchanged(plan)
-  if (!(await isUsable(executable, fsConstants.X_OK)))
+  const executableIdentity = readFileIdentity(executable)
+  if (!executableIdentity || !(await isUsable(executable, fsConstants.X_OK)))
     throw swiftBuildError(
       'build-error',
       '`swiftc` ended without an error and left no program; the test did not run.',
@@ -194,5 +196,5 @@ export async function buildSwiftTestProgram(
       'debug-info-missing',
       '`swiftc -g` wrote no debug information (`.dSYM`) for the test program, so nothing in it can pause; the test did not run.',
     )
-  return { executable, executableSha256: await hashFileSha256(executable) }
+  return { executable, executableIdentity }
 }

@@ -7,6 +7,7 @@ import {
 import { StudyError } from './errors'
 import type {
   LldbRunCapture,
+  LldbRunEndStops,
   LldbRunHeldPause,
   LldbRunPause,
   LldbRunStop,
@@ -17,7 +18,6 @@ import type {
 } from './nodeTestOutputTerminal'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
-import type { BuildProcess } from './utils/buildProcessTypes'
 import { createOutputRedactor } from './utils/createOutputRedactor'
 import {
   createRustOutputTail,
@@ -32,8 +32,8 @@ import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
 import {
   computeRustEndStops,
+  isRustStopFinished,
   isSameRustPause,
-  settlesBeforeOnClock,
   UNREADABLE_RUST_DEBUGGER_STOP,
 } from './utils/rustRunShared'
 import { createRootHider, type CauseRoots } from './utils/sanitizeCause'
@@ -154,11 +154,12 @@ export abstract class OwnedLldbRunBase<
     this.hideRoots = profile.sanitizeText
       ? profile.sanitizeText(this.privateRootHider)
       : this.privateRootHider
-    this.outputTail = createRustOutputTail(this.hideRoots, (line, channel) =>
+    this.outputTail = createRustOutputTail(this.hideRoots, (line, channel) => {
+      this.noteOutputLine(line)
       this.tellHistory((history) =>
         history.output(this.elapsedSinceLaunchMs(), channel, line),
-      ),
-    )
+      )
+    })
     this.runningLimit = new RunningTimeLimit(
       profile.runTimeoutMs,
       baseDeps.runClock,
@@ -180,6 +181,9 @@ export abstract class OwnedLldbRunBase<
   }>
   /** The environment `lldb-dap` itself gets: a trusted allowlist, never the program's own. */
   protected abstract adapterEnvironment(): Record<string, string>
+
+  /** Hears each whole output line as it is shown and recorded; a profile that reads its result from them keeps it. */
+  protected noteOutputLine(_line: string): void {}
 
   /** The words that name this run's language, subject and error code. */
   protected get words(): ReturnType<typeof lldbRunWordsOf> {
@@ -255,21 +259,30 @@ export abstract class OwnedLldbRunBase<
     return true
   }
 
-  /** Sends `SIGKILL` to one verified-signalable tree and waits for `treeGone` up to `deadlineAtMs`. */
-  protected async signalTreeBeforeDeadline(
-    tree: BuildProcess,
-    deadlineAtMs: number,
-  ): Promise<void> {
-    if (this.baseDeps.runClock.now() >= deadlineAtMs) return
-    try {
-      tree.signalTree('SIGKILL')
-    } catch {
-      // Failed signal leaves final state to re-check.
-    }
-    await settlesBeforeOnClock(
-      tree.treeGone,
-      deadlineAtMs,
-      this.baseDeps.runClock,
+  /**
+   * Ends a stop: publishes whether everything the run started is gone, and fails the stop while something may still run, so it can be tried again.
+   * @param outcome - The debugger's answer, what may still run (each a sentence part), and what no later stop can learn more about.
+   * @throws The profile's failure code with `cleanup-unconfirmed`, naming what remains.
+   */
+  protected settleStop(outcome: {
+    debuggerStop: RustDebuggerStop
+    remaining: readonly string[]
+    unconfirmable: readonly string[]
+  }): void {
+    const { debuggerStop, remaining, unconfirmable } = outcome
+    const isFinished = isRustStopFinished(debuggerStop, remaining)
+    this.cleanupUnconfirmable = [...unconfirmable]
+    this.cleanupConfirmed = isFinished && unconfirmable.length === 0
+    this.listeners.notify()
+    if (isFinished) return
+    const { failureCode, language, subject } = this.words
+    throw new StudyError(
+      failureCode,
+      `Codebook could not confirm that every process of the ${language} ${subject} run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End the processes this message names, then stop the run again.`,
+      undefined,
+      undefined,
+      undefined,
+      { reason: 'cleanup-unconfirmed', remainingProcesses: remaining },
     )
   }
 
@@ -360,6 +373,11 @@ export abstract class OwnedLldbRunBase<
     stops: readonly CheckedRustStop[]
     initCommands: readonly string[]
     sanitizeEditorOutput?: (text: string) => string
+    /** What a program that runs many tests, or a language with its own value texts, adds to the launch. */
+    language?: Pick<
+      RustLldbLaunchInput,
+      'testEntry' | 'onTestEntered' | 'readableValue' | 'opensLocalsForReplay'
+    >
   }): RustLldbLaunchInput {
     return {
       runProfile: this.profile.runProfile,
@@ -382,6 +400,7 @@ export abstract class OwnedLldbRunBase<
       ...(input.sanitizeEditorOutput
         ? { sanitizeEditorOutput: input.sanitizeEditorOutput }
         : {}),
+      ...input.language,
       capturesReplay: this.currentHistory() !== undefined,
       onOutput: (text, channel): void => this.handleRawOutput(text, channel),
       onDeclaredStop: (identity, capture): void =>
@@ -492,7 +511,7 @@ export abstract class OwnedLldbRunBase<
     }
   }
 
-  protected endStops(): { stopsReached: number[]; stopsNotReached: number[] } {
+  protected endStops(): LldbRunEndStops {
     return computeRustEndStops(this.stops, this.stopsReached)
   }
 

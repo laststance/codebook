@@ -17,6 +17,7 @@ import {
 import { StudyError } from './errors'
 import type {
   ClaimedLldbLaunch,
+  ExpectedLldbLaunch,
   LldbDebugAdapterHost,
   RegisteredLldbLaunch,
 } from './lldbDebugAdapter'
@@ -34,6 +35,7 @@ import {
 } from './utils/buildRustStopSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { inspectRustVariables } from './utils/inspectRustVariables'
+import { isSameExistingFile } from './utils/isSameExistingFile'
 import {
   type LldbRunFailureCode,
   type LldbRunProfile,
@@ -47,6 +49,7 @@ import {
   type UnboundLldbStop,
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
+import { openReplayChildren } from './utils/openReplayChildren'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { redactSecretText } from './utils/redactSecretText'
@@ -90,6 +93,14 @@ export type RustLldbLaunchInput = {
   sanitizeEditorOutput?: (text: string) => string
   /** Whether a history records the run: then each declared stop's one `stackTrace` asks for {@link RUST_REPLAY_DEBUG_MAX_FRAMES} levels, its facts read lists the Locals scope also when the stop declares no value, and the capture carries a replay snapshot built from those answers ({@link buildRustStopSnapshot}); no request is added for the replay. Absent or `false`: every request is the live run's alone. */
   capturesReplay?: boolean
+  /** Whether a recorded stop also opens its locals' fields and first elements for the replay ({@link openReplayChildren}): a language whose value texts name no fields needs it. */
+  opensLocalsForReplay?: boolean
+  /** The first statement of the one test whose stops are shown, for a program that runs many tests ({@link LldbTestScope}); absent, every declared stop is armed from the start. */
+  testEntry?: LldbTestStart
+  /** Rewrites the debugger's text of a value for the editor, the chat and the replay alike. */
+  readableValue?(value: string, type: string | undefined): string
+  /** The program reached {@link RustLldbLaunchInput.testEntry}; `functionName` is the function that holds the test's body. */
+  onTestEntered?(functionName: string): void
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
   /** The test paused at a declared stop and its values were read. */
   onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
@@ -99,6 +110,12 @@ export type RustLldbLaunchInput = {
   onEnded(exitCode: number | null): void
   onFailed(error: StudyError): void
 }
+
+/** Where a test's body starts: the canonical file, the path the article cites, its hash and the line of the first statement. */
+export type LldbTestStart = Pick<
+  CheckedRustStop,
+  'realPath' | 'citedPath' | 'declaredPath' | 'hash' | 'line'
+>
 
 /** Editor API subset used by {@link VscodeRustLldbDebugger}, injectable for unit tests. */
 export type RustLldbEditorApi = {
@@ -165,6 +182,8 @@ async function strictRealpath(target: string): Promise<string | undefined> {
 type OwnedRustStopBinding = {
   readonly stop: CheckedRustStop
   readonly breakpoint: vscode.SourceBreakpoint
+  /** Whether it is the test's first statement, which the chat declared no stop on: it is never shown as a stop. */
+  readonly isTestEntry: boolean
   consumed: boolean
   removed: boolean
 }
@@ -212,6 +231,29 @@ type RustStopAttribution =
   | { kind: 'learner'; reason: string }
 
 /**
+ * Gives the breakpoint Codebook adds on the test's first statement, as a stop after the declared ones; it is never shown as one.
+ * Called by {@link VscodeRustLldbDebugger.placeOwnedBreakpoints}.
+ * @param input - The launch's stops and its test entry.
+ * @returns The stop; `undefined` without a test entry, or when a declared stop already stands on that line.
+ * @example hiddenTestEntryOf({ stops: [stop], testEntry })?.index // => 1
+ */
+function hiddenTestEntryOf({
+  stops,
+  testEntry,
+}: Pick<RustLldbLaunchInput, 'stops' | 'testEntry'>):
+  CheckedRustStop | undefined {
+  if (
+    !testEntry ||
+    stops.some(
+      (stop) =>
+        stop.realPath === testEntry.realPath && stop.line === testEntry.line,
+    )
+  )
+    return undefined
+  return { ...testEntry, index: stops.length, column: 1, inspections: [] }
+}
+
+/**
  * Tells whether a continuation names the current pause: same generation, session and thread.
  * Called by {@link VscodeRustLldbDebugger.continuablePause}.
  * @param current - The pause the debugger holds now.
@@ -247,7 +289,7 @@ function stalePauseError(profile: LldbRunProfile | undefined): StudyError {
 /** What a declared stop's reads gave: the facts, the required inspections not read, when the debugger did not answer a read in time why none of the stop's values were recorded, and, while a history records the run, the answers kept for its replay snapshot. */
 type RustFrameFacts = Awaited<ReturnType<typeof inspectRustVariables>> &
   Pick<RustTestCapture, 'unavailableReason'> & {
-    kept?: Pick<RustStopReads, 'locals' | 'opened'>
+    kept?: Pick<RustStopReads, 'locals' | 'opened' | 'shortened'>
   }
 
 /** A pause's top frame matched to a declared stop, with the stack the same `stackTrace` answered. */
@@ -430,7 +472,7 @@ function valuesNotFromStopFrame(
  * Builds the `variables` requester used during one declared stop's inspection: top-level scope references are tagged with {@link CODEBOOK_SCOPE_FRAME_ARGUMENT} so {@link LldbSessionGate} verifies the stopped frame still owns `lldb-dap`'s shared scope slots before forwarding, while child variable references pass untouched.
  * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts}.
  * @param options - The owned session, pause generation, stopped frame id, scope references, read helper, answer cache, and read-id allocator.
- * @returns A `variables` requester that caches each verified answer and throws {@link ScopeFrameChangedError} when the gate refused a top-level scope read for a frame change.
+ * @returns A `variables` requester (its `count` asks for a collection's first elements) that caches each verified answer and throws {@link ScopeFrameChangedError} when the gate refused a top-level scope read for a frame change.
  */
 function createScopedVariablesReader(options: {
   claimed: ClaimedLldbLaunch
@@ -444,14 +486,20 @@ function createScopedVariablesReader(options: {
     description: string,
   ) => Promise<unknown>
   answers: Map<number, DebugProtocol.Variable[]>
-}): (variablesReference: number) => Promise<DebugProtocol.Variable[]> {
-  return async (variablesReference) => {
+}): (
+  variablesReference: number,
+  count?: number,
+) => Promise<DebugProtocol.Variable[]> {
+  return async (variablesReference, count) => {
     const readId = options.scopeReferences.has(variablesReference)
       ? options.allocateReadId()
       : undefined
     const args =
       readId === undefined
-        ? { variablesReference }
+        ? {
+            variablesReference,
+            ...(count === undefined ? {} : { start: 0, count }),
+          }
         : {
             variablesReference,
             [CODEBOOK_SCOPE_FRAME_ARGUMENT]: {
@@ -761,6 +809,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     profile: LldbRunProfile,
   ): RegisteredLldbLaunch {
     const { failureCode, subject, sessionNamePrefix } = lldbRunWordsOf(profile)
+    const testScope = this.testScopeOf(input)
     const launchArgs =
       input.args ??
       (input.testName ? rustTestHarnessArguments(input.testName) : [])
@@ -779,7 +828,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       env: { ...input.environment },
       adapterEnv: { ...input.adapterEnvironment },
       initCommands: [...input.initCommands],
-      declaredStops: input.stops,
+      declaredStops: this.bindings.map((binding) => binding.stop),
+      ...(testScope ? { testScope } : {}),
+      ...(input.readableValue ? { readableValue: input.readableValue } : {}),
       onGateNotice: (notice) => this.handleGateNotice(notice),
       isCodebookContinueLive: (requestId) =>
         !this.terminal && this.continueSettlements.has(requestId),
@@ -805,12 +856,57 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     })
   }
 
+  /**
+   * Gives the adapter the launch's one test, when it names one: which of the placed breakpoints is its first statement, and whether the learner has a breakpoint of their own on a stop's line.
+   * Called by {@link VscodeRustLldbDebugger.registerSealedLaunch} once the breakpoints are placed.
+   * @param input - The launch.
+   * @returns The scope, or `undefined` for a launch without a test entry.
+   */
+  private testScopeOf(
+    input: RustLldbLaunchInput,
+  ): ExpectedLldbLaunch['testScope'] {
+    const { testEntry } = input
+    const entry =
+      testEntry &&
+      this.bindings.find(
+        ({ stop }) =>
+          stop.realPath === testEntry.realPath && stop.line === testEntry.line,
+      )
+    if (!entry) return undefined
+    return {
+      entry: { stopIndex: entry.stop.index, isHidden: entry.isTestEntry },
+      onEntered: (functionName): void => {
+        input.onTestEntered?.(functionName)
+        // Its work is done: the editor shows the declared stops alone.
+        if (entry.isTestEntry && !entry.removed) this.takeBack(entry)
+      },
+      hasLearnerBreakpoint: (stopIndex) => {
+        const stop = this.bindings.find(
+          (binding) => binding.stop.index === stopIndex,
+        )?.stop
+        return (
+          stop !== undefined &&
+          this.learnerBreakpointsOn(stop.line).some((path) =>
+            isSameExistingFile(path, stop.realPath),
+          )
+        )
+      },
+    }
+  }
+
+  /** Removes one owned breakpoint from the editor. */
+  private takeBack(binding: OwnedRustStopBinding): void {
+    binding.removed = true
+    this.editor.debug.removeBreakpoints([binding.breakpoint])
+    this.ownedBreakpointSet.delete(binding.breakpoint)
+  }
+
   async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
     this.launchInput = input
     const profile = input.runProfile ?? 'rust-test'
     const { failureCode, subject } = lldbRunWordsOf(profile)
-    this.placeOwnedBreakpoints(input.stops)
+    this.placeOwnedBreakpoints(input)
     const registration = this.registerSealedLaunch(input, profile)
     this.registration = registration
     this.terminateListener = this.editor.debug.onDidTerminateDebugSession(
@@ -1116,8 +1212,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (claimed) codebookStopLedger.forget(claimed.sessionId)
   }
 
-  private placeOwnedBreakpoints(stops: readonly CheckedRustStop[]): void {
+  private placeOwnedBreakpoints(
+    input: Pick<RustLldbLaunchInput, 'stops' | 'testEntry'>,
+  ): void {
     const created: vscode.SourceBreakpoint[] = []
+    const hiddenEntry = hiddenTestEntryOf(input)
+    const stops = hiddenEntry ? [...input.stops, hiddenEntry] : input.stops
     this.bindings = stops.map((stop) => {
       const uri = this.editor.Uri.file(stop.realPath)
       // Bound by line: `lldb-dap` takes a column as an exact column of the line table, and a statement's first instruction seldom sits on the column a citation names (E1, Cycle 0176: `let d = f(x)` cited at column 9 has its code at column 29 and stayed unverified).
@@ -1128,7 +1228,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       const breakpoint = new this.editor.SourceBreakpoint(location, true)
       this.ownedBreakpointSet.add(breakpoint)
       created.push(breakpoint)
-      return { stop, breakpoint, consumed: false, removed: false }
+      return {
+        stop,
+        breakpoint,
+        isTestEntry: stop === hiddenEntry,
+        consumed: false,
+        removed: false,
+      }
     })
     if (created.length > 0) this.editor.debug.addBreakpoints(created)
   }
@@ -1147,17 +1253,19 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    */
   private refuseUnboundStops(unbound: readonly UnboundLldbStop[]): void {
     const stops = unbound.flatMap(({ index, boundLine }) => {
-      const stop = this.bindings.find(
-        (binding) => binding.stop.index === index,
-      )?.stop
-      return stop ? [{ stop, boundLine }] : []
+      const binding = this.bindings.find(
+        (candidate) => candidate.stop.index === index,
+      )
+      return binding ? [{ ...binding, boundLine }] : []
     })
     const described = stops
-      .map(({ stop, boundLine }) =>
-        boundLine === undefined
-          ? `stop ${stop.index} (${stop.citedPath}:${stop.line}) did not bind`
-          : `stop ${stop.index} (${stop.citedPath}:${stop.line}) bound on line ${boundLine} instead`,
-      )
+      .map(({ stop, isTestEntry, boundLine }) => {
+        const name = isTestEntry ? 'testLine' : `stop ${stop.index}`
+        const place = `${name} (${stop.citedPath}:${stop.line})`
+        return boundLine === undefined
+          ? `${place} did not bind`
+          : `${place} bound on line ${boundLine} instead`
+      })
       .join('; ')
     const { failureCode, subject, program, unboundSideEffects } =
       lldbRunWordsOf(this.launchInput?.runProfile)
@@ -1171,8 +1279,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         {
           reason: 'breakpoint-unbound',
           sideEffects: unboundSideEffects,
-          stops: stops.map(({ stop, boundLine }) => ({
-            index: stop.index,
+          stops: stops.map(({ stop, isTestEntry, boundLine }) => ({
+            ...(isTestEntry ? { testLine: true } : { index: stop.index }),
             path: stop.citedPath,
             line: stop.line,
             ...(boundLine === undefined ? {} : { boundLine }),
@@ -1395,14 +1503,21 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     realPath: string,
     line: number,
   ): Promise<boolean> {
-    for (const bp of this.editor.debug.breakpoints) {
-      if (this.ownedBreakpointSet.has(bp) || !bp.enabled) continue
-      if (!(bp instanceof this.editor.SourceBreakpoint)) continue
-      if (bp.location.range.start.line + 1 !== line) continue
-      const canonical = await this.canonicalizePath(bp.location.uri.fsPath)
-      if (canonical === realPath) return true
-    }
+    for (const path of this.learnerBreakpointsOn(line))
+      if ((await this.canonicalizePath(path)) === realPath) return true
     return false
+  }
+
+  /** The files in which the learner has an enabled breakpoint of their own on this line. */
+  private learnerBreakpointsOn(line: number): string[] {
+    return this.editor.debug.breakpoints.flatMap((breakpoint) =>
+      breakpoint.enabled &&
+      !this.ownedBreakpointSet.has(breakpoint) &&
+      breakpoint instanceof this.editor.SourceBreakpoint &&
+      breakpoint.location.range.start.line + 1 === line
+        ? [breakpoint.location.uri.fsPath]
+        : [],
+    )
   }
 
   /** Serialized pause handler implementing Codex P1 #6's explicit pause-ownership rule, on the adapter's attribution of the stop's breakpoints. */
@@ -1499,8 +1614,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (pause.sharedStop) return { kind: 'learner', reason: SHARED_STOP_REASON }
     if (pause.reason !== 'breakpoint')
       return { kind: 'learner', reason: `Paused for ${pause.reason}.` }
-    const hitBindings = this.bindings.filter((item) =>
-      pause.hitStops.includes(item.stop.index),
+    const hitBindings = this.bindings.filter(
+      (item) => !item.isTestEntry && pause.hitStops.includes(item.stop.index),
     )
     const declared = hitBindings.find((item) => !item.removed && !item.consumed)
     const stale = hitBindings.find((item) => item.consumed)
@@ -1749,9 +1864,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
     if (!this.launchInput?.capturesReplay) return inspected
     // Outside the catch: the replay-only Locals list keeps its own failure as a reason word and never reaches the live facts.
+    const kept = await keptLocalsReads(scopes, answers, requestVariables)
     return {
       ...inspected,
-      kept: await keptLocalsReads(scopes, answers, requestVariables),
+      kept: this.launchInput.opensLocalsForReplay
+        ? { ...kept, ...(await openReplayChildren(kept, requestVariables)) }
+        : kept,
     }
   }
 

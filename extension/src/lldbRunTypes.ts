@@ -2,6 +2,27 @@ import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 
+/**
+ * The states of a `codebook-lldb` run the learner confirms first:
+ * `preparing` → `confirming` → `building` → `running` ⇄ `paused` / `learner-paused` → `ended` (the program exited by itself), `failed` or `stopped`.
+ */
+export type ConfirmedLldbRunState =
+  | 'preparing'
+  | 'confirming'
+  | 'building'
+  | 'running'
+  | 'paused'
+  | 'learner-paused'
+  | 'ended'
+  | 'stopped'
+  | 'failed'
+
+/** The declared stops a run reached, in the order reached, and those it did not. */
+export type LldbRunEndStops = {
+  stopsReached: number[]
+  stopsNotReached: number[]
+}
+
 /** One declared stop of the run, in declared order, as the run resource lists it. */
 export type LldbRunStop = {
   /** Zero-based index in the declaration: `source` is 0, `additionalStops[n]` is n + 1. */

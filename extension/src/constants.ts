@@ -2459,6 +2459,19 @@ export const SWIFT_COMMAND_MAX_STDOUT_BYTES = 16 * 1024 * 1024
 export const SWIFT_TEST_BUILD_TIMEOUT_MS = 300_000
 /** How many error lines of `swiftc` a `SWIFT_TEST_BUILD_FAILED` message quotes. */
 export const SWIFT_TEST_BUILD_FAILURE_LINES = 6
+/** The first number of the requests {@link LldbTestScope} sends `lldb-dap` itself; the editor numbers its own from 1. */
+export const LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ = 1_000_000_000
+/** How many frames of a stack are searched for the test's body: more than any stack that is no endless recursion. */
+export const LLDB_TEST_SCOPE_STACK_LEVELS = 1_024
+/** How many threads are searched for the test's body when the paused one does not hold it. */
+export const LLDB_TEST_SCOPE_MAX_THREADS = 64
+/** How many of a collection's first elements a swift-test replay records. */
+export const SWIFT_REPLAY_MAX_ELEMENTS = 16
+/** How many levels below a local a swift-test replay opens: a struct's fields, their fields, and once more for the entries of a dictionary. */
+export const SWIFT_REPLAY_CHILD_LEVELS = 3
+/** The most reads one stop asks for its replay, and how long they may take in all; each took 3 to 20 ms when measured. */
+export const SWIFT_REPLAY_MAX_READS = 64
+export const SWIFT_REPLAY_READS_BUDGET_MS = 1_000
 /** How long the test program may run in all, outside its pauses: it runs every test of the program, the declared one among them. */
 export const SWIFT_TEST_RUN_TIMEOUT_MS = 60_000
 /** The most bytes of a test program's output Codebook reads for the lines that name the test. */

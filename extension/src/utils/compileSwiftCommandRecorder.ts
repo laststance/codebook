@@ -31,7 +31,7 @@ export type SwiftCommandRecorder = {
 /** How the recorder's compile ended. */
 type SwiftRecorderCompile =
   | { status: 'compiled'; recorder: SwiftCommandRecorder }
-  | { status: 'failed'; end?: RustCommandEnd }
+  | { status: 'failed'; end: RustCommandEnd }
 
 /** Writes a path as a C string literal: every byte outside printable ASCII, a quote and a backslash as an octal escape. */
 function cString(text: string): string {

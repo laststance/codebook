@@ -1,5 +1,3 @@
-import { basename } from 'node:path'
-
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   NODE_SERVER_STOP_DEADLINE_MS,
@@ -21,14 +19,12 @@ import type {
   RustBinState,
   RustBinView,
 } from './rustBinRuntimeTypes'
-import type {
-  BuildClock,
-  BuildProcess,
-  BuildSpawner,
-} from './utils/buildProcessTypes'
+import { awaitRunConfirmation } from './utils/awaitRunConfirmation'
+import type { BuildClock, BuildSpawner } from './utils/buildProcessTypes'
 import { buildAndVerifyRustBinBinary } from './utils/buildRustBinBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createRustBinArgSanitizer } from './utils/maskRustBinArgValues'
+import { OwnedProcessTrees } from './utils/ownedProcessTrees'
 import {
   planRustBinExecution,
   type RustBinExecutionPlan,
@@ -41,24 +37,12 @@ import type {
 import type { RunClock } from './utils/runningTimeLimit'
 import {
   checkProbedRustToolchain,
-  isRustStopFinished,
   settlesBeforeOnClock,
 } from './utils/rustRunShared'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { verifyRustBinaryForLaunch } from './utils/verifyRustBinaryForLaunch'
 import { assertRustBinCwdUnchanged } from './utils/verifyRustBinCwd'
-import type {
-  RustDebuggerStop,
-  RustTestDebugger,
-} from './vscodeRustLldbDebugger'
-
-/** Tracked Cargo/probe process tree with synchronous leader-exit observation so PGID reuse never receives a late `SIGKILL`. */
-type TrackedCargoTree = {
-  readonly program: string
-  readonly tree: BuildProcess
-  leaderExited: boolean
-  readonly isLeaderExited: () => boolean
-}
+import type { RustTestDebugger } from './vscodeRustLldbDebugger'
 
 /** Dependencies injectable into {@link OwnedRustBinRun} for full offline unit testing. */
 export type OwnedRustBinRunDependencies = {
@@ -87,17 +71,9 @@ export type OwnedRustBinRunDependencies = {
   confirmTimeoutMs?: number
 }
 
-function describeRemainingTree(entry: TrackedCargoTree): string {
-  return entry.tree.pid === undefined
-    ? `${entry.program} may still be running`
-    : `${entry.program} (process group ${entry.tree.pid}) may still be running`
-}
-
-function describeExitedUnconfirmedTree(entry: TrackedCargoTree): string {
-  return entry.tree.pid === undefined
-    ? `${entry.program} exited but its child processes could not be confirmed gone`
-    : `${entry.program} (process group ${entry.tree.pid}) exited before its child processes were confirmed gone; no further signal was sent to avoid process-group reuse`
-}
+/** What a stop says when the capture's private folder stays. */
+const CAPTURE_FOLDER_LEFT =
+  'Codebook could not remove its private environment capture folder inside Cargo target_directory.'
 
 /**
  * One live `rust-bin` run: Cargo metadata and config safety checks, learner confirmation modal, lazy `rust-bins.v1/` history start, `cargo build --bin`, environment capture, verified `cwd` + binary identity, `codebook-lldb` launch with 3-level summary bound, left-column `Binary` output terminal, natural DAP exit, and PGID-safe bounded teardown.
@@ -115,9 +91,8 @@ export class OwnedRustBinRun
   implements RustBinRuntime
 {
   private readonly confirmAbort = new AbortController()
-  private readonly cargoTrees: TrackedCargoTree[] = []
+  private readonly cargoTrees: OwnedProcessTrees
   private readonly captureFolderCleanups: Array<() => Promise<boolean>> = []
-  private readonly cargoSpawner: BuildSpawner
   private stopAdmitted = false
   private packageName?: string
   private binName?: string
@@ -139,34 +114,10 @@ export class OwnedRustBinRun
       },
       'preparing',
     )
-    const spawn = deps.spawner ?? createBuildSpawner
-    this.cargoSpawner = (request) => {
-      // Refuse any late spawn once stop has been admitted so preparation cannot acquire new OS processes.
-      this.assertMayAcquireResources()
-      const tree = spawn(request)
-      const isLeaderExited = (): boolean =>
-        entry.leaderExited || tree.hasLeaderExited?.() === true
-      const guardedTree: BuildProcess = {
-        ...tree,
-        hasLeaderExited: isLeaderExited,
-        signalTree(signal) {
-          // Enforce no process-group signal after synchronous OS leader exit, even while stdout/stderr pipes are still draining into `tree.exited`.
-          if (isLeaderExited()) return
-          tree.signalTree(signal)
-        },
-      }
-      const entry: TrackedCargoTree = {
-        program: basename(request.executable),
-        tree: guardedTree,
-        leaderExited: false,
-        isLeaderExited,
-      }
-      this.cargoTrees.push(entry)
-      void tree.exited.then(() => {
-        entry.leaderExited = true
-      })
-      return guardedTree
-    }
+    this.cargoTrees = new OwnedProcessTrees(
+      deps.spawner ?? createBuildSpawner,
+      () => this.assertMayAcquireResources(),
+    )
   }
 
   protected currentHistory(): RustBinHistorySink | undefined {
@@ -183,13 +134,8 @@ export class OwnedRustBinRun
   }> {
     const unremovedFolders = await this.retryCaptureFolderCleanups()
     return {
-      allTreesGone: this.cargoTrees.every(({ tree }) => tree.isTreeGone()),
-      extraUnconfirmable:
-        unremovedFolders > 0
-          ? [
-              'Codebook could not remove its private environment capture folder inside Cargo target_directory.',
-            ]
-          : [],
+      allTreesGone: this.cargoTrees.areAllGone(),
+      extraUnconfirmable: unremovedFolders > 0 ? [CAPTURE_FOLDER_LEFT] : [],
     }
   }
 
@@ -214,12 +160,12 @@ export class OwnedRustBinRun
     const toolchain = await checkProbedRustToolchain({
       workspace: this.deps.workspace,
       signal: this.runAbort.signal,
-      spawner: this.cargoSpawner,
+      spawner: this.cargoTrees.spawner,
       toolchainDeps: this.deps.toolchainDeps,
       developerModeCode: 'RUST_BIN_FAILED',
     })
     const cargoDependencies = {
-      spawner: this.cargoSpawner,
+      spawner: this.cargoTrees.spawner,
       clock: this.deps.buildClock,
       env: this.deps.env,
       homeDirectory: this.deps.homeDirectory,
@@ -249,7 +195,12 @@ export class OwnedRustBinRun
       cwd: plan.cwd.declaredPath,
       argsPreview: plan.argsPreview,
     }
-    const outcome = await this.awaitConfirmationAnswer(question)
+    const outcome = await awaitRunConfirmation(
+      (signal) => this.deps.confirmRun(question, signal),
+      this.confirmAbort.signal,
+      this.deps.confirmTimeoutMs ?? REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
+      this.deps.runClock,
+    )
     this.confirmAbort.abort()
     this.assertMayAcquireResources()
     if (outcome === 'confirmed') return
@@ -264,38 +215,6 @@ export class OwnedRustBinRun
       undefined,
       { reason, sideEffects: 'none' },
     )
-  }
-
-  private async awaitConfirmationAnswer(question: {
-    runId: string
-    packageName: string
-    binName: string
-    cwd: string
-    argsPreview: string
-  }): Promise<'confirmed' | 'declined' | 'timeout' | 'aborted'> {
-    const answered = new Promise<'confirmed' | 'declined'>((resolve) => {
-      this.deps.confirmRun(question, this.confirmAbort.signal).then(
-        (ok) => resolve(ok ? 'confirmed' : 'declined'),
-        () => resolve('declined'),
-      )
-    })
-    let cancelTimer = (): void => undefined
-    const timeoutMs =
-      this.deps.confirmTimeoutMs ?? REPOSITORY_PAUSE_HOLD_TIMEOUT_MS
-    const timedOut = new Promise<'timeout'>((resolve) => {
-      cancelTimer = this.deps.runClock.set(() => resolve('timeout'), timeoutMs)
-    })
-    const aborted = new Promise<'aborted'>((resolve) => {
-      const { signal } = this.confirmAbort
-      if (signal.aborted) resolve('aborted')
-      else
-        signal.addEventListener('abort', () => resolve('aborted'), {
-          once: true,
-        })
-    })
-    const result = await Promise.race([answered, timedOut, aborted])
-    cancelTimer()
-    return result
   }
 
   private async buildAndLaunch(
@@ -343,7 +262,7 @@ export class OwnedRustBinRun
     const initCommands = await this.resolveInitCommands(
       toolchain.rustc,
       plan.workspace,
-      this.cargoSpawner,
+      this.cargoTrees.spawner,
     )
     const executableIdentity = await verifyRustBinaryForLaunch(
       built.executable,
@@ -407,92 +326,33 @@ export class OwnedRustBinRun
       runClock,
     )
     const debuggerStop = await this.stopDebuggerAndTerminal(deadlineAtMs)
-    const { remainingLiveTrees, unconfirmableExitedTrees } =
-      await this.endRemainingCargoTrees(deadlineAtMs)
-    const remainingCaptureFolders = await this.retryCaptureFolderCleanups()
-    this.publishStopOutcome({
+    const trees = await this.cargoTrees.endRemaining(deadlineAtMs, runClock)
+    const hasCaptureFolder = (await this.retryCaptureFolderCleanups()) > 0
+    this.settleStop({
       debuggerStop,
-      isPreparationSettled,
-      isFailureReleaseSettled,
-      remainingLiveTrees,
-      unconfirmableExitedTrees,
-      remainingCaptureFolders,
+      remaining: [
+        ...trees.remaining,
+        ...(isPreparationSettled
+          ? []
+          : [
+              'the preparation of the run did not end within the stop deadline',
+            ]),
+        ...(isFailureReleaseSettled
+          ? []
+          : ['failure cleanup did not end within the stop deadline']),
+        ...debuggerStop.remainingProcesses,
+        ...(hasCaptureFolder
+          ? [
+              'the private environment capture folder inside Cargo target_directory could not be removed',
+            ]
+          : []),
+      ],
+      unconfirmable: [
+        ...(debuggerStop.unconfirmableProcesses ?? []),
+        ...trees.unconfirmable,
+        ...(hasCaptureFolder ? [CAPTURE_FOLDER_LEFT] : []),
+      ],
     })
-  }
-
-  private publishStopOutcome(input: {
-    debuggerStop: RustDebuggerStop
-    isPreparationSettled: boolean
-    isFailureReleaseSettled: boolean
-    remainingLiveTrees: readonly TrackedCargoTree[]
-    unconfirmableExitedTrees: readonly TrackedCargoTree[]
-    remainingCaptureFolders: number
-  }): void {
-    const remaining = [
-      ...input.remainingLiveTrees.map(describeRemainingTree),
-      ...(input.isPreparationSettled
-        ? []
-        : ['the preparation of the run did not end within the stop deadline']),
-      ...(input.isFailureReleaseSettled
-        ? []
-        : ['failure cleanup did not end within the stop deadline']),
-      ...input.debuggerStop.remainingProcesses,
-      ...(input.remainingCaptureFolders > 0
-        ? [
-            'the private environment capture folder inside Cargo target_directory could not be removed',
-          ]
-        : []),
-    ]
-    const unconfirmable = [
-      ...(input.debuggerStop.unconfirmableProcesses ?? []),
-      ...input.unconfirmableExitedTrees.map(describeExitedUnconfirmedTree),
-      ...(input.remainingCaptureFolders > 0
-        ? [
-            'Codebook could not remove its private environment capture folder inside Cargo target_directory.',
-          ]
-        : []),
-    ]
-    const isFinished = isRustStopFinished(input.debuggerStop, remaining)
-    this.cleanupUnconfirmable = unconfirmable
-    this.cleanupConfirmed = isFinished && unconfirmable.length === 0
-    this.listeners.notify()
-    if (!isFinished)
-      throw new StudyError(
-        'RUST_BIN_FAILED',
-        `Codebook could not confirm that every process of the Rust binary run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End the processes this message names, then stop the run again.`,
-        undefined,
-        undefined,
-        undefined,
-        { reason: 'cleanup-unconfirmed', remainingProcesses: remaining },
-      )
-  }
-
-  private async endRemainingCargoTrees(deadlineAtMs: number): Promise<{
-    remainingLiveTrees: TrackedCargoTree[]
-    unconfirmableExitedTrees: TrackedCargoTree[]
-  }> {
-    const notGone = this.cargoTrees.filter((entry) => !entry.tree.isTreeGone())
-    const liveLeaders = notGone.filter((entry) => !entry.isLeaderExited())
-    await Promise.all(
-      liveLeaders.map((entry) => this.signalLiveTreeAgain(entry, deadlineAtMs)),
-    )
-    const stillNotGone = notGone.filter((entry) => !entry.tree.isTreeGone())
-    return {
-      remainingLiveTrees: stillNotGone.filter(
-        (entry) => !entry.isLeaderExited(),
-      ),
-      unconfirmableExitedTrees: stillNotGone.filter((entry) =>
-        entry.isLeaderExited(),
-      ),
-    }
-  }
-
-  private async signalLiveTreeAgain(
-    entry: TrackedCargoTree,
-    deadlineAtMs: number,
-  ): Promise<void> {
-    if (entry.isLeaderExited() || entry.tree.isTreeGone()) return
-    await this.signalTreeBeforeDeadline(entry.tree, deadlineAtMs)
   }
 
   private async retryCaptureFolderCleanups(): Promise<number> {

@@ -21,7 +21,7 @@ import {
 } from './lldbToolProbe'
 
 /** Dependencies injectable into {@link probeSwiftToolchain}. */
-type ResolveSwiftToolchainDependencies = {
+export type ResolveSwiftToolchainDependencies = {
   probe?: ToolProbe
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv

@@ -26,7 +26,7 @@ import {
 } from './swiftBuildError'
 
 /** How the project's command builds and starts its test program. */
-type RecordedSwiftCommand = {
+export type RecordedSwiftCommand = {
   compile: SwiftCompilePlan
   /** The environment of the `swiftc` call, as the command set it. */
   compileEnvironment: Record<string, string>
@@ -123,6 +123,19 @@ function withoutRecorder(
   return { ...environment, ...(path === undefined ? {} : { PATH: path }) }
 }
 
+/** Refuses a command that selects other developer tools than the run's: the debugger reads the debug information of its own compiler. */
+function assertSameTools(
+  called: Readonly<Record<string, string>>,
+  given: Readonly<Record<string, string>>,
+): void {
+  if (called.DEVELOPER_DIR === given.DEVELOPER_DIR && !called.TOOLCHAINS) return
+  throw swiftBuildError(
+    'unsupported-tool',
+    `The command selects its own developer tools (\`DEVELOPER_DIR\` or \`TOOLCHAINS\`), and Codebook compiles and debugs with the ones \`xcode-select -p\` names. ${NOTHING_RAN}`,
+    { detail: 'DEVELOPER_DIR' },
+  )
+}
+
 /** What the watch of the records learned. */
 type WatchedRecords = {
   compile?: { plan: SwiftCompilePlan; environment: Record<string, string> }
@@ -166,6 +179,7 @@ class SwiftRecordWatch {
   /** Checks the recorded call and lets the command go on to the start of its program. */
   private async accept(call: RustRunnerRecord): Promise<boolean> {
     try {
+      assertSameTools(call.environment, this.input.environment)
       const plan = await this.input.readCompile({
         cwd: call.cwd,
         argv: call.argv.slice(1),
