@@ -29,6 +29,7 @@ import {
   type LlmWikiViewFacts,
   type LlmWikiViewModel,
 } from './readLlmWikiViewState'
+import type { WikiUpdateHost } from './wikiUpdateRun'
 import type { WikiWelcomeHost } from './wikiWelcomeHostOf'
 
 type ReadyFacts = Extract<LlmWikiViewFacts, { kind: 'ready' }>
@@ -80,6 +81,8 @@ export type LlmWikiView = {
   whenIdle(): Promise<void>
   /** The row with this id as it is shown now. */
   findRow(rowId: string): LlmWikiRow | undefined
+  /** The chat Open Chat shows: that of the row it was pressed on, else (a press without a row, or on a row that changed meanwhile) that of the first row that offers it now; `undefined` when none does. */
+  chatHostOf(rowId: string | undefined): WikiUpdateHost | undefined
   dispose(): void
 }
 
@@ -690,6 +693,9 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
       }
     },
     findRow: (rowId) => model.rows.find((row) => row.id === rowId),
+    chatHostOf: (rowId) =>
+      model.rows.find((row) => row.id === rowId)?.chatHost ??
+      model.rows.find((row) => row.chatHost !== undefined)?.chatHost,
     dispose(): void {
       isDisposed = true
       freshnessRequest = undefined

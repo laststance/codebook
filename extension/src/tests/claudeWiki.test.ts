@@ -276,7 +276,10 @@ test('after Stop watching, the LLM Wiki view waits for Claude Code, says how to 
     6_000,
   )
   const row = project.llmWiki.rows().find(({ id }) => id === 'reservation')
-  await project.runCommand(LLM_WIKI_ROW_ACTIONS['open-chat'].command)
+  await project.runCommand(
+    LLM_WIKI_ROW_ACTIONS['open-chat'].command,
+    'reservation',
+  )
   await project.runCommand(GENERATE_COMMAND)
   // Assert
   assert.equal(row?.label, 'Waiting for Claude Code')
@@ -554,4 +557,56 @@ test('a generation in Claude Code whose window crashed holds back other windows 
   )
   assert.equal(requestsWhileHeld, 0)
   assert.equal(project.chatRequests.length, 1)
+})
+
+// Value: protects=a learner who presses Open Chat on the row of another window's stopped watch: the chat that row names opens, whatever chat this window used last; fails_when=Open Chat follows this window's latest run, so the learner looks for the session in the wrong chat and it goes on publishing
+test('Open Chat shows the chat that the LLM Wiki view names, also when another window stopped watching it', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context)
+  await mkdir(dirname(project.markerPath), { recursive: true })
+  const openChatOfWatchStoppedElsewhere = async (
+    editorHost: string | undefined,
+    label: string,
+  ): Promise<string | undefined> => {
+    await writeFile(
+      project.markerPath,
+      JSON.stringify({
+        pid: ID_OF_NO_PROCESS,
+        windowId: 'another-window',
+        host: 'vscode',
+        editorHost,
+        startedAtMs: Date.now() - 60_000,
+        watchEndedAtMs: Date.now() - 30_000,
+        runKind: 'generate',
+      }),
+    )
+    await project.runCommand('codebook.refreshLlmWiki')
+    await waitUntil(
+      () => project.llmWiki.rows().some((row) => row.label === label),
+      `the row ${label}`,
+      6_000,
+    )
+    await project.runCommand(
+      LLM_WIKI_ROW_ACTIONS['open-chat'].command,
+      'reservation',
+    )
+    return project.executedCommands.at(-1)
+  }
+  // Act
+  const forClaude = await openChatOfWatchStoppedElsewhere(
+    'claude',
+    'Waiting for Claude Code',
+  )
+  const forCopilot = await openChatOfWatchStoppedElsewhere(
+    undefined,
+    'Waiting for chat',
+  )
+  // Assert
+  assert.deepEqual(
+    { forClaude, forCopilot },
+    {
+      forClaude: 'claudeVSCodeSidebarSecondary.focus',
+      forCopilot: 'workbench.action.chat.open',
+    },
+  )
 })

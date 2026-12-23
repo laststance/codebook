@@ -44,21 +44,16 @@ import {
 } from './claudeCodeSetup'
 import {
   AGENT_STORAGE_DIRECTORY,
-  ANTIGRAVITY_PANEL_FOCUS_COMMAND,
   API_VERSION,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
-  CLAUDE_VIEW_FOCUS_COMMAND,
   CONNECTION_DESCRIPTOR_SUFFIX,
-  DEVIN_PANEL_FOCUS_COMMAND,
   DEVIN_SKILL_COMMAND,
   EXTENSION_VERSION,
   GENERATE_ANYWAY_ACTION,
   GENERATE_CONFIRM_ACTION,
   GENERATE_DEEP_WIKI_COMMAND,
   GENERATE_WIKI_ACTION,
-  LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE,
-  LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE,
   LLM_WIKI_POLL_MS,
   LLM_WIKI_REFRESH_DEBOUNCE_MS,
   LLM_WIKI_VIEW_WINDOW_ID,
@@ -334,10 +329,7 @@ import {
   refreshCursorMcpCatalog,
   removeOwnedCursorMcpCatalog,
 } from './utils/refreshCursorMcpCatalog'
-import {
-  registerLlmWikiCommands,
-  type OpenChatTarget,
-} from './utils/registerLlmWikiCommands'
+import { registerLlmWikiCommands } from './utils/registerLlmWikiCommands'
 import { registerPlainCommand } from './utils/registerPlainCommand'
 import { requestCursorWikiText } from './utils/requestCursorWikiText'
 import { resolveDeepWikiDirectory } from './utils/resolveDeepWikiDirectory'
@@ -6696,25 +6688,6 @@ export function activate(
         ),
       recordFailure: recordLlmWikiFailure,
     })
-    /** Names the chat Open Chat shows: the editor's own, or Claude Code while this window's latest Wiki run went there. */
-    const openChatTarget = (): OpenChatTarget | undefined => {
-      if (isAntigravityHost) return { command: ANTIGRAVITY_PANEL_FOCUS_COMMAND }
-      if (isDevinHost)
-        return {
-          command: DEVIN_PANEL_FOCUS_COMMAND,
-          fallbackNotice: LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE,
-        }
-      const status = wikiUpdateRun.status()
-      // After a reload no run has a status yet, and the stored record names the chat of the last one.
-      const latestHost =
-        'host' in status ? status.host : [...lastWikiRuns.values()].at(-1)?.host
-      return latestHost === 'claude'
-        ? {
-            command: CLAUDE_VIEW_FOCUS_COMMAND,
-            fallbackNotice: LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE,
-          }
-        : undefined
-    }
     context.subscriptions.push(
       { dispose: () => llmWikiView.dispose() },
       ...registerLlmWikiCommands({
@@ -6725,7 +6698,7 @@ export function activate(
         cancelRun: cancelWikiRun,
         findWikiLocation: wikiLocation,
         recordFailure: recordLlmWikiFailure,
-        openChatTarget,
+        host: wikiHost,
         recoveryRequest: isDevinHost
           ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
           : undefined,

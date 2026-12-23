@@ -87,6 +87,8 @@ export type LlmWikiRow = {
   command?: { command: string; arguments?: string[] }
   /** The inline actions of the row, also in its context menu. */
   actions: LlmWikiRowActionKey[]
+  /** The chat Open Chat shows, on a row that offers it: the one the row's own words name. */
+  chatHost?: WikiUpdateHost
   /** The full sentence of an attention or last-attempt row, shown by {@link SHOW_LLM_WIKI_ATTENTION_COMMAND}. */
   detail?: string
 }
@@ -444,8 +446,9 @@ function runRow(
   const progress = Number.isFinite(run.startedAtMs)
     ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min of ${wholeMinutes(run.timeoutMs)}`
     : ''
+  const chatHost = run.host ?? facts.host
   const { description, tooltip } = runRowCopy(
-    run.host ?? facts.host,
+    chatHost,
     run.isAwaitingChat,
     progress,
   )
@@ -455,9 +458,9 @@ function runRow(
     description,
     tooltip,
     icon: 'sync~spin',
-    actions: isCursor
-      ? ['cancel-run', 'show-output']
-      : ['stop-watching', 'open-chat', 'show-output'],
+    ...(isCursor
+      ? { actions: ['cancel-run', 'show-output'] }
+      : { actions: ['stop-watching', 'open-chat', 'show-output'], chatHost }),
   }
 }
 
@@ -562,7 +565,9 @@ function reservationRow(
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
     tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. ${openStep} Codebook allows a new start after ${retryTime} even if the ${actor} stopped earlier.`,
     icon: 'clock',
-    actions: isSameHost ? ['open-chat'] : [],
+    ...(isSameHost
+      ? { actions: ['open-chat'], chatHost: reservation.host }
+      : { actions: [] }),
   }
 }
 
