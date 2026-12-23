@@ -150,7 +150,7 @@ test('the README describes a Swift test run, its replay and its limits', async (
   const phrases = [
     '## Run a Swift test',
     'API 1.62 is additive: the `swift-test` profile',
-    'The `swift-test` profile (Codebook 0.2.192.0, MCP API 1.62, macOS only)',
+    'The `swift-test` profile (Codebook 0.2.193.0, MCP API 1.62, macOS only)',
     '- **Swift test replay**: the learning replay of a Swift test run',
     "- **You confirm every run.** Before the project's command starts",
     'Nothing is written into your repository',

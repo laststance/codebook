@@ -97,7 +97,7 @@ export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
 export const SWIFT_TEST_API = '1.62'
 
 /** The first extension version that offers the `swift-test` profile, for `codebook_status`. */
-export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.192'
+export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.193'
 
 /** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
 export const RUST_BIN_API = '1.54'
