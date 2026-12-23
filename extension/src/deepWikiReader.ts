@@ -375,9 +375,14 @@ export async function startDeepWikiReader(
   const forwardedOrigins = new Set<string>()
   /** The host and port of each of {@link forwardedOrigins}, as a browser writes them in the Host header of a request to it. */
   const forwardedHosts = new Set<string>()
-  /** The freshness inspection in flight and the generation of the site it reads; requests of that generation that overlap await it. */
+  /** The freshness inspection in flight, the generation of the site it reads and the files without an extension that changed since it began; requests of that generation that overlap await it. */
   let freshnessInspection:
-    { generation: string; result: Promise<WikiFreshness> } | undefined
+    | {
+        generation: string
+        result: Promise<WikiFreshness>
+        pathsChangedMeanwhile: Set<string>
+      }
+    | undefined
   /** The files the last inspection counted as added, scripts among them; {@link DeepWikiReader.noteSourceChange} asks for one that changed. */
   let pathsCountedAsAdded: ReadonlySet<string> = new Set()
   /** Inspects the Wiki's freshness once for every request that overlaps, because one inspection hashes each indexed source and runs Git; called by the freshness route. A request made after a publish names another generation and starts its own inspection, so it is never answered from the older manifest. @returns The freshness of the site on disk against the source. @throws When the manifest cannot be read (a publish is replacing the site). @example sendJson(response, 200, await inspectFreshnessShared()) */
@@ -396,13 +401,25 @@ export async function startDeepWikiReader(
         { outputDirectory },
       )
     })()
-    const inspection = { generation, result }
+    const inspection = {
+      generation,
+      result,
+      pathsChangedMeanwhile: new Set<string>(),
+    }
     freshnessInspection = inspection
     try {
       const freshness = await result
       // An older inspection that ends last must not hide what a newer one found.
-      if (freshnessInspection === inspection)
+      if (freshnessInspection === inspection) {
         pathsCountedAsAdded = new Set(freshness.addedPaths)
+        // It may have counted a script by the text the file held before the change, and nobody reports that change again.
+        if (
+          freshness.addedPaths.some((path) =>
+            inspection.pathsChangedMeanwhile.has(path),
+          )
+        )
+          armSourceChange()
+      }
       return freshness
     } finally {
       if (freshnessInspection === inspection) freshnessInspection = undefined
@@ -890,6 +907,8 @@ export async function startDeepWikiReader(
           armSourceChange()
           return
         }
+        // Noted before the looks below, which wait: an inspection in flight may have read the file already and end meanwhile.
+        freshnessInspection?.pathsChangedMeanwhile.add(projectPath)
         // A file without an extension is looked at first: a database or cache file written all day must not start a freshness check each time.
         const isScript = await isAddedWikiSource(
           projectRoot,

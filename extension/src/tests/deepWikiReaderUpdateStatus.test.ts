@@ -554,6 +554,59 @@ test('a new script that made the Wiki outdated and then holds ordinary text rais
   }
 })
 
+// Value: protects=an open Wiki page does not keep calling the Wiki outdated for a file that changed while the page's first freshness check ran; fails_when=the check answers by the text it read before the change and nothing tells the page to ask again, or every file without an extension written during a check starts another one; seam=an inspection that always counts `tool` and ends when the test says so; no_claim=the page's own reading of the stamp
+test('a new script that holds ordinary text before the freshness check that read it has ended raises the stamp, and a file the check did not count does not', async (context) => {
+  // Arrange: each inspection counts `tool`, which it read as a script, and ends when the test lets it.
+  const inspections: (() => void)[] = []
+  const { startDeepWikiReader } = await loadModule<typeof DeepWikiReaderModule>(
+    resolve(__dirname, '../deepWikiReader.js'),
+    {
+      './utils/inspectDeepWikiFreshness': {
+        inspectDeepWikiFreshness: async (): Promise<WikiFreshness> => {
+          await new Promise<void>((resolveHeld) => {
+            inspections.push(resolveHeld)
+          })
+          return { status: 'changed', changedPaths: [], addedPaths: ['tool'] }
+        },
+      },
+    },
+    { URL },
+  )
+  const wiki = await serveMinimalWiki(undefined, startDeepWikiReader)
+  const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
+  await writeFile(join(projectRoot, 'tool'), 'Notes for later.\n')
+  await writeFile(join(projectRoot, 'cache'), 'entry 1\n')
+  /** Reports a change of a file while an inspection runs, lets it end and answers the stamp after a burst's 1,000 ms. */
+  const stampAfterChangeDuringInspection = async (
+    path: string,
+  ): Promise<number> => {
+    const running = inspections.length
+    const freshness = fetch(new URL('api/freshness', wiki.reader.url))
+    await waitForCount(() => inspections.length, running + 1)
+    await wiki.reader.noteSourceChange(join(projectRoot, path))
+    inspections[running]?.()
+    await (await freshness).json()
+    context.mock.timers.tick(1_000)
+    const response = await fetch(new URL('api/update-status', wiki.reader.url))
+    return (await response.json()).sourceChangeStamp
+  }
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    // Act: `tool` comes first, while no ended inspection has counted it yet.
+    const stamps = [
+      await stampAfterChangeDuringInspection('tool'),
+      await stampAfterChangeDuringInspection('cache'),
+    ]
+
+    // Assert
+    assert.deepEqual(stamps, [1, 1])
+  } finally {
+    context.mock.timers.reset()
+    for (const finish of inspections) finish()
+    await wiki.close()
+  }
+})
+
 // Value: protects=the cost of the update state every open Wiki tab asks for every 2 to 15 seconds; fails_when=each answer reads and hashes the whole manifest (up to 64 MiB) again although neither it nor the receipt changed; why_new=Cycle 0045 pre-landing review PL-11 (row 19 of Cycle 0046); seam=the publication identity module the loaded reader requires, loaded with counting reads of the Wiki's metadata files and a counting hash
 test('three looks at the update state over an unchanged manifest read and hash the manifest once', async () => {
   // Arrange: the identity module counts its reads of the manifest and its hashes; the served Wiki has a publisher's receipt for its manifest.
