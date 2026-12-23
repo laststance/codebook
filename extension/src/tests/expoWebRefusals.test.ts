@@ -75,7 +75,7 @@ test('each Expo unsupported-project reason says nothing started and points at it
   }
 })
 
-// Value: protects=the not-installed refusal names the app's own install command per lockfile and the version refusal names the installed version and the supported major; fails_when=a lockfile maps to another package manager, or the major is not 57; why_new=Expo reuses react-scripts' lockfile table through an export; seam=none; no_claim=that the command runs
+// Value: protects=the not-installed refusal names the app's own install command per lockfile and the version refusal names the installed version and supported majors 57 and 58; fails_when=a lockfile maps to another package manager, or the supported majors drift from 57 and 58; why_new=Expo reuses react-scripts' lockfile table through an export; seam=none; no_claim=that the command runs
 test('the Expo not-installed refusal names the lockfile command and the version refusal names installed and supported majors', () => {
   // Arrange
   const lockfiles: Array<[string[], string]> = [
@@ -102,8 +102,16 @@ test('the Expo not-installed refusal names the lockfile command and the version 
     reason: 'expo-version',
     installedVersion: '56.0.3',
     supportedMajor: 57,
+    supportedMajors: [57, 58],
     sideEffects: 'none',
   })
+  assert.ok(version.message.includes('Codebook supports Expo SDK 57 or 58.'))
+  assert.ok(unreadable.message.includes('Codebook supports Expo SDK 57 or 58.'))
+  assert.ok(
+    recoveryOf(version).includes(
+      'details.supportedMajors (legacy details.supportedMajor)',
+    ),
+  )
   assert.equal('installedVersion' in (unreadable.details ?? {}), false)
 })
 

@@ -12,7 +12,7 @@ import { createHarness } from './helpers'
 
 /** The sentence the Vitest search gives when no folder it looked at holds a Vitest. */
 const NO_VITEST =
-  "node-test needs Vitest 4 or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package."
+  "node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package."
 
 /** What codebook_status says beside bunTest about the runner `ready` answers for. */
 const READINESS_NOTE =

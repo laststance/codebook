@@ -278,7 +278,7 @@ test('a start refused for an unreadable or outside Vitest is planned once the le
     [
       'node-test cannot read the version of ./node_modules/vitest for src/scheduler.test.ts: its package.json is missing, unreadable or not a Vitest package file. Ask the learner to reinstall the dependencies, then start the test again.',
       '.',
-      'node-test needs Vitest 4 or later inside the repository for src/scheduler.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
+      'node-test needs Vitest 3 or later inside the repository for src/scheduler.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
       '.',
     ],
   )

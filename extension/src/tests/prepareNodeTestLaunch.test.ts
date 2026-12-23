@@ -478,7 +478,7 @@ test('a retired testName or a missing test identity is refused before any Vitest
 })
 
 // Value: protects=a repository whose Vitest is older than 4 at the launch being refused before any Vitest process starts; fails_when=an old Vitest is launched or the refusal comes after a process started; why_new=the Vitest prerequisite is checked at preparation; Cycle 0053 makes the older Vitest refuse first at the pre-history plan, so this launch check meets a Vitest downgraded after the plan (rule 7); seam=a repository fixture whose Vitest turns old after its plan; no_claim=other package metadata
-test('a repository whose Vitest is older than 4 at the launch is refused before any Vitest process starts', async () => {
+test('a repository whose Vitest is older than 3 at the launch is refused before any Vitest process starts', async () => {
   // Arrange
   const { root, sourceHash, testHash } = await createVitestRepository('5.0.2')
   const vitest = scriptedVitestList([])
@@ -505,13 +505,13 @@ test('a repository whose Vitest is older than 4 at the launch is refused before 
   const plan = await rootModePlan(root, configuration.testFile)
   await writeFile(
     join(root, 'node_modules', 'vitest', 'package.json'),
-    JSON.stringify({ name: 'vitest', version: '3.2.4' }),
+    JSON.stringify({ name: 'vitest', version: '2.1.8' }),
   )
   try {
     // Act / Assert
     await assert.rejects(
       prepareNodeTestLaunch(root, configuration, vitest.list, plan),
-      /Vitest 4 or later.*3\.2\.4/,
+      /Vitest 3 or later.*2\.1\.8/,
     )
     assert.equal(vitest.requests.length, 0)
   } finally {
@@ -620,7 +620,7 @@ for (const scenario of [
     name: 'is a link that leaves the repository',
     link: true,
     refusal:
-      'node-test needs Vitest 4 or later inside the repository for src/subscribable.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
+      'node-test needs Vitest 3 or later inside the repository for src/subscribable.test.ts; ./node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
   },
 ] as const)
   // Value: protects=the typed refusal when the Vitest program is not a file of the repository at the launch; fails_when=a repository whose node_modules/vitest/vitest.mjs is missing or links outside it reaches the Vitest listing, or the refusal loses its code, the test it names or its fix; why_new=the PREREQUISITE_MISSING branch of prepareNodeTestLaunch was untested (F29); Cycle 0053 words both per test and tells the outside link apart (task 5), and the program now goes missing after the pre-history plan, which refuses it first (rule 7); seam=none; no_claim=Vitest's own behavior

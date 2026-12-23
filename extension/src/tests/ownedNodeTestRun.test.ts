@@ -65,6 +65,7 @@ const LEARNER_BREAKPOINT_ID = 12
  * @param options.stopFailures - How many first stops of a debug session the editor rejects, each with "the debug adapter did not answer the terminate request (stop <n>)", as when the adapter does not answer; the later ones resolve.
  * @param options.testProgram - The text of a program the run's real launcher starts in place of Vitest (`node <program> run theme.test.ts --inspect-brk=<port>` in the checkout), so the run's output is the program's own; without it the launcher is a stand-in that starts nothing.
  * @param options.privateRoots - The private roots the run is given, as the service gives its own; without them the run hides the checkout and the home folder.
+ * @param options.endWorkerCallLimits - Answers the run's request to end the 60-second limits of a Vitest 3 worker's calls, and makes the launch a Vitest 3's.
  * @param options.finalContinueRefusedAfterExit - The test process exits before the adapter answers Codebook's final continuation, which the adapter then refuses ("Unable to resume"), as js-debug answers once the process it resumes is gone.
  *
  * @example
@@ -114,10 +115,15 @@ async function nodeRunHarness({
   testProgram,
   privateRoots,
   finalContinueRefusedAfterExit = false,
+  vitestWindow,
+  endWorkerCallLimits,
 }: {
   declaredStops?: number
   testProgram?: string
   privateRoots?: CauseRoots
+  vitestWindow?: () => Promise<unknown> | unknown
+  /** The launch is a Vitest 3's, whose worker answers the request to end its call limits this way; without it the launch is a later Vitest's, which has none. */
+  endWorkerCallLimits?: () => Promise<unknown> | unknown
   finalContinueRefusedAfterExit?: boolean
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
@@ -230,6 +236,7 @@ async function nodeRunHarness({
       source,
       inspections: [],
     })),
+    ...(endWorkerCallLimits ? { hasWorkerCallDeadlines: true as const } : {}),
   }
   const calls: string[] = [],
     verified: unknown[][] = [],
@@ -877,7 +884,36 @@ async function nodeRunHarness({
               processGroup: 4242,
               workspace: workingDirectory,
             },
-            cdp: { close(): void {} },
+            cdp: {
+              async request(
+                method: string,
+                params: { expression?: string; objectId?: string },
+              ) {
+                // The one function the run keeps in the worker, and each call of it.
+                if (params.expression?.includes('onTimeoutError')) {
+                  calls.push('prepare-worker-call-release')
+                  return { result: { type: 'function', objectId: 'release' } }
+                }
+                if (method === 'Runtime.callFunctionOn') {
+                  assert.equal(params.objectId, 'release')
+                  calls.push('end-worker-call-limits')
+                  const value = await endWorkerCallLimits?.()
+                  return { result: { type: typeof value, value } }
+                }
+                if (method === 'Runtime.evaluate') {
+                  const value = vitestWindow
+                    ? await vitestWindow()
+                    : {
+                        kind: 'test',
+                        titlePath: testTitles,
+                        filepath: launch.testFile,
+                      }
+                  return { result: { type: 'object', value } }
+                }
+                throw new Error(`Unexpected CDP request ${method}`)
+              },
+              close(): void {},
+            },
           }
         },
       },
@@ -1449,6 +1485,114 @@ test('Codebook finishes a two-stop Node test even though its own continue reques
       'verify',
     ])
     assert.equal(result.exitCode, 0)
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// protects=a Vitest 3 test explained with pauses of more than a minute ends with exit code 1 and `Timeout calling "onTaskUpdate"`, although it passed.
+test("each pause of a Vitest 3 test ends the 60-second limits of its worker's calls, and the run journals it once", async () => {
+  // Arrange
+  const answers = [0, 1, 1]
+  const harness = await nodeRunHarness({
+    declaredStops: 2,
+    endWorkerCallLimits: () => answers.shift(),
+  })
+  try {
+    // Act
+    await harness.run.prepare()
+    await harness.run.advance()
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.equal(result.exitCode, 0)
+    // The pause the debugger was bound at, and the two declared stops.
+    assert.deepEqual(
+      harness.calls.filter((call) => /worker-call/.test(call)),
+      [
+        'prepare-worker-call-release',
+        'end-worker-call-limits',
+        'end-worker-call-limits',
+        'end-worker-call-limits',
+      ],
+    )
+    // The run's module is loaded in a realm of its own, so its details are compared as JSON.
+    assert.deepEqual(
+      harness.events
+        .filter(({ type }) => type === 'node-test.worker-call-deadlines')
+        .map(({ detail }) => JSON.stringify(detail)),
+      ['{"released":1}'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// protects=a Vitest 3 run whose call limits cannot be ended is lost, instead of going on with the reason in its events.
+test('a Vitest 3 run whose worker cannot end its call limits goes on and journals why', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    endWorkerCallLimits: () => {
+      throw new Error('Cannot find context with specified id')
+    },
+  })
+  try {
+    // Act
+    await harness.run.prepare()
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.equal(result.exitCode, 0)
+    assert.deepEqual(
+      harness.events
+        .filter(({ type }) => type === 'node-test.worker-call-deadlines')
+        .map(({ detail }) => JSON.stringify(detail)),
+      ['{"reason":"Cannot find context with specified id"}'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// protects=a worker whose timers cannot be read journals an empty answer, which reads as if the limits had ended (Codex, focused check of cbd24e261).
+test("a Vitest 3 run whose worker's timers cannot be read journals that they could not", async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ endWorkerCallLimits: () => undefined })
+  try {
+    // Act
+    await harness.run.prepare()
+    await harness.run.complete()
+
+    // Assert
+    assert.deepEqual(
+      harness.events
+        .filter(({ type }) => type === 'node-test.worker-call-deadlines')
+        .map(({ detail }) => JSON.stringify(detail)),
+      ['{"reason":"The test process\'s timers could not be read."}'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// protects=Codebook evaluates code about timers in a Vitest 4 or 5 worker, which has no such limit.
+test('a run on a later Vitest is not asked to end any call limit', async () => {
+  // Arrange
+  const harness = await nodeRunHarness()
+  try {
+    // Act
+    await harness.run.prepare()
+    await harness.run.complete()
+
+    // Assert
+    assert.deepEqual(
+      harness.calls.filter((call) => /worker-call/.test(call)),
+      [],
+    )
   } finally {
     await harness.run.stop()
     await harness.cleanup()

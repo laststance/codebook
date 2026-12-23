@@ -181,7 +181,7 @@ async function probeAncestorVitestEntry(
  * @param root - The repository's real root.
  * @param absolute - The folder's absolute path.
  * @returns The selected probe, or `undefined` when neither entry exists.
- * @example await installationIn('/repo', '/repo/packages/a') // => { source: 'vitest', installation: { state: 'too-old', version: '3.2.4' } }
+ * @example await installationIn('/repo', '/repo/packages/a') // => { source: 'vitest', installation: { state: 'too-old', version: '2.1.8' } }
  */
 async function installationIn(
   root: string,
@@ -213,7 +213,7 @@ async function installationIn(
  * Words the state of the first Vitest found when none is usable, in the `missing` sentence's place for it.
  * @param installation - The first found installation's state.
  * @returns The words after "<path>/node_modules/vitest,".
- * @example unusableWords({ state: 'too-old', version: '3.2.4' }) // => 'is 3.2.4'
+ * @example unusableWords({ state: 'too-old', version: '2.1.8' }) // => 'is 2.1.8'
  */
 function unusableWords(
   installation: Exclude<VitestInstallation, { state: 'usable' }>,
@@ -282,7 +282,7 @@ function unfinishedSearchAnswer(ending: {
 }
 
 /**
- * Looks for a usable Vitest (4 or later, inside the repository, with its program) in `node_modules/vitest` at the repository root and in the folders one and two levels below it, for `codebook_status`'s node-test readiness; a start does not wait on it, since the start checks the cited test's own Vitest.
+ * Looks for a usable Vitest (3 or later, inside the repository, with its program) in `node_modules/vitest` at the repository root and in the folders one and two levels below it, for `codebook_status`'s node-test readiness; a start does not wait on it, since the start checks the cited test's own Vitest.
  * The search looks at most at {@link NODE_TEST_READINESS_DIRECTORY_LIMIT} folders, the root first, then breadth first, each level in the code-unit order of its root-relative POSIX paths, reads at most {@link NODE_TEST_READINESS_ENTRY_LIMIT} folder entries to list them, one folder at a time, stops after {@link NODE_TEST_READINESS_TIMEOUT_MS}, and is ready as soon as one candidate is usable. Called by the study environment's prerequisites.
  * @param workspace - The opened repository's root.
  * @param now - The clock the time limit is read on; tests replace it.
@@ -293,7 +293,7 @@ function unfinishedSearchAnswer(ending: {
  * - `none` when no folder it looked at has one.
  * @example
  * await searchRepositoryVitest('/repo') // => { vitestSearch: 'usable' } for /repo/packages/toolkit/node_modules/vitest 5.0.0
- * await searchRepositoryVitest('/old')  // => { vitestSearch: 'unusable', missing: 'node-test needs Vitest 4 or later at the repository root or in a package one or two levels below it; the first one found, ./node_modules/vitest, is 3.2.4. …' }
+ * await searchRepositoryVitest('/old')  // => { vitestSearch: 'unusable', missing: 'node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; the first one found, ./node_modules/vitest, is 2.1.8. …' }
  */
 export async function searchRepositoryVitest(
   workspace: string,

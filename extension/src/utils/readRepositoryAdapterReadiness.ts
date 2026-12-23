@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 
 import {
+  EXPO_WEB_SUPPORTED_MAJORS,
   NEXT_VERSION_MAX_CHARS,
   VITE_SUPPORTED_MAJOR,
   VITE_SUPPORTED_MAJORS,
@@ -133,6 +134,8 @@ export type ReactScriptsAdapterReadiness = ReactScriptsAppReadiness & {
 
 /** The Expo web prerequisite of one workspace: the root app's facts, and in the status answer the apps below the root. */
 export type ExpoWebAdapterReadiness = ExpoWebAppReadiness & {
+  /** Supported Expo SDK majors (`[57, 58]` since API 1.61). */
+  supportedMajors: readonly number[]
   /** Status only: whether the root is itself the Expo app (its `package.json` declares `expo`). */
   rootIsApp?: boolean
   /** Status only: the Expo apps below the root from tracked `package.json` files, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
@@ -377,18 +380,23 @@ async function readStaticPageRootReadiness(
  * Called by {@link readRepositoryAdapterReadiness}; a read that throws is a not-ready report, never a rejection.
  * @param workspace - The workspace root, which is the package root.
  * @returns The root app's facts; a root that does not declare expo reports `not-an-expo-app`.
- * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'] }
+ * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'], supportedMajors: [57, 58] }
  */
 async function readExpoWebReadiness(
   workspace: string,
 ): Promise<ExpoWebAdapterReadiness> {
+  const supportedMajors = [...EXPO_WEB_SUPPORTED_MAJORS]
   try {
-    return (await readExpoWebPackageReadiness(workspace, undefined)).readiness
+    return {
+      ...(await readExpoWebPackageReadiness(workspace, undefined)).readiness,
+      supportedMajors,
+    }
   } catch {
     return {
       installed: false,
       ready: false,
       missing: ['The workspace root could not be checked.'],
+      supportedMajors,
     }
   }
 }

@@ -68,9 +68,9 @@ test('the node-test help names the minimum Vitest major in each of its three sen
 
   // Act
   const sentences = [
-    'profiles node-test is ready when a usable Vitest 4 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it',
-    "PREREQUISITE_MISSING when the cited test's Vitest is missing, older than 4, unreadable",
-    'with that config and the Vitest 4 or later Node resolves from there',
+    'profiles node-test is ready when a usable Vitest 3 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it',
+    "PREREQUISITE_MISSING when the cited test's Vitest is missing, older than 3, unreadable",
+    'with that config and the Vitest 3 or later Node resolves from there',
   ]
 
   // Assert
@@ -127,7 +127,7 @@ test('the node-test help routes a bun-test start to Bun readiness and the bunTes
   )
   assert.equal(
     body.walkthrough[0],
-    'codebook_status: copy instanceId. For adapter "vitest-node", profiles node-test is ready when a usable Vitest 4 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test\'s own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first. For adapter "bun-test", ready and vitestSearch do not answer: read the profile\'s prerequisites.readiness and prerequisites.bunTest instead, and start only once bunTest.ready is true (bunTest.missing names what Bun lacks) and no other missing entry holds the start: a missing external Node (codebook.nodeExecutable) holds vitest-node and node-native starts only, while the debugger\'s entry and a full saved-study capacity hold all three. For adapter "node-native", vitestSearch and bunTest do not apply: external Node 24+ (codebook.nodeExecutable), the native debugger and saved-study capacity govern readiness. Then follow the bunTest or nodeNative section of this help wherever it differs from these Vitest steps.',
+    'codebook_status: copy instanceId. For adapter "vitest-node", profiles node-test is ready when a usable Vitest 3 or later lies in node_modules/vitest or node_modules/vite-plus at the repository root or in a package one or two levels below it (vitestSearch reads usable). When vitestSearch reads none, unusable or incomplete and its sentence is the only missing entry, you may still start a test whose own package has Vitest: the start checks the cited test\'s own Vitest. Any other missing entry (Node, the debugger, or the count and the limit of a full saved-study capacity) must be fixed first. For adapter "bun-test", ready and vitestSearch do not answer: read the profile\'s prerequisites.readiness and prerequisites.bunTest instead, and start only once bunTest.ready is true (bunTest.missing names what Bun lacks) and no other missing entry holds the start: a missing external Node (codebook.nodeExecutable) holds vitest-node and node-native starts only, while the debugger\'s entry and a full saved-study capacity hold all three. For adapter "node-native", vitestSearch and bunTest do not apply: external Node 24+ (codebook.nodeExecutable), the native debugger and saved-study capacity govern readiness. Then follow the bunTest or nodeNative section of this help wherever it differs from these Vitest steps.',
   )
 })
 
@@ -175,7 +175,7 @@ test('the node-test help tells refusals, the Vitest-root rule, failing tests and
   assert.match(body.refusals, /SOURCE_CHANGED/)
   assert.match(
     body.limits.vitest,
-    /in its Vitest root, the nearest folder above the test that holds a Vitest or Vite config/,
+    /in its Vitest root, the nearest folder above the test that holds a Vitest, Vite, or Vitest 3 workspace config/,
   )
   assert.match(
     body.limits.vitest,
@@ -334,7 +334,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
 
     // Assert
-    assert.match(instructions, /^API 1\.60\. /)
+    assert.match(instructions, /^API 1\.61\. /)
     assert.match(
       instructions,
       /Since API 1\.8 a node-test run reads demonstrated/,

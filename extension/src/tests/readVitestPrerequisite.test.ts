@@ -66,7 +66,7 @@ test('an older Vitest names its version, and a supported one without its program
   const older = await repository()
   const withoutProgram = await repository()
   try {
-    await writeVitestPackage(older.root, '3.2.4')
+    await writeVitestPackage(older.root, '2.1.8')
     await writeVitestPackage(withoutProgram.root, '5.0.2', false)
 
     // Act
@@ -80,7 +80,7 @@ test('an older Vitest names its version, and a supported one without its program
     )
 
     // Assert
-    assert.deepEqual(olderPrerequisite, { state: 'too-old', version: '3.2.4' })
+    assert.deepEqual(olderPrerequisite, { state: 'too-old', version: '2.1.8' })
     assert.deepEqual(withoutProgramPrerequisite, { state: 'program-missing' })
   } finally {
     await older.cleanup()

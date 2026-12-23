@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import {
   NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES,
   VITEST_CONFIG_FILE_NAMES,
+  VITEST_WORKSPACE_FILE_NAMES,
 } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -13,6 +14,8 @@ import { isInsideFolder } from './isInsideFolder'
 import { isMissingEntryError } from './isMissingEntryError'
 import { openWithoutFollowing } from './openWithoutFollowing'
 import { readUpToLimit } from './readUpToLimit'
+import { repositoryPosixPath } from './repositoryPosixPath'
+import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
 import { unreadableFolderRefusal } from './unreadableFolderRefusal'
 
 /** Frozen identity of an explicit Vitest config file resolved inside the repository root and re-verified before every Vitest listing and run. */
@@ -40,6 +43,37 @@ type ExplicitConfigIdentityRead =
   | { status: 'ok'; identity: string }
   | { status: 'too-large' }
   | { status: 'unreadable' }
+
+/** Frozen identity of one Vitest 3 workspace file (`vitest.workspace.*` or `vitest.projects.*`) discovered beside an explicit `--config` or `--project` plan. */
+export type FrozenVitestWorkspaceFile = {
+  /** Entry filename inside the watched directory. */
+  name: string
+  /** Canonical real path inside the repository root. */
+  realPath: string
+  /** Frozen file identity combining device, inode, and SHA-256 content digest. */
+  identity: string
+}
+
+/** Target directory watched for Vitest 3 workspace files (`vitest.workspace.*`, `vitest.projects.*`). */
+export type VitestWorkspaceWatchTarget = {
+  /** Canonical watched directory inside the repository root. */
+  directory: string
+  /** Whether workspace-named directories or outside symlinks refuse startup (`true` for Vitest 3's auto-discovery directory; `false` for a distinct `packageRoot` watched only for explicit `test.workspace` file drift). */
+  refuseInvalidEntries: boolean
+}
+
+/** Frozen Vitest 3 workspace file snapshot for one watched directory (`dirname(explicitConfig)` or `vitestRoot`). */
+export type VitestWorkspaceDirectoryBasis = {
+  /** Canonical watched directory inside the repository root. */
+  directory: string
+  /** Whether workspace-named folders or outside symlinks are refused in `directory`. */
+  refuseInvalidEntries: boolean
+  /** Workspace files present in `directory` in Vitest 3's lookup order. */
+  files: FrozenVitestWorkspaceFile[]
+}
+
+/** Frozen Vitest 3 workspace state across every directory Vitest 3 may consult for `vitest.workspace.*` / `vitest.projects.*` alongside an explicit plan. */
+export type VitestWorkspaceBasis = VitestWorkspaceDirectoryBasis[]
 
 /** The entries of one directory named like a Vitest or Vite config, sorted by what node-test does with them; each list keeps Vitest's own name order. */
 export type VitestConfigEntries = {
@@ -83,10 +117,12 @@ async function classifyEntry(
 }
 
 /**
- * Reads which entries of one directory are named like a Vitest or Vite config ({@link VITEST_CONFIG_FILE_NAMES}) and what each is; called by {@link resolveNodeTestVitestRoot} for every directory of its walk, by {@link planNodeTestExecution} for the opened root of a root claim, and by {@link prepareNodeTestLaunch} to compare the chosen Vitest root again right before the launch.
+ * Reads which entries of one directory match `names` (default {@link VITEST_CONFIG_FILE_NAMES}) and classifies each as config, refused, or skipped.
+ * Called by {@link readEffectiveVitestConfigEntries}, {@link readRootClaimBasis}, and {@link readVitestWorkspaceBasis}.
  * @param root - The repository's real root.
  * @param directory - A real directory inside the root, or the root itself.
  * @param testFile - The cited test's real path, which an unreadable folder's refusal names.
+ * @param names - Ordered file names to classify (defaults to {@link VITEST_CONFIG_FILE_NAMES}).
  * @returns The config files, the entries that refuse a Vitest started there, and the entries nothing can load, by name.
  * @throws The {@link unreadableFolderRefusal} of an entry whose `lstat` fails with anything but a missing entry.
  * @example
@@ -97,11 +133,10 @@ export async function readVitestConfigEntries(
   root: string,
   directory: string,
   testFile: string,
+  names: readonly string[] = VITEST_CONFIG_FILE_NAMES,
 ): Promise<VitestConfigEntries> {
   const results = await Promise.allSettled(
-    VITEST_CONFIG_FILE_NAMES.map((name) =>
-      classifyEntry(root, join(directory, name), testFile),
-    ),
+    names.map((name) => classifyEntry(root, join(directory, name), testFile)),
   )
   // The first refusal in Vitest's name order, whichever read failed first, so the sentence names the same entry every time.
   const kinds = results.map((result) => {
@@ -109,7 +144,7 @@ export async function readVitestConfigEntries(
     return result.value
   })
   const named = (kind: (typeof kinds)[number]) =>
-    VITEST_CONFIG_FILE_NAMES.filter((_name, index) => kinds[index] === kind)
+    names.filter((_name, index) => kinds[index] === kind)
   return {
     configFiles: named('config'),
     refusedEntries: named('refused'),
@@ -118,9 +153,172 @@ export async function readVitestConfigEntries(
 }
 
 /**
+ * Merges two classified {@link VitestConfigEntries} snapshots while preserving name order.
+ * Called by {@link readEffectiveVitestConfigEntries} and {@link readRootClaimBasis} when Vitest 3 workspace files apply.
+ *
+ * @param primary - Standard Vitest/Vite config entries (`VITEST_CONFIG_FILE_NAMES`).
+ * @param extra - Additional Vitest 3 workspace entries (`VITEST_WORKSPACE_FILE_NAMES`).
+ * @returns Combined {@link VitestConfigEntries}.
+ * @example mergeVitestConfigEntries(standard, workspace)
+ */
+export function mergeVitestConfigEntries(
+  primary: VitestConfigEntries,
+  extra: VitestConfigEntries,
+): VitestConfigEntries {
+  return {
+    configFiles: [...primary.configFiles, ...extra.configFiles],
+    refusedEntries: [...primary.refusedEntries, ...extra.refusedEntries],
+    skippedEntries: [...primary.skippedEntries, ...extra.skippedEntries],
+  }
+}
+
+/** Reports whether a classified entry set contains any config, refused, or skipped entry. */
+function hasAnyConfigEntry(entries: VitestConfigEntries): boolean {
+  return (
+    entries.configFiles.length > 0 ||
+    entries.refusedEntries.length > 0 ||
+    entries.skippedEntries.length > 0
+  )
+}
+
+/**
+ * Reads the config entries Vitest actually honors in `directory`: always {@link VITEST_CONFIG_FILE_NAMES}, plus {@link VITEST_WORKSPACE_FILE_NAMES} only when the owned Vitest resolving for `directory` is major 3 (Vitest 4+ ignores `vitest.workspace.*` and `vitest.projects.*`).
+ * Called by {@link resolveNodeTestVitestRoot}, {@link planNodeTestExecution}, and {@link prepareNodeTestLaunch}.
+ *
+ * @param root - Canonical repository root.
+ * @param directory - Candidate Vitest directory inside or equal to `root`.
+ * @param testFile - Canonical cited test file path.
+ * @param vitest - Optional already-resolved {@link OwnedVitest} for `directory`.
+ * @returns Effective {@link VitestConfigEntries} for `directory`.
+ * @example await readEffectiveVitestConfigEntries('/repo', '/repo', testFile)
+ */
+export async function readEffectiveVitestConfigEntries(
+  root: string,
+  directory: string,
+  testFile: string,
+  vitest?: OwnedVitest,
+): Promise<VitestConfigEntries> {
+  const [standard, workspace] = await Promise.all([
+    readVitestConfigEntries(root, directory, testFile),
+    readVitestConfigEntries(
+      root,
+      directory,
+      testFile,
+      VITEST_WORKSPACE_FILE_NAMES,
+    ),
+  ])
+  if (!hasAnyConfigEntry(workspace)) return standard
+  const resolved =
+    vitest ??
+    (await requireOwnedVitest(root, directory, testFile).catch(() => undefined))
+  return resolved?.major === 3
+    ? mergeVitestConfigEntries(standard, workspace)
+    : standard
+}
+
+/**
+ * Resolves and hashes one Vitest 3 workspace file inside `directory`, enforcing containment inside `root` and the 1 MiB verification cap.
+ * Called by {@link readVitestWorkspaceDirectoryBasis}.
+ */
+async function readFrozenWorkspaceFile(
+  root: string,
+  directory: string,
+  name: string,
+): Promise<FrozenVitestWorkspaceFile> {
+  const candidate = join(directory, name)
+  const displayPath = repositoryPosixPath(root, candidate)
+  const realPath = await realpath(candidate).catch(() => undefined)
+  if (!realPath || !isInsideFolder(root, realPath))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: Vitest 3 workspace file ${displayPath} does not resolve to a readable regular file inside the opened repository.`,
+    )
+  const identityRead = await readExplicitConfigIdentity(realPath)
+  if (identityRead.status === 'too-large')
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: Vitest 3 workspace file ${displayPath} exceeds the ${NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES}-byte (1 MiB) verification limit.`,
+    )
+  if (identityRead.status !== 'ok')
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: Vitest 3 workspace file ${displayPath} is not a readable regular file inside the opened repository.`,
+    )
+  return { name, realPath, identity: identityRead.identity }
+}
+
+/**
+ * Freezes Vitest 3 workspace entries (`vitest.workspace.*` / `vitest.projects.*`) in one watched directory, refusing workspace-named folders or outside symlinks when `target.refuseInvalidEntries` is `true`.
+ * Called by {@link readVitestWorkspaceBasis}.
+ */
+async function readVitestWorkspaceDirectoryBasis(
+  root: string,
+  target: VitestWorkspaceWatchTarget,
+  testFile: string,
+): Promise<VitestWorkspaceDirectoryBasis> {
+  const { directory, refuseInvalidEntries } = target
+  const entries = await readVitestConfigEntries(
+    root,
+    directory,
+    testFile,
+    VITEST_WORKSPACE_FILE_NAMES,
+  )
+  const refusedEntry = refuseInvalidEntries
+    ? entries.refusedEntries[0]
+    : undefined
+  if (refusedEntry !== undefined) {
+    const testPath = repositoryPosixPath(root, testFile)
+    const dirPath = repositoryPosixPath(root, directory)
+    throw new StudyError(
+      'PREREQUISITE_MISSING',
+      `node-test does not start Vitest in ${dirPath} for ${testPath}: ${refusedEntry} there is a folder or a link that leaves the repository, and Vitest could load it as its workspace config. Ask the learner to remove or replace it, then start the test again.`,
+    )
+  }
+  const files = await Promise.all(
+    entries.configFiles.map((name) =>
+      readFrozenWorkspaceFile(root, directory, name),
+    ),
+  )
+  return { directory, refuseInvalidEntries, files }
+}
+
+/**
+ * Captures the frozen Vitest 3 workspace file basis (`vitest.workspace.*`, `vitest.projects.*`) across every deduplicated watch target Vitest 3 may consult beside an explicit `--config` or `--project` plan.
+ * Called by {@link planNodeTestExecution} (for Vitest 3 explicit plans) and {@link verifyVitestWorkspaceBasis} before every listing and spawn.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical cited test file path.
+ * @param targets - Watch targets (`dirname(explicitConfig.realPath)` with `refuseInvalidEntries: true`, plus a distinct `vitestRoot` with `refuseInvalidEntries: false` to catch explicit `test.workspace` edits without falsely refusing unrelated directories).
+ * @returns Frozen {@link VitestWorkspaceBasis}.
+ * @throws A `PREREQUISITE_MISSING` {@link StudyError} for a refused workspace-named directory or outside symlink when `refuseInvalidEntries` is `true`, or `INVALID_CONFIGURATION` when a workspace file is unreadable or exceeds the 1 MiB verification cap.
+ * @example await readVitestWorkspaceBasis('/repo', '/repo/a.test.ts', [{ directory: '/repo', refuseInvalidEntries: true }])
+ */
+export async function readVitestWorkspaceBasis(
+  root: string,
+  testFile: string,
+  targets: readonly VitestWorkspaceWatchTarget[],
+): Promise<VitestWorkspaceBasis> {
+  const deduped = new Map<string, VitestWorkspaceWatchTarget>()
+  for (const target of targets) {
+    const existing = deduped.get(target.directory)
+    deduped.set(target.directory, {
+      directory: target.directory,
+      refuseInvalidEntries:
+        (existing?.refuseInvalidEntries ?? false) ||
+        target.refuseInvalidEntries,
+    })
+  }
+  return Promise.all(
+    [...deduped.values()].map((target) =>
+      readVitestWorkspaceDirectoryBasis(root, target, testFile),
+    ),
+  )
+}
+
+/**
  * Computes a bounded content + file-system identity (`dev:ino:<sha256>`) directly from an open `O_NOFOLLOW` regular config file handle so path swaps between stat and read cannot bypass identity checks.
  * Refuses configs exceeding {@link NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES} (1 MiB) — both at stat time and when growing past the cap during read — instead of falling back to mutable size/mtime metadata.
- * Called by {@link resolveExplicitVitestConfig}.
+ * Called by {@link resolveExplicitVitestConfig} and {@link readFrozenWorkspaceFile}.
  *
  * @param realPath - Canonical real path of the config file inside the repository root.
  * @returns `{ status: 'ok', identity }`, `{ status: 'too-large' }`, or `{ status: 'unreadable' }`.

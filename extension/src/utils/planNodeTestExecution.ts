@@ -12,12 +12,14 @@ import type { BunTestExecutionPlan } from './planBunTestExecution'
 import type { NodeNativeTestExecutionPlan } from './planNodeNativeTestExecution'
 import { readRootClaimBasis, type RootClaimBasis } from './readRootClaimBasis'
 import {
-  readVitestConfigEntries,
+  readEffectiveVitestConfigEntries,
+  readVitestWorkspaceBasis,
   resolveExplicitVitestConfig,
   resolveExplicitVitestPackageRoot,
   type ExplicitVitestConfig,
   type ExplicitVitestPackageRoot,
   type VitestConfigEntries,
+  type VitestWorkspaceBasis,
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
@@ -25,6 +27,7 @@ import {
   resolveNodeTestVitestRoot,
   type NodeTestConfigWalk,
 } from './resolveNodeTestVitestRoot'
+import { assertVitestProjectSupportedForVersion } from './vitestProjectOption'
 
 /** Why a node-test run uses its Vitest root, as the run manifest names it (`vitestRootReason`). */
 type NodeTestVitestRootReason =
@@ -69,6 +72,12 @@ export type NodeTestExecutionPlan = {
   explicitProject?: string
   /** Frozen explicit `packageRoot` realpath and directory identity when specified alongside `config` or `project`. */
   explicitPackageRoot?: ExplicitVitestPackageRoot
+  /** Frozen Vitest 3 workspace file snapshot (`vitest.workspace.*`, `vitest.projects.*`) beside explicit `config`/`project`, re-verified before every listing and spawn. */
+  explicitWorkspaceBasis?: VitestWorkspaceBasis
+  /** Directory where `requireOwnedVitest` started searching during planning when it differs from `vitestRoot` (for example configless or package-local Vitest 3 fallback with hoisted/mixed manifests). */
+  vitestSearchDirectory?: string
+  /** True when a discovered root plan fell back to searching from `dirname(testFile)` to resolve Vitest 3 and then discovered root `vitest.workspace.*` files, so launch verification also detects if the root later gains its own Vitest 3. */
+  packageLocalRootFallback?: boolean
 }
 
 /** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, and `node-native`). */
@@ -185,7 +194,11 @@ async function resolveImplicitProjectRoot(
   configFiles: string[]
   skippedConfigFiles: string[]
 }> {
-  const rootEntries = await readVitestConfigEntries(root, root, testFile)
+  const rootEntries = await readEffectiveVitestConfigEntries(
+    root,
+    root,
+    testFile,
+  )
   assertNoRefusedConfigEntries(root, root, testFile, rootEntries)
   if (rootEntries.configFiles.length > 0)
     return {
@@ -234,7 +247,11 @@ async function resolveExplicitInvocationRoot(
         configFiles: [repositoryPosixPath(root, explicitConfig.realPath)],
         skippedConfigFiles: [],
       }
-    const entries = await readVitestConfigEntries(root, vitestRoot, testFile)
+    const entries = await readEffectiveVitestConfigEntries(
+      root,
+      vitestRoot,
+      testFile,
+    )
     assertNoRefusedConfigEntries(root, vitestRoot, testFile, entries)
     return {
       vitestRoot,
@@ -329,6 +346,27 @@ async function planExplicitVitestExecution(
     vitestRoot,
     input.testFile,
   )
+  if (input.project !== undefined)
+    assertVitestProjectSupportedForVersion(input.project, vitest.version)
+  // Vitest 3's resolveWorkspaceConfigPath() auto-discovers workspaces in dirname(configFile) (refuse invalid entries there), while an explicit test.workspace path in the config may still point to a workspace file in a distinct packageRoot (watch regular files there without refusing unrelated directories).
+  const explicitWorkspaceBasis =
+    vitest.major === 3
+      ? await readVitestWorkspaceBasis(
+          input.root,
+          input.testFile,
+          explicitConfig !== undefined
+            ? [
+                {
+                  directory: dirname(explicitConfig.realPath),
+                  refuseInvalidEntries: true,
+                },
+                ...(dirname(explicitConfig.realPath) !== vitestRoot
+                  ? [{ directory: vitestRoot, refuseInvalidEntries: false }]
+                  : []),
+              ]
+            : [{ directory: vitestRoot, refuseInvalidEntries: true }],
+        )
+      : undefined
   const filter = computeVitestFilter(
     input.root,
     vitestRoot,
@@ -343,6 +381,7 @@ async function planExplicitVitestExecution(
     ...(explicitConfig !== undefined ? { explicitConfig } : {}),
     ...(input.project !== undefined ? { explicitProject: input.project } : {}),
     ...(explicitPackageRoot !== undefined ? { explicitPackageRoot } : {}),
+    ...(explicitWorkspaceBasis !== undefined ? { explicitWorkspaceBasis } : {}),
     summary: buildExplicitPlanSummary(
       input,
       vitestRoot,
@@ -452,7 +491,8 @@ export async function planNodeTestExecution(
     testFile,
     chosen.entries,
   )
-  const vitestRootReason = vitestRootReasonOf(root, chosen)
+  let chosenEntries = chosen.entries
+  let vitestRootReason = vitestRootReasonOf(root, chosen)
   // In a configless workspace (`no-config`), the working directory stays at the repository root while package-local `vite-plus`/`vitest` above `testFile` is still resolved.
   const vitestSearchDirectory =
     vitestRootReason === 'no-config' ? dirname(testFile) : chosen.vitestRoot
@@ -464,6 +504,31 @@ export async function planNodeTestExecution(
       testFile,
       vitestSearchDirectory,
     ))
+  let packageLocalRootFallback = false
+  // When the configless fallback resolved a package-local Vitest 3 while running from the repository root, re-evaluate root workspace entries against that actual Vitest 3 executable so root vitest.workspace.* / vitest.projects.* files and refused entries are honored.
+  if (
+    vitestRootReason === 'no-config' &&
+    vitestSearchDirectory !== chosen.vitestRoot &&
+    vitest.major === 3
+  ) {
+    chosenEntries = await readEffectiveVitestConfigEntries(
+      root,
+      chosen.vitestRoot,
+      testFile,
+      vitest,
+    )
+    assertNoRefusedConfigEntries(
+      root,
+      chosen.vitestRoot,
+      testFile,
+      chosenEntries,
+    )
+    vitestRootReason = vitestRootReasonOf(root, {
+      ...chosen,
+      entries: chosenEntries,
+    })
+    packageLocalRootFallback = chosenEntries.configFiles.length > 0
+  }
   const filter = computeVitestFilter(
     root,
     chosen.vitestRoot,
@@ -475,11 +540,15 @@ export async function planNodeTestExecution(
     nearestConfigDirectory: walk.directory,
     vitest,
     filter,
+    ...(vitestSearchDirectory !== chosen.vitestRoot
+      ? { vitestSearchDirectory }
+      : {}),
+    ...(packageLocalRootFallback ? { packageLocalRootFallback: true } : {}),
     summary: {
       vitestRoot: repositoryPosixPath(root, chosen.vitestRoot),
       vitestRootReason,
       rootClaim: chosen.rootClaim,
-      vitestConfigFiles: chosen.entries.configFiles,
+      vitestConfigFiles: chosenEntries.configFiles,
       skippedConfigFiles: walk.skippedConfigFiles,
     },
     ...(chosen.rootClaimBasis && { rootClaimBasis: chosen.rootClaimBasis }),

@@ -1,11 +1,12 @@
 import { apiServerHelp } from './apiServerHelp'
 import {
+  EXPO_WEB_58_MINIMUM_API,
   EXPO_WEB_API_SERVER_MINIMUM_API,
   EXPO_WEB_API_SERVER_STUDY_VERSION,
   EXPO_WEB_APP_SELECTION_RULE,
   EXPO_WEB_MINIMUM_API,
   EXPO_WEB_STUDY_VERSION,
-  EXPO_WEB_SUPPORTED_MAJOR,
+  EXPO_WEB_SUPPORTED_MAJORS,
   MILLISECONDS_PER_SECOND,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
   NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
@@ -53,12 +54,14 @@ export const EXPO_WEB_API_SERVER_CONFIGURATION = {
   },
 } as const
 
+const EXPO_WEB_SUPPORTED_LABEL = EXPO_WEB_SUPPORTED_MAJORS.join(' or ')
+
 /** The reasons of each refusal code with what each means, what the chat does and what started; the keys of the inner objects are the `details.reason` values. */
 const EXPO_WEB_REFUSAL_REASON_TEXTS = {
   EXPO_WEB_UNSUPPORTED: {
     'not-installed':
       "expo is not installed inside the repository for the app folder. Ask the learner to run the app's own install command (details.installCommand); never run it yourself. Nothing started.",
-    'expo-version': `The installed expo is not SDK ${EXPO_WEB_SUPPORTED_MAJOR} (details.installedVersion, absent when unreadable; details.supportedMajor). Tell the learner; never change the app's dependencies. Nothing started.`,
+    'expo-version': `The installed expo is not SDK ${EXPO_WEB_SUPPORTED_LABEL} (details.installedVersion, absent when unreadable; authoritative details.supportedMajors, legacy details.supportedMajor). Tell the learner; never change the app's dependencies. Nothing started.`,
     'web-dependencies':
       "react-dom or react-native-web does not resolve from the app folder (details.missing). Ask the learner to install the web dependencies the app's own Expo setup names; never install them yourself. Nothing started.",
     'no-web-platform':
@@ -103,7 +106,7 @@ const EXPO_WEB_REFUSAL_REASON_TEXTS = {
     'map-limit':
       "The served source map exceeds a reading limit (details.limit, details.limitValue), so the stop cannot be sealed. Tell the learner the app's bundle is too large for this version to seal; never edit the project. The owned server was stopped and no input was sent.",
     'map-unreadable':
-      "The served bundle or its source map cannot be read as Metro serves it (details.problem: an oversized bundle, a missing or foreign sourceMappingURL, a map that is not a flat version 3 JSON map, or a source map reference outside the app's own server), so the stop cannot be sealed. The owned server was stopped and no input was sent; tell the learner this app cannot be observed in this version.",
+      "The served bundle or its source map cannot be read as Metro serves it (details.problem: an oversized bundle, a missing or foreign sourceMappingURL, a map that is neither a flat version 3 JSON map nor a valid ECMA-426 indexed version 3 JSON map, or a source map reference outside the app's own server), so the stop cannot be sealed. The owned server was stopped and no input was sent; tell the learner this app cannot be observed in this version.",
     'not-in-entry-bundle':
       'The stop file is not in the entry bundle Metro served (details.file): an Expo Router async route, or a file the entry does not import. This version seals only files the entry bundle includes. Put the stop in a file the entry imports, or tell the learner. The owned server was stopped and no input was sent.',
     'source-drift':
@@ -148,7 +151,7 @@ function expoWebApiServerHelp() {
 }
 
 /**
- * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo SDK 57 web app (Metro) at or below the repository root (API 1.30).
+ * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo SDK 57 or 58 web app (Metro) at or below the repository root (API 1.30; SDK 58 since API 1.61).
  *
  * Why it exists: a chat that meets an Expo app (a monorepo's `apps/` folder) needs the selection rule, the exact configuration shape, the refusal fixes and the limits before it reads the long sections. Called by the resource reader for the repository-browser help, which spreads the result among its keys.
  *
@@ -161,13 +164,14 @@ export function expoWebHelp() {
     expoWebQuickStart: {
       anchor: packageRootAnchor('expo-web-quick-start'),
       minimumApi: EXPO_WEB_MINIMUM_API,
-      summary: `For an Expo app (SDK ${EXPO_WEB_SUPPORTED_MAJOR}, served by Metro) at the repository root or below it: configure adapter "expo-web-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["expo-web-dev"].ready is true, or the packages entry of the app the question is about is ready, in codebook_status. Codebook starts the app's own expo start --web on the port its web script declares, the app is ready when Metro has served its entry bundle and source map, and a browser stop in the app's own source pauses in the native debugger. A server stop needs apiServer (API ${EXPO_WEB_API_SERVER_MINIMUM_API}): Codebook then starts the app's own Node API beside Metro. Never start Metro or expo start yourself.`,
+      summary: `For an Expo app (SDK ${EXPO_WEB_SUPPORTED_LABEL}, served by Metro; SDK 58 since API ${EXPO_WEB_58_MINIMUM_API}) at the repository root or below it: configure adapter "expo-web-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["expo-web-dev"].ready is true, or the packages entry of the app the question is about is ready, in codebook_status. Codebook starts the app's own expo start --web on the port its web script declares, the app is ready when Metro has served its entry bundle and source map (flattening Metro's ECMA-426 indexed source maps on SDK 58 under the Expo limits), and a browser stop in the app's own source pauses in the native debugger. A server stop needs apiServer (API ${EXPO_WEB_API_SERVER_MINIMUM_API}): Codebook then starts the app's own Node API beside Metro. Never start Metro or expo start yourself.`,
       selectionRule: EXPO_WEB_APP_SELECTION_RULE,
-      versionCheck: `expo-web-dev exists only in configuration version 3 and only when codebook_status reports API ${EXPO_WEB_MINIMUM_API} or later (compare the number after the dot as a whole number). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
+      versionCheck: `expo-web-dev exists only in configuration version 3 and only when codebook_status reports API ${EXPO_WEB_MINIMUM_API} or later (compare the number after the dot as a whole number; Expo SDK 58 needs API ${EXPO_WEB_58_MINIMUM_API} or later). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
       status: {
+        supportedMajors: `expo-web-dev readiness: array of supported Expo SDK majors ([${EXPO_WEB_SUPPORTED_MAJORS.join(', ')}] since API ${EXPO_WEB_58_MINIMUM_API}).`,
         rootIsApp:
           'expo-web-dev readiness: true when the root package.json declares expo. Only then is the root a candidate.',
-        packages: `Array of the Expo apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[], webScript?, port? }. packageRoot is the exact value to declare; webScript is the script (web, else start) the start would run and port the port it declares (Expo's 8081 when none); missing lists expo-installed, expo-sdk (not SDK ${EXPO_WEB_SUPPORTED_MAJOR}), web-dependencies, web-platform, dynamic-config, server-output, web-script, pre-script or not-an-expo-app.`,
+        packages: `Array of the Expo apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[], webScript?, port? }. packageRoot is the exact value to declare; webScript is the script (web, else start) the start would run and port the port it declares (Expo's 8081 when none); missing lists expo-installed, expo-sdk (not SDK ${EXPO_WEB_SUPPORTED_MAJORS.join('/')}), web-dependencies, web-platform, dynamic-config, server-output, web-script, pre-script or not-an-expo-app.`,
         packagesTruncated:
           'true when the list is incomplete; packagesTruncatedReason says why. When it is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository files; the start checks it.',
       },
@@ -192,7 +196,7 @@ export function expoWebHelp() {
       ),
       limits: [
         `Browser stops only unless apiServer is declared (API ${EXPO_WEB_API_SERVER_MINIMUM_API}, see apiServer): participant "server" without it and a stop in an Expo Router API route (\`+api.*\`, such as \`+api.ts\`) are refused. A stop in node_modules is refused (EXPO_WEB_SEAL_FAILED, node-modules): stop in the app\'s own source, which must lie inside the app\'s own folder and in the entry bundle Metro serves (EXPO_WEB_SEAL_FAILED, not-in-entry-bundle).`,
-        `Only Expo SDK ${EXPO_WEB_SUPPORTED_MAJOR} is supported, judged from the installed expo package (EXPO_WEB_UNSUPPORTED, expo-version).`,
+        `Only Expo SDK ${EXPO_WEB_SUPPORTED_LABEL} is supported, judged from the installed expo package (EXPO_WEB_UNSUPPORTED, expo-version).`,
         'Only app.json is read: an app configured by app.config.js or app.config.ts is refused (EXPO_WEB_UNSUPPORTED, dynamic-config), and so is expo.web.output "server".',
         'The web script (else start) must be exactly expo start --web, optionally with --port N or -p N and NAME=value assignments; any other form (cross-env, extra arguments, a wrapper) is refused, and so is a preweb or prestart script. Codebook runs no project script.',
         "Codebook runs the app's own Expo CLI from its node_modules with CI=1, BROWSER=none and EXPO_NO_TELEMETRY=1 over the script's assignments of the same names, on the port the script declares (else 8081), and never moves the port. It does not reload the app during a run.",

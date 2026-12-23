@@ -210,7 +210,7 @@ test('an older Vitest nearest the package is refused even when a supported one l
   const root = await repository(context)
   await write(root, 'packages/legacy/vite.config.ts')
   await write(root, 'packages/legacy/src/legacy.test.ts')
-  await installVitest(root, 'packages/legacy', '3.2.4')
+  await installVitest(root, 'packages/legacy', '2.1.8')
   await installVitest(root, '.', '5.0.2')
 
   // Act
@@ -222,7 +222,7 @@ test('an older Vitest nearest the package is refused even when a supported one l
   assert.deepEqual(refusal, {
     code: 'PREREQUISITE_MISSING',
     message:
-      'node-test needs Vitest 4 or later for packages/legacy/src/legacy.test.ts; packages/legacy/node_modules/vitest is 3.2.4. Ask the learner to upgrade it, then start the test again.',
+      'node-test needs Vitest 3 or later for packages/legacy/src/legacy.test.ts; packages/legacy/node_modules/vitest is 2.1.8. Ask the learner to upgrade it, then start the test again.',
   })
 })
 
@@ -260,7 +260,7 @@ test('a test whose Vitest is missing, unreadable, without its program or outside
     {
       code: 'PREREQUISITE_MISSING',
       message:
-        'node-test needs Vitest 4 or later for packages/a/src/a.test.ts; none was found in packages/a/node_modules/vitest (or node_modules/vite-plus) or above it inside the repository. Ask the learner to install Vitest in that package or at the repository root, then start the test again.',
+        'node-test needs Vitest 3 or later for packages/a/src/a.test.ts; none was found in packages/a/node_modules/vitest (or node_modules/vite-plus) or above it inside the repository. Ask the learner to install Vitest in that package or at the repository root, then start the test again.',
     },
     {
       code: 'PREREQUISITE_MISSING',
@@ -275,7 +275,7 @@ test('a test whose Vitest is missing, unreadable, without its program or outside
     {
       code: 'PREREQUISITE_MISSING',
       message:
-        'node-test needs Vitest 4 or later inside the repository for packages/a/src/a.test.ts; packages/a/node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
+        'node-test needs Vitest 3 or later inside the repository for packages/a/src/a.test.ts; packages/a/node_modules/vitest links outside it (for example to a package store outside the repository), which Codebook does not run. Ask the learner to install the dependencies so that Vitest lies inside the repository, then start the test again.',
     },
   ])
 })
@@ -556,13 +556,13 @@ test('a declared path that starts with a dash makes no root claim and runs in it
 })
 
 // Value: protects=a root claim made only with the root's own usable Vitest; fails_when=a root Vitest below 4 is asked to list, or its refusal stops a package test that has a usable Vitest of its own; why_new=task 2 (an unusable root Vitest skips the claim); seam=real files; no_claim=a missing root Vitest (the same branch)
-test('a root Vitest older than 4 skips the root claim and leaves the test in its package', async (context) => {
+test('a root Vitest older than 3 skips the root claim and leaves the test in its package', async (context) => {
   // Arrange
   const root = await repository(context)
   await write(root, 'vitest.config.ts')
   await write(root, 'apps/api/vitest.config.ts')
   await write(root, 'apps/api/src/rpc/domain.test.ts')
-  await installVitest(root, '.', '3.2.4')
+  await installVitest(root, '.', '2.1.8')
   await installVitest(root, 'apps/api', '5.0.1')
   const { plan, claims } = planWith(root, 'apps/api/src/rpc/domain.test.ts')
 

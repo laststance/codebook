@@ -77,6 +77,11 @@ export type SingleBundleProfile = Readonly<{
     ownedOrigin: string,
   ) => URL | undefined
   /**
+   * Opts in to flattening ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`), as Metro emits for Expo SDK 58 web bundles, into flat version 3 source maps under `limits`.
+   * Absent (`react-scripts-dev`), indexed source maps stay refused as non-flat.
+   */
+  allowIndexedMap?: boolean
+  /**
    * Opts in to reading every same-origin script of the entry page (react-scripts 4 serves a runtime and chunks) instead of one bundle.
    * With it, the shared read also treats a redirect off the owned origin, a script over the byte limit and an HTML answer in place of JavaScript by the rules below. Absent (Expo web), nothing changes.
    */

@@ -638,7 +638,11 @@ test('codebook_status discovers packages and words their gaps without a private 
               installed: false,
               startScript: { form: 'absent' as const },
             },
-            'expo-web-dev': { ...ready, installed: false },
+            'expo-web-dev': {
+              ...ready,
+              installed: false,
+              supportedMajors: [57, 58],
+            },
             'static-page': { ...ready, entry: 'index.html' },
           },
         },

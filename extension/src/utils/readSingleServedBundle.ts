@@ -11,6 +11,10 @@ import type { SingleBundleProfile } from '../singleBundleProfile'
 
 import { fetchOwnedServer } from './fetchOwnedServer'
 import { findSingleBundleUrl } from './findSingleBundleUrl'
+import {
+  flattenIndexedSourceMap,
+  isIndexedSourceMapObject,
+} from './flattenIndexedSourceMap'
 import { readCappedBody } from './readCappedBody'
 import { readErrorBodyHead } from './readErrorBodyHead'
 import { servedMapSchema } from './readViteServedModule'
@@ -247,11 +251,11 @@ function sourceMappingUrlOf(javascript: string): string | undefined {
 }
 
 /**
- * Parses a served map's text into the flat version 3 map the seal reads.
+ * Parses a served map's text into the flat version 3 map the seal reads, flattening ECMA-426 indexed source maps when `profile.allowIndexedMap` is enabled.
  * @param mapText - The map as served.
- * @param profile - The adapter's profile, which words a map it cannot read.
- * @returns The parsed map.
- * @throws The profile's `mapUnreadable` refusal for text that is not JSON or not a flat version 3 map.
+ * @param profile - The adapter's profile, which words a map it cannot read and supplies size limits.
+ * @returns The parsed flat version 3 map.
+ * @throws The profile's `mapUnreadable` refusal for text that is not JSON or not an accepted version 3 map, and `mapLimit` when indexed flattening exceeds `profile.limits`.
  * @example parseServedMap('{"version":3,"sources":["a"],"mappings":"AAAA"}', profile).version // => 3
  */
 function parseServedMap(
@@ -263,6 +267,14 @@ function parseServedMap(
     parsed = JSON.parse(mapText)
   } catch {
     throw profile.refusals.mapUnreadable('the source map is not JSON')
+  }
+  // Dispatch on top-level `sections` before flat schema parsing so mixed or indexed maps never pass `servedMapSchema` silently.
+  if (isIndexedSourceMapObject(parsed)) {
+    if (profile.allowIndexedMap !== true)
+      throw profile.refusals.mapUnreadable(
+        'the source map is not a flat version 3 map',
+      )
+    return flattenIndexedSourceMap(parsed, profile.limits, profile.refusals)
   }
   const map = servedMapSchema.safeParse(parsed)
   if (!map.success)

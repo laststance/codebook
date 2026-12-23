@@ -51,7 +51,7 @@ async function installVitest(
 }
 
 const FIRST_FOUND = (path: string, state: string) =>
-  `node-test needs Vitest 4 or later at the repository root or in a package one or two levels below it; the first one found, ${path}/node_modules/vitest, ${state}. Ask the learner to install or upgrade it, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.`
+  `node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; the first one found, ${path}/node_modules/vitest, ${state}. Ask the learner to install or upgrade it, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.`
 
 // Value: protects=codebook_status reporting node-test ready for a repository whose only Vitest 4+ is in a package two levels below the root; fails_when=such a repository reads not ready, as at 83a07385; why_new=task 4 (R1, AC 5); seam=real folders; no_claim=the start's own check (planNodeTestExecution tests)
 test('a repository whose only usable Vitest lies in a package two levels down is ready', async (context) => {
@@ -79,7 +79,7 @@ test('a repository without any Vitest names none found and what to ask the learn
   assert.deepEqual(search, {
     vitestSearch: 'none',
     missing:
-      "node-test needs Vitest 4 or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.",
+      "node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.",
   })
 })
 
@@ -91,7 +91,7 @@ test('the first unusable Vitest found is named in its own form', async (context)
   const linked = await repository(context)
   const withoutProgram = await repository(context)
   const outside = await repository(context)
-  await installVitest(tooOld, '3.2.4')
+  await installVitest(tooOld, '2.1.8')
   await installVitest(join(unreadable, 'packages', 'a'), 'latest')
   await installVitest(outside, '5.0.2')
   await mkdir(join(linked, 'apps', 'api', 'node_modules'), { recursive: true })
@@ -111,7 +111,7 @@ test('the first unusable Vitest found is named in its own form', async (context)
 
   // Assert
   assert.deepEqual(searches, [
-    { vitestSearch: 'unusable', missing: FIRST_FOUND('.', 'is 3.2.4') },
+    { vitestSearch: 'unusable', missing: FIRST_FOUND('.', 'is 2.1.8') },
     {
       vitestSearch: 'unusable',
       missing: FIRST_FOUND('packages/a', 'is an unreadable version'),
@@ -146,7 +146,7 @@ test('the first Vitest named is the shallowest, and within a level the first in 
   // Arrange
   const root = await repository(context)
   await installVitest(join(root, 'alpha', 'beta'), '2.0.0')
-  await installVitest(join(root, 'a'), '3.0.0')
+  await installVitest(join(root, 'a'), '2.1.8')
   await installVitest(join(root, 'B'), '1.0.0')
 
   // Act

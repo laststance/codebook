@@ -54,7 +54,10 @@ test('the public repository-browser scope describes five adapters including reac
   const { scope } = CONFIGURED_PROFILE
   // Act / Assert
   assert.match(scope, /^Five development runtimes/)
-  assert.match(scope, /expo-web-dev \(Expo SDK 57, since API 1\.30\)/)
+  assert.match(
+    scope,
+    /expo-web-dev \(Expo SDK 57 or 58, since API 1\.30; SDK 58 with Metro indexed source maps since API 1\.61\)/,
+  )
   assert.match(
     scope,
     /react-scripts-dev \(react-scripts 4 or 5, since API 1\.25; react-scripts 4 since API 1\.41\)/,
@@ -63,5 +66,5 @@ test('the public repository-browser scope describes five adapters including reac
   assert.match(scope, /static-page \(since API 1\.42\)/)
   assert.match(scope, /up to 32 MiB and its source map of up to 64 MiB/)
   assert.equal(scope.split('A fourth adapter').length, 1)
-  assert.equal(scope.split('expo-web-dev (Expo SDK 57').length, 2)
+  assert.equal(scope.split('expo-web-dev (Expo SDK 57 or 58').length, 2)
 })

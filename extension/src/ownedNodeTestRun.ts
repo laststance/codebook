@@ -124,8 +124,7 @@ import {
 } from './utils/prepareNodeNativeTestLaunch'
 import {
   prepareNodeTestLaunch,
-  verifyExplicitVitestConfigIdentity,
-  verifyExplicitVitestPackageRootIdentity,
+  verifyFrozenExplicitVitestInputs,
   type PreparedNodeTestLaunch,
 } from './utils/prepareNodeTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
@@ -147,6 +146,14 @@ import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
+import {
+  parseVitestFrameEvaluateResult,
+  parseVitestTestWindow,
+  VITEST_TEST_WINDOW_EXPRESSION,
+  VITEST_TEST_WINDOW_JSON_EXPRESSION,
+  type VitestTestWindow,
+} from './utils/vitestTestWindow'
+import { VITEST_WORKER_CALL_RELEASE_EXPRESSION } from './utils/vitestWorkerCallDeadlines'
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
@@ -726,6 +733,10 @@ export class OwnedNodeTestRun {
   }
   /** Whether a Bun wait looks at each new pause now, so that its records wait until it is told apart ({@link pendingPauseRecords}): {@link captureStop}'s wait for a stop. */
   private looksAtEachPause = false
+  /** The debugger's id of the function a Vitest 3 worker keeps to end its calls' limits ({@link prepareWorkerCallRelease}). */
+  private workerCallRelease?: Promise<string | undefined>
+  /** Whether the run journaled that it ended Vitest 3's worker call limits, or why it could not ({@link journalWorkerCallRelease}). */
+  private isWorkerCallReleaseJournaled = false
 
   /**
    * Journals one event of the run, after the records of a pause that waited until it was told apart ({@link journalPauseRecords}), so the run's events keep the order they happened in.
@@ -844,7 +855,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, marks the session paused and journals the pause as `node-test.dap-stopped`; the tracker of every owned session calls it.
-   * A test-window run (`bun-test` or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
+   * A test-window run (`vitest-node`, `bun-test`, or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
    * @param session - The owned session that stopped.
    * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
    * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
@@ -865,9 +876,7 @@ export class OwnedNodeTestRun {
       afterClientResume: this.clientResumes.delete(session.id),
       afterLearnerStep: this.followsLearnerStep(session.id),
       hitBreakpointIds,
-      ...(this.tracksTestWindow
-        ? { learnerBreakpoints: this.learnerBreakpointsNow() }
-        : {}),
+      learnerBreakpoints: this.learnerBreakpointsNow(),
     }
     this.stops.push(pause)
     const arrival = {
@@ -883,6 +892,73 @@ export class OwnedNodeTestRun {
       this.journalPauseRecords()
       this.pendingPauseRecords = { pause, records: [arrival] }
     } else this.record(arrival.type, arrival.detail)
+    if (session.id === this.bound?.session.id)
+      void this.releaseWorkerCallDeadlines()
+  }
+
+  /**
+   * Keeps the function that ends the 60-second limits of a Vitest 3 worker's calls ({@link VITEST_WORKER_CALL_RELEASE_EXPRESSION}) in the worker, before the test file runs, and ends the limits of the pause that holds the worker by then; a Vitest that sets no limit is asked nothing.
+   * Called by {@link attachOwned} once the debugger is bound to the worker.
+   * @param launch - The sealed launch.
+   * @example this.prepareWorkerCallRelease(launch)
+   */
+  private prepareWorkerCallRelease(launch: PreparedOwnedTestLaunch): void {
+    if (!('hasWorkerCallDeadlines' in launch)) return
+    this.workerCallRelease = awaitResponse(
+      this.bound!.cdp.request('Runtime.evaluate', {
+        expression: VITEST_WORKER_CALL_RELEASE_EXPRESSION,
+      }),
+      "the function that ends Vitest's worker call limits",
+      this.abort.signal,
+      BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+    ).then((answer) => answer.result.objectId)
+    void this.releaseWorkerCallDeadlines()
+  }
+
+  /**
+   * Ends the 60-second limits of the calls a paused Vitest 3 worker waits on, so that reading at a pause never fails the run.
+   * Why at the pause and not before Codebook's Continue: the learner may continue in the native debugger, and a learner's own breakpoint pauses the worker too.
+   * Called by {@link onStopped} for each pause of the bound session, and by {@link prepareWorkerCallRelease}. The run goes on without the answer: when the limits cannot be ended, only pauses of a minute or more can fail the run, as before.
+   * @example void this.releaseWorkerCallDeadlines() // journals node-test.worker-call-deadlines { released: 1 } at the run's first pause with a waiting call
+   */
+  private async releaseWorkerCallDeadlines(): Promise<void> {
+    if (!this.workerCallRelease) return
+    try {
+      const objectId = await this.workerCallRelease
+      const answer = await awaitResponse(
+        this.bound!.cdp.request('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: 'function () { return this() }',
+          returnByValue: true,
+        }),
+        "the end of Vitest's worker call limits",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+      const released: unknown = answer.result.value
+      if (typeof released !== 'number')
+        throw new Error("The test process's timers could not be read.")
+      // A pause with no waiting call has nothing to journal.
+      if (released > 0) this.journalWorkerCallRelease({ released })
+    } catch (error) {
+      this.journalWorkerCallRelease({
+        reason: this.sanitizeWindowReadError(error, ''),
+      })
+    }
+  }
+
+  /**
+   * Journals the first answer of {@link releaseWorkerCallDeadlines} alone, so a hook that pauses again and again spends one of the run's events on it.
+   * @param detail - How many limits ended, or why they could not be.
+   * @example this.journalWorkerCallRelease({ released: 1 })
+   */
+  private journalWorkerCallRelease(
+    detail: { released: number } | { reason: string },
+  ): void {
+    // A run that ended meanwhile has nothing left to protect.
+    if (this.isWorkerCallReleaseJournaled || this.abort.signal.aborted) return
+    this.isWorkerCallReleaseJournaled = true
+    this.record('node-test.worker-call-deadlines', detail)
   }
 
   /**
@@ -1004,7 +1080,7 @@ export class OwnedNodeTestRun {
    * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }] for a stop declared on line 3, without the learner's logpoint there or their breakpoint on line 9
    */
   private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
-    const ownedId = this.breakpoint?.breakpoint.id
+    const ownedId = this.breakpoint?.breakpoint?.id
     // Only a breakpoint on a declared stop's line can be compared with a pause's place (p3/outside-voice#9).
     const declaredLines = new Set(
       this.launch?.stops.map((stop) => stop.source.line),
@@ -1268,7 +1344,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Re-verifies runner-specific pre-spawn invariants right before spawning the test process (after the output terminal opens): Bun working folder/`bunfig.toml`/test hash, `node-native` working folder/test hash, or Vitest explicit `config` identity.
+   * Re-verifies runner-specific pre-spawn invariants right before spawning the test process (after the output terminal opens): Bun working folder/`bunfig.toml`/test hash, `node-native` working folder/test hash, or Vitest explicit `config`, `packageRoot`, and Vitest 3 sibling workspace basis ({@link verifyFrozenExplicitVitestInputs}).
    * Called by {@link prepareOwned}.
    *
    * @param launch - Sealed test launch.
@@ -1289,17 +1365,15 @@ export class OwnedNodeTestRun {
       await verifyNodeNativeTestFile(launch, this.configuration)
       return
     }
-    if (launch.explicitConfig !== undefined)
-      await verifyExplicitVitestConfigIdentity(
+    if (
+      launch.explicitConfig !== undefined ||
+      launch.explicitPackageRoot !== undefined ||
+      launch.explicitWorkspaceBasis !== undefined
+    )
+      await verifyFrozenExplicitVitestInputs(
         launch.workspace,
         launch.testFile,
-        launch.explicitConfig,
-      )
-    if (launch.explicitPackageRoot !== undefined)
-      await verifyExplicitVitestPackageRootIdentity(
-        launch.workspace,
-        launch.testFile,
-        launch.explicitPackageRoot,
+        launch,
       )
   }
 
@@ -1476,6 +1550,7 @@ export class OwnedNodeTestRun {
       sessionId: this.bound.session.id,
       identity: this.bound.identity,
     })
+    this.prepareWorkerCallRelease(launch)
     this.retryPendingDisconnectNotice()
   }
 
@@ -2337,8 +2412,8 @@ export class OwnedNodeTestRun {
     let runningMs = 0,
       lastPollMs = performance.now(),
       held = false
-    // A Bun or node-native wait looks at each new pause in turn, so a pause's records wait until it is told apart (p3/red-team#1).
-    this.looksAtEachPause = this.tracksTestWindow
+    // Every runner examines each new pause in turn so hook pauses resumed repeatedly spend no extra event slots (p3/red-team#1).
+    this.looksAtEachPause = true
     const target = await waitUntil(
       async () => {
         const nowMs = performance.now()
@@ -2701,7 +2776,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` and reads as closed in the work of a timer that the running test did not set ({@link bunTestWindowExpression}).
+   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: a Vitest pause is verified synchronously against `globalThis.__vitest_worker__.current` ({@link stopInsideCitedVitestTest}), a `node-native` pause against its synchronous `AsyncLocalStorage` window ({@link stopInsideCitedNodeNativeTest}), and a Bun pause against the test bootstrap's window from `beforeEach` to `afterEach` ({@link bunTestWindowExpression}).
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice). So would those of a timer that the test file set while it loaded and that fires while the test runs (Cycle 0157, crf#08).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
@@ -2727,8 +2802,178 @@ export class OwnedNodeTestRun {
       return this.stopInsideCitedNodeNativeTest(index, candidate, launch)
     if (launch?.runner === 'bun-test')
       return this.stopInsideCitedBunTest(index, candidate, launch)
-    // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
+    return this.stopInsideCitedVitestTest(index, candidate, launch!)
+  }
+
+  /**
+   * Verifies that a live `'test'` Vitest worker window matches the cited test file and exact structured `testTitles`.
+   * Called by {@link stopInsideCitedVitestTest}.
+   */
+  private assertVitestWindowMatchesCited(
+    index: number,
+    testWindow: Extract<VitestTestWindow, { kind: 'test' }>,
+    launch: PreparedNodeTestLaunch,
+  ): void {
+    if (testWindow.filepath !== undefined) {
+      const windowPath = isAbsolute(testWindow.filepath)
+        ? testWindow.filepath
+        : resolve(launch.vitestRoot, testWindow.filepath)
+      if (canonicalFsPath(windowPath) !== canonicalFsPath(launch.testFile))
+        throw new Error(
+          `Vitest paused at declared stop ${index + 1} while running another test file instead of ${this.configuration.testFile}, so the pause cannot be attributed to the cited test.`,
+        )
+    }
+    if (!titlesEqual(testWindow.titlePath, launch.testTitles))
+      throw new Error(
+        `Vitest paused at declared stop ${index + 1} inside a different test (${JSON.stringify(testWindow.titlePath)}) instead of the cited test (${JSON.stringify(launch.testTitles)}), so the pause cannot be attributed to the cited test.`,
+      )
+  }
+
+  /**
+   * Evaluates a `vitest-node` pause at a declared stop's place against Vitest's live worker state (`globalThis.__vitest_worker__.current`): captures only when inside the active body of the exact cited `testTitles` (and file), skips/resumes hook and module-load pauses (`outside`, `hook`, `beforeEach`, `afterEach`), and refuses attribution immediately when Vitest paused in a different colliding test or when worker identity cannot be confirmed.
+   * Called by {@link stopInsideCitedTest}.
+   *
+   * @param index - Declared stop index.
+   * @param candidate - Matched pause candidate.
+   * @param launch - Sealed `vitest-node` launch.
+   * @returns Stop candidate when inside the cited test, `undefined` when resumed/left to learner, or {@link LOOK_AT_PAUSE_AGAIN}.
+   * @throws When Vitest paused inside another test or active test identity cannot be confirmed.
+   * @example await this.stopInsideCitedVitestTest(0, candidate, launch)
+   */
+  private async stopInsideCitedVitestTest(
+    index: number,
+    candidate: StopCandidate,
+    launch: PreparedNodeTestLaunch,
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
+    const testWindow = await this.readVitestTestWindow(
+      index,
+      candidate.frame.id,
+      candidate.stop,
+    )
+    // If the learner continued while worker state was read, the answer may describe a later pause.
+    if (!this.isCurrentPause(candidate.stop))
+      return this.lookAgainWhileResumeAwaited(candidate.stop)
+    if (testWindow?.kind === 'outside')
+      return this.handleOutsideTestPause(
+        index,
+        candidate,
+        launch.stops[index]!,
+        0,
+        testWindow.phase,
+      )
+    if (testWindow === undefined)
+      throw new Error(
+        `Vitest paused at declared stop ${index + 1}, but Codebook could not confirm which Vitest test was running (${this.windowAbsenceReason ?? 'Vitest worker state unavailable'}), so the pause cannot be attributed to the cited test.`,
+      )
+    this.assertVitestWindowMatchesCited(index, testWindow, launch)
     return candidate
+  }
+
+  /**
+   * Evaluates {@link VITEST_TEST_WINDOW_JSON_EXPRESSION} on the paused call frame via DAP `evaluate` (`context: 'variables'`) as a fallback for Vitest `vmThreads` and `vmForks` pools where `__vitest_worker__` lives only on the VM context.
+   * Called by {@link readVitestTestWindow} when default-context `Runtime.evaluate` reports `kind: 'absent'`.
+   *
+   * @param frameId - DAP frame id of the paused stack frame.
+   * @returns Validated {@link VitestTestWindow}, or `undefined` when the frame evaluate fails or is unrecognized.
+   * @throws When the run is aborted during the frame evaluation.
+   * @example await this.readVitestTestWindowOnFrame(1)
+   */
+  private async readVitestTestWindowOnFrame(
+    frameId: number,
+  ): Promise<VitestTestWindow | undefined> {
+    this.abort.signal.throwIfAborted()
+    const session = this.bound?.session
+    if (!session) return undefined
+    try {
+      const response = await awaitResponse(
+        session.customRequest('evaluate', {
+          expression: VITEST_TEST_WINDOW_JSON_EXPRESSION,
+          frameId,
+          context: 'variables',
+        }),
+        "the cited Vitest test's frame window",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+      const result =
+        response && typeof response === 'object' && 'result' in response
+          ? (response as { result?: unknown }).result
+          : undefined
+      return parseVitestFrameEvaluateResult(result)
+    } catch {
+      this.abort.signal.throwIfAborted()
+      return undefined
+    }
+  }
+
+  /**
+   * Records an unconfirmed Vitest test window reason unless the learner already moved past `stop`.
+   * Called by {@link readVitestTestWindow}.
+   */
+  private recordUnconfirmedVitestWindow(
+    index: number,
+    stop: NativePause,
+    reason: string,
+  ): undefined {
+    if (!this.isCurrentPause(stop)) return undefined
+    this.windowAbsenceReason = reason
+    this.record('node-test.test-window-unconfirmed', { index, reason })
+    return undefined
+  }
+
+  /**
+   * Reads the live Vitest test window over CDP (`globalThis.__vitest_worker__.current`), falling back to paused-frame DAP `evaluate` for `vmThreads`/`vmForks` pools and journaling `node-test.test-window-unconfirmed` when the pause is still current and worker identity cannot be confirmed.
+   * Called by {@link stopInsideCitedVitestTest}.
+   *
+   * @param index - Declared stop index.
+   * @param frameId - DAP frame id of the paused stack frame.
+   * @param stop - Current native pause event being evaluated.
+   * @returns Confirmed `'test'` or `'outside'` {@link VitestTestWindow}, or `undefined` when unconfirmed.
+   * @example await this.readVitestTestWindow(0, 1, pause)
+   */
+  private async readVitestTestWindow(
+    index: number,
+    frameId: number,
+    stop: NativePause,
+  ): Promise<Exclude<VitestTestWindow, { kind: 'absent' }> | undefined> {
+    this.windowAbsenceReason = undefined
+    let answer: unknown
+    try {
+      answer = await this.evaluateInTest(
+        VITEST_TEST_WINDOW_EXPRESSION,
+        "the cited Vitest test's window",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+    } catch (error) {
+      this.abort.signal.throwIfAborted()
+      return this.recordUnconfirmedVitestWindow(
+        index,
+        stop,
+        this.sanitizeWindowReadError(error, ''),
+      )
+    }
+    this.abort.signal.throwIfAborted()
+    let parsed = parseVitestTestWindow(answer)
+    if (
+      parsed?.kind === 'absent' &&
+      parsed.workerUnavailable === true &&
+      this.isCurrentPause(stop)
+    ) {
+      // Vitest vmThreads/vmForks inject __vitest_worker__ only on the VM context, not the outer worker's default context.
+      const onFrame = await this.readVitestTestWindowOnFrame(frameId)
+      this.abort.signal.throwIfAborted()
+      if (onFrame !== undefined) parsed = onFrame
+    }
+    if (parsed === undefined)
+      return this.recordUnconfirmedVitestWindow(
+        index,
+        stop,
+        'Vitest worker state returned an unrecognized test window.',
+      )
+    if (parsed.kind === 'absent')
+      return this.recordUnconfirmedVitestWindow(index, stop, parsed.reason)
+    return parsed
   }
 
   /**
@@ -2814,8 +3059,8 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Shared handler for a pause at a declared stop's place occurring outside the cited test body (both `bun-test` and `node-native`): records `stopsPausedOutsideTest`, resumes only when the owned breakpoint alone caused the current pause, or hands it to the learner.
-   * Called by {@link stopInsideCitedBunTest} and {@link stopInsideCitedNodeNativeTest}.
+   * Shared handler for a pause at a declared stop's place occurring outside the cited test body (`vitest-node`, `bun-test`, and `node-native`): records `stopsPausedOutsideTest`, resumes only when the owned breakpoint alone caused the current pause, or hands it to the learner.
+   * Called by {@link stopInsideCitedVitestTest}, {@link stopInsideCitedBunTest}, and {@link stopInsideCitedNodeNativeTest}.
    *
    * @param index - Declared stop index.
    * @param candidate - Matched pause candidate.
@@ -3692,8 +3937,11 @@ export class OwnedNodeTestRun {
         NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
         NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
       )
+    const outsideDetail = this.stopsPausedOutsideTest.has(stopNumber - 1)
+      ? ' The declared stop paused only outside the cited test body (for example in a hook or while the test module loaded), never inside the cited test.'
+      : ''
     return Promise.resolve(
-      `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`,
+      `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output.${outsideDetail} If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`,
     )
   }
 
