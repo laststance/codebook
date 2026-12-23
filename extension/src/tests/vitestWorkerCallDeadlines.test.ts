@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHook } from 'node:async_hooks'
 import { afterEach, test } from 'node:test'
 import { runInThisContext } from 'node:vm'
 
@@ -108,6 +109,43 @@ test('a pause while the test uses fake timers and spies ends the limit through t
   assert.equal(released, 1)
   assert.equal(call._destroyed, true)
   assert.deepEqual(seen, [])
+})
+
+// protects=a test that sets very many 60-second timers after Vitest's call still fails after a long pause, with no word why (Codex, focused check of 315bf76cf).
+test("a pause ends the limit of a call behind 20,000 of the test's own 60-second timers", () => {
+  // Arrange
+  const release = prepareRelease()
+  const call = waitingVitestCall('onTaskUpdate')
+  for (let count = 0; count < 20_000; count += 1)
+    keep(realSetTimeout(() => undefined, 60_000))
+
+  // Act
+  const released = release()
+
+  // Assert
+  assert.equal(released, 1)
+  assert.equal(call._destroyed, true)
+})
+
+// protects=a test that counts async resources sees a timer of Codebook's at each pause (Codex, focused check of 315bf76cf).
+test('a pause creates no timer that the async hooks of the test see', () => {
+  // Arrange
+  const release = prepareRelease()
+  waitingVitestCall('onTaskUpdate')
+  const created: string[] = []
+  const hook = createHook({
+    init: (_id, type) => {
+      created.push(type)
+    },
+  }).enable()
+
+  // Act
+  const released = release()
+  hook.disable()
+
+  // Assert
+  assert.equal(released, 1)
+  assert.deepEqual(created, [])
 })
 
 // protects=Codebook touches the timers of a Vitest that sets no limit.
