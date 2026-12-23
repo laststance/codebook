@@ -1506,8 +1506,8 @@ test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, res
   await assert.rejects(learnerPrepare)
 })
 
-// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill 1.1.8; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
-test('API 1.61 constants, protocol, resources, README, and bundled skill 1.1.8 stay aligned on Expo SDK 58 and Vitest 3', async () => {
+// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill 1.1.9; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
+test('API 1.61 constants, protocol, resources, README, and bundled skill 1.1.9 stay aligned on Expo SDK 58 and Vitest 3', async () => {
   // Arrange
   const root = resolve(__dirname, '../..')
   const [
@@ -1557,7 +1557,7 @@ test('API 1.61 constants, protocol, resources, README, and bundled skill 1.1.8 s
   )
   // pregate-literal: NODE_TEST_MINIMUM_VITEST_MAJOR=4 asserts stale pre-1.61 Vitest 4 wording is gone
   assert.equal(readme.includes('It needs Vitest 4 or later'), false)
-  assert.ok(skill.includes('version: "1.1.8"'))
+  assert.ok(skill.includes('version: "1.1.9"'))
   assert.ok(browserRef.includes('Expo SDK 57 or 58'))
   assert.ok(browserRef.includes('API 1.61'))
   assert.ok(

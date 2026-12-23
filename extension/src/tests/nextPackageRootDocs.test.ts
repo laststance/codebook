@@ -207,7 +207,7 @@ test('the bundled skill 1.0.71 gates packageRoot on API 1.18 and never opens a n
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.8"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.9"\n'))
   for (const phrase of [
     'only when `codebook_status` reports API 1.18 or later',
     'refuses `packageRoot` as an unknown key',
