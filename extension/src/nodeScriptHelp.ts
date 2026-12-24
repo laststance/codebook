@@ -275,7 +275,10 @@ export function nodeScriptHelp() {
     ],
     save: nodeScriptSaveHelp(),
     library: nodeScriptLibraryHelp(),
-    nodeOptions: nodeOptionsHelp('entry'),
+    nodeOptions: {
+      ...nodeOptionsHelp('entry'),
+      library: LIBRARY_WITH_NODE_OPTIONS_MESSAGE,
+    },
     samples: NODE_SCRIPT_HELP_SAMPLES,
     supportedShape: [
       'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node` (optionally through the repository\'s own tsx) or, when `loader: "bun"` is declared explicitly, by `bun`. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +

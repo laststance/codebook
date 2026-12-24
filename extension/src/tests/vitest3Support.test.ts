@@ -100,7 +100,7 @@ async function expectStudyError(
 // Value: protects=Vitest 3.0.0 through 5.x resolve as usable while Vitest 2.x is refused as too-old; fails_when=Vitest 3.0.0/3.1.4/3.2.x is rejected or 2.1.8 is accepted; seam=real files
 test('accepts Vitest 3.0.0, 3.0.7, 3.0.8, 3.1.4, 3.2.4, 4.1.11, and 5.0.2 while refusing 2.1.8', async (context) => {
   // Arrange / Act / Assert
-  assert.equal(API_VERSION, '1.65')
+  assert.equal(API_VERSION, '1.63')
   assert.equal(VITEST_3_MINIMUM_API, '1.61')
   assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
   for (const version of [
@@ -1507,7 +1507,7 @@ test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, res
 })
 
 // Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill 1.1.10; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
-test('API 1.65 constants, protocol, resources, README, and bundled skill 1.1.10 stay aligned on Expo SDK 58 and Vitest 3', async () => {
+test('API 1.63 constants, protocol, resources, README, and bundled skill 1.1.10 stay aligned on Expo SDK 58 and Vitest 3', async () => {
   // Arrange
   const root = resolve(__dirname, '../..')
   const [
@@ -1529,7 +1529,7 @@ test('API 1.65 constants, protocol, resources, README, and bundled skill 1.1.10 
   ])
 
   // Act & Assert
-  assert.equal(API_VERSION, '1.65')
+  assert.equal(API_VERSION, '1.63')
   assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
   assert.equal(VITEST_3_MINIMUM_API, '1.61')
   assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)

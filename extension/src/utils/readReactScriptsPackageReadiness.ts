@@ -20,6 +20,7 @@ import {
 } from './reactScriptsManifest'
 import { readJsonInside } from './resolveNextPackage'
 import { resolveReadinessFolders } from './resolveReadinessFolders'
+import { startableWithOf } from './startableWithOf'
 
 /** One reason a react-scripts app cannot start; the value `codebook_status` lists in `missing`. */
 type ReactScriptsGap =
@@ -40,6 +41,8 @@ export type ReactScriptsAppReadiness = {
   version?: string
   /** The gaps, as {@link ReactScriptsGap} values (a read failure is a sentence). */
   missing: string[]
+  /** The declaration that starts an app whose only gap is its `start` script ({@link startableWithOf}). */
+  startableWith?: string
   startScript: ReactScriptsStartScriptReadiness
   /** Sentences to tell the learner that never change `ready`: the part of the `start` script a start skips. Present when there is one. */
   notes?: string[]
@@ -167,6 +170,7 @@ export async function readReactScriptsPackageReadiness(
         ? {}
         : { version: installation.version }),
       missing,
+      ...startableWithOf(missing.length, start.readiness.form),
       startScript: start.readiness,
       ...(notes.length > 0 ? { notes } : {}),
     },

@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { promisify } from 'node:util'
+
+import { readResource } from '../resources'
+import { leanStatusOf } from '../utils/leanStatusOf'
+import { readStatusAdapterReadiness } from '../utils/readStatusAdapterReadiness'
+
+import { createHarness } from './helpers'
+
+const executeFile = promisify(execFile)
+
+type Service = Awaited<ReturnType<typeof createHarness>>['service']
+
+/** Reads a JSON resource of the service as text and value. */
+async function readPage(service: Service, uri: string) {
+  const resource = await readResource(service, uri)
+  if (!('text' in resource)) throw new Error(`${uri} did not return JSON.`)
+  return { text: resource.text, value: JSON.parse(resource.text) }
+}
+
+// Protects from: a chat that reads one start page, does not learn that the project's own options can be declared, and tells the learner that the project cannot run.
+test('the first page of each profile names the field that says how the project starts, and the section that holds its rules', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const browserHelp = 'codebook://help/repository-browser'
+  const pages: [page: string, words: RegExp, section: string, holds: string][] =
+    [
+      [
+        'codebook://help/node-server',
+        /--import, --conditions/,
+        'codebook://help/node-server/nodeOptions',
+        'remix/node-tsx',
+      ],
+      [
+        'codebook://help/node-script',
+        /--import, --conditions/,
+        'codebook://help/node-script/nodeOptions',
+        'nodeOptions cannot be combined with library',
+      ],
+      [
+        'codebook://help/node-test',
+        /--import, --conditions, module mocks/,
+        'codebook://help/node-test/nodeNative/nodeOptions',
+        '--experimental-test-module-mocks',
+      ],
+      [
+        browserHelp,
+        /wraps its server .* sets a variable/,
+        `${browserHelp}/devServer`,
+        'react-scripts start',
+      ],
+      [
+        `${browserHelp}/viteQuickStart`,
+        /wraps its server .* sets a variable/,
+        `${browserHelp}/devServer`,
+        'vite',
+      ],
+      [
+        `${browserHelp}/reactScriptsQuickStart`,
+        /wraps its server .* sets a variable/,
+        `${browserHelp}/devServer`,
+        'react-scripts start',
+      ],
+    ]
+
+  for (const [uri, words, section, holds] of pages) {
+    // Act
+    const page = await readPage(harness.service, uri)
+    const rules = await readPage(harness.service, section)
+    // Assert
+    assert.match(page.text, words, uri)
+    assert.ok(page.text.includes(`read ${section}`), uri)
+    assert.ok(rules.text.includes(holds), section)
+  }
+  const vitest = await readPage(harness.service, 'codebook://help/node-test')
+  assert.match(vitest.text, /declare the one meant as project/)
+})
+
+// Protects from: an app behind a wrapping script that the short status calls not ready and nothing more, so a chat gives up before it reads devServer.
+test('codebook_status says in short which apps behind a wrapping script a declaration starts, at the root and below it', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { directory, service } = harness
+  const files = {
+    'package.json': JSON.stringify({
+      name: 'root-app',
+      devDependencies: { vite: '8.3.5' },
+      scripts: { dev: 'node ./scripts/dev.mjs' },
+    }),
+    'index.html': '<!doctype html>',
+    'node_modules/vite/package.json': JSON.stringify({
+      name: 'vite',
+      version: '8.3.5',
+      exports: { '.': './index.mjs', './package.json': './package.json' },
+    }),
+    'node_modules/vite/index.mjs': 'export {}',
+    'examples/shop/package.json': JSON.stringify({
+      name: 'shop',
+      dependencies: { 'react-scripts': '5.0.1' },
+      scripts: { start: "concurrently 'npm:watch-*'" },
+    }),
+    'examples/late/package.json': JSON.stringify({
+      name: 'late',
+      dependencies: { 'react-scripts': '5.0.1' },
+      scripts: { start: 'node start.mjs', prestart: 'node prepare.mjs' },
+    }),
+    'node_modules/react-scripts/package.json': JSON.stringify({
+      name: 'react-scripts',
+      version: '5.0.1',
+    }),
+  }
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(directory, path)), { recursive: true })
+    await writeFile(join(directory, path), text)
+  }
+  await executeFile('git', ['add', '--', 'package.json', 'examples'], {
+    cwd: directory,
+  })
+  const adapters = await readStatusAdapterReadiness(
+    directory,
+    process.execPath,
+    new AbortController().signal,
+  )
+  service.environment.prerequisites = async () => ({
+    ready: true,
+    missing: [],
+    profiles: {
+      'repository-browser': { ready: true, missing: [], adapters },
+    },
+  })
+
+  // Act: as an MCP client reads it.
+  const lean = JSON.parse(JSON.stringify(leanStatusOf(await service.status())))
+
+  // Assert: the example with a prestart script has a second gap, which no declaration lifts.
+  const { adapters: short } = lean.profiles[0].prerequisites
+  assert.equal(short['vite-dev'].ready, false)
+  assert.equal(short['vite-dev'].startableWith, 'devServer.command')
+  assert.deepEqual(short['react-scripts-dev'].packages, [])
+  assert.deepEqual(short['react-scripts-dev'].packagesStartableWithDevServer, [
+    'examples/shop',
+  ])
+  assert.equal(short['react-scripts-dev'].startableWith, undefined)
+})

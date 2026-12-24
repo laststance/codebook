@@ -1,4 +1,8 @@
-import { REPOSITORY_BROWSER_PROFILE } from './constants'
+import {
+  DEV_SERVER_LOOK_UP,
+  REPOSITORY_BROWSER_PROFILE,
+  START_OPTIONS_API,
+} from './constants'
 
 /** A passage of a help, given whole on a start page: a section by its path, or the one entry of a list section that begins with the words given. A passage that names no entry, or more than one, is an error, so a text that is reworded or moved never leaves its start page unseen. */
 export type HelpPassage = {
@@ -37,6 +41,14 @@ const SOURCE_RANGE_RULE =
 const INSPECTION_RULE =
   'Inspect a variable or a plain property that holds its value before the line runs. A getter, a call or a Map size is no such value: declare it with required: false or choose another.'
 
+/** Makes a chat look for the options of Node that the project's own command gives a server or a script; what may be declared stands in the section. @example nodeOptionsLookUp('node-server') // names codebook://help/node-server/nodeOptions */
+function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
+  return `When the project's own command gives Node options before the file (--import, --conditions, another flag) or starts a .ts file with plain node, read codebook://help/${profile}/nodeOptions: nodeOptions, and loader "node", say the same here (API ${START_OPTIONS_API}).`
+}
+
+/** The same for a test of Node's own runner. */
+const TEST_NODE_OPTIONS_LOOK_UP = `When the project's own command gives Node options beside --test (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions: nodeOptions says the same here, with adapter node-native (API ${START_OPTIONS_API}).`
+
 /** How the Study workspace is opened before a run that needs it. */
 const OPEN_STUDY_STEP =
   'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision.'
@@ -51,6 +63,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'entry' },
       ARTICLE_RULE,
       { from: 'testSelection' },
+      TEST_NODE_OPTIONS_LOOK_UP,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
@@ -72,6 +85,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       { from: 'supportedShape', beginning: 'The entry is a' },
       { from: 'supportedShape', beginning: 'No watch mode' },
+      nodeOptionsLookUp('node-server'),
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
@@ -90,6 +104,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     example: 'samples.esModuleEntry',
     rules: [
       { from: 'scriptSelection' },
+      nodeOptionsLookUp('node-script'),
       { from: 'entry' },
       ARTICLE_RULE,
       INSPECTION_RULE,
@@ -193,7 +208,12 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       "A question about a page of this repository's own web app, or about what its server does for that page. Take the adapter that codebook_status reports ready and read its own start page, which adapters names here.",
     example: 'viteQuickStart.configuration',
     completes: { profile: REPOSITORY_BROWSER_PROFILE },
-    rules: [ARTICLE_RULE, INSPECTION_RULE, SOURCE_RANGE_RULE],
+    rules: [
+      ARTICLE_RULE,
+      DEV_SERVER_LOOK_UP,
+      INSPECTION_RULE,
+      SOURCE_RANGE_RULE,
+    ],
     callsToFirstStop: [OPEN_STUDY_STEP, { from: 'viteQuickStart.callOrder' }],
   },
 }
@@ -243,6 +263,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   configurationSchema: 'every field with its type and limits',
   confirmation: 'the question the learner answers in the editor',
   contentScript: 'stops in a content script',
+  devServer:
+    'a Vite or react-scripts app whose script wraps its server or needs a variable',
   disclosures: 'what to tell the learner about the run',
   end: 'how a run ends and what it reports',
   entry: 'what the profile runs',
@@ -260,6 +282,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   nextReverseProxy: "a Next app behind the learner's own proxy",
   nextSupport: 'which code of a Next app a stop can stand in',
   nodeNative: "a test on Node's own test runner (adapter node-native)",
+  nodeOptions:
+    "Node options of the project's own command (--import, --conditions)",
   operationsDeclare: 'the fields of an operation',
   operationsErrorCodes: 'errors of operations, each with its fix',
   operationsPress: 'a screen that only a keyboard shortcut opens',

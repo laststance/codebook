@@ -11,7 +11,7 @@ import { devServerEnvProblem } from './utils/devServerEnvProblem'
 const ENV_VALUE_TEXT = `expected text of at most ${DEV_SERVER_ENV_VALUE_LIMIT_CHARS} characters, such as "0".`
 
 /**
- * The optional `devServer` declaration of a version 3 `vite-dev` or `react-scripts-dev` configuration (MCP API 1.64): what the app's own start script cannot say to Codebook.
+ * The optional `devServer` declaration of a version 3 `vite-dev` or `react-scripts-dev` configuration (MCP API 1.63): what the app's own start script cannot say to Codebook.
  * Only the shape and the variables are checked here; `command` is read with the adapter's own start-script grammar by {@link validateOperations}, and whether the project needs it by the workspace check ({@link readViteWorkspaceGaps}, {@link readReactScriptsPackageReadiness}).
  * Read by the version 3 repository-browser configuration; every other adapter and every older version refuses the key.
  * @example

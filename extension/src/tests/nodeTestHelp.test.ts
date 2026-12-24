@@ -336,7 +336,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
 
     // Assert
-    assert.match(instructions, /^API 1\.65\. /)
+    assert.match(instructions, /^API 1\.63\. /)
     assert.match(
       instructions,
       /Since API 1\.8 a node-test run reads demonstrated/,
@@ -420,11 +420,11 @@ test('the skill, the node-test help, the server instructions and the README tell
   )
   assert.match(
     body.since,
-    /Since API 1\.65 the first answer of a recorded stop .* holds its facts, .* and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts/,
+    /Since API 1\.63 the first answer of a recorded stop .* holds its facts, .* and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts/,
   )
   assert.ok(
     protocol!.includes(
-      'the first answer of a node-stops resource, before explaining. ${STOP_ANSWER_SINCE_API_1_65_HELP}',
+      'the first answer of a node-stops resource, before explaining. ${STOP_ANSWER_SINCE_API_1_63_HELP}',
     ),
   )
   assert.ok(

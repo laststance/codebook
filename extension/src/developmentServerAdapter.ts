@@ -63,7 +63,7 @@ export type DevelopmentServerStart = {
   }
   /** A library run only: builds and packs the checked-out library into the run's private folder and writes the anchor file. The Vite launcher calls it between the facts and the listen, after the blockers were found absent; it throws the build's own `LIBRARY_BUILD_*` error. The optional signal ends when the launcher exits during the build, so the build is cancelled. */
   prepareLibrary?: (signal?: AbortSignal) => Promise<void>
-  /** What the run declares about its own start (API 1.64; `vite-dev` and `react-scripts-dev` only): the command that stands in for a wrapping start script, and environment variables. */
+  /** What the run declares about its own start (API 1.63; `vite-dev` and `react-scripts-dev` only): the command that stands in for a wrapping start script, and environment variables. */
   devServer?: DevServerDeclaration
   /** The configured entry path of the run (`/` when none): an `expo-web-dev` run asks Metro's entry page there to find the bundle. */
   entryPath?: string

@@ -25,7 +25,7 @@ export type NodeScriptHistoryHeaderInput = {
   library?: NodeScriptHistoryLibrary
   /** Number of bounded CLI arguments declared for the run (API 1.55); omitted when `0` or `undefined` so plain no-arg runs stay on format 1 (or format 2 with `library`), and a positive count stamps format 3 while raw argument values stay strictly in memory. */
   argCount?: number
-  /** The declared start options of Node (API 1.64); their presence makes the history format 5. */
+  /** The declared start options of Node (API 1.63); their presence makes the history format 5. */
   nodeOptions?: NodeOptionsDeclaration
 }
 

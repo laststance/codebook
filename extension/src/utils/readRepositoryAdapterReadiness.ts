@@ -44,6 +44,7 @@ import {
   type ViteDevScriptReadiness,
 } from './readViteWorkspaceGaps'
 import type { NextPackageTruncationReason } from './scanNextPackages'
+import { startableWithOf } from './startableWithOf'
 
 /** One Next app below the repository root as `codebook_status` lists it (`packages[]`); see {@link discoverNextPackages}. */
 export type NextPackageReadiness = {
@@ -90,6 +91,8 @@ export type VitePackageReadiness = {
   ready: boolean
   version?: string
   missing: string[]
+  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}). */
+  startableWith?: string
   /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
   notes?: string[]
 }
@@ -113,6 +116,8 @@ export type ViteAdapterReadiness = {
   devScript?: ViteDevScriptReadiness
   yarnPnp: boolean
   missing: string[]
+  /** The declaration that starts an app whose only gap is its `dev` script ({@link startableWithOf}). */
+  startableWith?: string
   /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
   notes?: string[]
   /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` with `index.html` or an accepted `dev` script, or declares `vite-plus` with both `index.html` and a Vite/`vp` dev script, decision D5 + API 1.58). */
@@ -330,6 +335,7 @@ async function readViteReadiness(
     ...(reading.devScript ? { devScript: reading.devScript } : {}),
     yarnPnp: reading.yarnPnp,
     missing,
+    ...startableWithOf(missing.length, reading.devScript?.form),
     ...viteStartNotesOf(reading.devScript),
   }
 }

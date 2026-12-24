@@ -116,7 +116,7 @@ test('the packaged skill and README state the wxt-build route, its API gate and 
     'Extension replay of history format 2',
   ])
     assert.ok(bullet.includes(phrase), phrase)
-  assert.ok(readme.includes('with **MCP API 1.65**'))
+  assert.ok(readme.includes('with **MCP API 1.63**'))
   assert.ok(
     readme.includes('API 1.32 is additive: it adds the `wxt-build` adapter'),
   )

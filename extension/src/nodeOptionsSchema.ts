@@ -20,7 +20,7 @@ const LIST_TEXT = `expected 1 to ${NODE_OPTION_LIST_LIMIT} entries.`
 const REPEAT_TEXT = 'expected every entry once.'
 
 /**
- * The optional `nodeOptions` declaration of a `node-server`, `node-script` or `node-test` (`adapter: "node-native"`) configuration (MCP API 1.64): the start options of Node that the project's own command writes before its file.
+ * The optional `nodeOptions` declaration of a `node-server`, `node-script` or `node-test` (`adapter: "node-native"`) configuration (MCP API 1.63): the start options of Node that the project's own command writes before its file.
  * A closed set on purpose: nothing in it moves the debugger, loads code from outside the checkout or is a free text. Where each import lies is checked at the start ({@link resolveNodeOptions}).
  * Read by {@link nodeServerConfigSchema}, {@link nodeScriptConfigSchema}, {@link nodeTestConfigSchema} and the headers of their saved histories.
  * @example

@@ -420,7 +420,7 @@ const operationsConfigurationShape = z.strictObject({
   apiServer: apiServerDeclarationSchema.optional(),
   // next-dev-webpack (MCP API 1.40): the learner's own local reverse proxy; the adapter, library and origin rules are added by the version 3 refinements.
   reverseProxy: reverseProxyDeclarationSchema.optional(),
-  // vite-dev and react-scripts-dev (MCP API 1.64): what the app's own start script cannot say; other adapters refuse the key as unknown in validateOperations.
+  // vite-dev and react-scripts-dev (MCP API 1.63): what the app's own start script cannot say; other adapters refuse the key as unknown in validateOperations.
   devServer: devServerDeclarationSchema.optional(),
 })
 

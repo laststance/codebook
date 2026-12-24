@@ -1,5 +1,6 @@
 import {
   CHAT_ANSWER_LIMIT_BYTES,
+  DEV_SERVER_STARTABLE_WITH,
   STATUS_LIST_LIMITS,
   STATUS_SENTENCE_LIMIT_CHARS,
   STATUS_WORD_LIMIT_CHARS,
@@ -74,6 +75,25 @@ function readyPackagesOf(readiness: object, limit: number): object {
   return { packages: list, ...rest }
 }
 
+/** Names the apps below the repository root whose own script is their only gap, so that `devServer.command` starts them, as their `packageRoot`. @example declarablePackagesOf({ packages: [{ packageRoot: 'examples/lit', ready: false, startableWith: 'devServer.command' }] }, 5) // => { packagesStartableWithDevServer: ['examples/lit'] } */
+function declarablePackagesOf(readiness: object, limit: number): object {
+  const packages: unknown = Reflect.get(readiness, 'packages')
+  if (!Array.isArray(packages)) return {}
+  const roots = packages.flatMap((entry) =>
+    isReadiness(entry) &&
+    Reflect.get(entry, 'startableWith') === DEV_SERVER_STARTABLE_WITH
+      ? String(Reflect.get(entry, 'packageRoot'))
+      : [],
+  )
+  if (roots.length === 0) return {}
+  const { list, rest } = firstOf(
+    'morePackagesStartableWithDevServer',
+    roots,
+    limit,
+  )
+  return { packagesStartableWithDevServer: list, ...rest }
+}
+
 /** Says whether a member is a word, a number or a yes/no short enough to stand in the status itself. @example isShortScalar('usable') // => true */
 function isShortScalar(value: unknown): boolean {
   return (
@@ -126,6 +146,7 @@ function leanReadinessOf(readiness: Readiness, limit: number): object {
     ...missing.rest,
     ...Object.fromEntries(members),
     ...readyPackagesOf(readiness, limit),
+    ...declarablePackagesOf(readiness, limit),
     ...leftOutNamesOf(readiness),
   }
 }

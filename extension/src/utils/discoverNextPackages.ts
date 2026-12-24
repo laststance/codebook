@@ -35,6 +35,7 @@ import {
   type NextPackageTruncationReason,
   type ScanNextPackagesOptions,
 } from './scanNextPackages'
+import { startableWithOf } from './startableWithOf'
 
 /** The discovery's answer for `next-dev-webpack` readiness. */
 export type NextPackageDiscovery = {
@@ -282,6 +283,7 @@ async function readVitePackageReadiness(
     missing: reading.gaps.map((gap) =>
       sanitizeCause(gap.statusMessage ?? gap.message, roots),
     ),
+    ...startableWithOf(reading.gaps.length, reading.devScript?.form),
     ...viteStartNotesOf(reading.devScript),
   }
 }
