@@ -46,6 +46,7 @@ import {
   CODEBOOK_SCOPE_FRAME_ARGUMENT,
   type CodebookContinueOutcome,
   type LldbGateNotice,
+  type LldbGateStop,
   type LldbStopCause,
   type UnboundLldbStop,
 } from './utils/lldbSessionGate'
@@ -120,7 +121,8 @@ export type RustLldbLaunchInput = {
 export type LldbTestStart = Pick<
   CheckedRustStop,
   'realPath' | 'citedPath' | 'declaredPath' | 'hash' | 'line'
->
+> &
+  Pick<LldbGateStop, 'lastLine'>
 
 /** Editor API subset used by {@link VscodeRustLldbDebugger}, injectable for unit tests. */
 export type RustLldbEditorApi = {
@@ -250,7 +252,7 @@ function hiddenTestEntryOf({
   stops,
   testEntry,
 }: Pick<RustLldbLaunchInput, 'stops' | 'testEntry'>):
-  CheckedRustStop | undefined {
+  (CheckedRustStop & Pick<LldbGateStop, 'lastLine'>) | undefined {
   if (
     !testEntry ||
     stops.some(
@@ -1721,7 +1723,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         claimed,
         context.arrived.generation,
         attributed.top.id,
-        binding.stop.inspections,
+        binding.stop,
         signal,
       )
       this.publishInspectedStop(context, attributed, inspected)
@@ -1845,17 +1847,17 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @param claimed - The owned debug session.
    * @param generation - The adapter's generation of this pause, sent on top-level scope reads so {@link LldbSessionGate} verifies the stopped frame still owns `lldb-dap`'s shared scope slots.
    * @param frameId - The verified top frame.
-   * @param inspections - The stop's declared inspections.
+   * @param stop - The stop: its declared inspections, and its line, which decides between two bindings of one name.
    * @param signal - Ends the reads when the pause ends.
    * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when another stack frame was selected before a top-level scope read reached `lldb-dap`, none, every required inspection unavailable, and `frame-changed` ({@link valuesNotFromStopFrame}); when the debugger did not answer in time, {@link valuesNotReadInTime}.
    * @throws What the `scopes` read or the walk failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
-   * @example await this.readRustFrameFacts(claimed, 1, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
+   * @example await this.readRustFrameFacts(claimed, 1, 1, stop, signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
    */
   private async readRustFrameFacts(
     claimed: ClaimedLldbLaunch,
     generation: number,
     frameId: number,
-    inspections: CheckedRustStop['inspections'],
+    { inspections, line: stopLine }: CheckedRustStop,
     signal: AbortSignal,
   ): Promise<RustFrameFacts> {
     const read = (command: string, args: unknown, description: string) =>
@@ -1896,6 +1898,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         signal,
         this.launchInput?.hideRoots,
         this.launchInput?.isUnreadableValue,
+        stopLine,
       )
     } catch (error) {
       if (error instanceof ScopeFrameChangedError)

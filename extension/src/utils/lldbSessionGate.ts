@@ -2,6 +2,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { isSameExistingFile } from './isSameExistingFile'
 import { isUnchangedFile } from './isUnchangedFile'
+import { mayBindOnLine } from './mayBindOnLine'
 import {
   NO_RUST_TARGET,
   nextRustTargetEvidence,
@@ -14,6 +15,8 @@ export type LldbGateStop = {
   readonly index: number
   readonly realPath: string
   readonly line: number
+  /** The last line the breakpoint may stand on when `line` holds no code; only for the first statement of a test, which is waited for unseen. */
+  readonly lastLine?: number | undefined
 }
 
 /** The argument of Codebook's own `continue` that names the pause it resumes; the adapter strips it before `lldb-dap` sees the request. */
@@ -830,7 +833,7 @@ export class LldbSessionGate {
   }
 
   /**
-   * Says why a declared stop is not bound, if it is not: the latest answered request of its file carries Codebook's breakpoint on its line, the answer there is verified, in the stop's own file, on its line.
+   * Says why a declared stop is not bound, if it is not: the latest answered request of its file carries Codebook's breakpoint on its line, the answer there is verified, in the stop's own file, on a line it may stand on ({@link mayBindOnLine}).
    * @returns The stop as unbound (with the line it bound on, in its own file), or nothing when it is bound.
    */
   private unboundOf(stop: LldbGateStop): UnboundLldbStop[] {
@@ -844,7 +847,7 @@ export class LldbSessionGate {
       !isSameExistingFile(reportedPath, stop.realPath)
     )
       return [{ index: stop.index }]
-    return reported.line === stop.line
+    return mayBindOnLine(stop, reported.line, this.stops)
       ? []
       : [{ index: stop.index, boundLine: reported.line }]
   }

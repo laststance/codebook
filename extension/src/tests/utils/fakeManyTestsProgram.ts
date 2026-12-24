@@ -37,7 +37,9 @@ export class FakeManyTestsProgram extends FakeLldbDap {
     private readonly steps: readonly ProgramStep[],
     private readonly options: Pick<FakeDapScript, 'scopes' | 'variables'> & {
       /** Lines the program holds no code for. */
-      emptyLines?: readonly number[]
+      emptyLines?: readonly number[] | undefined
+      /** Lines without code whose breakpoint the debugger puts on a later line. */
+      movedLines?: Readonly<Record<number, number>> | undefined
     } = {},
   ) {
     super(environment, options, pid)
@@ -126,10 +128,13 @@ export class FakeManyTestsProgram extends FakeLldbDap {
     const before = this.armed.get(path) ?? new Map<number, number>()
     const now = new Map<number, number>()
     const reported = (args.breakpoints ?? []).map(({ line }) => {
-      const id = before.get(line) ?? (this.lastId += 1)
+      const id =
+        before.get(this.options.movedLines?.[line] ?? line) ??
+        (this.lastId += 1)
       const isEmpty = this.options.emptyLines?.includes(line) ?? false
-      if (!isEmpty) now.set(line, id)
-      return { id, verified: !isEmpty, line, source: { path } }
+      const bound = this.options.movedLines?.[line] ?? line
+      if (!isEmpty) now.set(bound, id)
+      return { id, verified: !isEmpty, line: bound, source: { path } }
     })
     this.armed.set(path, now)
     return reported

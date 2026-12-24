@@ -1,4 +1,5 @@
 import { isQuotedSecretName } from './isQuotedSecretName'
+import { plainLldbName } from './plainLldbName'
 import { findSecretSiblingIndexes } from './secretShapes'
 
 /** A Rust field name that gives a position, not a meaning: a tuple's field as the Rust formatters name it (`0`) or as the debug information does (`__0`), and a sequence's element (`[0]`). */
@@ -17,7 +18,16 @@ const RUST_POSITION_NAME = /^(?:(?:__)?\d+|\[\d+\])$/
 export function findRustSecretSiblingIndexes(
   variables: ReadonlyArray<{ name: string; value: string }>,
 ): Set<number> {
-  const masked = findSecretSiblingIndexes(variables)
+  // Judged by the listed names and by the source's: `name @ Login.swift:3` is still a `name` beside its `value`.
+  const masked = new Set([
+    ...findSecretSiblingIndexes(variables),
+    ...findSecretSiblingIndexes(
+      variables.map(({ name, value }) => ({
+        name: plainLldbName(name).name,
+        value,
+      })),
+    ),
+  ])
   const positional = variables.flatMap((variable, index) =>
     RUST_POSITION_NAME.test(variable.name)
       ? [{ index, namesASecret: isQuotedSecretName(variable.value) }]

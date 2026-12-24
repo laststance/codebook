@@ -1,6 +1,7 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { type LldbGateStop, plainEntryPosition } from './lldbSessionGate'
+import { mayBindOnLine } from './mayBindOnLine'
 
 /** The first statement of the test's body, among the stops of the launch. */
 export type LldbTestEntry = {
@@ -155,7 +156,7 @@ export class LldbBreakpointTables {
       const table = this.tables.get(stop.realPath)
       if (!table || !this.isOwn(stop) || this.isWithheld(stop)) return false
       const report = table.reports.get(placeOfStop(stop))
-      return !report?.verified || report.line !== stop.line
+      return !report?.verified || !mayBindOnLine(stop, report.line, this.stops)
     })?.line
   }
 

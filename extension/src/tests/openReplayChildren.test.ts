@@ -320,3 +320,32 @@ test('a value the debugger refuses to open ends the reads and keeps the rest', a
     '  amount = 200',
   ])
 })
+
+// Protects from: a password saved in clear because the function has two bindings of its name, which the debugger lists as `password @ Login.swift:12`.
+test('a secret that is bound twice is masked in the replay, and so is the value beside a renamed key', async () => {
+  // Act
+  const { lines } = await replayedVariables(
+    [
+      variable('password @ Login.swift:12', '"hunter2 "', 'String'),
+      variable('password @ Login.swift:13', '"hunter2"', 'String', 2),
+      variable('count @ password.swift:7', '3', 'Int'),
+      variable('count @ password.swift:8', '4', 'Int'),
+      variable('name @ Login.swift:14', '"sessionToken"', 'String'),
+      variable('name @ Login.swift:15', '"sessionToken"', 'String'),
+      variable('value', '"abc"', 'String'),
+    ],
+    { 2: [variable('utf8', '"hunter2"', 'String')] },
+  )
+
+  // Assert
+  assert.deepEqual(lines, [
+    'password @ Login.swift:12 = [masked]',
+    'password @ Login.swift:13 = [masked]',
+    '  utf8 = [masked]',
+    'count @ password.swift:7 = 3',
+    'count @ password.swift:8 = 4',
+    'name @ Login.swift:14 = "sessionToken"',
+    'name @ Login.swift:15 = "sessionToken"',
+    'value = [masked]',
+  ])
+})

@@ -12,6 +12,7 @@ import {
   assertOneStopPerLine,
   checkDeclaredSourceFile,
 } from './checkDeclaredSourceFile'
+import { lastLineBeforeNextSwiftBlock } from './lastLineBeforeNextSwiftBlock'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { resolveRustDeclaredStops } from './rustCargoShared'
 import { swiftTestNameProblem } from './swiftTestNameProblem'
@@ -28,6 +29,8 @@ export type SwiftTestPlan = {
     realPath: string
     hash: string
     line: number
+    /** The last line that is the same moment of the test, for a first statement the compiler left no code for ({@link lastLineBeforeNextSwiftBlock}). */
+    lastLine: number | undefined
   }
   stops: CheckedRustStop[]
 }
@@ -90,10 +93,8 @@ export async function planSwiftTestExecution(
     'Test file',
     (message, details) => sourceRefusal('test-file', message, details),
   )
-  const nameProblem = swiftTestNameProblem(
-    await readFile(testFile.realPath, 'utf8'),
-    configuration,
-  )
+  const testText = await readFile(testFile.realPath, 'utf8')
+  const nameProblem = swiftTestNameProblem(testText, configuration)
   if (nameProblem)
     throw sourceRefusal(
       'test-name',
@@ -125,6 +126,7 @@ export async function planSwiftTestExecution(
       ...testFile,
       name: configuration.testName,
       line: configuration.testLine,
+      lastLine: lastLineBeforeNextSwiftBlock(testText, configuration.testLine),
     },
     stops,
   }

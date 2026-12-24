@@ -83,6 +83,9 @@ async function manyTests(
   options: {
     stops?: CheckedRustStop[]
     emptyLines?: number[]
+    movedLines?: Record<number, number>
+    /** The last line that still is the start of the test. */
+    lastLine?: number
     learnerBreakpoint?: { path: string; line: number }
     /** What the debugger says `cut` holds. */
     cut?: string
@@ -92,6 +95,7 @@ async function manyTests(
   const fake = await fakeLldbEditor({}, (environment, pid) => {
     program = new FakeManyTestsProgram(environment, pid, steps, {
       emptyLines: options.emptyLines,
+      movedLines: options.movedLines,
       scopes: [{ name: 'Locals', variablesReference: 1, expensive: false }],
       variables: {
         1: [
@@ -142,7 +146,7 @@ async function manyTests(
     stops: options.stops ?? [stopAt(0, PRICE, 8)],
     initCommands: [],
     citedSources: [],
-    testEntry: stopAt(0, TESTS, 13),
+    testEntry: { ...stopAt(0, TESTS, 13), lastLine: options.lastLine },
     readableValue: readableSwiftValue,
     isUnreadableValue: isLldbErrorValue,
     onUnattributedHit: (stopIndex) => heard.unattributed.push(stopIndex),
@@ -298,6 +302,72 @@ test('a first statement without code refuses the run before the program starts',
     stops: [{ testLine: true, path: 'Tests/main.swift', line: 13 }],
   })
   assert.equal(run.program().commands().includes('configurationDone'), false)
+})
+
+// Protects from: a run refused after the learner agreed to it, because the test begins with a constant (`let side = 258`) that the compiler left no code for.
+test('a test that begins with a line without code is waited for on the next line of its body', async () => {
+  // Arrange
+  const startsOnLine15: ProgramStep = {
+    stack: [
+      { name: 'closure #2 in main', path: TESTS, line: 15 },
+      { name: 'check(_:_:_:)', path: TESTS, line: 4 },
+    ],
+  }
+  const run = await manyTests(
+    [
+      discountedIn('closure #1 in main'),
+      startsOnLine15,
+      discountedIn('closure #2 in main'),
+    ],
+    { movedLines: { 13: 15 }, lastLine: 16 },
+  )
+
+  // Act
+  await run.launch()
+  await waitUntil(
+    () => run.heard.declared.length === 1,
+    'the first declared stop',
+  )
+
+  // Assert
+  assert.deepEqual(run.heard.entered, ['closure #2 in main'])
+  assert.equal(run.heard.declared[0]?.capture.source.line, 8)
+  assert.equal(run.shownStops(), 1)
+  assert.deepEqual(run.heard.failed, [])
+})
+
+// Protects from: a declared stop passed by because the wait for the test already stood on its line, and a wait in code that is not the test's start.
+test('a test that would be waited for on the line of a declared stop, or past its start, refuses the run and names the line', async () => {
+  // Arrange
+  const onAStop = await manyTests(THREE_TESTS, {
+    stops: [stopAt(0, TESTS, 15)],
+    movedLines: { 13: 15 },
+    lastLine: 16,
+  })
+  const pastItsStart = await manyTests(THREE_TESTS, {
+    movedLines: { 13: 15 },
+    lastLine: 14,
+  })
+
+  // Act
+  const refusals = await Promise.all(
+    [onAStop, pastItsStart].map((run) =>
+      run.launch().then(
+        () => undefined,
+        (thrown: StudyError) => JSON.parse(JSON.stringify(thrown.details)),
+      ),
+    ),
+  )
+
+  // Assert
+  const refusal = {
+    reason: 'breakpoint-unbound',
+    sideEffects: 'partial',
+    stops: [
+      { testLine: true, path: 'Tests/main.swift', line: 13, boundLine: 15 },
+    ],
+  }
+  assert.deepEqual(refusals, [refusal, refusal])
 })
 
 // Protects from: a pause of the learner's own breakpoint being passed over because it lies in another test.
