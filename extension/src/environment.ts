@@ -302,6 +302,14 @@ const CHROME_STATUS_ATTEMPTS = 1
 /** How often a start does before it refuses: a first answer slowed by a cold disk comes at the second. */
 const CHROME_START_ATTEMPTS = 2
 
+/** Says whether the user may reach a path in the mode given; called for the Chrome executable. @example await isAccessible('/usr/bin/google-chrome', constants.X_OK) // => true */
+function isAccessible(path: string, mode: number): Promise<boolean> {
+  return access(path, mode).then(
+    () => true,
+    () => false,
+  )
+}
+
 /** Says how often a slow Chrome is asked by a caller of {@link StudyEnvironment.prerequisites}: only the status looks for packages. @example chromeAttemptsOf({ discoverPackages: true }) // => 1 */
 function chromeAttemptsOf(options?: { discoverPackages?: boolean }): number {
   return options?.discoverPackages
@@ -480,21 +488,14 @@ export async function createEnvironment(
       configuration.get<string>('chromeExecutable', ''),
       process.platform,
       process.env.PATH,
-      (path) =>
-        access(path, filesystemConstants.X_OK).then(
-          () => true,
-          () => false,
-        ),
+      (path) => isAccessible(path, filesystemConstants.X_OK),
     )
     if (!binary) chromeMissing.push(missingChromeText(process.platform))
     else {
       const read = await readChromeVersion(binary, {
         platform: process.platform,
-        exists: (path) =>
-          access(path, filesystemConstants.F_OK).then(
-            () => true,
-            () => false,
-          ),
+        exists: (path) => isAccessible(path, filesystemConstants.F_OK),
+        isExecutable: (path) => isAccessible(path, filesystemConstants.X_OK),
         readText: (path) => readFile(path, 'utf8'),
         runVersion: async (path) =>
           (

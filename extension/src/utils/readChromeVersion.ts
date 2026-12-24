@@ -8,6 +8,8 @@ type ChromeMachine = {
   platform: NodeJS.Platform
   /** Says whether a file stands at the path. */
   exists: (path: string) => Promise<boolean>
+  /** Says whether the user may execute the file. */
+  isExecutable: (path: string) => Promise<boolean>
   /** Reads a small text file; rejects when it cannot. */
   readText: (path: string) => Promise<string>
   runVersion: RunVersion
@@ -75,7 +77,7 @@ async function printedVersionOf(
  * Why it exists: on a loaded machine `Chrome --version` did not answer in time, the status asked for a setting that was right, and the chat sent the learner to it. Called by {@link createEnvironment} for the status and for every start that needs Chrome.
  * @param binary - The executable the lookup named.
  * @param machine - The system and how it is reached.
- * @returns The version text, or the sentence for `missing`: no file at the path, a file that does not run or prints no version, or no answer in time, which asks for no setting.
+ * @returns The version text, or the sentence for `missing`: no file at the path, a file without the permission to execute it, one that does not run or prints no version, or no answer in time, which asks for no setting.
  * @example
  * await readChromeVersion('/usr/bin/google-chrome', machine) // => { version: 'Google Chrome 156.0.8078.74' }
  * await readChromeVersion('/opt/gone', machine) // => { missing: 'codebook.chromeExecutable: configure an installed executable Chrome. There is no file at /opt/gone.' }
@@ -84,8 +86,13 @@ export async function readChromeVersion(
   binary: string,
   machine: ChromeMachine,
 ): Promise<ChromeVersionRead> {
-  if (!(await machine.exists(binary)))
-    return { missing: `${CONFIGURE_CHROME} There is no file at ${binary}.` }
+  // Asked before the bundle, which states its version whether or not its executable can run.
+  if (!(await machine.isExecutable(binary))) {
+    const reason = (await machine.exists(binary))
+      ? `${binary} is not executable: it lacks the execute permission.`
+      : `There is no file at ${binary}.`
+    return { missing: `${CONFIGURE_CHROME} ${reason}` }
+  }
   const bundled = await bundleVersionOf(binary, machine)
   if (bundled) return { version: bundled }
   for (let attempt = 0; attempt < machine.attempts; attempt++) {

@@ -13,6 +13,7 @@ function machine(
   return {
     platform: 'linux',
     exists: async () => true,
+    isExecutable: async () => true,
     readText: async () => {
       throw new Error('no such file')
     },
@@ -64,11 +65,33 @@ test('a macOS Chrome whose bundle states no version, or that lies outside a bund
   ])
 })
 
+// protects=a macOS learner whose Chrome lost its execute permission: the status names it instead of a start that fails; fails_when=the version in the bundle is taken although the executable cannot run; no_claim=how the permission was lost
+test('a macOS Chrome without the execute permission is a gap although its bundle states a version', async () => {
+  // Act
+  const read = await readChromeVersion(
+    BUNDLE_BINARY,
+    machine({
+      platform: 'darwin',
+      isExecutable: async () => false,
+      readText: async () =>
+        '<key>CFBundleShortVersionString</key>\n<string>159.0.8154.113</string>',
+    }),
+  )
+  // Assert
+  assert.deepEqual(read, {
+    missing:
+      'codebook.chromeExecutable: configure an installed executable Chrome. /Applications/Google Chrome.app/Contents/MacOS/Google Chrome is not executable: it lacks the execute permission.',
+  })
+})
+
 // protects=the two real gaps, which the learner mends in the setting, told apart so the chat can say which it is; fails_when=a missing file and a broken one read alike, or either loses the setting's name; no_claim=the editor's own check of the setting
 test('a missing Chrome and one that does not run or prints nothing each name the setting and their own reason', async () => {
   // Act
   const reads = await Promise.all([
-    readChromeVersion('/opt/gone', machine({ exists: async () => false })),
+    readChromeVersion(
+      '/opt/gone',
+      machine({ exists: async () => false, isExecutable: async () => false }),
+    ),
     readChromeVersion(
       '/opt/broken',
       machine({
