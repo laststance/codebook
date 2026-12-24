@@ -25,6 +25,8 @@ export async function createEnvironmentWith(
     modalChoice?: string | undefined
     /** What the Chrome executable prints for `--version`; an old, unsupported Chrome by default. */
     chromeVersionText?: string
+    /** Runs Chrome in place of the fixture that prints {@link chromeVersionText}, for a Chrome that is slow or broken. */
+    chromeProgram?: () => Promise<{ stdout: string }>
     /** Whether the bundled JavaScript Debugger is enabled in the fake editor; enabled by default. */
     jsDebugEnabled?: boolean
     /** Whether no external Node executable resolves, as on a machine without Node; one resolves by default. */
@@ -100,9 +102,11 @@ export async function createEnvironmentWith(
         searchRepositoryVitest: async () => ({ vitestSearch: 'none' }),
       },
       'node:util': {
-        promisify: () => async () => ({
-          stdout: options.chromeVersionText ?? 'Google Chrome 140.0',
-        }),
+        promisify: () =>
+          options.chromeProgram ??
+          (async () => ({
+            stdout: options.chromeVersionText ?? 'Google Chrome 140.0',
+          })),
       },
       vscode: {
         workspace: {

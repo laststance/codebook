@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { StudyError } from '../errors'
@@ -98,4 +99,65 @@ test('the environment reports chrome-extension not ready when js-debug is disabl
     [start?.ready, [...(start?.missing ?? [])]],
     [false, ['Enable the bundled JavaScript Debugger (ms-vscode.js-debug).']],
   )
+})
+
+/** A Chrome that does not answer `--version` in time so many times, as `execFile` reports it, and then does; it counts how often it was asked. */
+function slowChrome(slowAnswers: number) {
+  const asked = { times: 0 }
+  return {
+    asked,
+    chromeProgram: async () => {
+      asked.times += 1
+      if (asked.times <= slowAnswers)
+        throw Object.assign(new Error('Command failed'), {
+          killed: true,
+          signal: 'SIGTERM',
+        })
+      return { stdout: 'Google Chrome 156.0.8078.74' }
+    },
+  }
+}
+
+// protects=the learner of a loaded machine, whom the chat sent to codebook.chromeExecutable although it was right: the status says that Chrome is there and the machine busy; fails_when=a slow answer reads as a setting to change, or the status waits a second time; no_claim=which profiles the sentence stands at
+test('the status says that a Chrome which does not answer in time is installed and names no setting to change', async (context) => {
+  // Arrange
+  const chrome = slowChrome(9)
+  const { environment, directory } = await createEnvironmentWith(context, {
+    gaps: [],
+    chromeProgram: chrome.chromeProgram,
+  })
+  // Act
+  const status = await environment.prerequisites({ discoverPackages: true })
+  // Assert
+  assert.equal(status.ready, false)
+  assert.deepEqual(
+    [...status.missing],
+    [
+      `Chrome is installed at ${join(directory, 'chrome')}, but did not print its version within 5 s: the machine is busy. No setting is wrong. Read codebook_status again in a moment, then start.`,
+    ],
+  )
+  assert.equal(chrome.asked.times, 1)
+})
+
+// protects=a start on a loaded machine, which was refused for one slow answer of Chrome; fails_when=the start refuses after the first answer that comes too late, or asks for ever; no_claim=how long an answer may take
+test('a start asks a Chrome that did not answer in time once more before it refuses', async (context) => {
+  // Arrange
+  const once = slowChrome(1)
+  const always = slowChrome(9)
+  const [recovered, refused] = await Promise.all(
+    [once, always].map((chrome) =>
+      createEnvironmentWith(context, {
+        gaps: [],
+        chromeProgram: chrome.chromeProgram,
+      }),
+    ),
+  )
+  // Act
+  const start = await recovered!.environment.prerequisites()
+  const refusal = await refused!.environment.prerequisites()
+  // Assert
+  assert.equal(start.ready, true)
+  assert.equal(once.asked.times, 2)
+  assert.equal(refusal.ready, false)
+  assert.equal(always.asked.times, 2)
 })

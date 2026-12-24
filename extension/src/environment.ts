@@ -93,6 +93,7 @@ import {
   planNodeTestExecution,
   type NodeTestRunPlan,
 } from './utils/planNodeTestExecution'
+import { readChromeVersion } from './utils/readChromeVersion'
 import { readRepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from './utils/readStatusAdapterReadiness'
 import { readWxtProjectStatus } from './utils/readWxtProjectStatus'
@@ -296,19 +297,10 @@ function missingChromeText(platform: NodeJS.Platform): string {
     : 'codebook.chromeExecutable: configure an installed executable Chrome.'
 }
 
-/**
- * Takes the version a Chrome executable printed for `--version`, for the prerequisite check of {@link createEnvironment}, which reports an executable that prints none as not installed.
- * @param output - The standard output of the executable.
- * @returns The output without the surrounding white space.
- * @throws When nothing but white space was printed.
- * @example
- * requireChromeVersion('Google Chrome 141.0.7390.54 \n') // => 'Google Chrome 141.0.7390.54'
- */
-function requireChromeVersion(output: string): string {
-  const version = output.trim()
-  if (!version) throw new Error('Missing Chrome version')
-  return version
-}
+/** How often the status asks a Chrome that does not answer in time: the chat reads the status again. */
+const CHROME_STATUS_ATTEMPTS = 1
+/** How often a start does before it refuses: a first answer slowed by a cold disk comes at the second. */
+const CHROME_START_ATTEMPTS = 2
 
 /** What the owned run of a Bun plan gets for the external Node it never runs: `OwnedNodeTestRun` reads its Node only to list and run Vitest, and Node's spawn refuses an empty path at once, so a Bun run can never start a Node by mistake. */
 const BUN_RUN_NODE_EXECUTABLE = ''
@@ -469,10 +461,11 @@ export async function createEnvironment(
   /**
    * Looks Chrome up on this machine apart from Node, so a chrome-extension start never waits on the Node lookup.
    * Called by {@link resolvePrerequisites} and the chrome-extension run factory and start hook.
-   * @returns The Chrome executable with its `--version` text when found, and the gaps the lookup itself found.
-   * @example await resolveChrome() // => { chromeMissing: [], chrome: { binary: '/usr/bin/google-chrome', version: 'Google Chrome 156.0.8078.74' } }
+   * @param attempts - How often a Chrome that does not answer in time is asked: once for the status, which the chat reads again, and twice for a start, which would refuse.
+   * @returns The Chrome executable with its version text when found ({@link readChromeVersion}), and the gaps the lookup itself found.
+   * @example await resolveChrome(CHROME_START_ATTEMPTS) // => { chromeMissing: [], chrome: { binary: '/usr/bin/google-chrome', version: 'Google Chrome 156.0.8078.74' } }
    */
-  const resolveChrome = async () => {
+  const resolveChrome = async (attempts: number) => {
     const chromeMissing: string[] = []
     let chrome: HostConfiguration['chrome']
     const configuration = vscode.workspace.getConfiguration('codebook')
@@ -487,22 +480,26 @@ export async function createEnvironment(
         ),
     )
     if (!binary) chromeMissing.push(missingChromeText(process.platform))
-    else
-      try {
-        await access(binary, filesystemConstants.X_OK)
-        const version = requireChromeVersion(
+    else {
+      const read = await readChromeVersion(binary, {
+        platform: process.platform,
+        exists: (path) =>
+          access(path, filesystemConstants.F_OK).then(
+            () => true,
+            () => false,
+          ),
+        readText: (path) => readFile(path, 'utf8'),
+        runVersion: async (path) =>
           (
-            await executeFile(binary, ['--version'], {
+            await executeFile(path, ['--version'], {
               timeout: PREREQUISITE_TIMEOUT_MS,
             })
           ).stdout,
-        )
-        chrome = { binary, version }
-      } catch {
-        chromeMissing.push(
-          'codebook.chromeExecutable: configure an installed executable Chrome.',
-        )
-      }
+        attempts,
+      })
+      if ('version' in read) chrome = { binary, version: read.version }
+      else chromeMissing.push(read.missing)
+    }
     return { chromeMissing, chrome }
   }
   /**
@@ -524,10 +521,10 @@ export async function createEnvironment(
       chromeVersion: chrome?.version,
     }),
   ]
-  const resolvePrerequisites = async () => {
+  const resolvePrerequisites = async (chromeAttempts: number) => {
     const { nodeMissing, nodeExecutable, editorMissing } =
       await resolveNodePrerequisites()
-    const { chromeMissing, chrome } = await resolveChrome()
+    const { chromeMissing, chrome } = await resolveChrome(chromeAttempts)
     const missing = [...nodeMissing, ...chromeMissing]
     return {
       ready: missing.length === 0,
@@ -672,7 +669,12 @@ export async function createEnvironment(
         rustToolchain,
         swiftToolchain,
       ] = await Promise.all([
-        resolvePrerequisites(),
+        // Only the status looks for packages; a start that waits here must not refuse for one slow answer.
+        resolvePrerequisites(
+          options?.discoverPackages
+            ? CHROME_STATUS_ATTEMPTS
+            : CHROME_START_ATTEMPTS,
+        ),
         // Even during a run, recheck dependencies and directories; only its exact live lock is permitted.
         assertDevelopmentWorkspace(
           workspace,
@@ -854,7 +856,7 @@ export async function createEnvironment(
       profile: RuntimeDefinition,
       control?: RuntimeControl,
     ): Promise<StudyRuntime> {
-      const prerequisites = await resolvePrerequisites()
+      const prerequisites = await resolvePrerequisites(CHROME_START_ATTEMPTS)
       if (
         !prerequisites.ready ||
         !prerequisites.nodeExecutable ||
@@ -1253,7 +1255,9 @@ export async function createEnvironment(
       })
     },
     async chromeExtensionStartPrerequisites() {
-      const { chromeMissing, chrome } = await resolveChrome()
+      const { chromeMissing, chrome } = await resolveChrome(
+        CHROME_START_ATTEMPTS,
+      )
       const missing = chromeExtensionGaps(
         editorPrerequisiteGaps(workspace),
         chromeMissing,
@@ -1262,7 +1266,9 @@ export async function createEnvironment(
       return { ready: missing.length === 0, missing }
     },
     async createChromeExtensionRun(input: ChromeExtensionRunInput) {
-      const { chrome, chromeMissing } = await resolveChrome()
+      const { chrome, chromeMissing } = await resolveChrome(
+        CHROME_START_ATTEMPTS,
+      )
       const gaps = chromeExtensionPrerequisiteGaps({
         platform: process.platform,
         chromeMissing,
@@ -1345,7 +1351,7 @@ export async function createEnvironment(
               `A Codebook run is using ${basename(workspace)}; stop it before setup.`,
             ],
           }
-      const prerequisites = await resolvePrerequisites()
+      const prerequisites = await resolvePrerequisites(CHROME_START_ATTEMPTS)
       if (
         !prerequisites.ready ||
         !prerequisites.nodeExecutable ||
@@ -1367,7 +1373,7 @@ export async function createEnvironment(
       const node = await requireNodeRunPrerequisites('the saved session setup')
       // A setup at a declared origin starts the throwaway browser check with the same Chrome the setup browser uses.
       const { chrome, chromeMissing } = reverseProxy
-        ? await resolveChrome()
+        ? await resolveChrome(CHROME_START_ATTEMPTS)
         : { chrome: undefined, chromeMissing: [] }
       // The lookup's own sentence says whether no binary was found or its --version failed.
       if (reverseProxy && !chrome)
