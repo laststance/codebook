@@ -1724,6 +1724,16 @@ export const WIKI_CONTEXT_WINDOW_TRAIL_LINES = 4
 export const WIKI_CONTEXT_CLUSTER_MIN_ANCHORS = 2
 /** How many route identifiers a route-named long function that holds no other one counts when it competes with the long functions holding route identifiers for a Wiki question's excerpt: its own name. The functions holding more different identifiers bring their windows first; its head comes before those holding as many or fewer. Cycle 0124 `/ship` pass 2: a route naming only the answering function lost its whole body when its head waited until after every caller's window. */
 export const WIKI_CONTEXT_NAMED_HEAD_IDENTIFIER_COUNT = 1
+/** The most names of the quoted code whose definitions a Wiki question looks for, those nearest to the question first. */
+export const WIKI_QUOTED_NAME_LIMIT = 48
+/** The most definitions a Wiki question brings on top of the lines chosen for it. */
+export const WIKI_DEFINITION_LIMIT = 12
+/** The most lines the definition of a value brings: its declaration and the comment above it. */
+export const WIKI_DEFINITION_VALUE_LINE_LIMIT = 6
+/** The most functions, methods and classes a Wiki question brings whole as definitions, each up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines. */
+export const WIKI_DEFINITION_UNIT_LIMIT = 2
+/** The most files a Wiki question quotes for a definition alone, beside the {@link WIKI_SOURCE_MATCH_LIMIT} chosen ones. */
+export const WIKI_DEFINITION_FILE_LIMIT = 3
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
 /** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
