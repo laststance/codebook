@@ -24,7 +24,7 @@ const SKILL_FOLDER = join(EXTENSION_ROOT, 'skills', 'codebook')
 /**
  * Reads the skill's two size limits from the module the package check takes them from, so this test and the package check never hold different limits.
  * @returns The most bytes of `SKILL.md` and of one reference file.
- * @example await readSkillSizeLimits() // => { SKILL_ENTRY_MAX_BYTES: 16384, SKILL_REFERENCE_MAX_BYTES: 46080 }
+ * @example await readSkillSizeLimits() // => { SKILL_ENTRY_MAX_BYTES: 9000, SKILL_REFERENCE_MAX_BYTES: 46080 }
  */
 async function readSkillSizeLimits() {
   const packageConstants: unknown = await import(
@@ -40,14 +40,18 @@ async function readSkillSizeLimits() {
     .parse(packageConstants)
 }
 
-// Value: protects=every /codebook chat loads a SKILL.md of at most 16,384 bytes, and Antigravity's agent, which reads 46,080 bytes of a file and stops, reads each reference whole; both limits are the package check's own; fails_when=SKILL.md grows past 16,384 bytes, a reference past 46,080 bytes, or the package check's limits move away from these; no_claim=that a chat reads a file whole (native checks), or the VSIX's files (package.test.mjs refuses an oversized one there)
-test('SKILL.md fits 16,384 bytes and each reference fits one Antigravity read of 46,080 bytes, the limits the package check uses', async () => {
+// Value: protects=every /codebook chat has the whole SKILL.md in its conversation (Devin Desktop 3.18.2 gives a skill of 10,000 characters inline and only names the file of one of 12,000, which its model then left unread and answered without Codebook), also once the setup filled in the publisher's path, and Antigravity's agent, which reads 46,080 bytes of a file and stops, reads each reference whole; both limits are the package check's own; fails_when=SKILL.md grows past 9,000 bytes, or past 9,000 characters with a path of 200 filled in, a reference past 46,080 bytes, or the package check's limits move away from these; no_claim=that a chat reads a file whole (native checks), or the VSIX's files (package.test.mjs refuses an oversized one there)
+test('SKILL.md fits 9,000 characters with its publisher path, which Devin Desktop still puts into the conversation, and each reference fits one Antigravity read of 46,080 bytes', async () => {
   // Arrange
   const limits = await readSkillSizeLimits()
   const referenceNames = await readdir(join(SKILL_FOLDER, 'references'))
 
   // Act
   const entryBytes = (await stat(join(SKILL_FOLDER, 'SKILL.md'))).size
+  const installedEntry = (await readBundledSkillFile('SKILL.md')).replace(
+    '{{CODEBOOK_PUBLISHER_PATH}}',
+    `/${'x'.repeat(199)}`,
+  )
   const referenceSizes = await Promise.all(
     referenceNames.map(async (name) => ({
       name,
@@ -57,10 +61,14 @@ test('SKILL.md fits 16,384 bytes and each reference fits one Antigravity read of
 
   // Assert
   assert.deepEqual(limits, {
-    SKILL_ENTRY_MAX_BYTES: 16_384,
+    SKILL_ENTRY_MAX_BYTES: 9_000,
     SKILL_REFERENCE_MAX_BYTES: 46_080,
   })
-  assert.ok(entryBytes <= 16_384, `SKILL.md holds ${entryBytes} bytes`)
+  assert.ok(entryBytes <= 9_000, `SKILL.md holds ${entryBytes} bytes`)
+  assert.ok(
+    installedEntry.length <= 9_000,
+    `an installed SKILL.md holds ${installedEntry.length} characters`,
+  )
   for (const { name, bytes } of referenceSizes)
     assert.ok(bytes <= 46_080, `references/${name} holds ${bytes} bytes`)
 })
@@ -138,7 +146,7 @@ test('the run kinds of SKILL.md send each of eight kinds of question to its prof
   assert.ok(runKinds >= 0, 'SKILL.md has a Run kinds paragraph')
   assert.equal(
     paragraph,
-    "**Run kinds.** For a new run, choose the profile from the question and `codebook_status`, then read its start page, the `helpUri` there (for `repository-browser` that of the ready adapter): a complete configuration, the rules and the calls to the first stop. Before `codebook_start`, tell the learner what its `tellTheLearnerFirst` holds; read only sections it lists for points left open. A section's address: `nextReverseProxy` in `codebook://help/repository-browser` is `codebook://help/repository-browser/nextReverseProxy`, an error's recovery `codebook://help/errors/<code>`. Read the reference of the run's kind once the run has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. When a question spans two kinds, read both. Stopping needs no reference: call `codebook_stop` when the learner asks, or when you give up a run whose reference cannot be read.",
+    "**Run kinds.** For a new run, choose the profile from the question and `codebook_status`, then read its start page, the `helpUri` there (for `repository-browser` that of the ready adapter): a complete configuration, the rules and the calls to the first stop. Before `codebook_start`, tell the learner what its `tellTheLearnerFirst` holds; read only sections it lists for points left open. A section's address: `codebook://help/repository-browser/nextReverseProxy`; an error's recovery: `codebook://help/errors/<code>`. Read the reference of the run's kind once the run has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. When a question spans two kinds, read both. Stopping needs no reference: call `codebook_stop` when the learner asks, or when you give up a run whose reference cannot be read.",
   )
   assert.deepEqual(rows, [
     [

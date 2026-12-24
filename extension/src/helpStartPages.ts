@@ -43,7 +43,7 @@ const SOURCE_RANGE_RULE =
 
 /** Which of a run's two lists of events a saved step cites: the first save of a native run was refused because the chat took the numbers it had read during the run. */
 const CITED_EVENTS_RULE =
-  "When you save the explanation after the run, take each step's sequence from the history's own events (the run's historyUri followed by /events), never from the run's eventsUri: the two lists count differently."
+  "When you save after the run, take each step's sequence from the history's events (the run's historyUri followed by /events), never from the run's eventsUri: they count differently."
 
 /** Which values a JavaScript debugger reads without running code. */
 const INSPECTION_RULE =
@@ -58,9 +58,15 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
 const TEST_NODE_OPTIONS_LOOK_UP =
   "For Node options beside --test in the project's own command (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions."
 
+/** How a browser run finds its controls and its stops: the two choices that most often failed a start. */
+const BROWSER_PLACE_RULES = [
+  "Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail.",
+  "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
+] as const
+
 /** How the Study workspace is opened before a run that needs it. */
 const OPEN_STUDY_STEP =
-  'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision.'
+  'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision. Start once layoutConfirmed is true. codebook_open_book is no step of a run.'
 
 /** What a run on the checked-out library does before the Example starts. */
 const LIBRARY_BUILD_DUTY =
@@ -80,7 +86,7 @@ const API_SERVER_DUTY =
 export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   'node-test': {
     chooseWhen:
-      'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. For library behavior put a stop in the library source the test calls, not only in the test file. Take the adapter from the runner: bun-test when the test file imports bun:test, node-native when it imports node:test, vitest-node for a Vitest test (vp test included); no other runner runs here.',
+      'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. For library behavior put a stop in the library source the test calls, not only in the test file. The runner decides the adapter: a file that imports bun:test, one that imports node:test, or a Vitest test (vp test included); no other runs here.',
     example: 'example',
     exampleChanges:
       'This one is for Vitest. For bun:test write adapter "bun-test", for node:test adapter "node-native"; the other fields stay (sections bunTest and nodeNative).',
@@ -277,6 +283,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     rules: [
       ARTICLE_RULE,
       DEV_SERVER_LOOK_UP,
+      ...BROWSER_PLACE_RULES,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
@@ -289,6 +296,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
 export const BROWSER_QUICK_START_RULES = [
   OPEN_STUDY_STEP,
   ARTICLE_RULE,
+  ...BROWSER_PLACE_RULES,
   INSPECTION_RULE,
   SOURCE_RANGE_RULE,
 ] as const

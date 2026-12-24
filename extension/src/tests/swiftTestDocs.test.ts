@@ -196,7 +196,7 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
       '| A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
     ),
   )
-  // The package tests add up to 294 bytes to this file and expect it to stay under 16,384.
-  assert.ok(Buffer.byteLength(entry) <= 16_090)
+  // The package tests add up to 294 bytes to this file and expect it to stay under 9,000.
+  assert.ok(Buffer.byteLength(entry) <= 8_706)
   assert.deepEqual(missing, [])
 })

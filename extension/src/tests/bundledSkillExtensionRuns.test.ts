@@ -186,7 +186,7 @@ test('the bundled skill extends the saved-steps-stand-alone rule to extension ru
   // Assert
   assert.match(
     skill,
-    /A saved explanation of a test, server or extension run must be readable after the chat closes/,
+    /A saved explanation of any run must be readable after the chat closes/,
   )
 })
 
@@ -203,7 +203,7 @@ test('the bundled skill opens no Study presentation for an extension run', async
   )
   assert.match(
     skill,
-    /For a browser or `node-test` request \(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation before the first application input/,
+    /Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, script, server and extension runs open their own panes instead/,
   )
 })
 

@@ -190,13 +190,15 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.11"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
 test('the bundled skill has the chat explain a test stop in chat and keeps codebook_explain for the browser profile', async () => {
   // Arrange / Act
-  const skill = await readBundledSkillFile('SKILL.md')
+  const browserRuns = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const testRuns = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
   )
@@ -212,12 +214,12 @@ test('the bundled skill has the chat explain a test stop in chat and keeps codeb
     /At each test stop, explain in chat[^\n]*do not call `codebook_explain`[^\n]*belongs to the browser profile and refuses a test stop/,
   )
   assert.match(
-    skill,
+    browserRuns,
     /For each committed pause of a browser run \(the `repository-browser` profile\)[^\n]*save the grounded explanation with `codebook_explain`/,
   )
   assert.ok(
-    skill.includes(
-      "For a browser run's saved learning, include `learningSummary` in `codebook_explain`",
+    browserRuns.includes(
+      '**Saving a browser run.** Include `learningSummary` in `codebook_explain`',
     ),
   )
   assert.equal(

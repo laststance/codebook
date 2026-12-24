@@ -200,8 +200,8 @@ test('the bundled skill routes Rust binaries to rust-bin, documents confirmation
 
   // Assert
   assert.ok(
-    skillBytes.byteLength <= 16_384,
-    `SKILL.md byte size ${skillBytes.byteLength} exceeds 16,384 cap`,
+    skillBytes.byteLength <= 9_000,
+    `SKILL.md byte size ${skillBytes.byteLength} exceeds 9,000 cap`,
   )
   assert.ok(
     refBytes.byteLength <= 46_080,

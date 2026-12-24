@@ -4350,7 +4350,9 @@ test('help, skill and README tell the chat that a getter is refused and to decla
     service,
     'codebook://help/repository-browser/all',
   )
-  const skill = await readBundledSkillFile('SKILL.md')
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
   const readme = await readFile(join(root, 'README.md'), 'utf8')
 
   // Assert

@@ -181,7 +181,7 @@ test('every browser adapter’s own start page fits an answer with its configura
     )
     assert.ok(page.configuration ?? page.configurationNested, readAt)
     assert.ok(page.callOrder.length > 0, readAt)
-    assert.equal(page.rules.length, 4)
+    assert.equal(page.rules.length, 6)
   }
 })
 

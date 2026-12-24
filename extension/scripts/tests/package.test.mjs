@@ -1071,21 +1071,20 @@ test('a VSIX with a reference over 46,080 bytes is rejected, naming the referenc
   })
 })
 
-// Value: protects=every /codebook chat loads a short SKILL.md (at most 16,384 bytes) and reads the detail from references; fails_when=a VSIX whose SKILL.md holds 16,385 bytes (hash consistent) passes the package check, or the refusal is not the fixed sentence that names the file and the limit; changed_in=Cycle 0169 /gstack-ship pass 2 (every refusal of the skill check is built from the file and the kind alone, so it no longer counts the bytes); no_claim=the token count a chat spends on it
-test('a VSIX whose SKILL.md is over 16,384 bytes is rejected, naming the entry and the limit', async () => {
+// Value: protects=every /codebook chat loads a short SKILL.md (at most 9,000 bytes, because Devin Desktop leaves a skill of 12,000 characters out of the conversation) and reads the detail from references; fails_when=a VSIX whose SKILL.md holds 9,001 bytes (hash consistent) passes the package check, or the refusal is not the fixed sentence that names the file and the limit; changed_in=Cycle 0169 /gstack-ship pass 2 (every refusal of the skill check is built from the file and the kind alone, so it no longer counts the bytes); no_claim=the token count a chat spends on it
+test('a VSIX whose SKILL.md is over 9,000 bytes is rejected, naming the entry and the limit', async () => {
   // Arrange
   const entries = new Map(original)
   const skill = entries.get('extension/skills/codebook/SKILL.md')
   replaceFile(
     entries,
     'skills/codebook/SKILL.md',
-    Buffer.concat([skill, Buffer.from('x'.repeat(16_385 - skill.length))]),
+    Buffer.concat([skill, Buffer.from('x'.repeat(9_001 - skill.length))]),
   )
   const path = await writeArchive(entries, 'oversized-skill-entry')
   // Act / Assert
   await assert.rejects(verifyPackageContent(await readVsixEntries(path)), {
-    message:
-      'Bundled skill entry is over 16384 bytes: skills/codebook/SKILL.md',
+    message: 'Bundled skill entry is over 9000 bytes: skills/codebook/SKILL.md',
   })
 })
 
