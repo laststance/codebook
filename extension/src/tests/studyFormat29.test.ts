@@ -8,6 +8,7 @@ import type { ConfiguredStudy } from '../configuredStudySchemas'
 import { CAPTURE_HASH_WITHHELD_TEXT } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { startRepositoryConfigSchema } from '../schemas'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import {
   baseStudyFormatOf,
@@ -119,6 +120,32 @@ test('a format 29 study may hold a citation and a capture that were withheld for
 
   // Assert
   assert.equal(decoded.version, 29)
+})
+
+// Protects from: a rule for new starts making a saved replay unreadable: 004000 started on port 4000 before the rule existed.
+test('a saved run keeps opening when its declared PORT would be refused for a new start', async (context) => {
+  // Arrange
+  const study = await savedViteStudy(context, DEV_SERVER)
+  const configuration = {
+    ...study.configuration,
+    adapter: 'react-scripts-dev',
+    devServer: { env: { PORT: '004000' } },
+  }
+
+  // Act
+  const saved = decodeConfiguredStudy(
+    {
+      ...study,
+      configuration,
+      configurationHash: sha256(JSON.stringify(configuration)),
+    },
+    study.workspaceKey,
+  )
+  const start = startRepositoryConfigSchema.safeParse(configuration)
+
+  // Assert
+  assert.equal(saved.version, 29)
+  assert.equal(start.success, false)
 })
 
 // Protects from: the declaration slipping into an older format, whose readers in the field refuse the key.

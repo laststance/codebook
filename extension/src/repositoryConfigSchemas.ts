@@ -57,7 +57,6 @@ import { normalizedSignInPathname } from './utils/normalizedSignInPathname'
 import { parseReverseProxyOrigin } from './utils/parseReverseProxyOrigin'
 import { parsePressKey } from './utils/pressKey'
 import { proxyPathIssueOf } from './utils/proxyPathIssueOf'
-import { reactScriptsPortProblem } from './utils/reactScriptsPortProblem'
 import { refusedDevServerCommand } from './utils/refusedDevServerCommand'
 
 /** A CSS selector as every profile declares one: 1 to the selector limit, no control characters. */
@@ -725,29 +724,7 @@ function validateReverseProxy(
 }
 
 /**
- * Adds an issue for each declared variable that names an unusable port for a react-scripts app ({@link reactScriptsPortProblem}).
- * Called by {@link validateDevServer}.
- * @param env - The variables of `devServer.env`.
- * @param context - The refinement context.
- * @example addReactScriptsPortIssues({ PORT: 'abc' }, context) // adds an issue at ['devServer', 'env', 'PORT']
- */
-function addReactScriptsPortIssues(
-  env: Record<string, string>,
-  context: z.RefinementCtx,
-): void {
-  for (const [name, value] of Object.entries(env)) {
-    const message = reactScriptsPortProblem(name, value)
-    if (message !== undefined)
-      context.addIssue({
-        code: 'custom',
-        path: ['devServer', 'env', name],
-        message,
-      })
-  }
-}
-
-/**
- * Refuses `devServer` under any adapter but `vite-dev` and `react-scripts-dev`, a `devServer.env` PORT that react-scripts cannot use, and a `devServer.command` that is not one start command of the declared adapter, read with the grammar of its start script.
+ * Refuses `devServer` under any adapter but `vite-dev` and `react-scripts-dev`, and a `devServer.command` that is not one start command of the declared adapter, read with the grammar of its start script.
  * Called by {@link validateOperations}; whether the project's own script needs the command is decided at the start.
  * @param configuration - A parsed version 3 configuration.
  * @param context - The refinement context that receives one issue per violation, each naming its field.
@@ -768,8 +745,6 @@ function validateDevServer(
     })
     return
   }
-  if (adapter === 'react-scripts-dev')
-    addReactScriptsPortIssues(devServer.env ?? {}, context)
   if (devServer.command === undefined) return
   const refused = refusedDevServerCommand(adapter, devServer.command)
   if (refused.length > 0)
