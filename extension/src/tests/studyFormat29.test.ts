@@ -82,11 +82,27 @@ test('format 29 keeps the rules of the run without the declaration, which keeps 
 })
 
 // Protects from: a learner secret that a format 28 study would withhold making a devServer study unreadable.
-test('a format 29 study may hold a capture that was withheld for a learner secret', async (context) => {
+test('a format 29 study may hold a citation and a capture that were withheld for a learner secret', async (context) => {
   // Arrange
   const study = await savedViteStudy(context, DEV_SERVER)
+  const [first, ...rest] = study.observations
+  assert.ok(first)
   const withheld: ConfiguredStudy = {
     ...study,
+    observations: [
+      {
+        ...first,
+        interpretations: [
+          {
+            id: '11111111-1111-4111-8111-111111111111',
+            text: 'The stop reads the value the learner typed.',
+            facts: [{ inspectionIndex: 0, redacted: true }],
+            createdAt: '2026-12-25T00:00:01.000Z',
+          },
+        ],
+      },
+      ...rest,
+    ],
     captures: [
       ...study.captures.filter((capture) => capture.phase !== 'before'),
       {
