@@ -20,7 +20,7 @@ import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import { rustDisplayOf } from './inspectRustVariables'
 import { isInsideFolder } from './isInsideFolder'
-import { plainLldbName } from './plainLldbName'
+import { plainLldbName, recordedLocalNames } from './plainLldbName'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
@@ -261,6 +261,8 @@ class RecordedVariables {
       variables,
     ),
   ): number[] {
+    const names = variables.map(({ name }) => name)
+    const recordedNames = parentPath ? names : recordedLocalNames(names)
     return variables.map((variable, position) => {
       // A local is judged by the name the source gives it, not by where the debugger says it was declared.
       const path = parentPath
@@ -268,7 +270,11 @@ class RecordedVariables {
         : plainLldbName(variable.name).name
       const isSiblingSecret = secretIndexes.has(position)
       const isExpandable = variable.variablesReference > 0
-      const recorded = this.recordedVariableOf(variable, path, isSiblingSecret)
+      const recorded = this.recordedVariableOf(
+        { ...variable, name: recordedNames[position] ?? variable.name },
+        path,
+        isSiblingSecret,
+      )
       const index = this.list.length
       // A masked value's fields are never read, so none are shown even if some answer held them.
       this.list.push(

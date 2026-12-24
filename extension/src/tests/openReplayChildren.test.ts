@@ -321,31 +321,42 @@ test('a value the debugger refuses to open ends the reads and keeps the rest', a
   ])
 })
 
-// Protects from: a password saved in clear because the function has two bindings of its name, which the debugger lists as `password @ Login.swift:12`.
-test('a secret that is bound twice is masked in the replay, and so is the value beside a renamed key', async () => {
+// Protects from: a password saved in clear because the function has two bindings of its name, which the debugger lists as `password @ Login.swift:12`, and a replay that names the file the debugger got wrong.
+test('a secret that is bound twice is masked in the replay, and so is the value beside a renamed key; the names tell the lines', async () => {
   // Act
   const { lines } = await replayedVariables(
     [
-      variable('password @ Login.swift:12', '"hunter2 "', 'String'),
-      variable('password @ Login.swift:13', '"hunter2"', 'String', 2),
+      variable('password @ password.swift:12', '"hunter2 "', 'String'),
+      variable('password @ password.swift:13', '"hunter2"', 'String', 2),
       variable('count @ password.swift:7', '3', 'Int'),
       variable('count @ password.swift:8', '4', 'Int'),
-      variable('name @ Login.swift:14', '"sessionToken"', 'String'),
-      variable('name @ Login.swift:15', '"sessionToken"', 'String'),
+      variable('name @ password.swift:14', '"sessionToken"', 'String'),
+      variable('name @ password.swift:15', '"sessionToken"', 'String'),
       variable('value', '"abc"', 'String'),
     ],
     { 2: [variable('utf8', '"hunter2"', 'String')] },
   )
+  const ofAMacro = await replayedVariables(
+    [
+      variable('left @ lib.rs:3', '1', 'i32'),
+      variable('left @ macros.rs:40', '2', 'i32'),
+    ],
+    {},
+  )
 
   // Assert
   assert.deepEqual(lines, [
-    'password @ Login.swift:12 = [masked]',
-    'password @ Login.swift:13 = [masked]',
+    'password (line 12) = [masked]',
+    'password (line 13) = [masked]',
     '  utf8 = [masked]',
-    'count @ password.swift:7 = 3',
-    'count @ password.swift:8 = 4',
-    'name @ Login.swift:14 = "sessionToken"',
-    'name @ Login.swift:15 = "sessionToken"',
+    'count (line 7) = 3',
+    'count (line 8) = 4',
+    'name (line 14) = "sessionToken"',
+    'name (line 15) = "sessionToken"',
     'value = [masked]',
+  ])
+  assert.deepEqual(ofAMacro.lines, [
+    'left @ lib.rs:3 = 1',
+    'left @ macros.rs:40 = 2',
   ])
 })

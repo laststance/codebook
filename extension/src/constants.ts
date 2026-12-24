@@ -68,6 +68,9 @@ import {
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
 export const API_VERSION = '1.62'
+/** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
+export const EXPLAIN_STOP_BEFORE_CONTINUING =
+  'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
 /** The longest `waitSeconds` of `codebook_read_resource`: under the 60 s after which an MCP client gives a call up by default. */
 export const RUN_NEWS_MAX_WAIT_SECONDS = 45
 /** How often a waiting read looks at its run ({@link waitForRunNews}). */

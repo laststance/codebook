@@ -1,3 +1,4 @@
+import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
 import type {
   RustTestCapture,
   RustTestHeldPause,
@@ -121,6 +122,9 @@ export function projectRustCommonState<TState extends string>(
             heldPause: view.heldPause && {
               reason: input.sanitize(view.heldPause.reason),
             },
+            ...(continueArguments && {
+              beforeContinuing: EXPLAIN_STOP_BEFORE_CONTINUING,
+            }),
             continueArguments,
             captures: pauseAndCaptures.captures,
             outputTail: view.outputTail,

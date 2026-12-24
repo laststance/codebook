@@ -1,3 +1,4 @@
+import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
 import type { NodeServerState, NodeServerView } from '../runtime'
 
 import {
@@ -95,6 +96,7 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
         ...view.heldPause,
         reason: input.sanitize(view.heldPause.reason),
       },
+      ...(isResumable && { beforeContinuing: EXPLAIN_STOP_BEFORE_CONTINUING }),
       request: view.request,
       response: view.response && {
         ...view.response,
