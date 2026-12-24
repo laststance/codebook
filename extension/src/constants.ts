@@ -1754,6 +1754,8 @@ export const WIKI_CURSOR_QUESTION_PERMISSIONS = {
 export const WIKI_CURSOR_QUESTION_ENGINE_CONFIG = `[permission]
 deny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]
 `
+/** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
+export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -2243,7 +2245,6 @@ export const WIKI_OPEN_TARGET_ADDED_BYTES_LIMIT = 2_097_152
 export const WIKI_MISSING_PAGE_TEXT_DELAY_MS = 150
 /** How many characters of the page path named in the address the missing-page line shows at most; anyone can write the address, so a longer value gets the sentence without the path instead of filling the reading column. */
 export const WIKI_MISSING_PAGE_PATH_LIMIT_CHARS = 200
-export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536
 export const WIKI_CURSOR_PROMPT_LIMIT_BYTES = 131_072
 /** The most UTF-8 bytes of a Wiki question's excerpts, which leaves room for the instructions and the longest question ({@link WIKI_QUESTION_LIMIT_CHARS}) below {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}. */
 export const WIKI_EXCERPTS_LIMIT_BYTES = 114_688
@@ -5143,3 +5144,4 @@ export const STATIC_PAGE_IMPORT_SCAN_MAX_CHARS = 1_048_576
 
 /** How often a recorded stop (`hold: "record"`) checks whether the stack refresh js-debug started on its pause was verified, before the run resumes that stop. */
 export const RECORDED_STOP_REFRESH_POLL_MS = 10
+export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536
