@@ -1,0 +1,59 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/repo","session_id":"session","model":"grok-4.7","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"First say in one sentence what you will do. Then read values.txt. Then give the sum in one sentence."}]},"session_id":"session"}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" user","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" wants","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" me","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" to:","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"\n1.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" First","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" say","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" in","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" one","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" sentence","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" what","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" I will","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" do\n\nThen I will read values.txt","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" and give the sum in","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" one sentence.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"\n\nI will read values.txt","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" now. I will answer ","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"in Japanese and keep","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" it short.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"completed","session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"values"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":".txt"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" "}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"を"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"読んで"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"数値"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"の"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"合計"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"を"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"出"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"します"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"。"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"values.txt を読んで数値の合計を出します。"}]},"session_id":"session","timestamp_ms":1}
+{"type":"tool_call","subtype":"started","call_id":"call","tool_call":{"function":{"name":"glob","arguments":"{\"target_directory\":\"**/values.txt\"}"},"startedAtMs":"1"},"session_id":"session","timestamp_ms":1}
+{"type":"tool_call","subtype":"started","call_id":"call","tool_call":{"readToolCall":{"args":{"path":"/repo/values.txt"}},"startedAtMs":"1"},"session_id":"session","timestamp_ms":1}
+{"type":"tool_call","subtype":"completed","call_id":"call","tool_call":{"function":{"name":"glob","arguments":"{\"target_directory\":\"**/values.txt\"}","result":{"success":{"type":"ListDir","Content":{"content":"values.txt","absolute_root_path":""}}}},"startedAtMs":"1","completedAtMs":"1"},"session_id":"session","timestamp_ms":1}
+{"type":"tool_call","subtype":"completed","call_id":"call","tool_call":{"readToolCall":{"args":{"path":"/repo/values.txt"},"result":{"success":{"content":"alpha = 41\nbeta = 17\n","totalLines":2,"path":"/repo/values.txt"}}},"startedAtMs":"1","completedAtMs":"1"},"session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" file","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" contains","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":":\nalpha","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" =","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" 41","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"\nbeta","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" =","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" 17\n\nThe sum is 58.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"completed","session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"合計"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"は"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" "}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"58"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" "}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"です"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"。"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"合計は 58 です。"}]},"session_id":"session"}
+{"type":"result","subtype":"success","duration_ms":10436,"duration_api_ms":10436,"is_error":false,"result":"values.txt を読んで数値の合計を出します。合計は 58 です。","session_id":"session","request_id":"request","usage":{"inputTokens":19612,"outputTokens":1009,"cacheReadTokens":29056,"cacheWriteTokens":0,"reasoningTokens":956}}

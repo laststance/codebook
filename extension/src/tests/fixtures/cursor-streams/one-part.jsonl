@@ -1,0 +1,49 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/repo","session_id":"session","model":"grok-4.7","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"First say in one sentence what you will do, then list the numbers one to five in words, one per line. Use no tool."}]},"session_id":"session"}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" user","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" is","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" asking","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" me","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" to:","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"\n1.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" First","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" say","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" in","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" one","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" sentence","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" what","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" I","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" will","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" do\n\nThen list the numbers","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" one to five in words,","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" one per line.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":"\n\nI will answer in English.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"delta","text":" I will not use any tools.","session_id":"session","timestamp_ms":1}
+{"type":"thinking","subtype":"completed","session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" will"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" list"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" the"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" numbers"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" one"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" through"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" five"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" in"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" words"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":","}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" one"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" per"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" line"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":".\n\n"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"one"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\n"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"two"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\n"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"three"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\n"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"four"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\n"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"five"}]},"session_id":"session","timestamp_ms":1}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I will list the numbers one through five in words, one per line.\n\none\ntwo\nthree\nfour\nfive"}]},"session_id":"session"}
+{"type":"result","subtype":"success","duration_ms":7090,"duration_api_ms":7090,"is_error":false,"result":"I will list the numbers one through five in words, one per line.\n\none\ntwo\nthree\nfour\nfive","session_id":"session","request_id":"request","usage":{"inputTokens":20769,"outputTokens":233,"cacheReadTokens":3200,"cacheWriteTokens":0,"reasoningTokens":209}}

@@ -1764,6 +1764,15 @@ export const WIKI_CURSOR_QUESTION_PERMISSIONS = {
 export const WIKI_CURSOR_QUESTION_ENGINE_CONFIG = `[permission]
 deny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]
 `
+/**
+ * What a Wiki question adds to the environment of the Cursor CLI: the one built on Grok Build then leaves out the skills of `~/.cursor` and `~/.claude`, Codebook's own among them, which made the model announce that it reads them before it answered.
+ *
+ * Its guide names both switches, and `inspect` of 2.0.25 shows them as taken from the environment; whether a run obeys them needs a native check. Older CLIs ignore them, where a flag they do not know would end the call.
+ */
+export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
+  GROK_CURSOR_SKILLS_ENABLED: 'false',
+  GROK_CLAUDE_SKILLS_ENABLED: 'false',
+} as const
 /** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
@@ -1795,6 +1804,14 @@ export const WIKI_FRESHNESS_ROUTE = 'api/freshness'
 /** Route of the Wiki reader that takes a repository question from its own page. */
 export const WIKI_QUESTION_ROUTE = 'api/ask'
 
+/** The most turns a Wiki conversation keeps; the oldest goes first. */
+export const WIKI_CONVERSATION_TURN_LIMIT = 20
+/** The most UTF-8 bytes a Wiki conversation keeps, in memory and in the editor's workspace storage; the oldest turn goes first. The editor writes a warning to its log for an extension that stores more. */
+export const WIKI_CONVERSATION_LIMIT_BYTES = 524_288
+/** How long a model of VS Code may write nothing once its answer has begun. */
+export const WIKI_MODEL_SILENCE_LIMIT_MS = 120_000
+/** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
+export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
 /** The reader's status line while a question waits for the editor model; the editor may be asking for consent meanwhile. */
 export const WIKI_QUESTION_WAITING_STATUS =
   'Asking the editor model… The editor may first ask you to allow Codebook to use it; answer there.'
@@ -2255,6 +2272,8 @@ export const WIKI_OPEN_TARGET_ADDED_BYTES_LIMIT = 2_097_152
 export const WIKI_MISSING_PAGE_TEXT_DELAY_MS = 150
 /** How many characters of the page path named in the address the missing-page line shows at most; anyone can write the address, so a longer value gets the sentence without the path instead of filling the reading column. */
 export const WIKI_MISSING_PAGE_PATH_LIMIT_CHARS = 200
+/** The longest line of the Cursor CLI's event stream a Wiki question reads: its longest one repeats the whole request ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), written as JSON. */
+export const WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_PROMPT_LIMIT_BYTES = 131_072
 /** The most UTF-8 bytes of a Wiki question's excerpts, which leaves room for the instructions and the longest question ({@link WIKI_QUESTION_LIMIT_CHARS}) below {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}. */
 export const WIKI_EXCERPTS_LIMIT_BYTES = 114_688
@@ -5154,4 +5173,3 @@ export const STATIC_PAGE_IMPORT_SCAN_MAX_CHARS = 1_048_576
 
 /** How often a recorded stop (`hold: "record"`) checks whether the stack refresh js-debug started on its pause was verified, before the run resumes that stop. */
 export const RECORDED_STOP_REFRESH_POLL_MS = 10
-export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536

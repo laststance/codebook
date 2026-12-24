@@ -8,7 +8,10 @@ import {
   WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON,
 } from '../constants'
 
-import { terminateCursorAgentProcess } from './requestCursorWikiText'
+import {
+  ignoreCursorAgentDiagnostics,
+  terminateCursorAgentProcess,
+} from './requestCursorWikiText'
 import {
   CURSOR_AGENT_LOOKUP_DESCRIPTION,
   resolveCursorAgentExecutable,
@@ -192,12 +195,7 @@ export async function runCursorWikiUpdate(
       }
       chunks.push(chunk)
     })
-    child.stderr.on('data', () => {
-      /* CLI diagnostics may contain private source paths or content. */
-    })
-    child.stdin.on('error', () => {
-      /* The exit status reports a closed child. */
-    })
+    ignoreCursorAgentDiagnostics(child)
     child.on('error', (error) => {
       failure =
         'code' in error && error.code === 'ENOENT'

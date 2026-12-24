@@ -13,49 +13,11 @@ import {
   WIKI_CURSOR_REQUEST_TIMEOUT_MS,
 } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import {
-  parseCursorWikiCliResult,
-  requestCursorWikiText,
-} from '../utils/requestCursorWikiText'
+import { requestCursorWikiText } from '../utils/requestCursorWikiText'
 import type * as RequestCursorWikiTextModule from '../utils/requestCursorWikiText'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
-
-test('Cursor Wiki provider accepts only a successful bounded CLI response', () => {
-  // Arrange
-  const response = JSON.stringify({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: '{"answer":"No","citations":[{"id":"S1","line":2}]}',
-  })
-  // Act
-  const result = parseCursorWikiCliResult(response)
-  // Assert
-  assert.equal(result, '{"answer":"No","citations":[{"id":"S1","line":2}]}')
-})
-
-test('Cursor Wiki provider rejects errors and oversized model text before citation rendering', () => {
-  // Arrange
-  const failed = JSON.stringify({
-    type: 'result',
-    subtype: 'error',
-    is_error: true,
-    result: 'Authentication failed',
-  })
-  const oversized = JSON.stringify({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: 'x'.repeat(12_001),
-  })
-  // Act / Assert
-  assert.throws(() => parseCursorWikiCliResult(failed), /could not answer/)
-  assert.throws(() => parseCursorWikiCliResult(oversized), /oversized/)
-  assert.throws(() => parseCursorWikiCliResult('null'), /could not answer/)
-  assert.throws(() => parseCursorWikiCliResult('not json'), /unreadable/)
-})
 
 test('a cancelled or oversized Cursor Wiki question starts no model request', async () => {
   // Arrange
@@ -102,7 +64,7 @@ test('excess Cursor Agent output terminates the isolated Wiki request', async ()
   await mkdir(binaryDirectory, { recursive: true })
   await writeFile(
     join(binaryDirectory, 'cursor-agent'),
-    `#!${process.execPath}\nprocess.stdin.resume(); process.stdin.on('end', () => { process.stdout.write('x'.repeat(65537)); setInterval(() => {}, 1000); });\n`,
+    `#!${process.execPath}\nprocess.stdin.resume(); process.stdin.on('end', () => { process.stdout.write('x'.repeat(1048577)); setInterval(() => {}, 1000); });\n`,
     { mode: 0o755 },
   )
   const restoreHome = replaceHome(fakeHome)
@@ -268,6 +230,42 @@ test('a Cursor Wiki question agent finds the deny-every-tool permissions in its 
     assert.deepEqual(await questionWorkspaces(), before)
   } finally {
     await agent.restore()
+  }
+})
+
+// Bug: the CLI writes its text as it comes only when it is asked to, so the page stayed empty until the whole answer was there; and the learner's own skills made the model speak of them before it answered.
+test('a question in Cursor asks the CLI for its stream without the learner’s skills and hears the text before the run ends', async () => {
+  // Arrange: the stand-in answers with the arguments it got, and ends only once the text was heard.
+  const fakeHome = await mkdtemp(join(tmpdir(), 'codebook-streaming-agent-'))
+  const binaryDirectory = join(fakeHome, '.local', 'bin')
+  const heardMarker = join(fakeHome, 'heard')
+  await mkdir(binaryDirectory, { recursive: true })
+  await writeFile(
+    join(binaryDirectory, 'cursor-agent'),
+    `#!${process.execPath}\nconst fs = require('node:fs'); const say = (event) => process.stdout.write(JSON.stringify(event) + '\\n'); process.stdin.resume(); process.stdin.on('end', () => { say({type:'assistant',message:{role:'assistant',content:[{type:'text',text:'Five rows'}]},timestamp_ms:1}); const wait = setInterval(() => { if (!fs.existsSync(${JSON.stringify(heardMarker)})) return; clearInterval(wait); say({type:'result',subtype:'success',is_error:false,result:[process.env.GROK_CURSOR_SKILLS_ENABLED, process.env.GROK_CLAUDE_SKILLS_ENABLED, ...process.argv.slice(2)].join(' ')}); }, 5); });\n`,
+    { mode: 0o755 },
+  )
+  const restoreHome = replaceHome(fakeHome)
+  const heard: string[] = []
+  try {
+    // Act
+    const answer = await requestCursorWikiText(
+      'Question: test',
+      undefined,
+      (text) => {
+        heard.push(text)
+        void writeFile(heardMarker, '')
+      },
+    )
+    // Assert
+    assert.deepEqual(heard, ['Five rows'])
+    assert.match(
+      answer,
+      /^false false --print --mode ask --trust --sandbox enabled --output-format stream-json --stream-partial-output --workspace \S+codebook-wiki-question-\S+$/,
+    )
+  } finally {
+    restoreHome()
+    await removeTestFolder(fakeHome)
   }
 })
 
@@ -487,13 +485,12 @@ test('a stalled Cursor Agent request times out and leaves no Wiki workspace', as
     join(__dirname, '../utils/requestCursorWikiText.js'),
     {
       '../constants': {
-        WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES: 65_536,
+        WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES: 1_048_576,
         WIKI_CURSOR_PROMPT_LIMIT_BYTES: 131_072,
         WIKI_CURSOR_QUESTION_ENGINE_CONFIG,
         WIKI_CURSOR_QUESTION_PERMISSIONS,
         WIKI_CURSOR_REQUEST_TIMEOUT_MS: 100,
         WIKI_CURSOR_TERMINATION_GRACE_MS: 100,
-        WIKI_ANSWER_LIMIT_CHARS: 12_000,
       },
     },
   )
