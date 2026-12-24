@@ -2,6 +2,7 @@
 // Zero third-party or extension dependencies: Node loads this bundle directly into the learner's test process before user code runs.
 // Uses Node 24's synchronous `registerHooks` to intercept both ESM `import ... from 'node:test'` and CJS `require('node:test')`, wraps test/hook registrations in `AsyncLocalStorage`, recovers exact caller file/line/column via V8 `CallSite`, and keys its synchronous global reader behind a per-run random env token removed from `process.env` on load.
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { subscribe } from 'node:diagnostics_channel'
 import { realpathSync } from 'node:fs'
 import { Module, registerHooks } from 'node:module'
 import { basename } from 'node:path'
@@ -17,6 +18,7 @@ import {
   type NodeNativeCallSiteRegistry,
   type NodeNativeTestWindow,
   type NodeNativeTestWindowPhase,
+  type NodeNativeTimingDoubt,
 } from './nodeTestNativeConstants'
 import { forgetOwnPreloadEntries } from './runtimeSupport/forgetOwnPreloadEntries'
 
@@ -29,12 +31,20 @@ const NODE_NATIVE_TEST_SHIM_CJS_URL = 'node:test?codebook-shim=cjs'
 /** Regex literal syntax accepted by Node's `--test-name-pattern` (e.g. `/foo/i`). */
 const REGEX_LITERAL_PATTERN = /^\/(.*)\/([a-z]*)$/s
 
+/** The `node:diagnostics_channel` channel on which Node publishes every connection a `net.Server` accepted, in the server's own async context. */
+const ACCEPTED_CONNECTION_CHANNEL = 'net.server.socket'
+
+/** Node's own class of a test's abort signal, taken while the bootstrap loads: a DOM library's setup can put its own in the global's place. */
+const NativeAbortSignal = globalThis.AbortSignal
+
 type UnknownFn = (...args: unknown[]) => unknown
 
 type WindowEntry = {
   phase: NodeNativeTestWindowPhase
   titlePath: string[]
   open: boolean
+  /** The running test's `TestContext.signal`, which Node aborts when it gives the test up (a timeout), although its body never settled. */
+  signal?: AbortSignal
 }
 
 type PendingSuiteEntry = {
@@ -70,6 +80,14 @@ type BootstrapState = {
   registrationSequence: number
   registrationsCount: number
   testsEntered: number
+  /** The async context of everything the test file starts while it loads ({@link markModuleLoad}), so its timers never read as work without a context. */
+  moduleLoadEntry: WindowEntry
+  /** The hook and test bodies that run now. */
+  openEntries: Set<WindowEntry>
+  /** Whether a server that no cited test body opened accepted a connection ({@link noteAcceptedConnection}). */
+  hasOtherServerConnection: boolean
+  /** Whether a suite, test or hook was registered in work without an async context before the first test, so {@link markModuleLoad} did not reach the loading file. */
+  isModuleLoadUnmarked: boolean
 }
 
 /**
@@ -670,17 +688,32 @@ function promoteSuiteChain(
 }
 
 /**
+ * Closes a hook's or test's window: work of it that runs on is outside it, and it no longer runs beside another.
+ * Called by {@link runInWindow} and {@link settleWindowPromise} when the callback returned, threw, settled or called `done`.
+ *
+ * @param state - Bootstrap state.
+ * @param entry - The window to close; closing it again changes nothing.
+ * @example closeWindow(state, entry) // entry.open === false
+ */
+function closeWindow(state: BootstrapState, entry: WindowEntry): void {
+  entry.open = false
+  state.openEntries.delete(entry)
+}
+
+/**
  * Closes a `WindowEntry` once its returned thenable settles, invoking optional `onFailure` on rejection without swallowing the error or re-reading `.then`.
  * Called by {@link runInWindow}.
  *
+ * @param state - Bootstrap state.
  * @param value - Promise-like value returned by the test or hook callback.
  * @param thenMethod - Callable `.then` method already read by {@link readThenMethod}.
  * @param entry - Active {@link WindowEntry} to close on settlement.
  * @param onFailure - Optional callback notified on rejection.
  * @returns Promise preserving the original resolution or rejection.
- * @example settleWindowPromise(result, thenFn, entry)
+ * @example settleWindowPromise(state, result, thenFn, entry)
  */
 function settleWindowPromise(
+  state: BootstrapState,
   value: unknown,
   thenMethod: UnknownFn,
   entry: WindowEntry,
@@ -688,11 +721,11 @@ function settleWindowPromise(
 ): Promise<unknown> {
   return adoptThenable(value, thenMethod).then(
     (resolved) => {
-      entry.open = false
+      closeWindow(state, entry)
       return resolved
     },
     (rejection: unknown) => {
-      entry.open = false
+      closeWindow(state, entry)
       onFailure?.()
       throw rejection
     },
@@ -723,11 +756,12 @@ function runInWindow(
   const hasDoneCallback = fn.length === 2 && typeof cbArgs[1] === 'function'
   const effectiveArgs = hasDoneCallback
     ? wrapDoneArgument(cbArgs, (error) => {
-        entry.open = false
+        closeWindow(state, entry)
         if (error !== undefined && error !== null) onFailure?.()
       })
     : cbArgs
   let staysOpen = hasDoneCallback
+  state.openEntries.add(entry)
   try {
     const result = state.windowStore.run(entry, () =>
       invokeInStore(effectiveArgs),
@@ -735,15 +769,15 @@ function runInWindow(
     const thenMethod = hasDoneCallback ? undefined : readThenMethod(result)
     if (thenMethod !== undefined) {
       staysOpen = true
-      return settleWindowPromise(result, thenMethod, entry, onFailure)
+      return settleWindowPromise(state, result, thenMethod, entry, onFailure)
     }
     return result
   } catch (error) {
-    entry.open = false
+    closeWindow(state, entry)
     onFailure?.()
     throw error
   } finally {
-    if (!staysOpen) entry.open = false
+    if (!staysOpen) closeWindow(state, entry)
   }
 }
 
@@ -781,6 +815,20 @@ function wrapHookArguments(
       ),
     )
   return nextArgs
+}
+
+/**
+ * Counts one suite, test or hook registration, and notes one made in work without an async context: a file that registers there loaded outside {@link markModuleLoad}, so its timers cannot be told from a connection's events.
+ * Called by {@link wrapHookRegistration}, {@link wrapSuiteRegistration} and {@link wrapLeafRegistration} for each registration.
+ *
+ * @param state - Bootstrap state.
+ * @example noteRegistration(state) // state.registrationsCount grew by one
+ */
+function noteRegistration(state: BootstrapState): void {
+  state.registrationsCount += 1
+  // Once a test began, an event's callback may register a hook of the test (`t.after`), which says nothing about the load.
+  if (state.testsEntered === 0 && state.windowStore.getStore() === undefined)
+    state.isModuleLoadUnmarked = true
 }
 
 /**
@@ -828,7 +876,7 @@ function wrapHookRegistration(
     this: unknown,
     ...args: unknown[]
   ): unknown {
-    state.registrationsCount += 1
+    noteRegistration(state)
     const suitePath = [
       ...(fixedPath ?? state.registrationStore.getStore()?.suitePath ?? []),
     ]
@@ -1061,7 +1109,7 @@ function wrapSuiteRegistration(
     this: unknown,
     ...args: unknown[]
   ): unknown {
-    state.registrationsCount += 1
+    noteRegistration(state)
     const { name, fnIndex, fn } = extractTestArguments(args)
     const parentEntry = state.registrationStore.getStore()
     const parentSuite = parentEntry?.pendingSuite
@@ -1086,6 +1134,20 @@ function wrapSuiteRegistration(
     const nextArgs = wrapSuiteArguments(state, args, fnIndex, fn, pendingSuite)
     return Reflect.apply(original, this, nextArgs)
   }
+}
+
+/**
+ * Reads the abort signal of a starting test from its `TestContext`, by which a test that Node gave up is told from a running one.
+ * Called by {@link runWrappedLeafBody} right before the test body runs.
+ *
+ * @param context - First argument `node:test` passes to a test callback.
+ * @returns The signal, or `undefined` when the context has none.
+ * @example readTestSignal(t)?.aborted // => false
+ */
+function readTestSignal(context: unknown): AbortSignal | undefined {
+  if (typeof context !== 'object' || context === null) return undefined
+  const signal: unknown = Reflect.get(context, 'signal')
+  return signal instanceof NativeAbortSignal ? signal : undefined
 }
 
 /**
@@ -1117,9 +1179,10 @@ function runWrappedLeafBody(
     pendingSuite: undefined,
     matchedByPattern,
   }
+  const signal = readTestSignal(cbArgs[0])
   return runInWindow(
     state,
-    { phase: 'test', titlePath, open: true },
+    { phase: 'test', titlePath, open: true, ...(signal ? { signal } : {}) },
     fn,
     cbArgs,
     (effectiveArgs) =>
@@ -1232,7 +1295,7 @@ function wrapLeafRegistration(
     this: unknown,
     ...args: unknown[]
   ): unknown {
-    state.registrationsCount += 1
+    noteRegistration(state)
     const { name, fnIndex, fn } = extractTestArguments(args)
     const parentEntry = state.registrationStore.getStore()
     const parentPath = fixedParentPath ?? parentEntry?.suitePath ?? []
@@ -1405,6 +1468,106 @@ function isUntrackedBuiltinContext(state: BootstrapState): boolean {
 }
 
 /**
+ * Tells whether a window's work still belongs to its test or hook.
+ *
+ * Why it exists: Node aborts a test that ran out of its own timeout and goes on to the hooks after it, while the body stays unsettled: what still runs of it is no longer the test.
+ * Called by {@link runningTestEntries} and {@link readWindowState}.
+ *
+ * @param entry - The window.
+ * @returns `true` while it is entered, not settled and not given up by Node.
+ * @example isRunning({ phase: 'test', titlePath: ['A'], open: true, signal: AbortSignal.abort() }) // => false
+ */
+function isRunning(entry: WindowEntry): boolean {
+  return entry.open && entry.signal?.aborted !== true
+}
+
+/**
+ * Lists the test bodies that run now: entered, not settled, and not given up by Node (a timed-out body stays unsettled while the hooks after it run).
+ * Called by {@link readRunningTest} and {@link noteAcceptedConnection}.
+ *
+ * @param state - Bootstrap state.
+ * @returns The windows of the running test bodies.
+ * @example runningTestEntries(state).length // => 1 while the cited test runs
+ */
+function runningTestEntries(state: BootstrapState): WindowEntry[] {
+  return [...state.openEntries].filter(
+    (entry) => entry.phase === 'test' && isRunning(entry),
+  )
+}
+
+/**
+ * Tells why work without an async context cannot be counted for the one running test body, failing closed on every sign of other work.
+ * Called by {@link readRunningTest}.
+ *
+ * @param state - Bootstrap state.
+ * @returns The doubt, or `undefined` when only the running test's work can be meant.
+ * @example readTimingDoubt(state) // => 'other-server' once a before() hook's server accepted a connection
+ */
+function readTimingDoubt(
+  state: BootstrapState,
+): NodeNativeTimingDoubt | undefined {
+  if (state.isModuleLoadUnmarked) return 'unmarked-load'
+  if (state.openEntries.size > 1) return 'other-work'
+  return state.hasOtherServerConnection ? 'other-server' : undefined
+}
+
+/**
+ * Names the test body that runs while work without an async context of its own is paused.
+ *
+ * Why it exists: Node 24 makes the handle of an accepted connection in no async context, so its events (`close`, an `end`, a plain socket's `data`) and all they start lose the test that opened the server.
+ * Called by {@link readWindowState} at each pause.
+ *
+ * @param state - Bootstrap state.
+ * @returns The running test's title path with the doubt that keeps the pause from counting, if any; `undefined` when the work has a context (a test's, a hook's, the loading file's) or no test body runs.
+ * @example readRunningTest(state) // => { titlePath: ['serve', 'aborts'] } in the close event of a connection to the test's server
+ */
+function readRunningTest(
+  state: BootstrapState,
+): NodeNativeTestWindow['runningTest'] {
+  if (state.windowStore.getStore() !== undefined) return undefined
+  const [running] = runningTestEntries(state)
+  if (running === undefined) return undefined
+  const doubt = readTimingDoubt(state)
+  return {
+    titlePath: [...running.titlePath],
+    ...(doubt === undefined ? {} : { doubt }),
+  }
+}
+
+/**
+ * Notes a connection that a server outside every test body accepted, since its later events have no async context either and would read as the running test's.
+ * Triggered by Node's {@link ACCEPTED_CONNECTION_CHANNEL} for each accepted connection, in the async context the server was opened in.
+ *
+ * @param state - Bootstrap state.
+ * @example noteAcceptedConnection(state) // state.hasOtherServerConnection === true for a before() hook's server
+ */
+function noteAcceptedConnection(state: BootstrapState): void {
+  const opener = state.windowStore.getStore()
+  // A server opened in work without a context counts as the running test's, as that work itself does.
+  const isTestsServer =
+    opener === undefined
+      ? runningTestEntries(state).length === 1
+      : opener.phase === 'test'
+  if (!isTestsServer) state.hasOtherServerConnection = true
+}
+
+/**
+ * Gives the loading test file an async context of its own, which its timers, promises and servers keep.
+ *
+ * Why it exists: without it, a timer the file set while it loaded and a connection's event both read as work without a context, and only the second may count while the test runs.
+ * Called by the `resolve` hook of {@link registerNodeTestHooks}, which Node runs in the async flow that then loads the file; entered while this preload runs, the context would end with the preload.
+ *
+ * @param state - Bootstrap state.
+ * @example markModuleLoad(state) // before the first test: state.windowStore.getStore() === state.moduleLoadEntry
+ */
+function markModuleLoad(state: BootstrapState): void {
+  // Once a test began, a module loaded in an event's callback must not give that callback a context.
+  if (state.testsEntered > 0 || state.windowStore.getStore() !== undefined)
+    return
+  state.windowStore.enterWith(state.moduleLoadEntry)
+}
+
+/**
  * Reads the current synchronous `AsyncLocalStorage` window state for CDP evaluation at a breakpoint pause.
  * Called by `OwnedNodeTestRun` through {@link nodeNativeTestWindowExpression}.
  *
@@ -1413,8 +1576,10 @@ function isUntrackedBuiltinContext(state: BootstrapState): boolean {
  * @example readWindowState(state)
  */
 function readWindowState(state: BootstrapState): NodeNativeTestWindow {
-  const active = state.windowStore.getStore()
-  if (active !== undefined && active.open)
+  const store = state.windowStore.getStore()
+  // The loading file's context is no hook's or test's window.
+  const active = store === state.moduleLoadEntry ? undefined : store
+  if (active !== undefined && isRunning(active))
     return {
       phase: active.phase,
       titlePath: [...active.titlePath],
@@ -1422,13 +1587,19 @@ function readWindowState(state: BootstrapState): NodeNativeTestWindow {
       testsEntered: state.testsEntered,
       untracked: false,
     }
+  const runningTest = readRunningTest(state)
+  // An untracked test's body runs in the loading file's context, so work without one that counts by its timing is never such a body.
+  const isTracked =
+    active !== undefined ||
+    (runningTest !== undefined && runningTest.doubt === undefined)
   return {
     phase: 'outside',
     titlePath: null,
     registrationsCount: state.registrationsCount,
     testsEntered: state.testsEntered,
     // A closed tracked window (for example a dangling setTimeout from a finished test) is still tracked, just outside.
-    untracked: active !== undefined ? false : isUntrackedBuiltinContext(state),
+    untracked: isTracked ? false : isUntrackedBuiltinContext(state),
+    ...(runningTest === undefined ? {} : { runningTest }),
   }
 }
 
@@ -1479,13 +1650,15 @@ function shouldInterceptNodeTest(
  * Registers Node 24's synchronous `registerHooks` to intercept both ESM `import ... from 'node:test'` and CJS `require('node:test')`.
  * Called once by {@link installBootstrap}.
  *
+ * @param state - Bootstrap state, whose module-load context the hook enters ({@link markModuleLoad}).
  * @param selfUrl - `file://` URL of this preload.
  * @param shimEsmUrl - Virtual ESM shim URL.
  * @param shimCjsUrl - Virtual CJS shim URL.
  * @param shimGlobalName - Per-run non-enumerable global name holding the wrapped module.
- * @example registerNodeTestHooks(selfUrl, shimEsmUrl, shimCjsUrl, shimGlobalName)
+ * @example registerNodeTestHooks(state, selfUrl, shimEsmUrl, shimCjsUrl, shimGlobalName)
  */
 function registerNodeTestHooks(
+  state: BootstrapState,
   selfUrl: string,
   shimEsmUrl: string,
   shimCjsUrl: string,
@@ -1500,6 +1673,7 @@ function registerNodeTestHooks(
   const cjsShimSource = `module.exports = globalThis[${JSON.stringify(shimGlobalName)}];\n`
   registerHooks({
     resolve(specifier, context, nextResolve) {
+      markModuleLoad(state)
       if (!shouldInterceptNodeTest(specifier, context.parentURL, ownUrls))
         return nextResolve(specifier, context)
       const isRequire = context.conditions.includes('require')
@@ -1555,6 +1729,10 @@ function installBootstrap(): void {
     registrationSequence: 0,
     registrationsCount: 0,
     testsEntered: 0,
+    moduleLoadEntry: { phase: 'outside', titlePath: [], open: false },
+    openEntries: new Set<WindowEntry>(),
+    hasOtherServerConnection: false,
+    isModuleLoadUnmarked: false,
   }
   const wrappedNodeTest = buildWrappedNodeTest(state)
   const shimGlobalName = `__codebookNodeNativeTestShim_${token}`
@@ -1583,7 +1761,8 @@ function installBootstrap(): void {
     configurable: false,
     writable: false,
   })
-  registerNodeTestHooks(selfUrl, shimEsmUrl, shimCjsUrl, shimGlobalName)
+  subscribe(ACCEPTED_CONNECTION_CHANNEL, () => noteAcceptedConnection(state))
+  registerNodeTestHooks(state, selfUrl, shimEsmUrl, shimCjsUrl, shimGlobalName)
   erasePreloadTraces()
 }
 

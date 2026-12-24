@@ -9,6 +9,9 @@ export const NODE_NATIVE_TEST_API = '1.55'
 /** The `version` a node-test history header is written with for an `adapter: "node-native"` run; older Codebook builds read headers 1–3 only, so they skip version 4 histories and keep their files on disk. */
 export const NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION = 4
 
+/** The `version` a node-test history's header is raised to right before its first entry that holds a fact older builds do not know, such as a stop with `attribution: "timing"` ({@link NODE_TEST_TIMING_STOP_TEXT}). Older Codebook builds read headers 1–5 only, so they skip such a history and keep its files on disk, while a history without such an entry keeps its runner's header. */
+export const NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION = 6
+
 /** Environment variable carrying the per-run random window token to `nodeNativeTestBootstrap.ts`; the preload reads and deletes it from `process.env` immediately on load before user code runs. */
 export const NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE =
   'CODEBOOK_NODE_NATIVE_TEST_WINDOW'
@@ -64,9 +67,34 @@ export const NODE_NATIVE_TEST_LISTED_TITLES_LIMIT_CHARS = 512
 /** Maximum enclosing suite + leaf title depth mirrored for zero-dep preload/reporter bounds. */
 export const NODE_NATIVE_TEST_TITLE_PATH_LIMIT = 16
 
-/** Explanation appended when a `node-native` run ended before a stop that paused only outside the cited test body (module initialization, `before`/`after`/`beforeEach`/`afterEach` hooks, or another test). */
+/** Explanation appended when a `node-native` run ended before a stop that paused only outside the cited test (module initialization, `before`/`after`/`beforeEach`/`afterEach` hooks, their timers and servers, another test, or after the test ended). */
 export const NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT =
-  'On node-native, Codebook attributes a declared stop only while the cited test body itself executes (outside module initialization and before/after/beforeEach/afterEach hooks). The stop paused only outside the cited test; declare a line executed inside the cited test body.'
+  'On node-native, Codebook counts a declared stop only while the cited test body runs, in work the test started or in work without an async context of its own (an event of a connection to a server the test opened, for example). The stop paused only outside the cited test (module initialization, a before/after/beforeEach/afterEach hook, a timer or server of theirs, or after the test ended); declare a line the cited test reaches while it runs.'
+
+/** What a stop with `attribution: "timing"` is, in the words the run, the saved history and the test replay show beside it, so nobody reads it as called by the test, nor as called by an event: only the overlap was observed. */
+export const NODE_TEST_TIMING_STOP_TEXT =
+  'This code ran while the test was running; Codebook cannot tell what called it.'
+
+/**
+ * Why a pause in work without an async context of its own is not counted although the test body runs, as `nodeNativeTestBootstrap.ts` answers it:
+ * - `other-server`: a server that a hook, the loading file or other work opened accepted a connection, whose events have no async context either
+ * - `other-work`: another tracked hook or test runs beside the test body
+ * - `unmarked-load`: the test file did not load in the async context the bootstrap gave it, so a timer the file set while it loaded reads as work without a context too
+ */
+export type NodeNativeTimingDoubt =
+  'other-server' | 'other-work' | 'unmarked-load'
+
+/** The sentence of each {@link NodeNativeTimingDoubt}, journaled as the `reason` of `node-test.stop-outside-test` and appended to the run's early-exit error. */
+export const NODE_NATIVE_TIMING_DOUBT_TEXT: Readonly<
+  Record<NodeNativeTimingDoubt, string>
+> = {
+  'other-server':
+    'An event without an async context of its own ran the line while the cited test ran, but a server opened outside the test (by a hook or while the file loaded) had accepted a connection too, so Codebook cannot tell whose event it was.',
+  'other-work':
+    'An event without an async context of its own ran the line while the cited test ran, but a hook or another test ran at the same time, so Codebook cannot tell whose event it was.',
+  'unmarked-load':
+    'An event without an async context of its own ran the line while the cited test ran, but this Node.js did not keep the async context the test file loaded in, so Codebook cannot tell it from work the file started while it loaded.',
+}
 
 /** Explanation appended when a `node-native` run's cited test executed alone but never reached the declared line. */
 export const NODE_NATIVE_TEST_UNREACHED_STOP_TEXT =
@@ -84,6 +112,8 @@ export type NodeNativeTestWindow = {
   testsEntered: number
   /** True when Node's built-in `getTestContext()` reports an active non-root test/suite context that bypassed the bootstrap's `node:test` wrapper (for example `process.getBuiltinModule('node:test')`). */
   untracked: boolean
+  /** Present only when the paused work has no async context of its own while a tracked test body runs: that test's title path, and why the pause cannot be counted as the test's by its timing, when it cannot. */
+  runningTest?: { titlePath: string[]; doubt?: NodeNativeTimingDoubt }
 }
 
 /** One caller declaration site recovered via V8 `Error.prepareStackTrace` (`CallSite`). */
@@ -99,6 +129,10 @@ export type NodeNativeCallSiteRegistry = Readonly<{
   consume: (titlePath: readonly string[]) => NodeNativeCallSite | undefined
   consumeHookFailure: () => NodeNativeCallSite | undefined
 }>
+
+/** What to do about a {@link NodeNativeTimingDoubt}, after its sentence in the run's early-exit error. */
+export const NODE_NATIVE_TIMING_DOUBT_ADVICE =
+  'Declare a line the test reaches by its own calls, or cite a test that opens its server itself.'
 
 /**
  * Names the non-enumerable `globalThis` property holding one `node-native` run's synchronous window reader.

@@ -25,7 +25,10 @@ import {
 } from './learningSummarySchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
-import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from './nodeTestNativeConstants'
+import {
+  NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION,
+  NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION,
+} from './nodeTestNativeConstants'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import { learningSummaryIssues } from './utils/learningSummaryIssues'
@@ -51,7 +54,7 @@ const fact = z.strictObject({
 
 /**
  * The header of a node-test history: the run's identity, the configuration it ran, its book descriptor and the extension build that wrote it.
- * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run, and 4 a `node-native` (`node --test`) run, 5 one that declares `nodeOptions` ({@link nodeTestHistoryHeaderVersionOf}); older Codebook builds skip unknown newer versions and keep their files on disk.
+ * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run, and 4 a `node-native` (`node --test`) run, 5 one that declares `nodeOptions` ({@link nodeTestHistoryHeaderVersionOf}), raised to 6 before the first entry that holds a fact older builds do not know ({@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION}); older Codebook builds skip unknown newer versions and keep their files on disk.
  * @example nodeTestHistoryHeaderSchema.parse({ version: 4, profile: 'node-test', configuration: { adapter: 'node-native', … }, … })
  */
 export const nodeTestHistoryHeaderSchema = z
@@ -62,6 +65,7 @@ export const nodeTestHistoryHeaderSchema = z
       z.literal(NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION),
       z.literal(NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION),
       z.literal(NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION),
+      z.literal(NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION),
     ]),
     profile: z.literal(NODE_TEST_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -87,8 +91,10 @@ export const nodeTestHistoryHeaderSchema = z
       // The version follows the runner; a Vitest run may also keep the first version, written before recorded caller locations.
       value.version === nodeTestHistoryHeaderVersionOf(value.configuration) ||
       (value.version === NODE_TEST_HISTORY_VERSION &&
-        value.configuration.adapter === 'vitest-node'),
-    'Node test history header 4 belongs to adapter node-native, header 5 to adapter node-native with nodeOptions, header 3 to adapter bun-test, and headers 1 and 2 to adapter vitest-node.',
+        value.configuration.adapter === 'vitest-node') ||
+      // Raised for a fact older builds do not know, whichever runner's header it was.
+      value.version === NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION,
+    'Node test history header 4 belongs to adapter node-native, header 5 to adapter node-native with nodeOptions, header 3 to adapter bun-test, headers 1 and 2 to adapter vitest-node, and header 6 to any of them.',
   )
 
 export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
@@ -115,10 +121,12 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     }),
     facts: z.array(fact).max(10),
     debuggerSnapshot: replayDebugSnapshotSchema,
-    // Only a Bun (header 3) or node-native (header 4) test history holds it: by this stop the run could not attribute its stops to the cited test (a test window it could not confirm, or a second / non-matching test the runner entered), so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+    // Only a Bun or node-native test history holds it: by this stop the run could not attribute its stops to the cited test (a test window it could not confirm, or a second / non-matching test the runner entered), so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
     unattributed: z
       .strictObject({ reason: z.string().min(1).max(1_024) })
       .optional(),
+    // Only a node-native test history with a raised header holds it: the stopped work has no async context of its own and counts because it ran while the cited test, and only that test, ran; a stop without it ran in the test's own work.
+    attribution: z.literal('timing').optional(),
   }),
   z.strictObject({
     type: z.literal('result'),
@@ -126,10 +134,10 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     exitCode: z.number().int().nullable(),
     signal: z.string().max(32).nullable(),
     outputTail: z.string().max(32_768),
-    // Only a Bun (header 3) or node-native (header 4) test history holds it: the runner's report showed the cited test failed although the process exited with code 0, so the result reads failed beside that exit code.
+    // Only a Bun or node-native test history holds it: the runner's report showed the cited test failed although the process exited with code 0, so the result reads failed beside that exit code.
     reportStatus: z.literal('failed').optional(),
   }),
-  // Only a Bun (header 3) or node-native (header 4) test history holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not confirm, a second / non-matching test the runner entered, or a runner report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+  // Only a Bun or node-native test history holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not confirm, a second / non-matching test the runner entered, or a runner report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
   z.strictObject({
     type: z.literal('stops-unattributed'),
     ...base,
@@ -146,7 +154,7 @@ export const nodeTestHistorySealSchema = z.strictObject({
   status: z.enum(['complete', 'partial']),
   endedAt: z.iso.datetime(),
   reason: z.string().max(1_024).optional(),
-  // Only a partial Bun (header 3) or node-native (header 4) test history with a stop holds it: Codebook could not attribute its stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution at a pause), so no stop is the cited test's observation; `reason` names why.
+  // Only a partial Bun (header 3) or node-native (header 4 or 5) test history with a stop holds it: Codebook could not attribute its stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution at a pause), so no stop is the cited test's observation; `reason` names why.
   unattributedStops: z
     .strictObject({ reason: z.string().min(1).max(1_024) })
     .optional(),

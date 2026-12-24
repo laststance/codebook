@@ -20,6 +20,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
+import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
 import { BASH_SCRIPT_REPLAY_TEXT } from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from '../utils/describeNodeScriptReplay'
@@ -256,6 +257,8 @@ const TIMELINE_COVERAGE_TEXT = {
 export const STUDY_UI_OPTIONS = {
   /** A test replay's fixed words (the String catalog); the pane's client code imports nothing, so they arrive here. */
   testReplay: NODE_TEST_REPLAY_TEXT,
+  /** The line of a test replay's stop that counts by its timing. */
+  timingStop: NODE_TEST_TIMING_STOP_TEXT,
   /** A server replay's fixed words, with the same keys; the pane switches to them while a server replay is shown. */
   serverReplay: NODE_SERVER_REPLAY_TEXT,
   /** A script replay's fixed words, with the same keys; the pane switches to them while a script replay is shown. */

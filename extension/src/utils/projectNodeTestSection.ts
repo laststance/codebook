@@ -1,4 +1,5 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
 
 import {
   describeNodeTestReplay,
@@ -20,6 +21,8 @@ export type NodeTestSectionView = {
   status: string
   /** The selected event's locator (`Stop <n> of <m> · <t> s`, `Output · <t> s`, `Result · <verdict> · <t> s`), absent before a selection. */
   position?: string
+  /** That the selected stop counts by its timing, so the learner does not read it as called by the test; absent for every other event and replay. */
+  attribution?: string
   /** The selected step's explanation, or the line that no step explains the selected stop or result; absent for an output without a step. */
   explanation?: string
   /** The 4A line at an output, the result and a stop whose source does not verify. */
@@ -102,6 +105,7 @@ export function projectNodeTestSection(
     ...(selected
       ? { position: positionLine(selected, stops.length, pendingMoment) }
       : {}),
+    ...attributionLine(selected, pendingMoment),
     ...(explanation === undefined ? {} : { explanation }),
     // The 4A line stands at an output, the result and a stop whose source does not verify.
     ...(selected &&
@@ -174,6 +178,22 @@ function captureReasonLine(
       reason,
     }),
   }
+}
+
+/**
+ * Says that the selected stop counts by its timing; called by {@link projectNodeTestSection}.
+ * @param selected - The selected event, if any.
+ * @param pending - Whether the event is only the moment the selection is going to, whose lines wait until it commits.
+ * @returns `{ attribution }` for such a stop; nothing for any other event.
+ * @example attributionLine({ type: 'stop', attribution: 'timing', … }, false) // => { attribution: 'This code ran while the test was running; Codebook cannot tell what called it.' }
+ */
+function attributionLine(
+  selected: HistoryEvent | undefined,
+  pending: boolean,
+): Pick<NodeTestSectionView, 'attribution'> {
+  return !pending && selected?.type === 'stop' && selected.attribution
+    ? { attribution: NODE_TEST_TIMING_STOP_TEXT }
+    : {}
 }
 
 /** An event of a test replay. */

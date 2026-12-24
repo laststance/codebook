@@ -39,6 +39,7 @@ import type {
 } from './historyStorageDescriptor'
 import {
   HISTORY_HEADER_FILE,
+  HISTORY_HEADER_LIMIT_BYTES,
   HISTORY_JOURNAL_FILE,
   HISTORY_SEAL_FILE,
   withHistoryPublicationTurn,
@@ -100,7 +101,6 @@ export type NodeHistoryWriterJudge = {
 const READER_POSITION_FILE = 'reader-position.json'
 const LEARNING_DECISION_FILE = 'learning-decision.json'
 const LEARNING_MATERIAL_FILE = 'learning-material.json'
-const HEADER_LIMIT_BYTES = 8_388_608
 
 /** What {@link NodeTestHistoryStore.summarize} remembers of one history, so a refresh that finds its files unchanged reads none of them. */
 type SummaryMemo<Types extends HistoryTypes> = {
@@ -282,7 +282,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       throw new SavedStudyStorageFullError(admission.taken, admission.limit)
     // The header's size is checked before the history's folder is made, so a header above its limit leaves nothing behind.
     const headerBytes = Buffer.from(JSON.stringify(header))
-    if (headerBytes.byteLength > HEADER_LIMIT_BYTES)
+    if (headerBytes.byteLength > HISTORY_HEADER_LIMIT_BYTES)
       throw new Error('Node history article context exceeds its storage limit.')
     const runDirectory = this.path(header.studyId)
     await this.createHistoryFolder(runDirectory, headerBytes)
@@ -405,7 +405,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   /**
    * Counts the histories the list shows, so that nothing takes a place of the saved study limit that no list shows; called by {@link reserve} for every start, under the storage lock.
    * A history counts when {@link listedHeader} reads its header: a folder without one (made by hand, or left by a failed start of an earlier build), one whose header cannot be read, and any entry not named like a study id count nothing. A history that is being started is never met without its header here: its start holds the storage lock until the header is written.
-   * It costs one read and one parse of a header for each folder named like a study id, one after another, so one header is in memory at a time; a header is some kilobytes as a rule and {@link HEADER_LIMIT_BYTES} at most. The count stops at `places`, because a start only needs to know whether they are taken.
+   * It costs one read and one parse of a header for each folder named like a study id, one after another, so one header is in memory at a time; a header is some kilobytes as a rule and {@link HISTORY_HEADER_LIMIT_BYTES} at most. The count stops at `places`, because a start only needs to know whether they are taken.
    * @param places - The places the histories may take; the count is not carried beyond it.
    * @returns The number of listed histories, or `places` once that many are found.
    * @throws When the history directory cannot be read.
@@ -438,7 +438,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
           (
             await this.readPrivateFile(
               join(this.path(name), HISTORY_HEADER_FILE),
-              HEADER_LIMIT_BYTES,
+              HISTORY_HEADER_LIMIT_BYTES,
             )
           ).toString('utf8'),
         ),
@@ -937,7 +937,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         (
           await this.readPrivateFile(
             join(this.path(studyId), HISTORY_HEADER_FILE),
-            HEADER_LIMIT_BYTES,
+            HISTORY_HEADER_LIMIT_BYTES,
           )
         ).toString('utf8'),
       ),

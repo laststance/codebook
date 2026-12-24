@@ -34,6 +34,8 @@ import { systemErrorCode } from './utils/systemErrorCode'
 export const HISTORY_HEADER_FILE = 'header.json'
 export const HISTORY_JOURNAL_FILE = 'events.jsonl'
 export const HISTORY_SEAL_FILE = 'sealed.json'
+/** The largest header a history is written with and read from. */
+export const HISTORY_HEADER_LIMIT_BYTES = 8_388_608
 /** The lock file of a history's folder by which the publications of every window take turns ({@link withHistoryPublicationTurn}); present only while one publication runs. */
 const HISTORY_PUBLICATION_LOCK_FILE = 'publication.lock'
 
@@ -285,10 +287,15 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
 
   constructor(
     private readonly directory: string,
-    readonly header: Types['Header'],
+    private currentHeader: Types['Header'],
     private readonly onClosed: () => void,
     protected readonly rules: HistoryWriterRules<Types>,
   ) {}
+
+  /** The history's header as its file holds it; an entry can raise its version ({@link writeEntry}). @example writer.header.studyId */
+  get header(): Types['Header'] {
+    return this.currentHeader
+  }
 
   /**
    * Counts the entries this writer confirmed, the journal's entry count once sealed; read by {@link StudyService.sealNodeHistory}, which keeps it for the run's outcome: a replay needs at least one entry.
@@ -526,11 +533,11 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
             // A writer abandoned while the entry waited for its turn was reported interrupted, so the entry is refused; a seal's drain without an abandon still writes it.
             if (this.abandoned)
               throw new Error('Node history is already sealing or sealed.')
-            return this.appendLine(line, reserve)
+            return this.writeEntry(entry, line, reserve)
           },
           'publish',
         )
-      else await this.appendLine(line, reserve)
+      else await this.writeEntry(entry, line, reserve)
       this.sequence = entry.sequence
       this.entries++
       this.confirmedBytes += line.byteLength
@@ -575,7 +582,33 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
   }
 
   /**
-   * Appends one checked line to the journal and flushes it, refusing a line past the profile's byte limit (less the kept room); called by {@link append} after {@link acceptEntry}.
+   * Writes one checked entry, after the header it needs when the history's present one is too old for it ({@link HistoryWriterRules.headerFor}): the header first, so no reader meets the entry under a header that does not announce it.
+   * Called by {@link append} once the entry may be written.
+   * @param entry - The numbered entry.
+   * @param line - Its JSON line.
+   * @param reserve - The room kept free for closing entries, when this entry may not use it.
+   * @throws What replacing the header or appending the line throws; the header then stands without the entry, which every reader of that header accepts.
+   * @example await this.writeEntry(entry, line, undefined)
+   */
+  private async writeEntry(
+    entry: Types['Entry'],
+    line: Buffer,
+    reserve: { bytes: number; entries: number } | undefined,
+  ): Promise<void> {
+    const header = this.rules.headerFor?.(entry, this.currentHeader)
+    if (header !== undefined) {
+      await atomicPrivateWrite(
+        join(this.directory, HISTORY_HEADER_FILE),
+        header,
+        HISTORY_HEADER_LIMIT_BYTES,
+      )
+      this.currentHeader = header
+    }
+    await this.appendLine(line, reserve)
+  }
+
+  /**
+   * Appends one checked line to the journal and flushes it, refusing a line past the profile's byte limit (less the kept room); called by {@link writeEntry} after {@link acceptEntry}.
    * @param line - The entry's JSON line.
    * @param reserve - The room kept free for closing entries, when this entry may not use it.
    * @throws The storage limit (a reserve refusal when only the kept room is left) or the I/O failure.

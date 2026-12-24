@@ -83,6 +83,11 @@ export type HistoryWriterRules<Types extends HistoryTypes> = {
   ): { bytes: number; entries: number } | undefined
   /** Parses a numbered entry the writer is about to write. */
   parseEntry(value: unknown): Types['Entry']
+  /** Gives the header the history needs before this entry is written, when its present one is too old for the entry; absent or undefined keeps the header. */
+  headerFor?(
+    entry: Types['Entry'],
+    header: Types['Header'],
+  ): Types['Header'] | undefined
   /** Refuses an entry that breaks the profile's order rules; changes nothing. @throws The refusal. */
   check(entry: Types['Entry']): void
   /** Records an entry whose line is durable. */

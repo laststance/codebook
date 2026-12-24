@@ -23,6 +23,7 @@ import type {
 import { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
 import { assertNodeLearningCitations } from './utils/assertNodeLearningCitations'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
+import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
 import { journaledStopWithdrawal } from './utils/journaledStopWithdrawal'
 import {
   listMissingNodeExplanations,
@@ -30,10 +31,7 @@ import {
   type NodeLearningNeeds,
 } from './utils/listMissingNodeExplanations'
 import { listMissingNodeLearning } from './utils/listMissingNodeLearning'
-import {
-  headerVersionAllowsUnattributedStops,
-  nodeTestHistoryHeaderVersionOf,
-} from './utils/nodeTestHistoryHeaderVersion'
+import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { NODE_TEST_SCAN_RULES } from './utils/recordingJournalScan'
 
@@ -86,24 +84,23 @@ function explainedStopCountOf(
 }
 
 /**
- * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun (header 3) or Node-native (header 4 or 5) test history that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
+ * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun or Node-native test history that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
  * @param seal - The history's seal.
  * @param header - The history's header.
  * @param stopCount - How many stops the verified entries hold.
- * @throws When the mark stands on a complete seal, on a Vitest history (header 1 or 2) or on a history without a stop.
- * @example assertUnattributedStopsMark(seal, header, 1) // returns for a partial header 3 or 4 history that marks its one stop
+ * @throws When the mark stands on a complete seal, on a Vitest history or on a history without a stop.
+ * @example assertUnattributedStopsMark(seal, header, 1) // returns for a partial Bun or Node-native history that marks its one stop
  */
 function assertUnattributedStopsMark(
   seal: NodeTestHistorySeal,
   header: NodeTestHistoryHeader,
   stopCount: number,
 ): void {
-  const supportsUnattributed = headerVersionAllowsUnattributedStops(
-    header.version,
-  )
   if (
     seal.unattributedStops &&
-    (seal.status !== 'partial' || !supportsUnattributed || stopCount === 0)
+    (seal.status !== 'partial' ||
+      !isReportAttributedNodeTestAdapter(header.configuration.adapter) ||
+      stopCount === 0)
   )
     throw new Error(
       'Sealed Node history attributes stops to no test that no such run can have left.',

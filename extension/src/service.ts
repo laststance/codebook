@@ -287,6 +287,7 @@ import { historyExclusionReason } from './utils/historyExclusionReason'
 import { historyExclusionState } from './utils/historyExclusionState'
 import { initialStudyRemovalAvailability } from './utils/initialStudyRemovalAvailability'
 import { isPausedAtSnapshot } from './utils/isPausedAtSnapshot'
+import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
@@ -382,6 +383,7 @@ import { startSwiftTestHistory } from './utils/startSwiftTestHistory'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
+import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
 import { unexplainedTestEvents } from './utils/unexplainedTestEvents'
 import { vitestSearchField } from './utils/vitestSearchField'
@@ -848,24 +850,6 @@ function isNodeServerRecord(
 }
 
 /**
- * Reports whether a `node-test` adapter uses post-run report attribution withdrawal (`unattributedStops` / `stops-unattributed`, header versions 3 and 4).
- * Triggered by {@link StudyService} when assembling test history headers and stop-attribution fields; omitted adapters default to Vitest (`false`).
- *
- * @param adapter - Declared `node-test` adapter, or `undefined` when omitted (Vitest default).
- * @returns `true` for `'bun-test'` and `'node-native'`, `false` for `'vitest-node'` or `undefined`.
- * @example
- * ```ts
- * isReportAttributedNodeTestAdapter('node-native') // => true
- * isReportAttributedNodeTestAdapter(undefined)     // => false
- * ```
- */
-function isReportAttributedNodeTestAdapter(
-  adapter: NodeTestConfiguration['adapter'] | undefined,
-): boolean {
-  return adapter === 'bun-test' || adapter === 'node-native'
-}
-
-/**
  * Names the test runner's report in a `node-test` completion error.
  * Triggered by {@link StudyService} when formatting missing or refused test report diagnostics; omitted adapters default to Vitest.
  *
@@ -893,6 +877,21 @@ const NODE_NATIVE_TEST_WINDOW_PHASES: readonly NodeNativeTestWindowPhase[] = [
   'afterEach',
   'test',
 ]
+
+/**
+ * Gives the bounded reason of a run event that names one only sometimes.
+ * Called by {@link StudyService} for `node-test.stop-outside-test`, whose reason says why a pause that ran while the cited test ran did not count.
+ *
+ * @param reason - Raw `reason` of the event's detail.
+ * @returns `{ reason }` for a text, or `{}` when the event names none.
+ * @example reasonField(undefined) // => {}
+ */
+function reasonField(
+  reason: unknown,
+): { reason: string } | Record<string, never> {
+  const text = boundedText(reason, BUN_TEST_WINDOW_REASON_LIMIT_CHARS)
+  return text === null ? {} : { reason: text }
+}
 
 /**
  * Extracts a validated `phase` property for `node-test.stop-outside-test` run events when present.
@@ -5954,6 +5953,7 @@ export class StudyService {
                   hash: stop.source.hash,
                   line: stop.frame.line,
                   column: stop.frame.column,
+                  ...testStopNotesOf(stop),
                 }
               }),
               result: record.nodeResult && {
@@ -7237,6 +7237,12 @@ export class StudyService {
                       variableNames: Array.isArray(input.variableNames)
                         ? input.variableNames.slice(0, 64)
                         : [],
+                      // Only a stop that counts by its timing names it, with the sentence the chat tells the learner.
+                      ...testStopNotesOf(
+                        input.attribution === 'timing'
+                          ? { attribution: 'timing' }
+                          : {},
+                      ),
                     }
                   : type === 'node-test.result'
                     ? {
@@ -7377,6 +7383,9 @@ export class StudyService {
                                                           true,
                                                         ...nodeNativeTestPhaseField(
                                                           input.phase,
+                                                        ),
+                                                        ...reasonField(
+                                                          input.reason,
                                                         ),
                                                       }
                                                     : // A Bun pause whose test window could not be read counts as before; the agent reads why.
