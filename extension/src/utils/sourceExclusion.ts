@@ -7,6 +7,7 @@ import {
 import { repositoryPathSchema } from '../repositorySchemas'
 
 import { COMPONENT_SOURCE_EXTENSIONS } from './componentScriptLines'
+import { isNamedForSecrets } from './isNamedForSecrets'
 
 /** Optional policy switches for {@link sourceExclusion}. */
 interface SourceExclusionOptions {
@@ -128,6 +129,29 @@ function isCargoTargetOutputPath(parts: readonly string[]): boolean {
   return false
 }
 
+/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` is code, as no lockfile has that extension. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
+function isLockfileName(name: string): boolean {
+  if (name.endsWith('.swift')) return false
+  return (
+    /(?:^|[.-])lock(?:\.|$)/.test(name) ||
+    name === 'package-lock.json' ||
+    name === 'npm-shrinkwrap.json'
+  )
+}
+
+/** Tells whether a path is named for a secret: by its separators in every language, and by its words in Swift (`AppSecrets.swift`), whose names have none. Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
+function isSensitivePath(parts: readonly string[], path: string): boolean {
+  return (
+    parts.some((part) =>
+      /(?:^|[-_.])(credential|credentials|secret|secrets|private[-_]?key)(?:[-_.]|$)/i.test(
+        part,
+      ),
+    ) ||
+    /^(?:id_rsa|id_ed25519)(?:\.|$)/i.test(parts.at(-1) ?? '') ||
+    (path.toLowerCase().endsWith('.swift') && isNamedForSecrets(path))
+  )
+}
+
 /**
  * Classifies tracked names before repository source reads, Wiki freshness checks, or server-bundle citation checks; discovery exposes exclusion counts without exposing excluded filenames.
  *
@@ -159,21 +183,8 @@ export function sourceExclusion(
     isCargoTargetOutputPath(parts)
   )
     return 'generated-or-dependency'
-  if (
-    parts.some((part) =>
-      /(?:^|[-_.])(credential|credentials|secret|secrets|private[-_]?key)(?:[-_.]|$)/i.test(
-        part,
-      ),
-    ) ||
-    /^(?:id_rsa|id_ed25519)(?:\.|$)/.test(name)
-  )
-    return 'sensitive-name'
-  if (
-    /(?:^|[.-])lock(?:\.|$)/.test(name) ||
-    name === 'package-lock.json' ||
-    name === 'npm-shrinkwrap.json'
-  )
-    return 'lockfile'
+  if (isSensitivePath(parts, path)) return 'sensitive-name'
+  if (isLockfileName(name)) return 'lockfile'
   const extension = extname(name)
   if (
     !sourceExtensions.has(extension) &&

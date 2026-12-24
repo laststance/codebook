@@ -48,6 +48,7 @@ import {
   NODE_TEST_PROFILE,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  SWIFT_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
   NODE_HISTORY_LEAVE_SETTLE_MS,
@@ -296,6 +297,11 @@ import {
   tellKeyboardNoticeOnce,
   STUDY_PANE_KINDS,
 } from './studyWorkspace/support'
+import type {
+  SwiftTestHistorySummary,
+  SwiftTestHistoryTypes,
+} from './swiftTestHistoryTypes'
+import { SwiftTestLearningSave } from './swiftTestLearningSave'
 import {
   studyHtml,
   type StudyFilesCopied,
@@ -350,6 +356,8 @@ import { describeRustTestReplayRow } from './utils/describeRustTestReplay'
 import { describeRustTestViewStatus } from './utils/describeRustTestViewStatus'
 import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
+import { describeSwiftTestReplayRow } from './utils/describeSwiftTestReplay'
+import { describeSwiftTestViewStatus } from './utils/describeSwiftTestViewStatus'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
 import { editorHost } from './utils/editorHost'
 import { editorInputState } from './utils/editorInputState'
@@ -1025,6 +1033,13 @@ export class StudyWorkspace {
     ...this.saveHostEditorParts(),
   })
 
+  /** Saves a Swift test run's learning replay from the status item; wired alongside `rustTestLearningSave`. */
+  private readonly swiftTestLearningSave = new SwiftTestLearningSave({
+    service: () => this.service,
+    store: () => this.nodeHistoryRepository?.swiftTestHistories,
+    ...this.saveHostEditorParts(),
+  })
+
   /**
    * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
    * A browser run is absent: the workspace saves it and draws its item itself.
@@ -1067,6 +1082,13 @@ export class StudyWorkspace {
         },
       ],
       [
+        SWIFT_TEST_PROFILE,
+        {
+          owner: this.swiftTestLearningSave,
+          item: (record) => this.swiftTestSaveItem(record),
+        },
+      ],
+      [
         CHROME_EXTENSION_PROFILE,
         {
           owner: this.chromeExtensionLearningSave,
@@ -1090,6 +1112,8 @@ export class StudyWorkspace {
   private nodeRustTestHistoryCatalog: RustTestHistorySummary[] = []
   /** The saved Rust binary replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
   private nodeRustBinHistoryCatalog: RustBinHistorySummary[] = []
+  /** The saved Swift test replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
+  private nodeSwiftTestHistoryCatalog: SwiftTestHistorySummary[] = []
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
@@ -11557,6 +11581,16 @@ export class StudyWorkspace {
     )
   }
 
+  /** Gives the status item of a Swift test run beside its learning replay state. */
+  private swiftTestSaveItem(record: StudyRecord) {
+    const view = record.swiftTest?.run?.view()
+    if (!view) return undefined
+    return this.swiftTestLearningSave.item(
+      record,
+      describeSwiftTestViewStatus(view),
+    )
+  }
+
   /**
    * Draws the status item of a run whose profile owns its Save (server, test, script, Rust test, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
    * @param record - The current run, if any.
@@ -12719,6 +12753,7 @@ export class StudyWorkspace {
     | NodeHistoryStore<NodeScriptHistoryTypes>
     | NodeHistoryStore<RustTestHistoryTypes>
     | NodeHistoryStore<RustBinHistoryTypes>
+    | NodeHistoryStore<SwiftTestHistoryTypes>
     | undefined {
     // An unresolved id answers that no history has it; it is not read from the test store.
     if (!this.nodeHistoryRepository) return this.nodeHistoryStore
@@ -13016,6 +13051,7 @@ export class StudyWorkspace {
         scripts,
         rustTests,
         rustBins,
+        swiftTests,
         unavailable,
       }) => {
         const failed = new Set(unavailable.map(({ profile }) => profile))
@@ -13029,27 +13065,45 @@ export class StudyWorkspace {
               ? { reason: stripTerminalControls(summary.reason) }
               : {}),
           }))
-        // A profile that could not be listed keeps its earlier catalog; the other is replaced.
-        if (!failed.has('node-test'))
-          this.nodeHistoryCatalog = tests.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('node-server'))
-          this.nodeServerHistoryCatalog = servers.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('node-script'))
-          this.nodeScriptHistoryCatalog = scripts.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('rust-test'))
-          this.nodeRustTestHistoryCatalog = rustTests.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('rust-bin'))
-          this.nodeRustBinHistoryCatalog = rustBins.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
+        // A profile that could not be listed keeps its earlier catalog; the others are replaced.
+        const catalogOf = <TSummary>(
+          profile: (typeof unavailable)[number]['profile'],
+          earlier: TSummary[],
+          listed: () => TSummary[],
+        ): TSummary[] => (failed.has(profile) ? earlier : listed())
+        this.nodeHistoryCatalog = catalogOf(
+          'node-test',
+          this.nodeHistoryCatalog,
+          () => tests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeServerHistoryCatalog = catalogOf(
+          'node-server',
+          this.nodeServerHistoryCatalog,
+          () => servers.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeScriptHistoryCatalog = catalogOf(
+          'node-script',
+          this.nodeScriptHistoryCatalog,
+          () => scripts.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeRustTestHistoryCatalog = catalogOf(
+          'rust-test',
+          this.nodeRustTestHistoryCatalog,
+          () =>
+            rustTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeRustBinHistoryCatalog = catalogOf(
+          'rust-bin',
+          this.nodeRustBinHistoryCatalog,
+          () =>
+            rustBins.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeSwiftTestHistoryCatalog = catalogOf(
+          'swift-test',
+          this.nodeSwiftTestHistoryCatalog,
+          () =>
+            swiftTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
         for (const key of this.listedNodeHistoryKeys())
           this.seenNodeHistoryKeys.add(key)
         for (const { error } of unavailable) this.report('archive', error)
@@ -13206,6 +13260,7 @@ export class StudyWorkspace {
         ...this.nodeScriptHistoryCatalog,
         ...this.nodeRustTestHistoryCatalog,
         ...this.nodeRustBinHistoryCatalog,
+        ...this.nodeSwiftTestHistoryCatalog,
       ].map((history) => ({
         id: history.studyId,
         savedAt: history.createdAt,
@@ -13258,6 +13313,7 @@ export class StudyWorkspace {
       nodeScriptHistoryCatalog: this.nodeScriptHistoryCatalog,
       nodeRustTestHistoryCatalog: this.nodeRustTestHistoryCatalog,
       nodeRustBinHistoryCatalog: this.nodeRustBinHistoryCatalog,
+      nodeSwiftTestHistoryCatalog: this.nodeSwiftTestHistoryCatalog,
       nodeExtensionHistoryCatalog: this.nodeExtensionHistoryCatalog,
       nodeHistory: selectedNodeHistory && {
         ...this.shownNodeHistory(selectedNodeHistory),
@@ -14825,6 +14881,7 @@ export class StudyWorkspace {
 
   /**
    * Gives a stop's paused file the keyboard and marks the stop done; the step of {@link handOverStopKeyboard} and {@link handOverAtPausedFileOpening}.
+   * The file is shown without a selection: the editor stands at the stopped line already, but reports that selection to extensions only later (until then a new editor reads line 1), and both editors select and centre whatever range a show names, so a selection handed back would move the file away from the stop. Without one they move nothing.
    * @param paused - The stop's session and the text editor that shows its paused file.
    * @example this.giveStopKeyboard({ sessionId: 'learner-node', editor })
    */
@@ -14837,7 +14894,6 @@ export class StudyWorkspace {
     void this.showTextDocumentNoted(paused.editor.document, {
       viewColumn: paused.editor.viewColumn,
       preserveFocus: false,
-      selection: paused.editor.selection,
     }).then(undefined, () => undefined)
   }
 
@@ -28675,6 +28731,8 @@ export class StudyWorkspace {
         return this.nodeRustTestHistoryCatalog
       case 'rust-bin':
         return this.nodeRustBinHistoryCatalog
+      case 'swift-test':
+        return this.nodeSwiftTestHistoryCatalog
     }
   }
 
@@ -32394,6 +32452,8 @@ function describeHistoryReplayRow(history: NodeHistorySummary): string {
       return describeRustTestReplayRow(history)
     case 'rust-bin':
       return describeRustBinReplayRow(history)
+    case 'swift-test':
+      return describeSwiftTestReplayRow(history)
     case 'chrome-extension':
       return describeExtensionReplayRow(history)
     case 'node-test':

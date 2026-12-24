@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.192",
+  "version": "0.2.193",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -51,7 +51,7 @@
       },
       {
         "type": "codebook-lldb",
-        "label": "Codebook Rust Debugger",
+        "label": "Codebook Rust and Swift Debugger",
         "configurationAttributes": {
           "launch": {
             "required": [
@@ -60,7 +60,7 @@
             "properties": {
               "codebookRustOwner": {
                 "type": "string",
-                "description": "Owned by Codebook's rust-test and rust-bin runs. Start Rust debugging through Codebook rather than launch.json."
+                "description": "Owned by Codebook's rust-test, rust-bin and swift-test runs. Start debugging through Codebook rather than launch.json."
               }
             }
           }

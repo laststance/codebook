@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
  * 1.59 is additive: `vite-dev` accepts standalone `appType: "custom"` servers (`server.middlewareMode: false`, browser stops only unless `apiServer` is declared, verifying HTTP 200 non-empty `text/html` without redirects at `entryPath`, refusing non-HTML or redirected responses with `VITE_UNSUPPORTED` carrying `details.reason: "custom-app-not-html"`, `details.entryPath`, `details.status`, and `details.sideEffects: "unknown"`, and refusing unknown `appType` values) and seals unmodified direct plain-JS modules (`.js`, `.mjs`, `.cjs` in both app source and unpacked workspace libraries where the served real file equals the stop file) whose Vite synthetic identity source map differs from disk exclusively in single-line ESM module specifier rewrites verified by the owned Vite launcher's pre-`vite:import-analysis` AST observer (`transform: { order: 'post' }` with a plain-`RegExp` `transform.filter.id` on Vite `>= 6.3.0`, legacy hook order on Vite `< 6.3.0`) and complete identity `mappings` check (refusing changed specifiers from the stop line through the end of its citation, keeping packed libraries and built modules strict exact-match, adding `details.cause: "unverified-transform"` for unverified direct raw-JS library transforms, aligning `?import` cache-busting query policy, and filtering comment-interior boundary mappings).
@@ -66,7 +67,14 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.61'
+export const API_VERSION = '1.62'
+/** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
+export const EXPLAIN_STOP_BEFORE_CONTINUING =
+  'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
+/** The longest `waitSeconds` of `codebook_read_resource`: under the 60 s after which an MCP client gives a call up by default. */
+export const RUN_NEWS_MAX_WAIT_SECONDS = 45
+/** How often a waiting read looks at its run ({@link waitForRunNews}). */
+export const RUN_NEWS_POLL_MS = 300
 
 /** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
 export const EXPO_WEB_58_MINIMUM_API = '1.61'
@@ -91,6 +99,12 @@ export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
 
 /** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
 export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
+
+/** The API that first serves the `swift-test` profile (`adapter: "swiftc-command"`, Cycle 0194): live run, saving and replay. */
+export const SWIFT_TEST_API = '1.62'
+
+/** The first extension version that offers the `swift-test` profile, for `codebook_status`. */
+export const SWIFT_TEST_MINIMUM_EXTENSION_VERSION = '0.2.193'
 
 /** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
 export const RUST_BIN_API = '1.54'
@@ -499,7 +513,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.192'
+export const EXTENSION_VERSION = '0.2.193'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1596,6 +1610,7 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.json',
   '.jsonc',
   '.rs',
+  '.swift',
   '.toml',
 ] as const
 /** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
@@ -1699,6 +1714,14 @@ export const WIKI_CURSOR_QUESTION_PERMISSIONS = {
     ],
   },
 } as const
+/**
+ * The second permissions file a Wiki question's temporary workspace holds (`.grok/config.toml`), for the Cursor CLI whose engine is Grok Build.
+ *
+ * That CLI (`Grok 2.0.25`, 2026-12-24) reads {@link WIKI_CURSOR_QUESTION_PERMISSIONS} only in part: Read, Shell and WebFetch rules held, while web search, file listing outside the workspace, subagents and the learner's own MCP servers still ran. With this file beside it every one of them was denied and a plain question was still answered. Older CLIs ignore the file. A Cursor CLI update calls for a native recheck, as for the first file.
+ */
+export const WIKI_CURSOR_QUESTION_ENGINE_CONFIG = `[permission]
+deny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]
+`
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -2417,6 +2440,113 @@ export const RUST_TEST_FAILURE_REASONS = [
   'source-changed',
   'environment-capture-failed',
   'workspace-runner',
+  'cleanup-unconfirmed',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'developer-mode-disabled',
+] as const
+/** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
+export const SWIFT_TEST_PROFILE = 'swift-test'
+/** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
+export const SWIFT_TEST_LLDB_SESSION_NAME_PREFIX = 'codebook swift test '
+/** The longest `testName` a swift-test declaration takes. */
+export const SWIFT_TEST_NAME_LIMIT_CHARS = 240
+/** How many lines above `testLine` the declared `testName` may stand: the call that names a test and opens its body can span several lines. */
+export const SWIFT_TEST_NAME_SEARCH_LINES = 40
+/** How long the compile of Codebook's command recorder (one small C file) may take. */
+export const SWIFT_RECORDER_COMPILE_TIMEOUT_MS = 30_000
+/** How long the project's command may take from its start until it starts the program it built; it compiles nothing meanwhile, so this is the command's own work. */
+export const SWIFT_COMMAND_RECORD_TIMEOUT_MS = 30_000
+/** How often Codebook looks whether the recorder wrote a record. */
+export const SWIFT_COMMAND_RECORD_POLL_MS = 20
+/** How long a recorder waits for Codebook before it ends by itself, so none outlives an editor that went away; longer than {@link SWIFT_COMMAND_RECORD_TIMEOUT_MS}. */
+export const SWIFT_RECORDER_HOLD_SECONDS = 60
+/** The most bytes of the recorder's file Codebook reads: a few records of one environment and one argument list each. */
+export const SWIFT_COMMAND_RECORD_MAX_BYTES = 8 * 1024 * 1024
+/** The most bytes of one line, and of the whole standard output, a recorded command or a `swiftc` call may write. */
+export const SWIFT_COMMAND_MAX_LINE_BYTES = 1024 * 1024
+export const SWIFT_COMMAND_MAX_STDOUT_BYTES = 16 * 1024 * 1024
+/** How long the one `swiftc` build of a swift-test run may take. */
+export const SWIFT_TEST_BUILD_TIMEOUT_MS = 300_000
+/** How many error lines of `swiftc` a `SWIFT_TEST_BUILD_FAILED` message quotes. */
+export const SWIFT_TEST_BUILD_FAILURE_LINES = 6
+/** The first number of the requests {@link LldbTestScope} sends `lldb-dap` itself; the editor numbers its own from 1. */
+export const LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ = 1_000_000_000
+/** How many frames of a stack are searched for the test's body: more than any stack that is no endless recursion. */
+export const LLDB_TEST_SCOPE_STACK_LEVELS = 1_024
+/** How many threads are searched for the test's body when the paused one does not hold it. */
+export const LLDB_TEST_SCOPE_MAX_THREADS = 64
+/** How many hits on threads without the test's body are looked at before the declared stops are taken back: each one pauses the program for a moment, and work spread over threads can reach a line thousands of times. */
+export const LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS = 100
+/** How far the scan of a Swift source looks for a function's name after `func`. */
+export const SWIFT_FUNCTION_NAME_GAP_CHARS = 200
+/** How far it looks for the quotes after the number signs of a raw string. */
+export const SWIFT_STRING_OPENING_CHARS = 64
+/** The longest regular expression literal it reads. */
+export const SWIFT_REGEX_LITERAL_CHARS = 2_000
+/** How much of the text before a `/` it reads to tell a regular expression from a division. */
+export const SWIFT_REGEX_CONTEXT_CHARS = 40
+/** How many of a collection's first elements a swift-test replay records. */
+export const SWIFT_REPLAY_MAX_ELEMENTS = 16
+/** The longest collection of texts a swift-test replay reads whole, to see whether an element behind the cut names one before it a secret; LLDB took under 2 ms for an element when measured, and a longer one is not recorded. */
+export const SWIFT_REPLAY_MAX_JUDGED_ELEMENTS = 256
+/** How many levels below a local a swift-test replay opens: a struct's fields, their fields, and once more for the entries of a dictionary. */
+export const SWIFT_REPLAY_CHILD_LEVELS = 3
+/** The most reads one stop asks for its replay, and how long they may take in all; each took 3 to 20 ms when measured. */
+export const SWIFT_REPLAY_MAX_READS = 64
+export const SWIFT_REPLAY_READS_BUDGET_MS = 1_000
+/** How long the test program may run in all, outside its pauses: it runs every test of the program, the declared one among them. */
+export const SWIFT_TEST_RUN_TIMEOUT_MS = 60_000
+/** The most bytes of a test program's output Codebook reads for the lines that name the test. */
+export const SWIFT_TEST_RESULT_OUTPUT_MAX_BYTES = 4 * 1024 * 1024
+/** The most output lines naming the test a result quotes, and the most characters of one. */
+export const SWIFT_TEST_RESULT_LINES = 8
+export const SWIFT_TEST_RESULT_LINE_CHARS = 1_024
+/** The folder of swift-test histories beside `rust-bins.v1`, so older Codebooks never read it. */
+export const SWIFT_TEST_HISTORY_DIRECTORY = 'swift-tests.v1'
+/** The `formatVersion` of a swift-test history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const SWIFT_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a swift-test history's seal. */
+export const SWIFT_TEST_HISTORY_SEAL_VERSION = 1
+/** How a swift-test run ended, as the `end` entry of its history records it. */
+export const SWIFT_TEST_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** The error codes of a swift-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const SWIFT_TEST_END_FAILURE_CODES = [
+  'SWIFT_TEST_SOURCE_REFUSED',
+  'SWIFT_TEST_NOT_CONFIRMED',
+  'SWIFT_TEST_BUILD_FAILED',
+  'SWIFT_TEST_FAILED',
+] as const
+/** Every `details.reason` word the swift-test run modules throw, as the recovery texts of the `SWIFT_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const SWIFT_TEST_FAILURE_REASONS = [
+  'command-file',
+  'test-file',
+  'test-name',
+  'stop-file',
+  'declined',
+  'recorder-failed',
+  'swiftc-not-called',
+  'unsupported-tool',
+  'several-compiles',
+  'unsupported-argument',
+  'optimized',
+  'input-outside-repository',
+  'source-not-compiled',
+  'output-in-repository',
+  'output-exists',
+  'output-folder',
+  'program-not-started',
+  'build-error',
+  'debug-info-missing',
+  'source-changed',
+  'timeout',
+  'cancelled',
   'cleanup-unconfirmed',
   'launch-timeout',
   'launch-failed',
@@ -4185,6 +4315,22 @@ export const RUST_BIN_HISTORY_REASON_CODES = {
   sizeLimit: 'RUST_BIN_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'RUST_BIN_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'RUST_BIN_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a swift-test history is partial; every code in its `captureMissing` is one of these. */
+export const SWIFT_TEST_HISTORY_REASON_CODES = {
+  endMissing: 'SWIFT_TEST_HISTORY_END_MISSING',
+  runStopped: 'SWIFT_TEST_HISTORY_RUN_STOPPED',
+  runFailed: 'SWIFT_TEST_HISTORY_RUN_FAILED',
+  testNotReached: 'SWIFT_TEST_HISTORY_TEST_NOT_REACHED',
+  targetMissing: 'SWIFT_TEST_HISTORY_TARGET_MISSING',
+  stopNotReached: 'SWIFT_TEST_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'SWIFT_TEST_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'SWIFT_TEST_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'SWIFT_TEST_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'SWIFT_TEST_HISTORY_APPEND_FAILED',
+  sizeLimit: 'SWIFT_TEST_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'SWIFT_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'SWIFT_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

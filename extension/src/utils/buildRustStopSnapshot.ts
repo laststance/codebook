@@ -14,11 +14,13 @@ import {
 } from '../replayDebugSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import type { CutCollection } from './cutSwiftCollection'
 import { cutTextToLength } from './cutTextToLength'
 import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import { rustDisplayOf } from './inspectRustVariables'
 import { isInsideFolder } from './isInsideFolder'
+import { plainLldbName, recordedLocalNames } from './plainLldbName'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
@@ -45,8 +47,10 @@ export type RustStopReads = {
   locals:
     | { listed: readonly DebugProtocol.Variable[] }
     | { notListed: RustLocalsNotListed }
-  /** The children the declared paths opened, by `variablesReference`; a scope's own list is not among them. */
+  /** The children the declared paths opened, by `variablesReference`, each list whole; a scope's own list is not among them. */
   opened: ReadonlyMap<number, readonly DebugProtocol.Variable[]>
+  /** The long collections of which only the first elements are recorded, each with its masks decided before it was cut ({@link openReplayChildren}); none for a Rust stop. */
+  cut?: ReadonlyMap<number, CutCollection>
 }
 
 /** What {@link buildRustStopSnapshot} builds a stop's snapshot from. */
@@ -109,6 +113,14 @@ const FIELDS_TOO_DEEP = 'Fields below this level were not recorded.'
 /** What a value says whose fields would pass the snapshot's variable bound. */
 const FIELDS_TOO_MANY =
   'This value had more fields than Codebook records, so none were recorded.'
+
+/** Says how much of a long collection was recorded. */
+function cutNoteOf({ rows, total }: CutCollection): string {
+  const all = total.toLocaleString('en-US')
+  return rows.length === 0
+    ? `None of the ${all} elements were recorded: Codebook could not check them all for names of secrets.`
+    : `The first ${rows.length.toLocaleString('en-US')} of ${all} elements were recorded.`
+}
 
 /** What a value reads when its display is longer than a snapshot text may be: none of it, since a part could hold half a secret. */
 const VALUE_NOT_SHOWN = `[value not shown: longer than ${REPLAY_DEBUG_TEXT_LIMIT_CHARS.toLocaleString('en-US')} characters]`
@@ -220,7 +232,7 @@ type WaitingFields = {
  * Each value and type is displayed by {@link rustDisplayOf}, and each list's secret siblings are found by {@link findRustSecretSiblingIndexes}, the functions the stop's facts use; a value a sibling names secret never shows its fields.
  * Created by {@link buildRustStopSnapshot} for one stop.
  * @example
- * const recorded = new RecordedVariables(opened, hideRoots)
+ * const recorded = new RecordedVariables({ opened }, hideRoots, 'src/lib.rs')
  * const indices = recorded.record(listed, '', 1)
  * recorded.expandAll()
  */
@@ -229,8 +241,9 @@ class RecordedVariables {
   private readonly waiting: WaitingFields[] = []
 
   constructor(
-    private readonly opened: RustStopReads['opened'],
+    private readonly reads: Pick<RustStopReads, 'opened' | 'cut'>,
     private readonly hideRoots: (text: string) => string,
+    private readonly sourcePath: string,
   ) {}
 
   /**
@@ -238,19 +251,33 @@ class RecordedVariables {
    * @param variables - The debugger's list, in its order.
    * @param parentPath - The path of the value the list belongs to; empty for the scope's locals.
    * @param depth - The list's depth in the snapshot's tree: 1 for the locals.
+   * @param secretIndexes - The positions a sibling names a secret; given for a list that was cut, whose own rows do not tell.
    * @returns The indices of the appended variables.
    */
   record(
     variables: readonly DebugProtocol.Variable[],
     parentPath: string,
     depth: number,
+    secretIndexes: ReadonlySet<number> = findRustSecretSiblingIndexes(
+      variables,
+    ),
   ): number[] {
-    const secretIndexes = findRustSecretSiblingIndexes(variables)
+    const names = variables.map(({ name }) => name)
+    const recordedNames = parentPath
+      ? names
+      : recordedLocalNames(names, this.sourcePath)
     return variables.map((variable, position) => {
-      const path = parentPath ? `${parentPath}.${variable.name}` : variable.name
+      // A local is judged by the name the source gives it, not by where the debugger says it was declared.
+      const path = parentPath
+        ? `${parentPath}.${variable.name}`
+        : plainLldbName(variable.name).name
       const isSiblingSecret = secretIndexes.has(position)
       const isExpandable = variable.variablesReference > 0
-      const recorded = this.recordedVariableOf(variable, path, isSiblingSecret)
+      const recorded = this.recordedVariableOf(
+        { ...variable, name: recordedNames[position] ?? variable.name },
+        path,
+        isSiblingSecret,
+      )
       const index = this.list.length
       // A masked value's fields are never read, so none are shown even if some answer held them.
       this.list.push(
@@ -281,7 +308,8 @@ class RecordedVariables {
    */
   private expand(fields: WaitingFields): void {
     const variable = this.list[fields.index]!
-    const children = this.opened.get(fields.reference)
+    const cut = this.reads.cut?.get(fields.reference)
+    const children = cut?.rows ?? this.reads.opened.get(fields.reference)
     if (children === undefined) {
       this.list[fields.index] = { ...variable, unavailable: NOT_OPENED }
       return
@@ -297,8 +325,17 @@ class RecordedVariables {
       this.list[fields.index] = { ...variable, unavailable }
       return
     }
-    const childIndexes = this.record(children, fields.path, fields.depth + 1)
-    this.list[fields.index] = { ...variable, children: childIndexes }
+    const childIndexes = this.record(
+      children,
+      fields.path,
+      fields.depth + 1,
+      cut?.secretIndexes,
+    )
+    this.list[fields.index] = {
+      ...variable,
+      children: childIndexes,
+      ...(cut ? { unavailable: cutNoteOf(cut) } : {}),
+    }
   }
 
   /**
@@ -384,10 +421,10 @@ function snapshotOf(
   input: RustStopSnapshotInput,
   text: string,
 ): ReplayDebugSnapshot | undefined {
-  const { reads, hideRoots } = input
+  const { reads, hideRoots, stop } = input
   const [top, ...callers] = reads.frames
   if (!top) return undefined
-  const recorded = new RecordedVariables(reads.opened, hideRoots)
+  const recorded = new RecordedVariables(reads, hideRoots, stop.citedPath)
   const locals = localsScopeOf(reads, recorded)
   const topFrame: RecordedFrame = {
     name: shownText(top.name, hideRoots),

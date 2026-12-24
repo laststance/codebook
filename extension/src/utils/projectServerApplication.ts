@@ -167,6 +167,7 @@ function describeDeclaredRun(header: ServerReplayModel['header']): string {
     case 'node-script':
       return stripTerminalControls(header.entry)
     case 'rust-test':
+    case 'swift-test':
       return stripTerminalControls(header.testName)
     case 'rust-bin':
       return stripTerminalControls(

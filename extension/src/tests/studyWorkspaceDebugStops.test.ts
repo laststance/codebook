@@ -4263,6 +4263,46 @@ test("the paused file of a learner's stop gets the keyboard when the editor open
   }
 })
 
+// Protects from: a step into another file that shows its line 1 and not the stopped line, because Codebook showed the file again at the selection its new editor still reported.
+test('the stopped line stays in view when a step into another file gets the keyboard before the editor reported that line', async () => {
+  // Arrange: the learner steps from page.tsx into actions.ts; Codebook's show of it takes a moment.
+  const harness = await workspaceHarness()
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.contributeFocusEditorOnBreakDefault(false)
+  try {
+    await harness.reader.open()
+    harness.focusMutableDraft('page.tsx', 2)
+    const showsBefore = harness.textDocumentShows().length
+    harness.pauseDebugger({
+      session: 'learner-node',
+      reason: 'step',
+      staysInBackground: true,
+      pausedFile: 'actions.ts',
+    })
+    const show = harness.holdNextTextDocumentShow()
+
+    // Act: the editor opens actions.ts at line 214, tells its selection later, and then Codebook's show lands.
+    harness.openPausedFileKeepingFocus('actions.ts', 2)
+    await show.started
+    harness.reportStoppedLine('actions.ts', 214)
+    show.release()
+    await waitUntil(
+      () => harness.textDocumentShows().length > showsBefore,
+      'the show that gives the keyboard',
+    )
+    harness.reportStopFrame('learner-node')
+
+    // Assert
+    assert.deepEqual(harness.textDocumentShows().slice(showsBefore), [
+      { name: 'actions.ts', viewColumn: 2, preserveFocus: false },
+    ])
+    assert.equal(harness.keyboardOnBody(), false)
+    assert.equal(harness.caretLineOf('actions.ts'), 214)
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the keyboard of a learner in the Explorer who opens a file with one click after their own session stopped and before the editor opened the paused file (an adapter slow to answer); fails_when=the hand-over at a text editor's activation takes any file that becomes active while the stop waits for its frame for the paused file and gives it the keyboard; why_new=Cycle 0046, the guard of the hand-over at the paused file's opening: only the source of the frame the editor focuses for the stop is that file; seam=pauseDebugger with staysInBackground and pausedFile, focusView, openFileWithoutKeyboard, openPausedFileKeepingFocus, reportStopFrame
 test('a file opened from the Explorer before the editor opens the paused file gets no keyboard, and the paused file gets it at its opening', async () => {
   // Arrange: the reader is open under Codebook's contributed default; the learner had a file in front of column 2 and went to the Explorer, and their own debug session stopped at a breakpoint in actions.ts.

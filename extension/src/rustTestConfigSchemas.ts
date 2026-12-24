@@ -2,18 +2,18 @@ import { z } from 'zod'
 
 import {
   CONFIGURED_OBSERVATION_LIMIT,
-  REPOSITORY_CONFIG_LIMIT_BYTES,
-  REPOSITORY_INSPECTION_LIMIT,
   REPOSITORY_INSPECTION_PATH_LIMIT_CHARS,
   REPOSITORY_INSPECTION_SEGMENT_LIMIT,
   RUST_TEST_NAME_LIMIT_CHARS,
 } from './constants'
+import { lldbStopInspectionsSchema } from './lldbStopInspectionsSchema'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
 } from './repositoryConfigSchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
+import { addConfigurationSizeIssue } from './utils/addConfigurationSizeIssue'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
 /** Cargo package or target name: alphanumeric start, ASCII identifier plus `-` / `_`, never leading `-`. */
@@ -67,17 +67,10 @@ const rustInspectionPathSchema = z
   )
 
 /** The inspections of one Rust stop, with {@link RUST_INSPECTIONS_DESCRIPTION}: the shape and bounds of every profile's inspections, and Rust's own path rule ({@link rustInspectionPathSchema}); both `inspections` fields of the declaration (the first stop's and each additional stop's) are this schema, and {@link addStopInspectionIssues} adds the rule that a stop needs a required value. */
-export const rustStopInspectionsSchema = z
-  .array(
-    z.strictObject({
-      path: rustInspectionPathSchema,
-      mode: z.enum(['value', 'type']),
-      required: z.boolean(),
-    }),
-  )
-  .min(1)
-  .max(REPOSITORY_INSPECTION_LIMIT)
-  .describe(RUST_INSPECTIONS_DESCRIPTION)
+export const rustStopInspectionsSchema = lldbStopInspectionsSchema(
+  rustInspectionPathSchema,
+  RUST_INSPECTIONS_DESCRIPTION,
+)
 
 export const rustAdditionalStopSchema = nodeTestStopSchema.extend({
   path: rustSourcePathSchema,
@@ -159,14 +152,7 @@ export const rustTestConfigSchema = z
   })
   .superRefine((configuration, context) => {
     addStopInspectionIssues(configuration, context)
-    if (
-      Buffer.byteLength(JSON.stringify(configuration)) >
-      REPOSITORY_CONFIG_LIMIT_BYTES
-    )
-      context.addIssue({
-        code: 'custom',
-        message: `Rust test configuration exceeds ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes.`,
-      })
+    addConfigurationSizeIssue(configuration, context, 'Rust test')
   })
 
 export type RustTestConfiguration = z.infer<typeof rustTestConfigSchema>

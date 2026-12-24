@@ -39,6 +39,11 @@ const NON_BROWSER_REPLAY_LABELS: Record<
     inline: 'Rust binary replay',
     hasFrames: false,
   },
+  'swift-test': {
+    title: 'Swift test replay',
+    inline: 'Swift test replay',
+    hasFrames: false,
+  },
   'chrome-extension': {
     title: 'Extension replay',
     inline: 'Extension replay',

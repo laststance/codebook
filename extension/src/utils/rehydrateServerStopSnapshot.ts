@@ -10,6 +10,7 @@ import {
 } from '../replayDebugSchemas'
 import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
+import type { SwiftTestHistoryEntry } from '../swiftTestHistorySchemas'
 
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -64,7 +65,8 @@ export function rehydrateMaskedEntries<
     | NodeServerHistoryEntry
     | NodeScriptHistoryEntry
     | RustTestHistoryEntry
-    | RustBinHistoryEntry,
+    | RustBinHistoryEntry
+    | SwiftTestHistoryEntry,
 >(masked: readonly Entry[]): Entry[] {
   const sources = new Map<string, NodeServerSourceEntry>()
   return masked.map((entry) => {

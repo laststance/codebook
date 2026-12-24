@@ -273,6 +273,45 @@ test('a value the facts mask or hide reads the same text in the snapshot', async
   )
 })
 
+// Protects from: two bindings that a macro of another file made, recorded as if lines of the stopped file had made them, and a secret bound twice recorded in clear.
+test('names bound twice keep the file and line that made them in a Rust snapshot', () => {
+  // Arrange
+  const local = (name: string, value: string): DebugProtocol.Variable => ({
+    name,
+    value,
+    type: '&str',
+    variablesReference: 0,
+  })
+
+  // Act
+  const snapshot = buildRustStopSnapshot(
+    snapshotInput({
+      reads: {
+        locals: {
+          listed: [
+            local('n @ macros.rs:4', '"1"'),
+            local('n @ macros.rs:5', '"2"'),
+            local('password @ levenshtein.rs:8', '"hunter2 "'),
+            local('password @ levenshtein.rs:9', '"hunter2"'),
+          ],
+        },
+        opened: new Map(),
+      },
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(
+    snapshot?.variables.map(({ name, value }) => `${name} = ${value}`),
+    [
+      'n @ macros.rs:4 = "1"',
+      'n @ macros.rs:5 = "2"',
+      'password @ levenshtein.rs:8 = [masked]',
+      'password @ levenshtein.rs:9 = [masked]',
+    ],
+  )
+})
+
 // protects=a tuple local that pairs a secret name with its value — whether undeclared and unopened or opened into fields, including an expandable struct field — reads masked in the snapshot exactly as the facts read it: the tuple's summary whole, of its opened fields the value beside the name, and never any child below a masked field (ship pass 1, findings 19 and 39); fails_when=the snapshot keeps the value's text anywhere, expands a masked tuple field, or reads another text than the facts; no_claim=what the real lldb-dap writes for a tuple
 test('a tuple local that pairs a secret name with its value reads masked in the snapshot as in the facts', async () => {
   // Arrange

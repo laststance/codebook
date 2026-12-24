@@ -26,6 +26,7 @@ test('codebook_status lists the node-server profile with its action, limits and 
       'node-script',
       'rust-test',
       'rust-bin',
+      'swift-test',
     ],
   )
   const profile = status.profiles[2]!

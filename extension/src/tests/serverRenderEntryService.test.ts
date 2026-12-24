@@ -67,7 +67,7 @@ test('following the quick start call order, an entry-render pause is read as pau
   const quickStart = serverRenderHelp().serverRenderQuickStart
   assert.match(
     quickStart.callOrder[4]!,
-    /preparing: wait and poll\. paused: read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the current continueArguments\./,
+    /preparing: read the run again with waitSeconds 45\. paused: read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the current continueArguments\./,
   )
   const run = await serviceHostedEntryRun(
     context,

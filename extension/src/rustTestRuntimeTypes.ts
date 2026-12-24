@@ -1,7 +1,11 @@
 import type { StudyError } from './errors'
-import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import type {
+  LldbRunCapture,
+  LldbRunHeldPause,
+  LldbRunPause,
+  LldbRunStop,
+} from './lldbRunTypes'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
-import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 import type { RustLibtestVerdict } from './utils/parseRustTestOutput'
 
 /**
@@ -28,46 +32,17 @@ export const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
   'stopped',
 ])
 
-/** One declared stop of the run, in declared order, as the run resource lists it. */
-export type RustTestStop = {
-  /** Zero-based index in the declaration: `source` is 0, `additionalStops[n]` is n + 1. */
-  index: number
-  /** Repository-relative path of the `.rs` file. */
-  path: string
-  line: number
-}
+/** One declared stop of the run ({@link LldbRunStop}). */
+export type RustTestStop = LldbRunStop
 
-/** What Codebook read when the test paused at a declared stop. */
-export type RustTestCapture = {
-  /** Zero-based index of the declared stop that was reached. */
-  stopIndex: number
-  /** The declared file with the line and column the debugger reported for the paused frame. */
-  source: { path: string; hash: string; line: number; column: number }
-  /** The paused function, with secrets masked. */
-  frame: { name: string; line: number; column: number }
-  facts: NodeTestFact[]
-  /** The required inspections that could not be read, as `<mode>:<path>`. */
-  unavailableFacts: string[]
-  /** Why no value of the stop was recorded (the debugger did not answer a read of its variables in time), as one sentence; then {@link RustTestCapture.facts} is empty and every required inspection is unavailable. Absent when the values were read. */
-  unavailableReason?: string
-  capturedAtMs: number
-  /** The stop's stack and its Locals with the verified executed source, built only from what the stop already read ({@link buildRustStopSnapshot}); absent when no history records the run or the source text could not be verified. The run hands it to its history and never keeps it in {@link RustTestView.captures}. */
-  replaySnapshot?: ReplayDebugSnapshot
-}
+/** What Codebook read when the test paused at a declared stop ({@link LldbRunCapture}). */
+export type RustTestCapture = LldbRunCapture
 
-/** The pause at a declared stop that Codebook can continue: its identity and where its capture is. */
-export type RustTestPause = PauseIdentity & {
-  /** Zero-based index of the declared stop the test is paused at. */
-  stopIndex: number
-  /** Index of this pause's capture in {@link RustTestView.captures}. */
-  captureIndex: number
-}
+/** The pause at a declared stop that Codebook can continue ({@link LldbRunPause}). */
+export type RustTestPause = LldbRunPause
 
-/** A pause Codebook did not cause (the learner's step, their own breakpoint, a signal) and never resumes. */
-export type RustTestHeldPause = {
-  /** Why the debugger stopped, in a sentence. */
-  reason: string
-}
+/** A pause Codebook did not cause and never resumes ({@link LldbRunHeldPause}). */
+export type RustTestHeldPause = LldbRunHeldPause
 
 /** What a `rust-test` run shows the service; a plain snapshot with no editor types. */
 export type RustTestView = {

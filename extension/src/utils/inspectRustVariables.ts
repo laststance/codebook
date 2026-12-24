@@ -9,8 +9,10 @@ import {
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 
 import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
+import { findShadowingVariable } from './findShadowingVariable'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import type { NodeTestFact } from './inspectNodeTestVariables'
+import { plainLldbName } from './plainLldbName'
 import { redactInspectedValue } from './redactInspectedValue'
 import { rustSummaryPairsSecretName } from './rustSummaryPairsSecretName'
 
@@ -51,16 +53,18 @@ function cachedVariablesReader(
   }
 }
 
-/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (`{ name: 'API_KEY', value: '...' }`, or a tuple field beside one that holds a secret name: {@link findRustSecretSiblingIndexes}); a name the list holds twice finds nothing. */
+/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (`{ name: 'API_KEY', value: '...' }`, or a tuple field beside one that holds a secret name: {@link findRustSecretSiblingIndexes}). Of two bindings of one name the one the stopped line reads is found ({@link findShadowingVariable}), and without a line, or when their declarations do not tell, neither. */
 function findVariableWithSiblingMask(
   variables: readonly DebugProtocol.Variable[],
   name: string,
+  stop?: { line: number; path: string },
 ): { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined {
   const isNamed = (candidate: DebugProtocol.Variable) => candidate.name === name
-  const index = variables.findIndex(isNamed)
-  // Two entries of one name are two bindings (a `let` that shadows another): neither is the name's one value.
-  if (index === -1 || index !== variables.findLastIndex(isNamed))
-    return undefined
+  const first = variables.findIndex(isNamed)
+  // Two entries of the very same name do not say which binding the line reads.
+  if (first !== variables.findLastIndex(isNamed)) return undefined
+  const index =
+    first === -1 && stop ? findShadowingVariable(variables, name, stop) : first
   const secretIndexes = findRustSecretSiblingIndexes(variables)
   const variable = variables[index]
   if (!variable) return undefined
@@ -81,6 +85,7 @@ async function walkRustPath(
   read: RustVariablesRequester,
   scopes: readonly DebugProtocol.Scope[],
   path: string,
+  stop: { line: number; path: string } | undefined,
 ): Promise<WalkedRustPath | undefined> {
   const [root = '', ...segments] = path.split('.')
   let current:
@@ -88,8 +93,8 @@ async function walkRustPath(
   for (const scope of scopes) {
     const variables = await read(scope.variablesReference)
     // The first scope that lists the name is the one read; a name it lists twice is read nowhere else.
-    if (variables.some((candidate) => candidate.name === root)) {
-      current = findVariableWithSiblingMask(variables, root)
+    if (variables.some(({ name }) => plainLldbName(name).name === root)) {
+      current = findVariableWithSiblingMask(variables, root, stop)
       break
     }
   }
@@ -237,6 +242,8 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
  * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
+ * @param isUnreadable - Says whether a value's text is the debugger's word that it could not read the value ({@link isLldbErrorValue}); such an inspection is unavailable. Without it every text counts as the value.
+ * @param stop - The stopped line and its file, which decide between two bindings of one name; without it such a name is unavailable.
  * @returns Captured redacted facts, each display with its private folders hidden and its backslashes and control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
@@ -251,6 +258,8 @@ export async function inspectRustVariables(
   inspections: readonly RepositoryInspection[],
   signal: AbortSignal,
   hideRoots: (text: string) => string = (text) => text,
+  isUnreadable: (value: string) => boolean = () => false,
+  stop?: { line: number; path: string },
 ): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
   const allowedScopes = scopes.filter(isAllowedRustScope)
   const read = cachedVariablesReader(requestVariables, signal)
@@ -258,8 +267,12 @@ export async function inspectRustVariables(
   const unavailable: string[] = []
   for (const inspection of inspections) {
     signal.throwIfAborted()
-    const match = await walkRustPath(read, allowedScopes, inspection.path)
-    const fact = factOf(inspection, match, hideRoots)
+    const match = await walkRustPath(read, allowedScopes, inspection.path, stop)
+    const isMissing =
+      inspection.mode === 'value' &&
+      match?.kind === 'variable' &&
+      isUnreadable(match.variable.value)
+    const fact = isMissing ? undefined : factOf(inspection, match, hideRoots)
     if (fact) facts.push(fact)
     // A required inspection the frame cannot read is reported; an optional one is left out.
     else if (inspection.required)

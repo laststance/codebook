@@ -30,6 +30,11 @@ import type {
   RustTestHistoryTypes,
 } from './rustTestHistoryTypes'
 import { rustTestStorageDescriptor } from './rustTestStorageDescriptor'
+import type {
+  SwiftTestHistorySummary,
+  SwiftTestHistoryTypes,
+} from './swiftTestHistoryTypes'
+import { swiftTestStorageDescriptor } from './swiftTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
 
 /** Every non-browser history profile managed by {@link NodeHistoryRepository}. */
@@ -40,13 +45,14 @@ export const NODE_HISTORY_PROFILES = [
   'node-script',
   'rust-test',
   'rust-bin',
+  'swift-test',
 ] as const
 
 /** The profile of every history store the repository keeps. */
 export type NodeHistoryProfile = (typeof NODE_HISTORY_PROFILES)[number]
 
 /**
- * Checks whether a value names one of the six non-browser history profiles.
+ * Checks whether a value names one of the non-browser history profiles ({@link NODE_HISTORY_PROFILES}).
  * Called by removal and webview helpers that narrow profile strings without casts.
  * @param value - Candidate profile string.
  * @returns `true` when `value` is a {@link NodeHistoryProfile}.
@@ -76,6 +82,7 @@ export type ResolvedNodeHistory =
   | { profile: 'node-script'; store: NodeHistoryStore<NodeScriptHistoryTypes> }
   | { profile: 'rust-test'; store: NodeHistoryStore<RustTestHistoryTypes> }
   | { profile: 'rust-bin'; store: NodeHistoryStore<RustBinHistoryTypes> }
+  | { profile: 'swift-test'; store: NodeHistoryStore<SwiftTestHistoryTypes> }
 
 /**
  * Holds the stores of every history profile (test, server, chrome-extension, script and rust-test) under one learning directory and resolves a study id to the store whose folder holds it, so the workspace, resources, MCP and deletion ask one place. It also wires the shared admission: each store counts the other profiles' histories and the saved studies together under the one storage lock, so a test, a server, a script and a browser save race for the same last place and one wins.
@@ -90,6 +97,7 @@ export class NodeHistoryRepository {
   readonly scriptHistories: NodeHistoryStore<NodeScriptHistoryTypes>
   readonly rustTestHistories: NodeHistoryStore<RustTestHistoryTypes>
   readonly rustBinHistories: NodeHistoryStore<RustBinHistoryTypes>
+  readonly swiftTestHistories: NodeHistoryStore<SwiftTestHistoryTypes>
   /** Every store with its profile, in the order histories resolve and count; the one list admission, listing and resolving walk. */
   private readonly stores: readonly ResolvedNodeHistory[]
 
@@ -161,6 +169,15 @@ export class NodeHistoryRepository {
       writerJudge,
       (places) => this.countOtherThan(this.rustBinHistories, places),
     )
+    this.swiftTestHistories = new NodeHistoryStore(
+      swiftTestStorageDescriptor,
+      learningDirectory,
+      workspaceKey,
+      capacity,
+      savedArtifactCount,
+      writerJudge,
+      (places) => this.countOtherThan(this.swiftTestHistories, places),
+    )
     this.stores = [
       { profile: 'node-test', store: this.testHistories },
       { profile: 'node-server', store: this.serverHistories },
@@ -168,6 +185,7 @@ export class NodeHistoryRepository {
       { profile: 'node-script', store: this.scriptHistories },
       { profile: 'rust-test', store: this.rustTestHistories },
       { profile: 'rust-bin', store: this.rustBinHistories },
+      { profile: 'swift-test', store: this.swiftTestHistories },
     ]
   }
 
@@ -198,8 +216,15 @@ export class NodeHistoryRepository {
    * @example (await repository.list()).map((summary) => summary.profile) // => ['node-server', 'node-test']
    */
   async list(): Promise<NodeHistorySummary[]> {
-    const { tests, servers, extensions, scripts, rustTests, rustBins } =
-      await this.listByProfile()
+    const {
+      tests,
+      servers,
+      extensions,
+      scripts,
+      rustTests,
+      rustBins,
+      swiftTests,
+    } = await this.listByProfile()
     return [
       ...tests,
       ...servers,
@@ -207,6 +232,7 @@ export class NodeHistoryRepository {
       ...scripts,
       ...rustTests,
       ...rustBins,
+      ...swiftTests,
     ].sort((left, right) =>
       right.createdAt === left.createdAt
         ? left.studyId.localeCompare(right.studyId)
@@ -227,19 +253,36 @@ export class NodeHistoryRepository {
     scripts: NodeScriptHistorySummary[]
     rustTests: RustTestHistorySummary[]
     rustBins: RustBinHistorySummary[]
+    swiftTests: SwiftTestHistorySummary[]
     unavailable: Array<{ profile: NodeHistoryProfile; error: unknown }>
   }> {
-    const [tests, servers, extensions, scripts, rustTests, rustBins] =
-      await Promise.allSettled([
-        this.testHistories.list(),
-        this.serverHistories.list(),
-        this.extensionHistories.list(),
-        this.scriptHistories.list(),
-        this.rustTestHistories.list(),
-        this.rustBinHistories.list(),
-      ])
+    const [
+      tests,
+      servers,
+      extensions,
+      scripts,
+      rustTests,
+      rustBins,
+      swiftTests,
+    ] = await Promise.allSettled([
+      this.testHistories.list(),
+      this.serverHistories.list(),
+      this.extensionHistories.list(),
+      this.scriptHistories.list(),
+      this.rustTestHistories.list(),
+      this.rustBinHistories.list(),
+      this.swiftTestHistories.list(),
+    ])
     // Only when no profile could be listed does the listing fail, with the first profile's cause.
-    const settled = [tests, servers, extensions, scripts, rustTests, rustBins]
+    const settled = [
+      tests,
+      servers,
+      extensions,
+      scripts,
+      rustTests,
+      rustBins,
+      swiftTests,
+    ]
     if (
       tests.status === 'rejected' &&
       settled.every((result) => result.status === 'rejected')
@@ -253,6 +296,7 @@ export class NodeHistoryRepository {
         ['node-script', scripts],
         ['rust-test', rustTests],
         ['rust-bin', rustBins],
+        ['swift-test', swiftTests],
       ]
     return {
       tests: tests.status === 'fulfilled' ? tests.value : [],
@@ -261,6 +305,7 @@ export class NodeHistoryRepository {
       scripts: scripts.status === 'fulfilled' ? scripts.value : [],
       rustTests: rustTests.status === 'fulfilled' ? rustTests.value : [],
       rustBins: rustBins.status === 'fulfilled' ? rustBins.value : [],
+      swiftTests: swiftTests.status === 'fulfilled' ? swiftTests.value : [],
       unavailable: failures.flatMap(([profile, settled]) =>
         settled.status === 'rejected'
           ? [{ profile, error: settled.reason }]
@@ -294,7 +339,7 @@ export class NodeHistoryRepository {
   }
 
   /**
-   * Resolves a study id across all six non-browser stores only when at most one store holds a folder for it.
+   * Resolves a study id across all non-browser stores only when at most one store holds a folder for it.
    * Triggered by removal requests that omit a profile so duplicate study ids across stores are refused instead of deleting the wrong profile.
    * @param studyId - Candidate history study id.
    * @returns `found` with the sole matching store, `missing` when none matches, or `ambiguous` with every matching profile.

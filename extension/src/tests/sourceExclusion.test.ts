@@ -65,3 +65,33 @@ test('sourceExclusion with includeComponents still enforces hidden, generated, C
     cases.map(([, expected]) => expected),
   )
 })
+
+// Protects: a live explanation of Swift code can cite its sources, `Lock.swift` included, while Swift files named for the secrets they hold stay closed.
+test('Swift files are citable sources, except those named for secrets or lying in hidden and generated folders', () => {
+  // Arrange
+  const paths = [
+    'hud/BorderGlow.swift',
+    'hud/Lock.swift',
+    'App/SecretsManager.swift',
+    'App/AppSecrets.swift',
+    'App/awsCredentials.swift',
+    '.build/checkouts/Dep.swift',
+    'node_modules/pkg/ios/View.swift',
+    'src/lock.ts',
+  ]
+
+  // Act
+  const exclusions = paths.map((path) => [path, sourceExclusion(path)])
+
+  // Assert
+  assert.deepEqual(exclusions, [
+    ['hud/BorderGlow.swift', undefined],
+    ['hud/Lock.swift', undefined],
+    ['App/SecretsManager.swift', undefined],
+    ['App/AppSecrets.swift', 'sensitive-name'],
+    ['App/awsCredentials.swift', 'sensitive-name'],
+    ['.build/checkouts/Dep.swift', 'hidden-path'],
+    ['node_modules/pkg/ios/View.swift', 'generated-or-dependency'],
+    ['src/lock.ts', 'lockfile'],
+  ])
+})

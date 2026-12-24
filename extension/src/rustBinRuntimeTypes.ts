@@ -1,4 +1,5 @@
 import type { StudyError } from './errors'
+import type { ConfirmedLldbRunState } from './lldbRunTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type {
@@ -12,16 +13,7 @@ import type {
  * States of a live `rust-bin` run:
  * `preparing` → `confirming` → `building` → `running` ⇄ `paused` / `learner-paused` → `ended` (binary exited naturally via DAP `exited`), `failed`, or `stopped`.
  */
-export type RustBinState =
-  | 'preparing'
-  | 'confirming'
-  | 'building'
-  | 'running'
-  | 'paused'
-  | 'learner-paused'
-  | 'ended'
-  | 'stopped'
-  | 'failed'
+export type RustBinState = ConfirmedLldbRunState
 
 /** Terminal states where a `rust-bin` run has finished (used by history sealing and Save). */
 export const RUST_BIN_ENDED_STATES: ReadonlySet<RustBinState> = new Set([

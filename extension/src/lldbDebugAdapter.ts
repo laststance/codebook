@@ -17,11 +17,14 @@ import {
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { isUnchangedFile } from './utils/isUnchangedFile'
+import type { LldbTestEntry } from './utils/lldbBreakpointTables'
+import type { LldbRunProfile } from './utils/lldbRunWords'
 import {
   LldbSessionGate,
   type LldbGateNotice,
   type LldbGateStop,
 } from './utils/lldbSessionGate'
+import { type HeldLldbRequest, LldbTestScope } from './utils/lldbTestScope'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
@@ -61,14 +64,20 @@ const REFUSED_REQUESTS = new Set(['restart', 'attach'])
 const RUNS_ONCE =
   'Codebook runs the test once; start a new Codebook run to run it again.'
 
+/** How a refusal names the run: a Rust binary's session has always read as `rust-test`. */
+function runNameOf(profile: LldbRunProfile | undefined): string {
+  return profile === 'swift-test' ? profile : 'rust-test'
+}
+
 /** The answer to a `launch` that arrives after the owner admitted a stop or a failure of the run: no test is started for a run that ended. */
-const LAUNCH_AFTER_END =
-  'This Codebook rust-test run ended before its test was launched; nothing ran. Start a new run from Codebook.'
+function launchAfterEnd(profile: LldbRunProfile | undefined): string {
+  return `This Codebook ${runNameOf(profile)} run ended before its test was launched; nothing ran. Start a new run from Codebook.`
+}
 
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
-  /** Which Rust run profile registered this launch (`'rust-test'` by default). */
-  runProfile?: 'rust-test' | 'rust-bin'
+  /** Which run profile registered this launch (`'rust-test'` by default). */
+  runProfile?: LldbRunProfile
   workspace: string
   sessionName: string
   lldbDapExecutable: string
@@ -86,6 +95,18 @@ export type ExpectedLldbLaunch = {
   initCommands: readonly string[]
   /** The stops Codebook declared: the editor's `configurationDone`, which lets the test run, reaches `lldb-dap` only once each is bound in its own file on its own line ({@link LldbSessionGate.launchVerdict}); none by default. */
   declaredStops?: readonly LldbGateStop[]
+  /** Keeps the declared stops to one test of a program that runs many ({@link LldbTestScope}); without it every declared stop is armed from the start. */
+  testScope?: {
+    entry: LldbTestEntry
+    /** The program reached the test; `functionName` is the function that holds the test's body. */
+    onEntered(functionName: string): void
+    /** A declared stop was hit on a thread that does not hold the test's body, while another one does; it was not shown. */
+    onUnattributedHit(stopIndex: number): void
+    /** Whether the learner has a breakpoint of their own on the line of this stop. */
+    hasLearnerBreakpoint(stopIndex: number): boolean
+  }
+  /** Rewrites the debugger's text of a value before anyone reads it ({@link readableSwiftValue}); without it a value stays as `lldb-dap` wrote it. */
+  readableValue?(value: string, type: string | undefined): string
   /** Hears each editor request the adapter does not refuse, before it goes on to `lldb-dap`; a refused one ({@link InlineLldbDebugAdapter.refusalOf}, a Codebook `continue` the gate refused) is never heard. */
   onDapRequest?(message: DebugProtocol.Request): void
   /** Hears what the session's gate decided (a pause, its end, the outcome of Codebook's `continue`, a withdrawn stop, the launch verdict), synchronously, in the order of the messages that caused it, before each message goes on. */
@@ -364,6 +385,48 @@ function editorMessageOf(
   return nextEvent
 }
 
+/**
+ * Gives an answer to `variables` or `evaluate` with every value's text rewritten; any other message as it is.
+ * Called by {@link InlineLldbDebugAdapter} for each message when the launch names a rewriting.
+ * @param message - A message of `lldb-dap`.
+ * @param readableValue - The rewriting of the launch's language.
+ * @returns The message to hand on.
+ * @example withReadableValues(answer, readableSwiftValue) // `{ value: 'nil nil' }` reads `{ value: 'nil' }`
+ */
+function withReadableValues(
+  message: DebugProtocol.ProtocolMessage,
+  readableValue: NonNullable<ExpectedLldbLaunch['readableValue']>,
+): DebugProtocol.ProtocolMessage {
+  if (message.type !== 'response') return message
+  const response = message as DebugProtocol.Response
+  if (!response.success) return message
+  if (response.command === 'variables') {
+    const body = response.body as
+      DebugProtocol.VariablesResponse['body'] | undefined
+    if (!Array.isArray(body?.variables)) return message
+    const variables = body.variables.map((variable) => ({
+      ...variable,
+      value: readableValue(variable.value, variable.type),
+    }))
+    const readable: DebugProtocol.Response = {
+      ...response,
+      body: { ...body, variables },
+    }
+    return readable
+  }
+  if (response.command !== 'evaluate') return message
+  const body = response.body as
+    DebugProtocol.EvaluateResponse['body'] | undefined
+  // A Debug Console command answers with text of its own and no type.
+  if (typeof body?.result !== 'string' || body.type === undefined)
+    return message
+  const readable: DebugProtocol.Response = {
+    ...response,
+    body: { ...body, result: readableValue(body.result, body.type) },
+  }
+  return readable
+}
+
 /** Canonicalizes a path best-effort via `realpathSync` for workspace ownership checks. */
 function tryCanonicalPath(target: string): string {
   try {
@@ -414,7 +477,7 @@ function validateLaunchConfiguration(
   }
   if (!matchesRegisteredLaunch(config, expected))
     throw new Error(
-      'codebook-lldb launch configuration did not match the registered Codebook rust-test launch.',
+      `codebook-lldb launch configuration did not match the registered Codebook ${runNameOf(expected.runProfile)} launch.`,
     )
   if (session.workspaceFolder) {
     const folderReal = tryCanonicalPath(session.workspaceFolder.uri.fsPath)
@@ -443,6 +506,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private readonly gate: LldbSessionGate
   /** The editor's `configurationDone`, held until the gate decides it ({@link InlineLldbDebugAdapter.settleHeldConfigurationDone}). */
   private heldConfigurationDone?: DebugProtocol.Request
+  /** Between `lldb-dap` and the gate when the launch belongs to one test of many. */
+  private readonly testScope?: LldbTestScope
 
   constructor(
     private readonly proc: SpawnedLldbProcess,
@@ -459,11 +524,25 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         identity: expected.programIdentity,
       },
     )
+    if (expected.testScope)
+      this.testScope = new LldbTestScope({
+        stops: expected.declaredStops ?? [],
+        ...expected.testScope,
+        send: (request) => this.proc.writeStdin(encodeDapMessage(request)),
+        deliver: (message) => this.deliverMessage(message),
+        takeHeldRequest: (held) => this.takeHeldRequest(held),
+        currentPause: () => this.gate.currentPause(),
+        mayPassUnseenStop: () => this.gate.mayPassUnseenStop(),
+        onWithdrawn: () => this.settleHeldConfigurationDone(),
+        fail: (reason) => this.failStream(reason),
+      })
     this.proc.onStdout((chunk) => this.consumeStdout(chunk))
     this.proc.onStderr(() => undefined)
-    this.proc.onExit((code, signal) =>
-      this.expected.onAdapterExit(code, signal),
-    )
+    this.proc.onExit((code, signal) => {
+      // No answer comes any more.
+      this.testScope?.dispose()
+      this.expected.onAdapterExit(code, signal)
+    })
     this.proc.onError(() => this.expected.onAdapterExit(null, null))
   }
 
@@ -482,6 +561,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
    * @example this.handleRequest({ seq: 9, type: 'request', command: 'next', arguments: { threadId: 1 } }) // forwarded; the pause is reserved until lldb-dap answers
    */
   private handleRequest(request: DebugProtocol.Request): void {
+    // Nothing may move the program while the test scope judges a stop; the request comes to `takeHeldRequest` right after.
+    if (this.testScope?.holdsBack(request)) return
     const refusal = this.refusalOf(request)
     // A refused request never reaches lldb-dap, and the owner never counts it as sent.
     if (refusal) {
@@ -504,9 +585,20 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       return
     }
     this.expected.onDapRequest?.(admission.request)
-    this.proc.writeStdin(encodeDapMessage(admission.request))
+    this.proc.writeStdin(
+      encodeDapMessage(
+        this.testScope?.admitRequest(admission.request) ?? admission.request,
+      ),
+    )
     // A request that ends the session refuses a held `configurationDone` at once.
     this.settleHeldConfigurationDone()
+  }
+
+  /** Takes a request that waited while a stop was judged: it is refused when it belongs to a pause that is over ({@link LldbSessionGate.refusalOfHeld}), else it is taken as if it arrived now. Called by {@link LldbTestScope}. */
+  private takeHeldRequest({ request, madeAt }: HeldLldbRequest): void {
+    const refusal = this.gate.refusalOfHeld(request, madeAt)
+    if (refusal === undefined) this.handleRequest(request)
+    else this.answerWithError(request, refusal)
   }
 
   /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies both `programIdentity` and `cwdIdentity` synchronously before forwarding. */
@@ -567,6 +659,15 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       ? { kind: 'ended' as const }
       : this.gate.launchVerdict()
     if (verdict.kind === 'pending') return
+    // Every stop is bound: those of one test are taken back before the program's other tests run.
+    if (
+      verdict.kind === 'released' &&
+      this.testScope &&
+      !this.testScope.isReadyToRun()
+    ) {
+      this.testScope.withdrawStops()
+      return
+    }
     this.heldConfigurationDone = undefined
     if (verdict.kind !== 'ended') this.expected.onGateNotice?.(verdict)
     if (verdict.kind === 'released') {
@@ -595,7 +696,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     if (REFUSED_REQUESTS.has(request.command)) return RUNS_ONCE
     if (request.command !== 'launch') return undefined
     if (this.gate.targetEvidence().target !== 'not-launched') return RUNS_ONCE
-    return this.expected.isStopAdmitted() ? LAUNCH_AFTER_END : undefined
+    return this.expected.isStopAdmitted()
+      ? launchAfterEnd(this.expected.runProfile)
+      : undefined
   }
 
   /**
@@ -745,6 +848,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private closeToEditor(): void {
     if (this.disposed) return
     this.disposed = true
+    this.testScope?.dispose()
     this.emitter.dispose()
   }
 
@@ -831,13 +935,22 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.expected.onProtocolFailure(reason)
   }
 
-  /** Hands one message of `lldb-dap` to the gate and the owner, decides a held `configurationDone` it made decidable, then passes it to the editor. */
+  /** Reads one message of `lldb-dap` and hands it on, through the test scope when there is one. */
   private dispatchIncoming(rawBody: string): void {
     const parsed = parseDapBody(rawBody)
     if (typeof parsed === 'string') {
       this.failStream(parsed)
       return
     }
+    const readable = this.expected.readableValue
+      ? withReadableValues(parsed, this.expected.readableValue)
+      : parsed
+    if (this.testScope) this.testScope.receive(readable)
+    else this.deliverMessage(readable)
+  }
+
+  /** Hands one message of `lldb-dap` to the gate and the owner, decides a held `configurationDone` it made decidable, then passes it to the editor. */
+  private deliverMessage(parsed: DebugProtocol.ProtocolMessage): void {
     const notices = this.gate.observe(parsed)
     if (parsed.type === 'event')
       this.expected.onDapEvent(parsed as DebugProtocol.Event)

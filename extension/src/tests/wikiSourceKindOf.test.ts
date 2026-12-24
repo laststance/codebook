@@ -300,10 +300,10 @@ test('code that handles secrets stays a source of the Wiki', () => {
   assert.deepEqual([...kinds], ['source'])
 })
 
-// Value: protects=live explanations accept exactly the sources they accepted; fails_when=Swift or a script becomes citable for a run Codebook cannot make; no_claim=the message of the refusal
-test('sources of live explanations do not gain Swift or shell files', () => {
+// Value: protects=live explanations accept only the sources of languages Codebook can run; fails_when=a script becomes citable for a run Codebook cannot make; no_claim=the message of the refusal
+test('sources of live explanations do not gain shell files', () => {
   // Act
-  const exclusions = ['hud/BorderGlow.swift', 'scripts/build.sh', 'scripts/dw']
+  const exclusions = ['sounds/synth.py', 'scripts/build.sh', 'scripts/dw']
     // The switch of the live source catalog.
     .map((path) => sourceExclusion(path, { includeComponents: true }))
 

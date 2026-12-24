@@ -56,7 +56,7 @@ async function readPackaged(relativePath: string): Promise<string> {
 }
 
 // Value: protects=the Next library help is gated on API 1.36 and tells the chat the root-library packageRoot "." rule, the direct-dependency rule and the confirmation wait; fails_when=a sentence a chat needs to declare the route leaves the help; no_claim=that a run succeeds
-test('the Next library help gates on API 1.36 and tells the chat to keep polling confirming', async (context) => {
+test('the Next library help gates on API 1.36 and tells the chat to keep reading while the editor asks', async (context) => {
   // Arrange
   const library = await readLibraryHelp(context)
   // Act / Assert
@@ -67,7 +67,7 @@ test('the Next library help gates on API 1.36 and tells the chat to keep polling
   assert.ok(library.whenToUse.includes('lists the library'))
   assert.ok(
     library.phase.includes(
-      'keep polling the run resource while it reads confirming',
+      'keep reading the run resource with `waitSeconds: 45` while it reads confirming',
     ),
   )
   assert.ok(library.whatRuns.join(' ').includes('next dev --webpack'))
@@ -166,7 +166,7 @@ test('the README and AGENTS.md document the Next library route', async () => {
   const agents = await readFile(join(__dirname, '../../../AGENTS.md'), 'utf8')
   // Act / Assert
   for (const phrase of [
-    'with **MCP API 1.61**',
+    'with **MCP API 1.62**',
     'Run the Example on the checked-out library (MCP API 1.36)',
     "the Example's own `next dev --webpack`",
     '`library-needs-package-root`',

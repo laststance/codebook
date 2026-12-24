@@ -716,3 +716,105 @@ test('an aborted pause stops reading variables', async () => {
   assert.equal(failure.message, 'the learner resumed')
   assert.deepEqual(requested, [1])
 })
+
+// Protects from: a declared value read as unavailable, or as the hidden one, because the function has two bindings of its name (`let scale = max(1, scale)`).
+test('of two bindings of one name the one the stopped line reads is given, also for a path below it', async () => {
+  // Arrange
+  const local = (name: string, value: string, reference = 0) => ({
+    name,
+    value,
+    type: 'Int',
+    variablesReference: reference,
+  })
+  const lists: Record<number, ReturnType<typeof local>[]> = {
+    1: [
+      local('scale @ Glow.swift:147', '0'),
+      local('scale @ Glow.swift:148', '2'),
+      local('order @ Glow.swift:150', '{…}', 2),
+      local('order @ Glow.swift:149', '{…}', 3),
+      local('early @ Glow.swift:140', '1'),
+      local('early @ Glow.swift:160', 'garbage'),
+      local('mixed @ Glow.swift:3', '1'),
+      local('mixed @ macros.swift:9', '2'),
+      local('late @ Glow.swift:158', '1'),
+      local('late @ Glow.swift:159', '2'),
+      local('onTheLine @ Glow.swift:141', '12'),
+      local('onTheLine @ Glow.swift:157', '5'),
+    ],
+    2: [local('total', '50')],
+    3: [local('total', '10')],
+  }
+  const required = (path: string) => ({
+    path,
+    mode: 'value' as const,
+    required: true,
+  })
+  const inspectAt = (stopLine?: number) =>
+    inspectRustVariables(
+      async (reference) => lists[reference] ?? [],
+      [{ name: 'Locals', variablesReference: 1, expensive: false }],
+      ['scale', 'order.total', 'early', 'mixed', 'late', 'onTheLine'].map(
+        required,
+      ),
+      new AbortController().signal,
+      undefined,
+      undefined,
+      stopLine === undefined
+        ? undefined
+        : { line: stopLine, path: 'hud/Glow.swift' },
+    )
+
+  // Act
+  const atTheStop = await inspectAt(157)
+  const withoutALine = await inspectAt()
+
+  // Assert
+  assert.deepEqual(
+    atTheStop.facts.map(({ path, display }) => `${path} = ${display}`),
+    ['scale = 2', 'order.total = 50', 'early = 1'],
+  )
+  assert.deepEqual(atTheStop.unavailable, [
+    'value:mixed',
+    'value:late',
+    'value:onTheLine',
+  ])
+  assert.deepEqual(withoutALine.facts, [])
+})
+
+// Protects from: a value of the wrong binding, chosen because a macro's line numbers were compared with the stopped file's.
+test('two bindings that a macro of another file made are not told apart by the stopped line', async () => {
+  // Arrange
+  const local = (name: string, value: string) => ({
+    name,
+    value,
+    type: 'i32',
+    variablesReference: 0,
+  })
+
+  // Act
+  const result = await inspectRustVariables(
+    async () => [
+      local('n @ macros.rs:4', '1'),
+      local('n @ macros.rs:20', '2'),
+      local('kept @ main.rs:3', '1'),
+      local('kept @ main.rs:4', '2'),
+    ],
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    ['n', 'kept'].map((path) => ({
+      path,
+      mode: 'value' as const,
+      required: true,
+    })),
+    new AbortController().signal,
+    undefined,
+    undefined,
+    { line: 10, path: 'src/main.rs' },
+  )
+
+  // Assert
+  assert.deepEqual(result.unavailable, ['value:n'])
+  assert.deepEqual(
+    result.facts.map(({ path, display }) => `${path} = ${display}`),
+    ['kept = 2'],
+  )
+})

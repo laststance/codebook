@@ -16,6 +16,10 @@ import type {
   RustTestHistorySummary,
   RustTestHistoryTypes,
 } from '../rustTestHistoryTypes'
+import type {
+  SwiftTestHistorySummary,
+  SwiftTestHistoryTypes,
+} from '../swiftTestHistoryTypes'
 
 import {
   adaptServerReplay,
@@ -25,7 +29,8 @@ import { buildServerReplayModel } from './buildServerReplayModel'
 import { wordNodeCaptureReason } from './wordNodeCaptureReason'
 
 /** The profile whose words a node run replay's capture reasons are read in. */
-type RunReplayProfile = 'node-server' | 'node-script' | 'rust-test' | 'rust-bin'
+type RunReplayProfile =
+  'node-server' | 'node-script' | 'rust-test' | 'rust-bin' | 'swift-test'
 
 /** Words a stored capture reason for a node run replay's surfaces, by the one rule a test replay's reasons follow (controls and line breaks gone, one bounded line). */
 function wordServerCaptureReason(
@@ -161,8 +166,24 @@ export function presentRustBinHistory(
 }
 
 /**
+ * Reads a verified Swift test history once into the replay presentation used by `StudyWorkspace`.
+ * Called by `ReplayOpening` when opening a `swift-test` replay.
+ *
+ * @param history - Verified `swift-test` history read from `NodeHistoryStore`.
+ * @param summary - Summary for learning coverage verdict, or `undefined`.
+ * @returns Adapted replay presentation.
+ * @example const replay = presentSwiftTestHistory(history, summary)
+ */
+export function presentSwiftTestHistory(
+  history: HistoryIndexOf<SwiftTestHistoryTypes>,
+  summary: SwiftTestHistorySummary | undefined,
+): ServerReplayPresentation {
+  return presentEndClosedHistory(history, summary)
+}
+
+/**
  * Presents a history whose `end` closes its replay (a script's, a Rust test's or a Rust binary's): the model with its verdicts and every capture reason worded for its profile; such a run has no response, so it has no no-response reason.
- * Called by {@link presentScriptHistory}, {@link presentRustTestHistory} and {@link presentRustBinHistory}.
+ * Called by {@link presentScriptHistory}, {@link presentRustTestHistory}, {@link presentRustBinHistory} and {@link presentSwiftTestHistory}.
  * @param history - The verified history.
  * @param summary - Its summary, for the learning verdict.
  * @returns The presentation.
@@ -172,11 +193,13 @@ function presentEndClosedHistory(
   history:
     | HistoryIndexOf<NodeScriptHistoryTypes>
     | HistoryIndexOf<RustTestHistoryTypes>
-    | HistoryIndexOf<RustBinHistoryTypes>,
+    | HistoryIndexOf<RustBinHistoryTypes>
+    | HistoryIndexOf<SwiftTestHistoryTypes>,
   summary:
     | NodeScriptHistorySummary
     | RustTestHistorySummary
     | RustBinHistorySummary
+    | SwiftTestHistorySummary
     | undefined,
 ): ServerReplayPresentation {
   const model = buildServerReplayModel(history, {

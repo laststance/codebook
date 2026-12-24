@@ -334,7 +334,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
 
     // Assert
-    assert.match(instructions, /^API 1\.61\. /)
+    assert.match(instructions, /^API 1\.62\. /)
     assert.match(
       instructions,
       /Since API 1\.8 a node-test run reads demonstrated/,
@@ -374,7 +374,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,
-      /node-test, node-server, node-script, rust-test, rust-bin or chrome-extension/,
+      /node-test, node-server, node-script, rust-test, rust-bin, swift-test or chrome-extension/,
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,

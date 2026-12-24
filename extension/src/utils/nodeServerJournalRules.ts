@@ -17,6 +17,10 @@ import type {
   RustTestHistoryEntry,
   RustTestHistoryHeader,
 } from '../rustTestHistorySchemas'
+import type {
+  SwiftTestHistoryEntry,
+  SwiftTestHistoryHeader,
+} from '../swiftTestHistorySchemas'
 
 import { headerFormatHasSignIn } from './nodeServerHistoryHeaderFormat'
 
@@ -196,10 +200,35 @@ export function acceptRustBinEntry(
   })
 }
 
+/**
+ * Applies the swift-test journal's ordering rules to the next entry, the same as a rust-test journal's.
+ * Called by {@link SwiftTestHistoryWriter}, the incremental scan and the full read.
+ * @param progress - What the entries before this one established; updated only when the entry is accepted.
+ * @param entry - The next parsed entry.
+ * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
+ * @throws When the entry breaks an ordering rule.
+ * @example acceptSwiftTestEntry(progress, targetEntry, header) // progress.hasRustTarget => true
+ */
+export function acceptSwiftTestEntry(
+  progress: NodeServerJournalProgress,
+  entry: SwiftTestHistoryEntry,
+  header: Pick<SwiftTestHistoryHeader, 'declaredStops'>,
+): void {
+  acceptOrderedEntry(progress, entry, SWIFT_TEST_SUBJECT, () => {
+    const rule = SWIFT_TEST_ENTRY_RULES[entry.type] as (
+      progress: NodeServerJournalProgress,
+      entry: SwiftTestHistoryEntry,
+      header: RuleHeader,
+    ) => void
+    rule(progress, entry, header)
+  })
+}
+
 const SERVER_SUBJECT = 'Node server history'
 const SCRIPT_SUBJECT = 'Node script history'
 const RUST_TEST_SUBJECT = 'Rust test history'
 const RUST_BIN_SUBJECT = 'Rust binary history'
+const SWIFT_TEST_SUBJECT = 'Swift test history'
 
 /** The checks every profile shares before an entry's own rule: nothing after `end`, consecutive sequences, time that never goes back; then the entry's rule, then the progress moves on. */
 function acceptOrderedEntry(
@@ -459,7 +488,7 @@ function assertConsistentRustEndStops(
   }
 }
 
-/** Shared target + end rules for Rust run journals (`rust-test` and `rust-bin`). */
+/** Shared target + end rules for the journals of runs under `codebook-lldb` (`rust-test`, `rust-bin` and `swift-test`). */
 function rustEndClosedEntryRules(subject: string, runNoun: 'test' | 'binary') {
   return {
     ...endClosedEvidenceRules(subject),
@@ -510,6 +539,15 @@ const RUST_BIN_ENTRY_RULES: {
     header: RuleHeader,
   ) => void
 } = rustEndClosedEntryRules(RUST_BIN_SUBJECT, 'binary')
+
+/** The rules for the swift-test journal: those of a rust-test journal. */
+const SWIFT_TEST_ENTRY_RULES: {
+  [Type in SwiftTestHistoryEntry['type']]: (
+    progress: NodeServerJournalProgress,
+    entry: Extract<SwiftTestHistoryEntry, { type: Type }>,
+    header: RuleHeader,
+  ) => void
+} = rustEndClosedEntryRules(SWIFT_TEST_SUBJECT, 'test')
 
 /** Checks one `stop` entry against the declared stops, the stop limit, the hit count and its `source` entry, and counts it. */
 function acceptCountedStop(

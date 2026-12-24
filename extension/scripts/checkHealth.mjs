@@ -94,6 +94,17 @@ const TIMINGS_FILE = 'test-timings.json'
 /** How many names a refusal lists before "and N more". */
 const SHOWN_NAME_LIMIT = 5
 
+/** The heap of the c8 process in MB. It merges the dumps of every test process at once: 1,502 files took more than Node's default of about 4,000 MB, and the finished suite ended as an aborted one (Cycle 0194). */
+const COVERAGE_HEAP_MB = 8192
+
+/** The start of every c8 command line: its own heap, which c8 does not hand to the test processes it starts, and its program. @example coverageProducer() // => ['--max-old-space-size=8192', '/repo/extension/node_modules/c8/bin/c8.js'] */
+function coverageProducer() {
+  return [
+    `--max-old-space-size=${COVERAGE_HEAP_MB}`,
+    requireFromExtension.resolve('c8/bin/c8.js'),
+  ]
+}
+
 /** Hashes a text file with CRLF read as LF, so a Windows checkout names the same bytes as the reference. @example await hashText('/repo/.node-version') // => 'd9f31874…' */
 async function hashText(path) {
   const text = (await readFile(path, 'utf8')).replaceAll('\r\n', '\n')
@@ -420,7 +431,7 @@ async function runSuite(output, tests) {
   const coverage = join(output, 'coverage'),
     report = join(output, 'suite.tap')
   const { code, signal } = await runChild(process.execPath, [
-    requireFromExtension.resolve('c8/bin/c8.js'),
+    ...coverageProducer(),
     '--all',
     '--reporter=json',
     `--reports-dir=${coverage}`,
@@ -835,7 +846,7 @@ async function measureMerge(reference, output, { folder, compare, format }) {
   for (const dump of shards.dumps)
     await copyFile(dump.path, join(raw, dump.name), constants.COPYFILE_EXCL)
   const { code, signal } = await runChild(process.execPath, [
-    requireFromExtension.resolve('c8/bin/c8.js'),
+    ...coverageProducer(),
     'report',
     '--all',
     '--reporter=json',

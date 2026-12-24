@@ -1,3 +1,4 @@
+import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
 import type { NodeScriptState, NodeScriptView } from '../nodeScriptRuntimeTypes'
 
 import {
@@ -84,6 +85,9 @@ export function projectNodeScriptState(input: NodeScriptProjectionInput) {
         ...view.heldPause,
         reason: input.sanitize(view.heldPause.reason),
       },
+      ...(continueArguments && {
+        beforeContinuing: EXPLAIN_STOP_BEFORE_CONTINUING,
+      }),
       continueArguments,
       end: view.end,
       captureCount: view.captures.length,

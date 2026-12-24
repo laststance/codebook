@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { StudyError } from '../errors'
+import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
@@ -506,6 +507,163 @@ test('a captured stop hit again is removed and resumed without a pause', async (
     [4],
   )
 })
+
+/** Whose stop the reader is told of while a session's stop is read. */
+const isCodebooksStop = (): boolean =>
+  codebookStopLedger.isCodebookCausedStop('lldb-session-1')
+
+/** Pauses the test at a declared stop's line and gives whose stop it is in the same turn, as the editor hears of it. */
+function ownerAtArrival(
+  harness: Awaited<ReturnType<typeof rustDebugger>>,
+  stop: CheckedRustStop,
+): 'codebook' | 'learner' {
+  const dap = dapOf(harness)
+  dap.stop(
+    { path: STOP_FILE, line: stop.line, column: 9, name: 'closest_match' },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, stop.line)],
+  )
+  return isCodebooksStop() ? 'codebook' : 'learner'
+}
+
+// Protects from: the paused file taking the keyboard from the chat at the first stop of a run, because the editor opens it while Codebook still reads the stop's values.
+for (const runProfile of ['rust-test', 'rust-bin'] as const)
+  test(`the first stop of a ${runProfile} run, and the one after Codebook's continue, are Codebook's from the moment the editor hears of them`, async () => {
+    // Arrange
+    codebookStopLedger.reset()
+    const harness = await rustDebugger()
+    harness.input.runProfile = runProfile
+    await launchOf(harness)
+
+    // Act
+    const first = ownerAtArrival(harness, STOPS[0]!)
+    await waitUntil(() => harness.heard.declared.length === 1, 'the first stop')
+    await harness.debug.continuePause(harness.heard.declared[0]!.identity)
+    const second = ownerAtArrival(harness, STOPS[1]!)
+    await waitUntil(
+      () => harness.heard.declared.length === 2,
+      'the second stop',
+    )
+
+    // Assert
+    assert.deepEqual([first, second], ['codebook', 'codebook'])
+    assert.equal(isCodebooksStop(), true)
+  })
+
+// Protects from: a learner who continues or steps to a declared line and is left without the keyboard there.
+for (const command of ['continue', 'stepIn'])
+  test(`a declared stop the learner reaches with ${command} is theirs for the keyboard, and still read for the chat`, async () => {
+    // Arrange
+    codebookStopLedger.reset()
+    const harness = await rustDebugger()
+    await launchOf(harness)
+    await hitStop(harness, STOPS[0]!)
+
+    // Act
+    harness.learnerRequest(command, { threadId: 1 })
+    const atArrival = ownerAtArrival(harness, STOPS[1]!)
+    await waitUntil(
+      () => harness.heard.declared.length === 2,
+      'the second stop',
+    )
+
+    // Assert
+    assert.equal(atArrival, 'learner')
+    assert.equal(isCodebooksStop(), false)
+    assert.deepEqual(harness.heard.learner, [])
+  })
+
+// Protects from: the keyboard moving into a file at a line the program only passes, which Codebook captured before.
+test('a captured stop that the learner’s continue reaches again moves no keyboard', async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const harness = await rustDebugger()
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+
+  // Act
+  harness.learnerRequest('continue', { threadId: 1 })
+  const atArrival = ownerAtArrival(harness, STOPS[0]!)
+
+  // Assert
+  assert.equal(atArrival, 'codebook')
+})
+
+// Protects from: a learner's step, or a command in the Debug Console, running away because it ended on a line Codebook had captured before.
+for (const move of [
+  { command: 'next', args: { threadId: 1 } },
+  {
+    command: 'evaluate',
+    args: { expression: 'thread step-over', context: 'repl' },
+  },
+])
+  test(`a captured stop that the learner reaches with ${move.command} is their pause and is not continued`, async () => {
+    // Arrange
+    const harness = await rustDebugger()
+    await launchOf(harness)
+    await hitStop(harness, STOPS[0]!)
+    const dap = dapOf(harness)
+
+    // Act
+    harness.learnerRequest(move.command, move.args)
+    dap.event('continued', { threadId: 1 })
+    dap.stop(
+      { path: STOP_FILE, line: 18, column: 9, name: 'closest_match' },
+      'breakpoint',
+      [dap.breakpointId(STOP_FILE, 18)],
+    )
+    await waitUntil(
+      () => harness.heard.learner.at(-1)?.reason.includes('step') === true,
+      "the learner's pause",
+      2_000,
+    )
+
+    // Assert
+    assert.equal(
+      harness.heard.learner.at(-1)?.reason,
+      "The learner's own step or Debug Console command ended here; the pause is theirs, and Codebook does not resume it.",
+    )
+    assert.equal(dap.commands().includes('continue'), false)
+    assert.equal(harness.heard.declared.length, 1)
+  })
+
+// Protects from: a step the debugger refused, or a command before the learner's continue, turning a leftover hit into a pause.
+for (const before of ['a refused step', 'a command and a continue'] as const)
+  test(`a captured stop hit again after ${before} is passed`, async () => {
+    // Arrange
+    const harness = await rustDebugger()
+    await launchOf(harness)
+    await hitStop(harness, STOPS[0]!)
+    const dap = dapOf(harness)
+    if (before === 'a refused step') {
+      const slow = dap.holdFirst(({ command }) => command === 'next')
+      harness.learnerRequest('next', { threadId: 1 })
+      slow.release('error')
+      dap.event('continued', { threadId: 1 })
+    } else {
+      harness.learnerRequest('evaluate', { expression: 'p 1', context: 'repl' })
+      harness.learnerRequest('continue', { threadId: 1 })
+    }
+    const continues = (): number =>
+      dap.commands().filter((command) => command === 'continue').length
+    const continuesBefore = continues()
+
+    // Act
+    dap.stop(
+      { path: STOP_FILE, line: 18, column: 9, name: 'closest_match' },
+      'breakpoint',
+      [dap.breakpointId(STOP_FILE, 18)],
+    )
+    await waitUntil(
+      () => continues() > continuesBefore,
+      "Codebook's own continue",
+      2_000,
+    )
+
+    // Assert
+    assert.equal(harness.heard.declared.length, 1)
+    assert.deepEqual(harness.heard.learner, [])
+  })
 
 // protects=a continue that names an older pause is refused, so a late chat answer cannot resume a newer pause; fails_when=the generation is not compared; no_claim=the run's own refusal (tested with the run)
 test('a continue of a stale pause identity is refused', async () => {

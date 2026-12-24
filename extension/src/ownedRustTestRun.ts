@@ -6,7 +6,6 @@ import {
   RUST_TEST_RUN_TIMEOUT_MS,
   RUST_TEST_VERDICT_OUTPUT_MAX_BYTES,
 } from './constants'
-import { StudyError } from './errors'
 import type {
   OutputTerminalEditor,
   OutputTerminalPlacement,
@@ -27,6 +26,7 @@ import type {
 } from './utils/buildProcessTypes'
 import { buildAndVerifyRustTestBinary } from './utils/buildRustTestBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
+import { signalTreeBeforeDeadline } from './utils/ownedProcessTrees'
 import {
   parseRustTestOutput,
   type RustLibtestVerdict,
@@ -39,7 +39,6 @@ import type {
 import type { RunClock } from './utils/runningTimeLimit'
 import {
   checkProbedRustToolchain,
-  isRustStopFinished,
   settlesBeforeOnClock,
 } from './utils/rustRunShared'
 import type { CauseRoots } from './utils/sanitizeCause'
@@ -90,9 +89,8 @@ export class OwnedRustTestRun
     super(
       deps,
       {
+        runProfile: 'rust-test',
         runTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
-        subjectNoun: 'test',
-        failureCode: 'RUST_TEST_FAILED',
       },
       'preparing',
     )
@@ -238,19 +236,11 @@ export class OwnedRustTestRun
         : ['the preparation of the run did not end within the stop deadline']),
       ...debuggerStop.remainingProcesses,
     ]
-    const isFinished = isRustStopFinished(debuggerStop, remaining)
-    this.cleanupUnconfirmable = debuggerStop.unconfirmableProcesses ?? []
-    this.cleanupConfirmed = isFinished && this.cleanupUnconfirmable.length === 0
-    this.listeners.notify()
-    if (!isFinished)
-      throw new StudyError(
-        'RUST_TEST_FAILED',
-        `Codebook could not confirm that every process of the Rust test run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End the processes this message names, then stop the run again.`,
-        undefined,
-        undefined,
-        undefined,
-        { reason: 'cleanup-unconfirmed', remainingProcesses: remaining },
-      )
+    this.settleStop({
+      debuggerStop,
+      remaining,
+      unconfirmable: debuggerStop.unconfirmableProcesses ?? [],
+    })
   }
 
   private async endRemainingCargoTrees(
@@ -258,7 +248,9 @@ export class OwnedRustTestRun
   ): Promise<Array<{ program: string; tree: BuildProcess }>> {
     const live = this.cargoTrees.filter(({ tree }) => !tree.isTreeGone())
     await Promise.all(
-      live.map(({ tree }) => this.signalTreeBeforeDeadline(tree, deadlineAtMs)),
+      live.map(({ tree }) =>
+        signalTreeBeforeDeadline(tree, deadlineAtMs, this.deps.runClock),
+      ),
     )
     return live.filter(({ tree }) => !tree.isTreeGone())
   }

@@ -372,9 +372,14 @@ type FakeSourceBreakpoint = {
 /**
  * A fake editor with the real {@link LldbDebugAdapterHost} and {@link VscodeRustLldbDebugger} loaded against it: it starts sessions through the host's factory as VS Code does (`initialize`, `launch`, one `setBreakpoints` per file, `configurationDone`), keeps the breakpoints, and sends `setBreakpoints` again when a breakpoint is removed.
  * @param script - How the fake `lldb-dap` behaves.
+ * @param createDap - Makes the adapter process; a {@link FakeLldbDap} with the script by default.
  * @returns The editor, the host, each fake adapter process, and the loaded debugger module.
  */
-export async function fakeLldbEditor(script: FakeDapScript = {}) {
+export async function fakeLldbEditor(
+  script: FakeDapScript = {},
+  createDap = (environment: NodeJS.ProcessEnv, pid: number): FakeLldbDap =>
+    new FakeLldbDap(environment, script, pid),
+) {
   let factory: vscode.DebugAdapterDescriptorFactory | undefined
   const adapters: FakeLldbDap[] = []
   const editorEvents: DebugProtocol.ProtocolMessage[] = []
@@ -578,7 +583,7 @@ export async function fakeLldbEditor(script: FakeDapScript = {}) {
   )
   let nowMs = 0
   const spawner: LldbProcessSpawner = (_executable, environment) => {
-    const dap = new FakeLldbDap(environment, script, 4100 + adapters.length)
+    const dap = createDap(environment, 4100 + adapters.length)
     adapters.push(dap)
     return dap
   }
@@ -612,6 +617,14 @@ export async function fakeLldbEditor(script: FakeDapScript = {}) {
           new Location({ fsPath: path }, new Position(line - 1, 0)),
         ),
       )
+    },
+    /** Sends a file's breakpoints to the running session, as VS Code does when the learner changed one. */
+    sendBreakpointsOf: (path: string): void => {
+      if (activeSession) void sendBreakpointsOf(activeSession.adapter, path)
+    },
+    /** Sends a request of the learner to the running session, as a button of the debug toolbar does. */
+    learnerRequest: (command: string, args?: unknown): void => {
+      if (activeSession) void request(activeSession.adapter, command, args)
     },
   }
 }

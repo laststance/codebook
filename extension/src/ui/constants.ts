@@ -26,6 +26,7 @@ import { NODE_SERVER_REPLAY_TEXT } from '../utils/describeNodeServerReplay'
 import { NODE_TEST_REPLAY_TEXT } from '../utils/describeNodeTestReplay'
 import { RUST_BIN_REPLAY_TEXT } from '../utils/describeRustBinReplay'
 import { RUST_TEST_REPLAY_TEXT } from '../utils/describeRustTestReplay'
+import { SWIFT_TEST_REPLAY_TEXT } from '../utils/describeSwiftTestReplay'
 import type { ShortcutHelpEntry } from '../utils/installShortcutHelp'
 import { nodeReplayRecordingRefusal } from '../utils/studyRemovalMessages'
 const STUDY_FOCUS_MARGIN_PX = 4
@@ -70,6 +71,9 @@ const RUST_TEST_PLAYHEAD_SELECTOR =
 /** The shared slider while it shows a Rust binary replay: the page marks it with its profile, so a Rust binary replay's shortcut entries name a Rust binary replay. */
 const RUST_BIN_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="rust-bin"]'
+/** The shared slider while it shows a Swift test replay: the page marks it with its profile, so a Swift test replay's shortcut entries name a Swift test replay. */
+const SWIFT_TEST_PLAYHEAD_SELECTOR =
+  '#playhead[data-replay-family="test"][data-replay-profile="swift-test"]'
 /** The shared slider while it shows an Extension replay: the page marks it with its profile, so an Extension replay's shortcut entries name an Extension replay and never a test. */
 const EXTENSION_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="chrome-extension"]'
@@ -116,6 +120,13 @@ const RUST_BIN_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
     ...entry,
     context: 'Focused Rust binary replay timeline',
     selector: RUST_BIN_PLAYHEAD_SELECTOR,
+  }))
+/** The Swift test replay timeline's keys: the test replay's, under the Swift test replay's own name and slider. */
+const SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
+  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
+    ...entry,
+    context: 'Focused Swift test replay timeline',
+    selector: SWIFT_TEST_PLAYHEAD_SELECTOR,
   }))
 /** The Extension replay timeline's keys: the test replay's, under the Extension replay's own name and slider. */
 const EXTENSION_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
@@ -195,6 +206,7 @@ export const STUDY_SHORTCUTS: ShortcutHelpEntry[] = [
   ...SCRIPT_REPLAY_TIMELINE_SHORTCUTS,
   ...RUST_TEST_REPLAY_TIMELINE_SHORTCUTS,
   ...RUST_BIN_REPLAY_TIMELINE_SHORTCUTS,
+  ...SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS,
   ...EXTENSION_REPLAY_TIMELINE_SHORTCUTS,
   {
     action: 'Previous / next content tab',
@@ -240,6 +252,8 @@ export const STUDY_UI_OPTIONS = {
   rustTestReplay: RUST_TEST_REPLAY_TEXT,
   /** A Rust binary replay's fixed words, with the same keys; the pane switches to them while a Rust binary replay is shown. */
   rustBinReplay: RUST_BIN_REPLAY_TEXT,
+  /** A Swift test replay's fixed words, with the same keys; the pane switches to them while a Swift test replay is shown. */
+  swiftTestReplay: SWIFT_TEST_REPLAY_TEXT,
   /** An Extension replay's fixed words, with the same keys; the pane switches to them while an Extension replay is shown. */
   extensionReplay: NODE_EXTENSION_REPLAY_TEXT,
   /** The words of both transports' coverage strips. */
@@ -338,6 +352,10 @@ export const STUDY_UI_OPTIONS = {
       withTrash: nodeReplayRecordingRefusal('rust-bin', false),
       withoutTrash: nodeReplayRecordingRefusal('rust-bin', true),
     },
+    'swift-test': {
+      withTrash: nodeReplayRecordingRefusal('swift-test', false),
+      withoutTrash: nodeReplayRecordingRefusal('swift-test', true),
+    },
   },
   // The note under the Saved studies list for a chosen entry that cannot be opened, and for one whose catalog checkpoint can be repaired: each says what is wrong and what the learner can still do in a window with a Trash and in one without.
   studyNotes: {
@@ -385,6 +403,10 @@ export const STUDY_UI_OPTIONS = {
   ).join('; '),
   // The same tooltip while the slider shows a Rust binary replay: its own name for the context.
   rustBinReplayTimelineTitle: RUST_BIN_REPLAY_TIMELINE_SHORTCUTS.map(
+    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
+  ).join('; '),
+  // The same tooltip while the slider shows a Swift test replay: its own name for the context.
+  swiftTestReplayTimelineTitle: SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS.map(
     (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
   ).join('; '),
   // The same tooltip while the slider shows an Extension replay: its own name for the context.
