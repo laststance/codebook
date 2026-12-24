@@ -1,6 +1,9 @@
 import { z } from 'zod'
 
-import { REPOSITORY_CONFIG_LIMIT_BYTES } from './constants'
+import {
+  LIBRARY_WITH_NODE_OPTIONS_MESSAGE,
+  REPOSITORY_CONFIG_LIMIT_BYTES,
+} from './constants'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
 import {
   addNodeOptionsLoaderIssue,
@@ -57,6 +60,29 @@ function argsUtf8ByteLength(args: readonly string[] | undefined): number {
 }
 
 /**
+ * Refuses `library` together with `nodeOptions`.
+ *
+ * Why it exists: a run with `library` says whether the script ran on the checked-out build, from what the library's hook sees. A declared `--import` module or a module mock can load another copy past that hook, and `--conditions` and `--no-experimental-require-module` change which file of the library a specifier leads to, so Codebook could not say which copy ran. Called by {@link addNodeScriptConfigurationIssues}.
+ * @param configuration - The parsed script declaration.
+ * @param context - The refinement context.
+ * @example addLibraryNodeOptionsIssue({ library: { packageRoot: 'packages/lib' }, nodeOptions: { imports: ['tsx'] } }, context) // adds an issue at ['nodeOptions']
+ */
+function addLibraryNodeOptionsIssue(
+  configuration: { library?: unknown; nodeOptions?: unknown },
+  context: z.RefinementCtx,
+): void {
+  if (
+    configuration.library !== undefined &&
+    configuration.nodeOptions !== undefined
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['nodeOptions'],
+      message: LIBRARY_WITH_NODE_OPTIONS_MESSAGE,
+    })
+}
+
+/**
  * Adds cross-field validation rules for a `node-script` declaration: required value inspections, total argument UTF-8 byte bound, and overall configuration byte cap.
  *
  * Why separate from `addNodeRunConfigurationIssues`: `node-script` permits explicit `loader: "node"` on `.ts`/`.mts`/`.cts` via Node 24+ native type stripping while `node-server` and `apiServer` continue refusing it.
@@ -86,6 +112,7 @@ function addNodeScriptConfigurationIssues(
         'library cannot be combined with loader "bun": the library route uses Node module hooks; omit library for Bun workspace scripts.',
     })
   }
+  addLibraryNodeOptionsIssue(configuration, context)
   if (argsUtf8ByteLength(configuration.args) > NODE_SCRIPT_ARGS_MAX_BYTES) {
     context.addIssue({
       code: 'custom',
@@ -105,8 +132,8 @@ function addNodeScriptConfigurationIssues(
 }
 
 /**
- * Bounds one Node or Bun script run before anything is spawned: the repository's own script entry (run once by Node 24+ through `tsx` or native `loader: "node"`, or on Bun 1.5.0+ with explicit `loader: "bun"`), optional bounded script CLI `args`, optional checked-out `library` (Node/tsx only; refused with `loader: "bun"`), and the stops with their inspections.
- * No port, request, environment or free runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] [--import <the repository's tsx>] [--import <declared module>...] [--import <library hook>] <entry> [args...]` ({@link nodeOptionsSchema}) or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
+ * Bounds one Node or Bun script run before anything is spawned: the repository's own script entry (run once by Node 24+ through `tsx` or native `loader: "node"`, or on Bun 1.5.0+ with explicit `loader: "bun"`), optional bounded script CLI `args`, optional checked-out `library` (Node/tsx only; refused with `loader: "bun"` and with `nodeOptions`), and the stops with their inspections.
+ * No port, request, environment or free runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] [--import <the repository's tsx>] [--import <library hook> | --import <declared module>...] <entry> [args...]` ({@link nodeOptionsSchema}) or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
  * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), explicit `loader: "bun"` is accepted on JS/TS entries without `library`, and entries beginning with `-` stay refused.
  * Parsed by the node-script start.
  *

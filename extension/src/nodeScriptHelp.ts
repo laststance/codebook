@@ -5,6 +5,7 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   LIBRARY_BUILD_FAILED_REASONS,
   LIBRARY_BUILD_TIMEOUT_MS,
+  LIBRARY_WITH_NODE_OPTIONS_MESSAGE,
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
   LIBRARY_PACK_ERROR_STEPS,
   MILLISECONDS_PER_SECOND,
@@ -114,7 +115,7 @@ const NODE_SCRIPT_CODES: readonly { code: ErrorCode; when: string }[] = [
   },
   {
     code: 'INVALID_CONFIGURATION',
-    when: `start: the strict schema refuses the declaration, for a port, request, environment or a Node option outside nodeOptions, an unsupported loader, nodeOptions or combining library with loader "bun", or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
+    when: `start: the strict schema refuses the declaration, for a port, request, environment or a Node option outside nodeOptions, an unsupported loader, nodeOptions or library with loader "bun", library with nodeOptions, or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
   },
   {
     code: 'BUSY',
@@ -209,7 +210,6 @@ function nodeScriptLibraryHelp() {
       'built but not loaded by this script: the script never loaded the package.',
       'publishedCopyLoaded true: the Example also loaded its installed copy (the first path is given); say the script also loaded another copy.',
       'incomplete or unreadable observation: say what the script loaded was not fully observed, never "not loaded".',
-      'With nodeOptions, a loader in play (a declared import or the script registers module hooks, as tsx and compiler register files do, or module mocks are on) always reads incomplete, because a loader can load another file than the one Codebook sees. The library is still redirected to the checked-out build; just do not say that only this build ran.',
     ],
     refusals: {
       unsupportedNothingStarted: `LIBRARY_BUILD_UNSUPPORTED, details.reason one of ${NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS.join(', ')}: follow codebook://help/node-script#LIBRARY_BUILD_UNSUPPORTED; fix the field, install, or point the setting at a Node 24.`,
@@ -223,6 +223,7 @@ function nodeScriptLibraryHelp() {
       'Child processes: a child the script starts that inherits the hook (for example with child_process.fork) is observed too; the observation reads incomplete when any observed process does not end normally or cannot write its record.',
       "Stops stay in the Example's own source; a stop in the library's source or in node_modules is refused. Content scripts do not apply to this profile.",
       'Yarn and Bun repositories are refused (package-manager-unsupported), and declaring library together with loader: "bun" is refused with INVALID_CONFIGURATION; run the Bun script without library.',
+      `${LIBRARY_WITH_NODE_OPTIONS_MESSAGE} The refusal is INVALID_CONFIGURATION, before anything starts.`,
     ],
     sample: nodeSampleStart(NODE_SCRIPT_PROFILE, {
       packageRoot: 'examples/publish-ci/node',

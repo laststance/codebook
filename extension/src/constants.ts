@@ -88,6 +88,9 @@ export const NODE_OPTION_FLAGS = [
   '--no-experimental-require-module',
   '--experimental-test-module-mocks',
 ] as const
+/** Why a script run cannot declare `library` and `nodeOptions` together, and what to do: the refusal's text, which the help repeats. */
+export const LIBRARY_WITH_NODE_OPTIONS_MESSAGE =
+  'nodeOptions cannot be combined with library: Node start options can load another copy or another build of the library than the one Codebook watches, so Codebook could not say which one ran. Leave out one of the two: library to run the command with its options on the installed copy, or nodeOptions to run the script on the checked-out library.'
 /** The most imports, and the most conditions, one `nodeOptions` declaration may name. */
 export const NODE_OPTION_LIST_LIMIT = 4
 /** The longest `--import` specifier of a `nodeOptions` declaration. */
@@ -2643,7 +2646,7 @@ export const NODE_SCRIPT_HISTORY_FORMAT_VERSION = 1
 export const NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION = 2
 /** The `formatVersion` of a node-script history header for a `loader: "bun"` run (optionally with `argCount`, never `library`): older versions neither list nor delete such a history. */
 export const NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION = 4
-/** The `formatVersion` of a node-script history header that declares `nodeOptions` (API 1.64; optionally with `library` and `argCount`, never `loader: "bun"`): older versions neither list nor delete such a history. */
+/** The `formatVersion` of a node-script history header that declares `nodeOptions` (API 1.64; optionally with `argCount`, never `library` or `loader: "bun"`): older versions neither list nor delete such a history. */
 export const NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION = 5
 /** The `version` of a node-script history's seal, separate from the header format so a header change never rejects existing seals. */
 export const NODE_SCRIPT_HISTORY_SEAL_VERSION = 1

@@ -16,8 +16,6 @@ export type LibraryHookConfiguration = {
   observationFile: string
   /** The most bytes one process of the run writes to the observation file; past it that process writes nothing more, not even its closing line, so the observation reads incomplete. */
   observationLimitBytes: number
-  /** Set for a run that declares `nodeOptions`: a loader of the project is then recorded, and its observation claims nothing ({@link LOADER_WATCH_BODY}). Absent for every other run, whose hook file stays as it was. */
-  watchesLoaders?: true
 }
 
 /** The static imports of the hook file; they stay at the top level, outside the main-thread guard that wraps {@link LIBRARY_HOOK_BODY}. */
@@ -203,36 +201,7 @@ process.on('exit', (code) => record({ event: 'closing', code }))
 `
 
 /**
- * Follows {@link LIBRARY_HOOK_BODY} in the hook file of a run that declares `nodeOptions`, whose `--import` modules may be loaders.
- *
- * Why it exists: a loader can answer a load itself or load another file than it was asked for, in front of the hook or behind it, so no order of the hooks shows which copy of the library ran. The hook therefore stays where it is and this part records that a loader is in play: a call of `registerHooks` or `register`, module mocks of `node:test`, or any part of Node's module system (`Module._extensions`, `Module._load`, `Module.prototype._compile`) that is no longer Node's own when the process ends. {@link readLibraryObservation} then reads the observation as incomplete.
- * The exit listener stands before the one that writes the closing line, so a line it cannot write leaves the observation without its closing line, which reads incomplete too.
- */
-const LOADER_WATCH_BODY = `
-const nodeModule = createRequire(import.meta.url)('node:module')
-const recordLoader = () => record({ event: 'project-loader' })
-if (process.execArgv.includes('--experimental-test-module-mocks')) recordLoader()
-for (const name of ['registerHooks', 'register']) {
-  const original = nodeModule[name]
-  nodeModule[name] = (...given) => {
-    recordLoader()
-    return original(...given)
-  }
-}
-nodeModule.syncBuiltinESMExports()
-const moduleSystem = [nodeModule, nodeModule.prototype, nodeModule._extensions]
-const partsBefore = moduleSystem.map((part) => new Map(Object.entries(part)))
-process.prependListener('exit', () => {
-  const isChanged = moduleSystem.some((part, index) => {
-    const names = Object.keys(part)
-    return names.length !== partsBefore[index].size || names.some((name) => part[name] !== partsBefore[index].get(name))
-  })
-  if (isChanged) recordLoader()
-})
-`
-
-/**
- * Builds the text of the hook file of one library run: the run's configuration as a JSON literal, then {@link LIBRARY_HOOK_BODY} and, for a run with `watchesLoaders`, {@link LOADER_WATCH_BODY}.
+ * Builds the text of the hook file of one library run: the run's configuration as a JSON literal, then {@link LIBRARY_HOOK_BODY}.
  * Called by {@link prepareLibraryPackage}, which writes it into the run's private folder and passes it to the script with `--import`.
  * @param configuration - The paths and names the hook redirects with.
  * @returns The module text.
@@ -243,8 +212,5 @@ export function buildLibraryHookSource(
   configuration: LibraryHookConfiguration,
 ): string {
   // Imports are hoisted, so the literal above them is read by the body that follows; the body is guarded so a worker thread installs nothing.
-  const body = configuration.watchesLoaders
-    ? `${LIBRARY_HOOK_BODY}${LOADER_WATCH_BODY}`
-    : LIBRARY_HOOK_BODY
-  return `const CONFIG = ${JSON.stringify(configuration)}\n${LIBRARY_HOOK_IMPORTS}\nif (isMainThread) {${body}}\n`
+  return `const CONFIG = ${JSON.stringify(configuration)}\n${LIBRARY_HOOK_IMPORTS}\nif (isMainThread) {${LIBRARY_HOOK_BODY}}\n`
 }

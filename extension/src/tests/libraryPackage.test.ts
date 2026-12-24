@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,7 +16,6 @@ import {
   prepareLibraryPackage,
   type LibraryPackageDependencies,
 } from '../libraryPackage'
-import type { NodeOptionsDeclaration } from '../nodeOptionsSchema'
 
 import {
   createLibraryClock,
@@ -36,7 +34,6 @@ function setUp(
   script: RouteScript = {},
   overrides: Partial<LibraryPackageDependencies> = {},
   mutateConfiguration?: (packageRoot: string) => string,
-  nodeOptions?: NodeOptionsDeclaration,
 ) {
   const fixture = createLibraryFixture(options)
   const route = createRouteSpawner(fixture.libraryRoot, script)
@@ -48,7 +45,6 @@ function setUp(
         mutateConfiguration?.(fixture.configuration.library.packageRoot) ??
         fixture.configuration.library.packageRoot,
     },
-    ...(nodeOptions ? { nodeOptions } : {}),
   }
   const prepare = () =>
     prepareLibraryPackage(configuration, fixture.roots, {
@@ -310,27 +306,6 @@ test('builds then packs with scripts off and starts exactly two processes', asyn
   assert.deepEqual(library.nodeArguments.slice(0, 1), ['--import'])
   assert.match(library.nodeArguments[1] ?? '', /^file:\/\/.*library-hook\.mjs$/)
   await library.dispose()
-})
-
-// Protects from: a run whose --import modules may be loaders being observed without the watch for them, and from a hook that changes for every other run.
-test('the hook watches for loaders of the project only in a run that declares nodeOptions', async () => {
-  // Arrange
-  const plain = setUp()
-  const withOptions = setUp({}, {}, {}, undefined, { imports: ['tsx'] })
-
-  // Act
-  const hooks: string[] = []
-  for (const { prepare, fixture } of [plain, withOptions]) {
-    const library = await prepare()
-    hooks.push(
-      readFileSync(join(fixture.privateFolder, 'library-hook.mjs'), 'utf8'),
-    )
-    await library.dispose()
-  }
-
-  // Assert
-  assert.doesNotMatch(hooks[0]!, /project-loader|watchesLoaders/)
-  assert.match(hooks[1]!, /project-loader/)
 })
 
 // protects=npm packs with --ignore-scripts; fails_when=the pnpm flag is sent to npm; no_claim=none beyond protects

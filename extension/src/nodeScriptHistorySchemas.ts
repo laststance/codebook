@@ -88,7 +88,7 @@ const nodeScriptHistoryLibrarySchema = z.strictObject({
 
 /**
  * The header of a node-script history: the run's identity, its question, the script it ran (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request and never stores raw CLI `args`.
- * Format 1 (Node/tsx without `library` or `args`) has neither `library` nor `argCount`; format 2 (Node/tsx with `library` and no `args`) requires `library`; format 3 (Node/tsx with bounded `args`, optionally also `library`) stores `argCount` only; format 4 (`loader: "bun"`, optionally with `argCount`, never `library`) keeps formats 1–3 strictly `tsx`/`node` so older Codebook versions never misread or delete Bun script histories; format 5 (Node/tsx with declared `nodeOptions`, optionally also `library` and `argCount`) names the start options of Node.
+ * Format 1 (Node/tsx without `library` or `args`) has neither `library` nor `argCount`; format 2 (Node/tsx with `library` and no `args`) requires `library`; format 3 (Node/tsx with bounded `args`, optionally also `library`) stores `argCount` only; format 4 (`loader: "bun"`, optionally with `argCount`, never `library`) keeps formats 1–3 strictly `tsx`/`node` so older Codebook versions never misread or delete Bun script histories; format 5 (Node/tsx with declared `nodeOptions`, optionally also `argCount`, never `library`) names the start options of Node.
  * @example nodeScriptHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'node-script', … })
  */
 export const nodeScriptHistoryHeaderSchema = z
@@ -125,8 +125,6 @@ export const nodeScriptHistoryHeaderSchema = z
       nodeOptions: nodeOptionsSchema,
       /** Optional count of bounded CLI arguments; raw values are never written to disk. */
       argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS).optional(),
-      /** Optional declared library identity. */
-      library: nodeScriptHistoryLibrarySchema.optional(),
     }),
   ])
   .refine(
@@ -290,7 +288,7 @@ export function nodeScriptHistoryHeaderFormatOf(input: {
   | typeof NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION {
   // Bun script histories always use format 4 regardless of `argCount` so formats 1–3 stay strictly `tsx`/`node`.
   if (input.loader === 'bun') return NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION
-  // Format 5 keeps what formats 1 to 3 keep, so it wins over them.
+  // Format 5 keeps the argument count too, so it wins over format 3.
   if (input.nodeOptions !== undefined)
     return NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION
   if (typeof input.argCount === 'number' && input.argCount > 0)
@@ -301,9 +299,9 @@ export function nodeScriptHistoryHeaderFormatOf(input: {
 }
 
 /**
- * Reports whether a parsed `node-script` history header declares a checked-out library and therefore permits `library.prepared` / `library.observed` journal entries (format 2, or format 3 or 5 with `library`).
+ * Reports whether a parsed `node-script` history header declares a checked-out library and therefore permits `library.prepared` / `library.observed` journal entries (format 2, or format 3 with `library`).
  *
- * Why it exists: formats 3 and 5 support runs combining `library` with bounded CLI `args` or Node options, so journal rules and replay correspondence must recognize them beside format 2.
+ * Why it exists: format 3 supports runs combining `library` with bounded CLI `args`, so journal rules and replay correspondence must recognize both format 2 and format 3+`library`.
  * Called by `nodeServerJournalRules` and `describeLibraryCorrespondence`.
  *
  * @param header - Parsed header (or subset carrying `formatVersion` and optional `library`).
@@ -320,9 +318,7 @@ export function nodeScriptHeaderSupportsLibrary(header: {
   if (header.formatVersion === NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
     return true
   return (
-    (header.formatVersion === NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION ||
-      header.formatVersion ===
-        NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION) &&
+    header.formatVersion === NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION &&
     header.library !== undefined
   )
 }
