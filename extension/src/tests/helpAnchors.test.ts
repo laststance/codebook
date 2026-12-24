@@ -120,3 +120,48 @@ test('an anchor that several browser adapters share answers the recovery of each
     'INVALID_CONFIGURATION',
   )
 })
+
+// protects=the rules and the words for the learner on a start page, whichever address a chat reads it at; fails_when=the anchor of a quick start answers its section without them; no_claim=the quick starts of Next and Vite, which have no anchor
+test('the anchor of an adapter’s quick start answers the same start page as its own address', async (context) => {
+  // Arrange
+  const read = await openReader(context)
+  const base = 'codebook://help/repository-browser'
+  const quickStarts = [
+    ['react-scripts-quick-start', 'reactScriptsQuickStart'],
+    ['expo-web-quick-start', 'expoWebQuickStart'],
+    ['static-page-quick-start', 'staticPageQuickStart'],
+  ]
+  // Act / Assert
+  for (const [anchor, section] of quickStarts) {
+    const page = await read(`${base}#${anchor}`)
+    assert.ok(Array.isArray(page.tellTheLearnerFirst), anchor)
+    assert.deepEqual(page, await read(`${base}/${section}`), anchor)
+  }
+})
+
+// protects=a learner whose extension run ended on a long pause: the chat speaks of the extension and its hold, not of a server and its request; fails_when=the help's entry repeats the recovery of another profile's run; no_claim=when a hold expires
+test('the extension’s own help words the recovery of a pause, a source change and an expired hold for an extension run', async (context) => {
+  // Arrange
+  const read = await openReader(context)
+  const base = 'codebook://help/chrome-extension'
+  const recoveryOf = async (code: string) =>
+    z
+      .object({ recovery: z.string() })
+      .parse((await read(`${base}#${code}`))[code]).recovery
+  // Act
+  const expired = await recoveryOf('PAUSE_HOLD_EXPIRED')
+  const others = [
+    await recoveryOf('LEARNER_PAUSED'),
+    await recoveryOf('SOURCE_CHANGED'),
+  ]
+  // Assert
+  assert.match(
+    expired,
+    /^Tell the learner the extension stayed paused longer than its hold \(300 s for a page stop, 280 s for a service-worker stop\)/,
+  )
+  assert.doesNotMatch(expired, /server closed|request changed/)
+  assert.deepEqual(others, [
+    CHROME_EXTENSION_RECOVERY.learnerPaused,
+    CHROME_EXTENSION_RECOVERY.sourceChanged,
+  ])
+})

@@ -350,7 +350,7 @@ function anchorPlacesOf(
  * @param uri - The help's address.
  * @param anchor - What follows the `#`.
  * @param paths - The steps to each place.
- * @returns The place, or the list of them, under the anchor's name; places too long to stand whole together are folded to an equal share each.
+ * @returns The place, or the list of them, under the anchor's name; an adapter's quick start as its own address answers it; places too long to stand whole together are folded to an equal share each.
  */
 function anchorAnswerOf(
   help: object,
@@ -358,6 +358,10 @@ function anchorAnswerOf(
   anchor: string,
   paths: readonly (readonly string[])[],
 ): unknown {
+  const [first] = paths
+  // An adapter's quick start is its start page at its anchor too, with the rules and what the learner hears first.
+  if (first?.length === 1 && ADAPTER_DUTIES.has(first[0] ?? ''))
+    return helpSectionOf(help, uri, first)
   const places = anchorPlacesOf(help, paths)
   const answerWithin = (share: number) => {
     const entries = places.map(({ path, label, entry }) => {
