@@ -77,6 +77,9 @@ export const RUN_NEWS_MAX_WAIT_SECONDS = 45
 /** How often a waiting read looks at its run ({@link waitForRunNews}). */
 export const RUN_NEWS_POLL_MS = 300
 
+/** The API that first accepts Vitest project names with parentheses and the like, a declared start script and environment for `vite-dev` and `react-scripts-dev`, and `nodeOptions` with a TypeScript server on plain Node (Cycle 0198). */
+export const START_OPTIONS_API = '1.64'
+
 /** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
 export const EXPO_WEB_58_MINIMUM_API = '1.61'
 
@@ -2963,6 +2966,8 @@ export const NODE_TEST_MINIMUM_VITEST_MAJOR = 3
 export const NODE_TEST_TITLE_PATH_LIMIT = 16
 /** Other test files Vitest's substring file filter may add before Codebook refuses instead of excluding each one. */
 export const NODE_TEST_EXCLUDED_FILE_LIMIT = 64
+/** The most Vitest project names a refusal lists for a test file that several projects include. */
+export const NODE_TEST_LISTED_PROJECT_LIMIT = 12
 /** Bound for one `vitest list --filesOnly` preflight; all the listings of one launch share {@link NODE_TEST_LISTING_PHASE_TIMEOUT_MS}, and the attach budget ({@link NODE_TEST_ATTACH_TIMEOUT_MS}) starts after them. */
 export const VITEST_FILE_LIST_TIMEOUT_MS = 30_000
 /** Grace period for releasing the owned Vitest listing group before escalating to SIGKILL. */

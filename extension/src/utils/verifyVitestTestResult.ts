@@ -102,7 +102,7 @@ export async function verifyVitestTestResult(
     JSON.stringify([...test.ancestorTitles, test.title])
   if (executed.length === 0)
     throw new Error(
-      'Vitest ran no test: the cited test did not run. Check that testTitles names it exactly.',
+      'Vitest ran no test: the cited test did not run. Check that testTitles names it exactly, and that a declared project is the one that runs it: a suite split over several projects runs each test in one of them.',
     )
   const [ran] = executed
   if (!ran || executed.length > 1)
