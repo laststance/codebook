@@ -22,6 +22,7 @@ import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import type { ReactScriptsWorkspace } from './assessReactScriptsWorkspace'
+import { describeDevServerStart } from './describeDevServerStart'
 import { inlinedEnvironmentValues } from './inlinedEnvironmentValues'
 import {
   drainDevelopmentServerOutput,
@@ -170,8 +171,20 @@ export async function launchReactScriptsDevelopmentServer(
   workspace: ReactScriptsWorkspace,
   afterClose: (port: number) => Promise<void>,
 ): Promise<ReactScriptsLaunch> {
+  request.onStartNotes?.(
+    describeDevServerStart({
+      server: 'react-scripts',
+      script: 'start',
+      skippedStatements: workspace.skippedStatements,
+      devServer: request.devServer,
+    }),
+  )
   const declared = declaredReactScriptsPort(workspace.assignments)
-  request.onDeclaredPort(declared)
+  request.onDeclaredPort(
+    request.devServer?.env?.PORT === undefined
+      ? declared
+      : { ...declared, source: 'devServer.env PORT' },
+  )
   await request.assertPortFree(declared, (refusal) =>
     // A library run's build already wrote its ignored output before this check, so a port taken since the early check leaves a partial effect.
     reactScriptsPortRefusal(

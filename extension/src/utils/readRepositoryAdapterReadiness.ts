@@ -10,6 +10,7 @@ import {
   VITE_SUPPORTED_MAJORS,
 } from '../constants'
 
+import { describeDevServerStart } from './describeDevServerStart'
 import { describeNextDevPreparation } from './describeNextDevPreparation'
 import { hasNextExecutable } from './hasNextExecutable'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
@@ -89,6 +90,8 @@ export type VitePackageReadiness = {
   ready: boolean
   version?: string
   missing: string[]
+  /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
+  notes?: string[]
 }
 
 /** The Vite prerequisite of one workspace. */
@@ -110,6 +113,8 @@ export type ViteAdapterReadiness = {
   devScript?: ViteDevScriptReadiness
   yarnPnp: boolean
   missing: string[]
+  /** Sentences to tell the learner that never change `ready`: the part of the `dev` script a start skips. Present when there is one. */
+  notes?: string[]
   /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` with `index.html` or an accepted `dev` script, or declares `vite-plus` with both `index.html` and a Vite/`vp` dev script, decision D5 + API 1.58). */
   rootIsApp?: boolean
   /** Status only: the Vite apps below the root from tracked `package.json` files, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
@@ -273,6 +278,25 @@ async function readNextReadiness(
   }
 }
 
+/**
+ * Gives the notes of a Vite readiness entry: what a start leaves out of an accepted `dev` script.
+ * Called for the root app and by {@link discoverPackages} for each nested one.
+ * @param devScript - The script's state, when it was read.
+ * @returns `{ notes }` for a script with skipped statements; an empty object otherwise.
+ * @example viteStartNotesOf({ form: 'accepted', skippedStatements: 1 }).notes?.length // => 1
+ */
+export function viteStartNotesOf(
+  devScript: ViteDevScriptReadiness | undefined,
+): { notes?: string[] } {
+  if (devScript?.form !== 'accepted') return {}
+  const notes = describeDevServerStart({
+    server: 'Vite',
+    script: 'dev',
+    skippedStatements: devScript.skippedStatements,
+  })
+  return notes.length > 0 ? { notes } : {}
+}
+
 /** Reads the `vite` readiness against the configured Node from the same gaps a start refuses with. */
 async function readViteReadiness(
   workspace: string,
@@ -306,6 +330,7 @@ async function readViteReadiness(
     ...(reading.devScript ? { devScript: reading.devScript } : {}),
     yarnPnp: reading.yarnPnp,
     missing,
+    ...viteStartNotesOf(reading.devScript),
   }
 }
 

@@ -126,6 +126,7 @@ import type {
   ReactScriptsLibraryStopSeal,
   StaticPageLibraryStopSeal,
 } from './developmentServerAdapter'
+import type { DevServerDeclaration } from './devServerDeclarationSchema'
 import {
   SAVED_SESSION_INITIAL_STORAGE_RECOVERY,
   StudyError,
@@ -952,6 +953,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private portSource?: string
   /** The Vite version the launcher reported, for a `vite-dev` run. */
   private viteVersion?: string
+  /** How the server's start differs from the project's own start script; absent for a start that is the script's own ({@link describeDevServerStart}). */
+  private startNotes?: string[]
   /** Whether the started `vite-dev` server resolved `appType: "custom"`, so readiness executes custom middleware. */
   private viteCustomAppType = false
   /** Whether Codebook's standalone `appType: "custom"` readiness GET already ran custom middleware before stop sealing. */
@@ -1546,6 +1549,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? { staticPagePackage: this.staticPagePackage }
         : {}),
     }
+  }
+
+  /**
+   * Gives what the run declares about its app's own start (`devServer`), which only a version 3 configuration can.
+   * Called when the workspace is checked, when the server starts and when a declared API port is compared with the app's.
+   * @returns The declaration, or `undefined` for a run without one.
+   * @example this.devServerDeclaration() // => { env: { HTTPS: '0' } }
+   */
+  private devServerDeclaration(): DevServerDeclaration | undefined {
+    const { configuration } = this.definition
+    return configuration.version === OPERATIONS_CONFIG_VERSION
+      ? configuration.devServer
+      : undefined
   }
 
   /**
@@ -2258,6 +2274,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             signal: this.abort.signal,
             ...(refuse ? { refuse } : {}),
           }),
+        this.devServerDeclaration(),
       )
     const route = new ReactScriptsLibraryRoute(input)
     this.libraryRoute = route
@@ -2820,6 +2837,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.expoWebPackage,
       this.staticPagePackage,
       this.definition.configuration.entryPath ?? '/',
+      this.devServerDeclaration(),
     )
     this.alive()
     // Cycle 0099: the checks of a run that declares `apiServer` come before any process starts.
@@ -2856,6 +2874,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...(hasPagesFolder ? { outputMask: maskNextServerOutput } : {}),
       workspace: this.packageRoot,
       ...this.resolvedPackageFields(),
+      devServer: this.devServerDeclaration(),
       entryPath: this.definition.configuration.entryPath ?? '/',
       node: this.options.node,
       record: (type, detail) => this.evidence.record(type, detail),
@@ -2870,6 +2889,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       },
       onDeclaredPort: (declared) => {
         this.portSource = declared.source
+      },
+      onStartNotes: (notes) => {
+        this.startNotes = notes.length > 0 ? [...notes] : undefined
       },
       onApp: (app) => {
         this.app = app
@@ -11969,6 +11991,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.vitePackage && !this.vitePackage.isRoot
           ? this.vitePackage.repositoryRoot
           : undefined,
+        this.devServerDeclaration(),
       )
       this.alive()
       if (script.port === declaration.port)
@@ -18976,6 +18999,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       applicationOrigin: this.entryOrigin(),
       ...this.reverseProxyView(),
       applicationPortSource: this.portSource,
+      startNotes: this.startNotes,
       viteVersion: this.viteVersion,
       expoVersion: this.expoVersion,
       ...this.libraryView(),

@@ -612,6 +612,8 @@ export type ConfiguredRuntimeView = {
     address?: string
     proofMs?: number
   }
+  /** How a `vite-dev` or `react-scripts-dev` start differs from the project's own start script (API 1.64): skipped preparation, a declared command, declared variables by name. Absent when it does not. */
+  startNotes?: string[]
   /** The Vite version a `vite-dev` run started, read from the resolved `vite/package.json`. */
   viteVersion?: string
   /** The Expo SDK version an `expo-web-dev` run started, read from the resolved `expo/package.json`. */

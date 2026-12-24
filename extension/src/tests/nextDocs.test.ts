@@ -202,6 +202,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'reactScriptsQuickStart',
     'staticPageQuickStart',
     'expoWebQuickStart',
+    'devServer',
     'nextQuickStart',
     'nextSupport',
     'nextRefusals',

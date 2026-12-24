@@ -6,6 +6,7 @@ import type {
 } from '../configuredStudySchemas'
 import {
   CAPTURE_HASH_WITHHELD_TEXT,
+  DEV_SERVER_STUDY_VERSION,
   REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_INSPECTION_LIMIT,
@@ -46,13 +47,27 @@ export function canonicalInspectionKey(
   return `${inspection.mode}:${inspection.path}`
 }
 
+/**
+ * Says whether a study format may hold the learner-secret redaction fields: format 28, and format 29 (`devServer`), which keeps every field of the format the study takes without its declaration.
+ * Called wherever a reader or the writer asks whether indexed citations, withheld methods and hash-withheld captures are allowed.
+ * @param studyVersion - The study's saved format.
+ * @returns `true` for 28 and 29.
+ * @example mayHoldFormat28Fields(29) // => true
+ */
+export function mayHoldFormat28Fields(studyVersion: number): boolean {
+  return (
+    studyVersion === REDACTED_CITATION_STUDY_VERSION ||
+    studyVersion === DEV_SERVER_STUDY_VERSION
+  )
+}
+
 /** Says whether a saved capture entry is a Format 28 hash-withheld receipt. */
 export function isCaptureHashWithheld(
   studyVersion: number,
   capture: ConfiguredStudy['captures'][number],
 ): boolean {
   return (
-    studyVersion === REDACTED_CITATION_STUDY_VERSION &&
+    mayHoldFormat28Fields(studyVersion) &&
     capture.status === 'absent' &&
     'hashRedacted' in capture &&
     capture.hashRedacted === true
@@ -161,6 +176,8 @@ export function assertArchiveFormat28Fields(study: ConfiguredStudy): void {
       'Only an absent capture with the hash-withheld reason may carry hashRedacted.',
     )
   const holdsFormat28 = hasFormat28Fields(study, study.captures)
+  // Format 29 may hold the fields or none.
+  if (study.version === DEV_SERVER_STUDY_VERSION) return
   if (study.version !== REDACTED_CITATION_STUDY_VERSION) {
     if (holdsFormat28)
       throw new Error(
@@ -217,7 +234,7 @@ export function assertNoFormat28FieldsBelow28(
   study: Pick<ConfiguredStudy, 'version' | 'observations' | 'learningSummary'>,
   phases?: readonly RecordingContext['phases'][number][],
 ): void {
-  if (study.version === REDACTED_CITATION_STUDY_VERSION) return
+  if (mayHoldFormat28Fields(study.version)) return
   if (hasFormat28Fields(study, undefined, phases))
     throw new Error(
       'Only a study of format 28 keeps redacted citations, indexed keys, withheld methods or redacted capture hashes.',

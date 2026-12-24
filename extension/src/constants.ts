@@ -3194,6 +3194,8 @@ export const PAGE_REQUESTS_STUDY_VERSION = 26
 export const PAGE_NOT_DRAWN_STUDY_VERSION = 27
 /** The format of a study that holds any Cycle 0172 learner-secret redaction field: an indexed citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact (`[masked]`), a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`). It keeps every field and rule of its underlying format (format 6 for configuration versions 1 and 2; formats 7 to 27, `pageRequests` and `pageDrawn` included, for configuration version 3); a study holding none of those fields keeps its earlier format, and `.study.v28.json` makes Codebook 0.2.167.0 and older list it as saved by a newer Codebook. */
 export const REDACTED_CITATION_STUDY_VERSION = 28
+/** The format of a study saved from a version 3 configuration that declares `devServer` (API 1.64): it wins over every other format, because the sealed configuration holds a key an older strict reader rejects, and it keeps every field and rule of the format the same study takes without the key (formats 7 to 28, the redaction fields of format 28 included). The suffix `.study.v29.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const DEV_SERVER_STUDY_VERSION = 29
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -3224,7 +3226,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = REDACTED_CITATION_STUDY_VERSION
+export const READABLE_STUDY_VERSION = DEV_SERVER_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -3236,6 +3238,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: DEV_SERVER_STUDY_VERSION,
+    format: 'v29',
+    archiveSuffix: '.study.v29.json',
+    metadataSuffix: '.study.meta.v29.json',
+  },
   {
     version: REDACTED_CITATION_STUDY_VERSION,
     format: 'v28',
@@ -3711,6 +3719,12 @@ export const OWNED_APPLICATION_LOOPBACK_HOSTS = [
   '127.0.0.1',
   '[::1]',
 ] as const
+/** The most environment variables a `devServer` declaration may set. */
+export const DEV_SERVER_ENV_LIMIT = 16
+/** The longest value of one `devServer.env` variable. */
+export const DEV_SERVER_ENV_VALUE_LIMIT_CHARS = 1_024
+/** The longest `devServer.command`. */
+export const DEV_SERVER_COMMAND_LIMIT_CHARS = 512
 /** Bounds how much of a project's package.json is read to find its declared port. */
 export const DEVELOPMENT_PORT_SOURCE_LIMIT_BYTES = 1_048_576
 

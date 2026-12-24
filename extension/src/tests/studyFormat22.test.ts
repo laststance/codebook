@@ -138,8 +138,8 @@ test('a reverse-proxy replay saves as .study.v22.json, lists as v22, repairs a l
   await library.reconcile()
   const repaired = await library.readCheckpoint(study.id)
   await writeFile(
-    join(directory, `${newerId}.study.v29.json`),
-    '{"version":29}',
+    join(directory, `${newerId}.study.v30.json`),
+    '{"version":30}',
   )
   const withNewer = (await library.list()).map((entry) => entry.format).sort()
   // Assert
@@ -300,13 +300,13 @@ test('Codebook 0.2.103 lists a .study.v22.json archive and its sidecar as saved 
   // Assert
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 22 })
   assert.equal(sidecar, undefined)
-  assert.equal(READABLE_STUDY_VERSION, 28)
+  assert.equal(READABLE_STUDY_VERSION, 29)
   assert.equal(isOperationsStudyFormat(22), true)
   assert.equal(isOperationsStudyFormat(28), false)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 22 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 29 }),
-    /saved in format 29 by a newer Codebook; this Codebook reads formats up to 28/,
+    () => assertReadableStudyFormat({ version: 30 }),
+    /saved in format 30 by a newer Codebook; this Codebook reads formats up to 29/,
   )
 })
 

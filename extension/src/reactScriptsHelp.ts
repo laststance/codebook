@@ -11,6 +11,7 @@ import {
   REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  START_OPTIONS_API,
 } from './constants'
 import { LIBRARY_STOP_REASONS, packageRootAnchor } from './nextHelp'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
@@ -197,12 +198,12 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
     'react-scripts-version': `The installed react-scripts is not major ${REACT_SCRIPTS_SUPPORTED_MAJORS.join(' or ')} (details.installedVersion; details.supportedMajors lists the supported majors and details.requiredMajor names the newest one); react-scripts 3 or older, or a major newer than 5, is listed by codebook_status but refused. Tell the learner; never change the app's dependencies. Nothing started.`,
     'node-version-unreadable':
       'The Node that runs react-scripts 4 reported no readable version, and react-scripts 4 needs a different Node option on Node 17 or later than on older Node. Ask the learner to point codebook.nodeExecutable at a working Node; never edit the project. Nothing started.',
-    'start-script-not-react-scripts':
-      'The start script is not exactly react-scripts start, optionally after NAME=value assignments (details.script describes the structure of the script: command words and assignment names, never values). Tell the learner; never edit the scripts. Nothing started.',
+    'start-script-not-react-scripts': `The start script is not exactly react-scripts start, optionally after NAME=value assignments and statements joined with && (details.script describes the structure of the script: command words and assignment names, never values). When it only wraps react-scripts start (concurrently, cross-env, a wrapper file), declare devServer.command "react-scripts start" (API ${START_OPTIONS_API}, see devServer) and tell the learner what else of the script then does not run; otherwise tell the learner. Never edit the scripts. Nothing started.`,
+    'start-command-not-needed':
+      "devServer.command is declared, but Codebook starts this app from its own start script. Leave the command out, so the run follows the project's script; devServer.env can stay. Nothing started.",
     'prestart-script':
       "The app declares a prestart script, which would run before react-scripts, and Codebook runs no project script besides start. Tell the learner; never edit the project's scripts. Nothing started.",
-    https:
-      'The app sets HTTPS=true in one of its .env files, so react-scripts would serve https:// while Codebook observes the app over http://. Tell the learner; never edit the project. An HTTPS assignment in the start script is refused earlier as a start-script form. Nothing started.',
+    https: `The app sets HTTPS=true in one of its .env files, so react-scripts would serve https:// while Codebook observes the app over http://. Declare devServer.env { "HTTPS": "false" } (API ${START_OPTIONS_API}, see devServer) and tell the learner that the run serves the app over http://; never edit the project. An HTTPS assignment in the start script is refused earlier as a start-script form. Nothing started.`,
     'env-file-unreadable':
       "One of the app's .env files (details.file) is over the size limit, is not a regular file, or holds values that expand past Codebook's limits (a cycle, a very deep chain or very long expansions), and react-scripts would still read it, so its REACT_APP_* values could not be masked. Tell the learner; never edit the project. Nothing started.",
     'not-a-react-scripts-app':
@@ -216,7 +217,7 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
   },
   REACT_SCRIPTS_PORT_UNAVAILABLE: {
     'port-in-use':
-      "The port react-scripts needs is in use (details.port; details.source is pre-start-check or react-scripts-exit). Ask the learner to stop the process that listens, or to set another port with a PORT= assignment in the app's start script (for example PORT=4000 react-scripts start), the only port setting Codebook reads: a PORT in .env or in the environment is ignored because Codebook sets PORT itself. Never end that process yourself.",
+      'The port react-scripts needs is in use (details.port; details.source is pre-start-check or react-scripts-exit). Ask the learner to stop the process that listens, or declare another port with devServer.env { "PORT": "4000" }. That and a PORT= assignment in the app\'s start script (PORT=4000 react-scripts start) are the only port settings Codebook reads: a PORT in .env or in the editor\'s environment is ignored because Codebook sets PORT itself. Never end that process yourself.',
   },
   REACT_SCRIPTS_SETUP_DEADLINE: {
     'setup-deadline': `Preparation (the first compile included) outlasted ${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s at details.step. Start once more with a new key (the compile cache is warm); a second failure means the app is too slow to start for Codebook.`,
@@ -294,7 +295,7 @@ export function reactScriptsHelp() {
         "react-scripts 4 on Node 17 or later gets --openssl-legacy-provider in the NODE_OPTIONS of the app's own process, after the learner's own NODE_OPTIONS value (the NODE_OPTIONS= assignment of the start script, else the editor's environment); a react-scripts 5 run keeps its environment as before; Codebook never changes the app's dependencies, so the learner installs them with the app's own install command.",
         "The entry page may name several same-origin scripts (react-scripts 4 serves a runtime and chunks); Codebook reads only those under the page's webpack output folder (static/js/), ignores other scripts such as an env-config.js in public/, and counts only the read scripts toward the limit of 8: a stop seals in the script whose map names its file, and the app's own source and its libraries may be in different scripts.",
         "A stop in node_modules is refused (REACT_SCRIPTS_SEAL_FAILED, node-modules) because a published package is not the checked-out library: stop in the Example's own source, or, for an Example in a library repository, declare library (see the library section). Stops must lie inside the app's own folder, or in the library's checked-out source when library is declared.",
-        'The start script must be exactly react-scripts start, optionally after NAME=value assignments; any other form (cross-env, extra arguments, a wrapper) is refused. A prestart script is refused. Codebook runs no project script.',
+        `The start script must be exactly react-scripts start, optionally after NAME=value assignments and, since API ${START_OPTIONS_API}, after statements joined with &&, which are skipped and counted; any other form (cross-env, extra arguments, a wrapper) is refused unless devServer.command stands in for it (see devServer). A prestart script is refused. Codebook runs no project script.`,
         "Codebook sets CI=true, HOST, PORT and BROWSER for a react-scripts start, overriding the start script's assignments of the same names (PORT is set to the value the script declares, else 3000); a CI, HOST or BROWSER assignment of the script has no effect.",
         'Browser stops only: participant "server" is refused with react-scripts-dev.',
       ],

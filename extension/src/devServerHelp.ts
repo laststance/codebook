@@ -1,0 +1,39 @@
+import {
+  DEV_SERVER_ENV_LIMIT,
+  DEV_SERVER_ENV_VALUE_LIMIT_CHARS,
+  DEV_SERVER_STUDY_VERSION,
+  START_OPTIONS_API,
+} from './constants'
+import { packageRootAnchor } from './nextHelp'
+
+/**
+ * The declarations the `devServer` help shows, one per case; each is the value of `configuration.devServer` beside the other fields of a version 3 configuration.
+ * Served as `devServer.examples` and parsed by a test with {@link devServerDeclarationSchema}, so they cannot drift from the schema.
+ */
+export const DEV_SERVER_EXAMPLES = {
+  variable: { env: { HTTPS: '0' } },
+  wrappedVite: { command: 'vite', env: { VITE_API_PORT: '4184' } },
+  wrappedReactScripts: { command: 'react-scripts start' },
+} as const
+
+/**
+ * Builds the `devServer` section of `codebook://help/repository-browser`: which start scripts run as they are, when to declare `devServer`, what it may hold and what the run says about it.
+ * Why it exists: a chat that meets a refused start script or a config switched by a variable must find the declaration that lifts it, and what it owes the learner for the part that does not run. Called by the resource reader for the repository-browser help, after the adapters' own sections.
+ * @returns The key `devServer` to spread into the help object.
+ * @example devServerHelp().devServer.examples.variable // => { env: { HTTPS: '0' } }
+ */
+export function devServerHelp() {
+  return {
+    devServer: {
+      anchor: packageRootAnchor('dev-server'),
+      minimumApi: START_OPTIONS_API,
+      summary: `configuration.devServer (API ${START_OPTIONS_API}, vite-dev and react-scripts-dev, configuration version 3) says what the app's own start script cannot say to Codebook. Leave it out when codebook_status reports the app ready and its config needs no variable.`,
+      skippedStatements: `A dev or start script that joins statements with && starts from its last one, without any declaration (API ${START_OPTIONS_API}): node scripts/prepare.mjs && vp dev runs as vp dev. Codebook runs none of the statements before it. The readiness counts them (devScript.skippedStatements or startScript.skippedStatements, with a sentence in notes) and the run resource repeats the sentence in startNotes. Tell the learner, and ask them to run that preparation first when the app needs it. A cd, export, source or set before the &&, and ;, |, || or & anywhere, stay refused.`,
+      env: `env sets 1 to ${DEV_SERVER_ENV_LIMIT} variables for the server, as HTTPS=0 before pnpm dev would: names of letters, digits and _, text values of at most ${DEV_SERVER_ENV_VALUE_LIMIT_CHARS} characters. They win over the script's own assignments and over .env files. Use it when the app's config reads a variable (process.env.HTTPS) that decides a setting Codebook refuses, or a port or address the page needs. Refused: a secret by name or by shape (the configuration is saved; the learner puts it into the app's own .env file), the variables Codebook sets (HOST, BROWSER, CI and the like) and those that load code (NODE_OPTIONS and every other NODE_ name but NODE_ENV, LD_, DYLD_, npm_).`,
+      command: `command names the one command that starts the server, for a script that only wraps it: concurrently … (react-scripts start stands in another script of package.json) or node ./scripts/dev.mjs (read the file: it spawns vite). Codebook reads neither wrapper. The command takes the forms the script itself may have (vite [dev|serve] or vp dev with --port, --mode and --config; exactly react-scripts start), no NAME=value before it and no shell syntax. It is refused while the app's own script is one Codebook starts by itself. Whatever else the wrapper starts does not run: tell the learner, and declare a Node API it starts as apiServer (vite-dev).`,
+      examples: DEV_SERVER_EXAMPLES,
+      runResource: `startNotes lists, in sentences for the learner, how the start differs from the project's own script: skipped statements, a declared command, declared variables by name. It stays on a run that failed to start.`,
+      studies: `A run that declares devServer is saved as study format ${DEV_SERVER_STUDY_VERSION} (.study.v${DEV_SERVER_STUDY_VERSION}.json) with every field and rule of the format it would otherwise take. A Codebook older than API ${START_OPTIONS_API} lists it as saved by a newer Codebook and does not open it.`,
+    },
+  }
+}

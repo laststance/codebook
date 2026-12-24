@@ -41,10 +41,19 @@ export const REACT_SCRIPTS_DEV_ADAPTER: DevelopmentServerAdapter = {
     _nextPackage,
     _vitePackage,
     reactScriptsPackage,
+    _expoWebPackage,
+    _staticPagePackage,
+    _entryPath,
+    devServer,
   ) {
     if (!reactScriptsPackage)
       throw new Error('A react-scripts run resolves its package first')
-    await assessReactScriptsWorkspace(reactScriptsPackage, node, signal)
+    await assessReactScriptsWorkspace(
+      reactScriptsPackage,
+      node,
+      signal,
+      devServer,
+    )
   },
   async start(request) {
     if (!request.reactScriptsPackage)
@@ -53,6 +62,7 @@ export const REACT_SCRIPTS_DEV_ADAPTER: DevelopmentServerAdapter = {
       request.reactScriptsPackage,
       request.node,
       request.signal,
+      request.devServer,
     )
     // Created before the launch so the server's cleanup can tell this run's entry from a later run's on the same port.
     const cache = new ReactScriptsBundleCache(

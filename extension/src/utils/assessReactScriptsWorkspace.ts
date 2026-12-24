@@ -1,7 +1,9 @@
 import { readdir } from 'node:fs/promises'
 
+import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 import type { StudyError } from '../errors'
 import {
+  reactScriptsCommandNotNeededRefusal,
   reactScriptsHttpsRefusal,
   reactScriptsNotAppRefusal,
   reactScriptsNodeVersionRefusal,
@@ -25,8 +27,10 @@ import type { ResolvedPackage } from './resolveNextPackage'
 export type ReactScriptsWorkspace = {
   /** The installed `react-scripts` folder; its `scripts/start.js` is what runs. */
   installationDirectory: string
-  /** The leading `NAME=value` assignments of the accepted `start` script. */
+  /** The leading `NAME=value` assignments of the accepted `start` script, with the declared `devServer.env` over them. */
   assignments: Record<string, string>
+  /** How many statements of the `start` script stand before `react-scripts start` and are skipped, when there are any. */
+  skippedStatements?: number
   /** The environment react-scripts settles: the child's own environment with the app's `.env` files loaded and expanded over it; the mask list is built from it. */
   environment: Record<string, string>
   /** The installed react-scripts major and the major of the Node that runs `start.js` (read only for react-scripts 4), which decide the child's `NODE_OPTIONS`. */
@@ -59,6 +63,8 @@ async function refusalOfGaps(
   if (has('react-scripts-5'))
     // An unreadable version is passed as `undefined`; the refusal builder words that case itself.
     return reactScriptsVersionRefusal(readiness.version)
+  if (has('start-command-not-needed'))
+    return reactScriptsCommandNotNeededRefusal()
   if (has('start-script')) {
     const { startScript } = readiness
     return reactScriptsStartScriptRefusal(
@@ -106,7 +112,8 @@ async function readReactScriptsRuntime(
  * @param reactScriptsPackage - The app the run resolved.
  * @param node - The Node executable that runs `start.js` (`Codebook: Node Executable`); its version is read once, and only for react-scripts 4.
  * @param signal - Ends the Node version read when the run is cancelled.
- * @returns The installed `react-scripts` folder, the start script's assignments, the settled environment and the public path.
+ * @param devServer - The run's `devServer` declaration: a command that stands in for a refused script, and variables that win over the script's own.
+ * @returns The installed `react-scripts` folder, the assignments the server starts with, the settled environment and the public path.
  * @throws `REACT_SCRIPTS_UNSUPPORTED` naming the first gap (`not-a-react-scripts-app`, `not-installed`, `react-scripts-version`, `start-script-not-react-scripts`, `prestart-script`, `https`, `env-file-unreadable`, and for react-scripts 4 `node-version-unreadable`).
  * @example const { installationDirectory } = await assessReactScriptsWorkspace(reactScriptsPackage, node, signal)
  */
@@ -114,12 +121,14 @@ export async function assessReactScriptsWorkspace(
   reactScriptsPackage: ResolvedPackage,
   node: string,
   signal: AbortSignal,
+  devServer?: DevServerDeclaration,
 ): Promise<ReactScriptsWorkspace> {
   const judgement = await readReactScriptsPackageReadiness(
     reactScriptsPackage.repositoryRoot,
     reactScriptsPackage.isRoot
       ? undefined
       : reactScriptsPackage.packageRootRelative,
+    devServer?.command,
   )
   if (!judgement.readiness.ready || !judgement.installationDirectory)
     throw await refusalOfGaps(
@@ -132,16 +141,21 @@ export async function assessReactScriptsWorkspace(
     node,
     signal,
   )
+  const assignments = { ...judgement.assignments, ...devServer?.env }
   const { environment, homepage } = await readReactScriptsAppSettings(
     reactScriptsPackage.packageRoot,
-    judgement.assignments,
+    assignments,
     runtime,
   )
+  const { startScript } = judgement.readiness
   // An HTTPS server cannot be observed over http://, so nothing starts.
   if (environment.HTTPS === 'true') throw reactScriptsHttpsRefusal()
   return {
     installationDirectory: judgement.installationDirectory,
-    assignments: judgement.assignments,
+    assignments,
+    ...(startScript.form === 'accepted' && startScript.skippedStatements
+      ? { skippedStatements: startScript.skippedStatements }
+      : {}),
     environment,
     runtime,
     publicPath: reactScriptsPublicPathOf(homepage, environment.PUBLIC_URL),

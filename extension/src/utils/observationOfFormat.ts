@@ -6,9 +6,9 @@ import {
   OPERATIONS_CONFIG_VERSION,
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
-  REDACTED_CITATION_STUDY_VERSION,
 } from '../constants'
 
+import { mayHoldFormat28Fields } from './format28Fields'
 import {
   isApiServerStudyFormat,
   studyRulesVersionOf,
@@ -68,15 +68,15 @@ export function observationOfFormat(
 ): ConfiguredObservation {
   const shaped = observationOfRules(observation, study)
   const isV3Format28 =
-    study.version === REDACTED_CITATION_STUDY_VERSION &&
+    mayHoldFormat28Fields(study.version) &&
     study.configuration.version === OPERATIONS_CONFIG_VERSION
-  // `pageDrawn` exists in format 27, and in format 28 on a version 3 configuration.
+  // `pageDrawn` exists in format 27, and in formats 28 and 29 on a version 3 configuration.
   const { pageDrawn: _pageDrawn, ...withoutPageDrawn } = shaped
   const kept =
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION || isV3Format28
       ? shaped
       : withoutPageDrawn
-  // `pageRequests` exists in formats 26 and 27, and in format 28 on a version 3 configuration.
+  // `pageRequests` exists in formats 26 and 27, and in formats 28 and 29 on a version 3 configuration.
   if (
     study.version === PAGE_REQUESTS_STUDY_VERSION ||
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION ||

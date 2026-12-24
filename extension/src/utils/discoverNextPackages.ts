@@ -20,6 +20,7 @@ import {
 } from './readReactScriptsPackageReadiness'
 import {
   readNextInstallation,
+  viteStartNotesOf,
   type NextPackageReadiness,
   type VitePackageReadiness,
 } from './readRepositoryAdapterReadiness'
@@ -281,6 +282,7 @@ async function readVitePackageReadiness(
     missing: reading.gaps.map((gap) =>
       sanitizeCause(gap.statusMessage ?? gap.message, roots),
     ),
+    ...viteStartNotesOf(reading.devScript),
   }
 }
 

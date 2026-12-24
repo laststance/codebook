@@ -24,6 +24,7 @@ import { viteRefusal } from '../viteRefusals'
 import { assessViteSettings, type ViteFacts } from './assessViteSettings'
 import type { ViteWorkspace } from './assessViteWorkspace'
 import { createLibraryBuildError } from './createLibraryBuildError'
+import { describeDevServerStart } from './describeDevServerStart'
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
 import { isPortInUseFailure } from './isPortInUseFailure'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
@@ -448,6 +449,14 @@ export async function launchViteDevelopmentServer(
     port: script.port,
     library: request.viteLibrary,
   }
+  request.onStartNotes?.(
+    describeDevServerStart({
+      server: 'Vite',
+      script: 'dev',
+      skippedStatements: script.skippedStatements,
+      devServer: request.devServer,
+    }),
+  )
   request.onStep(VITE_SETUP_STEPS.resolvingConfig)
   let isCustomAppType = false
   const app = spawnViteLauncher(
@@ -514,7 +523,7 @@ export async function launchViteDevelopmentServer(
       'VITE_UNSUPPORTED',
       // Settings values and the config path come from the project's config: the whole sentence is masked.
       mask(
-        `The Vite config${facts.configFile ? ` (${facts.configFile})` : ''} has settings Codebook cannot run: ${unsupported.join('; ')}. Codebook supports a root app on 127.0.0.1 (server.host), with a fixed server.port (not 0), base "/", no HTTPS, no server.origin, no own HMR or ws listener, no middleware mode and a cacheDir inside the package root (symlinks resolved).`,
+        `The Vite config${facts.configFile ? ` (${facts.configFile})` : ''} has settings Codebook cannot run: ${unsupported.join('; ')}. Codebook supports a root app on 127.0.0.1 (server.host), with a fixed server.port (not 0), base "/", no HTTPS, no server.origin, no own HMR or ws listener, no middleware mode and a cacheDir inside the package root (symlinks resolved). When a variable switches such a setting in the config (HTTPS=0), declare it in devServer.env.`,
       ),
     )
   }

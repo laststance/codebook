@@ -12,6 +12,8 @@ export type StubViteBehavior = {
   port: number
   /** `server` settings the stub's resolved config carries, such as `{ "https": true }`. */
   server?: Record<string, unknown>
+  /** Makes the stub's config turn on `server.https` unless this environment variable is `0`, as the config of `examples/board` in `solidjs/solid` does. */
+  httpsUnless?: string
   /** Top-level resolved config values, such as `{ "base": "/app/" }`. */
   config?: Record<string, unknown>
   /** Names of environment variables the stub's config prints as `ENV NAME=value`. */
@@ -140,7 +142,12 @@ export async function createServer(inline) {
     configFile: join(cwd, 'vite.config.ts'),
     ...(behavior.envDirName ? { envDir: join(cwd, behavior.envDirName) } : {}),
     ...behavior.config,
-    server: { port, host: inline.server.host, ...behavior.server },
+    server: {
+      port,
+      host: inline.server.host,
+      ...(behavior.httpsUnless && globalThis.process.env[behavior.httpsUnless] !== '0' ? { https: {} } : {}),
+      ...behavior.server,
+    },
   }
   // The inline settings the launcher passed, for a test to read (plugins are reported by name).
   // Written inside the stub package folder so no file appears in the app's own folders.
