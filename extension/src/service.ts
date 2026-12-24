@@ -330,6 +330,7 @@ import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { refusalFailureOf } from './utils/refusalFailureOf'
 import { releaseVitestListings } from './utils/releaseVitestListings'
 import {
+  declaredDevServerStartPrerequisites,
   isRootNextStart,
   repositoryBrowserStartPrerequisites,
   selectedNextPackageStartPrerequisites,
@@ -6785,6 +6786,12 @@ export class StudyService {
                   record.configuration,
                   this.environment.workspace,
                 )) ??
+                // A root app that declares how its dev server starts is judged with the declaration, by its run.
+                declaredDevServerStartPrerequisites(
+                  prerequisites,
+                  record.profile,
+                  record.configuration,
+                ) ??
                 // Shared Node/Chrome availability alone cannot authorize an unsupported selected profile.
                 repositoryBrowserStartPrerequisites(
                   prerequisites,

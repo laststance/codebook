@@ -4,6 +4,7 @@ import { REPOSITORY_BROWSER_PROFILE } from '../constants'
 import type { StudyEnvironment } from '../runtime'
 
 import { assertDevelopmentWorkspace } from './assertDevelopmentWorkspace'
+import { declaresDevServer } from './declaresDevServer'
 import { describeReadFailure } from './discoverNextPackages'
 import { managedRunStateOf } from './managedRunStateMessages'
 import { readStaticPageReadiness } from './readStaticPageReadiness'
@@ -198,7 +199,20 @@ export async function selectedVitePackageStartPrerequisites(
       // A refusal names up to five discovered apps.
       suggest: () => suggestVitePackageRoots(workspace),
     })
-  // A managed run that is preparing or releasing blocks a nested start as it blocks the root's.
+  return sharedStartPrerequisites(prerequisites)
+}
+
+/**
+ * Keeps of the window's readiness what blocks every repository-browser start: the shared prerequisites (Node, Chrome) and a managed run that is preparing or releasing.
+ * Called for a start that its own run judges with its declaration, so the root's adapter readiness must not decide it.
+ * @param prerequisites - What the environment reported.
+ * @returns The shared gaps; ready without any.
+ * @example sharedStartPrerequisites({ ready: false, missing: ['Chrome is missing.'] }) // => { ready: false, missing: ['Chrome is missing.'] }
+ */
+function sharedStartPrerequisites(prerequisites: EnvironmentPrerequisites): {
+  ready: boolean
+  missing: string[]
+} {
   const missing = [
     ...prerequisites.missing,
     ...managedRunStateOf(
@@ -206,6 +220,32 @@ export async function selectedVitePackageStartPrerequisites(
     ),
   ]
   return { ready: missing.length === 0, missing }
+}
+
+/**
+ * Judges a start at the repository root that declares `devServer` by the shared prerequisites only.
+ *
+ * The root's readiness is read without the declaration, so an app whose `dev` or `start` script wraps the server would be refused although `devServer.command` names its start. The run's workspace check judges the app with the declaration, before any process starts, as it does for an app below the root ({@link selectedVitePackageStartPrerequisites}). Called by {@link StudyService} before {@link repositoryBrowserStartPrerequisites}.
+ *
+ * @param prerequisites - What the environment reported.
+ * @param profile - The profile of the run that is starting.
+ * @param configuration - The run's configuration; only whether it declares `devServer` is read, which its schema accepts for `vite-dev` and `react-scripts-dev` alone.
+ * @returns The shared prerequisites, or `undefined` for a run without the declaration, so the caller keeps today's readiness.
+ * @example
+ * declaredDevServerStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'vite-dev', devServer: { command: 'vite' } })
+ * // => { ready: true, missing: [] }
+ */
+export function declaredDevServerStartPrerequisites(
+  prerequisites: EnvironmentPrerequisites,
+  profile: string,
+  configuration: unknown,
+): { ready: boolean; missing: string[] } | undefined {
+  return profile === REPOSITORY_BROWSER_PROFILE &&
+    typeof configuration === 'object' &&
+    configuration !== null &&
+    declaresDevServer(configuration)
+    ? sharedStartPrerequisites(prerequisites)
+    : undefined
 }
 
 /**
@@ -250,10 +290,7 @@ export async function rootStaticPageEntryStartPrerequisites(
     configuration.entryPath,
   )
   const missing = [
-    ...prerequisites.missing,
-    ...managedRunStateOf(
-      prerequisites.profiles?.[REPOSITORY_BROWSER_PROFILE]?.missing ?? [],
-    ),
+    ...sharedStartPrerequisites(prerequisites).missing,
     ...entryReadiness.missing,
   ]
   return { ready: missing.length === 0, missing }
