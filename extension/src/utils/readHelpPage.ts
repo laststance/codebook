@@ -18,9 +18,12 @@ import { memberAt } from './memberAt'
 /** What follows a help's address when the whole help is read, for a program; a chat reads the start page and the sections. */
 export const WHOLE_HELP_SUFFIX = '/all'
 
-/** Says which values of a start page's example stay and which are replaced. */
+/** Says which values of a start page's example are replaced; {@link HelpStartPage.exampleChanges} says what else changes for another runner. */
 const EXAMPLE_USE =
-  'Keep profile, version, adapter and every mode. Replace each value in <…>, and the paths, lines, names, selectors and inspections, which are only examples.'
+  'Replace each value in <…>, and the paths, lines, names, selectors and inspections, which are only examples. Keep profile, version and every mode.'
+
+/** Ends {@link EXAMPLE_USE} on the page of a profile whose runs all take the example's adapter. */
+const ONE_ADAPTER = 'Keep the adapter too.'
 
 /** How an example names the article its stops are cited in. */
 const ARTICLE_PLACEHOLDERS = {
@@ -204,7 +207,7 @@ function startPageOf(profile: string, help: object, uri: string): unknown {
       example: page.completes
         ? completeStartOf(page.completes.profile, example)
         : example,
-      exampleUse: EXAMPLE_USE,
+      exampleUse: `${EXAMPLE_USE} ${page.exampleChanges ?? ONE_ADAPTER}`,
       rules: textsOf(help, page.rules),
       tellTheLearnerFirst: textsOf(help, page.tellTheLearnerFirst),
       callsToFirstStop: textsOf(help, page.callsToFirstStop),

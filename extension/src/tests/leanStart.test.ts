@@ -276,6 +276,64 @@ test('the example of every start page is a complete codebook_start once its plac
   }
 })
 
+// protects=the runner of the learner's own test, server, script or extension: a chat that follows the example's words starts that one, not the example's; fails_when=the page tells the chat to keep the example's adapter, does not name another runner, or its example does not fit that runner; no_claim=which runner a repository uses
+test('the example of a start page says what to change for each other runner, and is complete for it', async (context) => {
+  // Arrange
+  const service = await openService(context)
+  const otherRunners = [
+    {
+      profile: 'node-test',
+      says: 'adapter "bun-test"',
+      change: { adapter: 'bun-test' },
+    },
+    {
+      profile: 'node-test',
+      says: 'adapter "node-native"',
+      change: { adapter: 'node-native' },
+    },
+    {
+      profile: 'node-server',
+      says: 'loader: "bun"',
+      change: { loader: 'bun' },
+    },
+    {
+      profile: 'node-script',
+      says: 'loader: "bun"',
+      change: { loader: 'bun' },
+    },
+    {
+      profile: 'node-script',
+      says: 'loader: "node"',
+      change: { entry: 'scripts/check.ts', loader: 'node' },
+    },
+    {
+      profile: 'chrome-extension',
+      says: 'adapter "wxt-build"',
+      change: { adapter: 'wxt-build' },
+    },
+  ]
+  const schemas: Record<string, z.ZodType> = {
+    'node-test': nodeTestConfigSchema,
+    'node-server': nodeServerConfigSchema,
+    'node-script': nodeScriptConfigSchema,
+    'chrome-extension': chromeExtensionConfigSchema,
+  }
+  for (const { profile, says, change } of otherRunners) {
+    // Act
+    const { example, exampleUse } = await readJson(
+      service,
+      `codebook://help/${profile}`,
+    )
+    const parsed = schemas[profile]!.safeParse(
+      filledExample({ ...example.configuration, ...change }),
+    )
+    // Assert
+    assert.ok(exampleUse.includes(says), `${profile} does not say ${says}`)
+    assert.equal(parsed.error?.message, undefined, says)
+    assert.doesNotMatch(exampleUse, /Keep[^.]*adapter/)
+  }
+})
+
 // protects=a chat that looks for what the start page leaves open: every section is offered with a word on what it holds; fails_when=a section of today's helps is listed without a topic or not at all; no_claim=the wording of the topics
 test('every start page offers each remaining section of its help with a topic', async (context) => {
   // Arrange

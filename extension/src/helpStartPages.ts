@@ -21,6 +21,8 @@ export type HelpStartPage = {
   chooseWhen: string
   /** The path of the complete example in the help. */
   example: string
+  /** What to change in the example for the profile's other runners; without it the example's adapter fits every run of the profile. */
+  exampleChanges?: string
   /** Set when the example is the configuration alone, which the page completes to a whole `codebook_start`. */
   completes?: { profile: string }
   /** What refuses a start or a stop most often. */
@@ -75,6 +77,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     chooseWhen:
       'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. For library behavior put a stop in the library source the test calls, not only in the test file. Take the adapter from the runner: bun-test when the test file imports bun:test, node-native when it imports node:test, vitest-node for a Vitest test (vp test included); no other runner runs here.',
     example: 'example',
+    exampleChanges:
+      'This one is for Vitest. For bun:test write adapter "bun-test", for node:test adapter "node-native"; the other fields stay (sections bunTest and nodeNative).',
     rules: [
       { from: 'entry' },
       ARTICLE_RULE,
@@ -99,6 +103,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     chooseWhen:
       "One request to this repository's own Node or Bun HTTP server, asked with no screen.",
     example: 'samples.minimalGet',
+    exampleChanges:
+      'This one is for Node. For a server that Bun runs add loader: "bun" (section bun).',
     rules: [
       { from: 'entry' },
       ARTICLE_RULE,
@@ -125,6 +131,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     chooseWhen:
       'What a script of this repository does when Node or Bun runs it once: a package.json script, or a file the learner names.',
     example: 'samples.esModuleEntry',
+    exampleChanges:
+      'This one is for a JavaScript file on Node. A TypeScript entry runs through tsx, or on Node alone with loader: "node"; a script that Bun runs needs loader: "bun".',
     rules: [
       { from: 'scriptSelection' },
       nodeOptionsLookUp('node-script'),
@@ -219,6 +227,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     chooseWhen:
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
     example: 'quickStart.example',
+    exampleChanges:
+      'This one is for a folder that holds a manifest.json. For a WXT project write adapter "wxt-build", its folder as extensionRoot and stops in its source files (section wxtBuild).',
     rules: [
       { from: 'stopRules', beginning: 'A page stop must' },
       { from: 'stopRules', beginning: 'A service-worker stop must' },
@@ -248,6 +258,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     chooseWhen:
       "A question about a page of this repository's own web app, or about what its server does for that page. Take the adapter that codebook_status reports ready and read its own start page, which adapters names here.",
     example: 'viteQuickStart.configuration',
+    exampleChanges:
+      'This one is for Vite only. Every other adapter has its own example on its own page, named in adapters.',
     completes: { profile: REPOSITORY_BROWSER_PROFILE },
     rules: [
       ARTICLE_RULE,
