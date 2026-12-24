@@ -1707,6 +1707,14 @@ export const WIKI_CURSOR_QUESTION_PERMISSIONS = {
     ],
   },
 } as const
+/**
+ * The second permissions file a Wiki question's temporary workspace holds (`.grok/config.toml`), for the Cursor CLI whose engine is Grok Build.
+ *
+ * That CLI (`Grok 2.0.25`, 2026-12-24) reads {@link WIKI_CURSOR_QUESTION_PERMISSIONS} only in part: Read, Shell and WebFetch rules held, while web search, file listing outside the workspace, subagents and the learner's own MCP servers still ran. With this file beside it every one of them was denied and a plain question was still answered. Older CLIs ignore the file. A Cursor CLI update calls for a native recheck, as for the first file.
+ */
+export const WIKI_CURSOR_QUESTION_ENGINE_CONFIG = `[permission]
+deny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]
+`
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000

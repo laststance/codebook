@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  WIKI_CURSOR_QUESTION_ENGINE_CONFIG,
   WIKI_CURSOR_QUESTION_PERMISSIONS,
   WIKI_CURSOR_REQUEST_TIMEOUT_MS,
 } from '../constants'
@@ -217,23 +218,27 @@ const questionWorkspaces = async () =>
 
 const DENY_RULES =
   '{"permissions":{"allow":[],"deny":["Read(**)","Read(/**)","Write(**)","Write(/**)","Shell(*)","WebFetch(*)","Mcp(*:*)"]}}'
+const ENGINE_DENY_RULES =
+  '[permission]\ndeny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]\n'
 
-/** Installs a fake `cursor-agent` that records the permissions file it finds at start, then answers with a valid result envelope. */
+/** Installs a fake `cursor-agent` that records the two permissions files it finds at start, then answers with a valid result envelope. */
 async function installRecordingCursorAgent() {
   const fakeHome = await mkdtemp(join(tmpdir(), 'codebook-config-agent-'))
   const binaryDirectory = join(fakeHome, '.local', 'bin')
   await mkdir(binaryDirectory, { recursive: true })
   const startedMarker = join(fakeHome, 'started')
   const seenConfig = join(fakeHome, 'seen-cli.json')
+  const seenEngineConfig = join(fakeHome, 'seen-config.toml')
   await writeFile(
     join(binaryDirectory, 'cursor-agent'),
-    `#!${process.execPath}\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(startedMarker)}, 'started'); let seen; try { seen = fs.readFileSync(require('node:path').join(process.cwd(), '.cursor', 'cli.json'), 'utf8') } catch { seen = 'MISSING' } fs.writeFileSync(${JSON.stringify(seenConfig)}, seen); process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'ok'})));\n`,
+    `#!${process.execPath}\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(startedMarker)}, 'started'); for (const [folder, file, copy] of [['.cursor', 'cli.json', ${JSON.stringify(seenConfig)}], ['.grok', 'config.toml', ${JSON.stringify(seenEngineConfig)}]]) { let seen; try { seen = fs.readFileSync(require('node:path').join(process.cwd(), folder, file), 'utf8') } catch { seen = 'MISSING' } fs.writeFileSync(copy, seen) } process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'ok'})));\n`,
     { mode: 0o755 },
   )
   const restoreHome = replaceHome(fakeHome)
   return {
     startedMarker,
     seenConfig,
+    seenEngineConfig,
     async restore(): Promise<void> {
       restoreHome()
       await removeTestFolder(fakeHome)
@@ -256,6 +261,10 @@ test('a Cursor Wiki question agent finds the deny-every-tool permissions in its 
       JSON.parse(DENY_RULES),
     )
     assert.equal(JSON.stringify(WIKI_CURSOR_QUESTION_PERMISSIONS), DENY_RULES)
+    assert.equal(
+      await readFile(agent.seenEngineConfig, 'utf8'),
+      ENGINE_DENY_RULES,
+    )
     assert.deepEqual(await questionWorkspaces(), before)
   } finally {
     await agent.restore()
@@ -286,6 +295,36 @@ test('a Cursor Wiki question whose permissions file cannot be written starts no 
         assert.equal(error.cause, diskError)
         return true
       },
+    )
+    assert.equal(existsSync(agent.startedMarker), false)
+    assert.deepEqual(await questionWorkspaces(), before)
+  } finally {
+    await agent.restore()
+  }
+})
+
+// protects=a Wiki question whose second permissions file (.grok/config.toml) cannot be written never starts the agent; fails_when=only the first file is required, so the Cursor CLI built on Grok Build starts with web search, subagents and the learner's MCP servers open; why_new=2026-12-24 measurement of Cursor CLI "Grok 2.0.25"; seam=loadModule stands in a node:fs/promises whose writeFile rejects for config.toml; no_claim=that a real Cursor CLI enforces the rules
+test('a Cursor Wiki question whose web search and MCP rules cannot be written starts no agent and removes its workspace', async () => {
+  // Arrange
+  const before = await questionWorkspaces()
+  const agent = await installRecordingCursorAgent()
+  const boundary = await loadModule<typeof RequestCursorWikiTextModule>(
+    join(__dirname, '../utils/requestCursorWikiText.js'),
+    {
+      'node:fs/promises': {
+        ...fsPromises,
+        writeFile: (...writeArguments: Parameters<typeof writeFile>) =>
+          String(writeArguments[0]).endsWith('config.toml')
+            ? Promise.reject(new Error('ENOSPC: disk is full'))
+            : writeFile(...writeArguments),
+      },
+    },
+  )
+  try {
+    // Act / Assert
+    await assert.rejects(
+      boundary.requestCursorWikiText('Question: test'),
+      /could not restrict the Cursor Agent/,
     )
     assert.equal(existsSync(agent.startedMarker), false)
     assert.deepEqual(await questionWorkspaces(), before)
@@ -450,6 +489,7 @@ test('a stalled Cursor Agent request times out and leaves no Wiki workspace', as
       '../constants': {
         WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES: 65_536,
         WIKI_CURSOR_PROMPT_LIMIT_BYTES: 131_072,
+        WIKI_CURSOR_QUESTION_ENGINE_CONFIG,
         WIKI_CURSOR_QUESTION_PERMISSIONS,
         WIKI_CURSOR_REQUEST_TIMEOUT_MS: 100,
         WIKI_CURSOR_TERMINATION_GRACE_MS: 100,

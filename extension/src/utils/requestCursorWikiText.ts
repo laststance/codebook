@@ -8,6 +8,7 @@ import type * as vscode from 'vscode'
 import {
   WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES,
   WIKI_CURSOR_PROMPT_LIMIT_BYTES,
+  WIKI_CURSOR_QUESTION_ENGINE_CONFIG,
   WIKI_CURSOR_QUESTION_PERMISSIONS,
   WIKI_CURSOR_REQUEST_TIMEOUT_MS,
   WIKI_CURSOR_TERMINATION_GRACE_MS,
@@ -70,15 +71,15 @@ export function terminateCursorAgentProcess(
 }
 
 /**
- * Writes the project-level Cursor CLI permissions that deny every tool into a Wiki question's temporary workspace.
+ * Writes the two project-level permission files that deny the Cursor CLI every tool into a Wiki question's temporary workspace.
  *
- * Runs in {@link requestCursorWikiText} before the agent spawns, so the agent never starts with access to files outside the excerpt Codebook sends (Cycle 0125 C1).
+ * Runs in {@link requestCursorWikiText} before the agent spawns, so the agent never starts with access to anything but the excerpt Codebook sends (Cycle 0125 C1). Two files, because the CLI built on Grok Build keeps web search, subagents and the learner's MCP servers open unless its own file closes them.
  *
  * @param workspace - The question's fresh temporary workspace, also the agent's working directory.
- * @returns Resolves once `.cursor/cli.json` holds {@link WIKI_CURSOR_QUESTION_PERMISSIONS}.
- * @throws A learner-facing Error (the write failure kept as its `cause`) when the permissions file cannot be written; no agent has started then.
+ * @returns Resolves once `.cursor/cli.json` holds {@link WIKI_CURSOR_QUESTION_PERMISSIONS} and `.grok/config.toml` holds {@link WIKI_CURSOR_QUESTION_ENGINE_CONFIG}.
+ * @throws A learner-facing Error (the write failure kept as its `cause`) when either file cannot be written; no agent has started then.
  * @example
- * await denyEveryCursorTool('/tmp/codebook-wiki-question-abc') // => writes /tmp/codebook-wiki-question-abc/.cursor/cli.json
+ * await denyEveryCursorTool('/tmp/codebook-wiki-question-abc') // => writes .cursor/cli.json and .grok/config.toml in that folder
  */
 async function denyEveryCursorTool(workspace: string): Promise<void> {
   try {
@@ -86,6 +87,11 @@ async function denyEveryCursorTool(workspace: string): Promise<void> {
     await writeFile(
       join(workspace, '.cursor', 'cli.json'),
       JSON.stringify(WIKI_CURSOR_QUESTION_PERMISSIONS),
+    )
+    await mkdir(join(workspace, '.grok'), { recursive: true })
+    await writeFile(
+      join(workspace, '.grok', 'config.toml'),
+      WIKI_CURSOR_QUESTION_ENGINE_CONFIG,
     )
   } catch (cause) {
     // Without the deny rules the agent could read other checkouts, so never start it.
