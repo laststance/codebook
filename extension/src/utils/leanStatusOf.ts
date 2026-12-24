@@ -8,6 +8,7 @@ import { BROWSER_ADAPTER_PAGES } from '../helpStartPages'
 import type { StudyService } from '../service'
 
 import { answerBytesOf, foldToFit } from './foldToFit'
+import { maskLearnerSecretData } from './maskLearnerSecretData'
 
 const BROWSER_HELP_URI = 'codebook://help/repository-browser'
 
@@ -264,14 +265,24 @@ function statusWithin(status: WholeStatus, uri: string, limit: number): object {
  *
  * Why it exists: the whole status took 30 to 42 KB in ten recorded sessions, reached the chat as a file, and was searched for five of its fields. Called by {@link createProtocol} for `codebook_status`; the whole status and each part of it stand at `codebook://<instance>/status` ({@link readStatusResource}).
  * @param status - The whole status.
+ * @param secrets - The learner's secrets, masked before anything is measured or an address is written: a short one (`code`) is part of every address here.
  * @returns The fullest form that fits: its lists get shorter first, and only then a member gives way to its address ({@link foldToFit}), the profiles last.
- * @example leanStatusOf(await service.status()) // => { instanceId: '…', profiles: [{ id: 'repository-browser', …, helpUri: 'codebook://help/repository-browser' }, …], … }
+ * @example leanStatusOf(await service.status(), new Set()) // => { instanceId: '…', profiles: [{ id: 'repository-browser', …, helpUri: 'codebook://help/repository-browser' }, …], … }
  */
-export function leanStatusOf(status: WholeStatus): object {
+export function leanStatusOf(
+  status: WholeStatus,
+  secrets: ReadonlySet<string>,
+): object {
   const uri = `codebook://${status.instanceId}/status`
+  const masked = maskLearnerSecretData(status, secrets)
+  // A profile's id is Codebook's own word and part of its address.
+  const profiles = masked.profiles.map((profile, index) => ({
+    ...profile,
+    id: status.profiles[index]?.id ?? profile.id,
+  }))
   let answer: object = {}
   for (const limit of STATUS_LIST_LIMITS) {
-    answer = statusWithin(status, uri, limit)
+    answer = statusWithin({ ...masked, profiles }, uri, limit)
     if (answerBytesOf(answer) <= CHAT_ANSWER_LIMIT_BYTES) return answer
   }
   return Object.assign(

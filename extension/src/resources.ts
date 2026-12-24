@@ -208,7 +208,7 @@ export type ResourceContent =
       text: string
       /** A cited source's lines, each after its one-based number and a tab; `codebook_read_resource` answers it in place of the exact text, and an MCP resource read answers the exact text alone. */
       numberedText?: string
-      /** Set when the learner's secrets are already handled: a paged JSON resource was masked before it was sliced, and a sealed source is returned as its exact bytes. The protocol layer then masks nothing in it. */
+      /** Set when the learner's secrets are already handled: a paged JSON resource was masked before it was sliced, the status before its own addresses were written into it, a sealed source is returned as its exact bytes, and a help holds Codebook's own text alone. The protocol layer then masks nothing in it. */
       masked?: true
       /** Monotonic {@link StudyService.secretEpoch} captured before projecting and paging a `masked: true` resource; verified by {@link createProtocol} before response handoff. */
       maskedEpoch?: number
@@ -316,10 +316,13 @@ export async function readResource(
   service: StudyService,
   uri: string,
 ): Promise<ResourceContent> {
+  // A help holds nothing of a run or of the learner. Masking a word of it would tell which word the learner typed, and would break the addresses it names.
+  const isHelp = uri.startsWith('codebook://help/')
   const json = (value: unknown): ResourceContent => ({
     uri,
     mimeType: 'application/json',
     text: JSON.stringify(value),
+    ...(isHelp && { masked: true as const }),
   })
   // A chat reads a help's start page or one section; every whole help stands at the address with /all, which those are cut from.
   const helpPage = await readHelpPage(uri, async (wholeUri) => {
@@ -628,9 +631,7 @@ export async function readResource(
     throw new StudyError('INVALID_REFERENCE', 'Use a canonical resource URI.')
   const statusPart = /^\/status((?:\/[^/]+)*)$/.exec(url.pathname)
   if (statusPart)
-    return json(
-      await readStatusResource(service, url.hostname, statusPart[1] ?? ''),
-    )
+    return readStatusResource(service, url.hostname, statusPart[1] ?? '')
   if (url.pathname === '/presentation')
     return json(await service.presentationState(url.hostname))
   if (url.pathname === '/repository' || url.pathname.startsWith('/books/'))

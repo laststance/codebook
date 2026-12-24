@@ -10,6 +10,9 @@ interface SecretSpan {
   end: number
 }
 
+/** Matches the address of one error's recovery, which every described error names in `docs`. */
+const GENERATED_ERROR_ADDRESS = /^codebook:\/\/help\/errors\/[A-Z][A-Z0-9_]*$/
+
 /** Matches a snapshot-scoped inspection reference such as `inspection:0`. */
 const GENERATED_INSPECTION_REF = /^inspection:(0|[1-9]\d*)$/
 
@@ -342,6 +345,13 @@ function maskObjectEntry(
     Array.isArray(entry)
   )
     return maskInspectionPathRecords(entry, secrets, active, keep)
+  // An error's `docs` leads to its recovery; a secret like `code` or `help` is part of the address, never of what it tells.
+  if (
+    key === 'docs' &&
+    typeof entry === 'string' &&
+    GENERATED_ERROR_ADDRESS.test(entry)
+  )
+    return entry
   // Generated identifiers keep their bytes; everything else is masked.
   return isGeneratedIdentifier(key, entry)
     ? keepIdentifier(entry, secrets, active)

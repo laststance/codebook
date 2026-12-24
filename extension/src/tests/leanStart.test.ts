@@ -396,7 +396,7 @@ test('codebook_status fits an answer in a workspace with forty packages, sixteen
   const service = await openService(context)
   const status = await crowdedStatus(service)
   // Act
-  const lean = leanStatusOf(status) as {
+  const lean = leanStatusOf(status, new Set()) as {
     instanceId: string
     profiles: {
       id: string
@@ -432,23 +432,26 @@ test('codebook_status names an app below the root that is not ready with what it
     missing,
   })
   const readinessOf = (packages: object[]) => {
-    const lean = leanStatusOf({
-      ...status,
-      profiles: [
-        {
-          id: 'repository-browser',
-          helpUri: 'codebook://help/repository-browser',
-          configurationVersions: [3],
-          prerequisites: {
-            ready: false,
-            missing: [],
-            adapters: {
-              'next-dev-webpack': { ready: false, missing: [], packages },
+    const lean = leanStatusOf(
+      {
+        ...status,
+        profiles: [
+          {
+            id: 'repository-browser',
+            helpUri: 'codebook://help/repository-browser',
+            configurationVersions: [3],
+            prerequisites: {
+              ready: false,
+              missing: [],
+              adapters: {
+                'next-dev-webpack': { ready: false, missing: [], packages },
+              },
             },
           },
-        },
-      ],
-    } as unknown as typeof status)
+        ],
+      } as unknown as typeof status,
+      new Set(),
+    )
     return z
       .object({
         profiles: z.tuple([

@@ -116,6 +116,21 @@ async function toolResult(
   }
 }
 
+/** Answers `codebook_status` in short ({@link leanStatusOf}), masked before its addresses were written, so the mask of every tool answer leaves it alone. @example await statusToolResult(service) // => { structuredContent: { ok: true, data: { instanceId: '…', … } } } */
+async function statusToolResult(
+  service: StudyService,
+): Promise<CallToolResult> {
+  let maskedEpoch = service.secretEpoch()
+  const result = await toolResult(service, async () => {
+    const status = await service.status()
+    const { epoch, secrets } = service.snapshotLearnerSecrets()
+    maskedEpoch = epoch
+    return leanStatusOf(status, secrets)
+  })
+  if (!result.isError) alreadyMaskedResultEpochs.set(result, maskedEpoch)
+  return result
+}
+
 /**
  * Answers `codebook_stop`: the run's state, or, when the run's existing history could not be sealed, `isError` with `HISTORY_SEAL_FAILED` and the run's state beside the error, so an agent never reads a failed seal as a successful stop (X1).
  * @param service - The service that stops the run.
@@ -477,7 +492,7 @@ export function createProtocol(service: StudyService): McpServer {
       inputSchema: z.strictObject({}),
       annotations: readOnly,
     },
-    () => toolResult(service, async () => leanStatusOf(await service.status())),
+    () => statusToolResult(service),
   )
   server.registerTool(
     'codebook_read_resource',
