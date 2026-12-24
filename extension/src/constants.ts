@@ -3992,6 +3992,11 @@ export const STOP_ANSWER_LIST_LIMITS = [
 ] as const
 /** The longest name, path or sentence the first answer of a stop repeats from the recorded state; a longer one reads {@link STOP_ANSWER_LONG_TEXT}. It is never cut: a cut would leave the beginning of a learner's secret that the mask no longer recognizes. */
 export const STOP_ANSWER_TEXT_LIMIT_CHARS = 320
+/** The longest text of a stop's own position (its path, its frame's name, why no test owns it) in the last forms of its first answer, which a stop takes only when nothing else is left to leave out: first as long as any other text, then as long as a hash. An address of Codebook is never replaced. */
+export const STOP_ANSWER_POSITION_TEXT_LIMITS_CHARS = [
+  STOP_ANSWER_TEXT_LIMIT_CHARS,
+  64,
+] as const
 /** Stands in a stop's first answer for a text longer than {@link STOP_ANSWER_TEXT_LIMIT_CHARS}. */
 export const STOP_ANSWER_LONG_TEXT = '(long text: see debuggerSnapshotUri)'
 /** Tells a chat, in the first answer of a stop, that this answer is enough and when it is not. */
@@ -4000,6 +4005,9 @@ export const STOP_ANSWER_READING =
 /** The same for a stop whose declared facts are together too long for one page. */
 export const STOP_ANSWER_LEFT_OUT_READING =
   'Explain this stop from its facts. The facts named in factsLeftOut are too long for this answer: read those you need at debuggerSnapshotUri, where they come first.'
+/** The same for a stop whose own names fill the page, so its facts are only counted. */
+export const STOP_ANSWER_BOUNDED_READING =
+  "This stop's own names are too long for one answer: read its facts at debuggerSnapshotUri, where they come first."
 /** Tells a chat, at a stop's `debuggerSnapshotUri`, in which order the whole recorded state comes, so it stops reading at the value it came for. */
 export const STOP_SNAPSHOT_READING =
   "This is the stop's whole recorded state. Its values come first (debuggerSnapshot.variables), the executed source text last: once you have the value you came for, read no further page."

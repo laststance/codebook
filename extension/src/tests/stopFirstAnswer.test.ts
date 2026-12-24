@@ -491,6 +491,84 @@ test('a stop with ten facts of 1,024 characters answers in one page that names e
   assert.ok(plain.value.facts.length > masked.value.facts.length)
 })
 
+// protects=as many facts as fit: a fact is left out by the bytes it takes on the page, where a Japanese character takes three; fails_when=facts are ranked by their characters, so two ASCII facts go where the one Japanese fact would do; no_claim=which facts a chat needs
+test('a stop leaves out the one fact that takes the most bytes and keeps four shorter ones with more characters', async (context) => {
+  // Arrange
+  const { service, stopUri } = await serviceWithStop(context, {
+    facts: [
+      { path: 'a', mode: 'value', display: 'a'.repeat(1_000) },
+      { path: 'b', mode: 'value', display: 'b'.repeat(1_000) },
+      { path: 'c', mode: 'value', display: 'c'.repeat(1_000) },
+      { path: 'd', mode: 'value', display: 'd'.repeat(1_000) },
+      { path: 'title', mode: 'value', display: 'あ'.repeat(960) },
+    ],
+    snapshot: plainSnapshot(),
+  })
+  // Act
+  const answer = await readWhole(service, stopUri)
+  // Assert
+  assert.equal(answer.pages.length, 1)
+  assert.deepEqual(answer.value.factsLeftOut, ['value:title'])
+  assert.deepEqual(
+    answer.value.facts.map((fact: { path: string }) => fact.path),
+    ['a', 'b', 'c', 'd'],
+  )
+})
+
+// protects=a stop whose own names are as long as a saved history allows, in three-byte characters: its first answer still is one page that names its line and where the rest stands, and a long frame name takes no fact's place; fails_when=the last form is given although it spans pages, or a fact is left out for the name of a frame; no_claim=a path longer than the schema allows
+test('a stop with a 2,048-character Japanese frame name keeps its fact, and one whose whole position is that long still answers in one page', () => {
+  // Arrange
+  const longText = 'あ'.repeat(2_048)
+  const uri = 'codebook://node-history/a_b/events/4'
+  const stop = {
+    sequence: 4,
+    source: { path: 'src/a.ts', line: 7 },
+    frame: { name: longText, line: 7, column: 1 },
+    facts: [{ path: 'v', mode: 'value', display: '1' }],
+    debuggerSnapshot: plainSnapshot(),
+  }
+  const answerOf = (entry: Parameters<typeof readStopDetail>[1]) => {
+    const resource = readStopDetail(readJsonPage, entry, uri, false, undefined)
+    assert.ok('text' in resource)
+    const page = JSON.parse(resource.text)
+    return { complete: page.complete, value: JSON.parse(page.content) }
+  }
+  // Act
+  const longFrame = answerOf(stop)
+  const longPosition = {
+    ...stop,
+    source: { path: longText, line: 7 },
+    unattributed: { reason: longText },
+    unavailable: Array.from({ length: 10 }, () => ({ path: longText })),
+  }
+  const bounded = answerOf(longPosition)
+  // Assert
+  assert.equal(longFrame.complete, true)
+  assert.deepEqual(longFrame.value.facts, stop.facts)
+  assert.deepEqual(longFrame.value.frame, {
+    name: '(long text: see debuggerSnapshotUri)',
+    line: 7,
+    column: 1,
+  })
+  assert.equal(bounded.complete, true)
+  assert.deepEqual(bounded.value, {
+    debuggerSnapshotUri: `${uri}/debugger-snapshot`,
+    reading:
+      "This stop's own names are too long for one answer: read its facts at debuggerSnapshotUri, where they come first.",
+    sequence: 4,
+    source: { path: '(long text: see debuggerSnapshotUri)', line: 7 },
+    frame: {
+      name: '(long text: see debuggerSnapshotUri)',
+      line: 7,
+      column: 1,
+    },
+    unattributed: { reason: '(long text: see debuggerSnapshotUri)' },
+    moreFacts: 1,
+    moreUnavailable: 10,
+    moreFrames: 1,
+  })
+})
+
 // protects=the first read of a saved server, script, Rust, Swift or extension stop, whose facts are a record; fails_when=a long fact of a record is neither held nor named; no_claim=the list form of a test's facts, covered above
 test('a stop whose facts are a record leaves out the longest and keeps the others', () => {
   // Arrange

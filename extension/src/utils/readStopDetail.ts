@@ -1,8 +1,10 @@
 import {
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
+  STOP_ANSWER_BOUNDED_READING,
   STOP_ANSWER_LEFT_OUT_READING,
   STOP_ANSWER_LIST_LIMITS,
   STOP_ANSWER_LONG_TEXT,
+  STOP_ANSWER_POSITION_TEXT_LIMITS_CHARS,
   STOP_ANSWER_READING,
   STOP_ANSWER_TEXT_LIMIT_CHARS,
   STOP_SNAPSHOT_READING,
@@ -22,6 +24,8 @@ type StopFacts =
 type DetailedEntry = {
   debuggerSnapshot?: ReplayDebugSnapshot
   facts?: StopFacts
+  frame?: { name: string }
+  unavailable?: readonly unknown[]
   sequence?: number
 }
 
@@ -95,14 +99,45 @@ function localNamesOf(snapshot: ReplayDebugSnapshot, limit: number) {
   }
 }
 
-/** Names every fact as `<mode>:<path>`, the one that takes the most bytes first, so the answer leaves out as few as it can. @example factNamesBySize([{ path: 'v', mode: 'value', display: '1' }]) // => ['value:v'] */
-function factNamesBySize(facts: StopFacts): string[] {
+/** The part of a paged answer that says how much of its resource it holds. */
+type PageExtent = { complete: boolean; content: string; totalBytes: number }
+
+/** Reads how much of its resource a paged answer holds; `undefined` for an answer without pages. @example pageExtentOf(pageJson('codebook://x/y', { a: 1 }))?.complete // => true */
+function pageExtentOf(resource: ResourceContent): PageExtent | undefined {
+  return 'text' in resource ? JSON.parse(resource.text) : undefined
+}
+
+/** Measures the bytes a value takes on a page, masked and escaped as the pager writes it; one longer than a page counts as longer than any that fits. @example writtenBytesOf(readJsonPage, 'あ"') // => 9 */
+function writtenBytesOf(pageJson: HistoryJsonPager, value: unknown): number {
+  const page = pageExtentOf(pageJson('codebook://measure', value))
+  if (!page) return 0
+  const escapes =
+    Buffer.byteLength(JSON.stringify(page.content)) -
+    Buffer.byteLength(page.content)
+  return page.totalBytes + escapes
+}
+
+/**
+ * Names every fact as `<mode>:<path>`, the one whose value saves the page the most bytes first, so the answer leaves out as few as it can.
+ * @param pageJson - The pager, which says what a fact takes once it is masked and escaped.
+ * @param facts - The stop's facts.
+ * @returns The names in the order in which the facts are left out.
+ * @example factNamesBySaving(readJsonPage, [{ path: 'v', mode: 'value', display: '1' }]) // => ['value:v']
+ */
+function factNamesBySaving(
+  pageJson: HistoryJsonPager,
+  facts: StopFacts,
+): string[] {
   const named = Array.isArray(facts)
     ? facts.map((fact) => [`${fact.mode}:${fact.path}`, fact] as const)
     : Object.entries(facts)
   return named
-    .map(([name, fact]) => ({ name, bytes: JSON.stringify(fact).length }))
-    .sort((one, other) => other.bytes - one.bytes)
+    .map(([name, fact]) => ({
+      name,
+      // A fact left out is still named, so its name saves nothing.
+      saving: writtenBytesOf(pageJson, fact) - writtenBytesOf(pageJson, name),
+    }))
+    .sort((one, other) => other.saving - one.saving)
     .map(({ name }) => name)
 }
 
@@ -122,7 +157,7 @@ function factsWithout(facts: StopFacts, names: readonly string[]): StopFacts {
  * @param debuggerSnapshotUri - The address of its whole state.
  * @param limits - How many names of each list this form holds.
  * @param factsLeftOut - The facts this form leaves out and names instead.
- * @returns The address of the whole state and when to read it first, then the stop's own fields, its facts and the names.
+ * @returns The address of the whole state and when to read it first, then the stop's own fields (the name of its frame as {@link shortTextOf} gives it, so a long name takes no fact's place), its facts and the names.
  */
 function firstAnswerOf(
   entry: DetailedEntry,
@@ -141,6 +176,9 @@ function firstAnswerOf(
         ? STOP_ANSWER_LEFT_OUT_READING
         : STOP_ANSWER_READING,
     ...position,
+    ...(position.frame && {
+      frame: { ...position.frame, name: shortTextOf(position.frame.name) },
+    }),
     ...(facts && { facts: factsWithout(facts, factsLeftOut) }),
     ...(factsLeftOut.length > 0 && { factsLeftOut }),
     frames: frames.slice(0, limits.frames).map(frameNameOf),
@@ -151,14 +189,61 @@ function firstAnswerOf(
   }
 }
 
+/** Replaces every text of a value longer than the limit by where it stands, but for Codebook's own addresses. @example withShortTexts({ line: 3, path: 'あ'.repeat(400) }, 320) // => { line: 3, path: '(long text: see debuggerSnapshotUri)' } */
+function withShortTexts(value: unknown, limitChars: number): unknown {
+  if (typeof value === 'string')
+    return value.length > limitChars && !value.startsWith('codebook://')
+      ? STOP_ANSWER_LONG_TEXT
+      : value
+  if (Array.isArray(value))
+    return value.map((member) => withShortTexts(member, limitChars))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([name, member]) => [
+      name,
+      withShortTexts(member, limitChars),
+    ]),
+  )
+}
+
 /**
- * Lists the forms of a stop's first answer from the fullest to the shortest: fewer names first, then the longest facts left out one after another, each named.
+ * Builds the form a stop takes when even its position is too long for a page: every list is counted, and every long text says where it stands.
+ * @param entry - The stop, masked.
+ * @param debuggerSnapshotUri - The address of its whole state, which holds all that this form leaves out.
+ * @param limitChars - The longest text this form repeats.
+ * @returns The address, when to read it, the position in short texts and the counts.
+ */
+function boundedAnswerOf(
+  entry: DetailedEntry,
+  debuggerSnapshotUri: string,
+  limitChars: number,
+): object {
+  const { debuggerSnapshot, facts = [], unavailable = [], ...position } = entry
+  return {
+    debuggerSnapshotUri,
+    reading: STOP_ANSWER_BOUNDED_READING,
+    ...Object.fromEntries(
+      Object.entries(position).map(([name, member]) => [
+        name,
+        withShortTexts(member, limitChars),
+      ]),
+    ),
+    moreFacts: Object.keys(facts).length,
+    moreUnavailable: unavailable.length,
+    moreFrames: debuggerSnapshot?.frames.length,
+  }
+}
+
+/**
+ * Lists the forms of a stop's first answer from the fullest to the shortest: fewer names first, then the longest facts left out one after another, each named, and at last a position in short texts with counts alone.
+ * @param pageJson - The pager, which says which fact takes the most of a page.
  * @param entry - The stop, masked.
  * @param snapshot - Its debugger snapshot.
  * @param debuggerSnapshotUri - The address of its whole state.
  * @returns The forms, built one at a time as they are asked for.
  */
 function* firstAnswersOf(
+  pageJson: HistoryJsonPager,
   entry: DetailedEntry,
   snapshot: ReplayDebugSnapshot,
   debuggerSnapshotUri: string,
@@ -166,7 +251,7 @@ function* firstAnswersOf(
   for (const limits of STOP_ANSWER_LIST_LIMITS)
     yield firstAnswerOf(entry, snapshot, debuggerSnapshotUri, limits, [])
   const shortest = STOP_ANSWER_LIST_LIMITS.at(-1)!
-  const names = factNamesBySize(entry.facts ?? [])
+  const names = factNamesBySaving(pageJson, entry.facts ?? [])
   for (let count = 1; count <= names.length; count++)
     yield firstAnswerOf(
       entry,
@@ -175,13 +260,8 @@ function* firstAnswersOf(
       shortest,
       names.slice(0, count),
     )
-}
-
-/** Says whether a paged answer holds its whole resource. @example isWholeOnOnePage(pageJson('codebook://x/y', { a: 1 })) // => true */
-function isWholeOnOnePage(resource: ResourceContent): boolean {
-  if (!('text' in resource)) return true
-  const page: { complete?: boolean } = JSON.parse(resource.text)
-  return page.complete === true
+  for (const limitChars of STOP_ANSWER_POSITION_TEXT_LIMITS_CHARS)
+    yield boundedAnswerOf(entry, debuggerSnapshotUri, limitChars)
 }
 
 /**
@@ -195,7 +275,7 @@ function isWholeOnOnePage(resource: ResourceContent): boolean {
  * @param wantsSnapshot - Whether the address of the whole state was read.
  * @param page - The page cursor, absent for the first page.
  * @returns The first or requested page of
- * - a stop's first answer: `debuggerSnapshotUri`, when to read it, its position, `facts` (a fact too long for the page is named in `factsLeftOut`), `frames`, `locals` and `limitations`
+ * - a stop's first answer: `debuggerSnapshotUri`, when to read it, its position, `facts` (a fact too long for the page is named in `factsLeftOut`), `frames`, `locals` and `limitations`; a stop whose position alone is too long gives that in short texts and counts the rest
  * - a stop's whole state: the entry, its snapshot's values before its frames and their source text
  * - an entry without a snapshot (output, a result): the entry as it is
  * @throws `NOT_FOUND` for the whole state of an entry that has none.
@@ -232,7 +312,12 @@ export function readStopDetail<Entry extends DetailedEntry>(
     )
   }
   let answer: object = {}
-  for (answer of firstAnswersOf(entry, debuggerSnapshot, debuggerSnapshotUri))
-    if (isWholeOnOnePage(pageJson(uri, answer))) break
+  for (answer of firstAnswersOf(
+    pageJson,
+    entry,
+    debuggerSnapshot,
+    debuggerSnapshotUri,
+  ))
+    if (pageExtentOf(pageJson(uri, answer))?.complete !== false) break
   return pageJson(uri, answer, page)
 }
