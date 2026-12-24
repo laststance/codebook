@@ -89,7 +89,7 @@ test('Cursor stdio bridge exposes the current authenticated Codebook instance wi
     assert.equal(status.workspace, harness.directory)
     assert.deepEqual(resumed, status)
     assert.ok(tools.tools.some((tool) => tool.name === 'codebook_status'))
-    assert.equal(templates.resourceTemplates.length, 29)
+    assert.equal(templates.resourceTemplates.length, 30)
     assert.equal(harness.runtimes.length, 0)
   } finally {
     await client.close()

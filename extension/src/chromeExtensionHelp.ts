@@ -253,6 +253,18 @@ const SHARED_CODES = [
       'Codebook never resumes a learner pause: ask the learner to continue in the debugger, then read the run resource.',
   },
   {
+    code: 'PAUSE_HOLD_EXPIRED',
+    when: 'run: a declared stop was held longer than its limit (300 s for a page stop, 280 s for a service-worker stop)',
+    inThisProfile:
+      "Codebook ended the run without resuming the paused code and closed its browser; whether the click changed the extension's data is unknown. Start one new run only if the learner asks, and continue each stop within the hold.",
+  },
+  {
+    code: 'SOURCE_CHANGED',
+    when: 'run: a source file of the extension changed after the run started',
+    inThisProfile:
+      'The run ends and no resume is sent; earlier observations and their captured source stay readable. Ask the learner to save or revert the file the message names, then start a new run; never retry the click by itself.',
+  },
+  {
     code: 'IDEMPOTENCY_CONFLICT',
     when: 'codebook_action or codebook_start: a key used again with other arguments',
     inThisProfile:

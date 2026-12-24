@@ -55,6 +55,10 @@ const ADAPTER_DUTIES: ReadonlyMap<string, readonly string[]> = new Map(
   ]),
 )
 
+/** Says how a chat chooses among the places that carry one anchor. */
+const SHARED_ANCHOR_USE =
+  'Several sections carry this anchor. Take the entry of the adapter that ran.'
+
 /** The longest text of a section that says nothing a list of sections should offer: a version, an adapter's name. */
 const SECTION_WORD_LIMIT_CHARS = 64
 
@@ -276,24 +280,99 @@ function describeUnknownSection(
 }
 
 /**
- * Finds the place an anchor names (`…#LIBRARY_BUILD_UNSUPPORTED`), as refusals and helps write it: the entry that carries the address as its `anchor`, or else the section of that name.
+ * Finds every entry that carries an address as its `anchor`, as refusals and helps write it (`…#LIBRARY_BUILD_UNSUPPORTED`).
  * @param value - The help, or the member searched.
  * @param uri - The whole address with its anchor.
- * @param anchor - What follows the `#`.
- * @returns The steps to the place; `undefined` when nothing carries the anchor.
+ * @returns The steps to each entry, in the help's order.
+ * @example anchorPathsOf({ limits: { anchor: 'codebook://help/x#a' } }, 'codebook://help/x#a') // => [['limits']]
  */
-function anchorPathOf(
-  value: unknown,
+function anchorPathsOf(value: unknown, uri: string): string[][] {
+  if (typeof value !== 'object' || value === null) return []
+  if (Reflect.get(value, 'anchor') === uri) return [[]]
+  return Object.entries(value).flatMap(([name, member]) =>
+    anchorPathsOf(member, uri).map((below) => [name, ...below]),
+  )
+}
+
+/** Finds the first member of a help that has the name an anchor gives, for an anchor no entry carries. @example namedPathOf({ viteLibrary: {} }, 'viteLibrary') // => ['viteLibrary'] */
+function namedPathOf(value: unknown, name: string): string[] | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  if (Object.hasOwn(value, name)) return [name]
+  for (const [step, member] of Object.entries(value)) {
+    const below = namedPathOf(member, name)
+    if (below) return [step, ...below]
+  }
+  return undefined
+}
+
+/** Names the browser adapter a section of the repository-browser help belongs to, `undefined` for one that every adapter shares. @example adapterOfSection('vitePackageRoot') // => 'vite-dev' */
+function adapterOfSection(section: string): string | undefined {
+  return Object.entries(BROWSER_ADAPTER_PAGES).find(([, page]) =>
+    page.sectionPrefixes.some((prefix) => section.startsWith(prefix)),
+  )?.[0]
+}
+
+/** Labels a place that carries a shared anchor with its section, the adapters that section belongs to and the text itself. */
+type AnchorPlace = {
+  path: readonly string[]
+  label: { adapters?: string[]; section: string | undefined }
+  entry: unknown
+}
+
+/** Lists the places that carry an anchor; one whose text another place has too stands once, with the adapters of both. */
+function anchorPlacesOf(
+  help: object,
+  paths: readonly (readonly string[])[],
+): AnchorPlace[] {
+  const places = new Map<string, AnchorPlace>()
+  for (const path of paths) {
+    const entry = memberAt(help, path)
+    const text = JSON.stringify(entry)
+    const [section] = path
+    const place = places.get(text) ?? { path, label: { section }, entry }
+    const adapter = adapterOfSection(section ?? '')
+    if (adapter)
+      place.label = {
+        adapters: [...(place.label.adapters ?? []), adapter],
+        section: place.label.section,
+      }
+    places.set(text, place)
+  }
+  return [...places.values()]
+}
+
+/**
+ * Answers an anchor with every place of the help that carries it. Several places are told apart by the adapter and the section they belong to: a Next and a Vite run name the same anchor for refusals whose recoveries differ.
+ * @param help - The whole help.
+ * @param uri - The help's address.
+ * @param anchor - What follows the `#`.
+ * @param paths - The steps to each place.
+ * @returns The place, or the list of them, under the anchor's name; places too long to stand whole together are folded to an equal share each.
+ */
+function anchorAnswerOf(
+  help: object,
   uri: string,
   anchor: string,
-): string[] | undefined {
-  if (typeof value !== 'object' || value === null) return undefined
-  if (Reflect.get(value, 'anchor') === uri) return []
-  for (const [name, member] of Object.entries(value)) {
-    const below = anchorPathOf(member, uri, anchor)
-    if (below) return [name, ...below]
+  paths: readonly (readonly string[])[],
+): unknown {
+  const places = anchorPlacesOf(help, paths)
+  const answerWithin = (share: number) => {
+    const entries = places.map(({ path, label, entry }) => {
+      const address = [uri, ...path.map(encodeURIComponent)].join('/')
+      if (places.length === 1) return foldToFit(entry, address, share)
+      const room = share - answerBytesOf(label)
+      return Object.assign({}, label, foldToFit(entry, address, room))
+    })
+    return entries.length === 1
+      ? { [anchor]: entries[0] }
+      : { use: SHARED_ANCHOR_USE, [anchor]: entries }
   }
-  return Object.hasOwn(value, anchor) ? [anchor] : undefined
+  const whole = answerWithin(Infinity)
+  if (answerBytesOf(whole) <= CHAT_ANSWER_LIMIT_BYTES) return whole
+  const frame = answerBytesOf({ use: SHARED_ANCHOR_USE, [anchor]: [] })
+  return answerWithin(
+    Math.floor((CHAT_ANSWER_LIMIT_BYTES - frame) / places.length),
+  )
 }
 
 /**
@@ -318,13 +397,14 @@ export async function readHelpPage(
   if (!helpUri || !profile || below === WHOLE_HELP_SUFFIX) return undefined
   const help = await readWhole(`${helpUri}${WHOLE_HELP_SUFFIX}`)
   if (anchor !== undefined) {
-    const place = anchorPathOf(help, uri, anchor)
-    if (!place)
-      throw new StudyError(
-        'NOT_FOUND',
-        `Nothing in this help carries the anchor #${anchor}. Read ${helpUri} for its sections.`,
-      )
-    return helpSectionOf(help, helpUri, place)
+    const places = anchorPathsOf(help, uri)
+    if (places.length > 0) return anchorAnswerOf(help, helpUri, anchor, places)
+    const named = namedPathOf(help, anchor)
+    if (named) return helpSectionOf(help, helpUri, named)
+    throw new StudyError(
+      'NOT_FOUND',
+      `Nothing in this help carries the anchor #${anchor}. Read ${helpUri} for its sections.`,
+    )
   }
   const path = below.split('/').slice(1).map(decodeURIComponent)
   return path.length === 0

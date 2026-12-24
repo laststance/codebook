@@ -268,10 +268,11 @@ export const BROWSER_QUICK_START_RULES = [
   SOURCE_RANGE_RULE,
 ] as const
 
-/** Each adapter of the `repository-browser` profile with the section that is its start page, the apps it runs and what the learner hears first. */
+/** Each adapter of the `repository-browser` profile with the section that is its start page, how the names of its sections begin, the apps it runs and what the learner hears first. */
 export const BROWSER_ADAPTER_PAGES = {
   'next-dev-webpack': {
     section: 'nextQuickStart',
+    sectionPrefixes: ['next', 'serverRender', 'routeHandler', 'apiRoute'],
     when: 'a Next app, App Router or Pages Router',
     tellTheLearnerFirst: [
       ...BROWSER_DUTIES,
@@ -282,6 +283,7 @@ export const BROWSER_ADAPTER_PAGES = {
   },
   'vite-dev': {
     section: 'viteQuickStart',
+    sectionPrefixes: ['vite'],
     when: 'a Vite app, or vite-plus (vp dev)',
     tellTheLearnerFirst: [
       ...BROWSER_DUTIES,
@@ -291,16 +293,19 @@ export const BROWSER_ADAPTER_PAGES = {
   },
   'react-scripts-dev': {
     section: 'reactScriptsQuickStart',
+    sectionPrefixes: ['reactScripts'],
     when: 'a Create React App app (react-scripts)',
     tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
   },
   'expo-web-dev': {
     section: 'expoWebQuickStart',
+    sectionPrefixes: ['expoWeb'],
     when: 'an Expo app on the web (Metro)',
     tellTheLearnerFirst: [...BROWSER_DUTIES, API_SERVER_DUTY],
   },
   'static-page': {
     section: 'staticPageQuickStart',
+    sectionPrefixes: ['staticPage'],
     when: 'a plain index.html without a bundler',
     tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
   },

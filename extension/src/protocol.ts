@@ -843,6 +843,11 @@ export function createProtocol(service: StudyService): McpServer {
       "One section of a help, or a member of it, as the profile's start page lists them; codebook://help/errors/{code} gives one error's recovery, and codebook://help/{profile}/all the whole help.",
     ],
     [
+      'help-anchor',
+      'codebook://help/{profile}#{anchor}',
+      'What a refusal names by its anchor: the recovery for it, one entry per browser adapter where their recoveries differ.',
+    ],
+    [
       'status',
       'codebook://{instance}/status',
       'The whole status that codebook_status answers in short; its longest parts give the address they are read at.',
