@@ -161,3 +161,92 @@ test('the address of an error’s recovery stays whole after the learner typed a
     other: { docs: '[masked]book://help/[masked]' },
   })
 })
+
+// protects=the way to a wrapped app: the word that says devServer.command starts it, and the count of such apps the list leaves out; fails_when=a word the learner typed changes Codebook's own word, so the app reads as one that cannot start; no_claim=which apps the discovery marks
+test('codebook_status keeps the apps that a declaration starts, and their count, after the learner typed a word of it', async (context) => {
+  // Arrange
+  const { service } = await openTypedService(context, [])
+  const whole = await service.status()
+  const status = {
+    ...whole,
+    profiles: [
+      {
+        id: 'repository-browser',
+        helpUri: 'codebook://help/repository-browser',
+        configurationVersions: [3],
+        prerequisites: {
+          ready: false,
+          missing: [],
+          adapters: {
+            'vite-dev': {
+              ready: false,
+              missing: [],
+              packages: Array.from({ length: 7 }, (_, index) => ({
+                packageRoot: `apps/shop-${index}`,
+                ready: false,
+                missing: ['Its dev script starts through a wrapper command.'],
+                startableWith: 'devServer.command',
+              })),
+            },
+          },
+        },
+      },
+    ],
+  } as unknown as typeof whole
+  // Act
+  const lean = leanStatusOf(status, new Set(['command']))
+  // Assert
+  const { adapters } = z
+    .object({
+      profiles: z.tuple([
+        z.object({
+          prerequisites: z.object({
+            adapters: z.object({
+              'vite-dev': z.object({
+                packages: z.array(z.looseObject({})),
+                moreStartableWithDevServer: z.number(),
+              }),
+            }),
+          }),
+        }),
+      ]),
+    })
+    .parse(lean).profiles[0].prerequisites
+  assert.equal(adapters['vite-dev'].packages.length, 5)
+  assert.deepEqual(adapters['vite-dev'].packages[0], {
+    packageRoot: 'apps/shop-0',
+    ready: false,
+    missing: ['Its dev script starts through a wrapper [masked].'],
+    startableWith: 'devServer.command',
+  })
+  assert.equal(adapters['vite-dev'].moreStartableWithDevServer, 2)
+})
+
+// protects=a long sentence of the status, such as a missing prerequisite that quotes a program's output: the address that names it leads to all of it; fails_when=the answer names an address below a single text, which nothing answers, or a page shows a part of a secret; no_claim=sentences of ordinary length, which one answer holds
+test('a single text of the status longer than an answer is read in pages at its own address', async (context) => {
+  // Arrange
+  const { service, client } = await openTypedService(context, ['orange-tree-7'])
+  const sentence = `${'依存が見つかりません。'.repeat(300)}orange-tree-7${'。次へ'.repeat(900)}`
+  const whole = await service.status()
+  service.status = async () => ({
+    ...whole,
+    prerequisites: { ...whole.prerequisites, missing: [sentence] },
+  })
+  const uri = `codebook://${service.instanceId}/status/prerequisites/missing/0`
+  // Act
+  const pages: string[] = []
+  let next: string | undefined = uri
+  while (next && pages.length < 20) {
+    const [page] = (await client.readResource({ uri: next })).contents
+    assert.ok(page && 'text' in page && typeof page.text === 'string')
+    assert.ok(Buffer.byteLength(page.text) <= ANSWER_LIMIT_BYTES)
+    const { content, nextUri } = JSON.parse(page.text)
+    pages.push(content)
+    next = nextUri
+  }
+  // Assert
+  assert.ok(pages.length > 1)
+  assert.deepEqual(JSON.parse(pages.join('')), {
+    0: sentence.replace('orange-tree-7', '[masked]'),
+  })
+})
