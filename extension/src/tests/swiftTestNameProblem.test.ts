@@ -240,6 +240,46 @@ func testPrice(label: String = "P6") {
   )
 })
 
+// Protects from: a runner's setup line choosing one of the tests it starts, an entry of a dictionary taking the name of the entry before it, and a test refused because its first step has a title.
+test('a runner that only speaks of a test, the entry before it and a step in it do not decide which test is meant', () => {
+  // Arrange
+  const source = `
+func runAll() {
+    print("Preparing P1")
+    check("P1") { one() }
+    check("P2") { two() }
+}
+let table = [
+    "P3": { three() },
+    "P4": /* cuts */ {
+        let fourth = 4
+    },
+]
+run("P5") {
+    step("warmup") { prepare() }
+    step("P5") { go() }
+}
+`
+
+  // Act
+  const runner = problemAt(source, 'P1', 'print("Preparing P1")')
+  const entryBefore = problemAt(source, 'P3', 'let fourth')
+  const ownEntry = problemAt(source, 'P4', 'let fourth')
+  const firstStep = problemAt(source, 'P5', 'step("warmup")')
+
+  // Assert
+  assert.equal(
+    runner,
+    '"P1" also stands before the test at line 4, so it does not say which test you mean; use the name that only the test at line 3 has.',
+  )
+  assert.equal(
+    entryBefore,
+    '"P3" is the name of the test at line 8, not of the one that holds line 10.',
+  )
+  assert.equal(ownEntry, undefined)
+  assert.equal(firstStep, undefined)
+})
+
 // Protects from: a keyword that opens no block turning the next test into the body of a condition.
 test('labels, members, directives and a repeat’s end are no control flow', () => {
   // Arrange

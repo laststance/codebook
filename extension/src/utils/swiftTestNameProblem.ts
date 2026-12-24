@@ -15,11 +15,16 @@ type NameUse = 'own' | 'mention'
 /** Where the code of the declared line begins and ends. */
 type LineRange = { statement: number; end: number }
 
+/** What a declaration says about its test. */
+type DeclaredTest = Pick<SwiftTestConfiguration, 'testName' | 'testLine'>
+
 /** The blocks of one test file, asked for a name at a line. */
 class NamedSwiftBlocks {
   /** The blocks the line stands in, the innermost first, after those that open on the line itself. */
   readonly around: readonly SwiftBlock[]
-  /** The blocks that can be another test than the one that holds the line. */
+  /** Every block that can be a test and does not hold the line. */
+  private readonly beside: readonly SwiftBlock[]
+  /** Those of {@link NamedSwiftBlocks.beside} that are no part of the line's own test. */
   private readonly others: readonly SwiftBlock[]
   private readonly closesByParent = new Map<SwiftBlock | undefined, number[]>()
 
@@ -41,12 +46,10 @@ class NamedSwiftBlocks {
         !block.isControlFlow &&
         (block.open < line.statement || this.titleOf(block) !== undefined),
     )
-    this.others = scan.blocks.filter(
-      (block) =>
-        !block.isControlFlow &&
-        !this.around.includes(block) &&
-        !(own && isInside(block, own)),
+    this.beside = scan.blocks.filter(
+      (block) => !block.isControlFlow && !this.around.includes(block),
     )
+    this.others = this.beside.filter((block) => !(own && isInside(block, own)))
   }
 
   /**
@@ -82,7 +85,17 @@ class NamedSwiftBlocks {
     )
   }
 
-  /** The string that titles a block, by the way the block is given: of a function the one before its name on the line (`@Test("…") func`), since one after it is a default value; among arguments its own key (`["P1": {`) or the first argument that is a string; assigned, the first on the line (`tests["P1"] = {`). Any other block has none. */
+  /** Whether the declared name is all of a block's own name, not only the beginning of its title. */
+  isExactName(block: SwiftBlock): boolean {
+    const title = this.titleOf(block)
+    return (
+      this.useBefore(block) === 'own' &&
+      (title === undefined ||
+        this.text.slice(title.start, title.end) === this.name)
+    )
+  }
+
+  /** The string that titles a block, by the way the block is given: of a function the one before its name on the line (`@Test("…") func`), since one after it is a default value; in a dictionary its own key (`["P1": {`), among arguments the first that is a string; assigned, the first on the line (`tests["P1"] = {`). Any other block has none. */
   private titleOf(block: SwiftBlock): SwiftString | undefined {
     const { open, list, functionName } = block
     if (functionName !== undefined) return this.firstOnLine(functionName)
@@ -92,8 +105,12 @@ class NamedSwiftBlocks {
     const among = this.scan.strings.filter(
       (string) => string.list === list && string.end <= open,
     )
-    const isKeyed = /"#*\s*:$/.test(before)
-    return isKeyed ? among.at(-1) : among[0]
+    if (this.text.charAt(list) !== '[') return among[0]
+    // An entry begins after the closure of the one before it, so no earlier key can title this one.
+    const earlier = this.scan.blocks.findLast(
+      (sibling) => sibling.list === list && sibling.close <= open,
+    )
+    return among.findLast(({ start }) => start >= (earlier?.close ?? list))
   }
 
   /** The first string between the start of a line and a place on it. */
@@ -115,6 +132,16 @@ class NamedSwiftBlocks {
         (block) =>
           (!group || isInside(block, group)) && this.useBefore(block) === 'own',
       ),
+    )
+  }
+
+  /**
+   * Finds any test whose own name it is, also one that starts inside the block that holds the line: a runner that only mentions a name is not the test it starts.
+   * @returns The line where that test begins.
+   */
+  lineOfAnyBearer(): number | undefined {
+    return this.lineOf(
+      this.beside.find((block) => this.useBefore(block) === 'own'),
     )
   }
 
@@ -156,6 +183,19 @@ function blocksOfLine(
   return [...opened, ...around.toReversed()]
 }
 
+/** Says why a name that is only mentioned at a place does not tell which test is meant: another test has it or mentions it too. */
+function problemOfMention(
+  named: NamedSwiftBlocks,
+  place: SwiftBlock,
+  { testName, testLine }: DeclaredTest,
+  bearer: number | undefined,
+): string | undefined {
+  const other = bearer ?? named.lineOfMention(place)
+  return other === undefined
+    ? undefined
+    : `"${testName}" also stands before the test at line ${other}, so it does not say which test you mean; use the name that only the test at line ${testLine} has.`
+}
+
 /**
  * Says why a declared name is not the name of the test that holds the declared line.
  *
@@ -170,8 +210,9 @@ function blocksOfLine(
  */
 export function swiftTestNameProblem(
   text: string,
-  { testName, testLine }: Pick<SwiftTestConfiguration, 'testName' | 'testLine'>,
+  test: DeclaredTest,
 ): string | undefined {
+  const { testName, testLine } = test
   const lines = text.split('\n')
   const offsetOf = (line: number): number =>
     lines.slice(0, line - 1).reduce((sum, { length }) => sum + length + 1, 0)
@@ -196,22 +237,19 @@ export function swiftTestNameProblem(
     `"${testName}" is the name of the test at line ${other}, not of the one that holds line ${testLine}.`
   const own = uses.find(({ use }) => use === 'own')?.block
   if (own) {
-    // A group's title can begin with the name of one of its tests, and a block that opens on the line can be a step of the test.
-    const isGroup = own.open < line.statement
-    const bearer = named.lineOfBearer(isGroup ? own : undefined)
+    // A block that opens on the line can be a step of the test. One around it is the test when the name is its whole title; a title that only begins with the name can be a group's that holds the test.
+    const isAround = own.open < line.statement
+    if (isAround && named.isExactName(own)) return undefined
+    const bearer = named.lineOfBearer(isAround ? own : undefined)
     return bearer === undefined ? undefined : isOthers(bearer)
   }
-  const mention =
-    uses.find(({ use }) => use === 'mention')?.block ??
-    // The first statement itself may name the test: `let id = "P7"`.
-    (holdsWholeName(lineText, testName) ? around[0] : undefined)
-  const bearer = named.lineOfBearer()
-  if (!mention)
-    return bearer === undefined
-      ? `"${testName}" does not name the test that holds line ${testLine}: it must stand where that test begins, at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above the line.`
-      : isOthers(bearer)
-  const other = bearer ?? named.lineOfMention(mention)
-  return other === undefined
-    ? undefined
-    : `"${testName}" also stands before the test at line ${other}, so it does not say which test you mean; use the name that only the test at line ${testLine} has.`
+  const place = uses.find(({ use }) => use === 'mention')?.block
+  if (place) return problemOfMention(named, place, test, named.lineOfBearer())
+  const bearer = named.lineOfAnyBearer()
+  // The first statement itself may name the test: `let id = "P7"`. A runner's first statement can speak of a test it starts, so then no test inside its block may have the name either.
+  if (around[0] && holdsWholeName(lineText, testName))
+    return problemOfMention(named, around[0], test, bearer)
+  return bearer === undefined
+    ? `"${testName}" does not name the test that holds line ${testLine}: it must stand where that test begins, at most ${SWIFT_TEST_NAME_SEARCH_LINES} lines above the line.`
+    : isOthers(bearer)
 }
