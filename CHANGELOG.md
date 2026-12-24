@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.2.193.0] - 2026-12-25 (development candidate)
+
+Cycle 0194 ([Issue #492](https://github.com/laststance/codebook/issues/492)), a feature cycle. **The chat can now explain Swift code while one of its tests runs: real pauses, real values, and a replay you can open again. MCP API is `1.62` (additive). Every earlier saved study, history and Wiki format is unchanged.**
+
+### Added
+
+- **Run a Swift test (`swift-test`, macOS).** For a repository whose own script builds its tests by calling `swiftc`. Codebook asks you first, reads how the script calls the compiler, compiles the same files once for the debugger in a private folder outside your repository, and pauses in the test the question is about. The source opens beside the read-only test output; Variables, Watch and Call Stack are the editor's own, with values written as Swift writes them (`nil`, `true`, `some "x"`). You need the Command Line Tools and macOS Developer Mode, and no debugger extension.
+- **Pauses belong to the named test.** The program runs all its tests, and only the named one pauses. Code the test hands to another thread is not guessed at: such a hit is counted and passed. Your own breakpoints and steps stay yours.
+- **Swift test replay.** The output, each stop's executed source, stack and values, and the program's end are recorded from before the build. The chat explains the stops, **Save learning replay** keeps them, and the Learning Library opens the replay without building or running anything.
+- **Live explanations cite Swift sources.** `codebook_source` and a published explanation accept `.swift` files.
+- **Refusals that say what to do.** Before you are asked: no Command Line Tools, Developer Mode off, a test name that is not the one at the line. After you confirmed, before anything is compiled: a script that calls another build tool.
+
+### Changed
+
+- **The chat goes on as soon as something happens.** It used to wait with a `sleep` of a guessed length while your program already stood at a pause. `codebook_read_resource` takes `waitSeconds` now: the read of a run answers once the run pauses, ends, is ready or the editor asks you something. Claude Code went from question to answer in under two minutes, where it had needed more than five.
+- **A stop is explained while you look at it.** Beside the arguments that continue a Swift, Rust, script or server stop, the chat is told to write first what the stop shows.
+- **Bundled skill `1.1.10`** routes a question about Swift code to a test that runs it, and opens no Study pane for Rust, Swift and script runs, which bring their own output and source.
+
+### Fixed
+
+- **A paused file no longer jumps to its first line.** When the editor opened a file for a stop, Codebook could show it again before the editor had moved to the stopped line; the file then stayed at line 1. The stopped line stays in view. A stop that Codebook's own run caused no longer takes the keyboard from the chat.
+- **A Wiki question in Cursor uses nothing but what Codebook sends.** The current Cursor CLI kept web search, subagents and your own MCP servers open for the agent that answers a question on a Wiki page. All of them are denied now, and no question starts when that cannot be set up.
+- **A secret that a function binds twice is masked in a Rust or Swift replay.** The debugger lists such a variable as `password @ login.rs:12`, and Codebook did not recognize the name. A replay saved before keeps what it recorded; delete it when it holds such a value.
+- **A declared value whose name is bound twice is read.** `let scale = max(1, scale)` made `scale` unavailable and the replay partial; the binding made last before the stopped line is given now, for Rust runs too; when one stands on that line itself, the name still reads unavailable.
+
+### Verified in the editors
+
+On macOS 26.5.2, each with a different question about [`desktop-walkthrough`](https://github.com/ryota-murakami/desktop-walkthrough): VS Code 1.151.1 with Copilot Chat (MAI Code 2, High) and with the Claude Code extension (Sonnet 5.6, Low), Cursor 3.36.4 (Grok 4.6 High) and Devin Desktop 3.18.2 (SWE-2 Max). In each the chat built the tests, paused only in the named test, explained the stops from their values and quoted the exit code; the replay opened with output, source, values and stack together and no program running. In Cursor, Step Into, Step Over and Continue by hand kept the pause the learner's. One Rust test of [`fallow`](https://github.com/fallow-rs/fallow) ran and was replayed in VS Code. The run log is in [Issue #492](https://github.com/laststance/codebook/issues/492). Not run: Linux and Windows (this profile is for macOS), and Antigravity.
+
 ## [0.2.192.0] - 2026-12-24 (development candidate)
 
 Cycle 0193 ([Issue #490](https://github.com/laststance/codebook/issues/490)), a feature cycle. **A new Copilot Chat on VS Code's default settings now reaches Codebook, and the Claude Code extension can write the LLM Wiki. MCP API `1.61` and every saved study, history and Wiki format are unchanged.**
