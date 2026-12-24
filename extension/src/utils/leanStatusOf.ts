@@ -1,6 +1,5 @@
 import {
   CHAT_ANSWER_LIMIT_BYTES,
-  DEV_SERVER_STARTABLE_WITH,
   STATUS_LIST_LIMITS,
   STATUS_SENTENCE_LIMIT_CHARS,
   STATUS_WORD_LIMIT_CHARS,
@@ -62,36 +61,22 @@ function firstOf<Entry>(
   }
 }
 
-/** Names the apps below the repository root that an adapter can start now, as their `packageRoot`. @example readyPackagesOf({ packages: [{ packageRoot: 'apps/web', ready: true }] }, 5) // => { packages: ['apps/web'] } */
-function readyPackagesOf(readiness: object, limit: number): object {
+/** Names the apps an adapter found below the repository root, those it can start first: each with its `packageRoot`, whether it is ready and the first thing it lacks; the others are counted. @example leanPackagesOf({ packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] }, 5) // => { packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] } */
+function leanPackagesOf(readiness: object, limit: number): object {
   const packages: unknown = Reflect.get(readiness, 'packages')
   if (!Array.isArray(packages) || packages.length === 0) return {}
-  const roots = packages.flatMap((entry) =>
-    isReadiness(entry) && entry.ready
-      ? String(Reflect.get(entry, 'packageRoot'))
-      : [],
-  )
-  const { list, rest } = firstOf('morePackages', roots, limit)
-  return { packages: list, ...rest }
-}
-
-/** Names the apps below the repository root whose own script is their only gap, so that `devServer.command` starts them, as their `packageRoot`. @example declarablePackagesOf({ packages: [{ packageRoot: 'examples/lit', ready: false, startableWith: 'devServer.command' }] }, 5) // => { packagesStartableWithDevServer: ['examples/lit'] } */
-function declarablePackagesOf(readiness: object, limit: number): object {
-  const packages: unknown = Reflect.get(readiness, 'packages')
-  if (!Array.isArray(packages)) return {}
-  const roots = packages.flatMap((entry) =>
-    isReadiness(entry) &&
-    Reflect.get(entry, 'startableWith') === DEV_SERVER_STARTABLE_WITH
-      ? String(Reflect.get(entry, 'packageRoot'))
-      : [],
-  )
-  if (roots.length === 0) return {}
-  const { list, rest } = firstOf(
-    'morePackagesStartableWithDevServer',
-    roots,
-    limit,
-  )
-  return { packagesStartableWithDevServer: list, ...rest }
+  const apps = packages
+    .filter(isReadiness)
+    .sort((one, other) => Number(other.ready) - Number(one.ready))
+  const { list, rest } = firstOf('morePackages', apps, limit)
+  return {
+    packages: list.map((app) => ({
+      // Declared as it stands here, so it is never shortened.
+      packageRoot: String(Reflect.get(app, 'packageRoot')),
+      ...leanReadinessOf(app, Math.min(limit, 1)),
+    })),
+    ...rest,
+  }
 }
 
 /** Says whether a member is a word, a number or a yes/no short enough to stand in the status itself. @example isShortScalar('usable') // => true */
@@ -125,7 +110,7 @@ function leftOutNamesOf(readiness: object): object {
 }
 
 /**
- * Reduces a readiness to what decides a start: whether it is ready, what is missing in short, the single words it reports, and the apps it can start; every readiness inside it (a runner's, an adapter's) is reduced the same way.
+ * Reduces a readiness to what decides a start: whether it is ready, what is missing in short, the single words it reports, and the apps it found; every readiness inside it (a runner's, an adapter's) is reduced the same way.
  * @param readiness - A profile's prerequisites, or one runner's.
  * @param limit - The most entries of a list it names.
  * @returns The short form; its lists and long sentences stand whole at the profile's details, and `more` names those left out.
@@ -145,8 +130,7 @@ function leanReadinessOf(readiness: Readiness, limit: number): object {
     }),
     ...missing.rest,
     ...Object.fromEntries(members),
-    ...readyPackagesOf(readiness, limit),
-    ...declarablePackagesOf(readiness, limit),
+    ...leanPackagesOf(readiness, limit),
     ...leftOutNamesOf(readiness),
   }
 }

@@ -419,6 +419,79 @@ test('codebook_status fits an answer in a workspace with forty packages, sixteen
   }
 })
 
+// protects=the app a question is about: one that Codebook found and cannot start yet is named with its reason, so the chat tells the learner what to install instead of saying there is no app; fails_when=an app that is not ready disappears, an entry loses its packageRoot, ready or missing, or apps are left out uncounted; no_claim=the discovery itself
+test('codebook_status names an app below the root that is not ready with what it lacks, and counts the apps it leaves out', async (context) => {
+  // Arrange
+  const service = await openService(context)
+  const status = await service.status()
+  const app = (name: string, missing: string[]) => ({
+    packageRoot: `apps/${name}`,
+    routerKind: 'app',
+    installed: missing.length === 0,
+    ready: missing.length === 0,
+    missing,
+  })
+  const readinessOf = (packages: object[]) => {
+    const lean = leanStatusOf({
+      ...status,
+      profiles: [
+        {
+          id: 'repository-browser',
+          helpUri: 'codebook://help/repository-browser',
+          configurationVersions: [3],
+          prerequisites: {
+            ready: false,
+            missing: [],
+            adapters: {
+              'next-dev-webpack': { ready: false, missing: [], packages },
+            },
+          },
+        },
+      ],
+    } as unknown as typeof status)
+    return z
+      .object({
+        profiles: z.tuple([
+          z.object({
+            prerequisites: z.object({
+              adapters: z.object({ 'next-dev-webpack': z.looseObject({}) }),
+            }),
+          }),
+        ]),
+      })
+      .parse(lean).profiles[0].prerequisites.adapters['next-dev-webpack']
+  }
+  // Act
+  const onlyUnready = readinessOf([
+    app('shop', ['next is not installed.', 'react is not installed.']),
+  ])
+  const many = readinessOf([
+    ...Array.from({ length: 6 }, (_, index) =>
+      app(`old-${index}`, ['next is not installed.']),
+    ),
+    app('web', []),
+  ])
+  // Assert
+  assert.deepEqual(onlyUnready.packages, [
+    {
+      packageRoot: 'apps/shop',
+      ready: false,
+      missing: ['next is not installed.'],
+      moreMissing: 1,
+      routerKind: 'app',
+      installed: false,
+    },
+  ])
+  // The app that can start stands first, however many others were found before it.
+  assert.deepEqual(z.array(z.unknown()).parse(many.packages)[0], {
+    packageRoot: 'apps/web',
+    ready: true,
+    routerKind: 'app',
+    installed: true,
+  })
+  assert.equal(many.morePackages, 2)
+})
+
 // protects=what a chat copies from its first answer, and the way to what that answer leaves out; fails_when=the tool answers the whole status again, a ready adapter lacks its own start page, or the address of a part answers nothing; no_claim=the readiness checks themselves
 test('codebook_status answers in short over MCP and names the address of the part it left out', async (context) => {
   // Arrange
