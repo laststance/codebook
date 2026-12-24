@@ -53,7 +53,7 @@ test('prefillAntigravityWikiQuestion opens a fresh conversation, inserts the que
   // Assert
   assert.deepEqual(answer, {
     handoff:
-      'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.',
+      'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.deepEqual(calls, [
     { command: ANTIGRAVITY_NEW_CONVERSATION_COMMAND, args: [] },

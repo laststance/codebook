@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import type * as deepWikiReaderModule from '../deepWikiReader'
+import { startDeepWikiReader } from '../deepWikiReader'
+import type { WikiAnswer } from '../utils/answerDeepWikiQuestion'
+import type * as readWikiFileToOpenModule from '../utils/readWikiFileToOpen'
+import { readWikiFileToOpen } from '../utils/readWikiFileToOpen'
+import { createWikiConversation, type WikiTurnRun } from '../wikiConversation'
+
+import { loadModule } from './utils/loadModule'
+import { textOfBlocks } from './utils/textOfBlocks'
+import { WHOLE_READING } from './utils/wholeReading'
+import { wikiReaderClient } from './utils/wikiReaderClient'
+import { writeMinimalWiki } from './utils/writeMinimalWiki'
+import { writeWikiSources } from './utils/writeWikiSources'
+
+const SOURCE_FILES = {
+  'src/a.ts': 'export const a = 1\n',
+  'src/b.ts': 'export const b = 1\n',
+}
+
+/** An answer that read and cites one file. */
+const answerFrom = (path: string, sha256: string): WikiAnswer => ({
+  answer: `It is in ${path}.`,
+  citations: [{ mark: 'S1:1', path, line: 1, sha256, uri: 'unused' }],
+  ...WHOLE_READING,
+  readSources: [{ path, sha256, shown: 1, total: 2 }],
+})
+
+/**
+ * Opens a Wiki of two files whose questions a test answers.
+ * @param context - The test, which closes the readers.
+ * @param startReader - Starts a reader; a test that holds one of its reads gives its own.
+ * @returns `open` starts a reader over the same conversation, as opening the Wiki again does; `exclude` publishes the Wiki with exclusions; `runs` lists what each question was started with.
+ */
+async function openWiki(
+  context: TestContext,
+  startReader = startDeepWikiReader,
+): Promise<{
+  open(): Promise<Awaited<ReturnType<typeof startDeepWikiReader>>>
+  exclude(paths: string[]): Promise<void>
+  /** Publishes the Wiki with these sources alone and names no exclusion. */
+  include(paths: string[]): Promise<void>
+  runs: { question: string; run: WikiTurnRun; paths: string[] }[]
+  answerNext(answer: Promise<WikiAnswer> | WikiAnswer): void
+  hashOf(path: string): string
+}> {
+  const { root, sources } = await writeWikiSources(context, SOURCE_FILES)
+  const { outputDirectory, manifestPath } = await writeMinimalWiki(root)
+  const publish = (
+    excludedPaths: string[],
+    includedPaths = Object.keys(SOURCE_FILES),
+  ): Promise<void> =>
+    writeFile(
+      manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        repositoryRoot: root,
+        pages: [],
+        assets: [],
+        excludedPaths,
+        includedSources: sources.filter(({ path }) =>
+          includedPaths.includes(path),
+        ),
+      }),
+    )
+  await publish([])
+  const conversation = createWikiConversation()
+  const runs: { question: string; run: WikiTurnRun; paths: string[] }[] = []
+  const answers: (Promise<WikiAnswer> | WikiAnswer)[] = []
+  return {
+    async open() {
+      const reader = await startReader(
+        outputDirectory,
+        root,
+        async (question, allowed, run) => {
+          runs.push({ question, run, paths: allowed.map(({ path }) => path) })
+          const answer = answers.shift()
+          if (!answer) return new Promise<WikiAnswer>(() => {})
+          return answer
+        },
+        'vscode',
+        undefined,
+        undefined,
+        conversation,
+      )
+      context.after(() => reader.close().catch(() => {}))
+      return reader
+    },
+    exclude: (paths): Promise<void> => publish(paths),
+    include: (paths): Promise<void> => publish([], paths),
+    runs,
+    answerNext: (answer) => answers.push(answer),
+    hashOf: (path) => sources.find((source) => source.path === path)!.sha256,
+  }
+}
+
+// Bug: opening the Wiki again, or another chapter of it, forgot the conversation.
+test('a Wiki opened again shows the questions, answers and links of before, and a page gets only the turns that changed since it last asked', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const firstReader = await wiki.open()
+  wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+  await wikiReaderClient(firstReader.url).ask('Where is a?')
+  await firstReader.close()
+
+  // Act
+  const reader = wikiReaderClient((await wiki.open()).url)
+  const restored = await reader.read()
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('And b?')
+  const changed = await reader.read(restored.revision)
+
+  // Assert
+  assert.deepEqual(
+    restored.turns.map(({ question, blocks, sources }) => ({
+      question,
+      text: textOfBlocks(blocks),
+      cited: sources.map(({ path, lines }) => [path, lines[0]!.label]),
+    })),
+    [
+      {
+        question: 'Where is a?',
+        text: 'It is in src/a.ts.',
+        cited: [['src/a.ts', '1']],
+      },
+    ],
+  )
+  assert.match(
+    restored.turns[0]!.sources[0]!.lines[0]!.uri,
+    /^vscode:\/\/laststance\.codebook\/source\?root=.*&path=src%2Fa\.ts&line=1&sha256=[a-f0-9]{64}$/,
+  )
+  assert.deepEqual(changed.turnIds, [1, 2])
+  assert.deepEqual(
+    changed.turns.map(({ question }) => question),
+    ['And b?'],
+  )
+})
+
+// Bug: a second tab could start a second question into the running answer.
+test('a question asked while another one runs is told to wait; Stop ends the running one and Clear leaves nothing', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  const started = await reader.post('api/ask', { question: 'Where is a?' })
+  const running = await reader.read()
+
+  // Act
+  const second = await reader.post('api/ask', { question: 'Where is b?' })
+  const waiting = reader.read(running.revision)
+  await reader.post('api/stop', { turn: started.body.turn })
+  const stopped = await waiting
+  await reader.post('api/clear', {})
+  const cleared = await reader.read()
+
+  // Assert
+  assert.deepEqual(started, { status: 202, body: { turn: 1 } })
+  assert.equal(running.turns[0]!.phase, 'choosing-files')
+  assert.deepEqual(second, {
+    status: 409,
+    body: {
+      error:
+        'Another question is being answered. Wait for its answer, or stop it.',
+    },
+  })
+  assert.equal(stopped.turns[0]!.state, 'stopped')
+  assert.equal(wiki.runs[0]!.run.signal.aborted, true)
+  assert.deepEqual(
+    { turnIds: cleared.turnIds, turns: cleared.turns },
+    { turnIds: [], turns: [] },
+  )
+})
+
+// Bug: a page of another site that learned the reader's address could stop or delete a conversation.
+test('a page of another origin can neither stop nor clear the conversation', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const { url } = await wiki.open()
+  await wikiReaderClient(url).post('api/ask', { question: 'Where is a?' })
+
+  // Act
+  const statuses = await Promise.all(
+    ['api/stop', 'api/clear'].map(async (route) => {
+      const response = await fetch(new URL(route, url), {
+        method: 'POST',
+        headers: {
+          Origin: 'https://other.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ turn: 1 }),
+      })
+      return response.status
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(statuses, [403, 403])
+  assert.equal(wiki.runs[0]!.run.signal.aborted, false)
+  assert.equal((await wikiReaderClient(url).read()).turnIds.length, 1)
+})
+
+// Bug: an answer written before its file was excluded would tell the model, and the page, what the owner took out since.
+test('after a file is excluded, an answer that read it is neither told to the model again nor shown, and the page does not name the file', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const { url } = await wiki.open()
+  const reader = wikiReaderClient(url)
+  wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+  await reader.ask('Where is the first?')
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('Where is the second?')
+
+  // Act
+  await wiki.exclude(['src/a.ts'])
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('And why?')
+  const shown = await reader.read()
+
+  // Assert
+  assert.deepEqual(wiki.runs[2]!.paths, ['src/b.ts'])
+  assert.deepEqual(
+    wiki.runs[2]!.run.earlierTurns.map(({ question }) => question),
+    ['Where is the second?'],
+  )
+  assert.deepEqual(shown.turns[0], {
+    id: 1,
+    question: 'Where is the first?',
+    state: 'done',
+    blocks: [],
+    sources: [],
+    notes: [],
+    note: 'This answer was written from a file that this Wiki leaves out now, so it is not shown. Ask the question again.',
+  })
+  assert.equal(textOfBlocks(shown.turns[1]!.blocks), 'It is in src/b.ts.')
+  assert.doesNotMatch(JSON.stringify(shown), /src\/a\.ts/)
+})
+
+// Bug: a page that was open while the Wiki was published anew kept an answer from a file the Wiki leaves out now, because it asks only for the turns that changed.
+test('an open page gets an answer again, without its text, once the Wiki excludes or no longer includes its file, and back when the file returns', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+  await reader.ask('Where is the first?')
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('Where is the second?')
+  const atFirst = await reader.read()
+  /** The questions of an answer with the text the page shows for each. */
+  const shownIn = ({ turns }: typeof atFirst): [string, string][] =>
+    turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)])
+
+  // Act: each time the page asks what changed since it last asked.
+  await wiki.exclude(['src/a.ts'])
+  const afterExclusion = await reader.read(atFirst.revision)
+  await wiki.include(['src/a.ts', 'src/b.ts'])
+  const afterReturn = await reader.read(afterExclusion.revision)
+  await wiki.include(['src/a.ts'])
+  const afterOmission = await reader.read(afterReturn.revision)
+  const withoutChange = await reader.read(afterOmission.revision)
+
+  // Assert
+  assert.deepEqual(shownIn(afterExclusion), [['Where is the first?', '']])
+  assert.deepEqual(shownIn(afterReturn), [
+    ['Where is the first?', 'It is in src/a.ts.'],
+  ])
+  assert.deepEqual(shownIn(afterOmission), [['Where is the second?', '']])
+  assert.deepEqual(shownIn(withoutChange), [])
+})
+
+// Bug: a look at the conversation joined a read of the manifest that a page had begun before the publish, and an answer from a file taken out stayed until the publish after it.
+test('an answer goes with the file a publish takes out, also when a page began to read the Wiki before that publish', async (context) => {
+  // Arrange: the read of the manifest a page begins is held once it has the old text.
+  let heldRead: Promise<void> | undefined
+  let noteHeld = (): void => {}
+  const isHeld = new Promise<void>((resolve) => {
+    noteHeld = resolve
+  })
+  let letItGoOn = (): void => {}
+  const holdingReader: typeof readWikiFileToOpenModule = {
+    readWikiFileToOpen: async (...parameters) => {
+      const file = await readWikiFileToOpen(...parameters)
+      const wait = parameters[1] === 'manifest' ? heldRead : undefined
+      if (!wait) return file
+      heldRead = undefined
+      noteHeld()
+      await wait
+      return file
+    },
+  }
+  const { startDeepWikiReader: startReader } = await loadModule<
+    typeof deepWikiReaderModule
+  >(
+    join(__dirname, '..', 'deepWikiReader.js'),
+    { './utils/readWikiFileToOpen': holdingReader },
+    { URL },
+  )
+  const wiki = await openWiki(context, startReader)
+  const { url } = await wiki.open()
+  const reader = wikiReaderClient(url)
+  wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+  await reader.ask('Where is a?')
+  heldRead = new Promise((resolve) => {
+    letItGoOn = resolve
+  })
+  const page = fetch(url)
+  await isHeld
+
+  // Act
+  await wiki.exclude(['src/a.ts'])
+  const looking = reader.read()
+  setTimeout(letItGoOn, 100)
+  const { turns } = await looking
+  await (await page).text()
+
+  // Assert
+  assert.deepEqual(
+    turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)]),
+    [['Where is a?', '']],
+  )
+})
+
+// Bug: a link in the page that a file or a model wrote would open anything; every link is made from a checked citation.
+test('an answer without a citation says that it names no source line', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  wiki.answerNext({
+    ...answerFrom('src/a.ts', wiki.hashOf('src/a.ts')),
+    citations: [],
+  })
+
+  // Act
+  const turn = await reader.ask('What is unknown?')
+
+  // Assert
+  assert.deepEqual(turn.sources, [])
+  assert.deepEqual(turn.notes, [
+    'This answer names no source line. Check it before you rely on it.',
+    'Read in part: a.ts, 1 of 2 lines.',
+  ])
+})
+
+// Bug: a turn that never ended kept a test asking until the whole suite was stopped, and nothing said what it waited for.
+test('a test that waits for the end of a question that never ends is told so after its budget', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url, 200)
+  await reader.post('api/ask', { question: 'Where is a?' })
+
+  // Act / Assert
+  await assert.rejects(
+    reader.settled(),
+    /Timed out waiting for the Wiki conversation to have no running question/,
+  )
+})

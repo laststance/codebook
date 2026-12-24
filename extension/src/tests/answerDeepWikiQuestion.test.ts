@@ -437,7 +437,7 @@ test('natural database question reaches the runtime driver without naming a sour
         prompts.push(prompt)
         if (prompts.length === 1)
           return `I found the runtime module. ${JSON.stringify({ paths: ['db/index.ts', 'app/lib/data.ts'] })}`
-        return `The cited driver is clear. ${JSON.stringify({ answer: 'The runtime client uses postgres-js.', citations: [{ id: 'S1', line: 4 }] })}`
+        return 'The runtime client uses postgres-js [[S1:4]].'
       },
       root,
       sources,
@@ -519,7 +519,7 @@ test('Wiki explains a later invoice update guard after routing to a long source 
   }
 })
 
-test('Cursor browser question shows only answers citing unchanged excerpt lines', async () => {
+test('a Cursor answer in the JSON form of earlier builds is shown with the citations of lines that were sent, and a wrong citation costs only itself', async () => {
   // Arrange
   const directory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-cursor-answer-'),
@@ -537,41 +537,17 @@ test('Cursor browser question shows only answers citing unchanged excerpt lines'
     {},
   )
   try {
-    // Act / Assert
-    await assert.rejects(
-      boundary.answerDeepWikiQuestionWithPrompt(
-        async () => 'It accepts the input.',
-        root,
-        [source],
-        'What does input.length check?',
-        'cursor',
-      ),
-      /structured Wiki answer/,
-    )
-    await assert.rejects(
-      boundary.answerDeepWikiQuestionWithPrompt(
-        async () =>
-          '{"answer":"First","citations":[{"id":"S1","line":2}]} {"answer":"Second","citations":[{"id":"S1","line":2}]}',
-        root,
-        [source],
-        'What does input.length check?',
-        'cursor',
-      ),
-      /structured Wiki answer/,
-    )
-    await assert.rejects(
-      boundary.answerDeepWikiQuestionWithPrompt(
-        async () =>
-          JSON.stringify({
-            answer: 'It accepts the input.',
-            citations: [{ id: 'S1', line: 8 }],
-          }),
-        root,
-        [source],
-        'What does input.length check?',
-        'cursor',
-      ),
-      /outside its source excerpts/,
+    // Act
+    const withAWrongLine = await boundary.answerDeepWikiQuestionWithPrompt(
+      async () =>
+        JSON.stringify({
+          answer: 'It accepts the input.',
+          citations: [{ id: 'S1', line: 8 }, { id: 'S9', line: 1 }, 'S1', null],
+        }),
+      root,
+      [source],
+      'What does input.length check?',
+      'cursor',
     )
     const answer = await boundary.answerDeepWikiQuestionWithPrompt(
       async () =>
@@ -584,6 +560,11 @@ test('Cursor browser question shows only answers citing unchanged excerpt lines'
       'What does input.length check?',
       'cursor',
     )
+
+    // Assert
+    assert.equal(withAWrongLine.answer, 'It accepts the input.')
+    assert.equal(withAWrongLine.citations.length, 0)
+    assert.equal(withAWrongLine.notSeen.droppedMarks, 4)
     assert.equal(answer.answer, 'It rejects an empty string.')
     assert.equal(answer.citations[0]?.line, 2)
     assert.match(
@@ -693,7 +674,7 @@ test('Wiki prompt asks the model to name files rather than excerpt ids', async (
   // Assert
   assert.match(
     prompt,
-    /In the answer text, name a source by its file path \(with line numbers when useful\), never by its excerpt id such as S1; the ids belong only in citations\./,
+    /In a sentence name a file by its path, never by its id\./,
   )
 })
 
@@ -865,21 +846,22 @@ test('lists a source line once when the model cites it repeatedly', async () => 
   )
 })
 
-// Value: protects=a runaway model reply stays bounded; fails_when=41 citations are accepted instead of refused with the usable-citations sentence; why_new=C113-W4 native Cursor Q&A refusal; seam=answerDeepWikiQuestionWithPrompt over a stubbed Cursor reply; no_claim=that 40 is the right number for every model
-test('refuses a Cursor reply carrying 41 citations as unbounded', async () => {
-  // Arrange
+// Bug: a reply with more citations than allowed cost the learner the whole answer; its first forty are enough to check it.
+test('an answer in JSON with more than forty citations is shown with its first forty', async () => {
+  // Arrange: the forty-first cites another line than the others.
   const citations = Array.from({ length: 41 }, (_, index) => ({
     id: 'S1',
-    line: (index % 4) + 1,
+    line: index === 40 ? 3 : 1,
   }))
   const reply = JSON.stringify({ answer: 'It saves.', citations })
   // Act
   const { answer, error } = await askWithSixSources(reply)
   // Assert
-  assert.equal(answer, undefined)
-  assert.equal(
-    error,
-    'The editor model returned a Wiki answer without usable source citations.',
+  assert.equal(error, '')
+  assert.equal(answer?.answer, 'It saves.')
+  assert.deepEqual(
+    [...(answer?.citations ?? [])].map(({ line }) => line),
+    [1],
   )
 })
 
@@ -916,7 +898,7 @@ test('Wiki prompt asks the model to cite at most 12 directly supporting lines', 
   // Assert
   assert.match(
     prompt,
-    /only the lines that support the answer most directly \(at most 12\)/,
+    /After each sentence about the code put the lines it rests on as \[\[S1:21\]\] or \[\[S1:20-24\]\].*at most 12 in all, and only lines you see\./,
   )
 })
 

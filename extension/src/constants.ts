@@ -1693,6 +1693,8 @@ export const WIKI_PROMPT_CITATION_TARGET = 12
 export const WIKI_ROUTE_CANDIDATE_LIMIT_BYTES = 98_304
 /** The most UTF-8 bytes of the `Declared in long sources: {…}` line of a Wiki route request, so the names each long source declares (Cycle 0125 F3b, Issue #320) stay inside {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES} beside the page list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. */
 export const WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES = 16_384
+/** The UTF-8 bytes kept free for the instructions of a Wiki route request beside its lists and questions. */
+export const WIKI_ROUTE_INSTRUCTIONS_LIMIT_BYTES = 2_048
 /** The most code identifiers a Wiki route reply, or the question itself, may name for choosing excerpt lines; more are ignored. */
 export const WIKI_ROUTE_TERM_LIMIT = 8
 /** The longest code identifier, in characters, a Wiki route reply or the question may name; a longer one is ignored. */
@@ -1734,6 +1736,8 @@ export const WIKI_DEFINITION_VALUE_LINE_LIMIT = 6
 export const WIKI_DEFINITION_UNIT_LIMIT = 2
 /** The most files a Wiki question quotes for a definition alone, beside the {@link WIKI_SOURCE_MATCH_LIMIT} chosen ones. */
 export const WIKI_DEFINITION_FILE_LIMIT = 3
+/** The most names one sentence under a Wiki answer lists before it counts the rest. */
+export const WIKI_READING_NOTE_NAME_LIMIT = 5
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
 /** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
@@ -1801,17 +1805,71 @@ export const UNICODE_LAST_CODE_POINT = 0x10ffff
 export const WIKI_UPDATE_STATUS_ROUTE = 'api/update-status'
 /** Route of the Wiki reader that answers how the Wiki stands against the source; handed to the page script like {@link WIKI_UPDATE_STATUS_ROUTE}. */
 export const WIKI_FRESHNESS_ROUTE = 'api/freshness'
-/** Route of the Wiki reader that takes a repository question from its own page. */
+/** Route of the Wiki reader that takes a repository question from its own page and answers with the turn it started. */
 export const WIKI_QUESTION_ROUTE = 'api/ask'
-
+/** Route of the Wiki reader that answers the turns of the conversation, once they changed. */
+export const WIKI_CONVERSATION_ROUTE = 'api/conversation'
+/** Route of the Wiki reader that stops the running question of the conversation. */
+export const WIKI_STOP_ROUTE = 'api/stop'
+/** Route of the Wiki reader that deletes the conversation. */
+export const WIKI_CLEAR_ROUTE = 'api/clear'
 /** The most turns a Wiki conversation keeps; the oldest goes first. */
 export const WIKI_CONVERSATION_TURN_LIMIT = 20
 /** The most UTF-8 bytes a Wiki conversation keeps, in memory and in the editor's workspace storage; the oldest turn goes first. The editor writes a warning to its log for an extension that stores more. */
 export const WIKI_CONVERSATION_LIMIT_BYTES = 524_288
+/** How long a page's request for the conversation waits for a change while a question runs; the page then asks again. */
+export const WIKI_CONVERSATION_WAIT_MS = 20_000
+/** How long the text of a running answer is gathered before the pages that wait are told. */
+export const WIKI_CONVERSATION_TEXT_GATHER_MS = 150
+/** How long a question runs on while no page waits for it: opening another chapter takes under a second, a closed tab never comes back. */
+export const WIKI_CONVERSATION_ABSENCE_LIMIT_MS = 15_000
+/** How long one question may take in all: a consent dialog of the editor, the request that chooses files and the answer. */
+export const WIKI_TURN_LIMIT_MS = 600_000
+/** The start of the key a Wiki conversation is stored under in the editor's workspace storage; the Wiki's output folder follows. */
+export const WIKI_CONVERSATION_STATE_KEY_PREFIX = 'codebook.wikiConversation:'
+/** The most files of the last answer a follow-up question reads again. */
+export const WIKI_FOLLOW_UP_FILE_LIMIT = 3
+/** The most earlier turns a Wiki question tells the model, the characters each answer keeps, and the UTF-8 bytes of all together. */
+export const WIKI_EARLIER_TURN_LIMIT = 4
+export const WIKI_EARLIER_ANSWER_LIMIT_CHARS = 1_500
+export const WIKI_EARLIER_TURNS_LIMIT_BYTES = 8_192
+/** How many UTF-8 bytes of a prompt one token of an editor's model is counted for: fewer than code or prose takes, so a prompt within the model's limit is not refused. */
+export const WIKI_PROMPT_BYTES_PER_TOKEN = 2
 /** How long a model of VS Code may write nothing once its answer has begun. */
 export const WIKI_MODEL_SILENCE_LIMIT_MS = 120_000
+/** How long the page waits before it asks the reader for the conversation again after a request failed, and how often in a row. */
+export const WIKI_CONVERSATION_RETRY_MS = 1_000
+export const WIKI_CONVERSATION_RETRY_LIMIT = 5
+/** The rules of the conversation above the question field of a Wiki page, which the reader adds to the page of any shell. The conversation and the field take at most 60% of the reading column, beside the 5 px of room the shell keeps below them for the focus rings; the article keeps the rest. */
+export const WIKI_CONVERSATION_STYLE = [
+  '[data-codebook-widest-label]{display:inline-grid;justify-items:center}[data-codebook-widest-label]::after{content:attr(data-codebook-widest-label);height:0;overflow:hidden;visibility:hidden}',
+  '[data-codebook-quiet]{position:absolute!important;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}',
+  '@media(min-width:701px){.composer[data-codebook-has-turns]{max-height:calc(60% + 5px);display:flex;flex-direction:column}.composer[data-codebook-has-turns]>*{flex:none}.composer[data-codebook-has-turns]>.wiki-conversation{flex:0 1 auto}}',
+  '.wiki-conversation{display:flex;flex-direction:column;min-height:0;margin-bottom:.5rem;font-size:.9rem}',
+  '.wiki-conversation-bar{display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex:none}',
+  '.wiki-conversation-bar button{font-size:.75rem;border:0;background:none;color:var(--muted,#625f59);padding:.2rem .3rem;border-radius:4px;cursor:pointer}.wiki-conversation-bar button:hover{color:var(--text,CanvasText);text-decoration:underline}',
+  '.wiki-conversation-fold::before{content:"▶";font-size:.7em;margin-right:.4em}.wiki-conversation-fold[aria-expanded=true]::before{content:"▼"}',
+  '.wiki-turns{overflow:auto;min-height:0;padding:5px;margin:0 -5px;scroll-padding:6px;overflow-wrap:anywhere;border-radius:4px}.wiki-turns:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:-2px}',
+  '@media(max-width:700px){.wiki-turns{max-height:60vh}}',
+  '.wiki-turn{padding:.5rem 0}.wiki-turn+.wiki-turn{border-top:1px solid var(--border,#d8d5cf)}',
+  '.wiki-question{font-weight:650;margin:0;white-space:pre-wrap}',
+  '.wiki-turn-state{margin:.25rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-turn-state:empty{margin:0}.wiki-turn[data-state=failed] .wiki-turn-state{color:var(--changed,#8a3a1c)}',
+  '.wiki-answer{line-height:1.5}.wiki-answer p,.wiki-answer ul,.wiki-answer ol,.wiki-answer blockquote,.wiki-answer pre,.wiki-answer table{margin:.4rem 0 0}.wiki-answer p{white-space:pre-line}.wiki-answer ul,.wiki-answer ol{padding-left:1.4rem}.wiki-answer li>p{margin:.1rem 0 0}',
+  '.wiki-answer h4,.wiki-answer h5,.wiki-answer h6{font-size:1em;margin:.7rem 0 0}.wiki-answer blockquote{padding-left:.7rem;border-left:3px solid var(--border,#d8d5cf);color:var(--muted,#625f59)}',
+  '.wiki-answer code{font-size:.9em;background:var(--panel-2,#efeeec);border-radius:3px;padding:.05em .25em}.wiki-answer pre{overflow:auto;padding:.5rem .7rem;background:var(--panel-2,#efeeec);border-radius:6px;white-space:pre}.wiki-answer pre code{background:none;padding:0}',
+  '.wiki-answer table{border-collapse:collapse;font-size:.95em;display:block;overflow:auto}.wiki-answer th,.wiki-answer td{border-bottom:1px solid var(--border,#d8d5cf);padding:.25rem .8rem .25rem 0;text-align:left;vertical-align:top}',
+  '.wiki-chip{font-size:.8em;white-space:nowrap;text-decoration:none;border:1px solid var(--border,#d8d5cf);border-radius:4px;padding:0 .3em;background:var(--panel,#fff)}.wiki-chip:hover{border-color:var(--link,LinkText)}',
+  '.wiki-sources,.wiki-notes{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty{margin:0}.wiki-notes{color:var(--muted,#625f59)}',
+].join('')
 /** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
 export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
+/** What stands in place of an answer that was written from a file the Wiki leaves out by now. */
+export const WIKI_EXCLUDED_TURN_NOTE =
+  'This answer was written from a file that this Wiki leaves out now, so it is not shown. Ask the question again.'
+/** What a page is told when it asks while another question of the same Wiki runs. */
+export const WIKI_QUESTION_RUNNING_REFUSAL =
+  'Another question is being answered. Wait for its answer, or stop it.'
+
 /** The reader's status line while a question waits for the editor model; the editor may be asking for consent meanwhile. */
 export const WIKI_QUESTION_WAITING_STATUS =
   'Asking the editor model… The editor may first ask you to allow Codebook to use it; answer there.'

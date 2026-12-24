@@ -7,7 +7,7 @@ import {
 
 /** What the reader page shows once the question waits in Claude Code; it claims no answer. */
 const CLAUDE_QUESTION_READY_SENTENCE =
-  'This editor exposes no model to the Wiki reader. Your question is ready in Claude Code. Send it there for a source-cited answer.'
+  'Your question is ready in Claude Code. Press Enter there. The answer appears in that chat, not on this page.'
 
 /** The next step after a hand-over that failed. */
 const ASK_IN_CLAUDE_CODE =
@@ -21,7 +21,7 @@ const ASK_IN_CLAUDE_CODE =
  * @throws When the page closed the question, the opened repository changed, the skill cannot be readied, or the command is missing, failed or did not return in time.
  * @example
  * await prefillClaudeWikiQuestion({ query: '/codebook Answer this …', getCommands, runCommand, verifyStillValid, signal, commandTimeoutMs: 5_000 })
- * // => { handoff: 'This editor exposes no model to the Wiki reader. Your question is ready in Claude Code. …' }
+ * // => { handoff: 'Your question is ready in Claude Code. Press Enter there. The answer appears in that chat, not on this page.' }
  */
 export async function prefillClaudeWikiQuestion(
   options: PanelQuestionPrefillInput,

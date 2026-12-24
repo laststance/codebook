@@ -43,6 +43,8 @@ import {
 import { installBundledSkill } from './utils/installBundledSkill'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { textOfBlocks } from './utils/textOfBlocks'
+import { wikiReaderClient } from './utils/wikiReaderClient'
 import { writeSkillReferences } from './utils/writeSkillReferences'
 
 // Value: protects=normal installed breakpoints keeping keyboard input while native frame/value inspection commits; fails_when=the native focus default contribution is omitted or enabled; seam=normal extension manifest, not native keyboard proof.
@@ -714,18 +716,13 @@ test('a Wiki question opens a source-cited editor chat draft when VS Code expose
   try {
     await commands.get('codebook.openDeepWiki')!()
     const question = 'Where is invoice creation validated?'
-    const readerUrl = new URL(opened[0]!)
     // Act
-    const response = await fetch(new URL('api/ask', readerUrl), {
-      method: 'POST',
-      headers: { Origin: readerUrl.origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
-    })
+    const turn = await wikiReaderClient(opened[0]!).ask(question)
     // Assert
-    assert.equal(response.status, 200)
-    assert.match(
-      JSON.stringify(await response.json()),
-      /question is ready in the editor chat/,
+    assert.equal(turn.state, 'handed-over')
+    assert.equal(
+      turn.note,
+      'Your question is ready in the editor chat. Press Enter there. The answer appears in that chat, not on this page.',
     )
     assert.equal(pickCount, 0)
     assert.equal(chatDrafts.length, 1)
@@ -846,19 +843,14 @@ test('a Cursor Wiki question returns a source-cited browser answer when the edit
   })
   try {
     await commands.get('codebook.openDeepWiki')!()
-    const readerUrl = new URL(opened[0]!)
     // Act
-    const response = await fetch(new URL('api/ask', readerUrl), {
-      method: 'POST',
-      headers: { Origin: readerUrl.origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: 'Which database does it use?' }),
-    })
+    const turn = await wikiReaderClient(opened[0]!).ask(
+      'Which database does it use?',
+    )
     // Assert
-    assert.equal(response.status, 200)
-    const result = await response.json()
-    assert.equal(result.answer, 'It uses Drizzle ORM.')
+    assert.equal(textOfBlocks(turn.blocks), 'It uses Drizzle ORM.')
     assert.match(
-      result.citations[0].uri,
+      turn.sources[0]?.lines[0]?.uri ?? '',
       /^cursor:\/\/laststance\.codebook\/source\?/,
     )
     assert.equal(prompts.length, 1)

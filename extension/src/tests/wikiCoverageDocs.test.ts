@@ -343,15 +343,43 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   )
 })
 
-// Value: protects=the learner's README telling what an answer on the Wiki page shows: files by path, never an internal excerpt id, several lines per file up to the 40-citation limit, one link per distinct file and line; fails_when=the README loses that sentence or its limit and a learner cannot tell what the links under an answer open; why_new=C113 review round (Q&A citations); seam=none; no_claim=that a real answer cites well
-test('the README says an answer names files by path, cites at most 40 lines, and its links open each cited line once', async () => {
+// Bug: a learner could not tell what the links in an answer open, or why a citation is missing.
+test('the README says that an answer names files by path, links each sentence to its line, and leaves a wrong citation out', async () => {
   // Arrange / Act
   const readme = await readPackagedReadme()
 
   // Assert
   assert.ok(
     readme.includes(
-      'An answer names the repository files it relies on by path, never by an internal excerpt id such as S1, and may cite several lines of each file, up to 40 citations in all (repeats counted); an answer with more is refused as one without usable source citations. The links under the answer open each cited line in your editor, once per distinct file and line.',
+      'An answer names the repository files it relies on by path, never by an internal excerpt id such as S1, and may cite several lines of each file, each listed once under the answer.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer the list of all cited lines and what the model did not see. A citation of a line the model was not sent, also inside a range of lines, is left out and counted there, and the rest of the answer stays; an answer that names no source line says so.',
+    ),
+  )
+})
+
+// Bug: a learner who put a key into a constant could not learn whether a question sends it.
+test('the README says that the values of names of secrets do not leave for the model, and where the conversation is kept', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'The value of a constant, setting or attribute whose name says it is a secret (`API_KEY`, `password`, `sessionId`, also `maxTokens`) does not leave for the model: it reads `[masked]` there, as private keys and keys of a known form do under any name',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'The whole value is masked, up to the end of its expression, with every branch of a condition and every argument of a call; so are the values given to a list or a loop the name stands in, and what the name is compared with (`password === …`); behind such a name in a comment or a document, the rest of the line is.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "Codebook keeps the last 20 turns of each Wiki, 512 KB at most, in the editor's workspace storage on this computer, so an editor restart keeps them; the Wiki folder holds none of it. Once the Wiki excludes a file or no longer includes it, an answer written from that file is neither shown, within 20 seconds also on a page that is open, nor told to the model again.",
     ),
   )
 })

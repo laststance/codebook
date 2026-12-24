@@ -10,7 +10,7 @@ import {
 
 /** Returned to the browser Wiki reader when a question is prefilled in Antigravity's Agent panel. */
 const ANTIGRAVITY_QA_HANDOFF_MESSAGE =
-  'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.'
+  'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.'
 
 /**
  * Prefills a browser Wiki repository question in a fresh Antigravity Agent-panel conversation without auto-sending it.
@@ -31,7 +31,7 @@ const ANTIGRAVITY_QA_HANDOFF_MESSAGE =
  * @example
  * ```ts
  * await prefillAntigravityWikiQuestion({ query, getCommands, runCommand, verifyStillValid, signal, commandTimeoutMs: 5_000 })
- * // => { handoff: 'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.' }
+ * // => { handoff: 'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.' }
  * ```
  */
 export function prefillAntigravityWikiQuestion(

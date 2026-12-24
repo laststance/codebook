@@ -492,7 +492,7 @@ test('deferred sendTextToChat keeps the Devin Local guard busy after Stop until 
   // Assert
   assert.deepEqual(qaResult, {
     handoff:
-      'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.',
+      'Your question is ready in Devin Local. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.ok(
     project.skillCalls.slice(skillCallsBeforeQa).includes('verify-devin'),
@@ -1281,7 +1281,7 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
   const recovered = await project.askReaderQuestion('After settle')
   assert.deepEqual(recovered, {
     handoff:
-      'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.',
+      'Your question is ready in Devin Local. Press Enter there. The answer appears in that chat, not on this page.',
   })
   const offersBeforePlainRetry = project.offeredActions.length
   await project.runCommand(UPDATE_COMMAND)

@@ -208,6 +208,7 @@ import {
   checkDevinBridgeReceipts,
   type DevinBridgeReceiptsAnswer,
 } from './utils/checkDevinBridgeReceipts'
+import { chooseWikiQuestionModel } from './utils/chooseWikiQuestionModel'
 import {
   claimWikiUpdateMarker,
   type TakenOverWikiReservation,
@@ -377,8 +378,10 @@ import { vscodeBridgeLaunch } from './utils/vscodeBridgeLaunch'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
 import { waitWithin } from './utils/waitWithin'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
+import { wikiChatQuestion } from './utils/wikiChatQuestion'
 import { wikiDraftChatOf } from './utils/wikiDraftChatOf'
 import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
+import { earlierQuestionsOf } from './utils/wikiFollowUp'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
 import { wikiHostOf } from './utils/wikiHostOf'
 import { wikiManifestIdentity } from './utils/wikiManifestIdentity'
@@ -397,7 +400,9 @@ import {
 } from './utils/wikiUpdateRun'
 import { WikiUpdateTimeoutError } from './utils/wikiUpdateTimeoutError'
 import { wikiWelcomeHostOf } from './utils/wikiWelcomeHostOf'
+import { withAbortCancellation } from './utils/withAbortCancellation'
 import { withDevinSetupLock } from './utils/withDevinSetupLock'
+import { createWikiConversations } from './wikiConversation'
 
 let stopExtension: (() => Promise<void>) | undefined
 
@@ -827,6 +832,10 @@ export function activate(
   }
   // One update run per window, shared by the command, the `/update` link and the browser button.
   const wikiUpdateRun = new WikiUpdateRun()
+  /** The questions and answers of each Wiki this window opened, over the readers that show them. */
+  const wikiConversationOf = createWikiConversations(
+    () => context.workspaceState,
+  )
   // The active run of either host: its one abort, and a promise that settles once its watch or its agent has stopped. `awaitsChat` marks a VS Code update that still waits for the chat's first sign, whose watch is not shown yet.
   let activeWikiRun:
     | { controller: AbortController; settled: Promise<void>; awaitsChat?: true }
@@ -6251,29 +6260,29 @@ export function activate(
           const answerWithoutLmModels = async (
             question: string,
             sources: Parameters<Parameters<typeof startDeepWikiReader>[2]>[1],
-            signal: AbortSignal,
+            run: Parameters<Parameters<typeof startDeepWikiReader>[2]>[2],
             pageGuide: Parameters<Parameters<typeof startDeepWikiReader>[2]>[3],
             removalsBefore: ReturnType<typeof skillRemovalsNow>,
           ): ReturnType<Parameters<typeof startDeepWikiReader>[2]> => {
+            const { signal } = run
             if (isCursorHost) {
-              const cancellation = new vscode.CancellationTokenSource()
-              signal.addEventListener('abort', () => cancellation.cancel(), {
-                once: true,
-              })
-              try {
-                return await answerDeepWikiQuestionWithPrompt(
-                  (prompt) => requestCursorWikiText(prompt, cancellation.token),
-                  projectRoot,
-                  sources,
-                  question,
-                  'cursor',
-                  pageGuide,
-                )
-              } finally {
-                cancellation.dispose()
-              }
+              return withAbortCancellation(
+                new vscode.CancellationTokenSource(),
+                signal,
+                (token) =>
+                  answerDeepWikiQuestionWithPrompt(
+                    (prompt, onText) =>
+                      requestCursorWikiText(prompt, token, onText),
+                    projectRoot,
+                    sources,
+                    question,
+                    'cursor',
+                    pageGuide,
+                    run,
+                  ),
+              )
             }
-            /** Refuses a question whose browser tab was closed or whose repository is no longer the opened one; asked again right before any chat opens. */
+            /** Refuses a question that was stopped, whose browser tab was closed, or whose repository is no longer the opened one; asked again right before any chat opens. */
             const verifyStillValid = async (): Promise<void> => {
               signal.throwIfAborted()
               await assertReaderWorkspaceCurrent()
@@ -6299,7 +6308,12 @@ export function activate(
               const skillCommand = isDevinHost
                 ? DEVIN_SKILL_COMMAND
                 : '/codebook'
-              const query = `${skillCommand} Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
+              const query = wikiChatQuestion(
+                skillCommand,
+                join(outputDirectory, WIKI_MANIFEST_FILE),
+                question,
+                earlierQuestionsOf(run.earlierTurns),
+              )
               const panelGuard = isAntigravityHost
                 ? antigravityPanelGuard
                 : devinPanelGuard
@@ -6325,7 +6339,12 @@ export function activate(
             }
             const { outputDirectory: currentOutputDirectory } =
               await currentDeepWiki()
-            const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(currentOutputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
+            const query = wikiChatQuestion(
+              '/codebook',
+              join(currentOutputDirectory, WIKI_MANIFEST_FILE),
+              question,
+              earlierQuestionsOf(run.earlierTurns),
+            )
             // Without a model Copilot Chat cannot answer either, so a Claude Code extension that can take it gets the question unless the learner chose Copilot Chat.
             if (wikiChatChoice.chooseWithoutModel() === 'claude-code') {
               const refusal = wikiChatChoice.claudeRefusal()
@@ -6348,73 +6367,68 @@ export function activate(
             })
             return {
               handoff:
-                'This editor exposes no model to the Wiki reader. Your question is ready in the editor chat. Send it there for a source-cited answer.',
+                'Your question is ready in the editor chat. Press Enter there. The answer appears in that chat, not on this page.',
             }
           }
+          // The window keeps the conversation, so a Wiki opened again shows the turns before.
+          const conversation = wikiConversationOf(outputDirectory)
           const openedReader = await startDeepWikiReader(
             outputDirectory,
             projectRoot,
-            async (question, sources, signal, pageGuide) => {
+            async (question, sources, run, pageGuide) => {
+              const { signal } = run
               // Counted before anything waits: a setup the learner removes while the editor lists its models stays removed.
               const removalsBefore = skillRemovalsNow()
               await assertReaderWorkspaceCurrent()
               const models = vscode.lm?.selectChatModels
                 ? await vscode.lm.selectChatModels()
                 : []
-              // The browser tab may have been closed while the editor listed its models: a question nobody waits for is not sent.
+              // The question may have been stopped, or its page closed, while the editor listed its models: it is not sent then.
               signal.throwIfAborted()
               if (!models.length)
                 return answerWithoutLmModels(
                   question,
                   sources,
-                  signal,
+                  run,
                   pageGuide,
                   removalsBefore,
                 )
-              const automatic = models.find((model) =>
-                /auto/i.test(`${model.id} ${model.name}`),
-              )
-              const chosen = automatic
-                ? undefined
-                : await vscode.window.showQuickPick(
-                    models.map((model) => ({
-                      label: model.name,
-                      description: model.vendor,
-                      model,
-                    })),
-                    {
-                      placeHolder:
-                        'Choose the editor model for this Wiki question',
-                    },
+              return withAbortCancellation(
+                new vscode.CancellationTokenSource(),
+                signal,
+                async (token) => {
+                  const model = await chooseWikiQuestionModel(
+                    models,
+                    conversation,
+                    (items) =>
+                      vscode.window.showQuickPick(
+                        items,
+                        {
+                          placeHolder:
+                            'Choose the editor model for this Wiki conversation',
+                        },
+                        token,
+                      ),
                   )
-              // The same holds for a tab closed while the learner chose a model.
-              signal.throwIfAborted()
-              const model = automatic ?? chosen?.model
-              if (!model)
-                throw new Error(
-                  'No editor model was selected for this Wiki question.',
-                )
-              const cancellation = new vscode.CancellationTokenSource()
-              signal.addEventListener('abort', () => cancellation.cancel(), {
-                once: true,
-              })
-              try {
-                return await answerDeepWikiQuestion(
-                  model,
-                  projectRoot,
-                  sources,
-                  question,
-                  wikiEditorScheme,
-                  cancellation.token,
-                  pageGuide,
-                )
-              } finally {
-                cancellation.dispose()
-              }
+                  // The same holds for a question stopped while the learner chose a model.
+                  signal.throwIfAborted()
+                  return answerDeepWikiQuestion(
+                    model,
+                    projectRoot,
+                    sources,
+                    question,
+                    wikiEditorScheme,
+                    token,
+                    pageGuide,
+                    run,
+                  )
+                },
+              )
             },
             wikiEditorScheme,
             () => wikiUpdateRun.status(),
             () => wikiUpdateRun.sequence(),
+            conversation,
           )
           // A source also changes without a save in this editor (an agent's CLI and Git write files directly), so the project's files are watched for as long as the reader serves.
           const sourceWatcher = vscode.workspace.createFileSystemWatcher(

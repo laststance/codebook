@@ -1,0 +1,303 @@
+import type * as vscode from 'vscode'
+
+import {
+  WIKI_CONVERSATION_ABSENCE_LIMIT_MS,
+  WIKI_CONVERSATION_STATE_KEY_PREFIX,
+  WIKI_CONVERSATION_TEXT_GATHER_MS,
+  WIKI_CONVERSATION_WAIT_MS,
+  WIKI_TURN_LIMIT_MS,
+} from './constants'
+import {
+  newestWikiTurns,
+  storedWikiConversationOf,
+  type StoredWikiConversation,
+  type WikiModelChoice,
+  type WikiTurn,
+} from './utils/storedWikiConversation'
+
+/** What a question's answer comes to: its text and sources, or the sentence that says in which chat the question waits. */
+export type WikiTurnResult =
+  | Pick<WikiTurn, 'text' | 'citations' | 'readSources' | 'notSeen'>
+  | { handoff: string }
+
+/** What a running question hands to the code that answers it. */
+export type WikiTurnRun = {
+  /** Ends when the learner stops the question, no page waits for it any more, or its time is over. */
+  signal: AbortSignal
+  /** The turns before this one, oldest first. */
+  earlierTurns: readonly WikiTurn[]
+  /** Says that the files are chosen and the model is asked for the answer, and what it gets to read: a turn that is stopped meanwhile still knows which files its text came from. */
+  onReading(reading: Pick<WikiTurn, 'readSources' | 'notSeen'>): void
+  /** Takes the whole text so far with its checked citations, each time more of it came. */
+  onText(text: string, citations: WikiTurn['citations']): void
+}
+
+/** The questions and answers of one Wiki, held by the editor's window. The page only shows them. */
+export type WikiConversation = {
+  /** The model the learner picked for this conversation, also over an editor restart; **Clear** forgets it. */
+  model: WikiModelChoice | undefined
+  /** Gives the turns, oldest first, each with the revision of its last change, and the conversation's own revision, which rises at every change. */
+  read(): {
+    revision: number
+    turns: readonly { turn: WikiTurn; revision: number }[]
+  }
+  /** Resolves once the conversation is newer than a revision; at once when it is, or when no question runs; after {@link WIKI_CONVERSATION_WAIT_MS}, or when the signal ends, without a change. A page that waits here keeps the running question alive. */
+  waitForChange(after: number, signal: AbortSignal): Promise<void>
+  /** Starts a question. @returns The turn's id; `undefined` while another question runs. */
+  ask(
+    question: string,
+    answer: (run: WikiTurnRun) => Promise<WikiTurnResult>,
+  ): number | undefined
+  isRunning(): boolean
+  /** Tells the pages that turns are to be shown in another way, though they did not change: a file they name left the Wiki, or came back. */
+  showAgain(turnIds: readonly number[]): void
+  /** Stops the running question and keeps its text; nothing happens for another turn. Without an id it stops whichever runs. */
+  stop(turnId?: number): void
+  /** Stops the running question and deletes every turn, in memory and in storage. */
+  clear(): void
+}
+
+/** Where a conversation is kept over an editor restart. */
+type WikiConversationStorage = {
+  load(): unknown
+  save(conversation: StoredWikiConversation | undefined): void
+}
+
+/** A conversation that no editor storage keeps, for a reader started without one. */
+const NO_STORAGE: WikiConversationStorage = {
+  load: () => undefined,
+  save: () => {},
+}
+
+/**
+ * Opens the conversation of one Wiki: its turns, the question that runs, and who waits for it.
+ *
+ * Why here and not in the page: opening another chapter ended the page and with it the question, and the answer before was lost.
+ * Called by {@link createWikiConversations} once per output folder and window, and by a reader started without a conversation.
+ *
+ * @param storage - Where the turns are kept over an editor restart; nowhere when omitted.
+ * @returns The conversation with the stored turns.
+ * @example
+ * ```ts
+ * const conversation = createWikiConversation()
+ * conversation.ask('Where does it start?', async () => ({ text: 'In main.ts.', citations: {}, readSources: [], notSeen }))
+ * ```
+ */
+export function createWikiConversation(
+  storage: WikiConversationStorage = NO_STORAGE,
+): WikiConversation {
+  const stored = storedWikiConversationOf(storage.load())
+  let turns = newestWikiTurns(stored.turns)
+  let model = stored.model
+  let revision = 0
+  const turnRevisions = new Map<number, number>()
+  let nextId = Math.max(0, ...turns.map((turn) => turn.id)) + 1
+  let running:
+    | {
+        turn: WikiTurn
+        controller: AbortController
+        timeLimit: NodeJS.Timeout
+      }
+    | undefined
+  let gathering: NodeJS.Timeout | undefined
+  let absence: NodeJS.Timeout | undefined
+  /** The waiting requests of pages, each by the function that answers it. */
+  const waiting = new Set<() => void>()
+
+  /** Stores the turns and the picked model for the next editor session. */
+  const save = (): void => storage.save({ turns, ...(model ? { model } : {}) })
+  /** Raises the revision and answers every waiting page. */
+  const tell = (turn?: WikiTurn): void => {
+    clearTimeout(gathering)
+    gathering = undefined
+    revision += 1
+    if (turn) turnRevisions.set(turn.id, revision)
+    for (const answer of [...waiting]) answer()
+  }
+  /** Ends the running question in one state; its code is told by the signal, and whatever it still says is not heard. */
+  const finish = (
+    state: Exclude<WikiTurn['state'], 'running'>,
+    note?: string,
+  ): void => {
+    if (!running) return
+    const { turn, controller, timeLimit } = running
+    running = undefined
+    clearTimeout(timeLimit)
+    clearTimeout(absence)
+    controller.abort()
+    turn.state = state
+    delete turn.phase
+    if (note !== undefined) turn.note = note
+    turns = newestWikiTurns(turns)
+    tell(turn)
+    save()
+  }
+  /** Counts from now how long no page waits for the running question. */
+  const watchForAbsence = (): void => {
+    clearTimeout(absence)
+    if (!running || waiting.size > 0) return
+    absence = setTimeout(
+      () =>
+        finish('stopped', 'Stopped, because no page waited for the answer.'),
+      WIKI_CONVERSATION_ABSENCE_LIMIT_MS,
+    )
+    absence.unref()
+  }
+  /** Runs the code that answers a question and takes what it comes to, unless the question ended before. */
+  const run = async (
+    { turn, controller }: NonNullable<typeof running>,
+    earlierTurns: readonly WikiTurn[],
+    answer: (run: WikiTurnRun) => Promise<WikiTurnResult>,
+  ): Promise<void> => {
+    const isRunning = (): boolean => running?.turn === turn
+    try {
+      const result = await answer({
+        signal: controller.signal,
+        earlierTurns,
+        onReading(reading): void {
+          if (!isRunning()) return
+          Object.assign(turn, reading)
+          turn.phase = 'answering'
+          tell(turn)
+        },
+        onText(text, citations): void {
+          if (!isRunning()) return
+          turn.text = text
+          turn.citations = citations
+          // The chunks of a stream are told together: a page that is told of each would do nothing else.
+          gathering ??= setTimeout(
+            () => tell(turn),
+            WIKI_CONVERSATION_TEXT_GATHER_MS,
+          )
+        },
+      })
+      if (!isRunning()) return
+      if ('handoff' in result) {
+        finish('handed-over', result.handoff)
+        return
+      }
+      Object.assign(turn, result)
+      finish('done')
+    } catch (error) {
+      if (isRunning())
+        finish('failed', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  return {
+    get model(): WikiModelChoice | undefined {
+      return model
+    },
+    set model(picked: WikiModelChoice | undefined) {
+      model = picked
+      save()
+    },
+    read: () => ({
+      revision,
+      turns: turns.map((turn) => ({
+        turn,
+        revision: turnRevisions.get(turn.id) ?? 0,
+      })),
+    }),
+    async waitForChange(after, signal): Promise<void> {
+      if (running && revision <= after && !signal.aborted) {
+        clearTimeout(absence)
+        await new Promise<void>((resolve) => {
+          const end = (): void => {
+            clearTimeout(limit)
+            waiting.delete(end)
+            signal.removeEventListener('abort', end)
+            resolve()
+          }
+          const limit = setTimeout(end, WIKI_CONVERSATION_WAIT_MS)
+          limit.unref()
+          waiting.add(end)
+          signal.addEventListener('abort', end, { once: true })
+        })
+      }
+      // A page that was answered comes back for the next change; one that went does not.
+      watchForAbsence()
+    },
+    ask(question, answer): number | undefined {
+      if (running) return undefined
+      const earlierTurns = [...turns]
+      const turn: WikiTurn = {
+        id: nextId++,
+        question,
+        askedAt: new Date().toISOString(),
+        state: 'running',
+        phase: 'choosing-files',
+        text: '',
+        citations: {},
+        readSources: [],
+        notSeen: {
+          names: [],
+          withheldNames: [],
+          changedPaths: [],
+          droppedMarks: 0,
+        },
+      }
+      turns = newestWikiTurns([...turns, turn])
+      const timeLimit = setTimeout(
+        () =>
+          finish(
+            'failed',
+            `The question took longer than ${WIKI_TURN_LIMIT_MS / 60_000} minutes, so Codebook stopped it. Ask again, or ask a narrower question.`,
+          ),
+        WIKI_TURN_LIMIT_MS,
+      )
+      timeLimit.unref()
+      running = { turn, controller: new AbortController(), timeLimit }
+      tell(turn)
+      save()
+      watchForAbsence()
+      void run(running, earlierTurns, answer)
+      return turn.id
+    },
+    isRunning: () => running !== undefined,
+    showAgain(turnIds): void {
+      const changed = turns.filter(({ id }) => turnIds.includes(id))
+      for (const turn of changed) tell(turn)
+    },
+    stop(turnId): void {
+      if (turnId === undefined || running?.turn.id === turnId) finish('stopped')
+    },
+    clear(): void {
+      finish('stopped')
+      turns = []
+      turnRevisions.clear()
+      model = undefined
+      tell()
+      storage.save(undefined)
+    },
+  }
+}
+
+/**
+ * Keeps the conversations of a window's Wikis, one per output folder, so reopening a Wiki shows the turns before, and an editor restart too.
+ * Called once by `activate()`; the command that opens a Wiki asks for the one of its folder.
+ * @param workspaceState - Gives the editor's storage of this workspace, which stays on this machine; read at the first conversation.
+ * @returns The conversation of an output folder, the same object at every call.
+ * @example createWikiConversations(() => context.workspaceState)('/repo/.codebook/wiki').read().turns // => []
+ */
+export function createWikiConversations(
+  workspaceState: () => Pick<vscode.Memento, 'get' | 'update'>,
+): (outputDirectory: string) => WikiConversation {
+  const conversations = new Map<string, WikiConversation>()
+  return (outputDirectory) => {
+    const known = conversations.get(outputDirectory)
+    if (known) return known
+    const key = `${WIKI_CONVERSATION_STATE_KEY_PREFIX}${outputDirectory}`
+    const conversation = createWikiConversation({
+      load: () => workspaceState().get(key),
+      save: (stored) => {
+        // The turns go on changing after they are stored, so the storage gets a copy.
+        const copy = stored && structuredClone(stored)
+        // A storage that refuses the turns costs them at the next restart; this window still holds them.
+        void (async () => workspaceState().update(key, copy))().catch(() => {})
+      },
+    })
+    conversations.set(outputDirectory, conversation)
+    return conversation
+  }
+}

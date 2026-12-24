@@ -224,7 +224,7 @@ test('in an editor without a model, Generate LLM Wiki and a question on the Wiki
   assert.deepEqual(project.questions, [])
   assert.deepEqual(answer, {
     handoff:
-      'This editor exposes no model to the Wiki reader. Your question is ready in Claude Code. Send it there for a source-cited answer.',
+      'Your question is ready in Claude Code. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.deepEqual(
     project.chatRequests.map(({ name }) => name),

@@ -11,7 +11,7 @@ import {
 
 /** Returned to the browser Wiki reader when a question is prefilled in Devin Local. */
 const DEVIN_QA_HANDOFF_MESSAGE =
-  'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.'
+  'Your question is ready in Devin Local. Press Enter there. The answer appears in that chat, not on this page.'
 
 /**
  * Prefills a browser Wiki repository question in a fresh Devin Local conversation without auto-sending it.
@@ -33,7 +33,7 @@ const DEVIN_QA_HANDOFF_MESSAGE =
  * @example
  * ```ts
  * await prefillDevinWikiQuestion({ query, getCommands, runCommand, verifyStillValid, signal, commandTimeoutMs: 5_000 })
- * // => { handoff: 'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.' }
+ * // => { handoff: 'Your question is ready in Devin Local. Press Enter there. The answer appears in that chat, not on this page.' }
  * ```
  */
 export function prefillDevinWikiQuestion(

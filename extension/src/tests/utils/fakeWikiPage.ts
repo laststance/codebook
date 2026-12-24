@@ -39,19 +39,6 @@ const PAGE_LOADED_AT = '2026-10-03T12:00:00.000Z'
 const SITE_PUBLISHED_AT = '2026-10-03T11:30:00.000Z'
 /** The publication a fake page is served from and its reader answers unless the test says otherwise. */
 const PUBLICATION_AT_LOAD = 'publication-at-load'
-/** What the fake reader answers a question with unless the test says otherwise: an answer with one citation. */
-const QUESTION_ANSWER: FakeWikiQuestionAnswer = {
-  answer: 'The order is created in src/order.ts.',
-  citations: [
-    {
-      path: 'src/order.ts',
-      line: 3,
-      uri: 'vscode://laststance.codebook/source?root=%2Frepo&path=src%2Forder.ts&line=3',
-    },
-  ],
-  sourceChanged: false,
-}
-
 /**
  * One element of the hand-written page the served Wiki script runs against in tests; it has only what that script uses.
  *
@@ -82,6 +69,11 @@ class PageElement {
   attributeWriteCount = 0
   /** How often script moved focus here. */
   focusCount = 0
+  /** Where the element is scrolled to, and the heights a test gives it; the fake page lays nothing out by itself. */
+  scrollTop = 0
+  scrollHeight = 0
+  clientHeight = 0
+  offsetTop = 0
 
   constructor(
     readonly tagName: string,
@@ -300,16 +292,6 @@ export type FakeWikiPageLayout =
   /** A page with neither the link nor the label. */
   | 'no-rail'
 
-/** What the fake reader answers a question of the page's form with: an answer with its citations, the sentence of a question handed over to the editor's chat, or a refusal, which the reader answers with an error status and its reason. */
-export type FakeWikiQuestionAnswer =
-  | {
-      answer: string
-      citations: { path: string; line: number; uri: string }[]
-      sourceChanged: boolean
-    }
-  | { handoff: string }
-  | { error: string }
-
 /** Which question form the fake page carries in its reading column. */
 export type FakeWikiPageComposer =
   /** The form of every Wiki published before Cycle 0046 D2 (`scripts/fixtures/reader-shell-0.2.29.0.txt`): the question row, then the hidden disclosure that holds the answer's status region. */
@@ -337,8 +319,6 @@ export type FakeWikiReader = {
   isFreshnessFailing: boolean
   /** When true every request fails the way a closed reader does. */
   isDown: boolean
-  /** What the question route answers. */
-  questionAnswer: FakeWikiQuestionAnswer
   /** Paths requested so far, relative to the reader prefix. */
   requests: string[]
 }
@@ -363,6 +343,12 @@ export type FakeWikiPageLoad = {
   articleHeadingIds?: string[]
   /** The question form below the article, with the shell's theme button in the header; neither when omitted. */
   composer?: FakeWikiPageComposer
+  /** The address of a started reader that answers the page's requests about the conversation; without one the conversation is empty. */
+  readerUrl?: string
+  /** Installs a part of the page script by calling it with the page's window, in this process, where the served text would run as a script of its own. */
+  install?: (page: Window & typeof globalThis) => void
+  /** What the tab's session storage holds when the page loads; a page opened in the same tab gets the same map. */
+  sessionStorage?: Map<string, string>
 }
 
 /** A loaded fake page: its elements, its reader and the test's hands on time and input. */
@@ -383,6 +369,8 @@ export type FakeWikiPage = {
   click(element: PageElement | undefined): Promise<{ wasSwallowed: boolean }>
   /** Types a question into the page's form and submits it the way the learner's press of Ask Codebook does, then lets every request the page started and that is not held back finish. @returns Whether the page kept the browser from submitting the form itself. @throws When the page has no question form. */
   ask(question: string): Promise<{ wasSubmissionPrevented: boolean }>
+  /** Waits until the page shows what a started reader answered. @throws When it does not within two seconds. */
+  until(isShown: () => boolean): Promise<void>
   /** Moves the clock by exactly the time given and lets every timer and request due by then finish. */
   advance(milliseconds: number): Promise<void>
   /** Hides or shows the tab. */
@@ -539,7 +527,6 @@ export async function openFakeWikiPage(
     freshnessDetail: {},
     isFreshnessFailing: false,
     isDown: false,
-    questionAnswer: QUESTION_ANSWER,
     ...reader,
     requests: [],
   }
@@ -671,10 +658,12 @@ export async function openFakeWikiPage(
       }
       return { ok: true, json: async () => answer }
     }
-    if (route === 'api/ask') {
-      const answer = structuredClone(pageReader.questionAnswer)
-      return { ok: !('error' in answer), json: async () => answer }
-    }
+    // Without a started reader the page's conversation is empty.
+    if (route.startsWith('api/conversation'))
+      return {
+        ok: true,
+        json: async () => ({ revision: 0, turnIds: [], turns: [] }),
+      }
     if (route === 'api/freshness' && !pageReader.isFreshnessFailing) {
       const answer = {
         status: pageReader.freshness,
@@ -707,12 +696,52 @@ export async function openFakeWikiPage(
     return event
   }
 
-  runInNewContext(script, {
+  /** Sends a request about the conversation to the test's started reader, as the browser does for its page. */
+  const askStartedReader = (
+    readerUrl: string,
+    route: string,
+    init?: RequestInit,
+  ): Promise<Response> =>
+    fetch(new URL(route, readerUrl), {
+      ...init,
+      headers: { ...init?.headers, Origin: new URL(readerUrl).origin },
+    })
+  const sessionStorage = load.sessionStorage ?? new Map<string, string>()
+  const performance = { timeOrigin: loadedAtMs, now: () => clock.now() }
+  const answerFetch = async (
+    url: string,
+    init?: RequestInit,
+  ): Promise<{ ok: boolean; json(): Promise<unknown> }> => {
+    const route = url.slice(readerPrefix.length)
+    pageReader.requests.push(route)
+    if (pageReader.isDown) throw new TypeError('fetch failed')
+    if (load.readerUrl && /^api\/(?:ask|stop|clear|conversation)\b/.test(route))
+      return askStartedReader(load.readerUrl, route, init)
+    // The answer is what the reader knows when the request arrives; a held request delivers it later.
+    const answer = answerRoute(route)
+    const hold = heldRequests.get(route)
+    if (hold) {
+      heldRequests.delete(route)
+      await hold
+    }
+    return answer
+  }
+  const pageGlobals = {
     document,
     location,
     history,
     URLSearchParams,
     window: {
+      document,
+      fetch: answerFetch,
+      performance,
+      sessionStorage: {
+        getItem: (key: string): string | null =>
+          sessionStorage.get(key) ?? null,
+        setItem: (key: string, value: string): void => {
+          sessionStorage.set(key, value)
+        },
+      },
       location,
       setTimeout: (callback: () => void, delayMs: number): number => {
         const id = clock.setTimeout(() => {
@@ -728,7 +757,7 @@ export async function openFakeWikiPage(
       },
       addEventListener: listen(windowListeners),
     },
-    performance: { timeOrigin: loadedAtMs },
+    performance,
     // The page reads the clock and formats times through Date; both follow the manual clock and UTC.
     Date: class PageDate extends Date {
       // The manual clock stands at a timer's own due time while its callback runs, so a callback reads the time it was due at.
@@ -749,22 +778,11 @@ export async function openFakeWikiPage(
     MutationObserver: class {
       observe(): void {}
     },
-    fetch: async (
-      url: string,
-    ): Promise<{ ok: boolean; json(): Promise<unknown> }> => {
-      const route = url.slice(readerPrefix.length)
-      pageReader.requests.push(route)
-      if (pageReader.isDown) throw new TypeError('fetch failed')
-      // The answer is what the reader knows when the request arrives; a held request delivers it later.
-      const answer = answerRoute(route)
-      const hold = heldRequests.get(route)
-      if (hold) {
-        heldRequests.delete(route)
-        await hold
-      }
-      return answer
-    },
-  })
+    fetch: answerFetch,
+  }
+  runInNewContext(script, pageGlobals)
+  // The fake window has what the installed part uses of a browser's.
+  load.install?.(pageGlobals.window as unknown as Window & typeof globalThis)
   await settle()
 
   return {
@@ -787,7 +805,7 @@ export async function openFakeWikiPage(
     find: (selector) => root.querySelector(selector) ?? undefined,
     isShown(element) {
       for (let node = element ?? null; node; node = node.parentNode) {
-        if (node.hidden) return false
+        if (node.hidden || node.style.display === 'none') return false
         // A closed disclosure draws its summary alone, so nothing else it holds is in the page for the learner or assistive technology.
         if (
           node.parentNode?.tagName === 'details' &&
@@ -822,6 +840,16 @@ export async function openFakeWikiPage(
       field.value = question
       const event = await dispatch(form.listeners.get('submit'))
       return { wasSubmissionPrevented: event.defaultPrevented }
+    },
+    async until(isShown): Promise<void> {
+      const deadline = Date.now() + 2_000
+      while (!isShown()) {
+        if (Date.now() > deadline)
+          throw new Error(
+            `The fake page did not come to it. It shows: ${body.textContent}`,
+          )
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
     },
     async advance(milliseconds): Promise<void> {
       // Each step may start a request whose answer sets the next timer, so the page settles between steps.

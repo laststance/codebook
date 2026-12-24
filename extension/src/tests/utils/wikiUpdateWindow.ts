@@ -24,12 +24,14 @@ import * as runUnderAbortSignalModule from '../../utils/runUnderAbortSignal'
 import { startWikiChatUpdate } from '../../utils/startWikiChatUpdate'
 import { waitForWikiPublish } from '../../utils/waitForWikiPublish'
 import type { WikiUpdateStatus } from '../../utils/wikiUpdateRun'
+import type { WikiTurnRun } from '../../wikiConversation'
 
 import { assertConstantsReadBy } from './assertConstantsReadBy'
 import { keepLocalAddress, parseFakeUri } from './fakeEditorAddresses'
 import { createFakeFileWatching, FakeRelativePattern } from './fakeFileWatching'
 import { listenTo } from './listenTo'
 import { loadModule } from './loadModule'
+import { questionRun } from './questionRun'
 
 /**
  * Makes the `Date` a loaded module sees, whose `now()` answers a test's clock while `new Date(…)` stays real.
@@ -380,7 +382,7 @@ export async function openWikiUpdateWindow(options: {
     | ((
         question: string,
         sources: Array<{ path: string; sha256: string }>,
-        signal: AbortSignal,
+        run: WikiTurnRun,
       ) => Promise<unknown>)
     | undefined
   // The Wiki is stale until a test says otherwise; a current one ends the click as "already current".
@@ -1212,7 +1214,7 @@ export async function openWikiUpdateWindow(options: {
           answer: (
             question: string,
             sources: Array<{ path: string; sha256: string }>,
-            signal: AbortSignal,
+            run: WikiTurnRun,
           ) => Promise<unknown>,
           _scheme: string,
           statusProvider: () => WikiUpdateStatus,
@@ -1457,7 +1459,7 @@ export async function openWikiUpdateWindow(options: {
     ): Promise<unknown> {
       if (!answerReaderQuestion)
         throw new Error('The browser reader was not opened in this window.')
-      return answerReaderQuestion(question, [], signal)
+      return answerReaderQuestion(question, [], questionRun(signal))
     },
     setOutputSetting(value: string): void {
       outputSetting = value
