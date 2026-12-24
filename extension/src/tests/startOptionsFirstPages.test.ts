@@ -136,15 +136,80 @@ test('codebook_status says in short which apps behind a wrapping script a declar
   })
 
   // Act: as an MCP client reads it.
-  const lean = JSON.parse(JSON.stringify(leanStatusOf(await service.status())))
+  const lean = JSON.parse(
+    JSON.stringify(leanStatusOf(await service.status(), new Set())),
+  )
 
   // Assert: the example with a prestart script has a second gap, which no declaration lifts.
   const { adapters: short } = lean.profiles[0].prerequisites
   assert.equal(short['vite-dev'].ready, false)
   assert.equal(short['vite-dev'].startableWith, 'devServer.command')
-  assert.deepEqual(short['react-scripts-dev'].packages, [])
-  assert.deepEqual(short['react-scripts-dev'].packagesStartableWithDevServer, [
-    'examples/shop',
-  ])
+  assert.deepEqual(
+    short['react-scripts-dev'].packages.map(
+      (app: {
+        packageRoot: string
+        ready: boolean
+        startableWith?: string
+      }) => [app.packageRoot, app.ready, app.startableWith],
+    ),
+    [
+      ['examples/late', false, undefined],
+      ['examples/shop', false, 'devServer.command'],
+    ],
+  )
   assert.equal(short['react-scripts-dev'].startableWith, undefined)
+  // An app that stands in the list is not counted a second time.
+  assert.equal(short['react-scripts-dev'].moreStartableWithDevServer, undefined)
+})
+
+// Protects from: an app that a declaration starts disappearing without a word behind the ready apps, which the short status names first.
+test('codebook_status counts the apps a declaration starts among those it only counts', async (context) => {
+  // Arrange: six ready apps before two that need a declaration and one that nothing starts.
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { directory, service } = harness
+  const adapters = await readStatusAdapterReadiness(
+    directory,
+    process.execPath,
+    new AbortController().signal,
+  )
+  const vite = adapters['vite-dev']
+  const app = { installed: true, ready: false, missing: ['Its dev script.'] }
+  const startableWith = 'devServer.command'
+  const packages = [
+    { ...app, packageRoot: 'examples/lit-one', startableWith },
+    { ...app, packageRoot: 'examples/lit-two', startableWith },
+    { ...app, packageRoot: 'examples/broken' },
+    ...['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({
+      installed: true,
+      ready: true,
+      missing: [],
+      packageRoot: `examples/${name}`,
+    })),
+  ]
+  service.environment.prerequisites = async () => ({
+    ready: true,
+    missing: [],
+    profiles: {
+      'repository-browser': {
+        ready: true,
+        missing: [],
+        adapters: { ...adapters, 'vite-dev': { ...vite, packages } },
+      },
+    },
+  })
+
+  // Act
+  const lean = JSON.parse(
+    JSON.stringify(leanStatusOf(await service.status(), new Set())),
+  )
+
+  // Assert
+  const short = lean.profiles[0].prerequisites.adapters['vite-dev']
+  assert.deepEqual(
+    short.packages.map((entry: { packageRoot: string }) => entry.packageRoot),
+    ['examples/a', 'examples/b', 'examples/c', 'examples/d', 'examples/e'],
+  )
+  assert.equal(short.morePackages, 4)
+  assert.equal(short.moreStartableWithDevServer, 2)
 })

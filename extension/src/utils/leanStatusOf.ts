@@ -1,5 +1,6 @@
 import {
   CHAT_ANSWER_LIMIT_BYTES,
+  DEV_SERVER_STARTABLE_WITH,
   STATUS_LIST_LIMITS,
   STATUS_SENTENCE_LIMIT_CHARS,
   STATUS_WORD_LIMIT_CHARS,
@@ -62,7 +63,7 @@ function firstOf<Entry>(
   }
 }
 
-/** Names the apps an adapter found below the repository root, those it can start first: each with its `packageRoot`, whether it is ready and the first thing it lacks; the others are counted. @example leanPackagesOf({ packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] }, 5) // => { packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] } */
+/** Names the apps an adapter found below the repository root, those it can start first: each with its `packageRoot`, whether it is ready and the first thing it lacks; the others are counted, and among them those that `devServer.command` starts, since ready apps come before them. @example leanPackagesOf({ packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] }, 5) // => { packages: [{ packageRoot: 'apps/web', ready: false, missing: ['Install next.'] }] } */
 function leanPackagesOf(readiness: object, limit: number): object {
   const packages: unknown = Reflect.get(readiness, 'packages')
   if (!Array.isArray(packages) || packages.length === 0) return {}
@@ -70,6 +71,11 @@ function leanPackagesOf(readiness: object, limit: number): object {
     .filter(isReadiness)
     .sort((one, other) => Number(other.ready) - Number(one.ready))
   const { list, rest } = firstOf('morePackages', apps, limit)
+  const declarable = apps
+    .slice(limit)
+    .filter(
+      (app) => Reflect.get(app, 'startableWith') === DEV_SERVER_STARTABLE_WITH,
+    )
   return {
     packages: list.map((app) => ({
       // Declared as it stands here, so it is never shortened.
@@ -77,6 +83,9 @@ function leanPackagesOf(readiness: object, limit: number): object {
       ...leanReadinessOf(app, Math.min(limit, 1)),
     })),
     ...rest,
+    ...(declarable.length > 0 && {
+      moreStartableWithDevServer: declarable.length,
+    }),
   }
 }
 

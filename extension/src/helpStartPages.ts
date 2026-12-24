@@ -54,8 +54,9 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
   return `When the project's own command gives Node options before the file (--import, --conditions, another flag) or starts a .ts file with plain node, read codebook://help/${profile}/nodeOptions: nodeOptions, and loader "node", say the same here (API ${START_OPTIONS_API}).`
 }
 
-/** The same for a test of Node's own runner. */
-const TEST_NODE_OPTIONS_LOOK_UP = `When the project's own command gives Node options beside --test (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions: nodeOptions says the same here, with adapter node-native (API ${START_OPTIONS_API}).`
+/** The same for a test of Node's own runner, in few words: the first page of the node-test help has little room left. */
+const TEST_NODE_OPTIONS_LOOK_UP =
+  "For Node options beside --test in the project's own command (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions."
 
 /** How the Study workspace is opened before a run that needs it. */
 const OPEN_STUDY_STEP =
