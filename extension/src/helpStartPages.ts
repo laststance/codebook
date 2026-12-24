@@ -25,6 +25,8 @@ export type HelpStartPage = {
   completes?: { profile: string }
   /** What refuses a start or a stop most often. */
   rules: readonly StartPageText[]
+  /** What the learner hears, or is asked, before the start, because the run then does it for real. The references of the skill, which hold the same duties, are read once the run has started. */
+  tellTheLearnerFirst: readonly StartPageText[]
   /** The calls from here to the first stop. */
   callsToFirstStop: readonly StartPageText[]
 }
@@ -53,6 +55,20 @@ const TEST_NODE_OPTIONS_LOOK_UP = `When the project's own command gives Node opt
 const OPEN_STUDY_STEP =
   'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision.'
 
+/** What a run on the checked-out library does before the Example starts. */
+const LIBRARY_BUILD_DUTY =
+  "With library: a build runs first, with the project's own build scripts, and the editor asks the learner to confirm it."
+
+/** What the clicks and inputs of a browser run do, whatever its adapter. */
+const BROWSER_DUTIES = [
+  "Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. A run with the learner's saved session asks them once, in the editor, to confirm the operations.",
+  'For a sign-in: ask which account, its non-secret fields only. The learner types the password into the box Codebook shows in the editor, never into the chat.',
+] as const
+
+/** What starting the repository's own API beside the page does. */
+const API_SERVER_DUTY =
+  "With apiServer: Codebook starts the API's entry with node (a TypeScript entry through the repository's own tsx); the API listens where its own code listens and uses the repository's configured services, a database for example, and the operations can change its data."
+
 /** The start page of each profile that has one, and of each browser adapter under the section that is its quick start; {@link readHelpPage} composes them. A profile without an entry answers its help folded to fit ({@link foldToFit}). */
 export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   'node-test': {
@@ -66,6 +82,9 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       TEST_NODE_OPTIONS_LOOK_UP,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which test runs, and that it does whatever its code does.',
     ],
     callsToFirstStop: [
       OPEN_STUDY_STEP,
@@ -89,6 +108,10 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
+    tellTheLearnerFirst: [
+      "Before a request that changes data (POST, PUT, PATCH or DELETE): its method and path, that the server uses the repository's configured database, and that the learner confirms it in the editor's dialog, which the chat cannot answer.",
+      "For a path behind sign-in: ask which account, its non-secret fields only. The learner types the password into Codebook's own box in the editor, never into the chat.",
+    ],
     callsToFirstStop: [
       { from: 'walkthrough', beginning: 'codebook_sources, then' },
       { from: 'walkthrough', beginning: 'codebook_publish_book:' },
@@ -110,10 +133,14 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
+    tellTheLearnerFirst: [
+      { from: 'walkthrough', beginning: 'Tell the learner which script' },
+      'Name its arguments too, and Bun when loader is bun. The chat cannot answer the dialog.',
+      LIBRARY_BUILD_DUTY,
+    ],
     callsToFirstStop: [
       { from: 'walkthrough', beginning: 'codebook_sources, then' },
       { from: 'walkthrough', beginning: 'codebook_publish_book:' },
-      { from: 'walkthrough', beginning: 'Tell the learner which script' },
       { from: 'walkthrough', beginning: 'codebook_start with' },
       { from: 'walkthrough', beginning: 'Read the run with' },
       { from: 'walkthrough', beginning: 'At each pause read' },
@@ -132,8 +159,10 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stops', beginning: 'A value is masked by its name' },
       SOURCE_RANGE_RULE,
     ],
+    tellTheLearnerFirst: [
+      'Which test Cargo will compile and run, that a first build can take minutes, and that the test does whatever its code does.',
+    ],
     callsToFirstStop: [
-      'Tell the learner which test Cargo will compile and run, that a first build can take minutes, and that the test does what its code does.',
       { from: 'walkthrough', beginning: '2. Call' },
       { from: 'walkthrough', beginning: '3. Read the run' },
       { from: 'walkthrough', beginning: '4. At a pause' },
@@ -151,6 +180,9 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stops', beginning: 'Unbound stops refuse' },
       { from: 'confirmation' },
       SOURCE_RANGE_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which Cargo package, binary, working directory (cwd) and arguments will run, that a first build can take minutes, and that the editor asks them to confirm one run (Run once or Cancel) before anything is built, because build scripts and the binary do their real effects. The chat cannot answer that dialog.',
     ],
     callsToFirstStop: [
       { from: 'walkthrough', beginning: '1. Read' },
@@ -173,6 +205,9 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'confirmation' },
       SOURCE_RANGE_RULE,
     ],
+    tellTheLearnerFirst: [
+      'That the editor will ask them to confirm, and that the script up to its build and all tests of the program run with their real effects.',
+    ],
     callsToFirstStop: [
       { from: 'walkthrough', beginning: '1. Read' },
       { from: 'walkthrough', beginning: '2. Call' },
@@ -191,10 +226,16 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stopRules', beginning: 'No page startup code' },
       { from: 'stopRules', beginning: 'For adapter chrome-mv3-unpacked' },
       { from: 'stopRules', beginning: 'No content scripts with world' },
-      { from: 'disclosures.testProfile' },
-      { from: 'disclosures.acknowledgedPermissions' },
       ARTICLE_RULE,
       SOURCE_RANGE_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
+      'Which extension and surface will run, which clicks you will perform, and which part of the question cannot run.',
+      { from: 'disclosures.testProfile' },
+      'The extension may reach the hosts its manifest declares. Codebook restarts its service worker before the clicks, so its startup and idle lifecycle is not observed, and startup code of the page and the worker cannot be paused. The run is recorded, so it can be saved as a learning replay.',
+      { from: 'disclosures.acknowledgedPermissions' },
+      "With adapter wxt-build: the build runs the project's own WXT config, modules and Vite plugins in the external Node before Chrome starts.",
     ],
     callsToFirstStop: [
       { from: 'quickStart.callOrder', beginning: 'codebook_sources, then' },
@@ -214,6 +255,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
+    tellTheLearnerFirst: BROWSER_DUTIES,
     callsToFirstStop: [OPEN_STUDY_STEP, { from: 'viteQuickStart.callOrder' }],
   },
 }
@@ -226,27 +268,41 @@ export const BROWSER_QUICK_START_RULES = [
   SOURCE_RANGE_RULE,
 ] as const
 
-/** Each adapter of the `repository-browser` profile with the section that is its start page and the apps it runs. */
+/** Each adapter of the `repository-browser` profile with the section that is its start page, the apps it runs and what the learner hears first. */
 export const BROWSER_ADAPTER_PAGES = {
   'next-dev-webpack': {
     section: 'nextQuickStart',
     when: 'a Next app, App Router or Pages Router',
+    tellTheLearnerFirst: [
+      ...BROWSER_DUTIES,
+      LIBRARY_BUILD_DUTY,
+      'With reverseProxy: ask one question for the origin the learner opens and the port their proxy forwards to, unless they stated both, and never guess the port. Then name both, and that Codebook starts the development server on that port itself.',
+      'When getServerSideProps, getStaticProps or a function they visibly call writes or sends something (a database write, an email, a payment): the run executes it at least twice. Ask first; the learner decides.',
+    ],
   },
   'vite-dev': {
     section: 'viteQuickStart',
     when: 'a Vite app, or vite-plus (vp dev)',
+    tellTheLearnerFirst: [
+      ...BROWSER_DUTIES,
+      LIBRARY_BUILD_DUTY,
+      API_SERVER_DUTY,
+    ],
   },
   'react-scripts-dev': {
     section: 'reactScriptsQuickStart',
     when: 'a Create React App app (react-scripts)',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
   },
   'expo-web-dev': {
     section: 'expoWebQuickStart',
     when: 'an Expo app on the web (Metro)',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, API_SERVER_DUTY],
   },
   'static-page': {
     section: 'staticPageQuickStart',
     when: 'a plain index.html without a bundler',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
   },
 } as const
 

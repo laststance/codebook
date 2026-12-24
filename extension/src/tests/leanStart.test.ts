@@ -143,9 +143,14 @@ test('every help answers a first page that an editor chat shows whole, and each 
   for (const profile of profiles) {
     const page = pages.get(profile.helpUri)
     assert.deepEqual(
-      ['chooseWhen', 'example', 'rules', 'callsToFirstStop', 'sections'].filter(
-        (part) => page?.[part] === undefined,
-      ),
+      [
+        'chooseWhen',
+        'example',
+        'rules',
+        'tellTheLearnerFirst',
+        'callsToFirstStop',
+        'sections',
+      ].filter((part) => page?.[part] === undefined),
       [],
       profile.helpUri,
     )
@@ -200,7 +205,11 @@ test('every text of every help is read whole at its own address, and no answer i
       const address = `${uri}/${name}`
       const answer = (await read(address)) as Record<string, unknown>
       // An adapter's quick start stands without its name, beside the rules of every browser start.
-      const { rules: _rules, ...quickStart } = answer
+      const {
+        rules: _rules,
+        tellTheLearnerFirst: _duties,
+        ...quickStart
+      } = answer
       rebuilt[name] = await unfold(
         Object.hasOwn(answer, name) ? answer[name] : quickStart,
         address,

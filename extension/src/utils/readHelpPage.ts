@@ -47,9 +47,12 @@ const FIRST_NEEDED_MEMBERS: ReadonlySet<string> = new Set([
   'callOrder',
 ])
 
-/** The sections that are a browser adapter's start page. */
-const ADAPTER_SECTIONS: ReadonlySet<string> = new Set(
-  Object.values(BROWSER_ADAPTER_PAGES).map((page) => page.section),
+/** What the learner hears first on each browser adapter's start page, by the section that is that page. */
+const ADAPTER_DUTIES: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.values(BROWSER_ADAPTER_PAGES).map((page) => [
+    page.section,
+    page.tellTheLearnerFirst,
+  ]),
 )
 
 /** The longest text of a section that says nothing a list of sections should offer: a version, an adapter's name. */
@@ -153,7 +156,11 @@ function sectionsOf(uri: string, help: object, shown: ReadonlySet<string>) {
 function wholeSectionsOf(page: HelpStartPage): string[] {
   return [
     page.example,
-    ...[...page.rules, ...page.callsToFirstStop].flatMap((text) =>
+    ...[
+      ...page.rules,
+      ...page.tellTheLearnerFirst,
+      ...page.callsToFirstStop,
+    ].flatMap((text) =>
       typeof text === 'string' || text.beginning !== undefined ? [] : text.from,
     ),
   ]
@@ -170,7 +177,7 @@ function browserAdapterPages(uri: string) {
 }
 
 /**
- * Builds a profile's start page: which question it answers, one complete `codebook_start`, the rules that refuse most often, the calls to the first stop, and the address of every section of the help.
+ * Builds a profile's start page: which question it answers, one complete `codebook_start`, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, and the address of every section of the help.
  * @param profile - The profile whose help it is.
  * @param help - The whole help.
  * @param uri - The help's address.
@@ -195,13 +202,14 @@ function startPageOf(profile: string, help: object, uri: string): unknown {
         : example,
       exampleUse: EXAMPLE_USE,
       rules: textsOf(help, page.rules),
+      tellTheLearnerFirst: textsOf(help, page.tellTheLearnerFirst),
       callsToFirstStop: textsOf(help, page.callsToFirstStop),
       sections: sectionsOf(
         uri,
         help,
         new Set([
           ...wholeSectionsOf(page),
-          ...(isBrowser ? ADAPTER_SECTIONS : []),
+          ...(isBrowser ? ADAPTER_DUTIES.keys() : []),
         ]),
       ),
     },
@@ -210,7 +218,7 @@ function startPageOf(profile: string, help: object, uri: string): unknown {
 }
 
 /**
- * Answers one section of a help, or a member of it, folded to fit; an adapter's quick start with the rules every browser start needs beside it.
+ * Answers one section of a help, or a member of it, folded to fit; an adapter's quick start with the rules every browser start needs and what the learner hears first beside it.
  * @param help - The whole help.
  * @param uri - The help's address.
  * @param path - The steps from the help to the member.
@@ -227,15 +235,17 @@ function helpSectionOf(
     throw new StudyError('NOT_FOUND', describeUnknownSection(help, uri, path))
   const address = [uri, ...path.map(encodeURIComponent)].join('/')
   const name = path.at(-1) ?? ''
-  if (path.length === 1 && ADAPTER_SECTIONS.has(name)) {
-    const rules = { rules: BROWSER_QUICK_START_RULES }
+  const tellTheLearnerFirst =
+    path.length === 1 ? ADAPTER_DUTIES.get(name) : undefined
+  if (tellTheLearnerFirst) {
+    const beside = { rules: BROWSER_QUICK_START_RULES, tellTheLearnerFirst }
     const quickStart = foldToFit(
       member,
       address,
-      CHAT_ANSWER_LIMIT_BYTES - answerBytesOf(rules),
+      CHAT_ANSWER_LIMIT_BYTES - answerBytesOf(beside),
       FIRST_NEEDED_MEMBERS,
     )
-    return Object.assign({}, quickStart, rules)
+    return Object.assign({}, quickStart, beside)
   }
   return {
     [name]: foldToFit(
