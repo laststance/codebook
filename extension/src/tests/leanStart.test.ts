@@ -670,7 +670,7 @@ test('a chat gets from the status to a start that Codebook launches with four re
     instanceId,
     bookId: 'price',
     expectedRevision: 0,
-    key: 'price-article',
+    key: 'entry-load',
     document: {
       title: 'Price',
       summary: 'How the tax is added.',
