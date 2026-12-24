@@ -27,9 +27,9 @@ export type ResolvedNodeServerLaunch = {
   packageRoot: string
   entry: string
   loader: NodeServerLoader
-  /** The declared start options of Node (`nodeOptions`), checked; imports load after the tsx loader and before the library's hook. Absent without the declaration. */
+  /** The declared start options of Node (`nodeOptions`), checked; imports load after the tsx loader and the library's hook. Absent without the declaration. */
   nodeOptions?: ResolvedNodeOptions
-  /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader (or alone with `loader: "node"`). */
+  /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader and before the declared imports. */
   libraryArguments?: readonly string[]
   /** A `node-server` run with a node or tsx loader only: the file URL of Codebook's request-context preload ({@link NODE_REQUEST_CONTEXT_PRELOAD}), imported before the tsx loader ({@link resolveNodeServerRunLaunch}). */
   requestContextPreload?: string

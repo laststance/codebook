@@ -1260,7 +1260,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       const scriptArgs = configuration.args
       return {
         ...launch,
-        // The library's resolve hook loads after the tsx loader (or alone with loader: "node").
+        // The library's resolve hook loads after the tsx loader and before the declared imports.
         ...(this.libraryPackage
           ? { libraryArguments: this.libraryPackage.nodeArguments }
           : {}),

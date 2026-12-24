@@ -20,7 +20,7 @@ export type LibraryHookConfiguration = {
 
 /** The static imports of the hook file; they stay at the top level, outside the main-thread guard that wraps {@link LIBRARY_HOOK_BODY}. */
 const LIBRARY_HOOK_IMPORTS = `
-import { registerHooks, createRequire, isBuiltin } from 'node:module'
+import { createRequire, isBuiltin, syncBuiltinESMExports } from 'node:module'
 import { appendFileSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, sep } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -33,6 +33,7 @@ import { isMainThread } from 'node:worker_threads'
  * It expects `CONFIG` ({@link LibraryHookConfiguration}) to be defined above it, which {@link buildLibraryHookSource} does.
  * `resolve`: the package and its subpaths go to the packed copy (a `require` is resolved with `createRequire` from the private folder and short-circuited under a re-entry guard, because a synchronous resolve hook ignores a `parentURL` override for `require`; an `import` uses the `parentURL` override); a peer imported from inside the packed copy resolves from the Example; any other bare import from inside it resolves from the library's folder.
  * `load`: records loads inside the packed copy and loads of a package with the same name from any other real path.
+ * It stays the first hook Node asks: it registers before the declared `nodeOptions.imports` and again after each hook that they or the script register, so neither a setup module nor a project loader that answers a load itself can hide another copy.
  * Every event is one JSON line carrying the writing process's `pid`; each process writes its own start line at hook start and its own closing line on a normal exit. The hook never truncates the file (Codebook creates it empty before the script starts), because a child process that inherits `--import` (for example one started with `child_process.fork`) runs its own copy of the hook.
  * A write error never reaches the script: after the first failed write, or once the process has written more than the configured limit, the process writes nothing more (not even its closing line), so the observation reads incomplete.
  * `load` and `other-copy` are recorded only after the load succeeded.
@@ -170,7 +171,7 @@ const resolveBareFromPacked = (specifier, context, nextResolve) => {
   return redirect('dependency', specifier, context, nextResolve, libraryParent, libraryRequire)
 }
 
-registerHooks({
+const libraryHooks = {
   resolve(specifier, context, nextResolve) {
     if (isResolvingForRequire) return nextResolve(specifier, context)
     if (isTarget(specifier)) return redirect('resolve', specifier, context, nextResolve, privateParent, privateRequire)
@@ -196,7 +197,18 @@ registerHooks({
     }
     return loaded
   },
-})
+}
+// Node asks the hooks registered last first, and a loader may answer a load by itself: behind one, this hook would miss another copy of the package. So it registers itself again after every later registration.
+const nodeModule = createRequire(import.meta.url)('node:module')
+const addHooks = nodeModule.registerHooks
+let registration = addHooks(libraryHooks)
+nodeModule.registerHooks = (hooks) => {
+  const added = addHooks(hooks)
+  registration.deregister()
+  registration = addHooks(libraryHooks)
+  return added
+}
+syncBuiltinESMExports()
 process.on('exit', (code) => record({ event: 'closing', code }))
 `
 
