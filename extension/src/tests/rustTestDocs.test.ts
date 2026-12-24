@@ -161,7 +161,7 @@ test('the rust-test help states the stop rules and the saved replay without nami
   )
 })
 
-// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; and that the three-level summary limit holds only when the toolchain's formatters load and their `aggregate_field_summary` is a generator function; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
+// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, of a name bound twice the binding made last before the stop is read, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; and that the three-level summary limit holds only when the toolchain's formatters load and their `aggregate_field_summary` is a generator function; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
 test('the help, the skill reference and the README state the stop rules, how the macOS library path is recorded and the harness = false refusal', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -189,7 +189,7 @@ test('the help, the skill reference and the README state the stop rules, how the
     {
       where: 'help',
       text: help.stops.join('\n'),
-      phrase: 'Require a name the function binds once',
+      phrase: 'Codebook gives the binding made last before the stopped line',
     },
     {
       where: 'help',
@@ -253,7 +253,7 @@ test('the help, the skill reference and the README state the stop rules, how the
       where: 'README',
       text: readme,
       phrase:
-        'A name the function binds more than once (`let input = input.trim();`) reads unavailable to the chat',
+        'Of a name the function binds more than once (`let input = input.trim();`) the chat gets the binding made last before the stopped line',
     },
     {
       where: 'README',

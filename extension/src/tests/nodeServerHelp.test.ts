@@ -155,7 +155,7 @@ test('the node-server help walkthrough names every call in order and where each 
     'codebook_publish_book',
     'codebook_start',
     'copy runUri from its receipt',
-    'Read the run until its state is ready',
+    'Read the run with `waitSeconds: 45` until its state is ready',
     'codebook_action with action http-request',
     'until its state is paused, responded, request-failed, learner-paused or unattributed',
     'explain it in the chat',

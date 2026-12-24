@@ -84,7 +84,7 @@ export function swiftTestHelp() {
     walkthrough: [
       "1. Read the command, the test and the code it calls, and publish an article that cites every stop's line.",
       '2. Call `codebook_start` with `profile: "swift-test"` and the configuration below. Tell the learner first that the command and all tests of the program run.',
-      '3. Poll the run resource: at `confirming` ask the learner to answer the dialog; at `building` wait, a build takes seconds to minutes.',
+      '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the test pauses, or the run ends. At `confirming` ask the learner to answer the dialog and read again the same way; do not end your turn there and do not wait with a sleep command. A build takes seconds to minutes.',
       '4. At each `paused` stop read `swiftTest.pause` and explain it in the chat, then call `codebook_continue` with `swiftTest.continueArguments` (`answer: "next"`).',
       '5. At `learner-paused` ask the learner to continue in the debugger, then read the run again.',
       '6. At `ended` read `swiftTest.result`: `testReached`, `testLines` and `exitCode`. The exit code covers every test of the program; say what the program printed about the declared test, and do not call it passed or failed on the exit code alone.',
