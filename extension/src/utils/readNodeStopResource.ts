@@ -9,8 +9,8 @@ import { declaredInspectionsByStop } from './declaredInspectionsByStop'
 import { maskFactString } from './maskFactString'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
-import { readMaskedJsonPage } from './readMaskedJsonPage'
-import { stopDetailOf } from './stopDetailOf'
+import { createHistoryJsonPager } from './readNodeRunHistoryResource'
+import { readStopDetail } from './readStopDetail'
 import { unreadNodeTestFacts } from './unreadNodeTestFacts'
 
 /** The prepared declaration and sources of a Node test run. */
@@ -46,7 +46,7 @@ function readStopSource(
 /**
  * Answers the resources of one recorded stop of a Node test run: its facts and names, its whole recorded state, or its source.
  *
- * Why it exists: the chat reads each stop before it explains it while the learner waits, so the stop's own address answers in one page and the debugger's whole state has an address of its own ({@link stopDetailOf}). Called by {@link readResource}.
+ * Why it exists: the chat reads each stop before it explains it while the learner waits, so the stop's own address answers in one page and the debugger's whole state has an address of its own ({@link readStopDetail}). Called by {@link readResource}.
  * @param service - The service that owns the run and knows the learner's secrets.
  * @param record - The run.
  * @param uri - The address read.
@@ -86,12 +86,23 @@ export function readNodeStopResource(
   // The facts and the snapshot pass the saved-history rule again before anything of them is served.
   const facts = maskSavedFacts(stop.facts)
   const debuggerSnapshot = maskSavedDebugSnapshot(stop.debuggerSnapshot)
-  const detail = stopDetailOf(
+  const withdrawal = service.nodeStopWithdrawal(record, stop)
+  const place = `declared stop ${index + 1} of ${declaredInspectionsByStop(configuration).length}`
+  return readStopDetail(
+    createHistoryJsonPager(service),
     {
       index,
       historical: true,
       participant: 'server',
-      reason: `The test reached declared stop ${index + 1} of ${declaredInspectionsByStop(configuration).length} and paused before the code at this position ran.`,
+      // A pause no test owns is said as a pause of the run alone, with the sentence that withdrew it.
+      ...(withdrawal === undefined
+        ? {
+            reason: `The test reached ${place} and paused before the code at this position ran.`,
+          }
+        : {
+            reason: `The run paused at ${place} before the code at this position ran. Codebook attributes this pause to no test, so do not explain it as the cited test's.`,
+            unattributed: { reason: withdrawal },
+          }),
       source: { ...stop.source, uri: `${stopUri}/source/typescript` },
       frame: {
         name: stop.frame.name,
@@ -115,6 +126,6 @@ export function readNodeStopResource(
     },
     stopUri,
     wantsSnapshot,
+    route[3],
   )
-  return readMaskedJsonPage(service, detail.uri, detail.value, route[3])
 }

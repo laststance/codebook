@@ -93,6 +93,7 @@ import {
 import { readBoundedFile } from './utils/readBoundedFile'
 import { readExtensionHistoryResource } from './utils/readExtensionHistoryResource'
 import { readMaskedJsonPage } from './utils/readMaskedJsonPage'
+import { createHistoryJsonPager } from './utils/readNodeRunHistoryResource'
 import { readNodeStopResource } from './utils/readNodeStopResource'
 import { readRecordingResource } from './utils/readRecordingResource'
 import { readRepositoryResource } from './utils/readRepositoryResource'
@@ -368,6 +369,8 @@ export async function readResource(
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))
       throw new StudyError('NOT_FOUND', 'Unknown resource.')
+    // Bound before the history is read, so the learner's secrets are masked in every page before it is cut and hashed.
+    const pageJson = createHistoryJsonPager(service)
     // An unknown id, or a history removed while or right after it is read, is a reference to correct, not a failed study operation (Cycle 0052 tasks 60, 75, 95); each read below is checked the same way.
     const history = await withKnownNodeHistory(store, studyId, () =>
       store.read(studyId),
@@ -378,7 +381,12 @@ export async function readResource(
       nodeHistoryMatch[2] ?? '',
     )
     if (testEvents)
-      return readTestEventsPage(baseUri, history.entries, testEvents[1])
+      return readTestEventsPage(
+        baseUri,
+        history.entries,
+        testEvents[1],
+        pageJson,
+      )
     // Only the canonical sequence (no leading zero) names an entry, so `events/007` cannot alias `events/7`; any other events route answers as an unknown resource.
     const testDetail =
       /^events\/(0|[1-9]\d*)(\/debugger-snapshot)?(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
@@ -397,6 +405,7 @@ export async function readResource(
         Number(testDetail[1]),
         testDetail[2] !== undefined,
         testDetail[3]?.slice(1),
+        pageJson,
       )
     if (
       nodeHistoryMatch[2] === 'learning-material' ||

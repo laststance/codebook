@@ -872,6 +872,26 @@ export function createProtocol(service: StudyService): McpServer {
       'A later page of an inspection that did not fit one page; use only the returned nextUri. Concatenate every page in order before parsing.',
     ],
     [
+      'node-stop-state',
+      'codebook://{instance}/runs/{run}/node-stops/{index}/debugger-snapshot',
+      "The debuggerSnapshotUri of a paused test's stop: its whole recorded state, its values first, the executed source text last. The stop's own first answer holds its facts.",
+    ],
+    [
+      'node-stop-state-page',
+      'codebook://{instance}/runs/{run}/node-stops/{index}/debugger-snapshot/pages/{hash}/{offset}',
+      'A later page of a stop’s recorded state; use only the returned nextUri, and only while the value you need is missing.',
+    ],
+    [
+      'node-history-stop-state',
+      'codebook://node-history/{study}/events/{sequence}/debugger-snapshot',
+      "The debuggerSnapshotUri of a stop in a saved history: its whole recorded state, its values first, the executed source text last. The entry's own first answer holds its facts.",
+    ],
+    [
+      'node-history-stop-state-page',
+      'codebook://node-history/{study}/events/{sequence}/debugger-snapshot/pages/{hash}/{offset}',
+      'A later page of a saved stop’s recorded state; use only the returned nextUri, and only while the value you need is missing.',
+    ],
+    [
       'snapshot-image',
       'codebook://{instance}/runs/{run}/snapshots/{snapshot}/image',
       "An observation's imageUri: the confirmed PNG of the application at that stop; unavailable is explicit. An image withheld for a secret (withheldReason, imageWithheldReason) has none.",

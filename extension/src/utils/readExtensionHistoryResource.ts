@@ -11,7 +11,7 @@ import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { createHistoryJsonPager } from './readNodeRunHistoryResource'
-import { stopDetailOf } from './stopDetailOf'
+import { readStopDetail } from './readStopDetail'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /**
@@ -75,7 +75,7 @@ function leanExtensionEvent(
 }
 
 /**
- * Answers one entry's detail page: a capture by its facts and names, or by its whole debugger snapshot at the address its first answer gives ({@link stopDetailOf}), and any other entry as stored, with a capture's facts and debugger snapshot masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}, and a result's observed values by {@link maskSavedFacts}, so a history saved before the shape rules serves no cookie or credential value.
+ * Answers one entry's detail page: a capture by its facts and names, or by its whole debugger snapshot at the address its first answer gives ({@link readStopDetail}), and any other entry as stored, with a capture's facts and debugger snapshot masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}, and a result's observed values by {@link maskSavedFacts}, so a history saved before the shape rules serves no cookie or credential value.
  * Called by {@link readExtensionHistoryResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`.
  * @param baseUri - The history's resource address.
  * @param entries - The verified journal entries.
@@ -100,12 +100,13 @@ function readEntryDetail(
       'NOT_FOUND',
       `The history has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  const detail = stopDetailOf(
+  return readStopDetail(
+    pageJson,
     maskExtensionEntryDetail(entry),
     `${baseUri}/events/${sequence}`,
     wantsSnapshot,
+    page,
   )
-  return pageJson(detail.uri, detail.value, page)
 }
 
 /**

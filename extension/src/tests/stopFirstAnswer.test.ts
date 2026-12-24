@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { z } from 'zod'
+
+import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { startServer } from '../server'
 import type { StudyRecord } from '../service'
+import { readJsonPage } from '../utils/readJsonPage'
+import { readStopDetail } from '../utils/readStopDetail'
+import { readTestEntryDetail } from '../utils/readTestHistoryEvents'
 
 import { createHarness } from './helpers'
+import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 
 const RUN_ID = '33333333-3333-4333-8333-333333333333'
 const SOURCE_PATH = 'packages/signals/src/core/core.ts'
@@ -16,6 +27,8 @@ const RUNNER_PATH =
   'node_modules/.pnpm/@vitest+runner@4.1.6/node_modules/@vitest/runner/dist/chunk-artifact.js'
 
 type StopParts = {
+  adapter?: 'vitest-node' | 'bun-test'
+  unattributed?: string
   facts?: { path: string; mode: 'value' | 'type'; display: string }[]
   inspections?: { path: string; mode: 'value' | 'type'; required: boolean }[]
   snapshot: ReplayDebugSnapshot
@@ -85,6 +98,7 @@ async function serviceWithStop(context: TestContext, parts: StopParts) {
     nodePrepared: {
       descriptor: { sources: [{ path: SOURCE_PATH, text: SOURCE_TEXT }] },
       configuration: {
+        adapter: parts.adapter ?? 'vitest-node',
         source,
         inspections: parts.inspections ?? [],
         additionalStops: [{ inspections: [] }],
@@ -98,6 +112,7 @@ async function serviceWithStop(context: TestContext, parts: StopParts) {
         variables: [],
         facts: parts.facts ?? [],
         debuggerSnapshot: parts.snapshot,
+        ...(parts.unattributed && { unattributed: parts.unattributed }),
       },
     ],
   } as unknown as StudyRecord
@@ -107,7 +122,11 @@ async function serviceWithStop(context: TestContext, parts: StopParts) {
     service.records.delete(RUN_ID)
     await harness.close()
   })
-  return { service, stopUri: service.uri(RUN_ID, 'node-stops/0') }
+  return {
+    service,
+    stopUri: service.uri(RUN_ID, 'node-stops/0'),
+    directory: harness.directory,
+  }
 }
 
 /** Reads a resource from its first page to its last and parses the joined content. */
@@ -145,7 +164,7 @@ test('a paused test’s stop with 118 KB of recorded state answers its declared 
   const answer = await readWhole(service, stopUri)
   // Assert
   assert.equal(answer.pages.length, 1)
-  assert.ok(answer.content.length < 3_600, `${answer.content.length} bytes`)
+  assert.ok(answer.content.length < 4_000, `${answer.content.length} bytes`)
   assert.deepEqual(answer.value, {
     index: 0,
     historical: true,
@@ -176,6 +195,7 @@ test('a paused test’s stop with 118 KB of recorded state answers its declared 
         name: 'runWithTimeout',
         path: 'node_modules/.pnpm/@vitest+runner@4.1.6/node_modules/@vitest/runner/dist/chunk-artifact.js',
         line,
+        sourceUnavailable: 'Executed source was not verified for this frame.',
       })),
     ],
     locals: ['currentValue', 'v', 'valueChanged', 'el'],
@@ -271,7 +291,10 @@ test('a stop’s first answer shows no part of a learner’s secret in a frame n
           name: `on ${secret}`,
           line: 1,
           column: 1,
-          recordedLocation: { name: `${'d/'.repeat(155)}${secret}/a.ts` },
+          recordedLocation: {
+            name: 'a.ts',
+            path: `${'d/'.repeat(155)}${secret}/a.ts`,
+          },
           scopes: [{ name: 'Local', variables: [0] }],
         },
       ],
@@ -332,7 +355,320 @@ test('a stop’s first answer bounds its frames, locals and limitations and says
   assert.equal(value.frames.length, 8)
   assert.equal(value.moreFrames, 2)
   assert.equal(value.locals.length, 40)
-  assert.equal(value.moreLocals, true)
+  assert.equal(value.moreLocals, 5)
   assert.equal(value.limitations.length, 8)
   assert.equal(value.moreLimitations, 1)
+})
+
+/** A snapshot of one frame without values, for a test about the rest of the answer. */
+function plainSnapshot(): ReplayDebugSnapshot {
+  return {
+    version: 1,
+    frames: [{ name: 'slugify', line: 3, column: 1, scopes: [] }],
+    variables: [],
+    limitations: [],
+  }
+}
+
+// protects=a pause that a hook or a second test may have made: the answer says that the run paused there and why no test owns it, so the chat does not explain it as the cited test's; fails_when=the answer says that the test reached the stop, or leaves the recorded reason out; no_claim=when a run withdraws its stops (the owned run's tests)
+test('a stop that Codebook attributes to no test says so with the recorded reason and not that the test reached it', async (context) => {
+  // Arrange
+  const { service, stopUri } = await serviceWithStop(context, {
+    adapter: 'bun-test',
+    unattributed:
+      "Bun had entered 2 tests of test/slug.test.ts when declared stop 1 paused, so before Bun's report no stop of the run can be attributed to the cited test.",
+    snapshot: plainSnapshot(),
+  })
+  // Act
+  const { value } = await readWhole(service, stopUri)
+  // Assert
+  assert.equal(
+    value.reason,
+    "The run paused at declared stop 1 of 2 before the code at this position ran. Codebook attributes this pause to no test, so do not explain it as the cited test's.",
+  )
+  assert.deepEqual(value.unattributed, {
+    reason:
+      "Bun had entered 2 tests of test/slug.test.ts when declared stop 1 paused, so before Bun's report no stop of the run can be attributed to the cited test.",
+  })
+})
+
+// protects=a saved stop whose run withdrew its stops after it was journaled, or whose report confirmed the test later: its detail says what the history says now; fails_when=the detail repeats only what the one stop was journaled with; no_claim=which steps may cite the stop (the learning save tests)
+test('a saved stop’s detail follows its history’s seal on whether a test owns it', () => {
+  // Arrange
+  const header = nodeTestHistoryHeader('0'.repeat(64))
+  const stop = {
+    type: 'stop' as const,
+    sequence: 1,
+    elapsedMs: 5,
+    index: 0,
+    source: header.configuration.source,
+    frame: { name: 'slugify', line: 1, column: 1 },
+    facts: [],
+    debuggerSnapshot: plainSnapshot(),
+  }
+  const seal = {
+    version: 1 as const,
+    studyId: header.studyId,
+    entryCount: 1,
+    journalBytes: 1,
+    journalHash: '0'.repeat(64),
+    status: 'partial' as const,
+    endedAt: '2026-09-28T00:00:00.000Z',
+  }
+  const detailOf = (
+    entry: typeof stop & { unattributed?: { reason: string } },
+    unattributedStops?: { reason: string },
+  ) => {
+    const resource = readTestEntryDetail(
+      'codebook://node-history/a_b',
+      {
+        header: { ...header, version: 3 },
+        entries: [entry],
+        seal: { ...seal, ...(unattributedStops && { unattributedStops }) },
+      },
+      1,
+      false,
+      undefined,
+      readJsonPage,
+    )
+    assert.ok('text' in resource)
+    return JSON.parse(JSON.parse(resource.text).content)
+  }
+  // Act
+  const withdrawnLater = detailOf(stop, {
+    reason: 'The title matched 2 tests.',
+  })
+  const confirmedLater = detailOf({
+    ...stop,
+    unattributed: { reason: 'Bun had entered 2 tests.' },
+  })
+  // Assert
+  assert.deepEqual(withdrawnLater.unattributed, {
+    reason: 'The title matched 2 tests.',
+  })
+  assert.equal('unattributed' in confirmedLater, false)
+})
+
+// protects=the first read of a stop whose declared values are all long: the page holds the position, the address of the whole state and every fact by value or by name, also when masking a short secret makes the values longer; fails_when=the answer spans pages, so the address or a fact stands where the chat does not look; no_claim=the order in which a chat reads the facts left out
+test('a stop with ten facts of 1,024 characters answers in one page that names each fact it leaves out', async (context) => {
+  // Arrange
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
+  const { service, stopUri } = await serviceWithStop(context, {
+    facts: names.map((path) => ({
+      path,
+      mode: 'value',
+      display: '"xyz,"'.repeat(170).padEnd(1_024, '"'),
+    })),
+    snapshot: largeSnapshot(),
+  })
+  // Act
+  const plain = await readWhole(service, stopUri)
+  await service.registerLearnerSecrets(['xyz,'])
+  const masked = await readWhole(service, stopUri)
+  // Assert
+  for (const answer of [plain, masked]) {
+    assert.equal(answer.pages.length, 1)
+    assert.equal(
+      answer.value.debuggerSnapshotUri,
+      `${stopUri}/debugger-snapshot`,
+    )
+    assert.equal(answer.value.source.line, 2_365)
+    assert.deepEqual(
+      [
+        ...answer.value.facts.map((fact: { path: string }) => fact.path),
+        ...answer.value.factsLeftOut.map((name: string) =>
+          name.slice('value:'.length),
+        ),
+      ].sort(),
+      names,
+    )
+    assert.equal(answer.value.moreFrames, 8)
+    assert.equal(
+      answer.value.reading,
+      'Explain this stop from its facts. The facts named in factsLeftOut are too long for this answer: read those you need at debuggerSnapshotUri, where they come first.',
+    )
+  }
+  assert.ok(plain.value.facts.length > masked.value.facts.length)
+})
+
+// protects=the first read of a saved server, script, Rust, Swift or extension stop, whose facts are a record; fails_when=a long fact of a record is neither held nor named; no_claim=the list form of a test's facts, covered above
+test('a stop whose facts are a record leaves out the longest and keeps the others', () => {
+  // Arrange
+  const entry = {
+    sequence: 4,
+    facts: { 'value:long': 'x'.repeat(7_000), 'value:id': '7' },
+    debuggerSnapshot: plainSnapshot(),
+  }
+  // Act
+  const resource = readStopDetail(
+    readJsonPage,
+    entry,
+    'codebook://node-history/a_b/events/4',
+    false,
+    undefined,
+  )
+  assert.ok('text' in resource)
+  const page = JSON.parse(resource.text)
+  const answer = JSON.parse(page.content)
+  // Assert
+  assert.equal(page.complete, true)
+  assert.deepEqual(answer.facts, { 'value:id': '7' })
+  assert.deepEqual(answer.factsLeftOut, ['value:long'])
+})
+
+// protects=a stop whose locals the debugger did not give in time: an empty list there is a failed read, not a function without locals; fails_when=the frame's own reason is dropped; no_claim=when a capture gives up
+test('a stop whose stopped frame could not be read says why it names no locals', async (context) => {
+  // Arrange
+  const { service, stopUri } = await serviceWithStop(context, {
+    snapshot: {
+      ...plainSnapshot(),
+      frames: [
+        {
+          name: 'slugify',
+          line: 3,
+          column: 1,
+          scopes: [],
+          unavailable: 'Debugger scopes were not answered in time.',
+        },
+      ],
+    },
+  })
+  // Act
+  const { value } = await readWhole(service, stopUri)
+  // Assert
+  assert.deepEqual(value.locals, [])
+  assert.deepEqual(value.localsIncomplete, [
+    'Debugger scopes were not answered in time.',
+  ])
+})
+
+// protects=a caller outside the repository, of which only the bare file name is recorded: it is not taken for a repository file of that name, and an unverified source is said to be one; fails_when=the bare name is given as path, or the mark is dropped; no_claim=which locations a capture records
+test('a stop names a caller outside the repository by fileName with its unverified source and never as a path', async (context) => {
+  // Arrange
+  const { service, stopUri } = await serviceWithStop(context, {
+    snapshot: {
+      ...plainSnapshot(),
+      frames: [
+        { name: 'slugify', line: 3, column: 1, scopes: [] },
+        {
+          name: 'run',
+          line: 9,
+          column: 1,
+          recordedLocation: { name: 'index.js' },
+          sourceUnavailable: 'Executed source was not verified for this frame.',
+          scopes: [],
+        },
+      ],
+    },
+  })
+  // Act
+  const { value } = await readWhole(service, stopUri)
+  // Assert
+  assert.deepEqual(value.frames, [
+    { name: 'slugify', line: 3 },
+    {
+      name: 'run',
+      fileName: 'index.js',
+      line: 9,
+      sourceUnavailable: 'Executed source was not verified for this frame.',
+    },
+  ])
+})
+
+/** Connects an MCP client to the service, closed again with the test. */
+async function connectClient(
+  context: TestContext,
+  service: Parameters<typeof startServer>[0],
+) {
+  const endpoint = await startServer(service)
+  const client = new Client({ name: 'stop-state-test', version: '1.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(endpoint.descriptor.url), {
+      requestInit: {
+        headers: { Authorization: `Bearer ${endpoint.descriptor.token}` },
+      },
+    }),
+  )
+  context.after(async () => {
+    await client.close()
+    await endpoint.close()
+  })
+  return client
+}
+
+/** Saves a history of one stop with {@link largeSnapshot} in the service's store and returns the address of that stop. */
+async function saveStop(
+  service: Parameters<typeof startServer>[0],
+  directory: string,
+) {
+  const workspaceKey = '0'.repeat(64)
+  const store = new NodeTestHistoryStore(directory, workspaceKey)
+  const header = nodeTestHistoryHeader(workspaceKey)
+  const writer = await store.start(header)
+  await writer.appendStop({
+    index: 0,
+    runId: 'test-run',
+    sessionId: 'test-session',
+    threadId: 1,
+    elapsedMs: 5,
+    worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+    source: header.configuration.source,
+    frame: { id: 1, name: 'setSignal', line: 1, column: 1 },
+    variables: [],
+    facts: [{ path: 'nextTheme', mode: 'value', display: 'dark' }],
+    debuggerSnapshot: largeSnapshot(),
+  })
+  await writer.finish('partial', 'The learner stopped this run.')
+  service.nodeHistoryStore = store
+  return `codebook://node-history/${header.studyId}/events/1`
+}
+
+// protects=a chat that reads MCP resources itself: the address a stop's first answer names, and its later pages, answer there too, for a live and for a saved stop; fails_when=resources/read answers "Resource … not found" for an address Codebook returned; no_claim=the stop's own first address, which such a chat reads with codebook_read_resource
+test('MCP resources/read answers the whole state of a live and of a saved stop with its later pages', async (context) => {
+  // Arrange
+  const { service, stopUri, directory } = await serviceWithStop(context, {
+    snapshot: largeSnapshot(),
+  })
+  const savedStopUri = await saveStop(service, join(directory, '.learning'))
+  const client = await connectClient(context, service)
+  const contentsOf = async (uri: string) => {
+    const read = await client.readResource({ uri })
+    const [content] = read.contents
+    assert.ok(content && 'text' in content && typeof content.text === 'string')
+    return JSON.parse(content.text)
+  }
+  for (const uri of [stopUri, savedStopUri]) {
+    // Act
+    const first = await contentsOf(`${uri}/debugger-snapshot`)
+    const second = await contentsOf(first.nextUri)
+    // Assert
+    assert.match(first.content, /"name":"currentValue"/)
+    assert.equal(second.offset, first.end)
+  }
+})
+
+// protects=a saved test stop read while the run knows a learner's secret: the addresses stay usable and the hash is that of the content the chat gets; fails_when=the secret is masked after the page was hashed, so the address of the whole state reads [masked]; no_claim=the masks of other resources
+test('a saved test stop keeps its address and its content hash true when a learner’s secret is a word of the address', async (context) => {
+  // Arrange
+  const { service, directory } = await serviceWithStop(context, {
+    snapshot: plainSnapshot(),
+  })
+  const savedStopUri = await saveStop(service, join(directory, '.learning'))
+  await service.registerLearnerSecrets(['snapshot'])
+  const client = await connectClient(context, service)
+  // Act
+  const answer = await client.callTool({
+    name: 'codebook_read_resource',
+    arguments: { uri: savedStopUri },
+  })
+  // Assert
+  const [content] = z
+    .array(z.object({ text: z.string() }))
+    .parse(answer.content)
+  const page = JSON.parse(content!.text)
+  assert.equal(page.contentHash, sha256(page.content))
+  assert.equal(
+    JSON.parse(page.content).debuggerSnapshotUri,
+    `${savedStopUri}/debugger-snapshot`,
+  )
 })

@@ -32,7 +32,7 @@ import { readHistoryResourceTail } from './readHistoryResourceTail'
 import { readJsonPage } from './readJsonPage'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
-import { stopDetailOf } from './stopDetailOf'
+import { readStopDetail } from './readStopDetail'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /** Creates a pager bound to `service`'s learner-secret snapshot captured before store I/O, or falls back to unmasked {@link readJsonPage} when called directly without a service. */
@@ -201,7 +201,7 @@ export function nodeRunVerdicts(
 }
 
 /**
- * Answers one entry's detail page: a stop by its facts and names, or by its whole restored snapshot at the address its first answer gives ({@link stopDetailOf}), or another entry in full; output, request path and redirect location are masked again ({@link maskSavedServerEntries}) so a history saved before the shape rules serves no credential in them.
+ * Answers one entry's detail page: a stop by its facts and names, or by its whole restored snapshot at the address its first answer gives ({@link readStopDetail}), or another entry in full; output, request path and redirect location are masked again ({@link maskSavedServerEntries}) so a history saved before the shape rules serves no credential in them.
  * Called by {@link readNodeRunHistoryResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`; only the restoration of the entries is turned into the coded answer, so another failure keeps its own cause.
  * @param baseUri - The history's resource address.
  * @param studyId - The history's study id.
@@ -239,12 +239,13 @@ function readEntryDetail<Types extends HistoryTypes>(
       'NOT_FOUND',
       `The history ${studyId} has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  const detail = stopDetailOf(
+  return readStopDetail(
+    pageJson,
     entry,
     `${baseUri}/events/${sequence}`,
     wantsSnapshot,
+    page,
   )
-  return pageJson(detail.uri, detail.value, page)
 }
 
 /**

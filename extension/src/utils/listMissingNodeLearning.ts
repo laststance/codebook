@@ -24,12 +24,12 @@ export type NodeLearningPart =
 
 /**
  * Gives the sentence with which a test history attributes its stops to no test: its seal's once it is sealed, which decides alone, else what its journal withdrew them with ({@link journaledStopWithdrawal}), the rule its citations follow too (F3, Cycle 0156 /gstack-ship pass 3).
- * Called by {@link needsOfHistory} and {@link listMissingNodeLearning}, so a summary asks no step for a stop its save refuses.
+ * Called by {@link needsOfHistory} and {@link listMissingNodeLearning}, so a summary asks no step for a stop its save refuses, and by {@link readTestEntryDetail}, so the stop's own detail says the same.
  * @param history - The verified history: its entries, and its seal when it is sealed.
  * @returns The sentence; `undefined` while every stop is the cited test's.
  * @example stopWithdrawalOf({ entries: [stopEntry, { type: 'stops-unattributed', reason: 'Bun had entered 2 tests of …', … }] }) // => 'Bun had entered 2 tests of …'
  */
-function stopWithdrawalOf(
+export function stopWithdrawalOf(
   history: Pick<NodeTestHistoryIndex, 'entries' | 'seal'>,
 ): string | undefined {
   return history.seal

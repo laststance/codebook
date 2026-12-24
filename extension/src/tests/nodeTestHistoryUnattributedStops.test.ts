@@ -15,6 +15,7 @@ import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
+import { readJsonPage } from '../utils/readJsonPage'
 import { readTestEventsPage } from '../utils/readTestHistoryEvents'
 import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { withStorageLock } from '../utils/withStorageLock'
@@ -835,6 +836,7 @@ test('the test replay and the events list of a Bun history leave out its journal
     `codebook://node-history/${header.studyId}`,
     history.entries,
     undefined,
+    readJsonPage,
   )
 
   // Assert

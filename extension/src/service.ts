@@ -7773,6 +7773,29 @@ export class StudyService {
   }
 
   /**
+   * Gives the sentence with which a Bun or Node-native test run attributes a stop to no test now, so the stop's own answer says what paused instead of naming the cited test.
+   * Called by {@link readNodeStopResource}. The runner's report, once it was read, decides alone ({@link NodeTestRuntime.reportRefusal}); before it, the withdrawal the stop was captured with counts too.
+   * @param record - The test run.
+   * @param stop - One of its stops.
+   * @returns The sentence with private folders hidden; `undefined` while the stop is the cited test's, and for every Vitest run.
+   * @example this.nodeStopWithdrawal(record, stop) // => 'Bun had entered 2 tests of test/slug.test.ts when declared stop 1 paused …'
+   */
+  nodeStopWithdrawal(
+    record: StudyRecord,
+    stop: NodeTestSourceStop,
+  ): string | undefined {
+    const withdrawal =
+      record.nodeRun?.reportRefusal ??
+      (record.nodeResult ? undefined : stop.unattributed)
+    return withdrawal !== undefined &&
+      isReportAttributedNodeTestAdapter(
+        record.nodePrepared?.configuration.adapter,
+      )
+      ? this.sanitizedCause(withdrawal)
+      : undefined
+  }
+
+  /**
    * Marks, right before a test run's seal, that none of its stops is the cited test's observation, with the sanitized sentence a Bun or Node-native test run's report refused the cited test with ({@link NodeTestRuntime.reportRefusal}): the seal then attributes the run's stops to no test (F3). Called by {@link StudyService.sealNodeHistory} inside its seal attempt.
    * Why it exists: Bun and `node --test` have no dry-run listing, so a title pattern that matches two tests runs both, and the stops recorded meanwhile name no test; only the report at the run's end tells, and nothing withdrew them before.
    * A Vitest run's history (header 2) gets no mark although its report can refuse the cited test too (Vitest 5 can select two tests with one anchored pattern): an older Codebook reads that history's seal strictly and would no longer open it.

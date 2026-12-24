@@ -408,7 +408,6 @@ test('rust-bin history resources mask learner secrets BEFORE pagination with mas
   })
 
   const uris = [
-    `codebook://node-history/${studyId}/events/${stopEntry.sequence}`,
     `codebook://node-history/${studyId}/events/${stopEntry.sequence}/debugger-snapshot`,
     `codebook://node-history/${studyId}/learning-material`,
   ]
@@ -421,6 +420,16 @@ test('rust-bin history resources mask learner secrets BEFORE pagination with mas
     .object({ text: z.string() })
     .parse(catalogRead.contents[0]).text
   assert.equal(catalogText.includes(learnerSecret), false)
+
+  // The stop's own first answer is one page: it names its 30 KB fact instead of holding it.
+  const firstAnswer = await readResource(
+    service,
+    `codebook://node-history/${studyId}/events/${stopEntry.sequence}`,
+  )
+  assert.ok('text' in firstAnswer)
+  assert.equal(JSON.parse(firstAnswer.text).complete, true)
+  assert.match(firstAnswer.text, /factsLeftOut/)
+  assert.equal(firstAnswer.text.includes(learnerSecret), false)
 
   for (const startUri of uris) {
     // Act 1 — direct readResource checks masked + maskedEpoch on every page
