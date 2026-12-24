@@ -873,7 +873,7 @@ test('the server instructions say that since API 1.12 next-dev-webpack serves Pa
     // Assert
     assert.equal(
       instructions.includes(
-        'repository-browser (since API 1.11 its adapters are next-dev-webpack and vite-dev: configure the one that codebook_status reports ready under profiles[].prerequisites.adapters; since API 1.12 next-dev-webpack serves Pages Router pages as well as App Router pages; since API 1.18 it also runs a Next app below the repository root, opened from the repository root: Choose the Next app the question is about:',
+        'repository-browser (since API 1.11 its adapters are next-dev-webpack and vite-dev: configure the one that codebook_status reports ready under profiles[].prerequisites.adapters, or one whose only gap is a start script that devServer.command replaces; since API 1.12 next-dev-webpack serves Pages Router pages as well as App Router pages; since API 1.18 it also runs a Next app below the repository root, opened from the repository root: Choose the Next app the question is about:',
       ),
       true,
     )

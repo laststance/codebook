@@ -12,6 +12,7 @@ import { StudyError } from '../errors'
 import { REACT_SCRIPTS_DEV_ADAPTER } from '../reactScriptsDevAdapter'
 import { REACT_SCRIPTS_NESTED_CONFIGURATION } from '../reactScriptsHelp'
 import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
+import { startRepositoryConfigSchema } from '../schemas'
 import { parseReactScriptsStartScript } from '../utils/parseReactScriptsStartScript'
 import { parseViteDevScript } from '../utils/parseViteDevScript'
 import { declaredReactScriptsPort } from '../utils/reactScriptsChildEnvironment'
@@ -99,6 +100,19 @@ function issuesOf(
   )
 }
 
+/** The issues a new react-scripts start gets for a `devServer` declaration, as `path: message`; empty when it is accepted. */
+function startIssuesOf(devServer: DevServerDeclaration): string[] {
+  const parsed = startRepositoryConfigSchema.safeParse({
+    ...REACT_SCRIPTS_NESTED_CONFIGURATION,
+    devServer,
+  })
+  return parsed.success
+    ? []
+    : parsed.error.issues.map(
+        (issue) => `${issue.path.join('.')}: ${issue.message}`,
+      )
+}
+
 // Protects from: `node scripts/refresh-access-token.mjs && vp dev` (the dashboard of voidzero-dev/void) refused as "the operator &&".
 test('a dev or start script that prepares something first starts from the statement after its last &&', () => {
   // Arrange
@@ -146,8 +160,33 @@ test('a statement that changes what the server runs in is refused instead of ski
     ['"cd" web && vite', ['the shell command cd before &&']],
     ['c\\d web && vite', ['the shell command cd before &&']],
     ['> log cd web && vite', ['the shell command cd before &&']],
-    ['command cd web && vite', ['the shell command command before &&']],
-    ['$RUN web && vite', ['a command named by a variable before &&']],
+    [
+      'command cd web && vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    [
+      '$RUN web && vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    [
+      'readonly HOME=/tmp&&vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    [
+      'read -r PATH <file&&vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    // An assignment before the special command : stays set in sh.
+    [
+      'HOME=/tmp : && vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    // Bash expands the braces to cd /tmp.
+    [
+      '{cd,/tmp} && vite',
+      ['a command before && that Codebook does not know as a program'],
+    ],
+    ['node build > &&vite', ['a redirection without a file before &&']],
     ['MODE=x && vite', ['an assignment without a command before &&']],
     [
       '(cd web && vite',
@@ -185,13 +224,19 @@ test('a && inside quotes, behind an escape or in a comment never makes its tail 
   }
 })
 
-// Protects from: preparation that writes its output to a file, or holds ; and & only as text, refused as another operator.
-test('a redirection and quoted operators before && are skipped with their statement', () => {
+// Protects from: harmless preparation refused, because it writes its output to a file, holds ; and & only as text or is a program of the project.
+test('programs and harmless shell commands before && are skipped, with their redirections and quoted operators', () => {
   // Arrange
   const scripts = [
     'node a.mjs > out.log 2>&1 && vite',
     'node -e "a; b & c | d" && vite',
     "node -e 'a; b & c | d'&&vite",
+    './scripts/prepare.sh && vite',
+    'svelte-kit sync && vite',
+    'test -d dist && vite',
+    // The value holds a non-breaking space, which is no blank for the shell.
+    'node build && NAME=a\u00a0b vite',
+    'node build --name=a\u00a0b && vite',
   ]
 
   for (const script of scripts) {
@@ -209,15 +254,9 @@ test('a declared PORT that react-scripts cannot use is refused, and only a usabl
   const unusable = ['abc', '65536', '0', '', ' 4000', '4e3']
 
   // Act
-  const issues = unusable.map((PORT) =>
-    issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, { env: { PORT } }),
-  )
-  const otherCase = issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, {
-    env: { Port: '4000' },
-  })
-  const usable = issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, {
-    env: { PORT: '65535' },
-  })
+  const issues = unusable.map((PORT) => startIssuesOf({ env: { PORT } }))
+  const otherCase = startIssuesOf({ env: { Port: '4000' } })
+  const usable = startIssuesOf({ env: { PORT: '65535' } })
   const declared = declaredReactScriptsPort(
     { PORT: '4000' },
     { env: { PORT: '4000' } },

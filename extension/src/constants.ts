@@ -80,6 +80,9 @@ export const RUN_NEWS_POLL_MS = 300
 /** The API that first accepts Vitest project names with parentheses and the like, a declared start script and environment for `vite-dev` and `react-scripts-dev`, and `nodeOptions` with a TypeScript server on plain Node (Cycle 0198). */
 export const START_OPTIONS_API = '1.64'
 
+/** The one start of an app that `codebook_status` lists as not ready: the readiness knows no declaration, so an app whose script only wraps its server stays not ready although `devServer.command` starts it. Served wherever a help tells the chat to start a ready app only. */
+export const DEV_SERVER_READY_EXCEPTION = `One exception (API ${START_OPTIONS_API}): an app whose only gap is its own dev or start script, which wraps the server, is started all the same with devServer.command (see devServer).`
+
 /** The start options of Node a `nodeOptions` declaration may name beside `--import` and `--conditions`: each changes how modules load or are mocked, none moves the debugger, reads a file or takes a value. */
 export const NODE_OPTION_FLAGS = [
   '--no-experimental-require-module',
@@ -481,7 +484,8 @@ export const VITE_LIBRARY_STOP_MINIMUM_API = '1.21'
  * Why it exists: a hoisted `node_modules/vite` or `node_modules/vite-plus` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
  */
 export const VITE_APP_SELECTION_RULE =
-  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  DEV_SERVER_READY_EXCEPTION
 
 /** The API that first serves the `node-script` profile (skill 1.0.75). */
 export const NODE_SCRIPT_MINIMUM_API = '1.26'
@@ -512,7 +516,8 @@ export const NEXT_LIBRARY_MINIMUM_API = '1.36'
  * Why it exists: a hoisted `node_modules/react-scripts` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready". The twin of {@link VITE_APP_SELECTION_RULE}.
  */
 export const REACT_SCRIPTS_APP_SELECTION_RULE =
-  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  DEV_SERVER_READY_EXCEPTION
 
 /**
  * The one sentence that states what running a Next app below the repository root covers and what it does not.

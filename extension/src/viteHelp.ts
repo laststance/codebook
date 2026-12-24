@@ -1,5 +1,6 @@
 import { apiServerHelp } from './apiServerHelp'
 import {
+  DEV_SERVER_READY_EXCEPTION,
   LIBRARY_BUILD_FAILED_REASONS,
   LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_PACK_ERROR_STEPS,
@@ -569,11 +570,11 @@ export function viteHelp() {
   const supportedMajorsText = VITE_SUPPORTED_MAJORS.join(', ')
   return {
     viteQuickStart: {
-      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. A server stop needs apiServer (API ${VITE_API_SERVER_MINIMUM_API}): when the app's pages call a Node API in the same repository, read viteApiServer.`,
+      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_READY_EXCEPTION} A server stop needs apiServer (API ${VITE_API_SERVER_MINIMUM_API}): when the app's pages call a Node API in the same repository, read viteApiServer.`,
       configuration: VITE_QUICK_START_CONFIGURATION,
       copyFrom: VITE_QUICK_START_COPY_FROM,
       callOrder: [
-        'codebook_status: confirm profiles[].prerequisites.adapters["vite-dev"].ready is true; copy instanceId.',
+        'codebook_status: confirm profiles[].prerequisites.adapters["vite-dev"].ready is true (or its dev script is the only gap and you declare devServer.command); copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
         'codebook_publish_book: publish a source-only article whose node cites that file; copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id.',

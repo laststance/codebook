@@ -1,4 +1,5 @@
 import {
+  DEV_SERVER_READY_EXCEPTION,
   MILLISECONDS_PER_SECOND,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
   LIBRARY_BUILD_TIMEOUT_MS,
@@ -260,7 +261,7 @@ export function reactScriptsHelp() {
     reactScriptsQuickStart: {
       anchor: packageRootAnchor('react-scripts-quick-start'),
       minimumApi: REACT_SCRIPTS_MINIMUM_API,
-      summary: `For a Create React App app (react-scripts 4 or 5) at the repository root or below it: configure adapter "react-scripts-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["react-scripts-dev"].ready is true in codebook_status. A react-scripts 4 app needs codebook_status to report API ${REACT_SCRIPTS_FOUR_MINIMUM_API} or later (an older Codebook refuses it as react-scripts-version: tell the learner to update Codebook); on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value, and never installs or changes the app's dependencies (the learner runs the app's own install command); the learner's own NODE_OPTIONS is the start script's NODE_OPTIONS= assignment, else the editor's environment, and Codebook appends the flag after it. Codebook starts the app's own react-scripts on a loopback port, the app is ready after its first compile, and a browser stop in the app's own source pauses in the native debugger. It is never a server participant.`,
+      summary: `For a Create React App app (react-scripts 4 or 5) at the repository root or below it: configure adapter "react-scripts-dev" in a version 3 configuration and use the same tools in the same order as for a Vite app. Use it only when profiles[].prerequisites.adapters["react-scripts-dev"].ready is true in codebook_status. ${DEV_SERVER_READY_EXCEPTION} A react-scripts 4 app needs codebook_status to report API ${REACT_SCRIPTS_FOUR_MINIMUM_API} or later (an older Codebook refuses it as react-scripts-version: tell the learner to update Codebook); on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value, and never installs or changes the app's dependencies (the learner runs the app's own install command); the learner's own NODE_OPTIONS is the start script's NODE_OPTIONS= assignment, else the editor's environment, and Codebook appends the flag after it. Codebook starts the app's own react-scripts on a loopback port, the app is ready after its first compile, and a browser stop in the app's own source pauses in the native debugger. It is never a server participant.`,
       selectionRule: REACT_SCRIPTS_APP_SELECTION_RULE,
       versionCheck: `react-scripts-dev exists only in configuration version 3 and only when codebook_status reports API ${REACT_SCRIPTS_MINIMUM_API} or later (compare the number after the dot as a whole number). On an older API, or when a start refuses the adapter name, tell the learner to update Codebook and do not run the app by another route.`,
       status: {
@@ -274,7 +275,7 @@ export function reactScriptsHelp() {
       example:
         'configurationNested: a browser stop in a component of a react-scripts app whose folder is packageRoot, reached by one declared click (a browser stop declares afterOperation from 1). source.path stays repository-relative and starts with packageRoot; omit packageRoot (or use ".") for a root app. The folder, file, line, selectors and inspection are placeholders: replace them, the book and the hash with the app the question is about.',
       callOrder: [
-        'codebook_status: confirm the react-scripts-dev readiness (ready, or the packages entry) and copy instanceId.',
+        'codebook_status: confirm the react-scripts-dev readiness (ready, or the packages entry; or its start script is the only gap and you declare devServer.command) and copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
         'codebook_publish_book: publish a source-only article whose node cites that file.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key.',
