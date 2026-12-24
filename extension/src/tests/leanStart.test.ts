@@ -334,6 +334,28 @@ test('the example of a start page says what to change for each other runner, and
   }
 })
 
+// protects=the first save of an explanation: its steps cite the numbers of the saved history, not those of the run the chat followed; fails_when=a profile whose runs are saved from a history does not say which list to take; no_claim=the browser's runs, which save no history
+test('every start page of a run that is saved from its history says which event numbers a step cites', async (context) => {
+  // Arrange
+  const service = await openService(context)
+  const { profiles } = await service.status()
+  // Act
+  const silent: string[] = []
+  for (const { id, helpUri } of profiles) {
+    const { rules } = await readJson(service, helpUri)
+    if (
+      !rules.some((rule: unknown) =>
+        String(rule).includes(
+          "(the run's historyUri followed by /events), never from the run's eventsUri",
+        ),
+      )
+    )
+      silent.push(id)
+  }
+  // Assert
+  assert.deepEqual(silent, ['repository-browser'])
+})
+
 // protects=a chat that looks for what the start page leaves open: every section is offered with a word on what it holds; fails_when=a section of today's helps is listed without a topic or not at all; no_claim=the wording of the topics
 test('every start page offers each remaining section of its help with a topic', async (context) => {
   // Arrange

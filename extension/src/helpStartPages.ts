@@ -41,6 +41,10 @@ const ARTICLE_RULE =
 const SOURCE_RANGE_RULE =
   "Find the code with your own search, then ask codebook_source for that range with startLine and endLine. path, hash and lineCount stay the whole file's. A whole file of more than about 200 lines does not fit one answer."
 
+/** Which of a run's two lists of events a saved step cites: the first save of a native run was refused because the chat took the numbers it had read during the run. */
+const CITED_EVENTS_RULE =
+  "When you save the explanation after the run, take each step's sequence from the history's own events (the run's historyUri followed by /events), never from the run's eventsUri: the two lists count differently."
+
 /** Which values a JavaScript debugger reads without running code. */
 const INSPECTION_RULE =
   'Inspect a variable or a plain property that holds its value before the line runs. A getter, a call or a Map size is no such value: declare it with required: false or choose another.'
@@ -86,6 +90,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       TEST_NODE_OPTIONS_LOOK_UP,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       'Which test runs, and that it does whatever its code does.',
@@ -113,6 +118,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       nodeOptionsLookUp('node-server'),
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       "Before a request that changes data (POST, PUT, PATCH or DELETE): its method and path, that the server uses the repository's configured database, and that the learner confirms it in the editor's dialog, which the chat cannot answer.",
@@ -140,6 +146,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       { from: 'walkthrough', beginning: 'Tell the learner which script' },
@@ -166,6 +173,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stops', beginning: 'Require a value that exists' },
       { from: 'stops', beginning: 'A value is masked by its name' },
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       'Which test Cargo will compile and run, that a first build can take minutes, and that the test does whatever its code does.',
@@ -188,6 +196,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stops', beginning: 'Unbound stops refuse' },
       { from: 'confirmation' },
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       'Which Cargo package, binary, working directory (cwd) and arguments will run, that a first build can take minutes, and that the editor asks them to confirm one run (Run once or Cancel) before anything is built, because build scripts and the binary do their real effects. The chat cannot answer that dialog.',
@@ -212,6 +221,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stops' },
       { from: 'confirmation' },
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       'That the editor will ask them to confirm, and that the script up to its build and all tests of the program run with their real effects.',
@@ -238,6 +248,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stopRules', beginning: 'No content scripts with world' },
       ARTICLE_RULE,
       SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
       'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
