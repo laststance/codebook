@@ -13065,31 +13065,45 @@ export class StudyWorkspace {
               ? { reason: stripTerminalControls(summary.reason) }
               : {}),
           }))
-        // A profile that could not be listed keeps its earlier catalog; the other is replaced.
-        if (!failed.has('node-test'))
-          this.nodeHistoryCatalog = tests.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('node-server'))
-          this.nodeServerHistoryCatalog = servers.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('node-script'))
-          this.nodeScriptHistoryCatalog = scripts.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('rust-test'))
-          this.nodeRustTestHistoryCatalog = rustTests.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('rust-bin'))
-          this.nodeRustBinHistoryCatalog = rustBins.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
-        if (!failed.has('swift-test'))
-          this.nodeSwiftTestHistoryCatalog = swiftTests.map((summary) =>
-            stripNodeHistorySummaryTexts(summary),
-          )
+        // A profile that could not be listed keeps its earlier catalog; the others are replaced.
+        const catalogOf = <TSummary>(
+          profile: (typeof unavailable)[number]['profile'],
+          earlier: TSummary[],
+          listed: () => TSummary[],
+        ): TSummary[] => (failed.has(profile) ? earlier : listed())
+        this.nodeHistoryCatalog = catalogOf(
+          'node-test',
+          this.nodeHistoryCatalog,
+          () => tests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeServerHistoryCatalog = catalogOf(
+          'node-server',
+          this.nodeServerHistoryCatalog,
+          () => servers.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeScriptHistoryCatalog = catalogOf(
+          'node-script',
+          this.nodeScriptHistoryCatalog,
+          () => scripts.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeRustTestHistoryCatalog = catalogOf(
+          'rust-test',
+          this.nodeRustTestHistoryCatalog,
+          () =>
+            rustTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeRustBinHistoryCatalog = catalogOf(
+          'rust-bin',
+          this.nodeRustBinHistoryCatalog,
+          () =>
+            rustBins.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeSwiftTestHistoryCatalog = catalogOf(
+          'swift-test',
+          this.nodeSwiftTestHistoryCatalog,
+          () =>
+            swiftTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
         for (const key of this.listedNodeHistoryKeys())
           this.seenNodeHistoryKeys.add(key)
         for (const { error } of unavailable) this.report('archive', error)
