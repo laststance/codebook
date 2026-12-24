@@ -4,6 +4,7 @@ import {
   REACT_SCRIPTS_OPENSSL_LEGACY_OPTION,
   REACT_SCRIPTS_OPENSSL_MIN_NODE_MAJOR,
 } from '../constants'
+import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 
 import { buildViteEnvironment } from './launchViteDevelopmentServer'
 
@@ -58,18 +59,29 @@ export function buildReactScriptsEnvironment(
 }
 
 /**
- * Reads the port a react-scripts start declares: the script's `PORT` assignment, else react-scripts' default.
- * @param assignments - The `start` script's assignments.
- * @returns The port and where it was declared.
+ * Reads the port a react-scripts start declares: the run's `devServer.env` PORT, else the script's `PORT` assignment, else react-scripts' default.
+ * @param assignments - The `start` script's assignments with the declared variables over them.
+ * @param devServer - The run's `devServer` declaration; it only decides which source is named for a usable port.
+ * @returns The port and where it was declared; a value that is no port gives the default and names the default as its source.
  * @example declaredReactScriptsPort({ PORT: '4000' }) // => { port: 4000, source: 'the start script PORT' }
+ * @example declaredReactScriptsPort({ PORT: '4000' }, { env: { PORT: '4000' } }) // => { port: 4000, source: 'devServer.env PORT' }
  */
-export function declaredReactScriptsPort(assignments: Record<string, string>): {
+export function declaredReactScriptsPort(
+  assignments: Record<string, string>,
+  devServer?: DevServerDeclaration,
+): {
   port: number
   source: string
 } {
   const port = Number(assignments.PORT)
   if (Number.isInteger(port) && port > 0 && port <= DEVELOPMENT_SERVER_MAX_PORT)
-    return { port, source: 'the start script PORT' }
+    return {
+      port,
+      source:
+        devServer?.env?.PORT === undefined
+          ? 'the start script PORT'
+          : 'devServer.env PORT',
+    }
   return {
     port: DEVELOPMENT_SERVER_DEFAULT_PORT,
     source: "react-scripts' default port",

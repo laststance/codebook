@@ -14,6 +14,7 @@ import { REACT_SCRIPTS_NESTED_CONFIGURATION } from '../reactScriptsHelp'
 import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { parseReactScriptsStartScript } from '../utils/parseReactScriptsStartScript'
 import { parseViteDevScript } from '../utils/parseViteDevScript'
+import { declaredReactScriptsPort } from '../utils/reactScriptsChildEnvironment'
 import { readRepositoryAdapterReadiness } from '../utils/readRepositoryAdapterReadiness'
 import { VITE_DEV_ADAPTER } from '../viteDevAdapter'
 import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
@@ -118,6 +119,8 @@ test('a dev or start script that prepares something first starts from the statem
   assert.equal(vitePlus.script.viaVitePlus, true)
   assert.ok(vite.accepted)
   assert.equal(vite.script.port, 4000)
+  // The quoted && joins no statements, so two stand before vite.
+  assert.equal(vite.script.skippedStatements, 2)
   assert.deepEqual(vite.script.assignments, { MODE: 'x' })
   assert.deepEqual(reactScripts.readiness, {
     form: 'accepted',
@@ -135,6 +138,25 @@ test('a statement that changes what the server runs in is refused instead of ski
     ['node api.mjs & sleep 1 && vite', ['the operator & before &&']],
     ['node a.mjs; node b.mjs && vite', ['the operator ; before &&']],
     ['&& vite', ['an empty statement before &&']],
+    ['node generate.js;cd web && vite', ['the operator ; before &&']],
+    ['node a.js&cd web && vite', ['the operator & before &&']],
+    ['node a.js||cd web && vite', ['the operator || before &&']],
+    ['node a.js|tee log && vite', ['the operator | before &&']],
+    ['node a.js&&cd web&&vite', ['the shell command cd before &&']],
+    ['"cd" web && vite', ['the shell command cd before &&']],
+    ['c\\d web && vite', ['the shell command cd before &&']],
+    ['> log cd web && vite', ['the shell command cd before &&']],
+    ['command cd web && vite', ['the shell command command before &&']],
+    ['$RUN web && vite', ['a command named by a variable before &&']],
+    ['MODE=x && vite', ['an assignment without a command before &&']],
+    [
+      '(cd web && vite',
+      ['a group, a command substitution or an open quote before &&'],
+    ],
+    [
+      'echo "$(cd web)" && vite',
+      ['a group, a command substitution or an open quote before &&'],
+    ],
   ]
 
   for (const [script, refused] of scripts) {
@@ -145,12 +167,80 @@ test('a statement that changes what the server runs in is refused instead of ski
   }
 })
 
-// Protects from: a quoted && splitting a script in its middle, so Codebook would start a server the script only mentions.
-test('a quoted && never makes its tail the start of the server', () => {
-  // Arrange / Act
-  const reading = parseViteDevScript('sh -c "node prepare.mjs && vite"')
+// Protects from: a quoted or commented && splitting a script in its middle, so Codebook would start a server the script only mentions.
+test('a && inside quotes, behind an escape or in a comment never makes its tail the start of the server', () => {
+  // Arrange
+  const scripts = [
+    'sh -c "node prepare.mjs && vite"',
+    "sh -c 'node prepare.mjs && vite'",
+    'echo \\&& vite',
+    'node api.mjs # && vite',
+  ]
+
+  for (const script of scripts) {
+    // Act
+    const reading = parseViteDevScript(script)
+    // Assert
+    assert.equal(reading.accepted, false, script)
+  }
+})
+
+// Protects from: preparation that writes its output to a file, or holds ; and & only as text, refused as another operator.
+test('a redirection and quoted operators before && are skipped with their statement', () => {
+  // Arrange
+  const scripts = [
+    'node a.mjs > out.log 2>&1 && vite',
+    'node -e "a; b & c | d" && vite',
+    "node -e 'a; b & c | d'&&vite",
+  ]
+
+  for (const script of scripts) {
+    // Act
+    const reading = parseViteDevScript(script)
+    // Assert
+    assert.ok(reading.accepted, script)
+    assert.equal(reading.script.skippedStatements, 1, script)
+  }
+})
+
+// Protects from: a declared port that is none falling back to 3000 without a word, and a fallback that names the declaration as its source.
+test('a declared PORT that react-scripts cannot use is refused, and only a usable one is named as the source', () => {
+  // Arrange
+  const unusable = ['abc', '65536', '0', '', ' 4000', '4e3']
+
+  // Act
+  const issues = unusable.map((PORT) =>
+    issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, { env: { PORT } }),
+  )
+  const otherCase = issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, {
+    env: { Port: '4000' },
+  })
+  const usable = issuesOf(REACT_SCRIPTS_NESTED_CONFIGURATION, {
+    env: { PORT: '65535' },
+  })
+  const declared = declaredReactScriptsPort(
+    { PORT: '4000' },
+    { env: { PORT: '4000' } },
+  )
+  const fallback = declaredReactScriptsPort(
+    { PORT: 'abc' },
+    { env: { PORT: 'abc' } },
+  )
+
   // Assert
-  assert.equal(reading.accepted, false)
+  for (const found of issues)
+    assert.deepEqual(found, [
+      'devServer.env.PORT: expected a port: a whole number from 1 to 65535.',
+    ])
+  assert.deepEqual(otherCase, [
+    'devServer.env.Port: expected the port as PORT, in capitals, the only spelling react-scripts reads.',
+  ])
+  assert.deepEqual(usable, [])
+  assert.deepEqual(declared, { port: 4000, source: 'devServer.env PORT' })
+  assert.deepEqual(fallback, {
+    port: 3000,
+    source: "react-scripts' default port",
+  })
 })
 
 // Protects from: a start that leaves out the project's preparation without a word to the learner, in the run and in codebook_status.

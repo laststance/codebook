@@ -164,12 +164,10 @@ export function parseReactScriptsStartScript(
     return { readiness: { form: 'absent' }, assignments: emptyAssignments() }
   if (typeof script !== 'string')
     return refusedReading(['a start script that is not text'])
-  const split = splitSkippedStatements(
-    script.trim().split(/\s+/),
-    SERVER_COMMANDS,
-  )
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
   if (!split.accepted) return refusedReading(split.refused)
-  const { words, skippedStatements } = split
+  const { statement, skippedStatements } = split
+  const words = statement.trim().split(/\s+/)
   const { assignments, refused, index } = readLeadingAssignments(
     words,
     CODEBOOK_OWNED_NAMES,

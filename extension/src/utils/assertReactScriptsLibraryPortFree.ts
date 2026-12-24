@@ -30,7 +30,7 @@ export async function assertReactScriptsLibraryPortFree(
     devServer,
   )
   await assertPortFree(
-    declaredReactScriptsPort(workspace.assignments),
+    declaredReactScriptsPort(workspace.assignments, devServer),
     (refusal) => reactScriptsPortRefusal(refusal.port, 'pre-start-check'),
   )
 }

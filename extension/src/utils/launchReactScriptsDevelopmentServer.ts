@@ -179,12 +179,11 @@ export async function launchReactScriptsDevelopmentServer(
       devServer: request.devServer,
     }),
   )
-  const declared = declaredReactScriptsPort(workspace.assignments)
-  request.onDeclaredPort(
-    request.devServer?.env?.PORT === undefined
-      ? declared
-      : { ...declared, source: 'devServer.env PORT' },
+  const declared = declaredReactScriptsPort(
+    workspace.assignments,
+    request.devServer,
   )
+  request.onDeclaredPort(declared)
   await request.assertPortFree(declared, (refusal) =>
     // A library run's build already wrote its ignored output before this check, so a port taken since the early check leaves a partial effect.
     reactScriptsPortRefusal(

@@ -261,9 +261,8 @@ function scriptWordsOf(script: string): string[] {
 
 /** The words of the statement that starts the server when the script skips others before it ({@link splitSkippedStatements}), else of the whole script. */
 function serverStatementWordsOf(script: string): string[] {
-  const words = scriptWordsOf(script)
-  const split = splitSkippedStatements(words, SERVER_COMMANDS)
-  return split.accepted ? split.words : words
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
+  return scriptWordsOf(split.accepted ? split.statement : script)
 }
 
 /** Extracts the leading command and subcommand of a script's words after skipping leading `NAME=value` assignments, `cross-env`, and `env`. */
@@ -366,12 +365,10 @@ export function parseViteDevScript(
     return { accepted: false, refused: ['a line break'] }
   if (CONTROL_CHARACTERS.test(script))
     return { accepted: false, refused: ['a control character'] }
-  const split = splitSkippedStatements(
-    script.split(/[ \t]+/).filter(Boolean),
-    SERVER_COMMANDS,
-  )
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
   if (!split.accepted) return split
-  const { words, skippedStatements } = split
+  const { statement, skippedStatements } = split
+  const words = statement.split(/[ \t]+/).filter(Boolean)
   const assignments: Record<string, string> = {}
   const reading: Reading = { words, index: 0, refused: [], forwarded: {} }
   reading.index = readAssignments(words, assignments, reading.refused)
