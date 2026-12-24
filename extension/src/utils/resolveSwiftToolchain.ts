@@ -73,15 +73,17 @@ async function statusWithoutProbing(
 /**
  * Finds the tools with `xcrun --find`, each only when it lies in the selected developer directory: a debugger of another Xcode reads the wrong debug information.
  * Called by {@link probeTools}; `xcrun` runs only once `xcode-select -p` named a folder, because without developer tools it opens an install dialog.
- * @returns Each tool's path, or `undefined` for one that is missing or lies elsewhere.
- * @example await findTools(probe, '/tmp/x', '/Library/Developer/CommandLineTools', realpath) // => { swiftc: '/Library/…/swiftc', clang: '/Library/…/clang', 'lldb-dap': '/Library/…/lldb-dap' }
+ * @returns Each tool's path under its own name and the file behind it, or `undefined` for one that is missing or lies elsewhere. `swiftc` is a link to a program that acts by the name it was called by.
+ * @example (await findTools(probe, '/tmp/x', '/Library/Developer/CommandLineTools', realpath)).swiftc // => { path: '/Library/…/swiftc', canonical: '/Library/…/swift-frontend' }
  */
 async function findTools(
   probe: ToolProbe,
   folder: string,
   developerDirectory: string,
   canonicalizePath: (path: string) => Promise<string>,
-): Promise<Partial<Record<SwiftToolName, string>>> {
+): Promise<
+  Partial<Record<SwiftToolName, { path: string; canonical: string }>>
+> {
   const found = await Promise.all(
     SWIFT_TOOL_NAMES.map(async (name) => {
       const answer = await probe('/usr/bin/xcrun', ['--find', name], folder)
@@ -89,7 +91,7 @@ async function findTools(
       if (!answer.ok || !isAbsolute(path)) return []
       const canonical = await canonicalizePath(path).catch(() => path)
       return isInsideFolder(developerDirectory, canonical)
-        ? [[name, canonical] as const]
+        ? [[name, { path, canonical }] as const]
         : []
     }),
   )
@@ -106,7 +108,7 @@ function swiftVersionOf(stdout: string): string {
 /**
  * Reads one tool's version.
  * @returns The version, or the sentence why there is none (a busy machine is no missing tool).
- * @example await versionOf(probe, folder, { name: 'swiftc', path: tools.swiftc }, swiftVersionOf) // => { version: 'Apple Swift version 6.4.4 (…)' }
+ * @example await versionOf(probe, folder, { name: 'swiftc', path: tools.swiftc.path }, swiftVersionOf) // => { version: 'Apple Swift version 6.4.4 (…)' }
  */
 async function versionOf(
   probe: ToolProbe,
@@ -173,7 +175,7 @@ async function probeTools(
     developerDirectory,
     canonicalizePath,
   )
-  const lldbDap = tools['lldb-dap']
+  const lldbDap = tools['lldb-dap']?.canonical
   if (!tools.swiftc || !tools.clang || !lldbDap) {
     const absent = SWIFT_TOOL_NAMES.filter((name) => !tools[name])
     return {
@@ -188,7 +190,7 @@ async function probeTools(
     versionOf(
       probe,
       folder,
-      { name: 'swiftc', path: tools.swiftc },
+      { name: 'swiftc', path: tools.swiftc.path },
       swiftVersionOf,
     ),
     versionOf(

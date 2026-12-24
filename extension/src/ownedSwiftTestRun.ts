@@ -43,6 +43,7 @@ import {
   type RecordedSwiftCommand,
   recordSwiftCommand,
 } from './utils/recordSwiftCommand'
+import { resolveDeclaredSwiftCommand } from './utils/resolveDeclaredSwiftCommand'
 import type { ResolveSwiftToolchainDependencies } from './utils/resolveSwiftToolchain'
 import { settlesBeforeOnClock } from './utils/rustRunShared'
 import { swiftBuildError } from './utils/swiftBuildError'
@@ -228,8 +229,7 @@ export class OwnedSwiftTestRun
       )
     return recordSwiftCommand(
       {
-        // By the name the project uses: a script reads its own folder from `$0`, also when the name is a link.
-        command: join(plan.workspace, plan.command.declaredPath),
+        command: await resolveDeclaredSwiftCommand(plan),
         workspace: plan.workspace,
         recorder: compiled.recorder,
         environment,

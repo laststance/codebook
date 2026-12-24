@@ -1723,7 +1723,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         claimed,
         context.arrived.generation,
         attributed.top.id,
-        binding.stop,
+        {
+          inspections: binding.stop.inspections,
+          line: binding.stop.line,
+          // As the debugger names the file: two bindings of one name are told apart beside it, and the article may cite the file through a link.
+          path: attributed.top.source?.path ?? binding.stop.realPath,
+        },
         signal,
       )
       this.publishInspectedStop(context, attributed, inspected)
@@ -1847,7 +1852,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @param claimed - The owned debug session.
    * @param generation - The adapter's generation of this pause, sent on top-level scope reads so {@link LldbSessionGate} verifies the stopped frame still owns `lldb-dap`'s shared scope slots.
    * @param frameId - The verified top frame.
-   * @param stop - The stop: its declared inspections, and its line, which decides between two bindings of one name.
+   * @param stop - The stop: its declared inspections, and its line and file as the debugger names them, which decide between two bindings of one name.
    * @param signal - Ends the reads when the pause ends.
    * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when another stack frame was selected before a top-level scope read reached `lldb-dap`, none, every required inspection unavailable, and `frame-changed` ({@link valuesNotFromStopFrame}); when the debugger did not answer in time, {@link valuesNotReadInTime}.
    * @throws What the `scopes` read or the walk failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
@@ -1857,9 +1862,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     claimed: ClaimedLldbLaunch,
     generation: number,
     frameId: number,
-    { inspections, line, citedPath }: CheckedRustStop,
+    stop: Pick<CheckedRustStop, 'inspections' | 'line'> & { path: string },
     signal: AbortSignal,
   ): Promise<RustFrameFacts> {
+    const { inspections, line, path } = stop
     const read = (command: string, args: unknown, description: string) =>
       awaitResponse(
         Promise.resolve(claimed.session.customRequest(command, args)),
@@ -1898,7 +1904,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         signal,
         this.launchInput?.hideRoots,
         this.launchInput?.isUnreadableValue,
-        { line, path: citedPath },
+        { line, path },
       )
     } catch (error) {
       if (error instanceof ScopeFrameChangedError)

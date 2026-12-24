@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { access, readdir } from 'node:fs/promises'
+import { basename } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
@@ -47,12 +48,15 @@ function probeAnswering(developerMode: 'enabled' | 'disabled'): ToolProbe {
     '--find clang': `${tools}/usr/bin/clang`,
     '--find lldb-dap': `${tools}/usr/bin/lldb-dap`,
     'swiftc --version': 'Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6)',
-    '--version': 'LLVM version 21.0.0',
+    'lldb-dap --version': 'LLVM version 21.0.0',
     '-status': `Developer mode is currently ${developerMode}.`,
   }
-  return async (_program, args) => ({
+  return async (program, args) => ({
     ok: true,
-    stdout: answers[args.join(' ')] ?? '',
+    stdout:
+      answers[args.join(' ')] ??
+      answers[`${basename(program)} ${args.join(' ')}`] ??
+      '',
   })
 }
 

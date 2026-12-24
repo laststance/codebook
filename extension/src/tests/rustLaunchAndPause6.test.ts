@@ -281,7 +281,13 @@ test('a stop in a symlinked file is captured under the cited path the header dec
       variables: {
         1: [
           {
-            name: 'typo',
+            name: 'typo @ levenshtein.rs:3',
+            value: '"first"',
+            type: '&str',
+            variablesReference: 0,
+          },
+          {
+            name: 'typo @ levenshtein.rs:6',
             value: '"lenght"',
             type: '&str',
             variablesReference: 0,
@@ -309,6 +315,11 @@ test('a stop in a symlinked file is captured under the cited path the header dec
   assert.deepEqual(
     [capture?.source.path, header.declaredStops[0]?.path],
     ['crates/types/src/shared.rs', 'crates/types/src/shared.rs'],
+  )
+  // Bound twice: told apart in the file as the debugger names it, not by the link's name.
+  assert.deepEqual(
+    capture?.facts.map(({ path, display }) => [path, display]),
+    [['typo', '"lenght"']],
   )
   assert.deepEqual(plain(capture?.replaySnapshot?.frames[0]?.source), {
     text: LEVENSHTEIN_SOURCE,

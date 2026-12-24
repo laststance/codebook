@@ -33,15 +33,18 @@ async function record(
 ) {
   const repository = await swiftRepository(command)
   context.after(() => repository.remove())
-  const recorder = await standInSwiftRecorder(
-    await runFolder(context),
-    repository.root,
-  )
+  const folder = await runFolder(context)
+  const recorder = await standInSwiftRecorder(folder, repository.root)
   const outcome = await recordSwiftCommand({
     command: join(repository.root, 'scripts/unit-tests'),
     workspace: repository.root,
     recorder,
-    environment: { PATH: process.env.PATH ?? '', HOME: tmpdir() },
+    // The command's own temporary folders lie in the run's, which goes with the test.
+    environment: {
+      PATH: process.env.PATH ?? '',
+      HOME: folder,
+      TMPDIR: folder,
+    },
     signal,
     readCompile: (call) => readSwiftcArguments(call, repository.root),
   }).then(

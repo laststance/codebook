@@ -56,7 +56,9 @@ async function probeWith(
     {
       probe,
       platform: options.platform ?? 'darwin',
-      canonicalizePath: async (path) => path,
+      // As Apple ships it: the compiler's name is a link, and the program behind it acts by the name it was called by.
+      canonicalizePath: async (path) =>
+        path.replace(/\/swiftc$/, '/swift-frontend'),
       hasSwiftSources: async () => options.hasSwiftSources ?? true,
     },
   )
