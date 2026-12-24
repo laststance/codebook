@@ -75,7 +75,7 @@ test('the bundled skill has the chat disclose the run and name the permissions b
   // Assert
   assert.match(
     paragraph,
-    /Before `codebook_start`, tell the learner which extension and surface will run and the clicks you will perform, that the run uses a fresh browser profile with seeded test data and never their own Chrome data, that the extension may reach the hosts its manifest declares, that Codebook restarts the service worker before the clicks so its startup and idle lifecycle is not observed, that startup code of the page and the worker cannot be paused, and that the run is recorded so it can be saved as a learning replay/,
+    /Before `codebook_start`, tell the learner which extension and surface will run and the clicks you will perform, that the run uses a fresh browser profile with seeded test data and never their own Chrome data, that the extension may reach the hosts its manifest declares, that Codebook restarts the service worker, when the manifest declares one, before the clicks so its startup and idle lifecycle is not observed, that startup code of the page and the worker cannot be paused, and that the run is recorded so it can be saved as a learning replay/,
   )
   assert.match(
     paragraph,

@@ -68,7 +68,7 @@ const LIBRARY_BUILD_DUTY =
 
 /** What the clicks and inputs of a browser run do, whatever its adapter. */
 const BROWSER_DUTIES = [
-  "Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. A run with the learner's saved session asks them once, in the editor, to confirm the operations.",
+  'Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. By default the editor asks the learner once to confirm the operations of a run with their saved session; it does not ask when their setting codebook.confirmSavedSessionOperations is off, nor for a run without the saved session.',
   'For a sign-in: ask which account, its non-secret fields only. The learner types the password into the box Codebook shows in the editor, never into the chat.',
 ] as const
 
@@ -255,7 +255,8 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
       'Which extension and surface will run, which clicks you will perform, and which part of the question cannot run.',
       { from: 'disclosures.testProfile' },
-      'The extension may reach the hosts its manifest declares. Codebook restarts its service worker before the clicks, so its startup and idle lifecycle is not observed, and startup code of the page and the worker cannot be paused. The run is recorded, so it can be saved as a learning replay.',
+      'The extension may reach the hosts its manifest declares. Startup code of its page and its worker cannot be paused. The run is recorded, so it can be saved as a learning replay.',
+      'With background.service_worker in the manifest: Codebook restarts that worker before the clicks, so its startup and idle lifecycle is not observed.',
       { from: 'disclosures.acknowledgedPermissions' },
       "With adapter wxt-build: the build runs the project's own WXT config, modules and Vite plugins in the external Node before Chrome starts.",
     ],

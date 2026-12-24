@@ -132,8 +132,8 @@ const DUTIES: readonly {
       'a fresh one with seeded test data',
       "the learner's own Chrome data",
       'may reach the hosts its manifest declares',
-      'restarts its service worker before the clicks',
-      'startup code of the page and the worker cannot be paused',
+      'With background.service_worker in the manifest: Codebook restarts that worker before the clicks',
+      'Startup code of its page and its worker cannot be paused',
       'The run is recorded',
     ],
   },
@@ -223,4 +223,27 @@ test('every duty the references name for the time before a start stands on the s
     ),
     DUTIES.map(({ reference }) => reference),
   )
+})
+
+// protects=a learner whose app data a run changes: they are promised a question before the operations only where the editor asks one; fails_when=a browser page promises the confirmation without the setting that turns it off, or to a run without the saved session; no_claim=when the editor asks (the service's own tests)
+test('every browser start page says when the editor asks before the operations and when it does not', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  for (const page of EVERY_BROWSER_PAGE) {
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://help/${page}`,
+    )
+    assert.ok('text' in resource)
+    const { tellTheLearnerFirst } = JSON.parse(resource.text)
+    // Assert
+    assert.ok(
+      tellTheLearnerFirst[0].includes(
+        'By default the editor asks the learner once to confirm the operations of a run with their saved session; it does not ask when their setting codebook.confirmSavedSessionOperations is off, nor for a run without the saved session.',
+      ),
+      page,
+    )
+  }
 })
