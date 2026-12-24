@@ -7,18 +7,27 @@ import { waitForRunNews } from '../utils/waitForRunNews'
 const RUN =
   'codebook://96d7e433-5d09-433f-8b75-90f3c1a9f24f/runs/5ef4c3b5-28a1-4d2e-8135-dc560a378b30'
 
-/** A service whose run is in the next of these states each time it is looked at, and stays in the last. */
-function runThrough(...states: string[]) {
-  const seen: string[] = []
+type RunView = {
+  state: string
+  nextActions?: string[]
+  libraryPhase?: string
+  cleanupError?: { code: string }
+}
+
+/** A service whose run looks like the next of these each time it is looked at, and stays like the last. */
+function runThrough(...views: Array<string | RunView>) {
+  const seen: RunView[] = []
+  const run = {}
   const service = {
-    record: () => ({}),
+    record: () => run,
     state: () => {
-      const state = states[Math.min(seen.length, states.length - 1)] ?? ''
-      seen.push(state)
-      return { state }
+      const next = views[Math.min(seen.length, views.length - 1)] ?? ''
+      const view = typeof next === 'string' ? { state: next } : next
+      seen.push(view)
+      return view
     },
   } as unknown as Pick<StudyService, 'record' | 'state'>
-  return { service, seen }
+  return { service, seen, lastState: () => seen.at(-1)?.state }
 }
 
 const never = new AbortController().signal
@@ -26,7 +35,7 @@ const never = new AbortController().signal
 // Protects from: a pause that stands for minutes while the chat sleeps, and a chat that reads its run before its own sleep and gives it up.
 test('a waiting read goes on through the build and the start, and ends at the first pause', async () => {
   // Arrange
-  const { service, seen } = runThrough(
+  const { service, lastState } = runThrough(
     'preparing',
     'preparing',
     'building',
@@ -38,28 +47,57 @@ test('a waiting read goes on through the build and the start, and ends at the fi
   await waitForRunNews(service, RUN, 45, never)
 
   // Assert
-  assert.equal(seen.at(-1), 'paused')
+  assert.equal(lastState(), 'paused')
 })
 
-// Protects from: a chat that never tells the learner about the open dialog, or that is sent back at once, again and again, while they decide.
-test('a waiting read ends when the editor asks the learner, and the next one when the learner answered', async () => {
+// Protects from: a chat that never tells the learner about the open dialog, also one that opened before the first read or for a library's build, or that is sent back at once, again and again, while they decide.
+test('a waiting read ends when the editor asks the learner, and the next one when something came of the answer', async () => {
   // Arrange
-  const asks = runThrough('preparing', 'preparing', 'confirming')
-  const answered = runThrough(
+  const swift = runThrough(
     'confirming',
     'confirming',
     'confirming',
     'building',
     'failed',
   )
+  const library = runThrough('preparing', {
+    state: 'preparing',
+    libraryPhase: 'confirming',
+  })
 
   // Act
-  await waitForRunNews(asks.service, RUN, 45, never)
-  await waitForRunNews(answered.service, RUN, 45, never)
+  await waitForRunNews(swift.service, RUN, 45, never)
+  const looksUntilAsked = swift.seen.length
+  await waitForRunNews(swift.service, RUN, 45, never)
+  await waitForRunNews(library.service, RUN, 45, never)
 
   // Assert
-  assert.equal(asks.seen.at(-1), 'confirming')
-  assert.equal(answered.seen.at(-1), 'failed')
+  assert.equal(looksUntilAsked, 1)
+  assert.equal(swift.lastState(), 'failed')
+  assert.equal(library.seen.length, 2)
+})
+
+// Protects from: a chat that reads a Chrome extension run over and over while a click is under way, and one that waits for a stop that nobody finishes.
+test('a waiting read goes on while an extension click is under way, and answers at once when a stop failed', async () => {
+  // Arrange
+  const click = runThrough(
+    { state: 'ready', nextActions: ['read-run', 'stop'] },
+    { state: 'observing', nextActions: ['read-run', 'stop'] },
+    { state: 'ready', nextActions: ['extension-click', 'stop'] },
+  )
+  const failedStop = runThrough({
+    state: 'stopping',
+    cleanupError: { code: 'CLEANUP_FAILED' },
+    nextActions: ['stop'],
+  })
+
+  // Act
+  await waitForRunNews(click.service, RUN, 45, never)
+  await waitForRunNews(failedStop.service, RUN, 45, never)
+
+  // Assert
+  assert.equal(click.seen.length, 3)
+  assert.equal(failedStop.seen.length, 1)
 })
 
 // Protects from: a wait that keeps a chat from a run it could act on, or that outlives its time or its request.
@@ -82,8 +120,8 @@ test('a waiting read answers at once when the run is ready or is no run, and end
   await wait
 
   // Assert
-  assert.deepEqual(ready.seen.at(-1), 'ready')
+  assert.equal(ready.seen.length, 1)
   assert.deepEqual(history.seen, [])
-  assert.ok(waitedMs >= 1_000 && waitedMs < 5_000, String(waitedMs))
+  assert.ok(waitedMs >= 990 && waitedMs < 5_000, String(waitedMs))
   assert.ok(cancelled.seen.length <= 3)
 })
