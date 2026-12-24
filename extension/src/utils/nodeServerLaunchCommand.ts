@@ -73,7 +73,7 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
         ? ['--import', launch.requestContextPreload]
         : []),
       ...(launch.loader.kind === 'tsx' ? ['--import', launch.loader.url] : []),
-      // The library's resolve hook loads before the declared modules, so it sees what they load; it keeps itself in front of the loaders they register.
+      // The library's resolve hook loads before the declared modules, so they get the checked-out build too; a loader that one of them registers makes the observation incomplete.
       ...(launch.libraryArguments ?? []),
       ...(launch.nodeOptions?.imports ?? []).flatMap(({ url }) => [
         '--import',

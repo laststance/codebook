@@ -209,6 +209,7 @@ function nodeScriptLibraryHelp() {
       'built but not loaded by this script: the script never loaded the package.',
       'publishedCopyLoaded true: the Example also loaded its installed copy (the first path is given); say the script also loaded another copy.',
       'incomplete or unreadable observation: say what the script loaded was not fully observed, never "not loaded".',
+      'With nodeOptions, a loader in play (a declared import or the script registers module hooks, as tsx and compiler register files do, or module mocks are on) always reads incomplete, because a loader can load another file than the one Codebook sees. The library is still redirected to the checked-out build; just do not say that only this build ran.',
     ],
     refusals: {
       unsupportedNothingStarted: `LIBRARY_BUILD_UNSUPPORTED, details.reason one of ${NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS.join(', ')}: follow codebook://help/node-script#LIBRARY_BUILD_UNSUPPORTED; fix the field, install, or point the setting at a Node 24.`,

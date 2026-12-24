@@ -17,7 +17,7 @@ export type LibraryObservation = {
   otherCopyLoaded: boolean
   /** The first such path. */
   otherCopyPath?: string
-  /** `complete` when at least one process wrote a start line, every process that wrote one also wrote its closing line, and no line is cut; `incomplete` otherwise (a process that did not end normally or could not write, a closing line without its start, a cut line); `unreadable` when the file cannot be read. Never a negative: counts of an incomplete observation are lower bounds. */
+  /** `complete` when at least one process wrote a start line, every process that wrote one also wrote its closing line, and no line is cut; `incomplete` otherwise (a process that did not end normally or could not write, a closing line without its start, a cut line, a loader of the project that may have loaded another file than the hook saw); `unreadable` when the file cannot be read. Never a negative: counts of an incomplete observation are lower bounds. */
   observation: 'complete' | 'incomplete' | 'unreadable'
 }
 
@@ -110,6 +110,7 @@ export async function readLibraryObservation(
   // Only lines ended by a line break are whole; the rest is a cut line.
   const lines = text.split('\n')
   lines.pop()
+  let hasLoader = false
   let hasCut = !text.endsWith('\n') && text !== ''
   // Per process (a line without a pid counts as one unnamed process): whether it wrote its start and its closing line.
   const started = new Set<number | undefined>()
@@ -119,6 +120,8 @@ export async function readLibraryObservation(
   for (const line of lines) {
     const parsed = parseEventLine(line)
     if (parsed === undefined) hasCut = true
+    // A loader of the project may have loaded another file than the one the hook saw.
+    else if (parsed.event === 'project-loader') hasLoader = true
     else if (parsed.event === 'load') loadCount++
     else if (parsed.event === 'other-copy')
       otherCopyPath ??= keptOtherCopyPath(parsed.path)
@@ -131,7 +134,7 @@ export async function readLibraryObservation(
     otherCopyLoaded: otherCopyPath !== undefined,
     ...(otherCopyPath === undefined ? {} : { otherCopyPath }),
     observation:
-      hasEveryProcessClosed(started, closed) && !hasCut
+      hasEveryProcessClosed(started, closed) && !hasCut && !hasLoader
         ? 'complete'
         : 'incomplete',
   }

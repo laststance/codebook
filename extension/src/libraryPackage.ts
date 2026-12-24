@@ -613,6 +613,7 @@ async function abandonPrivateFolder(
 async function writeHook(
   prepared: PreparedLibraryCore,
   exampleRoot: string,
+  watchesLoaders: boolean,
 ): Promise<string[]> {
   const { privateFolder } = prepared
   const configuration: LibraryHookConfiguration = {
@@ -624,6 +625,7 @@ async function writeHook(
     peers: prepared.peers,
     observationFile: join(privateFolder, OBSERVATION_FILE_NAME),
     observationLimitBytes: LIBRARY_OBSERVATION_LIMIT_BYTES,
+    ...(watchesLoaders ? { watchesLoaders } : {}),
   }
   const hookFile = join(privateFolder, HOOK_FILE_NAME)
   await mkdir(privateFolder, { recursive: true })
@@ -825,7 +827,7 @@ export async function prepareLibraryCore(
  *
  * The shared build-and-pack core is {@link prepareLibraryCore}; this adds the Node hook and the observation file.
  * Called by the owned `node-script` run before it spawns the script.
- * @param configuration - The `node-script` configuration; its `library.packageRoot` names the library folder.
+ * @param configuration - The `node-script` configuration; its `library.packageRoot` names the library folder, and `nodeOptions` makes the hook record a loader of the project.
  * @param roots - The repository, the Example's folder and the run's private folder.
  * @param dependencies - The external Node, the stop signal and test seams.
  * @returns The `--import` arguments, the correspondence facts, the observation reader and the disposer.
@@ -835,7 +837,7 @@ export async function prepareLibraryCore(
  * // => { nodeArguments: ['--import', 'file:///tmp/run/library-hook.mjs'], facts: { package: '@reduxjs/toolkit', version: '2.14.0', … }, … }
  */
 export async function prepareLibraryPackage(
-  configuration: Pick<NodeScriptConfiguration, 'library'>,
+  configuration: Pick<NodeScriptConfiguration, 'library' | 'nodeOptions'>,
   roots: LibraryPackageRoots,
   dependencies: LibraryPackageDependencies,
 ): Promise<LibraryPackage> {
@@ -846,6 +848,7 @@ export async function prepareLibraryPackage(
   const nodeArguments = await writeHook(
     prepared,
     roots.examplePackageRoot,
+    configuration.nodeOptions !== undefined,
   ).catch((error: unknown) =>
     prepared.failLink(
       `The resolve hook could not be prepared: ${describeError(error)}`,
