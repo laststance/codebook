@@ -1724,7 +1724,7 @@ test('API 1.65 constants, help, MCP instructions, error recovery, README, and bu
   const help = viteHelp()
   const nodeTestHelpResource = await readResource(
     harness.service,
-    'codebook://help/node-test',
+    'codebook://help/node-test/all',
   )
   const nodeTestHelpText =
     'text' in nodeTestHelpResource ? nodeTestHelpResource.text : ''

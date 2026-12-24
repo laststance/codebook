@@ -455,7 +455,7 @@ export class StudyError extends Error {
       message: this.message,
       cause: this.causeDetail,
       recovery: this.recoveryOverride ?? ERROR_RECOVERY[this.code],
-      docs: 'codebook://help/errors',
+      docs: `codebook://help/errors/${this.code}`,
       ...(this.details ? { details: this.details } : {}),
     }
   }

@@ -154,7 +154,7 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/node-test',
+    'codebook://help/node-test/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}')
 

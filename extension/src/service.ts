@@ -10713,8 +10713,8 @@ export class StudyService {
     if (this.stopping)
       throw new StudyError('SERVER_STOPPING', 'Server is stopping.')
   }
-  /** Separates credential validation from explicit application identity. @example this.assertInstance(instanceId) */
-  private assertInstance(instanceId: string): void {
+  /** Separates credential validation from explicit application identity; also called by {@link readStatusResource}. @example this.assertInstance(instanceId) */
+  assertInstance(instanceId: string): void {
     if (instanceId !== this.instanceId)
       throw new StudyError(
         'STALE_INSTANCE',

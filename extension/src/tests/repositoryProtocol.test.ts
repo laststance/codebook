@@ -120,6 +120,10 @@ test('installed SDK advertises object-shaped repository tools and source-only au
       name: 'codebook_status',
       arguments: {},
     })
+    const wholeStatus = await harness.client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri: `codebook://${instanceId}/status` },
+    })
     const catalog = await harness.client.callTool({
       name: 'codebook_sources',
       arguments: { instanceId },
@@ -139,19 +143,23 @@ test('installed SDK advertises object-shaped repository tools and source-only au
         discovery.tools.find((tool) => tool.name === name)?.inputSchema.type,
         'object',
       )
+    const short = z
+      .object({
+        data: z.object({ repository: z.object({ ready: z.boolean() }) }),
+      })
+      .parse(status.structuredContent).data
     const state = z
       .object({
         data: z.object({
           prerequisites: z.object({ ready: z.boolean() }),
           repository: z.object({
-            ready: z.boolean(),
             limits: z.object({ booksPerWorkspace: z.number() }),
           }),
         }),
       })
-      .parse(status.structuredContent).data
+      .parse(wholeStatus.structuredContent).data
     assert.equal(state.prerequisites.ready, false)
-    assert.equal(state.repository.ready, true)
+    assert.equal(short.repository.ready, true)
     assert.equal(
       state.repository.limits.booksPerWorkspace,
       64,
@@ -781,11 +789,11 @@ test('the source-only help and the repository-browser help tell an agent to take
     // Act
     const repositoryHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository' },
+      arguments: { uri: 'codebook://help/repository/all' },
     })
     const browserHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository-browser' },
+      arguments: { uri: 'codebook://help/repository-browser/all' },
     })
 
     // Assert
@@ -1127,7 +1135,7 @@ test('codebook://help/repository advertises .svelte, .vue, and .astro in boundar
     // Act
     const repositoryHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository' },
+      arguments: { uri: 'codebook://help/repository/all' },
     })
 
     // Assert

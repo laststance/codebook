@@ -57,7 +57,7 @@ async function servedHelp() {
   try {
     const resource = await readResource(
       harness.service,
-      'codebook://help/node-script',
+      'codebook://help/node-script/all',
     )
     assert.ok('text' in resource)
     return JSON.parse(resource.text) as {

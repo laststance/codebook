@@ -33,7 +33,7 @@ async function readHelp(context: TestContext) {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   return JSON.parse('text' in resource ? resource.text : '{}') as {
     startHere: string

@@ -121,7 +121,7 @@ test('the rust-test help states the stop rules and the saved replay without nami
   const help = rustTestHelp()
   const text = JSON.stringify(help)
   // Assert
-  assert.equal(help.stops.length, 9)
+  assert.equal(help.stops.length, 10)
   assert.match(
     help.stops[1] ?? '',
     /^Each stop pauses once, the first time the test reaches its line/,
@@ -573,7 +573,7 @@ test('the README states which Rust test runs leave no history, by the rule the h
 test('the README and the help point to the Masked values list for the names a Rust run masks', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
-  const maskedByName = rustTestHelp().stops[8] ?? ''
+  const maskedByName = rustTestHelp().stops[9] ?? ''
   const sevenWords =
     '`token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential`'
 
@@ -600,7 +600,7 @@ test('the README and the help point to the Masked values list for the names a Ru
 // Value: protects=the chat tells the learner that continuing a stop whose values were not listed in time can still fail the run, because a continue the debugger does not acknowledge within RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS fails it with pause-failed (VscodeRustLldbDebugger.sendContinue); fails_when=the help or RUST_TEST_FAILED recovery says again to continue as usual; no_claim=that the debugger queues the continue (native check, Issue 443 Task 4b)
 test('the help and recovery say a continue after a stop whose values were not listed in time can still fail the run', () => {
   // Arrange / Act
-  const requireValue = rustTestHelp().stops[6] ?? ''
+  const requireValue = rustTestHelp().stops[7] ?? ''
   const recovery = ERROR_RECOVERY.RUST_TEST_FAILED
 
   // Assert

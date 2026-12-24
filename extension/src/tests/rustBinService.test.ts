@@ -228,7 +228,9 @@ test('codebook_status reports current API 1.65 and rust-bin profile, help resour
   const listed = (await client.listResources()).resources.map(
     (resource) => resource.uri,
   )
-  const read = await client.readResource({ uri: 'codebook://help/rust-bin' })
+  const read = await client.readResource({
+    uri: 'codebook://help/rust-bin/all',
+  })
   const help = JSON.parse(
     z.object({ text: z.string() }).parse(read.contents[0]).text,
   )

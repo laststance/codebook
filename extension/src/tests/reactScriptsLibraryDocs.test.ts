@@ -37,7 +37,7 @@ async function readLibraryHelp(
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}') as {
     reactScriptsQuickStart: { library: ReactScriptsLibraryHelp }

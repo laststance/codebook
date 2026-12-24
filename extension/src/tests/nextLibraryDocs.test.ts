@@ -36,7 +36,7 @@ async function readLibraryHelp(context: TestContext): Promise<NextLibraryHelp> {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}') as {
     nextQuickStart: { library: NextLibraryHelp }

@@ -87,7 +87,7 @@ test('the served repository-browser help documents the pageRequests fact, its wi
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help: PageRequestsHelpResource = JSON.parse(
     'text' in resource ? resource.text : '{}',
@@ -202,7 +202,7 @@ test('the README, the served help and the bundled skill state the request path r
   )
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help: PageRequestsHelpResource = JSON.parse(
     'text' in resource ? resource.text : '{}',
@@ -375,7 +375,7 @@ test('every sentence of the served repository-browser help that names the format
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const text = 'text' in resource ? resource.text : '{}'
   const help: { startHere?: string; retainedFormats?: string } =

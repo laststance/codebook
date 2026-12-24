@@ -1886,7 +1886,10 @@ test('configured help says that a study saved in a newer format is refused as sa
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -1904,7 +1907,10 @@ test('configured help tells an agent that only the next stop is armed and where 
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -1957,7 +1963,10 @@ test('configured help states the binding rule from the line the stop is requeste
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const { sourceBinding } = z
@@ -1983,7 +1992,10 @@ test('configured help says that any column declared on a blank line is taken as 
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const { sourceBinding } = z
@@ -2005,7 +2017,10 @@ test('configured help names the active-progress deadline the run uses, in second
   const deadlineSeconds = ACTIVE_TIMEOUT_MS / 1_000
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
 
   // Assert
   assert.ok('text' in help)
@@ -2042,7 +2057,10 @@ test('configured help tells an agent when a binding on another line fails for ea
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2077,7 +2095,10 @@ test('configured help tells an agent that a run waits for the debugger’s own p
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2099,7 +2120,10 @@ test('the configured help names every journal entry of a pause and its resume an
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2119,7 +2143,10 @@ test('the configured help says that Codebook resumes a page pause at a server st
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const { additionalStops } = z
@@ -2153,7 +2180,7 @@ test('the configured help takes the journal limit, the two pause bounds and its 
   // Act
   const help = await resources.readResource(
     service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   // Assert
   assert.ok('text' in help)
@@ -2183,11 +2210,11 @@ test('no help resource names a path under extension/, the tutorial is named by t
   // Arrange
   const { service } = await configuredServiceHarness(context)
   const helpUris = [
-    'codebook://help/errors',
-    'codebook://help/repository-browser',
-    'codebook://help/node-test',
-    'codebook://help/repository',
-    'codebook://help/studies',
+    'codebook://help/errors/all',
+    'codebook://help/repository-browser/all',
+    'codebook://help/node-test/all',
+    'codebook://help/repository/all',
+    'codebook://help/studies/all',
   ]
   // Act
   const texts: string[] = []
@@ -2223,7 +2250,7 @@ test('the Study help names save-learning-summary and saveLearningSummary in the 
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/studies')
+  const help = await readResource(service, 'codebook://help/studies/all')
   // Assert
   assert.ok('text' in help)
   const { sequence } = z
@@ -2240,7 +2267,10 @@ test('configured help tells an agent that an after condition already true before
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2259,7 +2289,10 @@ test('configured help tells an agent that a continuation that sends no resume, b
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2283,7 +2316,10 @@ test('configured help says that a text condition whose selector matches several 
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const { initialState } = z
@@ -2303,7 +2339,10 @@ test('configured help tells an agent that a text condition compares the whole te
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2328,7 +2367,10 @@ test('configured help tells an agent that only the learner removes a saved study
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z
@@ -2351,8 +2393,8 @@ test('the repository-browser help and the node-test help tell an agent that a st
   // Act
   const recoveries: string[] = []
   for (const uri of [
-    'codebook://help/repository-browser',
-    'codebook://help/node-test',
+    'codebook://help/repository-browser/all',
+    'codebook://help/node-test/all',
   ]) {
     const help = await readResource(service, uri)
     assert.ok('text' in help)
@@ -2373,7 +2415,7 @@ test('the source-changed error help distinguishes a refused start from an ended 
   const { service } = await configuredServiceHarness(context)
 
   // Act
-  const help = await readResource(service, 'codebook://help/errors')
+  const help = await readResource(service, 'codebook://help/errors/all')
   assert.ok('text' in help)
   const recovery = z
     .object({ SOURCE_CHANGED: z.string() })
@@ -2847,7 +2889,10 @@ test('configured help names the declared, the requested and the bound place, say
   const { service } = await configuredServiceHarness(context)
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
 
   // Assert
   assert.ok('text' in help)
@@ -3958,7 +4003,7 @@ test('configured help and the continue tool tell an agent that a continuation se
   // Act
   const help = await readResource(
       service,
-      'codebook://help/repository-browser',
+      'codebook://help/repository-browser/all',
     ),
     tools = await client.listTools()
 
@@ -4269,7 +4314,10 @@ test('configured help says that every stop needs a required value inspection of 
   const { service } = await configuredServiceHarness(context)
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
 
   // Assert
   assert.ok('text' in help)
@@ -4298,7 +4346,10 @@ test('help, skill and README tell the chat that a getter is refused and to decla
   const root = join(__dirname, '..', '..')
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readFile(join(root, 'README.md'), 'utf8')
 
@@ -4333,7 +4384,10 @@ test("configured help says that a binding the stop's own line declares has no va
   const { service } = await configuredServiceHarness(context)
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
 
   // Assert
   assert.ok('text' in help)
@@ -4605,7 +4659,7 @@ test('repository help says that a revision conflict names the current revision a
   const { service } = await configuredServiceHarness(context)
 
   // Act
-  const help = await readResource(service, 'codebook://help/repository')
+  const help = await readResource(service, 'codebook://help/repository/all')
 
   // Assert
   assert.ok('text' in help)
@@ -4941,7 +4995,7 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
     profile = status.profiles.find(
       (profile) => profile.id === 'repository-browser',
     ),
-    help = await readResource(service, 'codebook://help/repository-browser')
+    help = await readResource(service, 'codebook://help/repository-browser/all')
   // Assert
   assert.equal(status.apiVersion, '1.65')
   assert.ok(profile && 'requiresConfiguration' in profile)
@@ -5025,7 +5079,10 @@ test('configured help tells an agent that a start the library refused can be rep
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
-  const help = await readResource(service, 'codebook://help/repository-browser')
+  const help = await readResource(
+    service,
+    'codebook://help/repository-browser/all',
+  )
   // Assert
   assert.ok('text' in help)
   const contract = z

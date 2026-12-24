@@ -65,7 +65,7 @@ async function readHelpInspections(context: TestContext): Promise<string> {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   return z
     .object({ inspections: z.string() })

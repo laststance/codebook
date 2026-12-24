@@ -43,7 +43,7 @@ async function readApiServerHelp(context: TestContext) {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const text = 'text' in resource ? resource.text : '{}'
   const help = JSON.parse(text) as {
@@ -140,10 +140,10 @@ test('the repository-browser startHere and the node-server entry both route a sc
   }
   // Act
   const repositoryBrowser = JSON.parse(
-    await readText('codebook://help/repository-browser'),
+    await readText('codebook://help/repository-browser/all'),
   ) as { startHere: string }
   const nodeServer = JSON.parse(
-    await readText('codebook://help/node-server'),
+    await readText('codebook://help/node-server/all'),
   ) as { entry: string }
   // Assert
   assert.ok(
@@ -386,7 +386,7 @@ test('the Expo help, skill and README say a signed-in screen is reached by signi
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}') as {
     expoWebQuickStart: {
@@ -431,7 +431,7 @@ async function readViteApiServerHelp(context: TestContext) {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const text = 'text' in resource ? resource.text : '{}'
   const help = JSON.parse(text) as {

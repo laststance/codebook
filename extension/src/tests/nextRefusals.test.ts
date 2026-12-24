@@ -186,7 +186,7 @@ test('a Next refusal carries its message as message and cause and answers the st
     message,
     cause: message,
     recovery: ERROR_RECOVERY.NEXT_UNSUPPORTED_SETTING,
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/NEXT_UNSUPPORTED_SETTING',
   })
   assert.equal(
     nextRefusal('NEXT_ROUTE_NOT_FOUND', 'No Pages route matches /x.').describe()

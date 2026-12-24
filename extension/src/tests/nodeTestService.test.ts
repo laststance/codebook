@@ -188,7 +188,7 @@ test('a passing Node test run with every declared stop is demonstrated and seale
     const state = service.state(record),
       nodeTest = state.nodeTest!,
       source = await readResource(service, nodeTest.stops[0]!.sourceUri)
-    const help = await readResource(service, 'codebook://help/node-test')
+    const help = await readResource(service, 'codebook://help/node-test/all')
     const events = await readResource(service, state.eventsUri)
     const historyResource = await readResource(service, nodeTest.historyUri!)
     if (!('text' in historyResource))
@@ -900,7 +900,7 @@ test('a failed advance to the next Node stop names that failure in the continuat
             'Owned Node source pause was resumed before the next declared stop.',
           recovery:
             'Read the terminal reason and captured history. Stop owned resources; do not retry the click automatically.',
-          docs: 'codebook://help/errors',
+          docs: 'codebook://help/errors/RUNTIME_FAILED',
         },
         terminalReason:
           'The study operation failed. Cause: Owned Node source pause was resumed before the next declared stop.',
