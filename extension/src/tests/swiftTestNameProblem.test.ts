@@ -259,6 +259,12 @@ run("P5") {
     step("warmup") { prepare() }
     step("P5") { go() }
 }
+suite("P6") {
+    run("P6") { six() }
+    run("P7") {
+        let seventh = 7
+    }
+}
 `
 
   // Act
@@ -266,6 +272,7 @@ run("P5") {
   const entryBefore = problemAt(source, 'P3', 'let fourth')
   const ownEntry = problemAt(source, 'P4', 'let fourth')
   const firstStep = problemAt(source, 'P5', 'step("warmup")')
+  const siblingInAGroupOfTheName = problemAt(source, 'P6', 'let seventh')
 
   // Assert
   assert.equal(
@@ -278,6 +285,10 @@ run("P5") {
   )
   assert.equal(ownEntry, undefined)
   assert.equal(firstStep, undefined)
+  assert.equal(
+    siblingInAGroupOfTheName,
+    '"P6" is the name of the test at line 18, not of the one that holds line 20.',
+  )
 })
 
 // Protects from: a keyword that opens no block turning the next test into the body of a condition.

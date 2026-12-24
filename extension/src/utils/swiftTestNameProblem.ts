@@ -24,6 +24,8 @@ class NamedSwiftBlocks {
   readonly around: readonly SwiftBlock[]
   /** Every block that can be a test and does not hold the line. */
   private readonly beside: readonly SwiftBlock[]
+  /** The nearest block that can be a test and that the line stands in, not one that opens on the line. */
+  private readonly nearest: SwiftBlock | undefined
   /** Those of {@link NamedSwiftBlocks.beside} that are no part of the line's own test. */
   private readonly others: readonly SwiftBlock[]
   private readonly closesByParent = new Map<SwiftBlock | undefined, number[]>()
@@ -45,6 +47,9 @@ class NamedSwiftBlocks {
       (block) =>
         !block.isControlFlow &&
         (block.open < line.statement || this.titleOf(block) !== undefined),
+    )
+    this.nearest = this.around.find(
+      (block) => !block.isControlFlow && block.open < line.statement,
     )
     this.beside = scan.blocks.filter(
       (block) => !block.isControlFlow && !this.around.includes(block),
@@ -85,11 +90,11 @@ class NamedSwiftBlocks {
     )
   }
 
-  /** Whether the declared name is all of a block's own name, not only the beginning of its title. */
-  isExactName(block: SwiftBlock): boolean {
+  /** Whether a block is the test of the declared line by itself: the line stands in no other block of it, and the declared name is all of its name, not only the beginning of a group's title. */
+  isTestOfLine(block: SwiftBlock): boolean {
     const title = this.titleOf(block)
     return (
-      this.useBefore(block) === 'own' &&
+      block === this.nearest &&
       (title === undefined ||
         this.text.slice(title.start, title.end) === this.name)
     )
@@ -237,9 +242,9 @@ export function swiftTestNameProblem(
     `"${testName}" is the name of the test at line ${other}, not of the one that holds line ${testLine}.`
   const own = uses.find(({ use }) => use === 'own')?.block
   if (own) {
-    // A block that opens on the line can be a step of the test. One around it is the test when the name is its whole title; a title that only begins with the name can be a group's that holds the test.
+    if (named.isTestOfLine(own)) return undefined
+    // A block that opens on the line can be a step of the test, and one further out a group that holds the test.
     const isAround = own.open < line.statement
-    if (isAround && named.isExactName(own)) return undefined
     const bearer = named.lineOfBearer(isAround ? own : undefined)
     return bearer === undefined ? undefined : isOthers(bearer)
   }

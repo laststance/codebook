@@ -30,6 +30,13 @@ run("P4") {
     let b = 2
     go(a, b)
 }
+func runAll() {
+    run("P5") {
+        let c = 1 }
+    other()
+    run("P6") { let d = 1 }
+    other()
+}
 `
 
   // Act
@@ -37,6 +44,8 @@ run("P4") {
   const nothingAfter = lastLineBeforeNextSwiftBlock(source, 11)
   const beforeAClosureArgument = lastLineBeforeNextSwiftBlock(source, 14)
   const toTheEnd = lastLineBeforeNextSwiftBlock(source, 21)
+  const afterATestThatEndsOnTheLine = lastLineBeforeNextSwiftBlock(source, 27)
+  const afterATestOfOneLine = lastLineBeforeNextSwiftBlock(source, 29)
   const outsideATest = lastLineBeforeNextSwiftBlock('let a = 1\ngo(a)\n', 1)
 
   // Assert
@@ -44,5 +53,7 @@ run("P4") {
   assert.equal(nothingAfter, undefined)
   assert.equal(beforeAClosureArgument, undefined)
   assert.equal(toTheEnd, 23)
+  assert.equal(afterATestThatEndsOnTheLine, undefined)
+  assert.equal(afterATestOfOneLine, undefined)
   assert.equal(outsideATest, undefined)
 })
