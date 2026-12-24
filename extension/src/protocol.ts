@@ -540,7 +540,7 @@ export function createProtocol(service: StudyService): McpServer {
   server.registerTool(
     'codebook_source',
     {
-      description: `Read a tracked UTF-8 source with its full-byte hash and line count. ${NUMBERED_SOURCE_LINES_HELP} Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.`,
+      description: `Read a tracked UTF-8 source with its full-byte hash and line count; of a long file ask for the lines you need with startLine and endLine. ${NUMBERED_SOURCE_LINES_HELP} Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.`,
       inputSchema: sourceReadSchema,
       annotations: readOnly,
     },

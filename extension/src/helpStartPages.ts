@@ -33,9 +33,9 @@ export type HelpStartPage = {
 const ARTICLE_RULE =
   "Publish the article before the start: codebook_publish_book with one node whose anchors cite the code of every stop (path, hash, startLine, endLine), expectedRevision 0 for a new bookId, and no learningItemId. anchorIndex is the place of a stop's anchor in that node, from 0; the stop's line lies inside that anchor's lines and its hash is the one codebook_source answered."
 
-/** How a chat reads source without a file in between. */
+/** How a chat reads source without a file in between: two whole sources of one recorded run took 105 and 123 KB. */
 const SOURCE_RANGE_RULE =
-  'codebook_source takes startLine and endLine: read the code around a stop, not a long file whole, which does not fit one answer.'
+  "Find the code with your own search, then ask codebook_source for that range with startLine and endLine. path, hash and lineCount stay the whole file's. A whole file of more than about 200 lines does not fit one answer."
 
 /** Which values a JavaScript debugger reads without running code. */
 const INSPECTION_RULE =

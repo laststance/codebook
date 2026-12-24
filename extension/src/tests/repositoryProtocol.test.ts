@@ -774,7 +774,7 @@ test('the description of codebook_source tells an agent to take every citation a
     // Assert
     assert.equal(
       tools.tools.find((tool) => tool.name === 'codebook_source')?.description,
-      "Read a tracked UTF-8 source with its full-byte hash and line count. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
+      "Read a tracked UTF-8 source with its full-byte hash and line count; of a long file ask for the lines you need with startLine and endLine. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
     )
   } finally {
     await harness.close()

@@ -352,6 +352,7 @@ import {
 import { settledWithin } from './utils/settledWithin'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
+import { sourceRangeOf } from './utils/sourceRangeOf'
 import { startChromeExtensionHistory } from './utils/startChromeExtensionHistory'
 import { startNodeScriptHistory } from './utils/startNodeScriptHistory'
 import { startNodeServerHistory } from './utils/startNodeServerHistory'
@@ -2437,9 +2438,9 @@ export class StudyService {
 
   /**
    * Reads one exact tracked source without navigating or running the application; the answer of `codebook_source`, which an agent reads before it cites lines or declares a stop.
-   * @param input - The instance and the tracked path, with the hash the agent expects when it rereads a cited file.
+   * @param input - The instance and the tracked path, with the hash the agent expects when it rereads a cited file, and the lines it wants of a long one.
    * @returns The source's path, full-byte hash and line count, and `numberedText`: its lines, each after its one-based number and a tab ({@link numberSourceLines}), so the agent takes a line from the answer instead of counting. The numbered copy is the answer's only copy of the lines: the tool answers this object in `content` and in `structuredContent`, because some editor chats give their model only one of the two, and an unnumbered copy beside it would double the answer.
-   * @throws When the instance is stale, the path is not an eligible tracked file or its hash differs from `expectedHash`.
+   * @throws When the instance is stale, the path is not an eligible tracked file, its hash differs from `expectedHash`, or the asked lines are none ({@link sourceRangeOf}).
    * @example
    * ```ts
    * (await service.source({ instanceId, path: 'src/main.ts' })).numberedText // => '1\tconst a = 1\n2\t'
@@ -2453,10 +2454,12 @@ export class StudyService {
     this.repositoryStore(input.instanceId)
     // The lines are answered once, numbered: the plain text beside them would repeat every line.
     const { text, ...identity } = result
+    const range = sourceRangeOf(result, input)
     return {
       instanceId: this.instanceId,
       ...identity,
-      numberedText: numberSourceLines(text),
+      ...range,
+      numberedText: numberSourceLines(text, range?.startLine, range?.endLine),
     }
   }
 

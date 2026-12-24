@@ -14,6 +14,7 @@ import {
   BOOK_TITLE_LIMIT_CHARS,
   KEY_LENGTH_LIMIT,
   REPOSITORY_SOURCE_LIMIT_BYTES,
+  SOURCE_RANGE_MAX_LINES,
 } from './constants'
 import { bookIdSchema, learningItemSchema } from './identitySchemas'
 import { studyIdSchema } from './legacyStudySchemas'
@@ -48,6 +49,22 @@ export const sourceReadSchema = z.strictObject({
   instanceId: z.uuid(),
   path: repositoryPathSchema,
   expectedHash: repositoryHashSchema.optional(),
+  startLine: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "The first line to answer, for a long file; hash and lineCount stay the whole file's.",
+    ),
+  endLine: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      `The last line to answer; at most ${SOURCE_RANGE_MAX_LINES} lines in one answer, which is also what a startLine alone gives.`,
+    ),
 })
 export const bookObservationLinkSchema = z.strictObject({
   studyId: studyIdSchema,

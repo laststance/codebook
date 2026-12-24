@@ -494,6 +494,8 @@ test('a chat gets from the status to a start that Codebook launches with four re
   const source = await call('codebook_source', {
     instanceId,
     path: 'src/price.ts',
+    startLine: 1,
+    endLine: 4,
   })
   const testSource = await call('codebook_source', {
     instanceId,
