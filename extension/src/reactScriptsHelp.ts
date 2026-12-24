@@ -165,7 +165,7 @@ function reactScriptsLibraryHelp() {
       `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
     ],
     phase:
-      'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep polling the run resource while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
+      'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep reading the run resource with `waitSeconds: 45` while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
     facts:
       'The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script and a vite-dev run. For react-scripts loaded means a module of the packed copy was in a bundle the page parsed (matched by the parsed script\'s SHA-256 against the compilation report), and publishedCopyLoaded means another copy was in such a bundle. When a direct dependency of the Example, not the Example itself, declares the library, the facts add reachedThrough (at most 16 sorted package names) and reachedThroughCount, and the correspondence sentence adds ", declared by <dependencies> in this Example": say declared by, never imported by.',
     observationStates: [

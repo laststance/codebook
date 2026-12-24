@@ -305,15 +305,14 @@ function buildTextResourceToolResult(
  * Lets tool-only editor chats read the same guarded Codebook resources when they cannot call MCP resources directly; the handler of `codebook_read_resource`.
  * @param service - The service whose resources are read.
  * @param uri - A Codebook URI an earlier answer returned.
- * @param waitSeconds - How long the read of a run may wait for news ({@link waitForRunNews}); without it the read answers at once.
- * @param signal - Ends that wait when the chat takes its request back.
+ * @param wait - How long the read of a run may wait for news, and for whom ({@link waitForRunNews}); without it the read answers at once.
  * @returns
  * - An image: one image content, and the URI and type as structured content
  * - Text: the answer of {@link textResourceToolResult}
  * - A refused read: the domain error, marked as an error
  * @example
  * ```ts
- * await resourceToolResult(service, 'codebook://help/studies', undefined, signal)
+ * await resourceToolResult(service, 'codebook://help/studies', undefined)
  * ```
  */
 /** Matches a hash-pinned continuation page URI (`/pages/<64-hex-hash>/<offset>`). */
@@ -352,12 +351,10 @@ function assertFreshMaskedResource(
 async function resourceToolResult(
   service: StudyService,
   uri: string,
-  waitSeconds: number | undefined,
-  signal: AbortSignal,
+  wait: Parameters<typeof waitForRunNews>[2] | undefined,
 ): Promise<CallToolResult> {
   try {
-    if (waitSeconds !== undefined)
-      await waitForRunNews(service, uri, waitSeconds, signal)
+    if (wait) await waitForRunNews(service, uri, wait)
     let resource = await readResource(service, uri)
     if (isStaleMaskedResource(resource, service)) {
       if (PINNED_CONTINUATION_PAGE_URI.test(uri))
@@ -500,7 +497,13 @@ export function createProtocol(service: StudyService): McpServer {
       annotations: readOnly,
     },
     ({ uri, waitSeconds }, extra) =>
-      resourceToolResult(service, uri, waitSeconds, extra.signal),
+      resourceToolResult(
+        service,
+        uri,
+        waitSeconds === undefined
+          ? undefined
+          : { waitSeconds, signal: extra.signal, reader: server },
+      ),
   )
   server.registerTool(
     'codebook_presentation',
@@ -595,7 +598,7 @@ export function createProtocol(service: StudyService): McpServer {
     'codebook_continue',
     {
       description:
-        'Continue only the current inspected pause. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: poll the run resource. A stale/reserved/historical pause is rejected; read state before recovery.',
+        'Continue only the current inspected pause. At a stop of a Swift, Rust, script or server run first write in the chat what it shows: the line, its values, and what they mean for the learner\'s question. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
       inputSchema: continueSchema,
       annotations: execution,
     },

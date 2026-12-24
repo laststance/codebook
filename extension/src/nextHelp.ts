@@ -258,7 +258,7 @@ function nextLibraryHelp() {
       `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
     ],
     phase:
-      'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep polling the run resource while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
+      'The run reads confirming, then building, then running. codebook_start answers its receipt at once; keep reading the run resource with `waitSeconds: 45` while it reads confirming (the learner is answering the editor dialog) and do not end your turn there.',
     facts:
       "The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script, vite-dev and react-scripts-dev run. For Next loaded means a module of the packed copy was in a bundle that the page or the server parsed (matched by the parsed script's SHA-256 against the compilation report of its compiler), and publishedCopyLoaded means another copy was in such a bundle, or the server loaded a file of another copy outside webpack (through a dependency webpack left external). The saved replay shows the same correspondence sentence under its title.",
     observationStates: [

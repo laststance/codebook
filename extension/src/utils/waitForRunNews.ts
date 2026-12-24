@@ -30,8 +30,15 @@ type RunView = {
   cleanupError?: unknown
 }
 
-/** The runs whose open question a waiting read already told the chat about. */
-const toldQuestions = new WeakSet<object>()
+/** For each chat's connection, the runs whose open question a waiting read already told it about. */
+const toldQuestions = new WeakMap<object, WeakSet<object>>()
+
+/** The runs whose open question this connection knows of. */
+function questionsToldTo(reader: object): WeakSet<object> {
+  const told = toldQuestions.get(reader) ?? new WeakSet()
+  toldQuestions.set(reader, told)
+  return told
+}
 
 /** Whether the editor asks the learner something. */
 function isAsking({ state, libraryPhase }: RunView): boolean {
@@ -51,34 +58,41 @@ function isBusy({ state, nextActions, cleanupError }: RunView): boolean {
  * Waits until a run has something for the chat: a pause, its end, a page that is ready, a stop that failed, or a question the editor asks the learner.
  *
  * Why it exists: a chat waits with a `sleep` command of a length it guesses. The run then stands at a pause nobody explains, or, when the chat sends the command and its next read together, the read answers what was so before the wait and the chat ends its turn although the run goes on (Claude Code, 2026-12-24).
- * Called by `codebook_read_resource` with `waitSeconds`, before the run is read. A build that begins or a program that starts is no news. A question is news once: the next read waits until it is answered and something came of it.
+ * Called by `codebook_read_resource` with `waitSeconds`, before the run is read. A build that begins or a program that starts is no news. A question is news once for each chat: its next read waits until it is answered and something came of it.
  *
  * @param service - Knows the run.
  * @param uri - The resource the chat reads; anything but a run is not waited for.
- * @param waitSeconds - The longest wait.
- * @param signal - Ends the wait when the chat takes its request back.
+ * @param options.waitSeconds - The longest wait.
+ * @param options.signal - Ends the wait when the chat takes its request back.
+ * @param options.reader - The chat's connection: two chats that wait on one run are both told about its question.
  * @returns Once there is news or the time is over; at once when the run is not busy.
  * @throws What {@link StudyService.record} says about an unknown run.
- * @example await waitForRunNews(service, 'codebook://<instance>/runs/<run>', 45, signal)
+ * @example await waitForRunNews(service, 'codebook://<instance>/runs/<run>', { waitSeconds: 45, signal, reader: server })
  */
 export async function waitForRunNews(
   service: Pick<StudyService, 'record' | 'state'>,
   uri: string,
-  waitSeconds: number,
-  signal: AbortSignal,
+  {
+    waitSeconds,
+    signal,
+    reader,
+  }: { waitSeconds: number; signal: AbortSignal; reader: object },
 ): Promise<void> {
   const [, instanceId, runId] = RUN_ADDRESS.exec(uri) ?? []
   if (!instanceId || !runId) return
   const endAtMs = performance.now() + waitSeconds * MILLISECONDS_PER_SECOND
+  const told = questionsToldTo(reader)
   for (;;) {
     const record = service.record({ instanceId, runId })
     const view: RunView = service.state(record)
+    // Nobody hears the answer to a request that was taken back, so it tells nothing.
+    if (signal.aborted) return
     const isAsked = isAsking(view)
-    const isNews = isAsked ? !toldQuestions.has(record) : !isBusy(view)
-    if (isAsked) toldQuestions.add(record)
-    else toldQuestions.delete(record)
+    const isNews = isAsked ? !told.has(record) : !isBusy(view)
+    if (isAsked) told.add(record)
+    else told.delete(record)
     const leftMs = endAtMs - performance.now()
-    if (isNews || leftMs <= 0 || signal.aborted) return
+    if (isNews || leftMs <= 0) return
     // A wait that ends early is no error: the run is read as it is then.
     await delay(Math.min(RUN_NEWS_POLL_MS, leftMs), undefined, {
       signal,

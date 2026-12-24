@@ -51,6 +51,16 @@ const nodeServerStartConfigurationSchema = z
   .describe(
     'For profile node-server: the declaration described by codebook://help/node-server; for profile node-script: the declaration described by codebook://help/node-script; for profile rust-test: the declaration described by codebook://help/rust-test; for profile rust-bin: the declaration described by codebook://help/rust-bin; for profile swift-test: the declaration described by codebook://help/swift-test; for profile chrome-extension: the declaration described by codebook://help/chrome-extension, with acknowledgedPermissions inside it when the manifest declares permissions that reach outside the test profile. A wrong one is answered with INVALID_CONFIGURATION listing every violation.',
   )
+/** The profiles whose configuration the service checks with their own schema, so their start answers with the profile's own refusal. */
+const PROFILES_CHECKED_BY_THE_SERVICE: ReadonlySet<string> = new Set([
+  NODE_SERVER_PROFILE,
+  NODE_SCRIPT_PROFILE,
+  RUST_TEST_PROFILE,
+  RUST_BIN_PROFILE,
+  SWIFT_TEST_PROFILE,
+  CHROME_EXTENSION_PROFILE,
+])
+
 // MCP requires an object root; the service resolves its closed domain variant before reserving any effects.
 export const startSchema = z
   .strictObject({
@@ -68,13 +78,8 @@ export const startSchema = z
   .superRefine((input, context) => {
     // The permissive node-server member must not loosen the other profiles: their configurations are checked exactly as before.
     if (
-      input.profile === NODE_SERVER_PROFILE ||
-      input.profile === NODE_SCRIPT_PROFILE ||
-      input.profile === RUST_TEST_PROFILE ||
-      input.profile === RUST_BIN_PROFILE ||
-      input.profile === SWIFT_TEST_PROFILE ||
-      input.profile === CHROME_EXTENSION_PROFILE ||
-      input.configuration === undefined
+      input.configuration === undefined ||
+      PROFILES_CHECKED_BY_THE_SERVICE.has(input.profile)
     )
       return
     const checked = checkedStartConfigurationSchema.safeParse(

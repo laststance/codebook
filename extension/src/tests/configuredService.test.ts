@@ -3976,7 +3976,7 @@ test('configured help and the continue tool tell an agent that a continuation se
   const tool = tools.tools.find((tool) => tool.name === 'codebook_continue')
   assert.equal(
     tool?.description,
-    'Continue only the current inspected pause. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: poll the run resource. A stale/reserved/historical pause is rejected; read state before recovery.',
+    'Continue only the current inspected pause. At a stop of a Swift, Rust, script or server run first write in the chat what it shows: the line, its values, and what they mean for the learner\'s question. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
   )
   assert.equal(
     z

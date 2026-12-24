@@ -321,7 +321,7 @@ test('a value the debugger refuses to open ends the reads and keeps the rest', a
   ])
 })
 
-// Protects from: a password saved in clear because the function has two bindings of its name, which the debugger lists as `password @ Login.swift:12`, and a replay that names the file the debugger got wrong.
+// Protects from: a password saved in clear because the function has two bindings of its name, which the debugger lists as `password @ Login.swift:12`, and a Swift replay that names the file the debugger got wrong.
 test('a secret that is bound twice is masked in the replay, and so is the value beside a renamed key; the names tell the lines', async () => {
   // Act
   const { lines } = await replayedVariables(
@@ -336,13 +336,6 @@ test('a secret that is bound twice is masked in the replay, and so is the value 
     ],
     { 2: [variable('utf8', '"hunter2"', 'String')] },
   )
-  const ofAMacro = await replayedVariables(
-    [
-      variable('left @ lib.rs:3', '1', 'i32'),
-      variable('left @ macros.rs:40', '2', 'i32'),
-    ],
-    {},
-  )
 
   // Assert
   assert.deepEqual(lines, [
@@ -354,9 +347,5 @@ test('a secret that is bound twice is masked in the replay, and so is the value 
     'name (line 14) = "sessionToken"',
     'name (line 15) = "sessionToken"',
     'value = [masked]',
-  ])
-  assert.deepEqual(ofAMacro.lines, [
-    'left @ lib.rs:3 = 1',
-    'left @ macros.rs:40 = 2',
   ])
 })

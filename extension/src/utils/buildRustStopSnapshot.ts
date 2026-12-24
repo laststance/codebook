@@ -232,7 +232,7 @@ type WaitingFields = {
  * Each value and type is displayed by {@link rustDisplayOf}, and each list's secret siblings are found by {@link findRustSecretSiblingIndexes}, the functions the stop's facts use; a value a sibling names secret never shows its fields.
  * Created by {@link buildRustStopSnapshot} for one stop.
  * @example
- * const recorded = new RecordedVariables({ opened }, hideRoots)
+ * const recorded = new RecordedVariables({ opened }, hideRoots, 'src/lib.rs')
  * const indices = recorded.record(listed, '', 1)
  * recorded.expandAll()
  */
@@ -243,6 +243,7 @@ class RecordedVariables {
   constructor(
     private readonly reads: Pick<RustStopReads, 'opened' | 'cut'>,
     private readonly hideRoots: (text: string) => string,
+    private readonly sourcePath: string,
   ) {}
 
   /**
@@ -262,7 +263,9 @@ class RecordedVariables {
     ),
   ): number[] {
     const names = variables.map(({ name }) => name)
-    const recordedNames = parentPath ? names : recordedLocalNames(names)
+    const recordedNames = parentPath
+      ? names
+      : recordedLocalNames(names, this.sourcePath)
     return variables.map((variable, position) => {
       // A local is judged by the name the source gives it, not by where the debugger says it was declared.
       const path = parentPath
@@ -418,10 +421,10 @@ function snapshotOf(
   input: RustStopSnapshotInput,
   text: string,
 ): ReplayDebugSnapshot | undefined {
-  const { reads, hideRoots } = input
+  const { reads, hideRoots, stop } = input
   const [top, ...callers] = reads.frames
   if (!top) return undefined
-  const recorded = new RecordedVariables(reads, hideRoots)
+  const recorded = new RecordedVariables(reads, hideRoots, stop.citedPath)
   const locals = localsScopeOf(reads, recorded)
   const topFrame: RecordedFrame = {
     name: shownText(top.name, hideRoots),

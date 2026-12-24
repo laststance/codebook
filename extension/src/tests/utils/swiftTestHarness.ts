@@ -85,7 +85,7 @@ export async function createSwiftTestHarness(
   await service.repository!.publish({
     bookId: 'prices',
     expectedRevision: 0,
-    key: 'prices-article',
+    key: 'prices',
     document: {
       title: 'Prices',
       summary: 'How a discount cuts a price.',

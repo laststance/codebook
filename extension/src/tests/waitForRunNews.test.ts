@@ -30,7 +30,12 @@ function runThrough(...views: Array<string | RunView>) {
   return { service, seen, lastState: () => seen.at(-1)?.state }
 }
 
-const never = new AbortController().signal
+/** A wait of one chat, as long as it may be, that nobody takes back. */
+const wait = {
+  waitSeconds: 45,
+  signal: new AbortController().signal,
+  reader: {},
+}
 
 // Protects from: a pause that stands for minutes while the chat sleeps, and a chat that reads its run before its own sleep and gives it up.
 test('a waiting read goes on through the build and the start, and ends at the first pause', async () => {
@@ -44,7 +49,7 @@ test('a waiting read goes on through the build and the start, and ends at the fi
   )
 
   // Act
-  await waitForRunNews(service, RUN, 45, never)
+  await waitForRunNews(service, RUN, wait)
 
   // Assert
   assert.equal(lastState(), 'paused')
@@ -66,15 +71,33 @@ test('a waiting read ends when the editor asks the learner, and the next one whe
   })
 
   // Act
-  await waitForRunNews(swift.service, RUN, 45, never)
+  await waitForRunNews(swift.service, RUN, wait)
   const looksUntilAsked = swift.seen.length
-  await waitForRunNews(swift.service, RUN, 45, never)
-  await waitForRunNews(library.service, RUN, 45, never)
+  await waitForRunNews(swift.service, RUN, wait)
+  await waitForRunNews(library.service, RUN, wait)
 
   // Assert
   assert.equal(looksUntilAsked, 1)
   assert.equal(swift.lastState(), 'failed')
   assert.equal(library.seen.length, 2)
+})
+
+// Protects from: a chat that never hears of the dialog because another chat, or its own request that was taken back, heard of it first.
+test('each chat that waits on a run hears of its question', async () => {
+  // Arrange
+  const { service, lastState } = runThrough('confirming')
+  const takenBack = AbortSignal.abort()
+  const secondChat = { ...wait, reader: {} }
+
+  // Act
+  await waitForRunNews(service, RUN, { ...secondChat, signal: takenBack })
+  await waitForRunNews(service, RUN, wait)
+  const startedMs = performance.now()
+  await waitForRunNews(service, RUN, secondChat)
+
+  // Assert
+  assert.equal(lastState(), 'confirming')
+  assert.ok(performance.now() - startedMs < 1_000)
 })
 
 // Protects from: a chat that reads a Chrome extension run over and over while a click is under way, and one that waits for a stop that nobody finishes.
@@ -92,8 +115,8 @@ test('a waiting read goes on while an extension click is under way, and answers 
   })
 
   // Act
-  await waitForRunNews(click.service, RUN, 45, never)
-  await waitForRunNews(failedStop.service, RUN, 45, never)
+  await waitForRunNews(click.service, RUN, wait)
+  await waitForRunNews(failedStop.service, RUN, wait)
 
   // Assert
   assert.equal(click.seen.length, 3)
@@ -110,14 +133,17 @@ test('a waiting read answers at once when the run is ready or is no run, and end
   const request = new AbortController()
 
   // Act
-  await waitForRunNews(ready.service, RUN, 45, never)
-  await waitForRunNews(history.service, 'codebook://node-history', 45, never)
+  await waitForRunNews(ready.service, RUN, wait)
+  await waitForRunNews(history.service, 'codebook://node-history', wait)
   const startedMs = performance.now()
-  await waitForRunNews(slow.service, RUN, 1, never)
+  await waitForRunNews(slow.service, RUN, { ...wait, waitSeconds: 1 })
   const waitedMs = performance.now() - startedMs
-  const wait = waitForRunNews(cancelled.service, RUN, 45, request.signal)
+  const cancelledWait = waitForRunNews(cancelled.service, RUN, {
+    ...wait,
+    signal: request.signal,
+  })
   request.abort()
-  await wait
+  await cancelledWait
 
   // Assert
   assert.equal(ready.seen.length, 1)

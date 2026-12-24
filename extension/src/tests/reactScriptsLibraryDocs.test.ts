@@ -57,7 +57,7 @@ async function readPackaged(relativePath: string): Promise<string> {
 }
 
 // Value: protects=the library section is gated on API 1.35 and states when to declare library, the root-library packageRoot "." and the confirmation wait; fails_when=a sentence a chat needs to declare the route leaves the help; no_claim=that a run succeeds
-test('the react-scripts library help gates on API 1.35 and tells the chat to keep polling confirming', async (context) => {
+test('the react-scripts library help gates on API 1.35 and tells the chat to keep reading while the editor asks', async (context) => {
   // Arrange
   const library = await readLibraryHelp(context)
   // Act / Assert
@@ -73,7 +73,7 @@ test('the react-scripts library help gates on API 1.35 and tells the chat to kee
   )
   assert.ok(
     library.phase.includes(
-      'keep polling the run resource while it reads confirming',
+      'keep reading the run resource with `waitSeconds: 45` while it reads confirming',
     ),
   )
   assert.ok(library.facts.includes('reachedThroughCount'))
@@ -163,7 +163,7 @@ test('the skill, README and AGENTS.md document the react-scripts library route',
   // Act / Assert
   for (const phrase of [
     '`react-scripts-dev` when it reports API 1.35 or later',
-    'keep polling the run resource while it reads `confirming`',
+    'keep reading the run resource (from API 1.62 on with `waitSeconds: 45`) while it reads `confirming`',
     '`publishedCopyLoaded` false',
     'never say a dependency imported it',
   ])

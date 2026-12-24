@@ -149,7 +149,7 @@ test('the bundled skill still opens the Study presentation for a test run', asyn
   // Assert
   assert.match(
     skill,
-    /For a browser or JavaScript test request \(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation before the first application input\./,
+    /For a browser or `node-test` request \(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation before the first application input\./,
   )
 })
 

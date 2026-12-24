@@ -51,7 +51,7 @@
       },
       {
         "type": "codebook-lldb",
-        "label": "Codebook Rust Debugger",
+        "label": "Codebook Rust and Swift Debugger",
         "configurationAttributes": {
           "launch": {
             "required": [
@@ -60,7 +60,7 @@
             "properties": {
               "codebookRustOwner": {
                 "type": "string",
-                "description": "Owned by Codebook's rust-test and rust-bin runs. Start Rust debugging through Codebook rather than launch.json."
+                "description": "Owned by Codebook's rust-test, rust-bin and swift-test runs. Start debugging through Codebook rather than launch.json."
               }
             }
           }
