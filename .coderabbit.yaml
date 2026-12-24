@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 # Review policy follows AGENTS.md and PRODUCT_GOAL.md; the active cycle Issue holds the current state.
 language: ja-JP
+# Values this file leaves out come from the CodeRabbit organization settings.
+inheritance: true
 tone_instructions: >-
   Be concise and evidence-based. Explain the trigger, user impact, and smallest
   useful fix. Write review comments in Japanese; keep suggested code, comments,
