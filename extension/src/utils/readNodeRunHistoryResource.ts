@@ -32,6 +32,7 @@ import { readHistoryResourceTail } from './readHistoryResourceTail'
 import { readJsonPage } from './readJsonPage'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
+import { stopDetailOf } from './stopDetailOf'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /** Creates a pager bound to `service`'s learner-secret snapshot captured before store I/O, or falls back to unmasked {@link readJsonPage} when called directly without a service. */
@@ -200,23 +201,25 @@ export function nodeRunVerdicts(
 }
 
 /**
- * Answers one entry's detail page: the stop restored to its whole snapshot, or the entry; output, request path and redirect location are masked again ({@link maskSavedServerEntries}) so a history saved before the shape rules serves no credential in them.
- * Called by {@link readNodeRunHistoryResource} for `events/<sequence>`; only the restoration of the entries is turned into the coded answer, so another failure keeps its own cause.
+ * Answers one entry's detail page: a stop by its facts and names, or by its whole restored snapshot at the address its first answer gives ({@link stopDetailOf}), or another entry in full; output, request path and redirect location are masked again ({@link maskSavedServerEntries}) so a history saved before the shape rules serves no credential in them.
+ * Called by {@link readNodeRunHistoryResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`; only the restoration of the entries is turned into the coded answer, so another failure keeps its own cause.
  * @param baseUri - The history's resource address.
  * @param studyId - The history's study id.
  * @param entries - The verified journal entries.
  * @param sequence - The entry asked for.
+ * @param wantsSnapshot - Whether the address of the stop's whole debugger state was read.
  * @param page - The page cursor, when the content spans pages.
  * @returns The entry's first or requested page.
- * @throws `EVIDENCE_UNAVAILABLE` when a stop cannot be restored; `NOT_FOUND` when no entry has the sequence.
+ * @throws `EVIDENCE_UNAVAILABLE` when a stop cannot be restored; `NOT_FOUND` when no entry has the sequence, or the entry has no debugger snapshot.
  * @param profile - How the profile restores its entries.
- * @example readEntryDetail('codebook://node-history/a_b', 'a_b', entries, 4, undefined)
+ * @example readEntryDetail('codebook://node-history/a_b', 'a_b', entries, 4, false, undefined)
  */
 function readEntryDetail<Types extends HistoryTypes>(
   baseUri: string,
   studyId: string,
   entries: readonly Types['Entry'][],
   sequence: number,
+  wantsSnapshot: boolean,
   page: string | undefined,
   profile: NodeRunResourceProfile<Types>,
   pageJson: HistoryJsonPager,
@@ -236,7 +239,12 @@ function readEntryDetail<Types extends HistoryTypes>(
       'NOT_FOUND',
       `The history ${studyId} has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  return pageJson(`${baseUri}/events/${sequence}`, entry, page)
+  const detail = stopDetailOf(
+    entry,
+    `${baseUri}/events/${sequence}`,
+    wantsSnapshot,
+  )
+  return pageJson(detail.uri, detail.value, page)
 }
 
 /**
@@ -244,7 +252,7 @@ function readEntryDetail<Types extends HistoryTypes>(
  * Called by {@link readServerHistoryResource} and {@link readScriptHistoryResource} for an id the history repository resolves to their profile.
  * @param store - The workspace's store of the profile.
  * @param studyId - The history's study id.
- * @param suffix - What follows the id in the URI: `events`, `events/through/<n>` with an optional `/pages/…`, `events/<sequence>` with an optional `/pages/…`, `learning-material`, a `pages/…` cursor, or nothing.
+ * @param suffix - What follows the id in the URI: `events`, `events/through/<n>` with an optional `/pages/…`, `events/<sequence>` with an optional `/debugger-snapshot` and `/pages/…`, `learning-material`, a `pages/…` cursor, or nothing.
  * @param profile - How the profile masks, reduces and restores its entries.
  * @param verdicts - States the profile's verdicts from the store's summary and whether the history is sealed.
  * @returns The resource's first or requested page.
@@ -286,16 +294,18 @@ export async function readNodeRunHistoryResource<
       profile,
       pageJson,
     )
-  const detail = /^events\/(\d+)(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
-    suffix ?? '',
-  )
+  const detail =
+    /^events\/(\d+)(\/debugger-snapshot)?(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
+      suffix ?? '',
+    )
   if (detail) {
     return readEntryDetail(
       baseUri,
       studyId,
       history.entries,
       Number(detail[1]),
-      detail[2]?.slice(1),
+      detail[2] !== undefined,
+      detail[3]?.slice(1),
       profile,
       pageJson,
     )

@@ -231,6 +231,7 @@ import { createNodeServerJournal } from './utils/createNodeServerJournal'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { cutTextToFit } from './utils/cutTextToFit'
 import { cutTextToLength } from './utils/cutTextToLength'
+import { declaredInspectionsByStop } from './utils/declaredInspectionsByStop'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeBoundPlace, type BoundPlace } from './utils/describeBoundPlace'
@@ -3518,13 +3519,7 @@ export class StudyService {
   ): string[] {
     const configuration = record.nodePrepared?.configuration
     if (!configuration) return []
-    const declared = [
-      configuration.inspections,
-      ...(configuration.additionalStops ?? []).map(
-        (additional) => additional.inspections,
-      ),
-    ][stop.index]
-    return (declared ?? [])
+    return (declaredInspectionsByStop(configuration)[stop.index] ?? [])
       .filter(
         (inspection) =>
           inspection.required &&

@@ -63,7 +63,7 @@ When linking an observed moment in a later article revision, copy `studyId` from
 
 Separate directly observed facts, source-based inferences and unverified points in the answer. Use connection identifiers only in tool arguments; do not repeat credentials, endpoints or temporary instance IDs in chat prose. If a prerequisite or capability is unavailable, explain the limit and the next normal setup step. The learner alone decides whether an understanding check is complete; never mark one on their behalf.
 
-Bounded evidence resources return `content`, `contentHash`, byte offsets and `nextUri`. Follow each returned `nextUri`, concatenate `content` in order, and parse the completed JSON before claiming that you inspected all facts or saved learning. On a stale page/context error, rediscover the resource and restart reading.
+A stop's first answer is enough: explain its facts; read `debuggerSnapshotUri` only for a value missing or cut short there. Without `nextUri` a resource is complete; else follow it, join `content` in order and parse the JSON before claiming you read it all. On a stale page/context error, rediscover it and restart.
 
 ## DeepWiki generation and update
 

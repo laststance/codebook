@@ -1,11 +1,16 @@
 import { StudyError } from '../errors'
-import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
+import type {
+  NodeTestHistoryEntry,
+  NodeTestHistoryIndex,
+} from '../nodeTestHistorySchemas'
 import type { ResourceContent } from '../resources'
 
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import { readJsonPage } from './readJsonPage'
+import { stopDetailOf } from './stopDetailOf'
+import { unreadNodeTestFacts } from './unreadNodeTestFacts'
 
 /** One test-history entry an agent may cite, in the lean form the events list returns: never the executed source text or a debugger snapshot. */
 type LeanTestEvent = Record<string, unknown> & {
@@ -82,46 +87,63 @@ export function readTestEventsPage(
 }
 
 /**
- * Answers one test-history entry in full (a stop with its frame, its facts and its debugger snapshot, masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}; an output and the result's output tail, masked again by {@link maskSavedOutputEntries}) so a history saved before the shape rules serves no cookie or credential value.
- * Called by {@link readResource} for `events/<sequence>`.
+ * Answers one test-history entry: a stop by its frame, its facts, the declared inspections without a fact ({@link unreadNodeTestFacts}) and its names, or by its whole debugger snapshot at the address its first answer gives ({@link stopDetailOf}), masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}; an output and the result's output tail in full, masked again by {@link maskSavedOutputEntries}; so a history saved before the shape rules serves no cookie or credential value.
+ * Called by {@link readResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`.
  * @param baseUri - `codebook://node-history/<studyId>`.
- * @param studyId - The history's study id.
- * @param entries - The journal entries as stored.
+ * @param history - The verified history, whose header holds the run's declaration.
  * @param sequence - The entry asked for.
+ * @param wantsSnapshot - Whether the address of the stop's whole debugger state was read.
  * @param page - The page cursor, when the entry spans pages.
  * @returns The entry's first or requested page.
- * @throws `NOT_FOUND` when no entry has the sequence.
- * @example readTestEntryDetail('codebook://node-history/a_b', 'a_b', history.entries, 2, undefined)
+ * @throws `NOT_FOUND` when no entry has the sequence, or the entry has no debugger snapshot.
+ * @example readTestEntryDetail('codebook://node-history/a_b', history, 2, false, undefined)
  */
 export function readTestEntryDetail(
   baseUri: string,
-  studyId: string,
-  entries: readonly NodeTestHistoryEntry[],
+  history: Pick<NodeTestHistoryIndex, 'header' | 'entries'>,
   sequence: number,
+  wantsSnapshot: boolean,
   page: string | undefined,
 ): ResourceContent {
+  const { header, entries } = history
   const stored = entries.find((candidate) => candidate.sequence === sequence)
   if (!stored)
     throw new StudyError(
       'NOT_FOUND',
-      `The history ${studyId} has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
+      `The history ${header.studyId} has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  // An output is masked as part of its channel's stream and a result's tail on its own; a stop holds no output.
-  const entry =
-    stored.type === 'stop'
-      ? stored
-      : (maskSavedOutputEntries(entries).find(
-          (candidate) => candidate.sequence === sequence,
-        ) ?? stored)
-  return readJsonPage(
+  const detail = stopDetailOf(
+    maskedTestEntry(stored, header.configuration, entries),
     `${baseUri}/events/${sequence}`,
-    entry.type === 'stop'
-      ? {
-          ...entry,
-          facts: maskSavedFacts(entry.facts),
-          debuggerSnapshot: maskSavedDebugSnapshot(entry.debuggerSnapshot),
-        }
-      : entry,
-    page,
+    wantsSnapshot,
   )
+  return readJsonPage(detail.uri, detail.value, page)
+}
+
+/**
+ * Masks one stored test entry again before its detail is served: a stop by its own facts and snapshot, an output as part of its channel's stream, a result's tail on its own.
+ * Called by {@link readTestEntryDetail}.
+ * @param stored - The entry as stored.
+ * @param configuration - The run's declaration, which names the inspections a stop should have.
+ * @param entries - The whole journal, whose output is masked as one stream per channel.
+ * @returns The masked entry, a stop with the list of its unread inspections.
+ * @example maskedTestEntry(stopEntry, configuration, entries) // => { type: 'stop', …, unavailable: [] }
+ */
+function maskedTestEntry(
+  stored: NodeTestHistoryEntry,
+  configuration: NodeTestHistoryIndex['header']['configuration'],
+  entries: readonly NodeTestHistoryEntry[],
+) {
+  if (stored.type !== 'stop')
+    return (
+      maskSavedOutputEntries(entries).find(
+        (candidate) => candidate.sequence === stored.sequence,
+      ) ?? stored
+    )
+  const masked = {
+    ...stored,
+    facts: maskSavedFacts(stored.facts),
+    debuggerSnapshot: maskSavedDebugSnapshot(stored.debuggerSnapshot),
+  }
+  return { ...masked, unavailable: unreadNodeTestFacts(configuration, masked) }
 }

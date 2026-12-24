@@ -97,7 +97,7 @@ export function nodeServerSaveHelp() {
     route: [
       'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
-      'Read codebook://node-history/<studyId>/events (the study id is runId-bound: nodeServer.historyUri): a lean list of citable events; codebook://node-history/<studyId>/events/<sequence> gives one entry in full.',
+      'Read codebook://node-history/<studyId>/events (the study id is runId-bound: nodeServer.historyUri): a lean list of citable events; codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri.',
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite the request, every stop you explained, the response or request failure, and optionally output.',
       'Read the run resource again: claim a saved replay only when nodeServer.learningCoverage is complete and nodeServer.captureMissing is an empty list.',
     ],

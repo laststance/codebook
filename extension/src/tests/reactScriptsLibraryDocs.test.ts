@@ -163,6 +163,7 @@ test('the skill, README and AGENTS.md document the react-scripts library route',
   // Act / Assert
   for (const phrase of [
     '`react-scripts-dev` when it reports API 1.35 or later',
+    // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added waitSeconds, which stays 1.62 after the current API moved on
     'keep reading the run resource (from API 1.62 on with `waitSeconds: 45`) while it reads `confirming`',
     '`publishedCopyLoaded` false',
     'never say a dependency imported it',

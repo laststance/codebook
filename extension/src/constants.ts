@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.65 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`), and `debuggerSnapshotUri`, and no longer `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. No request states a version, so a client written for an older API gets the 1.65 answers and follows `debuggerSnapshotUri`.
  * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
@@ -67,7 +68,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.62'
+export const API_VERSION = '1.65'
 /** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
 export const EXPLAIN_STOP_BEFORE_CONTINUING =
   'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
@@ -3974,8 +3975,31 @@ export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2
 export const REPOSITORY_ENTRY_PATH_LIMIT_CHARS = 2_048
 export const REPOSITORY_INPUT_LIMIT = 16
 
-/** Maximum UTF-8 payload per explicitly paged evidence read. */
-export const RESOURCE_JSON_PAGE_BYTES = 4096
+/**
+ * The most bytes the `content` of one paged evidence read takes as the answer's JSON writes it, where a quote or a backslash takes two ({@link readJsonPage}).
+ * Why this size: an editor's chat that gets a longer tool answer writes it to a file and shows its model only where that file is, which costs more calls than a second page. The smallest published limit is 8,192 characters (VS Code's Local chat, `github.copilot.chat.agent.largeToolResultsToDisk.thresholdBytes`); VS Code's Copilot harness allows 20,480 bytes (the Copilot SDK's `largeOutput.maxSizeBytes`), Claude Code 50,000 characters and 25,000 tokens with a warning from 10,000 tokens, and Cursor names no number. The 1,536 bytes left below the smallest hold the page's own fields and the copy of its address in the structured result.
+ */
+export const RESOURCE_JSON_PAGE_BYTES = 6_656
+/** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link stopDetailOf}). */
+export const STOP_ANSWER_MINIMUM_API = '1.65'
+/** What API 1.65 changed, said in the server's instructions ({@link createProtocol}) and in the node-test help ({@link readResource}), so a client written for an older API finds the recorded state that left a stop's first answer ({@link stopDetailOf}). */
+export const STOP_ANSWER_SINCE_API_1_65_HELP = `Since API ${STOP_ANSWER_MINIMUM_API} the first answer of a recorded stop (node-stops/<index> of a node-test run, events/<sequence> of a saved history) holds its facts, the names of its frames and locals, and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts, and read debuggerSnapshotUri, which answers the whole recorded state with its values first, only for a value you need that is not among the facts or is cut short.`
+/** The most stack frames the first answer of a stop names, those of the top; the rest stands at its `debuggerSnapshotUri`. */
+export const STOP_ANSWER_MAX_FRAMES = 8
+/** The most locals of the stopped frame the first answer of a stop names. */
+export const STOP_ANSWER_MAX_LOCALS = 40
+/** The most limitation sentences the first answer of a stop repeats. */
+export const STOP_ANSWER_MAX_LIMITATIONS = 8
+/** The longest name, path or sentence the first answer of a stop repeats from the recorded state; a longer one reads {@link STOP_ANSWER_LONG_TEXT}. It is never cut: a cut would leave the beginning of a learner's secret that the mask no longer recognizes. */
+export const STOP_ANSWER_TEXT_LIMIT_CHARS = 320
+/** Stands in a stop's first answer for a text longer than {@link STOP_ANSWER_TEXT_LIMIT_CHARS}. */
+export const STOP_ANSWER_LONG_TEXT = '(long text: see debuggerSnapshotUri)'
+/** Tells a chat, in the first answer of a stop, that this answer is enough and when it is not. */
+export const STOP_ANSWER_READING =
+  'Explain this stop from its facts: this answer is enough. Read debuggerSnapshotUri only for a value you need that is not among the facts, or that is cut short here ({…} or …).'
+/** Tells a chat, at a stop's `debuggerSnapshotUri`, in which order the whole recorded state comes, so it stops reading at the value it came for. */
+export const STOP_SNAPSHOT_READING =
+  "This is the stop's whole recorded state. Its values come first (debuggerSnapshot.variables), the executed source text last: once you have the value you came for, read no further page."
 
 /** Google Chrome's executable inside its macOS application bundle; checked when `codebook.chromeExecutable` is unset on macOS. */
 export const CHROME_MACOS_EXECUTABLE_PATH =

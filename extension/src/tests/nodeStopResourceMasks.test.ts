@@ -26,8 +26,8 @@ async function readPaged(
   return { content: page.content, parsed: JSON.parse(page.content) }
 }
 
-// protects=the live Node test run's stop resource, which the chat reads while the run is paused, serves the Cookie-shaped values of the stop's variables, its facts and its debugger snapshot masked, while a plain fact stays readable; fails_when=the resource answers a variable value, a fact display or a snapshot variable of the stop as captured; no_claim=the capture's own masks (captureReplayDebugSnapshot tests) and a saved history's detail (savedDebugHistoryMasking tests)
-test('the live node-stops resource serves a Cookie-shaped variable, fact and snapshot value masked and keeps a plain fact readable', async () => {
+// protects=the live Node test run's stop, which the chat reads while the run is paused, serves the Cookie-shaped values of its facts masked in the first answer, and those of its variables, facts and debugger snapshot masked at debuggerSnapshotUri, while a plain fact stays readable; fails_when=either address answers a variable value, a fact display or a snapshot variable of the stop as captured; no_claim=the capture's own masks (captureReplayDebugSnapshot tests) and a saved history's detail (savedDebugHistoryMasking tests)
+test('the live node-stops resource serves a Cookie-shaped fact masked in its first answer and a Cookie-shaped variable, fact and snapshot value masked at debuggerSnapshotUri', async () => {
   // Arrange
   const harness = await createHarness()
   const { service } = harness
@@ -38,6 +38,12 @@ test('the live node-stops resource serves a Cookie-shaped variable, fact and sna
     profile: 'node-test',
     nodePrepared: {
       descriptor: { sources: [{ path: SOURCE_PATH }] },
+      configuration: {
+        inspections: [
+          { path: 'cookieHeader', mode: 'value', required: true },
+          { path: 'page', mode: 'value', required: true },
+        ],
+      },
     },
     nodeStops: [
       {
@@ -78,9 +84,20 @@ test('the live node-stops resource serves a Cookie-shaped variable, fact and sna
   service.records.set(RUN_ID, record)
   try {
     // Act
-    const stop = await readPaged(service, service.uri(RUN_ID, 'node-stops/0'))
+    const answer = await readPaged(service, service.uri(RUN_ID, 'node-stops/0'))
+    const stop = await readPaged(
+      service,
+      service.uri(RUN_ID, 'node-stops/0/debugger-snapshot'),
+    )
 
     // Assert
+    assert.equal(answer.content.includes(cookieValue), false)
+    assert.deepEqual(
+      (answer.parsed as { facts: { display: string }[] }).facts.map(
+        (fact) => fact.display,
+      ),
+      [MASK, "'page=2'"],
+    )
     assert.equal(stop.content.includes(cookieValue), false)
     const served = stop.parsed as {
       variables: { name: string; value: string }[]
