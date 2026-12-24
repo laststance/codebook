@@ -941,7 +941,7 @@ test('a Vitest history refuses a journaled withdrawal of its stops and keeps acc
   // Assert
   assert.equal(
     refusal,
-    'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
   )
   assert.equal(writer.appendFailure, undefined)
   assert.equal(writer.entryCount, 1)
@@ -1067,7 +1067,7 @@ test('only a Bun test history can attribute its stops to no test, and never in a
   // Assert
   assert.equal(
     vitestMark,
-    'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
   )
   assert.equal(
     completeSeal,

@@ -1,5 +1,4 @@
 import {
-  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_DIRECTORY,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
@@ -22,7 +21,6 @@ import type {
   NodeTestHistoryTypes,
 } from './nodeTestHistoryTypes'
 import { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
-import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from './nodeTestNativeConstants'
 import { assertNodeLearningCitations } from './utils/assertNodeLearningCitations'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
 import { journaledStopWithdrawal } from './utils/journaledStopWithdrawal'
@@ -32,7 +30,10 @@ import {
   type NodeLearningNeeds,
 } from './utils/listMissingNodeExplanations'
 import { listMissingNodeLearning } from './utils/listMissingNodeLearning'
-import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
+import {
+  headerVersionAllowsUnattributedStops,
+  nodeTestHistoryHeaderVersionOf,
+} from './utils/nodeTestHistoryHeaderVersion'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { NODE_TEST_SCAN_RULES } from './utils/recordingJournalScan'
 
@@ -85,7 +86,7 @@ function explainedStopCountOf(
 }
 
 /**
- * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun (header 3) or Node-native (header 4) test history that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
+ * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun (header 3) or Node-native (header 4 or 5) test history that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
  * @param seal - The history's seal.
  * @param header - The history's header.
  * @param stopCount - How many stops the verified entries hold.
@@ -97,9 +98,9 @@ function assertUnattributedStopsMark(
   header: NodeTestHistoryHeader,
   stopCount: number,
 ): void {
-  const supportsUnattributed =
-    header.version === NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION ||
-    header.version === NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION
+  const supportsUnattributed = headerVersionAllowsUnattributedStops(
+    header.version,
+  )
   if (
     seal.unattributedStops &&
     (seal.status !== 'partial' || !supportsUnattributed || stopCount === 0)

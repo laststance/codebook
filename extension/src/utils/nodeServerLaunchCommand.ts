@@ -40,7 +40,7 @@ function journalPath(workspace: string, path: string): string {
  * Builds the program and arguments one owned server or script process runs; called by `launchNodeServer` before the spawn (`shell: false`).
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry> [scriptArgs...]`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks; any bounded `scriptArgs` follow the verified `<entry>` verbatim so Node passes them to `process.argv.slice(2)` with zero option injection
+ * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [declared flags and conditions] [--import <request-context preload>] [--import <tsx loader>] [--import <declared module>...] [<library hook>] <entry> [scriptArgs...]`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks; any bounded `scriptArgs` follow the verified `<entry>` verbatim so Node passes them to `process.argv.slice(2)` with zero option injection
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -67,12 +67,17 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
       // V8's baseline compiler is off before any other module loads: Node runs `--require` preloads before `--import` modules. It is a CommonJS preload and no V8 option of the command line, so a plain CommonJS entry keeps Node's synchronous start, which an `--import` would change; the switch then removes this pair from `process.execArgv`, so the application's code and the children it starts from it never see the extension's path.
       '--require',
       BASELINE_TIER_OFF_PRELOAD,
+      ...(launch.nodeOptions?.flags ?? []),
       // Codebook's request-context preload loads before the repository's own loader and code, so they already run with it.
       ...(launch.requestContextPreload
         ? ['--import', launch.requestContextPreload]
         : []),
       ...(launch.loader.kind === 'tsx' ? ['--import', launch.loader.url] : []),
-      // The library's resolve hook loads after the tsx loader, which stays first.
+      ...(launch.nodeOptions?.imports ?? []).flatMap(({ url }) => [
+        '--import',
+        url,
+      ]),
+      // The library's resolve hook loads last, so it redirects before any loader of the project resolves.
       ...(launch.libraryArguments ?? []),
       launch.entry,
       // Bounded script CLI arguments always follow the verified `<entry>` so Node treats every token verbatim as script argv (`shell: false`).
@@ -84,7 +89,7 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
 /**
  * The launch facts the start journal records, with every path written relative to the workspace and raw `scriptArgs` omitted (recording only `scriptArgCount` when non-empty); called by `launchNodeServer` for `node-server.started`.
  * @param launch - The resolved launch.
- * @returns The journaled arguments (ending at `<entry>`), optional `scriptArgCount`, folder, loader and runtime release (`nodeVersion` for node and tsx, `bunVersion` for Bun).
+ * @returns The journaled arguments (ending at `<entry>`), optional `scriptArgCount` and `nodeOptions` (the declared words), folder, loader and runtime release (`nodeVersion` for node and tsx, `bunVersion` for Bun).
  * @example journaledLaunchOf(bunLaunch) // => { args: ['--no-install', '--preload', '<inspector-bootstrap>', 'src/index.ts'], cwd: '.', loader: 'bun', bunVersion: '1.4.5' }
  */
 export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
@@ -111,6 +116,7 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
       // The journal names Codebook's own preloads by their role.
       '--require',
       BASELINE_TIER_OFF_JOURNAL_NAME,
+      ...(launch.nodeOptions?.flags ?? []),
       // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
       ...(launch.requestContextPreload
         ? ['--import', '<request-context-preload>']
@@ -118,11 +124,16 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
       ...(launch.loader.kind === 'tsx'
         ? ['--import', journalPath(launch.workspace, launch.loader.path)]
         : []),
+      ...(launch.nodeOptions?.imports ?? []).flatMap(({ path }) => [
+        '--import',
+        journalPath(launch.workspace, path),
+      ]),
       ...(launch.libraryArguments ? ['--import', '<library-hook>'] : []),
       // Raw `scriptArgs` are intentionally omitted from the start journal to prevent leaking sensitive CLI argument values.
       entry,
     ],
     ...(scriptArgCount > 0 ? { scriptArgCount } : {}),
+    ...(launch.nodeOptions ? { nodeOptions: launch.nodeOptions.words } : {}),
     cwd,
     loader:
       launch.loader.kind === 'tsx'

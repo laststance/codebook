@@ -114,7 +114,7 @@ function describeScriptEnd(
 }
 
 /**
- * Words one Saved studies row of a script history: it leads with the saved learning title (else the question), then `Script replay · <entry> → <end> · <k> of <m> stops`, then its status, so two replays of one script are told apart by what they explain. A partial run is a row like a complete one, with its missing parts named by the status.
+ * Words one Saved studies row of a script history: it leads with the saved learning title (else the question), then `Script replay · <entry> → <end> · <k> of <m> stops` (`<entry> with node <options>` for a run that declared Node options), then its status, so two replays of one script are told apart by what they explain. A partial run is a row like a complete one, with its missing parts named by the status.
  * Called by the Study workspace for each script history of the library and by the notices that name one.
  * @param summary - The history's summary as the library reads it.
  * @returns The row's outcome text.
@@ -124,5 +124,6 @@ export function describeScriptReplayRow(
   summary: NodeScriptHistorySummary,
 ): string {
   const end = describeScriptEnd(summary)
-  return `${summary.title ?? summary.question} · Script replay · ${summary.entry}${end ? ` → ${end}` : ''} · ${summary.reachedStopCount} of ${summary.declaredStopCount} stops · ${describeServerRowStatus(summary)}`
+  const options = summary.nodeOptions ? ` with node ${summary.nodeOptions}` : ''
+  return `${summary.title ?? summary.question} · Script replay · ${summary.entry}${options}${end ? ` → ${end}` : ''} · ${summary.reachedStopCount} of ${summary.declaredStopCount} stops · ${describeServerRowStatus(summary)}`
 }

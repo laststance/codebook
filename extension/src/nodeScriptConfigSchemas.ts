@@ -2,7 +2,11 @@ import { z } from 'zod'
 
 import { REPOSITORY_CONFIG_LIMIT_BYTES } from './constants'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
-import { nodeScriptLoaderSchema } from './nodeLaunchSchemas'
+import {
+  addNodeOptionsLoaderIssue,
+  nodeScriptLoaderSchema,
+} from './nodeLaunchSchemas'
+import { nodeOptionsSchema } from './nodeOptionsSchema'
 import {
   NODE_SCRIPT_ARG_MAX_CHARS,
   NODE_SCRIPT_ARGS_MAX_BYTES,
@@ -66,11 +70,13 @@ function addNodeScriptConfigurationIssues(
     args?: readonly string[]
     loader?: 'tsx' | 'node' | 'bun'
     library?: unknown
+    nodeOptions?: unknown
   },
   context: z.RefinementCtx,
 ): void {
   // Every requested stop needs a concrete value; type-only output cannot prove runtime state.
   addStopInspectionIssues(configuration, context)
+  addNodeOptionsLoaderIssue(configuration, context)
   // `library` redirects imports via Node's `--import` `module.registerHooks`, which Bun does not support.
   if (configuration.loader === 'bun' && configuration.library !== undefined) {
     context.addIssue({
@@ -100,7 +106,7 @@ function addNodeScriptConfigurationIssues(
 
 /**
  * Bounds one Node or Bun script run before anything is spawned: the repository's own script entry (run once by Node 24+ through `tsx` or native `loader: "node"`, or on Bun 1.5.0+ with explicit `loader: "bun"`), optional bounded script CLI `args`, optional checked-out `library` (Node/tsx only; refused with `loader: "bun"`), and the stops with their inspections.
- * No port, request, environment or runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
+ * No port, request, environment or free runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] [--import <the repository's tsx>] [--import <declared module>...] [--import <library hook>] <entry> [args...]` ({@link nodeOptionsSchema}) or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
  * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), explicit `loader: "bun"` is accepted on JS/TS entries without `library`, and entries beginning with `-` stay refused.
  * Parsed by the node-script start.
  *
@@ -130,6 +136,7 @@ export const nodeScriptConfigSchema = z
       .describe(
         'Optional bounded CLI arguments passed verbatim after the entry file (never through a shell; at most 32 strings, 1,024 chars each, 8,192 UTF-8 bytes total, no NUL or ASCII control characters). Raw argument values stay in memory and are omitted from persisted replay headers and the start journal.',
       ),
+    nodeOptions: nodeOptionsSchema.optional(),
     library: libraryDeclarationSchema.optional(),
     source: repositorySourceStopSchema,
     inspections: nodeTestStopInspectionsSchema,

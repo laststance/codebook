@@ -52,6 +52,7 @@ export function createProductNodeScriptRunDependencies(input: {
         configuration,
         resolveBun ?? resolveBunScriptRuntime,
         bunBootstrap ?? BUN_SCRIPT_BOOTSTRAP,
+        input.node.executable,
       ),
     resolveStops: resolveNodeServerStops,
     launch: launchNodeServer,

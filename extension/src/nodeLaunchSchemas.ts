@@ -7,6 +7,7 @@ import {
   NODE_SCRIPT_BUN_MINIMUM_VERSION,
   NODE_SERVER_PORT_MAX,
   NODE_SERVER_PORT_MIN,
+  START_OPTIONS_API,
 } from './constants'
 import { repositoryPathSchema } from './sourceSchemas'
 
@@ -14,8 +15,8 @@ import { repositoryPathSchema } from './sourceSchemas'
 
 /** The entry files node runs: TypeScript ones through the repository's own tsx, JavaScript ones directly. */
 const ENTRY_EXTENSION = /\.(?:ts|mts|cts|js|mjs|cjs)$/
-/** The entry extensions that need tsx, since plain node runs JavaScript only. */
-const TYPESCRIPT_ENTRY_EXTENSION = /\.(?:ts|mts|cts)$/
+/** The TypeScript entry extensions, which run through tsx unless `loader: "node"` is declared. */
+export const TYPESCRIPT_ENTRY_EXTENSION = /\.(?:ts|mts|cts)$/
 const PORT_EXPECTATION = `expected an integer from ${NODE_SERVER_PORT_MIN} to ${NODE_SERVER_PORT_MAX}, the port the server's own code listens on.`
 
 /** The entry file of a repository Node run, shared by the node-server, node-script and `apiServer` declarations. */
@@ -43,7 +44,7 @@ export const nodePackageRootSchema = nodePackageFolderSchema
     'The folder the process runs in, relative to the repository: "." or a package folder such as "apps/api".',
   )
 
-/** How node runs the entry (`tsx` or `node`) for `node-server` and `apiServer`; refuses `loader: "node"` on TypeScript entries via {@link addNodeLoaderIssue}. */
+/** How node runs the entry (`tsx` or `node`) for `apiServer`; refuses `loader: "node"` on TypeScript entries via {@link addNodeLoaderIssue}. */
 export const nodeLoaderSchema = z
   .enum(['tsx', 'node'])
   .optional()
@@ -76,7 +77,7 @@ export const nodeServerLoaderSchema = z
   .enum(['tsx', 'node', 'bun'])
   .optional()
   .describe(
-    `How the server runs its entry: "tsx" through the repository's own tsx, "node" for a JavaScript entry, "bun" on the Bun runtime (API ${BUN_LOADER_API}; Bun ${BUN_MINIMUM_VERSION} or later on the PATH or in ~/.bun/bin). Defaults from the entry's extension; "bun" is used only when declared.`,
+    `How the server runs its entry: "tsx" through the repository's own tsx, "node" for a JavaScript entry or, declared for a TypeScript one (API ${START_OPTIONS_API}), Node 24's own type stripping or a module of nodeOptions.imports, "bun" on the Bun runtime (API ${BUN_LOADER_API}; Bun ${BUN_MINIMUM_VERSION} or later on the PATH or in ~/.bun/bin). Defaults from the entry's extension; "bun" is used only when declared.`,
   )
 
 /**
@@ -93,9 +94,9 @@ export const nodeServerPortSchema = z
   )
 
 /**
- * Refuses a TypeScript entry declared with the plain `node` loader, which runs JavaScript only on `node-server` and `apiServer`.
+ * Refuses a TypeScript entry declared with the plain `node` loader, which runs JavaScript only on `apiServer`.
  *
- * Called from the `superRefine` of {@link nodeServerConfigSchema} and the `apiServer` declaration; `node-script` allows explicit `loader: "node"` on `.ts`/`.mts`/`.cts` via Node 24+ native type stripping instead.
+ * Called from the `superRefine` of the `apiServer` declaration; `node-server` and `node-script` allow explicit `loader: "node"` on `.ts`/`.mts`/`.cts` via Node 24+ native type stripping instead.
  *
  * @param configuration - The parsed entry and optional loader.
  * @param context - The refinement context that receives the issue at `loader`.
@@ -113,6 +114,28 @@ export function addNodeLoaderIssue(
       path: ['loader'],
       message:
         'expected "tsx" for a TypeScript entry; plain node runs JavaScript entries only.',
+    })
+}
+
+/**
+ * Refuses `nodeOptions` beside `loader: "bun"`: they are start options of Node, and Bun would ignore or refuse them.
+ *
+ * Called from the `superRefine` of the node-server and node-script configurations.
+ *
+ * @param configuration - The parsed loader and Node options.
+ * @param context - The refinement context that receives the issue at `nodeOptions`.
+ * @example addNodeOptionsLoaderIssue({ loader: 'bun', nodeOptions: { imports: ['tsx'] } }, context) // adds an issue at ['nodeOptions']
+ */
+export function addNodeOptionsLoaderIssue(
+  configuration: { loader?: NodeRunLoader | undefined; nodeOptions?: unknown },
+  context: z.RefinementCtx,
+): void {
+  if (configuration.loader === 'bun' && configuration.nodeOptions !== undefined)
+    context.addIssue({
+      code: 'custom',
+      path: ['nodeOptions'],
+      message:
+        'expected no nodeOptions with loader "bun": they are start options of Node.',
     })
 }
 

@@ -284,18 +284,16 @@ test('a node-server entry is a script inside its package root that node cannot r
   assert.deepEqual(acceptedExtensions, [true, true, true, true, true, true])
 })
 
-test('a TypeScript node-server entry cannot be declared to run with plain node', () => {
-  // protects: the loader rule; fails_when: a .ts entry with loader node parses; no_claim: node's own type stripping.
+test('a TypeScript node-server entry runs on plain node only when that is declared', () => {
+  // protects: a server of a project without tsx (`node server.ts`), and every other declaration keeping the repository's tsx; fails_when: loader node on a .ts entry is refused, or becomes the default; no_claim: node's own type stripping (nodeStartOptions.test.ts runs it).
   // Arrange
   const declaration = { ...minimalGetDeclaration(), loader: 'node' }
   // Act
-  const result = nodeServerConfigSchema.safeParse(declaration)
+  const declared = nodeServerConfigSchema.parse(declaration)
+  const byDefault = nodeServerConfigSchema.parse(minimalGetDeclaration())
   // Assert
-  assert.equal(result.success, false)
-  assert.deepEqual(
-    result.error?.issues.map((issue) => issue.path.join('.')),
-    ['loader'],
-  )
+  assert.equal(declared.loader, 'node')
+  assert.equal(byDefault.loader, 'tsx')
 })
 
 test('a node-server declaration has no command, environment or arbitrary adapter', () => {

@@ -30,6 +30,7 @@ import {
 } from './nodeScriptLearningSchemas'
 import { evaluateNodeScriptCapture } from './utils/evaluateNodeScriptCapture'
 import { evaluateNodeScriptLearning } from './utils/evaluateNodeScriptLearning'
+import { nodeOptionWords } from './utils/nodeOptionWords'
 import {
   acceptNodeScriptEntry,
   newNodeServerJournalProgress,
@@ -73,6 +74,9 @@ function emptyNodeScriptSummary(
     verification: 'unavailable',
     question: header.question,
     entry: header.entry,
+    ...('nodeOptions' in header
+      ? { nodeOptions: nodeOptionWords(header.nodeOptions).join(' ') }
+      : {}),
     declaredStopCount: header.declaredStops.length,
     reachedStopCount: 0,
     stopCount: 0,
@@ -107,13 +111,14 @@ export const nodeScriptStorageDescriptor: HistoryStorageDescriptor<NodeScriptHis
       nodeScriptLearningMaterialSchema,
       nodeScriptLearningMaterialContentSchema,
     ),
-    // A Bun script header uses format 4; a Node/tsx header with positive `argCount` uses format 3 (optionally with `library`); a run with `library` and no args uses format 2; every other run keeps format 1, which older versions read.
+    // A Bun script header uses format 4; a Node/tsx header with `nodeOptions` uses format 5; one with positive `argCount` uses format 3 (optionally with `library`); a run with `library` and no args uses format 2; every other run keeps format 1, which older versions read.
     stampHeader: (input) => ({
       ...input,
       formatVersion: nodeScriptHistoryHeaderFormatOf({
         loader: input.loader,
         library: 'library' in input ? input.library : undefined,
         argCount: 'argCount' in input ? input.argCount : undefined,
+        nodeOptions: 'nodeOptions' in input ? input.nodeOptions : undefined,
       }),
     }),
     parseHeader: (value) => nodeScriptHistoryHeaderSchema.parse(value),

@@ -14,6 +14,7 @@ type NodeScriptRefusalReason =
   | 'outside-package'
   | 'node-modules'
   | 'args-preview-too-long'
+  | 'node-options'
   | 'source-refused'
   | BunScriptRefusalReason
 
@@ -47,6 +48,7 @@ function refuseNodeScriptSource(
  * @example reasonOfNodeServerRefusal("node-server's stop 2 (a.ts) is not a file …") // => 'stop-file'
  */
 function reasonOfNodeServerRefusal(message: string): NodeScriptRefusalReason {
+  if (message.startsWith("node-server's nodeOptions ")) return 'node-options'
   if (/packageRoot .* is not a folder/.test(message)) return 'package-root'
   if (/entry .* is not a file inside packageRoot/.test(message)) return 'entry'
   if (/node-server's stop \d+/.test(message)) return 'stop-file'

@@ -44,7 +44,14 @@ export function createProductNodeServerRunDependencies(input: {
     node: input.node,
     createDebugger: createVscodeNodeServerDebugger,
     // A node or tsx server imports Codebook's request-context preload first, so each stop is tied to the request whose handling reached it.
-    resolveLaunch: resolveNodeServerRunLaunch,
+    resolveLaunch: (workspace, configuration) =>
+      resolveNodeServerRunLaunch(
+        workspace,
+        configuration,
+        undefined,
+        undefined,
+        input.node.executable,
+      ),
     resolveStops: resolveNodeServerStops,
     assertPortFree: ({ port, signal }): Promise<void> =>
       assertNodeServerPortFree({ port, signal, findPortOccupant }),

@@ -109,10 +109,18 @@ test('the header schema accepts every format for its own run and refuses a Bun r
 test('the header format of a configuration follows its loader and signIn', () => {
   // Arrange / Act
   const formats = [
-    nodeServerHistoryHeaderFormatOf({ loader: 'tsx' }),
-    nodeServerHistoryHeaderFormatOf({ loader: 'node', signIn: {} }),
-    nodeServerHistoryHeaderFormatOf({ loader: 'bun' }),
-    nodeServerHistoryHeaderFormatOf({ loader: 'bun', signIn: {} }),
+    nodeServerHistoryHeaderFormatOf({ entry: 'a.ts', loader: 'tsx' }),
+    nodeServerHistoryHeaderFormatOf({
+      entry: 'a.js',
+      loader: 'node',
+      signIn: {},
+    }),
+    nodeServerHistoryHeaderFormatOf({ entry: 'a.ts', loader: 'bun' }),
+    nodeServerHistoryHeaderFormatOf({
+      entry: 'a.ts',
+      loader: 'bun',
+      signIn: {},
+    }),
   ]
   // Assert
   assert.deepEqual(formats, [2, 3, 4, 5])

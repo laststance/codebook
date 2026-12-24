@@ -7,6 +7,7 @@ import {
   REPOSITORY_CONFIG_LIMIT_BYTES,
   START_OPTIONS_API,
 } from './constants'
+import { nodeOptionsSchema } from './nodeOptionsSchema'
 import {
   NODE_NATIVE_TEST_API,
   NODE_NATIVE_TEST_FILE_PATTERN,
@@ -199,6 +200,7 @@ export const nodeTestConfigSchema = z
     config: vitestConfigSchema.optional(),
     project: vitestProjectSchema.optional(),
     packageRoot: vitestPackageRootSchema.optional(),
+    nodeOptions: nodeOptionsSchema.optional(),
     testName: testTitleSchema
       .optional()
       .describe(
@@ -226,6 +228,16 @@ export const nodeTestConfigSchema = z
       context,
     )
     addVitestOptionIssues(configuration, context)
+    // Vitest and Bun start their own processes: only `node --test` takes the options of the package's command.
+    if (
+      configuration.nodeOptions !== undefined &&
+      configuration.adapter !== 'node-native'
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['nodeOptions'],
+        message: 'nodeOptions is only supported with adapter "node-native".',
+      })
     // One citation names its test once; the retired field only remains for saved histories.
     if (
       configuration.testName !== undefined &&

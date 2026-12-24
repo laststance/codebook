@@ -14,6 +14,8 @@ import {
   NODE_SERVER_HISTORY_MAX_STOPS,
   NODE_SERVER_HISTORY_BUN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   NODE_SERVER_PROFILE,
@@ -69,13 +71,15 @@ export const nodeRunSourceHashesSchema = z
  */
 export const nodeServerHistoryHeaderSchema = z
   .strictObject({
-    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both.
+    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both, 6 for `nodeOptions` or a TypeScript entry on plain Node and 7 for that with `signIn`.
     formatVersion: z.union([
       z.literal(NODE_SERVER_HISTORY_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_BUN_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION),
     ]),
     profile: z.literal(NODE_SERVER_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -106,7 +110,7 @@ export const nodeServerHistoryHeaderSchema = z
       (value.formatVersion === NODE_SERVER_HISTORY_FORMAT_VERSION &&
         nodeServerHistoryHeaderFormatOf(value.configuration) ===
           NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
-    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, and only to them.',
+    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, 6 to one with nodeOptions or a TypeScript entry on plain Node and 7 to that with signIn, and only to them.',
   )
 
 const stopSource = z.strictObject({

@@ -18,8 +18,10 @@ import {
   NODE_SERVER_REQUEST_BODY_LIMIT_BYTES,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
+  START_OPTIONS_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
+import { nodeOptionsHelp } from './nodeOptionsHelp'
 import { nodeServerConfigSchema } from './nodeServerConfigSchemas'
 import { nodeServerSaveHelp } from './nodeServerSaveHelp'
 import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
@@ -184,7 +186,7 @@ const NODE_SERVER_ATTRIBUTION_HELP = [
 const NODE_SERVER_CODES: readonly { code: ErrorCode; when: string }[] = [
   {
     code: 'NODE_SERVER_SOURCE_REFUSED',
-    when: `start: packageRoot, entry, a stop's file or the repository's own tsx is missing or is not a real path inside the opened repository, or a declared loader bun finds no Bun ${BUN_MINIMUM_VERSION} or later (${BUN_LOOKUP_DESCRIPTION}), or one that does not answer`,
+    when: `start: packageRoot, entry, a stop's file or the repository's own tsx is missing or is not a real path inside the opened repository, a declared nodeOptions import does not resolve to a file inside it (the message names the import), or a declared loader bun finds no Bun ${BUN_MINIMUM_VERSION} or later (${BUN_LOOKUP_DESCRIPTION}), or one that does not answer`,
   },
   {
     code: 'PORT_UNAVAILABLE',
@@ -256,7 +258,7 @@ export function nodeServerHelp() {
     profile: NODE_SERVER_PROFILE,
     entry:
       API_SERVER_PAGE_ROUTE_RULE +
-      " Use codebook_start with profile node-server and one stable key to run the repository's own Node HTTP server, send one declared request, and stop in the route-handler source. Select the exact retained book revision/node that cites every stop, the server's entry file and the port its own code listens on. Codebook starts only `node --require <Codebook's baseline switch> --import <Codebook's request-context preload> [--import <the repository's tsx>] <entry>` in packageRoot, or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` when the configuration declares loader bun (API 1.46 or later; see bun): no command, environment, port assignment or node option can be declared.",
+      " Use codebook_start with profile node-server and one stable key to run the repository's own Node HTTP server, send one declared request, and stop in the route-handler source. Select the exact retained book revision/node that cites every stop, the server's entry file and the port its own code listens on. Codebook starts only `node --require <Codebook's baseline switch> [declared nodeOptions] --import <Codebook's request-context preload> [--import <the repository's tsx>] <entry>` in packageRoot, or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` when the configuration declares loader bun (API 1.46 or later; see bun): no command, environment or port assignment can be declared, and of Node's own options only those of nodeOptions (see nodeOptions).",
     configurationSchema: z.toJSONSchema(nodeServerConfigSchema, {
       io: 'input',
     }),
@@ -275,11 +277,12 @@ export function nodeServerHelp() {
     ],
     save: nodeServerSaveHelp(),
     bun: NODE_SERVER_BUN_HELP,
+    nodeOptions: nodeOptionsHelp('entry'),
     signIn: NODE_SERVER_SIGN_IN_HELP,
     attribution: NODE_SERVER_ATTRIBUTION_HELP,
     samples: NODE_SERVER_HELP_SAMPLES,
     supportedShape: [
-      "The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node`, optionally through the repository's own tsx (loader tsx for TypeScript, the default for a TypeScript entry; node for JavaScript), or on Bun when the declaration says loader bun (read bun below).",
+      `The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by \`node\`, optionally through the repository's own tsx (loader tsx for TypeScript, the default for a TypeScript entry; node for JavaScript), or on Bun when the declaration says loader bun (read bun below). Since API ${START_OPTIONS_API} loader "node" also runs a TypeScript entry: by Node 24's own type stripping, which takes erasable syntax only and no extensionless relative import, or through a loader module of the project that nodeOptions.imports names.`,
       "The server's environment is its own .env file plus Codebook's allowlist (PATH, HOME, locale and certificate variables); NODE_ENV is unset, so the server's own default applies. Codebook never reads or writes a .env file and never sets PORT.",
       'No watch mode and no process manager: the process Codebook starts is the one that must listen. A listener in a forked or cluster child, or in a foreign process, is refused as LISTENER_NOT_OWNED.',
       'A server bound to 0.0.0.0 or :: is accepted; Codebook sends its request to loopback (127.0.0.1, then ::1) only.',

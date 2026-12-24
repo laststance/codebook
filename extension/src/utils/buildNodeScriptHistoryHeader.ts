@@ -1,4 +1,5 @@
 import { MAX_EXPLANATION_CHARS } from '../constants'
+import type { NodeOptionsDeclaration } from '../nodeOptionsSchema'
 import type {
   NodeScriptHistoryHeader,
   NodeScriptHistoryHeaderDraft,
@@ -24,13 +25,15 @@ export type NodeScriptHistoryHeaderInput = {
   library?: NodeScriptHistoryLibrary
   /** Number of bounded CLI arguments declared for the run (API 1.55); omitted when `0` or `undefined` so plain no-arg runs stay on format 1 (or format 2 with `library`), and a positive count stamps format 3 while raw argument values stay strictly in memory. */
   argCount?: number
+  /** The declared start options of Node (API 1.64); their presence makes the history format 5. */
+  nodeOptions?: NodeOptionsDeclaration
 }
 
 /**
- * Builds the header a node-script history starts with: the run's identity, the script (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision, the hashes of the declared sources, and optionally `library` and/or positive `argCount` (never raw CLI `args`). It has no request.
+ * Builds the header a node-script history starts with: the run's identity, the script (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision, the hashes of the declared sources, and optionally `library`, `nodeOptions` and/or positive `argCount` (never raw CLI `args`). It has no request.
  * Called by {@link startNodeScriptHistory} just before the history starts.
  * @param input - The run's identity and prepared script.
- * @returns The header without its `formatVersion`, which the store stamps: format 4 when `loader === 'bun'`, else format 3 when `argCount > 0`, else format 2 when `library` is declared, else format 1.
+ * @returns The header without its `formatVersion`, which the store stamps: format 4 when `loader === 'bun'`, else format 5 when `nodeOptions` is declared, else format 3 when `argCount > 0`, else format 2 when `library` is declared, else format 1.
  * @example buildNodeScriptHistoryHeader(input).entry // => 'scripts/seed.mjs'
  */
 export function buildNodeScriptHistoryHeader(
@@ -55,5 +58,8 @@ export function buildNodeScriptHistoryHeader(
     ...(input.argCount !== undefined && input.argCount > 0
       ? { argCount: input.argCount }
       : {}),
+    ...(input.nodeOptions === undefined
+      ? {}
+      : { nodeOptions: input.nodeOptions }),
   }
 }

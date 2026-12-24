@@ -19,8 +19,10 @@ import {
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
+  START_OPTIONS_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
+import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_SCRIPT_ARG_MAX_CHARS,
   NODE_SCRIPT_ARGS_MAX_BYTES,
@@ -108,11 +110,11 @@ const NODE_SCRIPT_HELP_SAMPLES = {
 const NODE_SCRIPT_CODES: readonly { code: ErrorCode; when: string }[] = [
   {
     code: 'NODE_SCRIPT_SOURCE_REFUSED',
-    when: `start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry using loader tsx has no usable repository tsx (tsx-missing; declare loader "node" explicitly for erasable TypeScript on Node 24+ without tsx, or loader "bun" for Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+), a Bun run lacks a usable Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ executable (bun-missing, bun-too-old, bun-unusable), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), the complete redacted CLI args preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters (args-preview-too-long), or a sentence is not classified (source-refused)`,
+    when: `start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry using loader tsx has no usable repository tsx (tsx-missing; declare loader "node" explicitly for erasable TypeScript on Node 24+ without tsx, or loader "bun" for Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+), a Bun run lacks a usable Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ executable (bun-missing, bun-too-old, bun-unusable), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), a declared nodeOptions import does not resolve to a file inside the repository or Node does not know a declared option (node-options), the complete redacted CLI args preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters (args-preview-too-long), or a sentence is not classified (source-refused)`,
   },
   {
     code: 'INVALID_CONFIGURATION',
-    when: `start: the strict schema refuses the declaration, for a port, request, environment or node option, an unsupported loader, combining library with loader "bun", or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
+    when: `start: the strict schema refuses the declaration, for a port, request, environment or a Node option outside nodeOptions, an unsupported loader, nodeOptions or combining library with loader "bun", or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
   },
   {
     code: 'BUSY',
@@ -249,9 +251,9 @@ export function nodeScriptHelp() {
     minimumApi: NODE_SCRIPT_MINIMUM_API,
     minimumExtension: NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
     entry:
-      "Use codebook_start with profile node-script and one stable key to run the repository's own Node or Bun script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` (or, with explicit `loader: \"bun\"` since API " +
+      "Use codebook_start with profile node-script and one stable key to run the repository's own Node or Bun script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [declared nodeOptions] [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` (or, with explicit `loader: \"bun\"` since API " +
       NODE_SCRIPT_BUN_MINIMUM_API +
-      ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command, environment or runtime option can be declared. Optional bounded script `args` (since API ' +
+      ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command or environment can be declared, and of the options of Node only those of nodeOptions (see nodeOptions). Optional bounded script `args` (since API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
       ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything is spawned.',
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
@@ -271,6 +273,7 @@ export function nodeScriptHelp() {
     ],
     save: nodeScriptSaveHelp(),
     library: nodeScriptLibraryHelp(),
+    nodeOptions: nodeOptionsHelp('entry'),
     samples: NODE_SCRIPT_HELP_SAMPLES,
     supportedShape: [
       'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node` (optionally through the repository\'s own tsx) or, when `loader: "bun"` is declared explicitly, by `bun`. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +
@@ -288,7 +291,9 @@ export function nodeScriptHelp() {
       NODE_SCRIPT_BUN_MINIMUM_API +
       '), optionally followed by literal script arguments (`args`, API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
-      '), or a file the learner names. A script with runtime options before `<file>`, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent a runtime option or unrequested argument.',
+      '), or a file the learner names. Runtime options before `<file>` are declared as nodeOptions (API ' +
+      START_OPTIONS_API +
+      ') when that section lists them. A script with any other runtime option, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent a runtime option or unrequested argument.',
     end: {
       field:
         'nodeScript.end: { kind: "exited" | "signal" | "stopped" | "limit", exitCode?, signal?, exitUnknown?, limit?, stopsReached, stopsNeverReached, captureBudgetExhausted?, stopsNotObserved?, groupNotSignalled?, output: { tail, truncated } }',
@@ -317,7 +322,7 @@ export function nodeScriptHelp() {
       'A refusal before the spawn and a declined confirmation end the run with an error and no end; sideEffects is none.',
     ],
     limits: [
-      `One run of the repository's own script with optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} chars each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no control chars); no runtime options, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).`,
+      `One run of the repository's own script with optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} chars each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no control chars) and nodeOptions; no other runtime option, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).`,
       `The script's running time outside pauses is bounded at ${secondsOf(NODE_SCRIPT_RUN_TIMEOUT_MS)} s; pauses do not count. The shared run deadline is ${secondsOf(REPOSITORY_RUN_TIMEOUT_MS)} s (pauses count) and a pause longer than ${secondsOf(REPOSITORY_PAUSE_HOLD_TIMEOUT_MS)} s ends the run (PAUSE_HOLD_EXPIRED); a continuation answer waits at most about ${secondsOf(ACTIVE_TIMEOUT_MS).toFixed(0)} s and then reports the latest state, which you read again.`,
       `At most ${CONFIGURED_OBSERVATION_LIMIT} stops and ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} captured pauses per run.`,
       'The script does what it does: a run really changes whatever the script changes. The learner confirms each run in the editor; Replay never runs the script again.',

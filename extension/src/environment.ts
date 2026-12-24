@@ -1011,6 +1011,14 @@ export async function createEnvironment(
         const plan = await planNodeNativeTestExecution({
           root,
           testFile,
+          ...(configuration.nodeOptions
+            ? {
+                nodeOptions: {
+                  declared: configuration.nodeOptions,
+                  readNode: configuredNodeExecutable,
+                },
+              }
+            : {}),
           signal: control.signal,
         }).catch((error: unknown) => {
           assertNodeNativeTestPreparationActive(control, configuration.testFile)

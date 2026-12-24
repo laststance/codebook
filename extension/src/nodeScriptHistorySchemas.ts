@@ -8,6 +8,7 @@ import {
   NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION,
+  NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_SEAL_VERSION,
   NODE_SCRIPT_LIBRARY_OBSERVATIONS,
   NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS,
@@ -23,6 +24,10 @@ import {
 } from './constants'
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
+import {
+  nodeOptionsSchema,
+  type NodeOptionsDeclaration,
+} from './nodeOptionsSchema'
 import {
   NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION,
   NODE_SCRIPT_MAX_ARGS,
@@ -83,7 +88,7 @@ const nodeScriptHistoryLibrarySchema = z.strictObject({
 
 /**
  * The header of a node-script history: the run's identity, its question, the script it ran (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request and never stores raw CLI `args`.
- * Format 1 (Node/tsx without `library` or `args`) has neither `library` nor `argCount`; format 2 (Node/tsx with `library` and no `args`) requires `library`; format 3 (Node/tsx with bounded `args`, optionally also `library`) stores `argCount` only; format 4 (`loader: "bun"`, optionally with `argCount`, never `library`) keeps formats 1–3 strictly `tsx`/`node` so older Codebook versions never misread or delete Bun script histories.
+ * Format 1 (Node/tsx without `library` or `args`) has neither `library` nor `argCount`; format 2 (Node/tsx with `library` and no `args`) requires `library`; format 3 (Node/tsx with bounded `args`, optionally also `library`) stores `argCount` only; format 4 (`loader: "bun"`, optionally with `argCount`, never `library`) keeps formats 1–3 strictly `tsx`/`node` so older Codebook versions never misread or delete Bun script histories; format 5 (Node/tsx with declared `nodeOptions`, optionally also `library` and `argCount`) names the start options of Node.
  * @example nodeScriptHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'node-script', … })
  */
 export const nodeScriptHistoryHeaderSchema = z
@@ -112,6 +117,16 @@ export const nodeScriptHistoryHeaderSchema = z
       loader: z.literal('bun'),
       /** Optional count of bounded CLI arguments passed to the Bun script; raw values stay in memory only and are never written to disk. */
       argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS).optional(),
+    }),
+    z.strictObject({
+      formatVersion: z.literal(NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION),
+      ...nodeScriptHistoryHeaderShape,
+      /** The declared start options of Node, as the configuration holds them. */
+      nodeOptions: nodeOptionsSchema,
+      /** Optional count of bounded CLI arguments; raw values are never written to disk. */
+      argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS).optional(),
+      /** Optional declared library identity. */
+      library: nodeScriptHistoryLibrarySchema.optional(),
     }),
   ])
   .refine(
@@ -238,7 +253,7 @@ export type NodeScriptHistoryEntry = z.infer<
 export type NodeScriptHistoryLibrary = z.infer<
   typeof nodeScriptHistoryLibrarySchema
 >
-/** A header before the store stamps its `formatVersion`: `loader: "bun"` stamps format 4; else with `argCount > 0` format 3; else with `library` format 2; else format 1. */
+/** A header before the store stamps its `formatVersion`: `loader: "bun"` stamps format 4; else with `nodeOptions` format 5; else with `argCount > 0` format 3; else with `library` format 2; else format 1. */
 export type NodeScriptHistoryHeaderDraft = Omit<
   Extract<NodeScriptHistoryHeader, { formatVersion: 1 }>,
   'formatVersion' | 'loader'
@@ -246,16 +261,17 @@ export type NodeScriptHistoryHeaderDraft = Omit<
   loader: NodeScriptHistoryHeader['loader']
   library?: NodeScriptHistoryLibrary
   argCount?: number
+  nodeOptions?: NodeOptionsDeclaration
 }
 
 /**
- * Selects the persisted `formatVersion` for a `node-script` history header draft: format 4 when `loader === "bun"`, else format 3 when `argCount > 0`, else format 2 when `library` is present, else format 1 (keeping older Codebook builds able to read plain and library-only Node/tsx histories without misreading Bun histories).
+ * Selects the persisted `formatVersion` for a `node-script` history header draft: format 4 when `loader === "bun"`, else format 5 when `nodeOptions` is present, else format 3 when `argCount > 0`, else format 2 when `library` is present, else format 1 (keeping older Codebook builds able to read plain and library-only Node/tsx histories without misreading Bun histories).
  *
  * Why it exists: keeps format-version selection single-sourced for `nodeScriptStorageDescriptor.stampHeader` and header tests.
  * Called by `nodeScriptStorageDescriptor.stampHeader`.
  *
- * @param input - Header draft with `loader`, optional `argCount`, and optional `library`.
- * @returns `1`, `2`, `3`, or `4`.
+ * @param input - Header draft with `loader`, optional `argCount`, optional `library` and optional `nodeOptions`.
+ * @returns `1`, `2`, `3`, `4`, or `5`.
  * @example
  * ```ts
  * nodeScriptHistoryHeaderFormatOf({ loader: 'bun', argCount: 2 }) // => 4
@@ -265,13 +281,18 @@ export function nodeScriptHistoryHeaderFormatOf(input: {
   loader?: unknown
   library?: unknown
   argCount?: unknown
+  nodeOptions?: unknown
 }):
   | typeof NODE_SCRIPT_HISTORY_FORMAT_VERSION
   | typeof NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
   | typeof NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
-  | typeof NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION {
+  | typeof NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION
+  | typeof NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION {
   // Bun script histories always use format 4 regardless of `argCount` so formats 1–3 stay strictly `tsx`/`node`.
   if (input.loader === 'bun') return NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION
+  // Format 5 keeps what formats 1 to 3 keep, so it wins over them.
+  if (input.nodeOptions !== undefined)
+    return NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION
   if (typeof input.argCount === 'number' && input.argCount > 0)
     return NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
   if (input.library !== undefined)
@@ -280,9 +301,9 @@ export function nodeScriptHistoryHeaderFormatOf(input: {
 }
 
 /**
- * Reports whether a parsed `node-script` history header declares a checked-out library and therefore permits `library.prepared` / `library.observed` journal entries (format 2, or format 3 with `library`).
+ * Reports whether a parsed `node-script` history header declares a checked-out library and therefore permits `library.prepared` / `library.observed` journal entries (format 2, or format 3 or 5 with `library`).
  *
- * Why it exists: format 3 supports runs combining `library` with bounded CLI `args`, so journal rules and replay correspondence must recognize both format 2 and format 3+`library`.
+ * Why it exists: formats 3 and 5 support runs combining `library` with bounded CLI `args` or Node options, so journal rules and replay correspondence must recognize them beside format 2.
  * Called by `nodeServerJournalRules` and `describeLibraryCorrespondence`.
  *
  * @param header - Parsed header (or subset carrying `formatVersion` and optional `library`).
@@ -299,7 +320,9 @@ export function nodeScriptHeaderSupportsLibrary(header: {
   if (header.formatVersion === NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
     return true
   return (
-    header.formatVersion === NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION &&
+    (header.formatVersion === NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION ||
+      header.formatVersion ===
+        NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION) &&
     header.library !== undefined
   )
 }

@@ -9907,6 +9907,9 @@ export class StudyService {
           hash: source.hash,
         })),
         ...nodeScriptArgCountField(configuration.args),
+        ...(configuration.nodeOptions
+          ? { nodeOptions: configuration.nodeOptions }
+          : {}),
         ...nodeScriptHistoryLibraryField(declaredLibrary, libraryName),
       },
     })

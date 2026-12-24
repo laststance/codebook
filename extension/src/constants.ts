@@ -80,6 +80,18 @@ export const RUN_NEWS_POLL_MS = 300
 /** The API that first accepts Vitest project names with parentheses and the like, a declared start script and environment for `vite-dev` and `react-scripts-dev`, and `nodeOptions` with a TypeScript server on plain Node (Cycle 0198). */
 export const START_OPTIONS_API = '1.64'
 
+/** The start options of Node a `nodeOptions` declaration may name beside `--import` and `--conditions`: each changes how modules load or are mocked, none moves the debugger, reads a file or takes a value. */
+export const NODE_OPTION_FLAGS = [
+  '--no-experimental-require-module',
+  '--experimental-test-module-mocks',
+] as const
+/** The most imports, and the most conditions, one `nodeOptions` declaration may name. */
+export const NODE_OPTION_LIST_LIMIT = 4
+/** The longest `--import` specifier of a `nodeOptions` declaration. */
+export const NODE_OPTION_IMPORT_LIMIT_CHARS = 256
+/** The longest `--conditions` name of a `nodeOptions` declaration. */
+export const NODE_OPTION_CONDITION_LIMIT_CHARS = 64
+
 /** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
 export const EXPO_WEB_58_MINIMUM_API = '1.61'
 
@@ -2626,6 +2638,8 @@ export const NODE_SCRIPT_HISTORY_FORMAT_VERSION = 1
 export const NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION = 2
 /** The `formatVersion` of a node-script history header for a `loader: "bun"` run (optionally with `argCount`, never `library`): older versions neither list nor delete such a history. */
 export const NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION = 4
+/** The `formatVersion` of a node-script history header that declares `nodeOptions` (API 1.64; optionally with `library` and `argCount`, never `loader: "bun"`): older versions neither list nor delete such a history. */
+export const NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION = 5
 /** The `version` of a node-script history's seal, separate from the header format so a header change never rejects existing seals. */
 export const NODE_SCRIPT_HISTORY_SEAL_VERSION = 1
 /** The package managers a `library.prepared` entry names: the ones the library route supports. */
@@ -2769,6 +2783,8 @@ export const NODE_TEST_HISTORY_VERSION = 1
 export const NODE_TEST_HISTORY_HEADER_VERSION = 2
 /** The `version` a node-test history header is written with when its run declared `adapter: "bun-test"` (Cycle 0156), and only then: Codebook 0.2.151 and older read headers 1 and 2 with plain `adapter: "vitest-node"` alone, so they neither list nor count such a history and leave its files as they are, while plain Vitest histories keep header 2 and stay readable there (API 1.55 Vitest histories using `config`/`project`/`packageRoot` or relaxed filenames are safely skipped by pre-1.55 strict schemas with files preserved) ({@link nodeTestHistoryHeaderVersionOf}). */
 export const NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION = 3
+/** The `version` of a node-test history header for an `adapter: "node-native"` run that declares `nodeOptions` (API 1.64); older Codebook builds skip it and keep its files on disk. */
+export const NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION = 5
 export const NODE_TEST_READER_POSITION_VERSION = 1
 export const NODE_TEST_READER_POSITION_LIMIT_BYTES = 4_096
 export const NODE_TEST_LEARNING_DECISION_VERSION = 1
@@ -2877,6 +2893,10 @@ export const NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION = 3
 export const NODE_SERVER_HISTORY_BUN_HEADER_FORMAT_VERSION = 4
 /** The `formatVersion` of a node-server history header whose run declared both `loader: "bun"` and `signIn` (format 3's `sign-in` entry rules apply). */
 export const NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION = 5
+/** The `formatVersion` of a node-server history header whose configuration an older strict schema refuses for how Node starts (API 1.64): it declares `nodeOptions`, or `loader: "node"` for a TypeScript entry. An older version lists such a history as saved by a newer one and keeps it. */
+export const NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION = 6
+/** Header {@link NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
+export const NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION = 7
 /** The most entries one node-server history holds, `source` and `end` included. */
 export const NODE_SERVER_HISTORY_MAX_ENTRIES = 10_000
 /** The largest journal of a node-server history. */

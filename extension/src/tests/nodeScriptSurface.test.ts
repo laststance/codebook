@@ -431,7 +431,7 @@ test('the node-script help names the command a script run starts, with the basel
   // Assert
   assert.match(
     help.entry,
-    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` \(or, with explicit `loader: "bun"` since API 1\.56, `bun --no-install --preload <script-bootstrap> <entry> \[args\.\.\.\]`\) in packageRoot with `shell: false`:/,
+    /Codebook starts only `node --require <Codebook's baseline switch> \[declared nodeOptions\] \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` \(or, with explicit `loader: "bun"` since API 1\.56, `bun --no-install --preload <script-bootstrap> <entry> \[args\.\.\.\]`\) in packageRoot with `shell: false`:/,
   )
 })
 

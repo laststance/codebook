@@ -108,6 +108,14 @@ const NODE_SERVER_EVENT_FIELDS: Record<
             NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
           ),
           ...countField,
+          // The declared words, which the schema bounds in number and length.
+          ...(Array.isArray(input.nodeOptions)
+            ? {
+                nodeOptions: input.nodeOptions.map((word) =>
+                  boundedText(word, NODE_SERVER_EVENT_PATH_LIMIT_CHARS),
+                ),
+              }
+            : {}),
         }
   },
   'node-server.ready': (input) => ({

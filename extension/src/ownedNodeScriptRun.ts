@@ -74,6 +74,7 @@ import {
   type CliArgKnownValueMask,
 } from './utils/maskRustBinArgValues'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
+import { nodeOptionWords } from './utils/nodeOptionWords'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { LibraryObservation } from './utils/readLibraryObservation'
@@ -100,6 +101,8 @@ export type NodeScriptRunQuestion = {
   packageRoot: string
   /** Declared runtime loader (`tsx`, `node`, or `bun`) so the confirmation dialog names Bun explicitly when selected. */
   loader?: NodeScriptConfiguration['loader']
+  /** The declared start options of Node in the words of the command ({@link nodeOptionWords}); absent for a run without them. */
+  nodeOptions?: readonly string[]
   /** Complete, boundary-preserving, secret-redacted CLI arguments clause (`', N argument(s) [...]'`) from {@link formatCliArgsForModal}, omitted when no arguments are declared. */
   argsPreview?: string
   /** A run with `library`: what the dialog adds, because the build runs the project's own scripts before the script starts. */
@@ -1476,6 +1479,9 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
             entry: configuration.entry,
             packageRoot: configuration.packageRoot,
             loader: configuration.loader,
+            ...(configuration.nodeOptions
+              ? { nodeOptions: nodeOptionWords(configuration.nodeOptions) }
+              : {}),
             ...(this.argsPreview ? { argsPreview: this.argsPreview } : {}),
             ...(declared
               ? {
