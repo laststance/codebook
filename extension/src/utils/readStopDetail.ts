@@ -128,15 +128,20 @@ function factNamesBySaving(
   pageJson: HistoryJsonPager,
   facts: StopFacts,
 ): string[] {
-  const named = Array.isArray(facts)
-    ? facts.map((fact) => [`${fact.mode}:${fact.path}`, fact] as const)
-    : Object.entries(facts)
-  return named
-    .map(([name, fact]) => ({
-      name,
-      // A fact left out is still named, so its name saves nothing.
-      saving: writtenBytesOf(pageJson, fact) - writtenBytesOf(pageJson, name),
-    }))
+  const savings = Array.isArray(facts)
+    ? facts.map((fact) => {
+        const name = `${fact.mode}:${fact.path}`
+        // The whole entry goes, and its name comes into the answer.
+        const saving =
+          writtenBytesOf(pageJson, fact) - writtenBytesOf(pageJson, name)
+        return { name, saving }
+      })
+    : Object.entries(facts).map(([name, value]) => ({
+        name,
+        // The name stands in the answer either way, as the value's key or among those left out.
+        saving: writtenBytesOf(pageJson, value),
+      }))
+  return savings
     .sort((one, other) => other.saving - one.saving)
     .map(({ name }) => name)
 }

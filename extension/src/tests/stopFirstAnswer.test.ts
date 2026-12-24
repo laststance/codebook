@@ -594,6 +594,39 @@ test('a stop whose facts are a record leaves out the longest and keeps the other
   assert.deepEqual(answer.factsLeftOut, ['value:long'])
 })
 
+// protects=as many facts of a saved stop as fit: the one that makes room alone is the only one left out, however long its path is; fails_when=a record's path is counted as if it left the answer with its value, so a shorter value goes too; no_claim=the list form of a test's facts, whose entries hold their path
+test('a stop whose facts are a record leaves out the longest value alone although its path is long', () => {
+  // Arrange: the answer fits without the 1,024 characters, and not without the 950.
+  const longPath = `value:${'order.'.repeat(24)}note`
+  const entry = {
+    sequence: 4,
+    facts: {
+      [longPath]: 'x'.repeat(1_024),
+      'value:id': 'y'.repeat(950),
+      ...Object.fromEntries(
+        Array.from({ length: 6 }, (_, index) => [
+          `value:part${index}`,
+          'z'.repeat(834),
+        ]),
+      ),
+    },
+    debuggerSnapshot: plainSnapshot(),
+  }
+  // Act
+  const resource = readStopDetail(
+    readJsonPage,
+    entry,
+    'codebook://node-history/a_b/events/4',
+    false,
+    undefined,
+  )
+  assert.ok('text' in resource)
+  const answer = JSON.parse(JSON.parse(resource.text).content)
+  // Assert
+  assert.deepEqual(answer.factsLeftOut, [longPath])
+  assert.equal(answer.facts['value:id'].length, 950)
+})
+
 // protects=a stop whose locals the debugger did not give in time: an empty list there is a failed read, not a function without locals; fails_when=the frame's own reason is dropped; no_claim=when a capture gives up
 test('a stop whose stopped frame could not be read says why it names no locals', async (context) => {
   // Arrange
