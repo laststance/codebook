@@ -1857,7 +1857,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     claimed: ClaimedLldbLaunch,
     generation: number,
     frameId: number,
-    { inspections, line: stopLine }: CheckedRustStop,
+    { inspections, line, citedPath }: CheckedRustStop,
     signal: AbortSignal,
   ): Promise<RustFrameFacts> {
     const read = (command: string, args: unknown, description: string) =>
@@ -1898,7 +1898,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         signal,
         this.launchInput?.hideRoots,
         this.launchInput?.isUnreadableValue,
-        stopLine,
+        { line, path: citedPath },
       )
     } catch (error) {
       if (error instanceof ScopeFrameChangedError)

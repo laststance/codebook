@@ -54,6 +54,13 @@ test('a string, a number and an error of the debugger stay as they are', () => {
     readableSwiftValue('"at 0x16fdff0e8 or nil nil"', 'String'),
     '"at 0x16fdff0e8 or nil nil"',
   )
+  assert.equal(
+    readableSwiftValue(
+      String.raw`(label = "0x123456 \"0x789abc\"", owner = 0x00000001008a5a0)`,
+      'Card',
+    ),
+    String.raw`(label = "0x123456 \"0x789abc\"", owner = )`,
+  )
   assert.equal(readableSwiftValue('537001984', 'UInt64'), '537001984')
   assert.equal(
     readableSwiftValue('(x = 1190, y = 609)', 'CGPoint'),

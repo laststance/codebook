@@ -106,16 +106,15 @@ function swiftVersionOf(stdout: string): string {
 /**
  * Reads one tool's version.
  * @returns The version, or the sentence why there is none (a busy machine is no missing tool).
- * @example await versionOf(probe, folder, ['/usr/bin/xcrun', 'swiftc'], swiftVersionOf) // => { version: 'Apple Swift version 6.4.4 (…)' }
+ * @example await versionOf(probe, folder, { name: 'swiftc', path: tools.swiftc }, swiftVersionOf) // => { version: 'Apple Swift version 6.4.4 (…)' }
  */
 async function versionOf(
   probe: ToolProbe,
   folder: string,
-  [program, ...tool]: readonly [string, ...string[]],
+  { name, path }: { name: string; path: string },
   readVersion: (stdout: string) => string,
 ): Promise<{ version: string } | { missing: string }> {
-  const name = tool[0] ?? 'lldb-dap'
-  const answer = await probe(program, [...tool, '--version'], folder)
+  const answer = await probe(path, ['--version'], folder)
   const version = readVersion(answer.stdout)
   if (
     answer.ok &&
@@ -186,8 +185,18 @@ async function probeTools(
     }
   }
   const [swift, debuggerVersion, developerMode] = await Promise.all([
-    versionOf(probe, folder, ['/usr/bin/xcrun', 'swiftc'], swiftVersionOf),
-    versionOf(probe, folder, [lldbDap], lldbDapVersionOf),
+    versionOf(
+      probe,
+      folder,
+      { name: 'swiftc', path: tools.swiftc },
+      swiftVersionOf,
+    ),
+    versionOf(
+      probe,
+      folder,
+      { name: 'lldb-dap', path: lldbDap },
+      lldbDapVersionOf,
+    ),
     checkMacDeveloperMode(probe, folder),
   ])
   const missing = missingOf([swift, debuggerVersion], developerMode)

@@ -52,6 +52,12 @@ test("the project's own flags are kept, with folders made absolute, and its outp
     '-DDEBUG',
     '-framework',
     'AppKit',
+    '-Xlinker',
+    '-rpath',
+    '-Xlinker',
+    '@executable_path',
+    '-Xcc',
+    '-DSHOP=1',
     'Sources/Price.swift',
     'Tests/main.swift',
     '-j8',
@@ -72,6 +78,12 @@ test("the project's own flags are kept, with folders made absolute, and its outp
       '-DDEBUG',
       '-framework',
       'AppKit',
+      '-Xlinker',
+      '-rpath',
+      '-Xlinker',
+      '@executable_path',
+      '-Xcc',
+      '-DSHOP=1',
     ],
     programName: 'price-tests',
     output: '/tmp/x/price-tests',
@@ -107,6 +119,14 @@ test('a flag Codebook does not know, a module output and another target are refu
     sideEffects: 'partial',
     argument: '-Xlinker -map',
   })
+  assert.deepEqual(
+    await refusalOf('-Xcc', '-serialize-diagnostics', 'Sources/Price.swift'),
+    {
+      reason: 'unsupported-argument',
+      sideEffects: 'partial',
+      argument: '-Xcc -serialize-diagnostics',
+    },
+  )
   assert.deepEqual(
     await refusalOf('-target', 'arm64-apple-ios18.0', 'Sources/Price.swift'),
     {

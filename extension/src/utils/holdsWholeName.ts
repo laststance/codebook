@@ -1,9 +1,12 @@
 /** A letter, digit or underscore: beside a name it makes another name (`U15` in `U152`). */
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u
 
-/** Says whether two characters that touch are parts of one word. */
+/** Says whether the texts that touch at a place meet inside one word; whole characters are read, also those of two code units. */
 function areOneWord(before: string, after: string): boolean {
-  return WORD_CHARACTER.test(before) && WORD_CHARACTER.test(after)
+  return (
+    WORD_CHARACTER.test([...before.slice(-2)].at(-1) ?? '') &&
+    WORD_CHARACTER.test([...after.slice(0, 2)][0] ?? '')
+  )
 }
 
 /**
@@ -18,8 +21,8 @@ function areOneWord(before: string, after: string): boolean {
 export function isWholeNameAt(text: string, name: string, at: number): boolean {
   return (
     text.startsWith(name, at) &&
-    !areOneWord(text.slice(0, at).at(-1) ?? '', name.at(0) ?? '') &&
-    !areOneWord(name.at(-1) ?? '', text.charAt(at + name.length))
+    !areOneWord(text.slice(Math.max(0, at - 2), at), name) &&
+    !areOneWord(name, text.slice(at + name.length, at + name.length + 2))
   )
 }
 

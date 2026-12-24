@@ -57,16 +57,14 @@ function cachedVariablesReader(
 function findVariableWithSiblingMask(
   variables: readonly DebugProtocol.Variable[],
   name: string,
-  stopLine?: number,
+  stop?: { line: number; path: string },
 ): { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined {
   const isNamed = (candidate: DebugProtocol.Variable) => candidate.name === name
   const first = variables.findIndex(isNamed)
   // Two entries of the very same name do not say which binding the line reads.
   if (first !== variables.findLastIndex(isNamed)) return undefined
   const index =
-    first === -1 && stopLine !== undefined
-      ? findShadowingVariable(variables, name, stopLine)
-      : first
+    first === -1 && stop ? findShadowingVariable(variables, name, stop) : first
   const secretIndexes = findRustSecretSiblingIndexes(variables)
   const variable = variables[index]
   if (!variable) return undefined
@@ -87,7 +85,7 @@ async function walkRustPath(
   read: RustVariablesRequester,
   scopes: readonly DebugProtocol.Scope[],
   path: string,
-  stopLine: number | undefined,
+  stop: { line: number; path: string } | undefined,
 ): Promise<WalkedRustPath | undefined> {
   const [root = '', ...segments] = path.split('.')
   let current:
@@ -96,7 +94,7 @@ async function walkRustPath(
     const variables = await read(scope.variablesReference)
     // The first scope that lists the name is the one read; a name it lists twice is read nowhere else.
     if (variables.some(({ name }) => plainLldbName(name).name === root)) {
-      current = findVariableWithSiblingMask(variables, root, stopLine)
+      current = findVariableWithSiblingMask(variables, root, stop)
       break
     }
   }
@@ -245,7 +243,7 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
  * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
  * @param isUnreadable - Says whether a value's text is the debugger's word that it could not read the value ({@link isLldbErrorValue}); such an inspection is unavailable. Without it every text counts as the value.
- * @param stopLine - The stopped line, which decides between two bindings of one name; without it such a name is unavailable.
+ * @param stop - The stopped line and its file, which decide between two bindings of one name; without it such a name is unavailable.
  * @returns Captured redacted facts, each display with its private folders hidden and its backslashes and control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
@@ -261,7 +259,7 @@ export async function inspectRustVariables(
   signal: AbortSignal,
   hideRoots: (text: string) => string = (text) => text,
   isUnreadable: (value: string) => boolean = () => false,
-  stopLine?: number,
+  stop?: { line: number; path: string },
 ): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
   const allowedScopes = scopes.filter(isAllowedRustScope)
   const read = cachedVariablesReader(requestVariables, signal)
@@ -269,12 +267,7 @@ export async function inspectRustVariables(
   const unavailable: string[] = []
   for (const inspection of inspections) {
     signal.throwIfAborted()
-    const match = await walkRustPath(
-      read,
-      allowedScopes,
-      inspection.path,
-      stopLine,
-    )
+    const match = await walkRustPath(read, allowedScopes, inspection.path, stop)
     const isMissing =
       inspection.mode === 'value' &&
       match?.kind === 'variable' &&

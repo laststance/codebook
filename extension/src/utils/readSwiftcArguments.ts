@@ -92,16 +92,13 @@ const JOINED_FLAG =
 /** Search folders written as one word with their flag. */
 const JOINED_PATH_FLAG = /^(-I|-F|-L)(.+)$/
 
-/** Linker and C compiler words that would write another file. */
-const WRITING_WORDS = new Set([
-  '-map',
-  '-o',
-  '-dependency_info',
-  '-object_path_lto',
-  '-reproducer',
-  '-MF',
-  '-save-temps',
-])
+/** The options handed on to the linker or the C compiler that are known to write no file; a word that is no option is the value of the one before it. */
+const HANDED_ON_OPTIONS: Readonly<Record<string, RegExp>> = {
+  '-Xcc':
+    /^-(?:[DUIF].*|isystem|iquote|iframework|idirafter|include|std=.+|W(?![pal],).*|fmodules|fmodule-map-file=.+|fblocks|fobjc-arc|fno-.+)$/,
+  '-Xlinker':
+    /^-(?:rpath|sectcreate|framework|weak_framework|needed_framework|[lL].*|undefined|dead_strip|ObjC|all_load|force_load|interposable|install_name|platform_version|headerpad_max_install_names|no_deduplicate|no_warn_duplicate_libraries|w)$/,
+}
 
 /** Inputs besides Swift sources: what the command already built or shipped. */
 const LINKED_INPUT = /\.(?:o|a|dylib|tbd)$/
@@ -118,16 +115,19 @@ function unsupportedArgument(argument: string) {
 /** One flag of the recorded call, read from the front of the list: the words to pass on and how many words it took. */
 type ReadFlag = { flags: string[]; taken: number }
 
-/** Flags that hand the next word to the linker or to the C compiler. */
-const HANDED_ON_FLAGS = new Set(['-Xlinker', '-Xcc'])
+/** Whether a flag hands the next word to the linker or to the C compiler. */
+function isHandedOn(flag: string): boolean {
+  return Object.hasOwn(HANDED_ON_OPTIONS, flag)
+}
 
-/** A word for the linker or the C compiler as Codebook passes it on: refused when it writes a file, absolute when it is a relative path that exists. */
+/** A word for the linker or the C compiler as Codebook passes it on: refused when it is an option that may write a file, absolute when it is a relative path that exists. */
 async function handedOnWord(
   flag: string,
   word: string,
   cwd: string,
 ): Promise<string> {
-  if (WRITING_WORDS.has(word)) throw unsupportedArgument(`${flag} ${word}`)
+  if (word.startsWith('-') && !HANDED_ON_OPTIONS[flag]?.test(word))
+    throw unsupportedArgument(`${flag} ${word}`)
   if (!word.includes('/') || word.startsWith('@')) return word
   const absolute = resolve(cwd, word)
   return (await stat(absolute).catch(() => undefined)) ? absolute : word
@@ -143,7 +143,7 @@ async function readFlagWithValue(
     REPLACED_FLAGS_WITH_VALUE.has(flag) ||
     WORD_FLAGS.has(flag) ||
     PATH_FLAGS.has(flag) ||
-    HANDED_ON_FLAGS.has(flag)
+    isHandedOn(flag)
   if (!takesValue) return undefined
   if (value === undefined) throw unsupportedArgument(flag)
   if (REPLACED_FLAGS_WITH_VALUE.has(flag)) return { flags: [], taken: 2 }
@@ -155,7 +155,7 @@ async function readFlagWithValue(
   return {
     flags: [
       flag,
-      HANDED_ON_FLAGS.has(flag) ? await handedOnWord(flag, value, cwd) : value,
+      isHandedOn(flag) ? await handedOnWord(flag, value, cwd) : value,
     ],
     taken: 2,
   }

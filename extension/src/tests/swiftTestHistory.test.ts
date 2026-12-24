@@ -48,7 +48,7 @@ async function recordSwiftHistory(context: TestContext, end?: SwiftTestEnd) {
   sink.output(5, 'stdout', 'built in /private/build-folder/build\n')
   const first = swiftStopCapture(0, '200')
   sink.stop(10, 1, first.capture, first.snapshot)
-  const second = swiftStopCapture(1, '200')
+  const second = swiftStopCapture(1, '50')
   sink.stop(20, 2, second.capture, second.snapshot)
   sink.unattributedHit(0)
   sink.unattributedHit(0)

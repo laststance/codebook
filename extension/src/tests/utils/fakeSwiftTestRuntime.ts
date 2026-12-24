@@ -19,10 +19,10 @@ const FAKE_SWIFT_STOPS = [
   { index: 1, path: 'Sources/Price.swift', line: 8 },
 ]
 export const FAKE_SWIFT_TEST_FUNCTION = 'closure #2 in price tests'
-/** The capture of one stop in `discounted`, whose struct argument is opened to its field. */
+/** The capture of one stop in `discounted`, with the value the declaration of `swiftTestHarness` asks for there: the amount of the struct argument at the first stop, the local `cut` at the second. */
 export function swiftStopCapture(
   stopIndex: number,
-  amount: string,
+  shown: string,
 ): { capture: LldbRunCapture; snapshot: ReplayDebugSnapshot } {
   const { path, line } = FAKE_SWIFT_STOPS[stopIndex]!
   const hash = sha256(SWIFT_PRICE_SOURCE)
@@ -33,7 +33,12 @@ export function swiftStopCapture(
       source: { path, hash, line, column: 5 },
       frame: { name, line, column: 5 },
       facts: [
-        { path: 'price.amount', mode: 'value', display: amount, type: 'Int' },
+        {
+          path: stopIndex === 0 ? 'price.amount' : 'cut',
+          mode: 'value',
+          display: shown,
+          type: 'Int',
+        },
       ],
       unavailableFacts: [],
       capturedAtMs: 10,
@@ -46,12 +51,23 @@ export function swiftStopCapture(
           line,
           column: 5,
           source: { name: path, text: SWIFT_PRICE_SOURCE, hash, line },
-          scopes: [{ name: 'Locals', variables: [0] }],
+          scopes: [
+            { name: 'Locals', variables: stopIndex === 0 ? [0] : [0, 2] },
+          ],
         },
       ],
       variables: [
         { name: 'price', value: 'Price', type: 'Price', children: [1] },
-        { name: 'amount', value: amount, type: 'Int', children: [] },
+        {
+          name: 'amount',
+          value: stopIndex === 0 ? shown : '200',
+          type: 'Int',
+          children: [],
+        },
+        // `cut` exists only from the second stop on.
+        ...(stopIndex === 0
+          ? []
+          : [{ name: 'cut', value: shown, type: 'Int', children: [] }]),
       ],
       limitations: [],
     },

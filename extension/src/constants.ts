@@ -2484,6 +2484,14 @@ export const LLDB_TEST_SCOPE_STACK_LEVELS = 1_024
 export const LLDB_TEST_SCOPE_MAX_THREADS = 64
 /** How many hits on threads without the test's body are looked at before the declared stops are taken back: each one pauses the program for a moment, and work spread over threads can reach a line thousands of times. */
 export const LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS = 100
+/** How far the scan of a Swift source looks for a function's name after `func`. */
+export const SWIFT_FUNCTION_NAME_GAP_CHARS = 200
+/** How far it looks for the quotes after the number signs of a raw string. */
+export const SWIFT_STRING_OPENING_CHARS = 64
+/** The longest regular expression literal it reads. */
+export const SWIFT_REGEX_LITERAL_CHARS = 2_000
+/** How much of the text before a `/` it reads to tell a regular expression from a division. */
+export const SWIFT_REGEX_CONTEXT_CHARS = 40
 /** How many of a collection's first elements a swift-test replay records. */
 export const SWIFT_REPLAY_MAX_ELEMENTS = 16
 /** The longest collection of texts a swift-test replay reads whole, to see whether an element behind the cut names one before it a secret; LLDB took under 2 ms for an element when measured, and a longer one is not recorded. */

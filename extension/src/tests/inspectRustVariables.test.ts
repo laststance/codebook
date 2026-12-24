@@ -759,7 +759,9 @@ test('of two bindings of one name the one the stopped line reads is given, also 
       new AbortController().signal,
       undefined,
       undefined,
-      stopLine,
+      stopLine === undefined
+        ? undefined
+        : { line: stopLine, path: 'hud/Glow.swift' },
     )
 
   // Act
@@ -777,4 +779,42 @@ test('of two bindings of one name the one the stopped line reads is given, also 
     'value:onTheLine',
   ])
   assert.deepEqual(withoutALine.facts, [])
+})
+
+// Protects from: a value of the wrong binding, chosen because a macro's line numbers were compared with the stopped file's.
+test('two bindings that a macro of another file made are not told apart by the stopped line', async () => {
+  // Arrange
+  const local = (name: string, value: string) => ({
+    name,
+    value,
+    type: 'i32',
+    variablesReference: 0,
+  })
+
+  // Act
+  const result = await inspectRustVariables(
+    async () => [
+      local('n @ macros.rs:4', '1'),
+      local('n @ macros.rs:20', '2'),
+      local('kept @ main.rs:3', '1'),
+      local('kept @ main.rs:4', '2'),
+    ],
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    ['n', 'kept'].map((path) => ({
+      path,
+      mode: 'value' as const,
+      required: true,
+    })),
+    new AbortController().signal,
+    undefined,
+    undefined,
+    { line: 10, path: 'src/main.rs' },
+  )
+
+  // Assert
+  assert.deepEqual(result.unavailable, ['value:n'])
+  assert.deepEqual(
+    result.facts.map(({ path, display }) => `${path} = ${display}`),
+    ['kept = 2'],
+  )
 })

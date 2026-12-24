@@ -228,7 +228,8 @@ export class OwnedSwiftTestRun
       )
     return recordSwiftCommand(
       {
-        command: plan.command.realPath,
+        // By the name the project uses: a script reads its own folder from `$0`, also when the name is a link.
+        command: join(plan.workspace, plan.command.declaredPath),
         workspace: plan.workspace,
         recorder: compiled.recorder,
         environment,

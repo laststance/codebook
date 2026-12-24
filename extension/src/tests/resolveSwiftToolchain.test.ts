@@ -23,7 +23,7 @@ const READY_MAC: Record<string, ProbeAnswer> = {
     ok: true,
     stdout: `${XCODE}/usr/bin/lldb-dap`,
   },
-  '/usr/bin/xcrun swiftc --version': {
+  [`${SWIFTC} --version`]: {
     ok: true,
     stdout:
       'swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)\nTarget: arm64-apple-macosx27.3.0',

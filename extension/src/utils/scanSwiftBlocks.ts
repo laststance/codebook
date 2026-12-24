@@ -1,3 +1,10 @@
+import {
+  SWIFT_FUNCTION_NAME_GAP_CHARS,
+  SWIFT_REGEX_CONTEXT_CHARS,
+  SWIFT_REGEX_LITERAL_CHARS,
+  SWIFT_STRING_OPENING_CHARS,
+} from '../constants'
+
 /** One `{ … }` of a Swift source, by offsets. */
 export type SwiftBlock = {
   /** Its opening brace. */
@@ -158,7 +165,9 @@ class SwiftScanner {
 
   private noteKeyword(word: string): void {
     if (word === 'func') {
-      const gap = /^\s*/.exec(this.text.slice(this.at, this.at + 200))
+      const gap = /^\s*/.exec(
+        this.text.slice(this.at, this.at + SWIFT_FUNCTION_NAME_GAP_CHARS),
+      )
       this.statement = { functionName: this.at + (gap?.[0].length ?? 0) }
     } else if (CONTROL_FLOW.has(word) && !this.isAfterRepeat)
       this.statement = { keyword: word }
@@ -187,7 +196,9 @@ class SwiftScanner {
 
   /** Passes a string with the code its `\(…)` hold. */
   private skipString(): boolean {
-    const opening = STRING_OPENING.exec(this.text.slice(this.at, this.at + 64))
+    const opening = STRING_OPENING.exec(
+      this.text.slice(this.at, this.at + SWIFT_STRING_OPENING_CHARS),
+    )
     if (!opening) return false
     const [all, signs = '', quote = ''] = opening
     this.at += all.length
@@ -229,10 +240,15 @@ class SwiftScanner {
   private skipRegex(): boolean {
     const sign = this.text.charAt(this.at)
     if (sign !== '/' && sign !== '#') return false
-    const rest = this.text.slice(this.at, this.at + 2_000)
+    const rest = this.text.slice(this.at, this.at + SWIFT_REGEX_LITERAL_CHARS)
     const isPlain =
       sign === '/' &&
-      BEFORE_REGEX.test(this.text.slice(Math.max(0, this.at - 40), this.at))
+      BEFORE_REGEX.test(
+        this.text.slice(
+          Math.max(0, this.at - SWIFT_REGEX_CONTEXT_CHARS),
+          this.at,
+        ),
+      )
     const literal = (isPlain ? REGEX_LITERAL : RAW_REGEX_LITERAL).exec(rest)
     if (!literal) return false
     this.at += literal[0].length

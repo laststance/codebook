@@ -60,7 +60,7 @@ async function saveSwiftTestReplay(
   sink.output(10, 'stdout', 'ok P1 no discount keeps the price\n')
   const first = swiftStopCapture(0, '200')
   sink.stop(20, 1, first.capture, first.snapshot)
-  const second = swiftStopCapture(1, '200')
+  const second = swiftStopCapture(1, '50')
   sink.stop(30, 2, second.capture, second.snapshot)
   if (atPause) sink.unattributedHit(1)
   else

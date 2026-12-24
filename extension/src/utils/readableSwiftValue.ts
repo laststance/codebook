@@ -4,10 +4,9 @@ import { isLldbErrorValue } from './isLldbErrorValue'
 const NUMBERED_BOOL = /^(some )?[01] (true|false)$/
 /** A value whose text is a string: nothing inside its quotes is LLDB's. */
 const QUOTED_VALUE = /^(?:some )?"/
-/** The place of a value in memory after its type's name: `main.Price @ 0x16fdff0e8`. */
-const PLACE_IN_MEMORY = / @ 0x[0-9a-f]+/gi
-/** An address on its own: a class instance, a pointer, or the pointer LLDB puts before an `NSNumber`'s or a closure's text. */
-const ADDRESS = /\b0x[0-9a-f]{6,}\b/gi
+/** The place of a value in memory after its type's name (`main.Price @ 0x16fdff0e8`), or an address on its own: a class instance, a pointer, or the pointer LLDB puts before an `NSNumber`'s or a closure's text. A quoted text comes first, so an address inside it is the program's. */
+const TEXT_OR_ADDRESS =
+  /("(?:[^"\\]|\\.)*")| @ 0x[0-9a-f]+|\b0x[0-9a-f]{6,}\b/gis
 /** An address that points nowhere. */
 const NULL_ADDRESS = /^0x0+$/i
 /** The program's name before a symbol: ``price-tests`closure #1 …``. */
@@ -38,8 +37,7 @@ export function readableSwiftValue(
   const bool = NUMBERED_BOOL.exec(value)
   if (bool) return `${bool[1] ?? ''}${bool[2]}`
   const text = value
-    .replace(PLACE_IN_MEMORY, '')
-    .replace(ADDRESS, '')
+    .replace(TEXT_OR_ADDRESS, (_whole, quoted?: string) => quoted ?? '')
     .replace(PROGRAM_PREFIX, '$1')
     .replace(/ {2,}/g, ' ')
     .trim()

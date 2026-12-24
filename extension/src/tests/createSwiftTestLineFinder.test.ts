@@ -17,6 +17,8 @@ test('a result quotes the lines of the declared test and not of one with a longe
     '  ✓ U15 keeps the price',
     '  ✗ U152 cuts the price',
     '  ✓ AU15 another',
+    '  ✓ U15𝒜 a letter of two code units makes a longer name',
+    '  ✓ 𝒜U15 so does one before it',
     'done: U15, U16',
   ]
 

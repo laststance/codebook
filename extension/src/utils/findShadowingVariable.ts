@@ -1,3 +1,5 @@
+import { basename } from 'node:path'
+
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { plainLldbName } from './plainLldbName'
@@ -10,22 +12,25 @@ import { plainLldbName } from './plainLldbName'
  *
  * @param variables - What the debugger lists for the scope.
  * @param name - The name as the source writes it.
- * @param stopLine - The stopped line.
- * @returns Its position in the list; -1 when the declarations do not decide it (one on the stopped line, none before it, two on one line, or several files, as a macro makes them).
- * @example findShadowingVariable([{ name: 'n @ a.rs:3', … }, { name: 'n @ a.rs:4', … }], 'n', 9) // => 1
+ * @param stop - The stopped line and its file. A macro's lines in another file do not compare with it; for Swift the debugger names a wrong file, so there only the bindings' own agreement counts.
+ * @returns Its position in the list; -1 when the declarations do not decide it (one on the stopped line, none before it, two on one line, or one of another file, as a macro makes it).
+ * @example findShadowingVariable([{ name: 'n @ a.rs:3', … }, { name: 'n @ a.rs:4', … }], 'n', { line: 9, path: 'src/a.rs' }) // => 1
  */
 export function findShadowingVariable(
   variables: readonly DebugProtocol.Variable[],
   name: string,
-  stopLine: number,
+  { line: stopLine, path }: { line: number; path: string },
 ): number {
   const candidates = variables.flatMap((variable, index) => {
     const listed = plainLldbName(variable.name)
     return listed.name === name ? [{ ...listed, index }] : []
   })
+  const stopFile = path.endsWith('.swift')
+    ? candidates[0]?.file
+    : basename(path)
   const isDecidable = candidates.every(
     ({ file, line }) =>
-      line !== undefined && line !== stopLine && file === candidates[0]?.file,
+      line !== undefined && line !== stopLine && file === stopFile,
   )
   if (!isDecidable) return -1
   const lines = candidates
