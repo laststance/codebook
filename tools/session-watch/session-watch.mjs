@@ -15,7 +15,8 @@
  *
  * State lives in $XDG_STATE_HOME/codebook/session-watch (default ~/.local/state/codebook/session-watch). Only process
  * names are read (never command lines), so no secret in an argument is ever recorded.
- * $SESSION_WATCH_GIT_DEADLINE_MS replaces the default of {@link GIT_LOOKUPS_DEADLINE_MS} (the tests shorten it).
+ * $SESSION_WATCH_DEADLINE_MS and $SESSION_WATCH_GIT_DEADLINE_MS replace the defaults of {@link SAMPLE_DEADLINE_MS} and
+ * {@link GIT_LOOKUPS_DEADLINE_MS} (the tests shorten them).
  */
 import { execFileSync } from 'node:child_process'
 import {
@@ -33,7 +34,9 @@ import { fileURLToPath } from 'node:url'
 const STALE_MS = 10 * 60 * 1000
 // The longest one command may run before its read counts as failed.
 const COMMAND_TIMEOUT_MS = 4000
-// Every Git lookup of one sample ends this long after the sample starts. The hook that may run the sample is killed after 5 s (.claude/settings.json), so this leaves the rest of the sample (other reads, the write, the output) 2.5 s.
+// Every read of one sample ends this long after the sample starts: the hook that may run the sample is killed after 5 s (.claude/settings.json), and this leaves the write and the output 1 s.
+const SAMPLE_DEADLINE_MS = Number(process.env.SESSION_WATCH_DEADLINE_MS) || 4000
+// Every Git lookup of one sample ends this long after the sample starts, so the reads that follow (memory, swap) keep 1.5 s of the sample's time.
 const GIT_LOOKUPS_DEADLINE_MS =
   Number(process.env.SESSION_WATCH_GIT_DEADLINE_MS) || 2500
 const HISTORY_LIMIT_BYTES = 2_000_000
@@ -71,7 +74,7 @@ const GIT_REPOSITORY_VARIABLES = [
 
 /**
  * Runs a read-only system command and returns its stdout; throws when it fails or exceeds its time limit
- * (`error.code` is `'ETIMEDOUT'` for the limit). Called by {@link run} and {@link gitCommonDir}, which differ in what a failure means.
+ * (`error.code` is `'ETIMEDOUT'` for the limit). Called by {@link createReader} and {@link gitCommonDir}, which differ in what a failure means.
  * @param {string} file - The program.
  * @param {string[]} args - Its arguments.
  * @param {NodeJS.ProcessEnv} env - The child's environment.
@@ -88,16 +91,22 @@ const read = (file, args, env, timeoutMs) =>
   })
 
 /**
- * Runs a read-only system command and returns its stdout, or null when it fails or times out.
- * @param {string} file - The program.
- * @param {string[]} args - Its arguments.
- * @param {NodeJS.ProcessEnv} [env] - The child's environment (default: this process's).
- * @returns {string | null} stdout, or null on any failure, so a failed read never passes for an empty one.
- * @example run('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
+ * Makes the reader of one sample's system commands, which all end by the sample's deadline; {@link sample} makes one.
+ * @param {number} deadline - When the last read must have ended (`performance.now()` milliseconds).
+ * @returns {(file: string, args: string[]) => string | null} Runs a command and returns its stdout, or null when it fails, times out or no time is left, so a failed read never passes for an empty one.
+ * @example createReader(performance.now() + 4000)('sysctl', ['-n', 'hw.ncpu']) // => '16\n'
  */
-const run = (file, args, env = process.env) => {
+const createReader = (deadline) => (file, args) => {
+  const remainingMs = Math.ceil(deadline - performance.now())
+  // No read starts once the deadline has passed (a limit of 0 would mean no limit).
+  if (remainingMs <= 0) return null
   try {
-    return read(file, args, env, COMMAND_TIMEOUT_MS)
+    return read(
+      file,
+      args,
+      process.env,
+      Math.min(COMMAND_TIMEOUT_MS, remainingMs),
+    )
   } catch {
     return null
   }
@@ -131,10 +140,11 @@ export const parseProcesses = (output) => {
 
 /**
  * Reads every process as pid, parent, CPU percent, resident MiB, terminal and executable name (no command lines).
+ * @param {ReturnType<typeof createReader>} run - The sample's reader.
  * @returns {ReturnType<typeof parseProcesses>} The processes, or null when they could not be read.
- * @example readProcesses()?.length // => 812
+ * @example readProcesses(run)?.length // => 812
  */
-const readProcesses = () =>
+const readProcesses = (run) =>
   parseProcesses(run('ps', ['-Ao', 'pid=,ppid=,pcpu=,rss=,tty=,comm=']))
 
 /**
@@ -168,10 +178,11 @@ export const sessionRoots = (processes) => {
 /**
  * Returns a process's working directory through lsof, or '' when it cannot be read.
  * @param {number} pid - The process.
+ * @param {ReturnType<typeof createReader>} run - The sample's reader.
  * @returns {string} The absolute working directory, or ''.
- * @example workingDirectory(28880) // => '/Users/me/laststance/codebook'
+ * @example workingDirectory(28880, run) // => '/Users/me/laststance/codebook'
  */
-const workingDirectory = (pid) => {
+const workingDirectory = (pid, run) => {
   const line = (
     run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']) ?? ''
   )
@@ -256,10 +267,28 @@ export const treeLoad = (rootPid, processes) => {
 }
 
 /**
+ * Limits the build-running workers by who shares the host and what headroom it has; asked by {@link verdict}.
+ * @param {boolean} isAlone - No other project's session runs.
+ * @param {boolean} hasHeavyOther - Another project's session loads the host.
+ * @param {{ load1: number, cores: number, freePercent: number | null }} host - Host headroom; free memory that could not be read (null) counts as little.
+ * @returns {1 | 2 | 3 | 4} The most build-running workers at once.
+ * @example buildCapFor(true, false, { load1: 6, cores: 16, freePercent: 60 }) // => 4
+ */
+const buildCapFor = (isAlone, hasHeavyOther, host) => {
+  // A saturated host takes one build whoever loads it: work a session detached (background shells, headless browsers) stands under no session's process tree, so only the load shows it.
+  if (host.load1 >= host.cores * 2) return 1
+  const freePercent = host.freePercent ?? 0
+  const roomy = freePercent >= 40 && host.load1 < host.cores * 1.25
+  const cap = isAlone ? (roomy ? 4 : 3) : hasHeavyOther ? 1 : 2
+  // Little free memory lowers the cap whoever runs.
+  return freePercent < 25 ? Math.max(1, cap - 1) : cap
+}
+
+/**
  * Decides VM count and build cap from the sessions and host headroom. Unread sessions (null) give the conservative
  * `unknown` verdict: one VM and one build-running worker, never Codebook alone.
  * @param {{ project: string, cpu: number, rssMb: number, heavy: string[] }[] | null} sessions - Claude Code sessions, or null when the process list could not be read or a session's folder could not be classified in time.
- * @param {{ load1: number, cores: number, freePercent: number }} host - Host headroom.
+ * @param {{ load1: number, cores: number, freePercent: number | null }} host - Host headroom ({@link buildCapFor}).
  * @returns {{ mode: 'codebook-alone' | 'shared' | 'unknown', vms: 1 | 2, buildCap: number, signature: string }}
  * @example verdict([{ project: 'codebook', cpu: 10, rssMb: 800, heavy: [] }], { load1: 6, cores: 16, freePercent: 60 }) // => { mode: 'codebook-alone', vms: 2, buildCap: 4, … }
  */
@@ -278,11 +307,7 @@ export const verdict = (sessions, host) => {
     (session) =>
       session.cpu > 150 || session.rssMb > 6000 || session.heavy.length > 0,
   )
-  const roomy = host.freePercent >= 40 && host.load1 < host.cores * 1.25
-  let buildCap =
-    mode === 'codebook-alone' ? (roomy ? 4 : 3) : heavyOther ? 1 : 2
-  // Little free memory lowers the cap whatever the mode.
-  if (host.freePercent < 25) buildCap = Math.max(1, buildCap - 1)
+  const buildCap = buildCapFor(mode === 'codebook-alone', heavyOther, host)
   const vms = mode === 'codebook-alone' ? 2 : 1
   const signature = `${mode}|vms=${vms}|cap=${buildCap}|others=${others
     .map((session) => session.project)
@@ -292,15 +317,18 @@ export const verdict = (sessions, host) => {
 }
 
 /**
- * Takes one sample of sessions, host and VMs, with its verdict. All its Git lookups share one deadline
- * ({@link GIT_LOOKUPS_DEADLINE_MS} after the sample starts), so a hook that samples synchronously ends before Claude Code
- * kills it; a lookup the deadline leaves no time for, or cuts short, gives the cautious `unknown` verdict.
+ * Takes one sample of sessions, host and VMs, with its verdict. All its reads share one deadline
+ * ({@link SAMPLE_DEADLINE_MS} after the sample starts) and its Git lookups an earlier one ({@link GIT_LOOKUPS_DEADLINE_MS}),
+ * so a hook that samples synchronously ends before Claude Code kills it; a Git lookup the deadline leaves no time for, or
+ * cuts short, gives the cautious `unknown` verdict.
  * @returns {object} The status written to status.json.
  * @example sample().verdict.mode // => 'codebook-alone'
  */
 const sample = () => {
-  const lookupDeadline = performance.now() + GIT_LOOKUPS_DEADLINE_MS
-  const processes = readProcesses()
+  const startedAt = performance.now()
+  const lookupDeadline = startedAt + GIT_LOOKUPS_DEADLINE_MS
+  const run = createReader(startedAt + SAMPLE_DEADLINE_MS)
+  const processes = readProcesses(run)
   // One sample asks git once per folder: the watcher's own checkout is compared with every session's.
   const commonDirs = new Map()
   let lookupUnfinished = false
@@ -323,7 +351,7 @@ const sample = () => {
   // An unreadable process list keeps sessions null, so the verdict cannot read it as an idle machine.
   const sessions = processes
     ? sessionRoots(processes).map((entry) => {
-        const cwd = workingDirectory(entry.pid)
+        const cwd = workingDirectory(entry.pid, run)
         return {
           pid: entry.pid,
           project: projectOf(cwd, commonDirOf),
@@ -343,7 +371,7 @@ const sample = () => {
   const host = {
     load1: Math.round(loadavg()[0] * 100) / 100,
     cores: cpus().length,
-    freePercent: freeMatch ? Number(freeMatch[1]) : 0,
+    freePercent: freeMatch ? Number(freeMatch[1]) : null,
     swapUsedMb: swapMatch ? Math.round(Number(swapMatch[1])) : 0,
     qaVms: vmProcesses.length,
     qaVmRssMb: vmProcesses.reduce((sum, entry) => sum + entry.rssMb, 0),
@@ -365,9 +393,11 @@ const sample = () => {
  */
 export const describe = (status) => {
   const { sessions, host, verdict: decision } = status
+  const memoryFree =
+    host.freePercent === null ? 'unknown' : `${host.freePercent}%`
   // An unreadable process list is said plainly, with the cautious limits.
   if (sessions === null)
-    return `Session watch (${status.at}): unknown. The process list could not be read, so other Claude Code sessions are unknown. Host load ${host.load1} on ${host.cores} cores, memory free ${host.freePercent}%, swap ${host.swapUsedMb} MiB. AGENTS.md Native QA until the next sample: ${decision.vms} QA VM, at most ${decision.buildCap} build-running worker at once.`
+    return `Session watch (${status.at}): unknown. The process list could not be read, so other Claude Code sessions are unknown. Host load ${host.load1} on ${host.cores} cores, memory free ${memoryFree}, swap ${host.swapUsedMb} MiB. AGENTS.md Native QA until the next sample: ${decision.vms} QA VM, at most ${decision.buildCap} build-running worker at once.`
   const others = sessions.filter((session) => session.project !== 'codebook')
   const otherText = others.length
     ? others
@@ -377,7 +407,7 @@ export const describe = (status) => {
         )
         .join('; ')
     : 'none'
-  return `Session watch (${status.at}): ${decision.mode}. Claude Code sessions: ${sessions.length} (codebook ${sessions.length - others.length}; other projects: ${otherText}). Host load ${host.load1} on ${host.cores} cores, memory free ${host.freePercent}%, swap ${host.swapUsedMb} MiB, QA VMs running ${host.qaVms}. AGENTS.md Native QA for this state: ${decision.vms} QA VM(s), at most ${decision.buildCap} build-running workers at once.`
+  return `Session watch (${status.at}): ${decision.mode}. Claude Code sessions: ${sessions.length} (codebook ${sessions.length - others.length}; other projects: ${otherText}). Host load ${host.load1} on ${host.cores} cores, memory free ${memoryFree}, swap ${host.swapUsedMb} MiB, virtual machines running ${host.qaVms}. AGENTS.md Native QA for this state: ${decision.vms} QA VM(s), at most ${decision.buildCap} build-running workers at once.`
 }
 
 /**
@@ -433,14 +463,18 @@ export const usableStatus = (status, nowMs) => {
     isNumber(session.cpu) &&
     isNumber(session.rssMb) &&
     Array.isArray(session.heavy)
+  const isHost = (host) =>
+    ['load1', 'cores', 'swapUsedMb', 'qaVms'].every((name) =>
+      isNumber(host?.[name]),
+    ) &&
+    // Free memory that could not be read is stored as null.
+    (host.freePercent === null || isNumber(host.freePercent))
   return (
     typeof status?.at === 'string' &&
     isFresh(nowMs - Date.parse(status.at)) &&
     (status.sessions === null ||
       (Array.isArray(status.sessions) && status.sessions.every(isSession))) &&
-    ['load1', 'cores', 'freePercent', 'swapUsedMb', 'qaVms'].every((name) =>
-      isNumber(status.host?.[name]),
-    ) &&
+    isHost(status.host) &&
     typeof status.verdict?.mode === 'string' &&
     isNumber(status.verdict.vms) &&
     isNumber(status.verdict.buildCap) &&
