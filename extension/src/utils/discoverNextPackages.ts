@@ -20,6 +20,7 @@ import {
 } from './readReactScriptsPackageReadiness'
 import {
   readNextInstallation,
+  viteStartNotesOf,
   type NextPackageReadiness,
   type VitePackageReadiness,
 } from './readRepositoryAdapterReadiness'
@@ -34,6 +35,7 @@ import {
   type NextPackageTruncationReason,
   type ScanNextPackagesOptions,
 } from './scanNextPackages'
+import { startableWithOf } from './startableWithOf'
 
 /** The discovery's answer for `next-dev-webpack` readiness. */
 export type NextPackageDiscovery = {
@@ -281,6 +283,8 @@ async function readVitePackageReadiness(
     missing: reading.gaps.map((gap) =>
       sanitizeCause(gap.statusMessage ?? gap.message, roots),
     ),
+    ...startableWithOf(reading.gaps),
+    ...viteStartNotesOf(reading.devScript),
   }
 }
 

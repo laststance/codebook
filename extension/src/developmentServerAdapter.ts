@@ -2,6 +2,7 @@ import type {
   OPERATIONS_REPOSITORY_BROWSER_ADAPTERS,
   ViteSetupStep,
 } from './constants'
+import type { DevServerDeclaration } from './devServerDeclarationSchema'
 import type { BundleSource } from './repositoryBundle'
 import type { RepositoryConfiguration } from './repositoryConfigSchemas'
 import type { SourceMapLimits } from './sourceMapLimits'
@@ -62,6 +63,8 @@ export type DevelopmentServerStart = {
   }
   /** A library run only: builds and packs the checked-out library into the run's private folder and writes the anchor file. The Vite launcher calls it between the facts and the listen, after the blockers were found absent; it throws the build's own `LIBRARY_BUILD_*` error. The optional signal ends when the launcher exits during the build, so the build is cancelled. */
   prepareLibrary?: (signal?: AbortSignal) => Promise<void>
+  /** What the run declares about its own start (API 1.63; `vite-dev` and `react-scripts-dev` only): the command that stands in for a wrapping start script, and environment variables. */
+  devServer?: DevServerDeclaration
   /** The configured entry path of the run (`/` when none): an `expo-web-dev` run asks Metro's entry page there to find the bundle. */
   entryPath?: string
   /** The Node executable of the run (`Codebook: Node Executable`). */
@@ -83,6 +86,8 @@ export type DevelopmentServerStart = {
   onStep: (step: ViteSetupStep) => void
   /** Reports where the port was declared, once known, for the run resource. */
   onDeclaredPort: (declared: DeclaredDevelopmentPort) => void
+  /** Reports how the start differs from the project's own start script ({@link describeDevServerStart}), before the server exists, so a failed start says it too. */
+  onStartNotes?: (notes: readonly string[]) => void
   /** Hands the started server to the run the moment it exists, so cleanup closes it even when a later step fails. */
   onApp: (app: DevelopmentApp) => void
   /** Masks values the shared redaction leaves in the server output the run journals and quotes (cookie, query and secret-named values); a Next run in a workspace with a Pages folder passes {@link maskNextServerOutput}. The Vite adapter has its own mask and ignores it. */
@@ -228,6 +233,7 @@ export interface DevelopmentServerAdapter {
     expoWebPackage?: ResolvedPackage,
     staticPagePackage?: ResolvedPackage,
     entryPath?: string,
+    devServer?: DevServerDeclaration,
   ): Promise<void>
   /** Starts the owned server on the project's own port and returns it with that port. */
   start(request: DevelopmentServerStart): Promise<{

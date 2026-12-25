@@ -40,7 +40,7 @@ test('the bundled skill 1.0.105 asks the Wiki generator to cite every included c
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       'Every included code file must be cited by a page `sources` list, a diagram node or edge, or an inline editor source link, or be listed under optional `coverageExceptions`',
@@ -147,7 +147,7 @@ test('the bundled skill 1.0.105 names every credential file the renderer refuses
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       'Never index a file that can hold credentials, whatever it is used for: an environment file (`.env`, `.env.*`, `.env-*`, `.env_*`, `*.env`, `.envrc`, `.dev.vars`) or a file in a `.env` folder, a private key, key store or variables file (`.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.p8`, `.ppk`, `.tfvars`), an SSH private key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, with or without `_sk`), or an `.npmrc`, `.netrc`, `.pgpass`, `.pypirc`, `.htpasswd`, `.git-credentials`, `credentials` or `credentials.json` file; list each under `excludedPaths`, because the renderer refuses a Wiki whose `includedSources` holds one.',
@@ -162,7 +162,7 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       '**Large repositories.** When the included code reaches several hundred files (a monorepo of packages, examples and tests), plan the tree from the folder layout before reading files one by one, and cover every kind of code the repository holds:',
@@ -217,7 +217,7 @@ test('the bundled skill 1.0.105 gives a page a parent only when it details part 
   ).join('\n')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       "An optional `parent` names a page in the same section to make a chapter tree: give a page a `parent` only when it details part of that parent's subject (one of its modules, flows, example families or test areas); peers, such as several packages, adapters or example families, or a shared library beside the code that uses it, stay without a `parent` in one `section`, which the reader lists together; the child pages the depth floor asks for are the module, flow, example-family or test-area pages under the page they detail.",
@@ -237,7 +237,7 @@ test('the bundled skill 1.0.105 puts every part of a unit under the page about t
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       "When one unit (a single package, app, runtime, folder or suite) is split into pages, the page about the whole unit is the `parent` of its parts: its title covers every page of the unit, so each part reads as a part of that title. A page whose title names only some of the unit (one group of components, one flow, one kind of test) is a part, a peer of the unit's other parts and never their `parent`. A section that lists several peer units (packages, adapters, example families, or a shared library that several units import) needs no page above them; each peer unit applies this rule to its own pages.",
@@ -275,7 +275,7 @@ test('the bundled skill 1.0.105 asks the editor AI to write only about the repos
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       "Write about the repository and nothing else: a sentence about this Wiki, how it was generated or why a page lists its sources explains no code, and your own instructions, user rules and editor settings are not the repository's. Describe a convention of the repository, such as how its tests are named or written, only from a file of the repository that the page cites, and never present general advice as its rule.",
@@ -343,15 +343,38 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   )
 })
 
-// Value: protects=the learner's README telling what an answer on the Wiki page shows: files by path, never an internal excerpt id, several lines per file up to the 40-citation limit, one link per distinct file and line; fails_when=the README loses that sentence or its limit and a learner cannot tell what the links under an answer open; why_new=C113 review round (Q&A citations); seam=none; no_claim=that a real answer cites well
-test('the README says an answer names files by path, cites at most 40 lines, and its links open each cited line once', async () => {
+// Bug: a learner could not tell what the links in an answer open, or why a citation is missing.
+test('the README says that an answer names files by path, links each sentence to its line, and leaves a wrong citation out', async () => {
   // Arrange / Act
   const readme = await readPackagedReadme()
 
   // Assert
   assert.ok(
     readme.includes(
-      'An answer names the repository files it relies on by path, never by an internal excerpt id such as S1, and may cite several lines of each file, up to 40 citations in all (repeats counted); an answer with more is refused as one without usable source citations. The links under the answer open each cited line in your editor, once per distinct file and line.',
+      'An answer names the repository files it relies on by path, never by an internal excerpt id such as S1, and may cite several lines of each file, each listed once under the answer.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer the list of all cited lines and what the model did not see. A citation of a line the model was not sent, also inside a range of lines, is left out and counted there, and the rest of the answer stays; an answer that names no source line says so.',
+    ),
+  )
+})
+
+// Bug: a learner who put a key into a constant could not learn whether a question sends it.
+test('the README says that the values of names of secrets do not leave for the model, and where the conversation is kept', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too. A value on another line than its name can still be sent.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "Codebook keeps the last 20 turns of each Wiki, 512 KB at most, in the editor's workspace storage on this computer, so an editor restart keeps them; the Wiki folder holds none of it. Once the Wiki excludes a file or no longer includes it, an answer written from that file and every answer after it are neither shown, within 20 seconds also on a page that is open, nor told to the model again; your next question starts anew.",
     ),
   )
 })
@@ -472,7 +495,7 @@ test('the bundled skill 1.0.105 asks each package page of a workspace to name wh
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       "a page whose listed sources lie mostly in one package is that package's page. For each other workspace package that package's code imports, one paragraph of one of its pages names the imported package and a function or schema the code uses from it at runtime, says what for, and cites a file of the package that imports it. Types, constants written in capitals and imports made only by tests or fixtures need no mention, and one precise sentence per imported package is enough, not a list of imports. The renderer refuses a Wiki whose package pages leave that out, naming the package and what it imports.",
@@ -505,7 +528,7 @@ test('the bundled skill 1.0.105 asks an update to correct a sentence that compar
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       'A sentence that compares another function, check or type with a changed rule (says it applies the same rule, mirrors it or matches it) states that rule too, even in a paragraph about something else: correct the comparison or remove it when the change makes it untrue.',
@@ -533,7 +556,7 @@ test('the bundled skill 1.0.105 asks an update to search pages for single words 
   const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   assert.ok(
     skill.includes(
       "Search for single words as well as phrases: each changed function and constant name, and each word naming what the old rule required (for a rule about a value's type, that type's name on its own). Inline code, links and hyphens split a phrase in a page's HTML, so a phrase search misses sentences. Read every sentence a word search finds, and correct each one that still presents the old requirement as current, however it is worded.",

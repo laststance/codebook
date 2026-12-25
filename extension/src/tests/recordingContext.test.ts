@@ -1374,7 +1374,10 @@ test('the saved-study help says that recorded facts appear from their own time, 
   const harness = await createHarness()
   try {
     // Act
-    const help = await readResource(harness.service, 'codebook://help/studies')
+    const help = await readResource(
+      harness.service,
+      'codebook://help/studies/all',
+    )
 
     // Assert
     assert.ok('text' in help)

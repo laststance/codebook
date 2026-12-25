@@ -95,7 +95,8 @@ function readAllPages(
 // protects=a secret straddling a page boundary is absent from the joined pages, the hash covers the joined bytes, and a short secret keeps runUri and nextUri intact; fails_when=masking happens per page after slicing; no_claim=the MCP envelope, covered by the protocol tests
 test('a paged resource masks the secret before slicing so the joined pages and the content hash agree', () => {
   // Arrange
-  const padding = 'p'.repeat(4096 - 7)
+  // The first page's content ends 6,656 written bytes into the JSON (its 7 quotes count twice), 4 characters after the secret begins.
+  const padding = 'p'.repeat(6_602)
   const value = {
     runUri: 'codebook://runs/cafe-1',
     note: `${padding}${SECRET} tail`,

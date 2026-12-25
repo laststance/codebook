@@ -1028,6 +1028,13 @@ test('the Rust history resource lists outputs, stops and the end, serves a stop 
   const stop = readPageContent(
     await readRustTestHistoryResource(store, studyId, 'events/4'),
   )
+  const stopState = readPageContent(
+    await readRustTestHistoryResource(
+      store,
+      studyId,
+      'events/4/debugger-snapshot',
+    ),
+  )
   const history = readPageContent(
     await readRustTestHistoryResource(store, studyId, undefined),
   )
@@ -1044,7 +1051,15 @@ test('the Rust history resource lists outputs, stops and the end, serves a stop 
       [5, 'end'],
     ],
   )
-  assert.equal(stop.debuggerSnapshot.frames[0].source.text, RUST_SOURCE_TEXT)
+  assert.equal('debuggerSnapshot' in stop, false)
+  assert.equal(
+    stop.debuggerSnapshotUri,
+    `codebook://node-history/${studyId}/events/4/debugger-snapshot`,
+  )
+  assert.equal(
+    stopState.debuggerSnapshot.frames[0].source.text,
+    RUST_SOURCE_TEXT,
+  )
   assert.equal(history.profile, 'rust-test')
   assert.equal(history.saved, true)
   assert.equal(history.captureComplete, true)

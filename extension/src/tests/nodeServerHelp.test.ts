@@ -21,7 +21,7 @@ async function servedHelp() {
   try {
     const resource = await readResource(
       harness.service,
-      'codebook://help/node-server',
+      'codebook://help/node-server/all',
     )
     assert.ok('text' in resource)
     return { text: resource.text, body: JSON.parse(resource.text) }
@@ -231,7 +231,7 @@ test('codebook://help/errors serves the recovery of every node-server code', asy
     // Act
     const resource = await readResource(
       harness.service,
-      'codebook://help/errors',
+      'codebook://help/errors/all',
     )
     assert.ok('text' in resource)
     const served = JSON.parse(resource.text)
@@ -324,7 +324,7 @@ test('the node-server help names a stop’s file among the paths NODE_SERVER_SOU
   // Assert
   assert.equal(
     row.when,
-    "start: packageRoot, entry, a stop's file or the repository's own tsx is missing or is not a real path inside the opened repository, or a declared loader bun finds no Bun 1.4.4 or later (the first bun on the editor's PATH, then ~/.bun/bin/bun), or one that does not answer",
+    "start: packageRoot, entry, a stop's file or the repository's own tsx is missing or is not a real path inside the opened repository, a declared nodeOptions import does not resolve to a file inside it (the message names the import), or a declared loader bun finds no Bun 1.4.4 or later (the first bun on the editor's PATH, then ~/.bun/bin/bun), or one that does not answer",
   )
 })
 
@@ -576,7 +576,7 @@ test('the node-server help says when the request context ties a stop to the requ
   )
   assert.match(
     body.entry,
-    /`node --require <Codebook's baseline switch> --import <Codebook's request-context preload> \[--import <the repository's tsx>\] <entry>`/,
+    /`node --require <Codebook's baseline switch> \[declared Node flags and --conditions\] --import <Codebook's request-context preload> \[--import <the repository's tsx>\] \[--import <declared module>\] <entry>`/,
   )
 })
 

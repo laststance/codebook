@@ -133,6 +133,7 @@ test('the swift-test help carries the declaration schema and an example that nam
 
   // Assert
   assert.equal(example.success, true)
+  // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
   assert.equal(help.sinceApi, '1.62')
   assert.equal(help.limits.runningTimeoutMs, 60_000)
   assert.equal(help.limits.buildTimeoutMs, 300_000)
@@ -149,7 +150,9 @@ test('the README describes a Swift test run, its replay and its limits', async (
   const readme = await readPackaged('README.md')
   const phrases = [
     '## Run a Swift test',
+    // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
     'API 1.62 is additive: the `swift-test` profile',
+    // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
     'The `swift-test` profile (Codebook 0.2.193.0, MCP API 1.62, macOS only)',
     '- **Swift test replay**: the learning replay of a Swift test run',
     "- **You confirm every run.** Before the project's command starts",
@@ -176,6 +179,7 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
     'test-extension-script-runs.md',
   )
   const paragraphs = [
+    // pregate-literal: API_VERSION=1.62 names API 1.62, the API that added the swift-test profile, which stays 1.62 after the current API moved on
     '**Swift test runs (API 1.62, macOS).**',
     'Do not run the script or `swiftc` yourself.',
     'never run `DevToolsSecurity` or `sudo` yourself',
@@ -192,7 +196,7 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
       '| A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
     ),
   )
-  // The package tests add up to 294 bytes to this file and expect it to stay under 16,384.
-  assert.ok(Buffer.byteLength(entry) <= 16_090)
+  // The package tests add up to 294 bytes to this file and expect it to stay under 9,000.
+  assert.ok(Buffer.byteLength(entry) <= 8_706)
   assert.deepEqual(missing, [])
 })

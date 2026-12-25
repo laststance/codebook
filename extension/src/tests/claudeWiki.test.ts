@@ -224,7 +224,7 @@ test('in an editor without a model, Generate LLM Wiki and a question on the Wiki
   assert.deepEqual(project.questions, [])
   assert.deepEqual(answer, {
     handoff:
-      'This editor exposes no model to the Wiki reader. Your question is ready in Claude Code. Send it there for a source-cited answer.',
+      'Your question is ready in Claude Code. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.deepEqual(
     project.chatRequests.map(({ name }) => name),
@@ -666,6 +666,81 @@ test('a question whose page was closed while Codebook looked for the chat opens 
     false,
   )
 })
+
+// Bug: a question goes on for fifteen seconds after its page went, and in that time it opened a chat of the editor.
+for (const wikiChat of ['copilot', 'claude-code'] as const)
+  test(`a question whose page went a moment ago opens no chat when ${wikiChat} would take it, though the question itself still runs`, async (context) => {
+    // Arrange
+    const window = await openPublishedWikiWithClaude(context, {
+      wikiChat,
+      editorModels: async () => [],
+    })
+
+    // Act
+    const outcome = await window
+      .askReaderQuestion(
+        'Where is the total computed?',
+        undefined,
+        async () => false,
+      )
+      .then(
+        () => 'opened',
+        (error: unknown) => thrownMessage(error),
+      )
+
+    // Assert
+    assert.equal(
+      outcome,
+      'The page of this question was closed, so no chat was opened for it. Ask again on the page.',
+    )
+    assert.deepEqual(window.chatRequests, [])
+    assert.equal(
+      window.executedCommands.includes('workbench.action.chat.open'),
+      false,
+    )
+  })
+
+// Bug: the look for the page of a question takes up to a second, and a folder opened in that time got the question of the repository before in its chat.
+for (const { wikiChat, lastLook } of [
+  { wikiChat: 'copilot', lastLook: 1 },
+  // The page is looked for before the skill is readied, and again before the chat opens.
+  { wikiChat: 'claude-code', lastLook: 2 },
+] as const)
+  test(`a question opens no chat when another folder is opened while Codebook looks for its page and ${wikiChat} would take it`, async (context) => {
+    // Arrange
+    const otherFolder = await mkdtemp(join(tmpdir(), 'codebook-other-'))
+    context.after(() => removeTestFolder(otherFolder))
+    const window = await openPublishedWikiWithClaude(context, {
+      wikiChat,
+      editorModels: async () => [],
+    })
+    let looks = 0
+
+    // Act
+    const outcome = await window
+      .askReaderQuestion(
+        'Where is the total computed?',
+        undefined,
+        async () => {
+          looks += 1
+          if (looks === lastLook) window.changeWorkspaceFolders(otherFolder)
+          return true
+        },
+      )
+      .then(
+        () => 'opened',
+        (error: unknown) => thrownMessage(error),
+      )
+
+    // Assert
+    assert.equal(looks, lastLook)
+    assert.equal(outcome, 'The opened repository changed. Reopen its Wiki.')
+    assert.deepEqual(window.chatRequests, [])
+    assert.equal(
+      window.executedCommands.includes('workbench.action.chat.open'),
+      false,
+    )
+  })
 
 // Value: protects=a learner whose project asks for the chat in its workspace settings: the answer is kept there, and the choice for every other project stays; fails_when=the answer replaces the user setting, and the workspace asks again at the next press because its own value still wins
 test('an answer to a workspace that asks for the chat is kept in that workspace, so it asks once and other projects keep their chat', async (context) => {

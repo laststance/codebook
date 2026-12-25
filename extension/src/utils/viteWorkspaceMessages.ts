@@ -1,4 +1,4 @@
-import { VITE_SUPPORTED_MAJORS } from '../constants'
+import { START_OPTIONS_API, VITE_SUPPORTED_MAJORS } from '../constants'
 
 const SUPPORTED_VITE_MAJORS_TEXT = VITE_SUPPORTED_MAJORS.join(', ')
 
@@ -115,6 +115,10 @@ export function viteNodeVersionUnknownMessage(
 export const VITE_NO_DEV_SCRIPT_MESSAGE =
   'package.json has no dev script. Codebook starts Vite as the dev script does and accepts a script such as "vite", "vite dev" or "vp dev".'
 
+/** The sentence for a `devServer.command` beside a `dev` script Codebook starts by itself. */
+export const VITE_COMMAND_NOT_NEEDED_MESSAGE =
+  "devServer.command is declared, but Codebook starts this app from its own dev script. Leave command out, so the run follows the project's script (devServer.env can stay)."
+
 /** The sentence for a `predev` script. */
 export const VITE_PREDEV_MESSAGE =
   "package.json has a predev script: Codebook starts Vite directly and would skip it, so its start would differ from the project's own."
@@ -138,5 +142,5 @@ export function viteManifestUnreadableMessage(reason: string): string {
  * viteScriptMessage(['the operator &&']) // => 'The dev script is outside what Codebook starts: the operator &&. Accepted: …'
  */
 export function viteScriptMessage(refused: readonly string[]): string {
-  return `The dev script is outside what Codebook starts: ${refused.join('; ')}. Accepted: [NAME=value ...] (vite [dev|serve] | vp dev) [--host] [--open] [--port N] [--mode M] [--config F] (--config a file inside the package root).`
+  return `The dev script is outside what Codebook starts: ${refused.join('; ')}. Accepted: [<statement> && ...] [NAME=value ...] (vite [dev|serve] | vp dev) [--host] [--open] [--port N] [--mode M] [--config F] (--config a file inside the package root). When the script only wraps that start, declare the one command in it that starts Vite as devServer.command (API ${START_OPTIONS_API}), such as "vite".`
 }

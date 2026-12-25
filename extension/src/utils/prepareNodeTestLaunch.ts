@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 
 import {
   NODE_TEST_EXCLUDED_FILE_LIMIT,
+  NODE_TEST_LISTED_PROJECT_LIMIT,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
@@ -708,6 +709,27 @@ export async function prepareNodeTestLaunch(
 }
 
 /**
+ * Words the refusal of a cited file that several Vitest projects include, with the projects' own names, so the chat can declare one without reading the config.
+ * Called by {@link excludeOtherTestFiles}.
+ *
+ * @param entries - The listed entries of the cited file, one per project.
+ * @returns The refusal sentence, naming at most {@link NODE_TEST_LISTED_PROJECT_LIMIT} projects.
+ * @example severalProjectsText([{ file: '/repo/test.ts', projectName: 'runtime-runes (1/4)' }, { file: '/repo/test.ts', projectName: 'runtime-runes (2/4)' }])
+ * // => 'The cited test file belongs to 2 Vitest projects, so it would run more than once: "runtime-runes (1/4)", "runtime-runes (2/4)". Declare the one that runs the cited test as project, exactly as written here.'
+ */
+function severalProjectsText(entries: readonly VitestListedFile[]): string {
+  const names = entries.flatMap(({ projectName }) =>
+    projectName === undefined ? [] : [JSON.stringify(projectName)],
+  )
+  const belongs = `The cited test file belongs to ${entries.length} Vitest projects, so it would run more than once`
+  // Projects without a name cannot be told apart by --project.
+  if (names.length === 0) return `${belongs}.`
+  const shown = names.slice(0, NODE_TEST_LISTED_PROJECT_LIMIT)
+  const more = names.length - shown.length
+  return `${belongs}: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Declare the one that runs the cited test as project, exactly as written here.`
+}
+
+/**
  * Verifies that the single listed entry for the cited file reports the exact declared `projectName` when `explicitProject` was specified.
  * Called by {@link excludeOtherTestFiles} after both the initial listing and any exclusion confirmation listing.
  *
@@ -855,10 +877,7 @@ async function excludeOtherTestFiles(
     throw refusal(
       "Vitest does not select the cited test file under this repository's Vitest configuration.",
     )
-  if (first.cited.length > 1)
-    throw refusal(
-      `The cited test file belongs to ${first.cited.length} Vitest projects, so it would run more than once.`,
-    )
+  if (first.cited.length > 1) throw refusal(severalProjectsText(first.cited))
   assertListedProjectMatches(first.cited[0]!, plan.explicitProject, refusal)
   const otherFiles = [...new Set(first.others.map((entry) => entry.file))]
   if (otherFiles.length > NODE_TEST_EXCLUDED_FILE_LIMIT)

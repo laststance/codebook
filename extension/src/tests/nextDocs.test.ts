@@ -65,7 +65,7 @@ async function readRepositoryBrowserHelp(
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   return JSON.parse('text' in resource ? resource.text : '{}')
 }
@@ -202,6 +202,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'reactScriptsQuickStart',
     'staticPageQuickStart',
     'expoWebQuickStart',
+    'devServer',
     'nextQuickStart',
     'nextSupport',
     'nextRefusals',

@@ -218,7 +218,7 @@ test('tool-only editor chats receive public help and current run data in structu
     connection = await connect(endpoint.descriptor)
   try {
     // Act
-    const helpUri = 'codebook://help/repository-browser'
+    const helpUri = 'codebook://help/repository-browser/all'
     const helpTool = await connection.client.callTool({
       name: 'codebook_read_resource',
       arguments: { uri: helpUri },
@@ -359,7 +359,7 @@ test('real MCP discovery, action and reconnect retain one runtime and one click 
       'codebook_status',
       'codebook_stop',
     ])
-    assert.equal(templates.resourceTemplates.length, 22)
+    assert.equal(templates.resourceTemplates.length, 30)
     assert.equal(accepted.isError, undefined)
     assert.deepEqual(repeated.structuredContent, accepted.structuredContent)
     assert.equal(harness.runtimes[0]?.dispatches, 1)
@@ -1043,7 +1043,7 @@ test('cancelled MCP calls release HTTP capacity without closing their shared ses
     assert.equal(
       (await connection.client.listResourceTemplates()).resourceTemplates
         .length,
-      22,
+      30,
     )
     assert.equal(harness.runtimes.length, 0)
   } finally {

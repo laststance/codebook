@@ -11,6 +11,7 @@ import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { createHistoryJsonPager } from './readNodeRunHistoryResource'
+import { readStopDetail } from './readStopDetail'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /**
@@ -74,20 +75,22 @@ function leanExtensionEvent(
 }
 
 /**
- * Answers one entry's detail page: the entry as stored, whole, with a capture's facts and debugger snapshot masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}, and a result's observed values by {@link maskSavedFacts}, so a history saved before the shape rules serves no cookie or credential value.
- * Called by {@link readExtensionHistoryResource} for `events/<sequence>`.
+ * Answers one entry's detail page: a capture by its facts and names, or by its whole debugger snapshot at the address its first answer gives ({@link readStopDetail}), and any other entry as stored, with a capture's facts and debugger snapshot masked again by {@link maskSavedFacts} and {@link maskSavedDebugSnapshot}, and a result's observed values by {@link maskSavedFacts}, so a history saved before the shape rules serves no cookie or credential value.
+ * Called by {@link readExtensionHistoryResource} for `events/<sequence>` and `events/<sequence>/debugger-snapshot`.
  * @param baseUri - The history's resource address.
  * @param entries - The verified journal entries.
  * @param sequence - The entry asked for.
+ * @param wantsSnapshot - Whether the address of the capture's whole debugger state was read.
  * @param page - The page cursor, when the content spans pages.
  * @returns The entry's first or requested page.
- * @throws `NOT_FOUND` when no entry has the sequence.
- * @example readEntryDetail('codebook://node-history/a_b', entries, 4, undefined)
+ * @throws `NOT_FOUND` when no entry has the sequence, or the entry has no debugger snapshot.
+ * @example readEntryDetail('codebook://node-history/a_b', entries, 4, false, undefined, pageJson)
  */
 function readEntryDetail(
   baseUri: string,
   entries: readonly ExtensionHistoryEntry[],
   sequence: number,
+  wantsSnapshot: boolean,
   page: string | undefined,
   pageJson: HistoryJsonPager,
 ): ResourceContent {
@@ -97,9 +100,11 @@ function readEntryDetail(
       'NOT_FOUND',
       `The history has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  return pageJson(
-    `${baseUri}/events/${sequence}`,
+  return readStopDetail(
+    pageJson,
     maskExtensionEntryDetail(entry),
+    `${baseUri}/events/${sequence}`,
+    wantsSnapshot,
     page,
   )
 }
@@ -109,7 +114,7 @@ function readEntryDetail(
  * Called by {@link readResource} for an id the history repository resolves to the chrome-extension profile. The replies carry masked values only and never absolute paths; frames are named by hash.
  * @param store - The workspace's extension history store.
  * @param studyId - The history's study id.
- * @param suffix - What follows the id in the URI: `events` with an optional `/pages/…`, `events/<sequence>` with an optional `/pages/…`, `learning-material`, a `pages/…` cursor, or nothing.
+ * @param suffix - What follows the id in the URI: `events` with an optional `/pages/…`, `events/<sequence>` with an optional `/debugger-snapshot` and `/pages/…`, `learning-material`, a `pages/…` cursor, or nothing.
  * @returns The resource's first or requested page.
  * @throws `NOT_FOUND` for an id without a history folder or an entry the history does not hold.
  * @example await readExtensionHistoryResource(store, studyId, 'events/4')
@@ -152,21 +157,23 @@ export async function readExtensionHistoryResource(
   const history = await withKnownNodeHistory(store, studyId, () =>
     store.read(studyId),
   )
-  const route = /^events(?:\/(\d+))?(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
-    suffix ?? '',
-  )
+  const route =
+    /^events(?:\/(\d+)(\/debugger-snapshot)?)?(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
+      suffix ?? '',
+    )
   if (route && route[1] === undefined)
     return pageJson(
       `${baseUri}/events`,
       history.entries.map(leanExtensionEvent),
-      route[2]?.slice(1),
+      route[3]?.slice(1),
     )
   if (route?.[1] !== undefined)
     return readEntryDetail(
       baseUri,
       history.entries,
       Number(route[1]),
-      route[2]?.slice(1),
+      route[2] !== undefined,
+      route[3]?.slice(1),
       pageJson,
     )
   return readHistoryResourceTail({

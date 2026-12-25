@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
  * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
@@ -67,7 +68,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.62'
+export const API_VERSION = '1.63'
 /** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
 export const EXPLAIN_STOP_BEFORE_CONTINUING =
   'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
@@ -75,6 +76,33 @@ export const EXPLAIN_STOP_BEFORE_CONTINUING =
 export const RUN_NEWS_MAX_WAIT_SECONDS = 45
 /** How often a waiting read looks at its run ({@link waitForRunNews}). */
 export const RUN_NEWS_POLL_MS = 300
+
+/** The API that first accepts Vitest project names with parentheses and the like, a declared start script and environment for `vite-dev` and `react-scripts-dev`, and `nodeOptions` with a TypeScript server on plain Node (Cycle 0198). */
+export const START_OPTIONS_API = '1.63'
+
+/** What `startableWith` reads in the readiness of a Vite or react-scripts app whose only gap is its own script: the declaration that starts it ({@link startableWithOf}). */
+export const DEV_SERVER_STARTABLE_WITH = 'devServer.command'
+
+/** The one start of an app that `codebook_status` lists as not ready: the readiness knows no declaration, so an app whose script only wraps its server stays not ready although `devServer.command` starts it. Part of the rules that tell a chat which app to choose. */
+export const DEV_SERVER_READY_EXCEPTION = `One exception (API ${START_OPTIONS_API}): an app whose only gap is its own dev or start script reads startableWith ${DEV_SERVER_STARTABLE_WITH} and is started all the same, with that declaration (see devServer).`
+
+/** Makes a chat that reads the first page of a browser run, or of the Vite or react-scripts adapter, look for `devServer`; what it holds stands in the section named. */
+export const DEV_SERVER_LOOK_UP = `When the app's own dev or start script wraps its server (concurrently, a file that spawns it), or its command sets a variable (HTTPS=0), read codebook://help/repository-browser/devServer: devServer names the command and the variables, and starts an app that reads startableWith ${DEV_SERVER_STARTABLE_WITH} although it is not ready (API ${START_OPTIONS_API}).`
+
+/** The start options of Node a `nodeOptions` declaration may name beside `--import` and `--conditions`: each changes how modules load or are mocked, none moves the debugger, reads a file or takes a value. */
+export const NODE_OPTION_FLAGS = [
+  '--no-experimental-require-module',
+  '--experimental-test-module-mocks',
+] as const
+/** Why a script run cannot declare `library` and `nodeOptions` together, and what to do: the refusal's text, which the help repeats. */
+export const LIBRARY_WITH_NODE_OPTIONS_MESSAGE =
+  'nodeOptions cannot be combined with library: Node start options can load another copy or another build of the library than the one Codebook watches, so Codebook could not say which one ran. Leave out one of the two: library to run the command with its options on the installed copy, or nodeOptions to run the script on the checked-out library.'
+/** The most imports, and the most conditions, one `nodeOptions` declaration may name. */
+export const NODE_OPTION_LIST_LIMIT = 4
+/** The longest `--import` specifier of a `nodeOptions` declaration. */
+export const NODE_OPTION_IMPORT_LIMIT_CHARS = 256
+/** The longest `--conditions` name of a `nodeOptions` declaration. */
+export const NODE_OPTION_CONDITION_LIMIT_CHARS = 64
 
 /** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
 export const EXPO_WEB_58_MINIMUM_API = '1.61'
@@ -465,7 +493,8 @@ export const VITE_LIBRARY_STOP_MINIMUM_API = '1.21'
  * Why it exists: a hoisted `node_modules/vite` or `node_modules/vite-plus` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
  */
 export const VITE_APP_SELECTION_RULE =
-  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  DEV_SERVER_READY_EXCEPTION
 
 /** The API that first serves the `node-script` profile (skill 1.0.75). */
 export const NODE_SCRIPT_MINIMUM_API = '1.26'
@@ -496,7 +525,8 @@ export const NEXT_LIBRARY_MINIMUM_API = '1.36'
  * Why it exists: a hoisted `node_modules/react-scripts` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready". The twin of {@link VITE_APP_SELECTION_RULE}.
  */
 export const REACT_SCRIPTS_APP_SELECTION_RULE =
-  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  DEV_SERVER_READY_EXCEPTION
 
 /**
  * The one sentence that states what running a Next app below the repository root covers and what it does not.
@@ -513,7 +543,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.193'
+export const EXTENSION_VERSION = '0.2.194'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1580,6 +1610,8 @@ export const REPOSITORY_MAX_TRACKED_FILES = 50_000
 export const REPOSITORY_SOURCE_PAGE_SIZE = 100
 export const REPOSITORY_PATH_LIMIT_CHARS = 512
 export const REPOSITORY_SOURCE_LIMIT_BYTES = 262_144
+/** The most lines one `codebook_source` answer gives of a range. */
+export const SOURCE_RANGE_MAX_LINES = 2_000
 /** Said where an agent reads source text before it cites lines or declares a stop (the description of `codebook_source`, the source-only help and the repository-browser help), so it takes each line from Codebook's numbered copy, the answer's one copy of the lines, instead of counting lines. */
 export const NUMBERED_SOURCE_LINES_HELP =
   "numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines."
@@ -1661,6 +1693,8 @@ export const WIKI_PROMPT_CITATION_TARGET = 12
 export const WIKI_ROUTE_CANDIDATE_LIMIT_BYTES = 98_304
 /** The most UTF-8 bytes of the `Declared in long sources: {…}` line of a Wiki route request, so the names each long source declares (Cycle 0125 F3b, Issue #320) stay inside {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES} beside the page list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. */
 export const WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES = 16_384
+/** The UTF-8 bytes kept free for the instructions of a Wiki route request beside its lists and questions. */
+export const WIKI_ROUTE_INSTRUCTIONS_LIMIT_BYTES = 2_048
 /** The most code identifiers a Wiki route reply, or the question itself, may name for choosing excerpt lines; more are ignored. */
 export const WIKI_ROUTE_TERM_LIMIT = 8
 /** The longest code identifier, in characters, a Wiki route reply or the question may name; a longer one is ignored. */
@@ -1692,6 +1726,18 @@ export const WIKI_CONTEXT_WINDOW_TRAIL_LINES = 4
 export const WIKI_CONTEXT_CLUSTER_MIN_ANCHORS = 2
 /** How many route identifiers a route-named long function that holds no other one counts when it competes with the long functions holding route identifiers for a Wiki question's excerpt: its own name. The functions holding more different identifiers bring their windows first; its head comes before those holding as many or fewer. Cycle 0124 `/ship` pass 2: a route naming only the answering function lost its whole body when its head waited until after every caller's window. */
 export const WIKI_CONTEXT_NAMED_HEAD_IDENTIFIER_COUNT = 1
+/** The most names of the quoted code whose definitions a Wiki question looks for, those nearest to the question first. */
+export const WIKI_QUOTED_NAME_LIMIT = 48
+/** The most definitions a Wiki question brings on top of the lines chosen for it. */
+export const WIKI_DEFINITION_LIMIT = 12
+/** The most lines the definition of a value brings: its declaration and the comment above it. */
+export const WIKI_DEFINITION_VALUE_LINE_LIMIT = 6
+/** The most functions, methods and classes a Wiki question brings whole as definitions, each up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines. */
+export const WIKI_DEFINITION_UNIT_LIMIT = 2
+/** The most files a Wiki question quotes for a definition alone, beside the {@link WIKI_SOURCE_MATCH_LIMIT} chosen ones. */
+export const WIKI_DEFINITION_FILE_LIMIT = 3
+/** The most names one sentence under a Wiki answer lists before it counts the rest. */
+export const WIKI_READING_NOTE_NAME_LIMIT = 5
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
 /** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
@@ -1722,6 +1768,17 @@ export const WIKI_CURSOR_QUESTION_PERMISSIONS = {
 export const WIKI_CURSOR_QUESTION_ENGINE_CONFIG = `[permission]
 deny = ["WebSearch", "WebFetch", "Read", "Grep", "Edit", "Bash", "MCPTool"]
 `
+/**
+ * What a Wiki question adds to the environment of the Cursor CLI: the one built on Grok Build then leaves out the skills of `~/.cursor` and `~/.claude`, Codebook's own among them, which made the model announce that it reads them before it answered.
+ *
+ * Its guide names both switches, and `inspect` of 2.0.25 shows them as taken from the environment; whether a run obeys them needs a native check. Older CLIs ignore them, where a flag they do not know would end the call.
+ */
+export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
+  GROK_CURSOR_SKILLS_ENABLED: 'false',
+  GROK_CLAUDE_SKILLS_ENABLED: 'false',
+} as const
+/** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
+export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -1748,8 +1805,72 @@ export const UNICODE_LAST_CODE_POINT = 0x10ffff
 export const WIKI_UPDATE_STATUS_ROUTE = 'api/update-status'
 /** Route of the Wiki reader that answers how the Wiki stands against the source; handed to the page script like {@link WIKI_UPDATE_STATUS_ROUTE}. */
 export const WIKI_FRESHNESS_ROUTE = 'api/freshness'
-/** Route of the Wiki reader that takes a repository question from its own page. */
+/** Route of the Wiki reader that takes a repository question from its own page and answers with the turn it started. */
 export const WIKI_QUESTION_ROUTE = 'api/ask'
+/** Route of the Wiki reader that answers the turns of the conversation, once they changed. */
+export const WIKI_CONVERSATION_ROUTE = 'api/conversation'
+/** Route of the Wiki reader that stops the running question of the conversation. */
+export const WIKI_STOP_ROUTE = 'api/stop'
+/** Route of the Wiki reader that deletes the conversation. */
+export const WIKI_CLEAR_ROUTE = 'api/clear'
+/** The most turns a Wiki conversation keeps; the oldest goes first. */
+export const WIKI_CONVERSATION_TURN_LIMIT = 20
+/** The most UTF-8 bytes a Wiki conversation keeps, in memory and in the editor's workspace storage; the oldest turn goes first. The editor writes a warning to its log for an extension that stores more. */
+export const WIKI_CONVERSATION_LIMIT_BYTES = 524_288
+/** How long a page's request for the conversation waits for a change while a question runs; the page then asks again. */
+export const WIKI_CONVERSATION_WAIT_MS = 20_000
+/** How long the text of a running answer is gathered before the pages that wait are told. */
+export const WIKI_CONVERSATION_TEXT_GATHER_MS = 150
+/** How long a question runs on while no page waits for it: opening another chapter takes under a second, a closed tab never comes back. */
+export const WIKI_CONVERSATION_ABSENCE_LIMIT_MS = 15_000
+/** How long a page may take to ask for the conversation again after it was answered; one that takes longer has gone, and no chat is opened for its question. */
+export const WIKI_PAGE_RETURN_LIMIT_MS = 1_000
+/** How long one question may take in all: a consent dialog of the editor, the request that chooses files and the answer. */
+export const WIKI_TURN_LIMIT_MS = 600_000
+/** The start of the key a Wiki conversation is stored under in the editor's workspace storage; the Wiki's output folder follows. */
+export const WIKI_CONVERSATION_STATE_KEY_PREFIX = 'codebook.wikiConversation:'
+/** The most files of the last answer a follow-up question reads again. */
+export const WIKI_FOLLOW_UP_FILE_LIMIT = 3
+/** The most earlier turns a Wiki question tells the model, the characters each answer keeps, and the UTF-8 bytes of all together. */
+export const WIKI_EARLIER_TURN_LIMIT = 4
+export const WIKI_EARLIER_ANSWER_LIMIT_CHARS = 1_500
+export const WIKI_EARLIER_TURNS_LIMIT_BYTES = 8_192
+/** How many UTF-8 bytes of a prompt one token of an editor's model is counted for: fewer than code or prose takes, so a prompt within the model's limit is not refused. */
+export const WIKI_PROMPT_BYTES_PER_TOKEN = 2
+/** How long a model of VS Code may write nothing once its answer has begun. */
+export const WIKI_MODEL_SILENCE_LIMIT_MS = 120_000
+/** How long the page waits before it asks the reader for the conversation again after a request failed, and how often in a row. */
+export const WIKI_CONVERSATION_RETRY_MS = 1_000
+export const WIKI_CONVERSATION_RETRY_LIMIT = 5
+/** The rules of the conversation above the question field of a Wiki page, which the reader adds to the page of any shell. The conversation and the field take at most 60% of the reading column, beside the 5 px of room the shell keeps below them for the focus rings; the article keeps the rest. */
+export const WIKI_CONVERSATION_STYLE = [
+  '[data-codebook-widest-label]{display:inline-grid;justify-items:center}[data-codebook-widest-label]::after{content:attr(data-codebook-widest-label);height:0;overflow:hidden;visibility:hidden}',
+  '[data-codebook-quiet]{position:absolute!important;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}',
+  '@media(min-width:701px){.composer[data-codebook-has-turns]{max-height:calc(60% + 5px);display:flex;flex-direction:column}.composer[data-codebook-has-turns]>*{flex:none}.composer[data-codebook-has-turns]>.wiki-conversation{flex:0 1 auto}}',
+  '.wiki-conversation{display:flex;flex-direction:column;min-height:0;margin-bottom:.5rem;font-size:.9rem}',
+  '.wiki-conversation-bar{display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex:none}',
+  '.wiki-conversation-bar button{font-size:.75rem;border:0;background:none;color:var(--muted,#625f59);padding:.2rem .3rem;border-radius:4px;cursor:pointer}.wiki-conversation-bar button:hover{color:var(--text,CanvasText);text-decoration:underline}',
+  '.wiki-conversation-fold::before{content:"▶";font-size:.7em;margin-right:.4em}.wiki-conversation-fold[aria-expanded=true]::before{content:"▼"}',
+  '.wiki-turns{overflow:auto;min-height:0;padding:5px;margin:0 -5px;scroll-padding:6px;overflow-wrap:anywhere;border-radius:4px}.wiki-turns:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:-2px}',
+  '@media(max-width:700px){.wiki-turns{max-height:60vh}}',
+  '.wiki-turn{padding:.5rem 0}.wiki-turn+.wiki-turn{border-top:1px solid var(--border,#d8d5cf)}',
+  '.wiki-question{font-weight:650;margin:0;white-space:pre-wrap}',
+  '.wiki-turn-state{margin:.25rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-turn-state:empty{margin:0}.wiki-turn[data-state=failed] .wiki-turn-state{color:var(--changed,#8a3a1c)}',
+  '.wiki-answer{line-height:1.5}.wiki-answer p,.wiki-answer ul,.wiki-answer ol,.wiki-answer blockquote,.wiki-answer pre,.wiki-answer table{margin:.4rem 0 0}.wiki-answer p{white-space:pre-line}.wiki-answer ul,.wiki-answer ol{padding-left:1.4rem}.wiki-answer li>p{margin:.1rem 0 0}',
+  '.wiki-answer h4,.wiki-answer h5,.wiki-answer h6{font-size:1em;margin:.7rem 0 0}.wiki-answer blockquote{padding-left:.7rem;border-left:3px solid var(--border,#d8d5cf);color:var(--muted,#625f59)}',
+  '.wiki-answer code{font-size:.9em;background:var(--panel-2,#efeeec);border-radius:3px;padding:.05em .25em}.wiki-answer pre{overflow:auto;padding:.5rem .7rem;background:var(--panel-2,#efeeec);border-radius:6px;white-space:pre}.wiki-answer pre code{background:none;padding:0}',
+  '.wiki-answer table{border-collapse:collapse;font-size:.95em;display:block;overflow:auto}.wiki-answer th,.wiki-answer td{border-bottom:1px solid var(--border,#d8d5cf);padding:.25rem .8rem .25rem 0;text-align:left;vertical-align:top}',
+  '.wiki-chip{font-size:.8em;white-space:nowrap;text-decoration:none;border:1px solid var(--border,#d8d5cf);border-radius:4px;padding:0 .3em;background:var(--panel,#fff)}.wiki-chip:hover{border-color:var(--link,LinkText)}',
+  '.wiki-sources,.wiki-notes{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty{margin:0}.wiki-notes{color:var(--muted,#625f59)}',
+].join('')
+/** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
+export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
+/** What stands in place of an answer that was written from a file the Wiki leaves out by now. */
+export const WIKI_EXCLUDED_TURN_NOTE =
+  'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.'
+/** What a page is told when it asks while another question of the same Wiki runs. */
+export const WIKI_QUESTION_RUNNING_REFUSAL =
+  'Another question is being answered. Wait for its answer, or stop it.'
 
 /** The reader's status line while a question waits for the editor model; the editor may be asking for consent meanwhile. */
 export const WIKI_QUESTION_WAITING_STATUS =
@@ -2211,7 +2332,8 @@ export const WIKI_OPEN_TARGET_ADDED_BYTES_LIMIT = 2_097_152
 export const WIKI_MISSING_PAGE_TEXT_DELAY_MS = 150
 /** How many characters of the page path named in the address the missing-page line shows at most; anyone can write the address, so a longer value gets the sentence without the path instead of filling the reading column. */
 export const WIKI_MISSING_PAGE_PATH_LIMIT_CHARS = 200
-export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536
+/** The longest line of the Cursor CLI's event stream a Wiki question reads: its longest one repeats the whole request ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), written as JSON. */
+export const WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_PROMPT_LIMIT_BYTES = 131_072
 /** The most UTF-8 bytes of a Wiki question's excerpts, which leaves room for the instructions and the longest question ({@link WIKI_QUESTION_LIMIT_CHARS}) below {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}. */
 export const WIKI_EXCERPTS_LIMIT_BYTES = 114_688
@@ -2622,6 +2744,8 @@ export const NODE_SCRIPT_HISTORY_FORMAT_VERSION = 1
 export const NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION = 2
 /** The `formatVersion` of a node-script history header for a `loader: "bun"` run (optionally with `argCount`, never `library`): older versions neither list nor delete such a history. */
 export const NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION = 4
+/** The `formatVersion` of a node-script history header that declares `nodeOptions` (API 1.63; optionally with `argCount`, never `library` or `loader: "bun"`): older versions neither list nor delete such a history. */
+export const NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION = 5
 /** The `version` of a node-script history's seal, separate from the header format so a header change never rejects existing seals. */
 export const NODE_SCRIPT_HISTORY_SEAL_VERSION = 1
 /** The package managers a `library.prepared` entry names: the ones the library route supports. */
@@ -2765,6 +2889,8 @@ export const NODE_TEST_HISTORY_VERSION = 1
 export const NODE_TEST_HISTORY_HEADER_VERSION = 2
 /** The `version` a node-test history header is written with when its run declared `adapter: "bun-test"` (Cycle 0156), and only then: Codebook 0.2.151 and older read headers 1 and 2 with plain `adapter: "vitest-node"` alone, so they neither list nor count such a history and leave its files as they are, while plain Vitest histories keep header 2 and stay readable there (API 1.55 Vitest histories using `config`/`project`/`packageRoot` or relaxed filenames are safely skipped by pre-1.55 strict schemas with files preserved) ({@link nodeTestHistoryHeaderVersionOf}). */
 export const NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION = 3
+/** The `version` of a node-test history header for an `adapter: "node-native"` run that declares `nodeOptions` (API 1.63); older Codebook builds skip it and keep its files on disk. */
+export const NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION = 5
 export const NODE_TEST_READER_POSITION_VERSION = 1
 export const NODE_TEST_READER_POSITION_LIMIT_BYTES = 4_096
 export const NODE_TEST_LEARNING_DECISION_VERSION = 1
@@ -2873,6 +2999,10 @@ export const NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION = 3
 export const NODE_SERVER_HISTORY_BUN_HEADER_FORMAT_VERSION = 4
 /** The `formatVersion` of a node-server history header whose run declared both `loader: "bun"` and `signIn` (format 3's `sign-in` entry rules apply). */
 export const NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION = 5
+/** The `formatVersion` of a node-server history header whose configuration an older strict schema refuses for how Node starts (API 1.63): it declares `nodeOptions`, or `loader: "node"` for a TypeScript entry. An older version lists such a history as saved by a newer one and keeps it. */
+export const NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION = 6
+/** Header {@link NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
+export const NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION = 7
 /** The most entries one node-server history holds, `source` and `end` included. */
 export const NODE_SERVER_HISTORY_MAX_ENTRIES = 10_000
 /** The largest journal of a node-server history. */
@@ -2962,6 +3092,8 @@ export const NODE_TEST_MINIMUM_VITEST_MAJOR = 3
 export const NODE_TEST_TITLE_PATH_LIMIT = 16
 /** Other test files Vitest's substring file filter may add before Codebook refuses instead of excluding each one. */
 export const NODE_TEST_EXCLUDED_FILE_LIMIT = 64
+/** The most Vitest project names a refusal lists for a test file that several projects include. */
+export const NODE_TEST_LISTED_PROJECT_LIMIT = 12
 /** Bound for one `vitest list --filesOnly` preflight; all the listings of one launch share {@link NODE_TEST_LISTING_PHASE_TIMEOUT_MS}, and the attach budget ({@link NODE_TEST_ATTACH_TIMEOUT_MS}) starts after them. */
 export const VITEST_FILE_LIST_TIMEOUT_MS = 30_000
 /** Grace period for releasing the owned Vitest listing group before escalating to SIGKILL. */
@@ -3188,6 +3320,8 @@ export const PAGE_REQUESTS_STUDY_VERSION = 26
 export const PAGE_NOT_DRAWN_STUDY_VERSION = 27
 /** The format of a study that holds any Cycle 0172 learner-secret redaction field: an indexed citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact (`[masked]`), a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`). It keeps every field and rule of its underlying format (format 6 for configuration versions 1 and 2; formats 7 to 27, `pageRequests` and `pageDrawn` included, for configuration version 3); a study holding none of those fields keeps its earlier format, and `.study.v28.json` makes Codebook 0.2.167.0 and older list it as saved by a newer Codebook. */
 export const REDACTED_CITATION_STUDY_VERSION = 28
+/** The format of a study saved from a version 3 configuration that declares `devServer` (API 1.63): it wins over every other format, because the sealed configuration holds a key an older strict reader rejects, and it keeps every field and rule of the format the same study takes without the key (formats 7 to 28, the redaction fields of format 28 included). The suffix `.study.v29.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const DEV_SERVER_STUDY_VERSION = 29
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -3218,7 +3352,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = REDACTED_CITATION_STUDY_VERSION
+export const READABLE_STUDY_VERSION = DEV_SERVER_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -3230,6 +3364,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: DEV_SERVER_STUDY_VERSION,
+    format: 'v29',
+    archiveSuffix: '.study.v29.json',
+    metadataSuffix: '.study.meta.v29.json',
+  },
   {
     version: REDACTED_CITATION_STUDY_VERSION,
     format: 'v28',
@@ -3705,6 +3845,12 @@ export const OWNED_APPLICATION_LOOPBACK_HOSTS = [
   '127.0.0.1',
   '[::1]',
 ] as const
+/** The most environment variables a `devServer` declaration may set. */
+export const DEV_SERVER_ENV_LIMIT = 16
+/** The longest value of one `devServer.env` variable. */
+export const DEV_SERVER_ENV_VALUE_LIMIT_CHARS = 1_024
+/** The longest `devServer.command`. */
+export const DEV_SERVER_COMMAND_LIMIT_CHARS = 512
 /** Bounds how much of a project's package.json is read to find its declared port. */
 export const DEVELOPMENT_PORT_SOURCE_LIMIT_BYTES = 1_048_576
 
@@ -3974,8 +4120,53 @@ export const NODE_REPLAY_DEBUG_MAX_DEPTH = 2
 export const REPOSITORY_ENTRY_PATH_LIMIT_CHARS = 2_048
 export const REPOSITORY_INPUT_LIMIT = 16
 
-/** Maximum UTF-8 payload per explicitly paged evidence read. */
-export const RESOURCE_JSON_PAGE_BYTES = 4096
+/**
+ * The most bytes of an answer an editor's chat is to read whole and at once: `codebook_status`, a profile's start page, each section of a help and each part of the status ({@link foldToFit}).
+ * Why this size: a chat that gets a longer tool answer gets a file instead, and searches it with shell commands while the learner waits (5 to 18 of them before each start in ten recorded sessions). VS Code's Local chat does so above 8,192 characters. VS Code's Copilot harness does so above 20,480 bytes, and it counts the text and the structured result of a tool together, which carry the same answer: one that takes more than about 10,000 bytes is already a file there.
+ */
+export const CHAT_ANSWER_LIMIT_BYTES = 8_192
+/** The most entries of one list (missing prerequisites, packages, runs) that `codebook_status` names itself, from the fullest form it tries to the shortest; the rest is counted and stands at the profile's or the member's own address ({@link leanStatusOf}). */
+export const STATUS_LIST_LIMITS = [5, 2, 1, 0] as const
+/** The longest sentence `codebook_status` repeats of a missing prerequisite or a run's error; of a longer one it gives the first sentence, or where to read it. */
+export const STATUS_SENTENCE_LIMIT_CHARS = 200
+/** The longest single word of a profile's prerequisites (a router kind, a version, what a search found) that `codebook_status` repeats. */
+export const STATUS_WORD_LIMIT_CHARS = 40
+/**
+ * The most bytes the `content` of one paged evidence read takes as the answer's JSON writes it, where a quote or a backslash takes two ({@link readJsonPage}).
+ * Why this size: an editor's chat that gets a longer tool answer writes it to a file and shows its model only where that file is, which costs more calls than a second page. The smallest published limit is 8,192 characters (VS Code's Local chat, `github.copilot.chat.agent.largeToolResultsToDisk.thresholdBytes`); VS Code's Copilot harness allows 20,480 bytes for the text and the structured result together (the Copilot SDK's `largeOutput.maxSizeBytes`), Claude Code 50,000 characters and 25,000 tokens with a warning from 10,000 tokens, and Cursor names no number. The 1,536 bytes left below the smallest hold the page's own fields and the copy of its address in the structured result.
+ */
+export const RESOURCE_JSON_PAGE_BYTES = 6_656
+/** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link readStopDetail}). */
+export const STOP_ANSWER_MINIMUM_API = '1.63'
+/** What API 1.63 changed, said in the server's instructions ({@link createProtocol}) and in the node-test help ({@link readResource}), so a client written for an older API finds the recorded state that left a stop's first answer ({@link readStopDetail}). */
+export const STOP_ANSWER_SINCE_API_1_63_HELP = `Since API ${STOP_ANSWER_MINIMUM_API} the first answer of a recorded stop (node-stops/<index> of a node-test run, events/<sequence> of a saved history) holds its facts, the names of its frames and locals, and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts, and read debuggerSnapshotUri, which answers the whole recorded state with its values first, only for a value you need that is not among the facts or is cut short.`
+/** How many stack frames (those of the top), locals and limitation sentences the first answer of a stop names: as many as the first form allows, and fewer when its facts need the page ({@link readStopDetail}). The rest is counted beside each list and stands at `debuggerSnapshotUri`. */
+export const STOP_ANSWER_LIST_LIMITS = [
+  { frames: 8, locals: 40, limitations: 8 },
+  { frames: 2, locals: 10, limitations: 2 },
+  { frames: 0, locals: 0, limitations: 0 },
+] as const
+/** The longest name, path or sentence the first answer of a stop repeats from the recorded state; a longer one reads {@link STOP_ANSWER_LONG_TEXT}. It is never cut: a cut would leave the beginning of a learner's secret that the mask no longer recognizes. */
+export const STOP_ANSWER_TEXT_LIMIT_CHARS = 320
+/** The longest text of a stop's own position (its path, its frame's name, why no test owns it) in the last forms of its first answer, which a stop takes only when nothing else is left to leave out: first as long as any other text, then as long as a hash. An address of Codebook is never replaced. */
+export const STOP_ANSWER_POSITION_TEXT_LIMITS_CHARS = [
+  STOP_ANSWER_TEXT_LIMIT_CHARS,
+  64,
+] as const
+/** Stands in a stop's first answer for a text longer than {@link STOP_ANSWER_TEXT_LIMIT_CHARS}. */
+export const STOP_ANSWER_LONG_TEXT = '(long text: see debuggerSnapshotUri)'
+/** Tells a chat, in the first answer of a stop, that this answer is enough and when it is not. */
+export const STOP_ANSWER_READING =
+  'Explain this stop from its facts: this answer is enough. Read debuggerSnapshotUri only for a value you need that is not among the facts, or that is cut short here ({…} or …).'
+/** The same for a stop whose declared facts are together too long for one page. */
+export const STOP_ANSWER_LEFT_OUT_READING =
+  'Explain this stop from its facts. The facts named in factsLeftOut are too long for this answer: read those you need at debuggerSnapshotUri, where they come first.'
+/** The same for a stop whose own names fill the page, so its facts are only counted. */
+export const STOP_ANSWER_BOUNDED_READING =
+  "This stop's own names are too long for one answer: read its facts at debuggerSnapshotUri, where they come first."
+/** Tells a chat, at a stop's `debuggerSnapshotUri`, in which order the whole recorded state comes, so it stops reading at the value it came for. */
+export const STOP_SNAPSHOT_READING =
+  "This is the stop's whole recorded state. Its values come first (debuggerSnapshot.variables), the executed source text last: once you have the value you came for, read no further page."
 
 /** Google Chrome's executable inside its macOS application bundle; checked when `codebook.chromeExecutable` is unset on macOS. */
 export const CHROME_MACOS_EXECUTABLE_PATH =

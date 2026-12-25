@@ -1,36 +1,166 @@
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 
-/** Serializes declared DOM conditions as data for owned runtime evaluation; callers receive no executable expression slot. @example configuredDomExpression(configuration.action.before, configuration.action.selector) */
+import {
+  type classifySecretControl,
+  secretControlExpression,
+} from './classifySecretControl'
+import {
+  livePropertySelector,
+  type LiveSelectorBranch,
+} from './livePropertySelector'
+
+/**
+ * Serializes declared DOM conditions as data for owned runtime evaluation; callers receive no executable expression slot.
+ * A condition whose selector compares `value`, `checked` or `selected` goes with its live reading ({@link livePropertySelector}), and the answer then lists in `liveConditions` which conditions met a form field and were compared with what it holds.
+ * @param conditions - The declared conditions of one phase.
+ * @param selector - The click target's selector, before input only.
+ * @param reading - `attributes` to read such a selector as CSS does, by the HTML attribute.
+ * @returns The expression.
+ * @example configuredDomExpression(configuration.action.before, configuration.action.selector)
+ */
 export function configuredDomExpression(
   conditions: RepositoryConfiguration['action']['before'],
   selector?: string,
+  reading: 'live' | 'attributes' = 'live',
 ): string {
-  return `(${inspectDom.toString()})(${JSON.stringify(conditions)},${JSON.stringify(selector) ?? 'undefined'})`
+  const parameters = `${JSON.stringify(conditions)},${JSON.stringify(selector) ?? 'undefined'}`
+  const liveSelectors = conditions.map((condition) =>
+    reading === 'live' ? livePropertySelector(condition.selector) : undefined,
+  )
+  // Only a condition that names a live state is selected another way, so every other read stays as it was.
+  if (!liveSelectors.some(Boolean))
+    return `(${inspectDom.toString()})(${parameters},${selectAsWritten.toString()})`
+  return `((liveConditions) => {
+  const select = (${liveSelection.toString()})(${JSON.stringify(liveSelectors.map((branches) => branches ?? null))},${selectAsWritten.toString()},${matchesLiveValues.toString()},${secretControlExpression()},liveConditions)
+  const answer = (${inspectDom.toString()})(${parameters},select)
+  return liveConditions.length ? { ...answer, liveConditions } : answer
+})([])`
+}
+
+/** Finds the elements a selector matches in the page, as CSS reads it; `undefined` for a selector the page refuses. Serialized by {@link configuredDomExpression}. @example selectAsWritten('button')?.length // => 2 */
+function selectAsWritten(selector: string) {
+  try {
+    return document.querySelectorAll(selector)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Tells inside the page whether an element meets the value comparisons of one selector part, serialized by {@link configuredDomExpression} and called by {@link liveSelection}.
+ * An editable field is compared with the value it holds now; every other element with its attribute, which is what the page shows. So is a control that reads as a secret by {@link classifySecretControl}: what the learner typed there is never read, or a chat could find it out from which condition holds.
+ * @param element - A candidate the rest of the part matched.
+ * @param tests - The comparisons ({@link LiveSelectorBranch}).
+ * @param secretReasonOf - {@link classifySecretControl}, as the page has it.
+ * @returns Whether all hold, and whether a live value was compared.
+ * @example matchesLiveValues(document.querySelector('#new'), [{ operator: '=', expected: 'Buy milk', ignoresCase: false, isNegated: false }], classifySecretControl) // => { holds: true, isLive: true }
+ */
+function matchesLiveValues(
+  element: Element,
+  tests: LiveSelectorBranch['values'],
+  secretReasonOf: typeof classifySecretControl,
+) {
+  const attributeOf = (name: string) => element.getAttribute(name) ?? ''
+  // The controls whose value the learner edits: their attribute keeps the first value only. A secret one is told apart before its value is read.
+  const holdsOpenText = () =>
+    element.matches(
+      'textarea,select,input:not([type=password],[type=hidden],[type=checkbox],[type=radio],[type=file],[type=submit],[type=image],[type=reset],[type=button])',
+    ) &&
+    !secretReasonOf({
+      type: 'type' in element ? String(element.type) : '',
+      name: attributeOf('name'),
+      id: attributeOf('id'),
+      autocomplete: attributeOf('autocomplete'),
+    })
+  const isEditable = holdsOpenText()
+  const value =
+    isEditable && 'value' in element
+      ? String(element.value)
+      : element.getAttribute('value')
+  // As in CSS, a comparison with an empty part of a text matches nothing.
+  const comparisons: Record<string, (actual: string, part: string) => boolean> =
+    {
+      '=': (actual, part) => actual === part,
+      '|=': (actual, part) => actual === part || actual.startsWith(`${part}-`),
+      '^=': (actual, part) => part !== '' && actual.startsWith(part),
+      '$=': (actual, part) => part !== '' && actual.endsWith(part),
+      '*=': (actual, part) => part !== '' && actual.includes(part),
+      '~=': (actual, part) => part !== '' && actual.split(/\s+/).includes(part),
+    }
+  const holds = tests.every((test) => {
+    const cased = (text: string) =>
+      test.ignoresCase ? text.toLowerCase() : text
+    const isMet =
+      value !== null &&
+      comparisons[test.operator]!(cased(value), cased(test.expected))
+    return isMet !== test.isNegated
+  })
+  return { holds, isLive: isEditable && tests.length > 0 }
+}
+
+/**
+ * Gives inside the page the selection {@link inspectDom} uses when a condition names a live state; serialized by {@link configuredDomExpression}.
+ * @param liveSelectors - The live reading of each condition's selector ({@link livePropertySelector}); `null` for one read as written.
+ * @param selectPlain - {@link selectAsWritten}.
+ * @param matches - {@link matchesLiveValues}.
+ * @param secretReasonOf - {@link classifySecretControl}, as the page has it.
+ * @param liveConditions - Gains the index of each condition that was compared with a field's live state.
+ * @returns The selection: the elements of every comma-separated part whose live values hold; `undefined` for a selector the page refuses as written.
+ * @example liveSelection([[{ selector: '#new', values, readsState: false }]], selectAsWritten, matchesLiveValues, classifySecretControl, [])('#new[value="Buy milk"]', 0)?.length // => 1
+ */
+function liveSelection(
+  liveSelectors: readonly (readonly LiveSelectorBranch[] | null)[],
+  selectPlain: typeof selectAsWritten,
+  matches: typeof matchesLiveValues,
+  secretReasonOf: typeof classifySecretControl,
+  liveConditions: number[],
+) {
+  return (selector: string, conditionIndex = -1) => {
+    // The page judges the selector as written first: one with an empty or unfinished part stays invalid, so no part can widen into every element.
+    const asWritten = selectPlain(selector)
+    const branches = liveSelectors[conditionIndex]
+    if (!branches || !asWritten) return asWritten
+    let isLive = branches.some((branch) => branch.readsState)
+    const found = branches.map((branch) => {
+      const candidates = selectPlain(branch.selector)
+      return (
+        candidates &&
+        Array.from(candidates).filter((candidate) => {
+          const match = matches(candidate, branch.values, secretReasonOf)
+          isLive ||= match.isLive
+          return match.holds
+        })
+      )
+    })
+    if (isLive) liveConditions.push(conditionIndex)
+    // One refused part refuses the whole selector, as in CSS; an element two parts match counts once.
+    return found.includes(undefined)
+      ? undefined
+      : [...new Set(found.flatMap((elements) => elements ?? []))]
+  }
 }
 
 /**
  * Evaluates the declared DOM conditions and an optional hittable click center inside the owned page, for every read of before and after conditions by {@link ConfiguredBrowserRun}; it only reads the page (the click step scrolls with {@link configuredScrollExpression}), and it is serialized with `toString()`, so everything it calls is declared inside it.
- * Text is compared on textContent trimmed with whitespace runs collapsed, attributes exactly. A `text` condition holds when one of the elements its selector matches reads the expected text; a `visible` or `attribute` condition and the click target need exactly one element.
+ * Text is compared on textContent trimmed with whitespace runs collapsed, attributes exactly; a selector's comparison of `value`, `checked` or `selected` is made with what the form field holds now (the `value` of a control that reads as a secret stays the attribute, so a condition cannot probe it). A `text` condition holds when one of the elements its selector matches reads the expected text; a `visible` or `attribute` condition and the click target need exactly one element.
  * @param conditions - The declared conditions of one phase.
  * @param selector - The click target's selector, before input only.
+ * @param select - Finds the elements a selector matches, for the condition at an index or for the click target; `undefined` for a selector the page refuses ({@link selectAsWritten}, {@link liveSelection}).
  * @returns Counts and reasons only, never page text or attribute values:
  * - Every condition holds: `ready: true`, the click center when a selector was given and that center lies inside the viewport (a target outside it holds without a center, since the hit test reads viewport points only), and `textReadings` when a text condition's selector matched several elements (how many matched and how many read the text)
  * - Otherwise: `ready: false` and the first failure; a text condition whose several matched elements all read other text fails as `text-mismatch` with `matchedElements`
  * @example
- * inspectDom([{ kind: 'visible', selector: 'button' }], 'button').ready // => true
- * inspectDom([{ kind: 'text', selector: 'p', equals: 'Invalid credentials' }]) // => { ready: true, textReadings: [{ conditionIndex: 0, matchedElements: 3, readingElements: 1 }] } for three paragraphs, one of which reads it
+ * inspectDom([{ kind: 'visible', selector: 'button' }], 'button', selectAsWritten).ready // => true
+ * inspectDom([{ kind: 'text', selector: 'p', equals: 'Invalid credentials' }], undefined, selectAsWritten) // => { ready: true, textReadings: [{ conditionIndex: 0, matchedElements: 3, readingElements: 1 }] } for three paragraphs, one of which reads it
  */
 function inspectDom(
   conditions: RepositoryConfiguration['action']['before'],
-  selector?: string,
+  selector: string | undefined,
+  select: (
+    selector: string,
+    conditionIndex?: number,
+  ) => ArrayLike<Element> | undefined,
 ) {
-  const select = (value: string) => {
-    try {
-      return document.querySelectorAll(value)
-    } catch {
-      return undefined
-    }
-  }
   const visible = (element: Element) => {
     const rect = element.getBoundingClientRect(),
       style = getComputedStyle(element)
@@ -69,7 +199,7 @@ function inspectDom(
     readingElements: number
   }[] = []
   for (const [conditionIndex, condition] of conditions.entries()) {
-    const elements = select(condition.selector),
+    const elements = select(condition.selector, conditionIndex),
       element = elements?.[0]
     // Return only the failed predicate, never page text or attribute values.
     if (!elements)

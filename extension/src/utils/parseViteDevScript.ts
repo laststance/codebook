@@ -1,5 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
+import { splitSkippedStatements } from './splitSkippedStatements'
+
 /** What an accepted `dev` script asks of Vite, as {@link parseViteDevScript} reads it. */
 export type ViteDevScript = {
   /** Leading `NAME=value` assignments, passed to the launcher as an environment object and never through a shell. */
@@ -14,6 +16,8 @@ export type ViteDevScript = {
   configFile: string | undefined
   /** Present and `true` only when the script invokes `vp dev` (Vite+) instead of `vite`. */
   viaVitePlus?: true
+  /** How many statements stand before the last `&&` and are skipped; absent for a script that is the start alone. */
+  skippedStatements?: number
 }
 
 /** The outcome of reading a script: what it asks, or every refused element. */
@@ -52,6 +56,9 @@ export function hasShellSyntax(text: string): boolean {
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+/** The command words that start a Vite dev server. */
+const SERVER_COMMANDS: ReadonlySet<string> = new Set(['vite', 'vp'])
 
 const OPERATOR_WORDS = new Set(['&&', ';', '|', '||', '&'])
 
@@ -247,12 +254,22 @@ const VP_DEV_FLAG_NAMES = new Set([
   '--base',
 ])
 
-/** Extracts the leading command and subcommand of a script after skipping leading `NAME=value` assignments, `cross-env`, and `env`, using ASCII space/tab/line-break boundaries aligned with {@link parseViteDevScript}. */
-function scanCommandHead(script: string): {
+/** Splits a script at ASCII space, tab and line-break boundaries, aligned with {@link parseViteDevScript}. */
+function scriptWordsOf(script: string): string[] {
+  return script.split(/[ \t\r\n]+/).filter(Boolean)
+}
+
+/** The words of the statement that starts the server when the script skips others before it ({@link splitSkippedStatements}), else of the whole script. */
+function serverStatementWordsOf(script: string): string[] {
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
+  return scriptWordsOf(split.accepted ? split.statement : script)
+}
+
+/** Extracts the leading command and subcommand of a script's words after skipping leading `NAME=value` assignments, `cross-env`, and `env`. */
+function scanCommandHead(words: readonly string[]): {
   command: string | undefined
   subcommand: string | undefined
 } {
-  const words = script.split(/[ \t\r\n]+/).filter(Boolean)
   let index = 0
   while (index < words.length) {
     const word = words[index]!
@@ -287,7 +304,9 @@ function isVpDevSubcommand(subcommand: string | undefined): boolean {
  * @example isVitePlusDevCommand('vite --port 4173') // => false
  */
 export function isVitePlusDevCommand(script: string): boolean {
-  const { command, subcommand } = scanCommandHead(script)
+  const { command, subcommand } = scanCommandHead(
+    serverStatementWordsOf(script),
+  )
   return command === 'vp' && isVpDevSubcommand(subcommand)
 }
 
@@ -300,7 +319,7 @@ export function isVitePlusDevCommand(script: string): boolean {
  * @example isVitePlusTestCommand('vitest run') // => false
  */
 export function isVitePlusTestCommand(script: string): boolean {
-  const { command, subcommand } = scanCommandHead(script)
+  const { command, subcommand } = scanCommandHead(scriptWordsOf(script))
   return command === 'vp' && subcommand === 'test'
 }
 
@@ -314,13 +333,15 @@ export function isVitePlusTestCommand(script: string): boolean {
  * @example hasViteOrVpDevCommand('vp test run') // => false
  */
 export function hasViteOrVpDevCommand(script: string): boolean {
-  const { command, subcommand } = scanCommandHead(script)
+  const { command, subcommand } = scanCommandHead(
+    serverStatementWordsOf(script),
+  )
   if (command === 'vite') return true
   return command === 'vp' && isVpDevSubcommand(subcommand)
 }
 
 /**
- * Reads a project's `dev` script against the fixed grammar `[NAME=value ...] (vite [dev|serve] | vp dev) [--host [h]] [--open [p]] [--port N] [--mode M] [--config F]`, never running it.
+ * Reads a project's `dev` script against the fixed grammar `[<statement> && ...] [NAME=value ...] (vite [dev|serve] | vp dev) [--host [h]] [--open [p]] [--port N] [--mode M] [--config F]`, never running it.
  *
  * Why it exists: Codebook starts Vite itself instead of the script, so it accepts only scripts that Codebook's start reproduces exactly. Called by {@link assessViteWorkspace} before the launcher is spawned.
  * A refusal lists every refused element at once and never contains an assignment value, an operand or an unknown option's value.
@@ -328,11 +349,12 @@ export function hasViteOrVpDevCommand(script: string): boolean {
  * @param script - The text of `scripts.dev`.
  * @param packageRoot - The package root; when given, a `--config` that resolves outside it is refused, so the transient-file cleanup never reaches outside the workspace.
  * @returns
- * - `accepted: true` with the assignments, subcommand, forwarded options, and `viaVitePlus: true` for `vp dev`
+ * - `accepted: true` with the assignments, subcommand, forwarded options, `viaVitePlus: true` for `vp dev` and `skippedStatements` for what stands before the last `&&`
  * - `accepted: false` with each refused element: grammar words, option names and character classes only
  * @example
  * parseViteDevScript('VITE_X=1 vite dev --port 3010') // => { accepted: true, script: { assignments: { VITE_X: '1' }, subcommand: 'dev', port: 3010, … } }
  * parseViteDevScript('vp dev --port 3010') // => { accepted: true, script: { assignments: {}, subcommand: 'dev', port: 3010, …, viaVitePlus: true } }
+ * parseViteDevScript('node prepare.mjs && vp dev') // => { accepted: true, script: { …, viaVitePlus: true, skippedStatements: 1 } }
  * parseViteDevScript('cross-env A=b vite && echo') // => { accepted: false, refused: ['the command word cross-env', 'the operator &&'] }
  */
 export function parseViteDevScript(
@@ -343,7 +365,10 @@ export function parseViteDevScript(
     return { accepted: false, refused: ['a line break'] }
   if (CONTROL_CHARACTERS.test(script))
     return { accepted: false, refused: ['a control character'] }
-  const words = script.split(/[ \t]+/).filter(Boolean)
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
+  if (!split.accepted) return split
+  const { statement, skippedStatements } = split
+  const words = statement.split(/[ \t]+/).filter(Boolean)
   const assignments: Record<string, string> = {}
   const reading: Reading = { words, index: 0, refused: [], forwarded: {} }
   reading.index = readAssignments(words, assignments, reading.refused)
@@ -363,6 +388,7 @@ export function parseViteDevScript(
       subcommand: header.subcommand,
       ...spreadForwarded(reading.forwarded),
       ...(header.viaVitePlus ? { viaVitePlus: true as const } : {}),
+      ...(skippedStatements > 0 ? { skippedStatements } : {}),
     },
   }
 }

@@ -35,12 +35,24 @@ function nestedRepositoryRoot(
  */
 export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
   name: 'vite-dev',
-  async assertWorkspace(workspace, node, signal, _nextPackage, vitePackage) {
+  async assertWorkspace(
+    workspace,
+    node,
+    signal,
+    _nextPackage,
+    vitePackage,
+    _reactScriptsPackage,
+    _expoWebPackage,
+    _staticPagePackage,
+    _entryPath,
+    devServer,
+  ) {
     await assessViteWorkspace(
       workspace,
       node,
       signal,
       nestedRepositoryRoot(vitePackage),
+      devServer,
     )
   },
   async start(request) {
@@ -49,6 +61,7 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
       request.node,
       request.signal,
       nestedRepositoryRoot(request.vitePackage),
+      request.devServer,
     )
     return launchViteDevelopmentServer(
       request,

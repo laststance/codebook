@@ -41,6 +41,7 @@ import {
   CHROME_EXTENSION_EVENT_TYPES,
   chromeExtensionEventFieldNames,
 } from './utils/chromeExtensionEventDetail'
+import { CHROME_EXTENSION_RECOVERY } from './utils/chromeExtensionRecovery'
 
 /** The prefix of every anchor of this help's refusal table. */
 const HELP_URI = 'codebook://help/chrome-extension'
@@ -244,13 +245,25 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
   },
 }
 
-/** The existing codes this profile answers beside its own, with what each means for an extension run (their recovery text in `codebook://help/errors` is shared with the other profiles). */
+/** The existing codes this profile answers beside its own, with what each means for an extension run (their recovery text in `codebook://help/errors` is shared with the other profiles; {@link EXTENSION_RECOVERY} replaces it here where it speaks of another one's run). */
 const SHARED_CODES = [
   {
     code: 'LEARNER_PAUSED',
     when: 'codebook_action or codebook_continue: the learner paused the extension, set a breakpoint or enabled an exception pause in the native debugger',
     inThisProfile:
       'Codebook never resumes a learner pause: ask the learner to continue in the debugger, then read the run resource.',
+  },
+  {
+    code: 'PAUSE_HOLD_EXPIRED',
+    when: 'run: a declared stop was held longer than its limit (300 s for a page stop, 280 s for a service-worker stop)',
+    inThisProfile:
+      "Codebook ended the run without resuming the paused code and closed its browser; whether the click changed the extension's data is unknown. Start one new run only if the learner asks, and continue each stop within the hold.",
+  },
+  {
+    code: 'SOURCE_CHANGED',
+    when: 'run: a source file of the extension changed after the run started',
+    inThisProfile:
+      'The run ends and no resume is sent; earlier observations and their captured source stay readable. Ask the learner to save or revert the file the message names, then start a new run; never retry the click by itself.',
   },
   {
     code: 'IDEMPOTENCY_CONFLICT',
@@ -283,6 +296,15 @@ const SHARED_CODES = [
       'Read the run resource until chromeExtension.phase is ready; the click-sending advice for other profiles does not apply.',
   },
 ] as const
+
+/** The recoveries of shared codes that an extension run words itself, because the shared ones speak of a server or of another profile's run. */
+const EXTENSION_RECOVERY: Partial<
+  Record<(typeof SHARED_CODES)[number]['code'], string>
+> = {
+  LEARNER_PAUSED: CHROME_EXTENSION_RECOVERY.learnerPaused,
+  PAUSE_HOLD_EXPIRED: CHROME_EXTENSION_RECOVERY.anyPauseHoldExpired,
+  SOURCE_CHANGED: CHROME_EXTENSION_RECOVERY.sourceChanged,
+}
 
 /** The three extension source files of the worked example, line by line; the stops of its configuration are found by their marker comment, so the line numbers cannot drift from the listing. */
 const WORKED_EXAMPLE_FILES = {
@@ -578,7 +600,7 @@ export function chromeExtensionHelp() {
     anchor: `${HELP_URI}#${code}`,
     when,
     sentence: 'The existing sentence of the code.',
-    recovery: ERROR_RECOVERY[code],
+    recovery: EXTENSION_RECOVERY[code] ?? ERROR_RECOVERY[code],
     inThisProfile,
   }))
   return {
@@ -728,7 +750,7 @@ export function chromeExtensionHelp() {
         "The extension's own code, including its network requests, runs as it would in any local run, with the permissions its manifest declares; codebook_start answers the manifest's name, permissions and host_permissions so the learner can be told.",
       acknowledgedPermissions: `A manifest that declares ${EXTENSION_ACKNOWLEDGED_API_PERMISSIONS.join(', ')}, or host_permissions / content_scripts[].matches patterns that match all hosts or a private-network host, is refused with PERMISSIONS_NEED_ACKNOWLEDGEMENT until configuration.acknowledgedPermissions lists exactly those entries; tell the learner first. No dialog asks.`,
       workerRestart:
-        "Codebook restarts the extension's service worker before the clicks (and again before a click when the worker idled out), and lists each such step in chromeExtension.interventions. Worker startup, idle shutdown and wake timing are therefore not observed by the run: explain them as source reasoning, labeled so.",
+        "Codebook restarts the extension's service worker before the clicks when the manifest declares one (and again before a click when the worker idled out), and lists each such step in chromeExtension.interventions. Worker startup, idle shutdown and wake timing are therefore not observed by the run: explain them as source reasoning, labeled so.",
       duplicateSurface:
         "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
       debuggingPort:

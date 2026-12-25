@@ -1,7 +1,10 @@
 import { splitNameIntoWords } from './splitNameIntoWords'
 
-/** Final words that make a name secret: `accessToken`, `db_passwd`, `set-cookie`, `dbPass`, `jwt`; `apikey`, `privatekey`, `secretkey` and `accesskey` are the one-word spellings. */
-const SECRET_FINAL_WORDS: ReadonlySet<string> = new Set([
+/**
+ * Final words that make a name secret: `accessToken`, `db_passwd`, `set-cookie`, `dbPass`, `jwt`; `apikey`, `privatekey`, `secretkey` and `accesskey` are the one-word spellings.
+ * The last six are the one-word session and CSRF cookie names that no hump or separator splits (`JSESSIONID`, `PHPSESSID`, `csrftoken`); the camelCase and snake_case spellings (`sessionId`, `csrf_token`) already end in a secret word.
+ */
+export const SECRET_FINAL_WORDS: ReadonlySet<string> = new Set([
   'password',
   'passwords',
   'passwd',
@@ -26,14 +29,16 @@ const SECRET_FINAL_WORDS: ReadonlySet<string> = new Set([
   'privatekey',
   'secretkey',
   'accesskey',
+  'sessionid',
+  'jsessionid',
+  'sessid',
+  'phpsessid',
+  'csrftoken',
+  'xsrftoken',
 ])
 
-/** The one-word session and CSRF cookie names that no hump or separator splits: `sessionid`, `JSESSIONID`, `PHPSESSID`, `sessid`, `csrftoken`, `xsrftoken`, and `ASPSESSIONID` with its random suffix. The camelCase and snake_case spellings (`sessionId`, `csrf_token`) already end in a secret word. */
-const COMPACT_SESSION_COOKIE_WORD =
-  /^(?:j?sessionid|sessid|phpsessid|[cx]srftoken|aspsessionid[a-z0-9]*)$/
-
 /** Words that, before a final `key` or `keys`, make a name secret: `apiKey`, `private_key`, `AWS_SECRET_ACCESS_KEY`, `signingKey`; `publicKey`, `primaryKey`, `sortKey` and `cacheKey` stay visible. */
-const SECRET_KEY_QUALIFIERS: ReadonlySet<string> = new Set([
+export const SECRET_KEY_QUALIFIERS: ReadonlySet<string> = new Set([
   'api',
   'private',
   'secret',
@@ -57,18 +62,35 @@ const SECRET_KEY_QUALIFIERS: ReadonlySet<string> = new Set([
  * isSecretName('tokenCount') // => false
  */
 export function isSecretName(name: string): boolean {
-  const words = splitNameIntoWords(name)
+  return endsInSecretWord(
+    splitNameIntoWords(name),
+    SECRET_FINAL_WORDS,
+    SECRET_KEY_QUALIFIERS,
+  )
+}
+
+/**
+ * Applies the rule of {@link isSecretName} to a name's words. It uses only its parameters, because {@link secretControlExpression} also sends it into the owned page with `toString()`.
+ * @param words - The name's words, lowercase.
+ * @param finalWords - {@link SECRET_FINAL_WORDS}.
+ * @param keyQualifiers - {@link SECRET_KEY_QUALIFIERS}.
+ * @returns Whether the words name a secret.
+ * @example endsInSecretWord(['api', 'key'], SECRET_FINAL_WORDS, SECRET_KEY_QUALIFIERS) // => true
+ */
+export function endsInSecretWord(
+  words: readonly string[],
+  finalWords: ReadonlySet<string>,
+  keyQualifiers: ReadonlySet<string>,
+): boolean {
   const finalWord = words.at(-1)
   if (finalWord === undefined) return false
-  if (
-    SECRET_FINAL_WORDS.has(finalWord) ||
-    COMPACT_SESSION_COOKIE_WORD.test(finalWord)
-  )
+  // `ASPSESSIONID` carries a random suffix.
+  if (finalWords.has(finalWord) || finalWord.startsWith('aspsessionid'))
     return true
   const qualifier = words.at(-2)
   if (qualifier === undefined) return false
   // A key named for its secret use (`apiKey`, `secretAccessKey`), and a session's id, hold credentials.
   if (finalWord === 'key' || finalWord === 'keys')
-    return SECRET_KEY_QUALIFIERS.has(qualifier)
+    return keyQualifiers.has(qualifier)
   return finalWord === 'id' && qualifier === 'session'
 }

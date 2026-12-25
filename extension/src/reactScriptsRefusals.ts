@@ -7,6 +7,7 @@ import {
   REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT,
   REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  START_OPTIONS_API,
 } from './constants'
 import { StudyError, type ErrorCode } from './errors'
 import { encodeViteLibraryVariant } from './utils/viteLibraryFailureIdentity'
@@ -176,8 +177,23 @@ export function reactScriptsStartScriptRefusal(script: string): StudyError {
   return reactScriptsRefusal(
     'REACT_SCRIPTS_UNSUPPORTED',
     `The start script is not a plain react-scripts start (${script}); Codebook runs the app only through react-scripts. Nothing was started.`,
-    `Tell the learner that the start script is not a plain react-scripts start (details.script describes its structure, never its values), so this version cannot observe the app; never edit the project or its scripts. Start again only if the learner changes the app.${REACT_SCRIPTS_QUOTE_NOTE} ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
+    `Read the script (details.script describes its structure, never its values). When it only wraps react-scripts start (concurrently, cross-env, a wrapper file), start again with devServer.command "react-scripts start" (API ${START_OPTIONS_API}) and tell the learner what else of their script then does not run. Otherwise tell the learner that this version cannot observe the app. Never edit the project or its scripts.${REACT_SCRIPTS_QUOTE_NOTE} ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
     { reason: 'start-script-not-react-scripts', script, sideEffects: 'none' },
+  )
+}
+
+/**
+ * Builds the `REACT_SCRIPTS_UNSUPPORTED` refusal of a declared `devServer.command` beside a `start` script Codebook starts by itself.
+ * @returns The refusal: `details.reason: "start-command-not-needed"` and `sideEffects: "none"`.
+ * @example
+ * reactScriptsCommandNotNeededRefusal().details?.reason // => 'start-command-not-needed'
+ */
+export function reactScriptsCommandNotNeededRefusal(): StudyError {
+  return reactScriptsRefusal(
+    'REACT_SCRIPTS_UNSUPPORTED',
+    'devServer.command is declared, but Codebook starts this app from its own start script. Nothing was started.',
+    `Leave devServer.command out, so the run follows the project's script (devServer.env can stay). ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
+    { reason: 'start-command-not-needed', sideEffects: 'none' },
   )
 }
 
@@ -333,7 +349,7 @@ export function reactScriptsPortRefusal(
   return reactScriptsRefusal(
     'REACT_SCRIPTS_PORT_UNAVAILABLE',
     `Port ${port} is in use on this machine, and Codebook never starts the app on another port.`,
-    `Ask the learner to stop the process that listens on details.port, or to set another port with a PORT= assignment in the app's start script (for example PORT=4000 react-scripts start), the only port setting Codebook reads; a PORT in .env or in the environment is ignored because Codebook sets PORT itself. Never end that process yourself. ${recoveryEnd('REACT_SCRIPTS_PORT_UNAVAILABLE')}`,
+    `Ask the learner to stop the process that listens on details.port, or to set another port with a PORT= assignment in the app's start script (for example PORT=4000 react-scripts start) or with devServer.env PORT, the only port settings Codebook reads; a PORT in .env or in the environment is ignored because Codebook sets PORT itself. Never end that process yourself. ${recoveryEnd('REACT_SCRIPTS_PORT_UNAVAILABLE')}`,
     { reason: 'port-in-use', port, source, sideEffects },
   )
 }
@@ -661,7 +677,7 @@ export function reactScriptsHttpsRefusal(): StudyError {
   return reactScriptsRefusal(
     'REACT_SCRIPTS_UNSUPPORTED',
     'The app starts its development server over HTTPS (HTTPS=true), which Codebook cannot observe over http://. Nothing was started.',
-    `Tell the learner that HTTPS=true in the start script or an .env file makes the server answer only over HTTPS, so this version cannot observe the app; never edit the project, its scripts or its .env files. ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
+    `HTTPS=true in an .env file makes the server answer only over HTTPS. Start again with devServer.env { "HTTPS": "false" } (API ${START_OPTIONS_API}) and tell the learner that this run serves the app over http://; never edit the project, its scripts or its .env files. ${recoveryEnd('REACT_SCRIPTS_UNSUPPORTED')}`,
     { reason: 'https', sideEffects: 'none' },
   )
 }

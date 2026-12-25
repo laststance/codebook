@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { StudyError } from '../errors'
+import type { NodeOptionsDeclaration } from '../nodeOptionsSchema'
 import {
   NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN,
   nodeNativeTestGlobPathRefusalText,
@@ -9,6 +10,10 @@ import {
 
 import { isMissingEntryError } from './isMissingEntryError'
 import { repositoryPosixPath } from './repositoryPosixPath'
+import {
+  resolveNodeOptions,
+  type ResolvedNodeOptions,
+} from './resolveNodeOptions'
 import { runUnderAbortSignal } from './runUnderAbortSignal'
 
 /** The plan's facts added beside an `adapter: "node-native"` configuration in the run manifest; repository-relative POSIX paths only. */
@@ -16,6 +21,8 @@ export type NodeNativeTestExecutionSummary = {
   runner: 'node-native'
   /** The folder `node --test` runs in, `.` at the opened repository root. */
   workingFolder: string
+  /** The declared start options of Node in the words of the command ({@link nodeOptionWords}); absent without `nodeOptions`. */
+  nodeOptions?: string[]
 }
 
 /** How one cited test of an `adapter: "node-native"` run executes, computed before the run's history begins and re-verified before launch ({@link prepareNodeNativeTestLaunch}). */
@@ -27,6 +34,8 @@ export type NodeNativeTestExecutionPlan = {
   testFile: string
   /** Cited test path relative to {@link NodeNativeTestExecutionPlan.workingFolder}, POSIX form with leading `./`, guaranteed free of Node glob metacharacters. */
   testPath: string
+  /** The declared start options of Node, checked ({@link resolveNodeOptions}); absent without `nodeOptions`. */
+  nodeOptions?: ResolvedNodeOptions
   summary: NodeNativeTestExecutionSummary
 }
 
@@ -36,6 +45,11 @@ type NodeNativeTestPlanInput = {
   root: string
   /** The cited test file's canonical real path inside `root`. */
   testFile: string
+  /** The declared start options of Node and the reader of the external Node executable that resolves them; it is read only for a run that declares them. */
+  nodeOptions?: {
+    declared: NodeOptionsDeclaration
+    readNode: () => Promise<string>
+  }
   /** Optional cancellation signal ending filesystem lookups promptly on Stop. */
   signal?: AbortSignal
 }
@@ -127,14 +141,46 @@ export function assertLiteralNodeNativeTestPath(testPath: string): void {
 }
 
 /**
+ * Checks the declared Node options of a planned `node --test` run in its working folder, so a refusal leaves no history behind.
+ * Called by {@link planNodeNativeTestExecution}.
+ *
+ * @param input - The plan's input.
+ * @param workingFolder - The real folder the test will run in.
+ * @returns The checked options, or `undefined` for a run that declares none.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} naming the option that cannot be used.
+ * @example await resolvePlannedNodeOptions({ root: '/repo', testFile, nodeOptions: { declared: { imports: ['tsx'] }, readNode } }, '/repo/packages/a')
+ */
+async function resolvePlannedNodeOptions(
+  input: NodeNativeTestPlanInput,
+  workingFolder: string,
+): Promise<ResolvedNodeOptions | undefined> {
+  const { nodeOptions, root, signal } = input
+  if (!nodeOptions) return undefined
+  return resolveNodeOptions(
+    {
+      node: await nodeOptions.readNode(),
+      workspace: root,
+      folder: workingFolder,
+      nodeOptions: nodeOptions.declared,
+      ...(signal ? { signal } : {}),
+    },
+    (problem) =>
+      new StudyError(
+        'INVALID_CONFIGURATION',
+        `node-test preparation refused: nodeOptions ${problem}.`,
+      ),
+  )
+}
+
+/**
  * Plans one `adapter: "node-native"` (`node --test`) execution: locates the nearest package working folder up to the opened root and checks that the working-folder-relative test path has no Node glob metacharacters.
  *
  * Why it exists: `node --test` needs only external Node 24+ and the verified test file; freezing the working folder and relative `./` path before the run's history starts keeps pre-history checks and pre-launch checks consistent and isolates ancestor directories containing brackets.
  * Called by the study environment during `node-test` preparation for `adapter: "node-native"`.
  *
- * @param input - Repository root, canonical test file path, and optional abort signal.
+ * @param input - Repository root, canonical test file path, declared Node options, and optional abort signal.
  * @returns The frozen {@link NodeNativeTestExecutionPlan}.
- * @throws When `signal` aborts, `testFile` lies outside `root`, or the working-folder-relative path contains glob metacharacters.
+ * @throws When `signal` aborts, `testFile` lies outside `root`, the working-folder-relative path contains glob metacharacters, or a declared Node option cannot be used.
  * @example
  * ```ts
  * await planNodeNativeTestExecution({ root: '/repo', testFile: '/repo/scripts/rate.test.mts' })
@@ -151,14 +197,17 @@ export async function planNodeNativeTestExecution(
   )
   const testPath = `./${repositoryPosixPath(workingFolder, input.testFile)}`
   assertLiteralNodeNativeTestPath(testPath)
+  const nodeOptions = await resolvePlannedNodeOptions(input, workingFolder)
   return {
     runner: 'node-native',
     workingFolder,
     testFile: input.testFile,
     testPath,
+    ...(nodeOptions ? { nodeOptions } : {}),
     summary: {
       runner: 'node-native',
       workingFolder: repositoryPosixPath(input.root, workingFolder),
+      ...(nodeOptions ? { nodeOptions: nodeOptions.words } : {}),
     },
   }
 }

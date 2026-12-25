@@ -126,7 +126,7 @@ const PAGES_POINTING_AT_THE_PLANTED_FILE = {
 const ENTRY_AFTER_ITS_LINK =
   / aria-describedby="codebook-open-target">Open in VS Code<\/a> .*?<\/p>/
 
-/** The question the check asks in the composer, and what the reader answers it: twelve lines, so the composer reaches its height limit and scrolls, and one cited line. */
+/** The question the check asks in the composer, and what the reader answers it: twelve lines, so the conversation reaches its height limit and scrolls, and one cited line. */
 const QUESTION = 'How is a page rendered?'
 const ANSWER = {
   answer: Array.from(
@@ -135,12 +135,42 @@ const ANSWER = {
   ).join('\n'),
   citations: [
     {
+      mark: 'S1:1',
       path: 'src/a.ts',
       line: 1,
+      sha256: '0f'.repeat(32),
       uri: 'vscode://laststance.codebook/source?root=%2Fsample&path=src%2Fa.ts&line=1&sha256=0f',
     },
   ],
   sourceChanged: false,
+  readSources: [],
+  notSeen: {
+    names: [],
+    withheldNames: [],
+    changedPaths: [],
+    droppedMarks: 0,
+  },
+}
+
+/** A question whose words are markup and whose answer the check's reader holds back, so it runs until it is stopped. */
+const HELD_QUESTION =
+  'Does <img src=x onerror=alert(1)> or <script>alert(1)</script> run?'
+
+/** A question the check's reader answers with every kind of block and with markup that a source file could have planted in the model's words. */
+const MARKUP_QUESTION = 'What does the answer with markup hold?'
+const MARKUP_ANSWER = {
+  ...ANSWER,
+  answer: [
+    '## One **strong** heading',
+    'A sentence with `code` and its line [[S1:1]].',
+    '1. First\n2. Second\n   - inside',
+    '> A quote',
+    '| Name | Value |\n| --- | --- |\n| ROWS | 5 |',
+    '```\n<b>code</b>\n```',
+    '<script>window.answerScriptRuns = true</script>',
+    '<img src="x" onerror="window.answerScriptRuns = true">',
+    '[a link](javascript:window.answerScriptRuns=true) ![an image](https://other.example/a.png)',
+  ].join('\n\n'),
 }
 
 /** The ids the reader gives its own elements in a served page: those of the shell's template, the description of the rail entry's link, the region of the update status, and the heading and the tooltip of the keyboard help. Two sample pages carry each of them on a heading of their article. */
@@ -955,11 +985,11 @@ async function check(page, options, collected) {
     doesReadingColumnKeepRoom: measured.readingColumnHeight >= 200,
   })
 
-  /** Reads where the parts of the reading column stand, with the article, the composer and an answer scrolled to their starts and no control focused, so two readings compare. The composer's content box is its box inside its border and its padding. @example (await readingColumnBoxes()).questionField // => [271.2, 601.39, 566.05, 40] */
+  /** Reads where the parts of the reading column stand, with the article, the composer and the conversation scrolled to their starts and no control focused, so two readings compare. The composer's content box is its box inside its border and its padding. @example (await readingColumnBoxes()).questionField // => [271.2, 601.39, 566.05, 40] */
   const readingColumnBoxes = () =>
     page.evaluate(() => {
       document.activeElement.blur()
-      for (const scrolled of ['.wiki-article', '.composer', '.qa-answer'])
+      for (const scrolled of ['.wiki-article', '.composer', '.wiki-turns'])
         document.querySelector(scrolled).scrollTop = 0
       const hundredths = (pixels) => Math.round(pixels * 100) / 100
       const boxOf = (selector) => {
@@ -968,6 +998,7 @@ async function check(page, options, collected) {
       }
       const article = document.querySelector('.wiki-article')
       const composer = document.querySelector('.composer')
+      const turns = document.querySelector('.wiki-turns')
       const composerBox = composer.getBoundingClientRect()
       const style = getComputedStyle(composer)
       const padding = ['Left', 'Top', 'Right', 'Bottom'].map((side) =>
@@ -976,14 +1007,18 @@ async function check(page, options, collected) {
       return {
         articlePaddingLeft: getComputedStyle(article).paddingLeft,
         composerPaddingLeft: style.paddingLeft,
-        isComposerScrolling: composer.scrollHeight > composer.clientHeight,
+        isConversationScrolling: turns.scrollHeight > turns.clientHeight,
+        doesComposerLeaveTheArticleItsShare:
+          // The room for the focus rings below the composer lies outside the column.
+          composerBox.height - Number.parseFloat(style.paddingBottom) <=
+          document.querySelector('.reading-column').clientHeight * 0.6 + 0.5,
         boxes: {
           title: boxOf('.wiki-article h1'),
           sourceFiles: boxOf('.source-files'),
           firstParagraph: boxOf('.wiki-article p'),
           questionField: boxOf('#qa-input'),
           askCodebook: boxOf('#qa-form button[type=submit]'),
-          answer: boxOf('.qa-answer'),
+          conversation: boxOf('.wiki-turns'),
           connection: boxOf('.connection'),
           composerContent: [
             composerBox.left + composer.clientLeft + padding[0],
@@ -1109,7 +1144,7 @@ async function check(page, options, collected) {
       const style = document.createElement('style')
       style.setAttribute('data-check-room-taken-back', '')
       style.textContent =
-        '.wiki-article{padding-left:0;margin-left:0}.composer{border-image:none;padding:.6rem 0 0;margin:0;max-height:34%}'
+        '.wiki-article{padding-left:0;margin-left:0}.composer{border-image:none;padding:.6rem 0 0;margin:0;max-height:34%}.composer[data-codebook-has-turns]{max-height:60%}'
       document.head.append(style)
     })
     const withoutRoom = await readingColumnBoxes()
@@ -1147,8 +1182,26 @@ async function check(page, options, collected) {
     }
     return rings
   }
+  /** Deletes the conversation that an earlier step asked, as **Clear conversation** does; the page that is open is loaded before it is used, so it shows none. */
+  const clearConversation = async () => {
+    await page.evaluate(async () => {
+      const prefix = location.pathname.split('/').slice(0, 3).join('/')
+      await fetch(`${prefix}/api/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+    })
+    await page.reload()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-codebook-freshness]').textContent ===
+        'Source changed · Update available',
+    )
+  }
   /** Measures the reading column of the page that is open: the room for the focus rings against a reading without it, at rest and with an answer, and the ring of every control a learner reaches there with the Tab key. The question is typed and asked as a learner asks it, and the reader answers it. @example (await measureReadingColumn('1200')).rings.questionField.leftInsideClipPx // => 0 */
   const measureReadingColumn = async (width) => {
+    await clearConversation()
     const atRest = await withAndWithoutRoom(`wiki-reading-${width}`)
     const ringsAtRest = await ringsOf(
       [
@@ -1163,15 +1216,17 @@ async function check(page, options, collected) {
     )
     await page.fill('#qa-input', options.question)
     await page.click('#qa-form button[type=submit]')
-    await page.waitForSelector('.qa-answer a')
+    await page.waitForSelector('.wiki-sources a')
     await page.mouse.move(0, 0)
     const ringsWithAnAnswer = await ringsOf(
       [
-        ['answerSummary', '#qa-response > summary'],
-        ['answer', '.qa-answer'],
-        ['answerCitation', '.qa-answer a'],
-        ['connectionScrolledToTheBottom', '.connection > summary', 'bottom'],
-        ['askCodebookScrolledToTheTop', '#qa-form button[type=submit]', 'top'],
+        ['foldConversation', '.wiki-conversation-fold'],
+        ['clearConversation', '.wiki-conversation-clear'],
+        ['conversation', '.wiki-turns'],
+        ['answerCitation', '.wiki-sources a'],
+        ['answerCitationScrolledToTheBottom', '.wiki-sources a', 'bottom'],
+        ['askCodebookWithAnAnswer', '#qa-form button[type=submit]'],
+        ['connectionWithAnAnswer', '.connection > summary'],
       ],
       `wiki-reading-focus-${width}`,
     )
@@ -1196,10 +1251,10 @@ async function check(page, options, collected) {
       JSON.stringify(atRest.withoutRoom.boxes),
     isArticleDrawnTheSameAtRest: atRest.articlePicture.isDrawnTheSame,
     isComposerDrawnTheSameAtRest: atRest.composerPicture.isDrawnTheSame,
-    doesTheAnswerMakeTheComposerScroll:
-      withAnAnswer.asServed.isComposerScrolling,
-    doesTheAnswerMakeTheComposerScrollWithoutRoom:
-      withAnAnswer.withoutRoom.isComposerScrolling,
+    doesTheAnswerMakeTheConversationScroll:
+      withAnAnswer.asServed.isConversationScrolling,
+    doesTheConversationLeaveTheArticleItsShare:
+      withAnAnswer.asServed.doesComposerLeaveTheArticleItsShare,
     doesEveryPartStandTheSameWithAnAnswer:
       JSON.stringify(withAnAnswer.asServed.boxes) ===
       JSON.stringify(withAnAnswer.withoutRoom.boxes),
@@ -1284,7 +1339,7 @@ async function check(page, options, collected) {
       roomChecks(measured.room),
     )
     record(
-      'in the Wiki reader at 720 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the answer with its summary and its citation, and the connection line',
+      'in the Wiki reader at 720 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the conversation with its buttons and a citation, and the connection line',
       measured.rings,
       ringChecks(measured.rings),
     )
@@ -1502,27 +1557,196 @@ async function check(page, options, collected) {
       roomChecks(measured.room),
     )
     record(
-      'in the Wiki reader at 1200 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the answer with its summary and its citation, and the connection line',
+      'in the Wiki reader at 1200 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the conversation with its buttons and a citation, and the connection line',
       measured.rings,
       ringChecks(measured.rings),
     )
   }
+  const followConversationOverChapters = async () => {
+    // Arrange: at 1280 x 800 a question whose words are markup, asked on the overview while the check's reader holds its answer back.
+    await openWiki(1280, 800)
+    await clearConversation()
+    const withoutAQuestion = await page.evaluate(() => ({
+      isConversationHidden:
+        document.querySelector('.wiki-conversation').getClientRects().length ===
+        0,
+      composerChildren: [...document.querySelector('.composer').children]
+        .filter((child) => child.getClientRects().length > 0)
+        .map((child) => child.tagName),
+    }))
+    /** Reads the button of the question form as it is drawn: its words, its left and right edge and its height. */
+    const questionButton = () =>
+      page.evaluate(() => {
+        const element = document.querySelector('.question-row button')
+        const { left, right, height } = element.getBoundingClientRect()
+        return { words: element.textContent, edges: [left, right, height] }
+      })
+    const askButton = await questionButton()
+    await page.fill('.composer textarea', options.heldQuestion)
+    await page.click('.composer button[type=submit]')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.question-row button').textContent === 'Stop',
+    )
+    const stopButton = await questionButton()
+    record(
+      'the button of the question form keeps its edges when Ask Codebook becomes Stop, so it does not move away from under the pointer',
+      { askButton, stopButton },
+      {
+        areTheWordsAskAndStop:
+          askButton.words === 'Ask Codebook' && stopButton.words === 'Stop',
+        doTheEdgesStay: askButton.edges.join() === stopButton.edges.join(),
+      },
+    )
+    // Act: another chapter opens while the question runs; there it is stopped, the conversation is folded, and it is cleared.
+    await page.click('.chapters a[href$="chapter-3.html"]')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.question-row button').textContent === 'Stop',
+    )
+    const inTheNextChapter = await page.evaluate(() => ({
+      address: location.pathname.split('/').at(-1),
+      question: document.querySelector('.wiki-question').textContent,
+      elementsOfTheQuestion:
+        document.querySelector('.wiki-question').childElementCount,
+      state: document.querySelector('.wiki-turn-state').textContent,
+    }))
+    await page.screenshot({
+      path: `${options.output}/wiki-conversation-running.png`,
+    })
+    await page.click('.question-row button')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.wiki-turn-state').textContent === 'Stopped.',
+    )
+    const announced = await page.evaluate(
+      () =>
+        document.querySelector('[data-codebook-question-status]').textContent,
+    )
+    await page.click('.wiki-conversation-fold')
+    await page.reload()
+    await page.waitForSelector('.wiki-conversation-fold')
+    const isStillFolded = await page.evaluate(
+      () => document.querySelector('.wiki-turns').getClientRects().length === 0,
+    )
+    await page.click('.wiki-conversation-clear')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.wiki-conversation').getClientRects().length ===
+        0,
+    )
+    const isFieldFocused = await page.evaluate(
+      () =>
+        document.activeElement === document.querySelector('.composer textarea'),
+    )
+    // Assert
+    record(
+      'a page of the Wiki shows no conversation before the first question; a running question goes on in the next chapter, shows its words as text, is stopped there, stays folded after a reload, and Clear conversation leaves the page as before with the focus in the field',
+      {
+        withoutAQuestion,
+        inTheNextChapter,
+        announced,
+        isStillFolded,
+        isFieldFocused,
+      },
+      {
+        isConversationHiddenAtFirst: withoutAQuestion.isConversationHidden,
+        doesComposerHoldTheFormAndTheConnectionAlone:
+          withoutAQuestion.composerChildren.join() === 'FORM,DETAILS',
+        isInAnotherChapter: inTheNextChapter.address === 'chapter-3.html',
+        isTheQuestionThere: inTheNextChapter.question === options.heldQuestion,
+        isTheQuestionText: inTheNextChapter.elementsOfTheQuestion === 0,
+        doesTheQuestionStillRun: /^Choosing files… \d+ s$/.test(
+          inTheNextChapter.state,
+        ),
+        isTheStopAnnounced: announced === 'Stopped.',
+        isStillFolded,
+        isFieldFocused,
+      },
+    )
+  }
+  const drawAnswerWithMarkup = async () => {
+    // Arrange: 1280 x 800 and no turn. Act: a question whose answer holds every kind of block, and markup, is asked; the page is then read at 960 x 600 too.
+    await openWiki(1280, 800)
+    await clearConversation()
+    await page.fill('.composer textarea', options.markupQuestion)
+    await page.click('.composer button[type=submit]')
+    await page.waitForSelector('.wiki-answer pre')
+    const drawn = await page.evaluate(() => {
+      const answer = document.querySelector('.wiki-answer')
+      return {
+        blocks: [...answer.children].map((element) => element.tagName),
+        elements: [
+          ...new Set(
+            [...answer.querySelectorAll('*')].map((element) => element.tagName),
+          ),
+        ].sort(),
+        links: [...answer.querySelectorAll('a')].map(
+          (link) => link.getAttribute('href').split('?')[0],
+        ),
+        chip: answer.querySelector('a').textContent,
+        shownAsText: [...answer.querySelectorAll('p')]
+          .slice(-3)
+          .map((paragraph) => paragraph.textContent),
+        didScriptRun: 'answerScriptRuns' in window,
+      }
+    })
+    const sharesOfTheColumn = {}
+    for (const [width, height] of [
+      [1280, 800],
+      [960, 600],
+    ]) {
+      await page.setViewportSize({ width, height })
+      sharesOfTheColumn[`${width}x${height}`] = await page.evaluate(() => {
+        const heightOf = (selector) =>
+          document.querySelector(selector).getBoundingClientRect().height
+        // The 5 px below the composer are the room for its focus rings, outside the column.
+        return (heightOf('.composer') - 5) / heightOf('.reading-column')
+      })
+      await page.screenshot({
+        path: `${options.output}/wiki-conversation-answer-${width}.png`,
+      })
+    }
+    await clearConversation()
+    // Assert
+    record(
+      'an answer is drawn in headings, lists, quotes, tables and code with a link beside its sentence, its markup shows as text and runs nothing, its only links open a source line in the editor, and the conversation leaves the article at least two fifths of the column at 1280 x 800 and 960 x 600',
+      { drawn, sharesOfTheColumn },
+      {
+        isEveryBlockDrawn:
+          drawn.blocks.join() === 'H5,P,OL,BLOCKQUOTE,TABLE,PRE,P,P,P',
+        areThereNoOtherElements:
+          drawn.elements.join() ===
+          'A,BLOCKQUOTE,CODE,H5,LI,OL,P,PRE,STRONG,TABLE,TD,TH,TR,UL',
+        isTheOneLinkASourceLine:
+          drawn.links.join() === 'vscode://laststance.codebook/source',
+        isTheChipBesideTheSentence: drawn.chip === 'a.ts:1',
+        isMarkupShownAsText:
+          drawn.shownAsText.join('\n') ===
+          '<script>window.answerScriptRuns = true</script>\n<img src="x" onerror="window.answerScriptRuns = true">\n[a link](javascript:window.answerScriptRuns=true) ![an image](https://other.example/a.png)',
+        didNoScriptRun: !drawn.didScriptRun,
+        doesTheArticleKeepItsShare: Object.values(sharesOfTheColumn).every(
+          (share) => share <= 0.605,
+        ),
+      },
+    )
+  }
   const measureAnswerRing = async () => {
-    // Arrange: still 1200 px with the answer of the question open. Act: the keyboard focuses the answer, which is a region of its own in the tab order.
-    await focusWithKeyboard('.qa-answer')
-    const ring = await focusRing('.qa-answer')
+    // Arrange: still 1200 px with the answer of the question open. Act: the keyboard focuses the list of the conversation, which scrolls and is in the tab order for that.
+    await focusWithKeyboard('.wiki-turns')
+    const ring = await focusRing('.wiki-turns')
     await page.screenshot({
       path: `${options.output}/wiki-focus-answer-1200.png`,
     })
-    // Assert: the ring of every other control of the page, in the light theme's link colour, and no side of it outside the composer.
+    // Assert: the ring in the light theme's link colour, drawn inside the list, whose sides lie at the composer's edge.
     record(
-      'in the Wiki reader at 1200 px the answer of a question has the reader’s own keyboard focus ring, 2 px in the link colour and 3 px outside it, whole inside the composer that scrolls',
+      'in the Wiki reader at 1200 px the conversation has the reader’s own keyboard focus ring, 2 px in the link colour, drawn inside its own box and whole inside the composer',
       ring,
       {
         isFocusedByKeyboard: ring.isFocusedByKeyboard,
         isRingSolid: ring.outlineStyle === 'solid',
         isRingTwoPixels: ring.outlineWidth === '2px',
-        isRingThreePixelsOutside: ring.outlineOffset === '3px',
+        isRingInsideTheBox: ring.outlineOffset === '-2px',
         isRingInTheLinkColour: ring.outlineColor === 'rgb(24, 91, 147)',
         isComposerTheScroller: ring.scroller === 'composer',
         isRingLeftInside: ring.leftInsideClipPx >= 0,
@@ -2081,13 +2305,13 @@ async function check(page, options, collected) {
     await page.click('.composer button[type=submit]')
     // The answer's citation is in the page once the reader answered; a page that lost its form to a heading is read as it stands after two seconds.
     await page
-      .waitForSelector('.qa-answer a', { state: 'attached', timeout: 2_000 })
+      .waitForSelector('.wiki-sources a', { state: 'attached', timeout: 2_000 })
       .catch(() => null)
     const read = await page.evaluate((readerIds) => {
       const countOf = (id) => document.querySelectorAll(`[id="${id}"]`).length
       const textOf = (element) => (element ? element.textContent : null)
       const idOf = (element) => (element ? element.id : null)
-      const answer = document.querySelector('.qa-answer')
+      const answer = document.querySelector('.wiki-answer')
       const field = document.querySelector('.composer textarea')
       const entry = document.querySelector('.open-in-editor')
       const described = document.getElementById(
@@ -2629,6 +2853,8 @@ async function check(page, options, collected) {
     measureRingsAtRailEdges,
     measureReadingColumnInColumns,
     measureAnswerRing,
+    followConversationOverChapters,
+    drawAnswerWithMarkup,
     measureRailWithRefusal,
     measureRailWithStoppedWatchEnds,
     measureRailWithOpenDetail,
@@ -2765,8 +2991,13 @@ try {
   reader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
-    // The reader answers the one question the check asks in the composer.
-    async () => ANSWER,
+    // The reader answers the question the check asks in the composer, and leaves the held one running.
+    (question) => {
+      if (question === HELD_QUESTION) return new Promise(() => {})
+      return Promise.resolve(
+        question === MARKUP_QUESTION ? MARKUP_ANSWER : ANSWER,
+      )
+    },
     'vscode',
     () => answeredUpdateStatus,
   )
@@ -2796,6 +3027,8 @@ try {
       expectedEntryText: `Open in VS Code ${OPEN_TARGET.path}:${OPEN_TARGET.line}`,
       expectedTargetText: `${OPEN_TARGET.path}:${OPEN_TARGET.line}`,
       question: QUESTION,
+      heldQuestion: HELD_QUESTION,
+      markupQuestion: MARKUP_QUESTION,
       updateStatusControl: `http://127.0.0.1:${updateStatusControl.address().port}/`,
       longSourcePage: LONG_SOURCE_PAGE,
       expectedLongTargetText: `${LONG_SOURCE.path}:${LONG_SOURCE.line}`,

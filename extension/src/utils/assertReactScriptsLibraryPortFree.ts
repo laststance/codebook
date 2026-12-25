@@ -21,14 +21,16 @@ export async function assertReactScriptsLibraryPortFree(
   node: string,
   signal: AbortSignal,
   assertPortFree: DevelopmentServerStart['assertPortFree'],
+  devServer?: DevelopmentServerStart['devServer'],
 ): Promise<void> {
   const workspace = await assessReactScriptsWorkspace(
     reactScriptsPackage,
     node,
     signal,
+    devServer,
   )
   await assertPortFree(
-    declaredReactScriptsPort(workspace.assignments),
+    declaredReactScriptsPort(workspace.assignments, devServer),
     (refusal) => reactScriptsPortRefusal(refusal.port, 'pre-start-check'),
   )
 }

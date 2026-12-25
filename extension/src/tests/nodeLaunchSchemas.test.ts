@@ -78,7 +78,7 @@ test('node-script accepts explicit loader node on .ts, .mts, and .cts while keep
   assert.equal(jsOmitted.loader, 'node')
 })
 
-test('node-server and apiServer continue refusing loader node on .ts, .mts, and .cts entries', () => {
+test('a declared loader node runs a TypeScript entry of node-server, and apiServer refuses it', () => {
   // Arrange
   const tsEntries = ['src/server.ts', 'src/server.mts', 'src/server.cts']
 
@@ -103,7 +103,7 @@ test('node-server and apiServer continue refusing loader node on .ts, .mts, and 
   // Assert
   assert.deepEqual(
     serverResults.map((result) => result.success),
-    [false, false, false],
+    [true, true, true],
   )
   assert.deepEqual(
     apiServerResults.map((result) => result.success),

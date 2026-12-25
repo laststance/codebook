@@ -403,7 +403,7 @@ test('Antigravity Browser Q&A prefills a fresh Agent-panel conversation without 
   const answer = await project.askReaderQuestion('How are invoices validated?')
   assert.deepEqual(answer, {
     handoff:
-      'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.',
+      'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.deepEqual(
     project.executedCommands.filter((command) =>
@@ -482,7 +482,7 @@ test('cancelling an Antigravity hand-over keeps the panel guard busy until the i
   const answer = await project.askReaderQuestion('Question after settle')
   assert.deepEqual(answer, {
     handoff:
-      'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.',
+      'Your question is ready in Antigravity’s Agent panel. Press Enter there. The answer appears in that chat, not on this page.',
   })
 })
 

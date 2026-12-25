@@ -160,8 +160,8 @@ test('a Bun test history whose report showed the cited test failed while Bun exi
   }
 })
 
-// Value: protects=an agent that needs one test entry in full after the lean list: events/<sequence> answers the stop with its debugger snapshot; fails_when=the route answers NOT_FOUND or a stop without its snapshot; why_new=the lean list moved the whole entry to its own resource (Cycle 0067 F4); seam=a real store over a temporary folder; no_claim=the paging of an entry larger than a page (readJsonPage tests)
-test('a test history’s events/<sequence> resource answers that stop in full with its debugger snapshot', async () => {
+// Value: protects=an agent that reads one saved stop after the lean list: events/<sequence> answers its facts in one page, and the debuggerSnapshotUri it names answers the whole 190 KB state; fails_when=the first answer spans pages or carries the snapshot, or the state's address answers NOT_FOUND; seam=a real store over a temporary folder; no_claim=the paging of an entry larger than a page (readJsonPage tests)
+test('a test history’s events/<sequence> resource answers that stop in one page and its whole debugger state at debuggerSnapshotUri', async () => {
   // Arrange
   const { harness, studyId } = await serviceWithLargeStopHistory()
   try {
@@ -172,12 +172,24 @@ test('a test history’s events/<sequence> resource answers that stop in full wi
     )
     if (!('text' in resource)) throw new Error('detail did not return JSON.')
     const page = JSON.parse(resource.text)
+    const stop = JSON.parse(page.content)
+    const state = await readResource(harness.service, stop.debuggerSnapshotUri)
+    if (!('text' in state)) throw new Error('state did not return JSON.')
+    const statePage = JSON.parse(state.text)
 
     // Assert
-    assert.ok(page.nextUri, 'the 190 KB stop spans pages')
-    assert.match(page.content, /"type":"stop"/)
-    assert.match(page.content, /"sequence":2/)
-    assert.match(page.content, /debuggerSnapshot/)
+    assert.equal(page.complete, true)
+    assert.equal(stop.type, 'stop')
+    assert.equal(stop.sequence, 2)
+    assert.deepEqual(stop.facts, [
+      { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
+    ])
+    assert.equal(
+      stop.debuggerSnapshotUri,
+      `codebook://node-history/${studyId}/events/2/debugger-snapshot`,
+    )
+    assert.ok(statePage.nextUri, 'the 190 KB state spans pages')
+    assert.match(statePage.content, /"debuggerSnapshot":\{"version":1/)
   } finally {
     await harness.close()
   }

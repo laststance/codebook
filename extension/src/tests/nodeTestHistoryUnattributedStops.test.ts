@@ -15,6 +15,7 @@ import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeNodeLearningSave } from '../utils/describeNodeLearningSave'
+import { readJsonPage } from '../utils/readJsonPage'
 import { readTestEventsPage } from '../utils/readTestHistoryEvents'
 import { testReplayHistoryOf } from '../utils/testReplayHistoryOf'
 import { withStorageLock } from '../utils/withStorageLock'
@@ -835,6 +836,7 @@ test('the test replay and the events list of a Bun history leave out its journal
     `codebook://node-history/${header.studyId}`,
     history.entries,
     undefined,
+    readJsonPage,
   )
 
   // Assert
@@ -939,7 +941,7 @@ test('a Vitest history refuses a journaled withdrawal of its stops and keeps acc
   // Assert
   assert.equal(
     refusal,
-    'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
   )
   assert.equal(writer.appendFailure, undefined)
   assert.equal(writer.entryCount, 1)
@@ -1065,7 +1067,7 @@ test('only a Bun test history can attribute its stops to no test, and never in a
   // Assert
   assert.equal(
     vitestMark,
-    'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
   )
   assert.equal(
     completeSeal,

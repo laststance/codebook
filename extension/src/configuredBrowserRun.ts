@@ -126,6 +126,7 @@ import type {
   ReactScriptsLibraryStopSeal,
   StaticPageLibraryStopSeal,
 } from './developmentServerAdapter'
+import type { DevServerDeclaration } from './devServerDeclarationSchema'
 import {
   SAVED_SESSION_INITIAL_STORAGE_RECOVERY,
   StudyError,
@@ -422,6 +423,7 @@ import {
   appLibraryPathConflictOf,
   libraryMapOverridesFor,
 } from './utils/libraryMapOverrides'
+import { liveConditionNote } from './utils/liveConditionNote'
 import { maskEnvValues } from './utils/maskKnownValues'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskNextServerOutput } from './utils/maskNextServerOutput'
@@ -952,6 +954,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private portSource?: string
   /** The Vite version the launcher reported, for a `vite-dev` run. */
   private viteVersion?: string
+  /** How the server's start differs from the project's own start script; absent for a start that is the script's own ({@link describeDevServerStart}). */
+  private startNotes?: string[]
+  /** The sentences of the conditions compared with a form field's live state, for the run resource's `conditionNotes`. */
+  private readonly conditionNotes = new Set<string>()
+  /** The after conditions that a field's live state already met before the input they must prove: they are read by the HTML attribute, which the app writes itself ({@link alreadyHold}). */
+  private readonly attributeReadConditions = new Set<RepositoryCondition[]>()
   /** Whether the started `vite-dev` server resolved `appType: "custom"`, so readiness executes custom middleware. */
   private viteCustomAppType = false
   /** Whether Codebook's standalone `appType: "custom"` readiness GET already ran custom middleware before stop sealing. */
@@ -1546,6 +1554,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? { staticPagePackage: this.staticPagePackage }
         : {}),
     }
+  }
+
+  /**
+   * Gives what the run declares about its app's own start (`devServer`), which only a version 3 configuration can.
+   * Called when the workspace is checked, when the server starts and when a declared API port is compared with the app's.
+   * @returns The declaration, or `undefined` for a run without one.
+   * @example this.devServerDeclaration() // => { env: { HTTPS: '0' } }
+   */
+  private devServerDeclaration(): DevServerDeclaration | undefined {
+    const { configuration } = this.definition
+    return configuration.version === OPERATIONS_CONFIG_VERSION
+      ? configuration.devServer
+      : undefined
   }
 
   /**
@@ -2258,6 +2279,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             signal: this.abort.signal,
             ...(refuse ? { refuse } : {}),
           }),
+        this.devServerDeclaration(),
       )
     const route = new ReactScriptsLibraryRoute(input)
     this.libraryRoute = route
@@ -2820,6 +2842,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.expoWebPackage,
       this.staticPagePackage,
       this.definition.configuration.entryPath ?? '/',
+      this.devServerDeclaration(),
     )
     this.alive()
     // Cycle 0099: the checks of a run that declares `apiServer` come before any process starts.
@@ -2856,6 +2879,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...(hasPagesFolder ? { outputMask: maskNextServerOutput } : {}),
       workspace: this.packageRoot,
       ...this.resolvedPackageFields(),
+      devServer: this.devServerDeclaration(),
       entryPath: this.definition.configuration.entryPath ?? '/',
       node: this.options.node,
       record: (type, detail) => this.evidence.record(type, detail),
@@ -2870,6 +2894,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       },
       onDeclaredPort: (declared) => {
         this.portSource = declared.source
+      },
+      onStartNotes: (notes) => {
+        this.startNotes = notes.length > 0 ? [...notes] : undefined
       },
       onApp: (app) => {
         this.app = app
@@ -11969,6 +11996,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.vitePackage && !this.vitePackage.isRoot
           ? this.vitePackage.repositoryRoot
           : undefined,
+        this.devServerDeclaration(),
       )
       this.alive()
       if (script.port === declaration.port)
@@ -14569,9 +14597,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         )
     }
     if (index === total) {
-      const prior = await this.readConditions(configuration.after)
-      this.alive()
-      if (prior.ready)
+      if (await this.alreadyHold(configuration.after))
         throw new OperationRefusal(
           'INPUT_NOT_ACCEPTED',
           `Operation ${index} was not sent: the run's after conditions already hold before the last operation, so its result could not prove the operation caused it. Declare an after condition that only the result satisfies.`,
@@ -14594,9 +14620,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     // Click, text and choose keep their checks unchanged.
     if (operation.kind !== 'press' || !operation.after) return
-    const prior = await this.readConditions(operation.after)
-    this.alive()
-    if (!prior.ready) return
+    if (!(await this.alreadyHold(operation.after))) return
     const { message, path } = describePressRefusal(
       'press-after-already-holds',
       {
@@ -15249,9 +15273,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.alive()
     const point = this.clickPoint(target, scrolled)
     // A result predicate already true before the click cannot prove this operation caused the result.
-    const priorResult = await this.readDom('after')
+    const isAlreadyMet = await this.alreadyHold(this.declaredAction().after)
     this.alive()
-    if (priorResult.ready)
+    if (isAlreadyMet)
       throw new Error(
         'Configured after conditions were already true before application input',
       )
@@ -18197,13 +18221,45 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ) {
     const cdp = await this.ownedPageCdp()
     const response = await cdp.request('Runtime.evaluate', {
-      expression: configuredDomExpression(conditions, selector),
+      expression: configuredDomExpression(
+        conditions,
+        selector,
+        this.attributeReadConditions.has(conditions) ? 'attributes' : 'live',
+      ),
       returnByValue: true,
     })
     this.alive()
     if (response.exceptionDetails)
       throw new Error('Declared DOM conditions could not be evaluated')
-    return domResultSchema.parse(response.result.value)
+    const answer = domResultSchema.parse(response.result.value)
+    for (const index of answer.liveConditions ?? [])
+      this.conditionNotes.add(liveConditionNote(conditions[index]!.selector))
+    return answer
+  }
+  /**
+   * Says whether conditions already hold before the input whose result they must prove, for {@link assertOperationConditions}, {@link assertPressEffectNotYetPresent} and {@link dispatchInput}.
+   * A selector such as `input[value="Lee"]` can hold by what an earlier operation typed while the attribute, which only the app writes, does not hold yet: the attribute then still shows what the input changes, so these conditions are read by it from here on instead of ending the run.
+   * @param conditions - The declared after conditions, the same array every read of them passes.
+   * @returns `true` when they hold in every reading, so they could prove nothing.
+   * @example await this.alreadyHold(configuration.after) // false while the page does not show the result
+   */
+  private async alreadyHold(
+    conditions: RepositoryCondition[],
+  ): Promise<boolean> {
+    const live = await this.readConditions(conditions)
+    this.alive()
+    if (!live.ready || !live.liveConditions) return live.ready
+    this.attributeReadConditions.add(conditions)
+    const byAttribute = await this.readConditions(conditions)
+    this.alive()
+    for (const index of live.liveConditions) {
+      const { selector } = conditions[index]!
+      this.conditionNotes.delete(liveConditionNote(selector))
+      this.conditionNotes.add(
+        `The condition on ${selector} already held by what the form field held before the input, so it was read by its HTML attribute.`,
+      )
+    }
+    return byAttribute.ready
   }
   /**
    * Waits until an operation's own `after` conditions hold, bounded as the run-level wait.
@@ -18950,6 +19006,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : {}
   }
 
+  /** Gives the run resource's `conditionNotes`, left out while no condition was compared with a form field's live state; called by {@link view}. @example this.conditionNotesView() // { conditionNotes: ['The condition on #new[value="Buy milk"] was compared …'] } */
+  private conditionNotesView(): Pick<ConfiguredRuntimeView, 'conditionNotes'> {
+    return this.conditionNotes.size
+      ? { conditionNotes: [...this.conditionNotes].map(this.maskRunText) }
+      : {}
+  }
+
   /** Exposes bounded descriptors and immutable references; service signatures never serialize full modules or maps. @example run.view().participants.browser.pause */
   view(): ConfiguredRuntimeView {
     const runtimeOutcome =
@@ -18976,6 +19039,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       applicationOrigin: this.entryOrigin(),
       ...this.reverseProxyView(),
       applicationPortSource: this.portSource,
+      startNotes: this.startNotes,
+      ...this.conditionNotesView(),
       viteVersion: this.viteVersion,
       expoVersion: this.expoVersion,
       ...this.libraryView(),

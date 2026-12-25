@@ -328,6 +328,6 @@ test('a package test start whose root Vitest listing passes the preparation dead
       "node-test's preparation deadline passed before Vitest could list packages/scheduler/src/job.test.ts from the repository root.",
     recovery:
       "Vitest itself ended the run before the test's first stop; no stop was recorded and no learning was saved. Read the cause for Vitest's own error (after launch it is also in the Codebook test output) and fix what it names in the test's Vitest root, for example install the missing dependency, correct the config, or make testTitles name the cited test exactly. Then start a new run deliberately with a new key; never retry automatically.",
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/RUNTIME_FAILED',
   })
 })

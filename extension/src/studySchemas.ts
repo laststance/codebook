@@ -84,6 +84,7 @@ export interface StudyCatalogEntry {
     | 'v26'
     | 'v27'
     | 'v28'
+    | 'v29'
     | 'v23'
     | 'v15'
     | 'node-test-history'

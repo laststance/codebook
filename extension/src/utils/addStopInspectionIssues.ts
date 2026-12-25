@@ -1,14 +1,10 @@
 import type { z } from 'zod'
 
-import type { RepositoryInspection } from '../repositoryConfigSchemas'
-
+import {
+  declaredInspectionsByStop,
+  type DeclaredStopInspections,
+} from './declaredInspectionsByStop'
 import { missingValueInspectionMessage } from './missingValueInspectionMessage'
-
-/** The part of a Node profile's declaration whose stops this check reads: the first stop's inspections and those of each additional stop. */
-type DeclaredStopInspections = {
-  inspections: readonly RepositoryInspection[]
-  additionalStops?: readonly { inspections: readonly RepositoryInspection[] }[]
-}
 
 /**
  * Refuses every declared stop that has no required value inspection, one issue per stop at its own field, since a stop of type inspections only cannot prove the runtime state it is declared for.
@@ -25,10 +21,9 @@ export function addStopInspectionIssues(
   context: z.RefinementCtx,
 ): void {
   // The first stop is the declaration's own `inspections`; each additional stop follows it in order.
-  for (const [index, inspections] of [
-    configuration.inspections,
-    ...(configuration.additionalStops ?? []).map((stop) => stop.inspections),
-  ].entries()) {
+  for (const [index, inspections] of declaredInspectionsByStop(
+    configuration,
+  ).entries()) {
     const missingValueInspection = missingValueInspectionMessage(
       inspections,
       index

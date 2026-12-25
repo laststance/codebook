@@ -289,8 +289,8 @@ test('a sixteen-hit history with two hundred output lines lists its events in at
   assert.ok(pages <= 16, `the events list took ${pages} pages`)
 })
 
-// protects=one entry's detail returns the whole snapshot with the executed source text restored; fails_when=the detail is the hash-only stored form or misses the body of a response; no_claim=the lean list
-test('an entry detail returns a stop with its rehydrated snapshot and a response with its body', async (context) => {
+// protects=one stop's detail answers in one page by its facts, and its debuggerSnapshotUri returns the whole snapshot with the executed source text restored; fails_when=the first answer carries the snapshot, or the whole state is the hash-only stored form, or a response misses its body; no_claim=the lean list
+test('an entry detail returns a stop by its facts, its rehydrated snapshot at debuggerSnapshotUri and a response with its body', async (context) => {
   // Arrange
   const { service, built } = await serviceWith(context, (repository) =>
     writeServerHistory(repository, {}),
@@ -304,6 +304,11 @@ test('an entry detail returns a stop with its rehydrated snapshot and a response
     )
   ).value as {
     type: string
+    facts: Record<string, string>
+    debuggerSnapshotUri: string
+  }
+  const stopState = (await wholeJson(service, stop.debuggerSnapshotUri))
+    .value as {
     debuggerSnapshot: { frames: Array<{ source: { text: string } }> }
   }
   const response = (
@@ -315,8 +320,9 @@ test('an entry detail returns a stop with its rehydrated snapshot and a response
 
   // Assert
   assert.equal(stop.type, 'stop')
+  assert.equal('debuggerSnapshot' in stop, false)
   assert.match(
-    stop.debuggerSnapshot.frames[0]!.source.text,
+    stopState.debuggerSnapshot.frames[0]!.source.text,
     /export function handler/,
   )
   assert.equal(response.type, 'response')

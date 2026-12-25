@@ -163,6 +163,16 @@ function oldFormatSnapshot(
   }
 }
 
+/** Fails when any scripted secret appears in a stop's first answer, which names the locals and holds no value of them. */
+function assertNamesOnlyServed(served: string): void {
+  for (const secret of SECRETS)
+    assert.equal(served.includes(secret), false, `the chat reads ${secret}`)
+  assert.equal(
+    served.includes('"locals":["entry","cookieHeader","rawHeaders","socket"]'),
+    true,
+  )
+}
+
 /** Fails when any scripted secret appears in the served text, and when the harmless header the chat may read is gone. */
 function assertServedMasked(served: string): void {
   for (const secret of SECRETS)
@@ -279,10 +289,15 @@ test('a test history saved with unmasked cookie values serves its stop detail ma
       harness.service,
       `codebook://node-history/${header.studyId}/events/1`,
     )
+    const state = await readPaged(
+      harness.service,
+      `codebook://node-history/${header.studyId}/events/1/debugger-snapshot`,
+    )
 
     // Assert
-    assertServedMasked(detail.content)
-    assert.match(detail.content, /\[masked\]/)
+    assertNamesOnlyServed(detail.content)
+    assertServedMasked(state.content)
+    assert.match(state.content, /\[masked\]/)
   } finally {
     await harness.close()
   }
@@ -345,10 +360,15 @@ test('a Node server history saved with unmasked cookie values serves its stop de
     harness.service,
     `${baseUri}/events/${stopSequence}`,
   )
+  const state = await readPaged(
+    harness.service,
+    `${baseUri}/events/${stopSequence}/debugger-snapshot`,
+  )
 
   // Assert
-  assertServedMasked(detail.content)
-  const served = detail.parsed as {
+  assertNamesOnlyServed(detail.content)
+  assertServedMasked(state.content)
+  const served = state.parsed as {
     debuggerSnapshot: ReplayDebugSnapshot
   }
   assert.equal(served.debuggerSnapshot.frames[0]?.source?.text, SOURCE_TEXT)
@@ -419,10 +439,15 @@ test('a Chrome extension history saved with unmasked cookie values serves its ca
     harness.service,
     `codebook://node-history/${studyId}/events/2`,
   )
+  const state = await readPaged(
+    harness.service,
+    `codebook://node-history/${studyId}/events/2/debugger-snapshot`,
+  )
 
   // Assert
   assert.equal((detail.parsed as { type: string }).type, 'capture')
-  assertServedMasked(detail.content)
+  assertNamesOnlyServed(detail.content)
+  assertServedMasked(state.content)
 })
 
 // protects=the test history's lean events list and stop detail, which the chat reads to cite a stop and its facts; fails_when=a history saved before the shape rules serves a Cookie header, a Basic credential or a callback code from a declared string fact, or masks the plain strings beside them; no_claim=the debugger snapshot of the stop (the detail tests above)
@@ -734,7 +759,7 @@ test('every reader of saved debugger history is classified and each serving read
   ]
   /** Serve a saved snapshot, or the entry that holds it, to the chat. */
   const servingResources = [
-    'resources.ts',
+    'utils/readNodeStopResource.ts',
     'utils/readExtensionHistoryResource.ts',
     'utils/readRecordingResource.ts',
     'utils/readTestHistoryEvents.ts',
@@ -744,7 +769,7 @@ test('every reader of saved debugger history is classified and each serving read
   /** Serve the facts of a saved stop or study, in a list, a detail entry, a replay model, a recording context or the native debugger's extra scope. */
   const factServingModules = [
     'replayDebuggerSlot.ts',
-    'resources.ts',
+    'utils/readNodeStopResource.ts',
     'utils/readExtensionHistoryResource.ts',
     'utils/readRecordingResource.ts',
     'utils/readServerHistoryResource.ts',

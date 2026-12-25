@@ -29,6 +29,8 @@ export type NodeScriptHistorySummary = {
   title?: string
   /** The script's entry file, repository-relative. */
   entry: string
+  /** The declared start options of Node, as the words of the command; absent for a run without them. */
+  nodeOptions?: string
   /** How the run ended, absent while it records or when the journal has no `end`. */
   endKind?: 'exited' | 'signal' | 'stopped' | 'limit'
   /** The script's exit code, when it exited and the code was read. */

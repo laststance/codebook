@@ -121,17 +121,17 @@ async function startRecordedPausedRun(context: TestContext) {
 
 // Value: protects=Cycle 0172 Task 4 /learning single-pass pre-pagination: re-keys secret-colliding inspection keys to inspection:<index>, masks exact secret scalars and all strings before slicing so boundary-straddling secrets never leak and contentHash matches joined bytes, and finalizes reading prose once so secrets ['content', 'mask'] never false-positive; fails_when=a secret splits across pages, reading triggers a false refusal, or inspection:<index> is corrupted; no_claim=network transport framing
 test('/learning finalizes payload and reading prose in one pass before pagination without false-positiving on content and mask', async (context) => {
-  // Arrange: save a study with long explanation prose straddling a 4 KiB page boundary and commit its recording context.
+  // Arrange: save a study whose explanation repeats the secret all around the end of the first page, about 6,580 characters in, and commit its recording context.
   const run = await startRecordedPausedRun(context)
   const secretWord = 'willow-branch'
-  const padding = 'p'.repeat(4_090)
+  const padding = 'p'.repeat(5_400)
   await run.service.explain({
     ...run.receipt,
     key: 'exp-paged',
     snapshotUri: run.snapshotUri,
     sourceHash: run.snapshot.source.hash,
     valuePaths: ['value:count'],
-    interpretation: `${padding}${secretWord} tail content and mask`,
+    interpretation: `${padding}${`${secretWord} `.repeat(60)}tail content and mask`,
   })
   const raw = await captureStudyRaw(
     run.service,
@@ -315,7 +315,7 @@ test('protocol.ts refuses stale continuation pages immediately and enforces one 
     snapshotUri: run.snapshotUri,
     sourceHash: run.snapshot.source.hash,
     valuePaths: ['value:count'],
-    interpretation: `${'x'.repeat(5_000)} epoch-check`,
+    interpretation: `${'x'.repeat(7_000)} epoch-check`,
   })
   const raw = await captureStudyRaw(
     run.service,

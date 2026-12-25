@@ -62,7 +62,14 @@ export function realNodeServerDependencies(
     clock: { now: () => performance.now(), set: REAL_DEADLINE_TIMERS.set },
     node,
     createDebugger: createCdpNodeServerDebugger,
-    resolveLaunch: resolveNodeServerRunLaunch,
+    resolveLaunch: (workspace, configuration) =>
+      resolveNodeServerRunLaunch(
+        workspace,
+        configuration,
+        undefined,
+        undefined,
+        node.executable,
+      ),
     resolveStops: resolveNodeServerStops,
     assertPortFree: ({ port: declared, signal }): Promise<void> =>
       assertNodeServerPortFree({ port: declared, signal, findPortOccupant }),

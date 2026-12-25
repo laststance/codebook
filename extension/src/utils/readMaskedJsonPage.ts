@@ -4,7 +4,7 @@ import type { StudyService } from '../service'
 import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { assertSafeRoutingEnvelope } from './projectResourceSecrets'
-import { JSON_PAGE_READING_TEXT, readJsonPage } from './readJsonPage'
+import { JSON_PAGE_READING, readJsonPage } from './readJsonPage'
 
 /** Optional pre-snapshotted masking controls for {@link readMaskedJsonPage}. */
 interface MaskedJsonPageOptions {
@@ -51,10 +51,10 @@ export function readMaskedJsonPage(
     ? value
     : maskLearnerSecretData(value, snapshot.secrets)
   // Finalize `reading` prose once and carry it through unchanged so secrets like `content` + `mask` never re-trigger on `[masked]`.
-  const reading = maskLearnerSecretText(
-    JSON_PAGE_READING_TEXT,
-    snapshot.secrets,
-  )
+  const reading = {
+    whole: maskLearnerSecretText(JSON_PAGE_READING.whole, snapshot.secrets),
+    part: maskLearnerSecretText(JSON_PAGE_READING.part, snapshot.secrets),
+  }
   const resource = readJsonPage(baseUri, payload, page, reading, snapshot.epoch)
   if (!('text' in resource)) return resource
   assertSafeRoutingEnvelope(resource, snapshot.secrets)

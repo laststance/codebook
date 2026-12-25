@@ -277,7 +277,7 @@ test('codebook://help/chrome-extension reads as the help JSON', async (context) 
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/chrome-extension',
+    'codebook://help/chrome-extension/all',
   )
   // Assert
   if (!('text' in resource)) throw new Error('The help is text.')

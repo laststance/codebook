@@ -33,7 +33,7 @@ test('the repository-browser help has one anchor section for every Vite refusal 
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help: Record<string, unknown> = JSON.parse(
     'text' in resource ? resource.text : '{}',

@@ -45,6 +45,7 @@ import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from '../utils/wikiPageRefusalHtml'
+import type * as wikiConversationRoutesModule from '../wikiConversationRoutes'
 import type * as wikiPageWorkerModule from '../wikiPageWorker'
 
 import { answeredAtOnce } from './utils/answeredAtOnce'
@@ -57,6 +58,9 @@ import { fileSystemWhoseRealPathFails } from './utils/fileSystemWhoseRealPathFai
 import { loadModule } from './utils/loadModule'
 import { readerAnswersInChildProcess } from './utils/readerAnswersInChildProcess'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { textOfBlocks } from './utils/textOfBlocks'
+import { WHOLE_READING } from './utils/wholeReading'
+import { wikiReaderClient } from './utils/wikiReaderClient'
 import { within } from './utils/within'
 import { writeMinimalWiki } from './utils/writeMinimalWiki'
 
@@ -98,12 +102,14 @@ test('generated Wiki reader serves published pages and answers an explicit same-
         answer: 'The source confirms it.',
         citations: [
           {
+            mark: 'S1:1',
             path: 'src/a.ts',
             line: 1,
+            sha256: 'a'.repeat(64),
             uri: 'vscode://laststance.codebook/source',
           },
         ],
-        sourceChanged: false,
+        ...WHOLE_READING,
       }
     },
   )
@@ -114,13 +120,8 @@ test('generated Wiki reader serves published pages and answers an explicit same-
     const client = await fetch(new URL('codebook-qa.js', reader.url))
     const clientScript = await client.text()
     const freshness = await fetch(new URL('api/freshness', reader.url))
-    const origin = new URL(reader.url).origin
     const api = new URL('api/ask', reader.url)
-    const answer = await fetch(api, {
-      method: 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: 'Where is it?' }),
-    })
+    const answer = await wikiReaderClient(reader.url).ask('Where is it?')
     const crossOrigin = await fetch(api, {
       method: 'POST',
       headers: {
@@ -153,8 +154,26 @@ test('generated Wiki reader serves published pages and answers an explicit same-
     assert.match(clientScript, /Connected to Codebook reader/)
     assert.equal(freshness.status, 200)
     assert.equal((await freshness.json()).status, 'changed')
-    assert.equal(answer.status, 200)
-    assert.deepEqual((await answer.json()).answer, 'The source confirms it.')
+    assert.deepEqual(answer, {
+      id: 1,
+      question: 'Where is it?',
+      state: 'done',
+      blocks: [
+        { kind: 'paragraph', spans: [{ text: 'The source confirms it.' }] },
+      ],
+      sources: [
+        {
+          path: 'src/a.ts',
+          lines: [
+            {
+              label: '1',
+              uri: `vscode://laststance.codebook/source?${new URLSearchParams({ root: projectRoot, path: 'src/a.ts', line: '1', sha256: 'a'.repeat(64) })}`,
+            },
+          ],
+        },
+      ],
+      notes: [],
+    })
     assert.deepEqual(received, ['Where is it?'])
     assert.equal(crossOrigin.status, 403)
     assert.equal(privateFile.status, 404)
@@ -452,8 +471,8 @@ test('a local page without this reader’s private path token cannot read the ge
   }
 })
 
-// Value: protects=a learner whose editor model fails reads the error once (the page adds its own "Error:"); fails_when=the endpoint sends String(error) so the page shows "Error: Error: ..."; why_new=C113-W4 native Cursor Q&A refusal; seam=the reader's real api/ask endpoint with a throwing answer function; no_claim=the page's prefix wording
-test('a failed editor-model answer reaches the browser reader as its message alone, so the page shows one Error prefix', async () => {
+// Bug: the page once showed "Error: Error: …" for a model that failed, because the reader sent the error's own name with its message.
+test('a question whose editor model fails ends as a failed turn that keeps the question and says the reason alone', async () => {
   // Arrange
   const projectDirectory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-reader-model-failure-'),
@@ -480,21 +499,19 @@ test('a failed editor-model answer reaches the browser reader as its message alo
   })
   try {
     // Act
-    const response = await fetch(new URL('api/ask', reader.url), {
-      method: 'POST',
-      headers: {
-        Origin: new URL(reader.url).origin,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        question: 'Where is invoice creation validated?',
-      }),
-    })
+    const turn = await wikiReaderClient(reader.url).ask(
+      'Where is invoice creation validated?',
+    )
 
     // Assert
-    assert.equal(response.status, 503)
-    assert.deepEqual(await response.json(), {
-      error: 'The editor model is unavailable.',
+    assert.deepEqual(turn, {
+      id: 1,
+      question: 'Where is invoice creation validated?',
+      state: 'failed',
+      blocks: [],
+      sources: [],
+      notes: [],
+      note: 'The editor model is unavailable.',
     })
   } finally {
     await reader.close()
@@ -552,14 +569,7 @@ test('a reader question gets no source that the Wiki excludes, by its own path o
   context.after(() => reader.close())
 
   // Act
-  await fetch(new URL('api/ask', reader.url), {
-    method: 'POST',
-    headers: {
-      Origin: new URL(reader.url).origin,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ question: 'What does it cost?' }),
-  })
+  await wikiReaderClient(reader.url).ask('What does it cost?')
 
   // Assert: a source that is gone stays, so the answer can tell it as changed.
   assert.deepEqual(asked, [['src/app.swift', 'src/deleted.swift']])
@@ -618,36 +628,31 @@ test('a reader question hands the answer the guide of the published Wiki pages',
   const reader = await startDeepWikiReader(
     output,
     projectRoot,
-    async (_question, _sources, _signal, pageGuide) => {
+    async (_question, _sources, _run, pageGuide) => {
       guides.push(pageGuide)
       return {
         answer: 'It shares the request.',
         citations: [
           {
+            mark: 'S1:12',
             path: 'src/query.ts',
             line: 12,
+            sha256: 'a'.repeat(64),
             uri: 'vscode://laststance.codebook/source',
           },
         ],
-        sourceChanged: false,
+        ...WHOLE_READING,
       }
     },
   )
   try {
     // Act
-    const response = await fetch(new URL('api/ask', reader.url), {
-      method: 'POST',
-      headers: {
-        Origin: new URL(reader.url).origin,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        question: 'How many requests does a query send?',
-      }),
-    })
+    const turn = await wikiReaderClient(reader.url).ask(
+      'How many requests does a query send?',
+    )
 
     // Assert
-    assert.equal(response.status, 200)
+    assert.equal(turn.state, 'done')
     assert.deepEqual(guides, [
       [
         {
@@ -735,7 +740,7 @@ async function serveWikiThatAnswers(): Promise<{
   const reader = await startDeepWikiReader(output, projectRoot, async () => ({
     answer: 'The source confirms it.',
     citations: [],
-    sourceChanged: false,
+    ...WHOLE_READING,
   }))
   return {
     reader,
@@ -748,6 +753,8 @@ async function serveWikiThatAnswers(): Promise<{
         },
         body: JSON.stringify({ question: 'Where is it?' }),
       })
+      // The answer comes at once; the next question of the test needs it to have come.
+      await wikiReaderClient(reader.url).settled()
       return response.status
     },
     async close(): Promise<void> {
@@ -769,7 +776,7 @@ test('a question from the address the editor forwarded the reader to is answered
     const status = await wiki.ask('http://localhost:54321')
 
     // Assert
-    assert.equal(status, 200)
+    assert.equal(status, 202)
   } finally {
     await wiki.close()
   }
@@ -802,7 +809,7 @@ test('a reader told two forwarded loopback addresses answers questions and reque
     // Assert
     assert.deepEqual(
       { questionStatuses, pageStatuses },
-      { questionStatuses: [200, 200, 403], pageStatuses: [200, 200, 403] },
+      { questionStatuses: [202, 202, 403], pageStatuses: [200, 200, 403] },
     )
   } finally {
     await wiki.close()
@@ -851,7 +858,7 @@ test('in a local window only the reader’s own origin is accepted', async () =>
     ]
 
     // Assert
-    assert.deepEqual(statuses, [403, 200, 403, 403, 403])
+    assert.deepEqual(statuses, [403, 202, 403, 403, 403])
   } finally {
     await wiki.close()
   }
@@ -962,7 +969,7 @@ test('closing the reader while a question is in flight stops the question and en
   const reader = await startDeepWikiReader(
     output,
     projectRoot,
-    (_question, _sources, signal) =>
+    (_question, _sources, { signal }) =>
       new Promise((_resolve, reject) => {
         questionSignal = signal
         signal.addEventListener('abort', () =>
@@ -971,16 +978,14 @@ test('closing the reader while a question is in flight stops the question and en
         noteQuestionArrived()
       }),
   )
-  const browserTab = new AbortController()
-  const asking = fetch(new URL('api/ask', reader.url), {
-    method: 'POST',
-    headers: {
-      Origin: new URL(reader.url).origin,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ question: 'Where is it?' }),
-    signal: browserTab.signal,
-  }).catch(() => undefined)
+  const page = wikiReaderClient(reader.url)
+  await page.post('api/ask', { question: 'Where is it?' })
+  const { revision } = await page.read()
+  // The page waits for the answer, and with it a connection of the reader is open.
+  const waiting = page.read(revision).then(
+    () => 'answered',
+    () => 'connection closed',
+  )
   try {
     await questionArrived
 
@@ -992,13 +997,9 @@ test('closing the reader while a question is in flight stops the question and en
 
     // Assert
     assert.equal(closing, 'closed')
-    // The tab's request ends with its connection; by then the reader has stopped the question.
-    await asking
+    assert.notEqual(await within(waiting, 2_000), 'still waiting')
     assert.equal(questionSignal?.aborted, true)
   } finally {
-    // Also when the close did not end: the tab's request is given up, so nothing keeps the test file open.
-    browserTab.abort()
-    await asking
     await removeTestFolder(projectRoot)
   }
 })
@@ -1049,7 +1050,7 @@ test('a question whose tab goes while the reader reads the manifest is not sent 
       return {
         answer: 'The source confirms it.',
         citations: [],
-        sourceChanged: false,
+        ...WHOLE_READING,
       }
     },
   )
@@ -1109,7 +1110,7 @@ test('a question whose character of two bytes is split between two parts of its 
       return {
         answer: 'The source confirms it.',
         citations: [],
-        sourceChanged: false,
+        ...WHOLE_READING,
       }
     },
   )
@@ -1146,7 +1147,7 @@ test('a question whose character of two bytes is split between two parts of its 
   // Assert
   assert.deepEqual(
     { status, questionsAsked },
-    { status: 200, questionsAsked: ['Where is the café validated?'] },
+    { status: 202, questionsAsked: ['Where is the café validated?'] },
   )
 })
 
@@ -1162,35 +1163,18 @@ test('a question whose answer is longer than one part of an answer reaches the b
   const reader = await startDeepWikiReader(
     outputDirectory,
     projectRoot,
-    async () => ({ answer: longAnswer, citations: [], sourceChanged: false }),
+    async () => ({ answer: longAnswer, citations: [], ...WHOLE_READING }),
   )
   context.after(() => reader.close())
 
   // Act
-  const answer = await fetch(new URL('api/ask', reader.url), {
-    method: 'POST',
-    headers: {
-      Origin: new URL(reader.url).origin,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ question: 'Where is it?' }),
-  }).then(
-    async (response) => ({
-      status: response.status,
-      body: await response.json(),
-    }),
-    () => 'connection broken',
-  )
+  const turn = await wikiReaderClient(reader.url).ask('Where is it?')
 
   // Assert
-  assert.deepEqual(answer, {
-    status: 200,
-    body: {
-      answer: 'The source confirms it. '.repeat(4_000),
-      citations: [],
-      sourceChanged: false,
-    },
-  })
+  assert.equal(
+    textOfBlocks(turn.blocks),
+    'The source confirms it. '.repeat(4_000).trim(),
+  )
 })
 
 // Value: protects=the editor's extension host on every page and asset request: the page guide reads every page's article, so only a question builds it (once), while serving a page or an asset does not; fails_when=the guide is built in the manifest read shared by all requests, so each page request walks every article; why_new=Cycle 0119 (the guide's lazy build is only stated in a comment; the guide test posts one question and counts nothing else); seam=the reader loaded with loadModule and a page guide builder that counts its calls; no_claim=the time a guide takes to build
@@ -1208,11 +1192,16 @@ test('serving a page builds no page guide, while one question builds it once', a
       return wikiPageGuideOf(...parameters)
     },
   }
+  const countingRoutes = await loadModule<typeof wikiConversationRoutesModule>(
+    join(__dirname, '..', 'wikiConversationRoutes.js'),
+    { './utils/wikiPageGuideOf': countingGuide },
+    { AbortController },
+  )
   const { startDeepWikiReader: startReaderCountingGuides } = await loadModule<
     typeof deepWikiReaderModule
   >(
     join(__dirname, '..', 'deepWikiReader.js'),
-    { './utils/wikiPageGuideOf': countingGuide },
+    { './wikiConversationRoutes': countingRoutes },
     { URL },
   )
   const reader = await startReaderCountingGuides(
@@ -1226,14 +1215,7 @@ test('serving a page builds no page guide, while one question builds it once', a
   const page = await fetch(new URL('index.html', reader.url))
   await page.text()
   const buildsAfterPage = guideBuilds
-  await fetch(new URL('api/ask', reader.url), {
-    method: 'POST',
-    headers: {
-      Origin: new URL(reader.url).origin,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ question: 'Where is it?' }),
-  })
+  await wikiReaderClient(reader.url).ask('Where is it?')
 
   // Assert
   assert.equal(page.status, 200)

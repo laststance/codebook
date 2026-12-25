@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { HELP_START_PAGES } from '../helpStartPages'
+
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /**
@@ -137,7 +139,7 @@ test('the bundled skill opens no Study workspace for a server run', async () => 
   )
   assert.match(
     skill,
-    /\(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation/,
+    /Rust, Swift, script, server and extension runs open their own panes instead/,
   )
 })
 
@@ -145,11 +147,16 @@ test('the bundled skill opens no Study workspace for a server run', async () => 
 test('the bundled skill still opens the Study presentation for a test run', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('SKILL.md')
+  const calls = JSON.stringify(HELP_START_PAGES['node-test']?.callsToFirstStop)
 
   // Assert
   assert.match(
     skill,
-    /For a browser or `node-test` request \(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation before the first application input\./,
+    /Only browser and `node-test` runs open the Study first, as their start pages say/,
+  )
+  assert.match(
+    calls,
+    /^\["Open the Study first, from the presentation that codebook_status answers/,
   )
 })
 

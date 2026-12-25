@@ -110,7 +110,7 @@ test('codebook://help/repository-browser serves the viteLibrary section', async 
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help: Record<string, unknown> = JSON.parse(
     'text' in resource ? resource.text : '{}',

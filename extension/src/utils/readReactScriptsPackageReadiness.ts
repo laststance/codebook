@@ -7,6 +7,7 @@ import {
   REACT_SCRIPTS_VERSION_MAX_CHARS,
 } from '../constants'
 
+import { describeDevServerStart } from './describeDevServerStart'
 import { findPackageInsideRepository } from './findPackageInsideRepository'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
 import {
@@ -19,12 +20,14 @@ import {
 } from './reactScriptsManifest'
 import { readJsonInside } from './resolveNextPackage'
 import { resolveReadinessFolders } from './resolveReadinessFolders'
+import { startableWithOf } from './startableWithOf'
 
 /** One reason a react-scripts app cannot start; the value `codebook_status` lists in `missing`. */
 type ReactScriptsGap =
   | 'react-scripts-installed'
   | 'react-scripts-5'
   | 'start-script'
+  | 'start-command-not-needed'
   | 'prestart-script'
   | 'not-a-react-scripts-app'
 
@@ -38,7 +41,11 @@ export type ReactScriptsAppReadiness = {
   version?: string
   /** The gaps, as {@link ReactScriptsGap} values (a read failure is a sentence). */
   missing: string[]
+  /** The declaration that starts an app whose only gap is its `start` script ({@link startableWithOf}). */
+  startableWith?: string
   startScript: ReactScriptsStartScriptReadiness
+  /** Sentences to tell the learner that never change `ready`: the part of the `start` script a start skips. Present when there is one. */
+  notes?: string[]
 }
 
 /** One react-scripts app below the repository root as `codebook_status` lists it (`packages[]`); see {@link discoverPackages}. */
@@ -98,13 +105,15 @@ async function findInstalledReactScripts(
  *
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The declared `packageRoot`; `undefined` or `"."` for the root app.
- * @returns The judgement; `missing` lists `not-a-react-scripts-app` for a folder whose manifest does not declare react-scripts or is unreadable, else `react-scripts-installed`, `react-scripts-5`, `start-script` and `prestart-script` as they apply.
+ * @param command - The declared `devServer.command`, which stands in for a `start` script outside the grammar or a missing one, never for one Codebook starts by itself; absent at status time.
+ * @returns The judgement; `missing` lists `not-a-react-scripts-app` for a folder whose manifest does not declare react-scripts or is unreadable, else `react-scripts-installed`, `react-scripts-5`, `start-command-not-needed`, `start-script` and `prestart-script` as they apply.
  * @throws `INVALID_CONFIGURATION` when `packageRoot` is no folder inside the repository ({@link resolveReadinessFolders}).
  * @example await readReactScriptsPackageReadiness('/repo', 'examples/counter') // => { readiness: { installed: true, ready: true, version: '5.0.1', missing: [], startScript: { form: 'accepted' } }, installationDirectory: '/repo/node_modules/react-scripts', assignments: {} }
  */
 export async function readReactScriptsPackageReadiness(
   repositoryRoot: string,
   packageRoot: string | undefined,
+  command?: string,
 ): Promise<ReactScriptsPackageJudgement> {
   const folders = await resolveReadinessFolders(
     repositoryRoot,
@@ -141,9 +150,18 @@ export async function readReactScriptsPackageReadiness(
     )
   )
     missing.push('react-scripts-5')
-  if (start.readiness.form !== 'accepted') missing.push('start-script')
+  const isAccepted = start.readiness.form === 'accepted'
+  // The version 3 schema admits only `react-scripts start` as the command, so it brings no assignments of its own.
+  if (isAccepted && command !== undefined)
+    missing.push('start-command-not-needed')
+  if (!isAccepted && command === undefined) missing.push('start-script')
   // A start through start.js would skip a `prestart` script, so it is refused as Vite refuses `predev`.
   if (manifest?.scripts?.prestart !== undefined) missing.push('prestart-script')
+  const notes = describeDevServerStart({
+    server: 'react-scripts',
+    script: 'start',
+    ...(start.readiness.form === 'accepted' ? start.readiness : {}),
+  })
   return {
     readiness: {
       installed: installation !== undefined,
@@ -152,7 +170,13 @@ export async function readReactScriptsPackageReadiness(
         ? {}
         : { version: installation.version }),
       missing,
+      ...startableWithOf(
+        missing.map((gap) =>
+          gap === 'start-script' ? { liftedByCommand: true } : {},
+        ),
+      ),
       startScript: start.readiness,
+      ...(notes.length > 0 ? { notes } : {}),
     },
     ...(installation ? { installationDirectory: installation.directory } : {}),
     assignments: start.assignments,

@@ -35,6 +35,7 @@ import {
   SELF_DECLARED_BINDING_HELP,
   CALLBACK_SCOPE_HELP,
 } from './constants'
+import { devServerDeclarationSchema } from './devServerDeclarationSchema'
 import { bookIdSchema } from './identitySchemas'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
 import {
@@ -56,6 +57,7 @@ import { normalizedSignInPathname } from './utils/normalizedSignInPathname'
 import { parseReverseProxyOrigin } from './utils/parseReverseProxyOrigin'
 import { parsePressKey } from './utils/pressKey'
 import { proxyPathIssueOf } from './utils/proxyPathIssueOf'
+import { refusedDevServerCommand } from './utils/refusedDevServerCommand'
 
 /** A CSS selector as every profile declares one: 1 to the selector limit, no control characters. */
 export const selectorSchema = z
@@ -418,6 +420,8 @@ const operationsConfigurationShape = z.strictObject({
   apiServer: apiServerDeclarationSchema.optional(),
   // next-dev-webpack (MCP API 1.40): the learner's own local reverse proxy; the adapter, library and origin rules are added by the version 3 refinements.
   reverseProxy: reverseProxyDeclarationSchema.optional(),
+  // vite-dev and react-scripts-dev (MCP API 1.63): what the app's own start script cannot say; other adapters refuse the key as unknown in validateOperations.
+  devServer: devServerDeclarationSchema.optional(),
 })
 
 /**
@@ -720,6 +724,38 @@ function validateReverseProxy(
 }
 
 /**
+ * Refuses `devServer` under any adapter but `vite-dev` and `react-scripts-dev`, and a `devServer.command` that is not one start command of the declared adapter, read with the grammar of its start script.
+ * Called by {@link validateOperations}; whether the project's own script needs the command is decided at the start.
+ * @param configuration - A parsed version 3 configuration.
+ * @param context - The refinement context that receives one issue per violation, each naming its field.
+ * @example validateDevServer({ adapter: 'vite-dev', devServer: { command: 'node dev.mjs' }, … }, context) // adds an issue at ['devServer', 'command']
+ */
+function validateDevServer(
+  configuration: z.infer<typeof operationsConfigurationShape>,
+  context: z.RefinementCtx,
+): void {
+  const { adapter, devServer } = configuration
+  if (devServer === undefined) return
+  // Every other adapter refuses the key exactly as an unknown key of the strict shape.
+  if (adapter !== 'vite-dev' && adapter !== 'react-scripts-dev') {
+    context.addIssue({
+      code: 'unrecognized_keys',
+      keys: ['devServer'],
+      path: [],
+    })
+    return
+  }
+  if (devServer.command === undefined) return
+  const refused = refusedDevServerCommand(adapter, devServer.command)
+  if (refused.length > 0)
+    context.addIssue({
+      code: 'custom',
+      path: ['devServer', 'command'],
+      message: `expected the one command that starts the server, such as ${adapter === 'vite-dev' ? '"vite" or "vp dev"' : '"react-scripts start"'}; it holds ${refused.join('; ')}.`,
+    })
+}
+
+/**
  * Refuses the version 3 rules a field schema cannot state: distinct operation titles, distinct sign-in paths none of which is the entry path, and an `afterOperation` on every stop that names a declared operation and never decreases along the declared stop order.
  * Called by {@link operationsRepositoryConfigSchema}.
  * @param configuration - A parsed version 3 configuration.
@@ -756,6 +792,7 @@ function validateOperations(
     })
   else validateApiServer(configuration, context)
   validateReverseProxy(configuration, context)
+  validateDevServer(configuration, context)
   const titles = new Set<string>()
   for (const [index, operation] of (configuration.operations ?? []).entries()) {
     // A repeated title makes two operations indistinguishable in the run resource and the replay.

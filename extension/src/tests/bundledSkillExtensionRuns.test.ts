@@ -75,7 +75,7 @@ test('the bundled skill has the chat disclose the run and name the permissions b
   // Assert
   assert.match(
     paragraph,
-    /Before `codebook_start`, tell the learner which extension and surface will run and the clicks you will perform, that the run uses a fresh browser profile with seeded test data and never their own Chrome data, that the extension may reach the hosts its manifest declares, that Codebook restarts the service worker before the clicks so its startup and idle lifecycle is not observed, that startup code of the page and the worker cannot be paused, and that the run is recorded so it can be saved as a learning replay/,
+    /Before `codebook_start`, tell the learner which extension and surface will run and the clicks you will perform, that the run uses a fresh browser profile with seeded test data and never their own Chrome data, that the extension may reach the hosts its manifest declares, that Codebook restarts the service worker, when the manifest declares one, before the clicks so its startup and idle lifecycle is not observed, that startup code of the page and the worker cannot be paused, and that the run is recorded so it can be saved as a learning replay/,
   )
   assert.match(
     paragraph,
@@ -186,7 +186,7 @@ test('the bundled skill extends the saved-steps-stand-alone rule to extension ru
   // Assert
   assert.match(
     skill,
-    /A saved explanation of a test, server or extension run must be readable after the chat closes/,
+    /A saved explanation of any run must be readable after the chat closes/,
   )
 })
 
@@ -203,7 +203,7 @@ test('the bundled skill opens no Study presentation for an extension run', async
   )
   assert.match(
     skill,
-    /For a browser or `node-test` request \(Rust, Swift, script, server and extension runs open their own panes instead\), open the learner presentation before the first application input/,
+    /Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, script, server and extension runs open their own panes instead/,
   )
 })
 

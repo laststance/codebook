@@ -57,7 +57,7 @@ async function servedHelp() {
   try {
     const resource = await readResource(
       harness.service,
-      'codebook://help/node-script',
+      'codebook://help/node-script/all',
     )
     assert.ok('text' in resource)
     return JSON.parse(resource.text) as {
@@ -431,7 +431,7 @@ test('the node-script help names the command a script run starts, with the basel
   // Assert
   assert.match(
     help.entry,
-    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` \(or, with explicit `loader: "bun"` since API 1\.56, `bun --no-install --preload <script-bootstrap> <entry> \[args\.\.\.\]`\) in packageRoot with `shell: false`:/,
+    /Codebook starts only `node --require <Codebook's baseline switch> \[declared Node flags and --conditions\] \[--import <the repository's tsx>\] \[--import <library hook or declared module>\] <entry> \[args\.\.\.\]` \(or, with explicit `loader: "bun"` since API 1\.56, `bun --no-install --preload <script-bootstrap> <entry> \[args\.\.\.\]`\) in packageRoot with `shell: false`:/,
   )
 })
 
@@ -520,7 +520,7 @@ test('API 1.26 is served with a note for the additive node-script profile', asyn
       .split('\n')
       .find((line) => line.startsWith(' * 1.26 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.62')
+  assert.equal(API_VERSION, '1.63')
   assert.equal(NODE_SCRIPT_HISTORY_DIRECTORY, 'node-scripts.v1')
   for (const phrase of [
     '`node-script` profile',
@@ -562,7 +562,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.10"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
   for (const phrase of [
     '**Script runs (API 1.26).**',
     'uses the `node-script` profile, only when `codebook_status` lists it and reports API 1.26 or later',
@@ -596,9 +596,9 @@ test('the README documents the Node script run, its confirmation, its end and it
     "At stops the chat declares in the package's own source",
     'A nonzero exit is the script failing, not a Codebook error',
     'saved through `codebook_explain_node_history` as a Script replay',
-    'with **MCP API 1.62**',
+    'with **MCP API 1.63**',
     '`SCRIPT_NOT_CONFIRMED`',
-    "so Cursor's managed skill updates to **1.1.10**",
+    "so Cursor's managed skill updates to **1.1.11**",
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

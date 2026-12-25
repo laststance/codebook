@@ -9,13 +9,14 @@ import {
   REPOSITORY_CONFIG_LIMIT_BYTES,
 } from './constants'
 import {
-  addNodeLoaderIssue,
+  addNodeOptionsLoaderIssue,
   nodeEntrySchema,
   nodePackageRootSchema,
   nodeServerLoaderSchema,
   nodeServerPortSchema,
   withDefaultNodeLoader,
 } from './nodeLaunchSchemas'
+import { nodeOptionsSchema } from './nodeOptionsSchema'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
   nodeTestStopInspectionsSchema,
@@ -38,7 +39,7 @@ export const nodeAdditionalStopsSchema = z
   .optional()
 
 /**
- * Adds the issues every Node profile declaration shares: a TypeScript entry with the node loader, a stop without a required value inspection, and a declaration over the byte limit.
+ * Adds the issues every Node profile declaration shares: Node options with the bun loader, a stop without a required value inspection, and a declaration over the byte limit.
  *
  * Called as the `superRefine` of {@link nodeServerConfigSchema} and the node-script configuration schema, so both profiles keep one rule set.
  *
@@ -47,10 +48,10 @@ export const nodeAdditionalStopsSchema = z
  */
 function addNodeRunConfigurationIssues(
   configuration: Parameters<typeof addStopInspectionIssues>[0] &
-    Parameters<typeof addNodeLoaderIssue>[0],
+    Parameters<typeof addNodeOptionsLoaderIssue>[0],
   context: z.RefinementCtx,
 ): void {
-  addNodeLoaderIssue(configuration, context)
+  addNodeOptionsLoaderIssue(configuration, context)
   // Every requested stop needs a concrete value; type-only output cannot prove the process's runtime state.
   addStopInspectionIssues(configuration, context)
   if (
@@ -213,8 +214,8 @@ const requestSchema = z
 
 /**
  * Bounds one node-server run before anything is spawned: the repository's own server entry (run by node, optionally through the repository's tsx, or by the learner's Bun when declared), the port the server's own code listens on, one declared HTTP request, and the stops with their inspections.
- * No command, environment, port assignment or node option can be declared: Codebook starts only `node --require <Codebook's baseline switch> --import <Codebook's request-context preload> [--import <the repository's tsx>] <entry>`, or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` for `loader: "bun"`, in `packageRoot` and checks the declared port.
- * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); a TypeScript entry declared with `node` is refused, and `bun` is used only when declared.
+ * No command, environment, port assignment or free node option can be declared: Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] --import <Codebook's request-context preload> [--import <the repository's tsx>] [--import <declared module>...] <entry>` ({@link nodeOptionsSchema}), or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` for `loader: "bun"`, in `packageRoot` and checks the declared port.
+ * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); a TypeScript entry declared with `node` runs on Node's own type stripping or a declared import, and `bun` is used only when declared.
  * Parsed by the node-server start; its issues are worded by {@link describeNodeServerConfigurationIssues}.
  * @example
  * nodeServerConfigSchema.parse({ version: 1, adapter: 'node-server', book, entry: 'src/server.ts', port: 4100, request: { method: 'GET', path: '/api/healthz' }, source, inspections })
@@ -230,6 +231,7 @@ export const nodeServerConfigSchema = z
       'The server entry file, relative to packageRoot, as its package runs it (for example "src/server.ts").',
     ),
     loader: nodeServerLoaderSchema,
+    nodeOptions: nodeOptionsSchema.optional(),
     port: nodeServerPortSchema,
     request: requestSchema,
     signIn: signInSchema

@@ -1,0 +1,436 @@
+import {
+  DEV_SERVER_LOOK_UP,
+  REPOSITORY_BROWSER_PROFILE,
+  START_OPTIONS_API,
+} from './constants'
+
+/** A passage of a help, given whole on a start page: a section by its path, or the one entry of a list section that begins with the words given. A passage that names no entry, or more than one, is an error, so a text that is reworded or moved never leaves its start page unseen. */
+export type HelpPassage = {
+  /** The section, its steps parted by dots (`quickStart.callOrder`). */
+  from: string
+  /** How the entry of that list begins. */
+  beginning?: string
+}
+
+/** What stands on a start page: a sentence that belongs to several pages, or a passage of the profile's own help. */
+type StartPageText = string | HelpPassage
+
+/** What a profile's start page is made of. Its texts stay in the help they come from; only what several pages share, or what no help says, is written here. */
+export type HelpStartPage = {
+  /** Which question the profile, or the adapter, answers. */
+  chooseWhen: string
+  /** The path of the complete example in the help. */
+  example: string
+  /** What to change in the example for the profile's other runners; without it the example's adapter fits every run of the profile. */
+  exampleChanges?: string
+  /** Set when the example is the configuration alone, which the page completes to a whole `codebook_start`. */
+  completes?: { profile: string }
+  /** What refuses a start or a stop most often. */
+  rules: readonly StartPageText[]
+  /** What the learner hears, or is asked, before the start, because the run then does it for real. The references of the skill, which hold the same duties, are read once the run has started. */
+  tellTheLearnerFirst: readonly StartPageText[]
+  /** The calls from here to the first stop. */
+  callsToFirstStop: readonly StartPageText[]
+}
+
+/** How every stop is cited, said on each start page: ten recorded sessions held three refused publications, each sent again without its learningItemId. */
+const ARTICLE_RULE =
+  "Publish the article before the start: codebook_publish_book with one node whose anchors cite the code of every stop (path, hash, startLine, endLine), expectedRevision 0 for a new bookId, and no learningItemId. anchorIndex is the place of a stop's anchor in that node, from 0; the stop's line lies inside that anchor's lines and its hash is the one codebook_source answered."
+
+/** How a chat reads source without a file in between: two whole sources of one recorded run took 105 and 123 KB. */
+const SOURCE_RANGE_RULE =
+  "Find the code with your own search, then ask codebook_source for that range with startLine and endLine. path, hash and lineCount stay the whole file's. A whole file of more than about 200 lines does not fit one answer."
+
+/** Which of a run's two lists of events a saved step cites: the first save of a native run was refused because the chat took the numbers it had read during the run. */
+const CITED_EVENTS_RULE =
+  "When you save after the run, take each step's sequence from the history's events (the run's historyUri followed by /events), never from the run's eventsUri: they count differently."
+
+/** Which values a JavaScript debugger reads without running code. */
+const INSPECTION_RULE =
+  'Inspect a variable or a plain property that holds its value before the line runs. A getter, a call or a Map size is no such value: declare it with required: false or choose another.'
+
+/** The same for a server, a script or a test in Node: their stops read a value as the debugger's Variables view does, which runs a getter once ({@link inspectNodeTestVariables}). */
+const NODE_INSPECTION_RULE =
+  'Inspect a variable or a property set before the line runs; no call. A getter on the path runs once, as when you expand it in the debugger: declare one that may fail with required: false.'
+
+/** Makes a chat look for the options of Node that the project's own command gives a server or a script; what may be declared stands in the section. @example nodeOptionsLookUp('node-server') // names codebook://help/node-server/nodeOptions */
+function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
+  return `When the project's own command gives Node options before the file (--import, --conditions, another flag) or starts a .ts file with plain node, read codebook://help/${profile}/nodeOptions: nodeOptions, and loader "node", say the same here (API ${START_OPTIONS_API}).`
+}
+
+/** The same for a test of Node's own runner, in few words: the first page of the node-test help has little room left. */
+const TEST_NODE_OPTIONS_LOOK_UP =
+  "For Node options beside --test in the project's own command (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions."
+
+/** How a browser run finds its controls and its stops: the two choices that most often failed a start. */
+const BROWSER_PLACE_RULES = [
+  "Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail.",
+  "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
+] as const
+
+/** How the Study workspace is opened before a run that needs it. */
+const OPEN_STUDY_STEP =
+  'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision. Start once layoutConfirmed is true. codebook_open_book is no step of a run.'
+
+/** What a run on the checked-out library does before the Example starts. */
+const LIBRARY_BUILD_DUTY =
+  "With library: a build runs first, with the project's own build scripts, and the editor asks the learner to confirm it."
+
+/** What the clicks and inputs of a browser run do, whatever its adapter. */
+const BROWSER_DUTIES = [
+  'Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. By default the editor asks the learner once to confirm the operations of a run with their saved session; it does not ask when their setting codebook.confirmSavedSessionOperations is off, nor for a run without the saved session.',
+  'For a sign-in: ask which account, its non-secret fields only. The learner types the password into the box Codebook shows in the editor, never into the chat.',
+] as const
+
+/** What starting the repository's own API beside the page does. */
+const API_SERVER_DUTY =
+  "With apiServer: Codebook starts the API's entry with node (a TypeScript entry through the repository's own tsx); the API listens where its own code listens and uses the repository's configured services, a database for example, and the operations can change its data."
+
+/** The start page of each profile that has one, and of each browser adapter under the section that is its quick start; {@link readHelpPage} composes them. A profile without an entry answers its help folded to fit ({@link foldToFit}). */
+export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
+  'node-test': {
+    chooseWhen:
+      'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. For library behavior put a stop in the library source the test calls, not only in the test file. The runner decides the adapter: a file that imports bun:test, one that imports node:test, or a Vitest test (vp test included); no other runs here.',
+    example: 'example',
+    exampleChanges:
+      'This one is for Vitest. For bun:test write adapter "bun-test", for node:test adapter "node-native"; the other fields stay (sections bunTest and nodeNative).',
+    rules: [
+      { from: 'entry' },
+      ARTICLE_RULE,
+      { from: 'testSelection' },
+      TEST_NODE_OPTIONS_LOOK_UP,
+      NODE_INSPECTION_RULE,
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which test runs, and that it does whatever its code does.',
+    ],
+    callsToFirstStop: [
+      OPEN_STUDY_STEP,
+      { from: 'walkthrough', beginning: 'codebook_sources, then' },
+      { from: 'walkthrough', beginning: 'codebook_publish_book:' },
+      { from: 'walkthrough', beginning: 'codebook_start with' },
+      { from: 'walkthrough', beginning: 'Read the run until participants' },
+      { from: 'walkthrough', beginning: 'At each stop read' },
+    ],
+  },
+  'node-server': {
+    chooseWhen:
+      "One request to this repository's own Node or Bun HTTP server, asked with no screen.",
+    example: 'samples.minimalGet',
+    exampleChanges:
+      'This one is for Node. For a server that Bun runs add loader: "bun" (section bun).',
+    rules: [
+      { from: 'entry' },
+      ARTICLE_RULE,
+      { from: 'supportedShape', beginning: 'The entry is a' },
+      { from: 'supportedShape', beginning: 'No watch mode' },
+      nodeOptionsLookUp('node-server'),
+      NODE_INSPECTION_RULE,
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      "Before a request that changes data (POST, PUT, PATCH or DELETE): its method and path, that the server uses the repository's configured database, and that the learner confirms it in the editor's dialog, which the chat cannot answer.",
+      "For a path behind sign-in: ask which account, its non-secret fields only. The learner types the password into Codebook's own box in the editor, never into the chat.",
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: 'codebook_sources, then' },
+      { from: 'walkthrough', beginning: 'codebook_publish_book:' },
+      { from: 'walkthrough', beginning: 'codebook_start with' },
+      { from: 'walkthrough', beginning: 'Read the run with' },
+      { from: 'walkthrough', beginning: 'codebook_action with' },
+      { from: 'walkthrough', beginning: 'Read the run until its state' },
+    ],
+  },
+  'node-script': {
+    chooseWhen:
+      'What a script of this repository does when Node or Bun runs it once: a package.json script, or a file the learner names.',
+    example: 'samples.esModuleEntry',
+    exampleChanges:
+      'This one is for a JavaScript file on Node. A TypeScript entry runs through tsx, or on Node alone with loader: "node"; a script that Bun runs needs loader: "bun".',
+    rules: [
+      { from: 'scriptSelection' },
+      nodeOptionsLookUp('node-script'),
+      { from: 'entry' },
+      ARTICLE_RULE,
+      NODE_INSPECTION_RULE,
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      { from: 'walkthrough', beginning: 'Tell the learner which script' },
+      'Name its arguments too, and Bun when loader is bun. The chat cannot answer the dialog.',
+      LIBRARY_BUILD_DUTY,
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: 'codebook_sources, then' },
+      { from: 'walkthrough', beginning: 'codebook_publish_book:' },
+      { from: 'walkthrough', beginning: 'codebook_start with' },
+      { from: 'walkthrough', beginning: 'Read the run with' },
+      { from: 'walkthrough', beginning: 'At each pause read' },
+    ],
+  },
+  'rust-test': {
+    chooseWhen:
+      'A question about a Rust test of a Cargo workspace, or about what Rust code does when a test calls it. For library code put a stop in the function the test calls.',
+    example: 'configurationExample',
+    completes: { profile: 'rust-test' },
+    rules: [
+      ARTICLE_RULE,
+      { from: 'stops', beginning: 'A stop belongs to its line' },
+      { from: 'stops', beginning: 'A line the compiled test holds no code' },
+      { from: 'stops', beginning: 'Require a value that exists' },
+      { from: 'stops', beginning: 'A value is masked by its name' },
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which test Cargo will compile and run, that a first build can take minutes, and that the test does whatever its code does.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: '2. Call' },
+      { from: 'walkthrough', beginning: '3. Read the run' },
+      { from: 'walkthrough', beginning: '4. At a pause' },
+    ],
+  },
+  'rust-bin': {
+    chooseWhen:
+      'What a binary of a Cargo workspace (cargo run) does with its arguments.',
+    example: 'configurationExample',
+    completes: { profile: 'rust-bin' },
+    rules: [
+      ARTICLE_RULE,
+      { from: 'stops', beginning: 'Put stops on executable' },
+      { from: 'stops', beginning: 'Each declared line' },
+      { from: 'stops', beginning: 'Unbound stops refuse' },
+      { from: 'confirmation' },
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which Cargo package, binary, working directory (cwd) and arguments will run, that a first build can take minutes, and that the editor asks them to confirm one run (Run once or Cancel) before anything is built, because build scripts and the binary do their real effects. The chat cannot answer that dialog.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: '1. Read' },
+      { from: 'walkthrough', beginning: '2. Call' },
+      { from: 'walkthrough', beginning: '3. Read the run' },
+      { from: 'walkthrough', beginning: '4. At each' },
+    ],
+  },
+  'swift-test': {
+    chooseWhen:
+      'A question about a Swift test, or about what Swift code does when a test calls it, in a repository whose own script builds its tests with swiftc.',
+    example: 'configurationExample',
+    completes: { profile: 'swift-test' },
+    rules: [
+      { from: 'command' },
+      { from: 'test', beginning: '`testLine`' },
+      { from: 'test', beginning: '`testName`' },
+      ARTICLE_RULE,
+      { from: 'stops' },
+      { from: 'confirmation' },
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'That the editor will ask them to confirm, and that the script up to its build and all tests of the program run with their real effects.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: '1. Read' },
+      { from: 'walkthrough', beginning: '2. Call' },
+      { from: 'walkthrough', beginning: '3. Read the run' },
+      { from: 'walkthrough', beginning: '4. At each' },
+    ],
+  },
+  'chrome-extension': {
+    chooseWhen:
+      "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
+    example: 'quickStart.example',
+    exampleChanges:
+      'This one is for a folder that holds a manifest.json. For a WXT project write adapter "wxt-build", its folder as extensionRoot and stops in its source files (section wxtBuild).',
+    rules: [
+      { from: 'stopRules', beginning: 'A page stop must' },
+      { from: 'stopRules', beginning: 'A service-worker stop must' },
+      { from: 'stopRules', beginning: 'No worker startup code' },
+      { from: 'stopRules', beginning: 'No page startup code' },
+      { from: 'stopRules', beginning: 'For adapter chrome-mv3-unpacked' },
+      { from: 'stopRules', beginning: 'No content scripts with world' },
+      ARTICLE_RULE,
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
+      'Which extension and surface will run, which clicks you will perform, and which part of the question cannot run.',
+      { from: 'disclosures.testProfile' },
+      'The extension may reach the hosts its manifest declares. Startup code of its page and its worker cannot be paused. The run is recorded, so it can be saved as a learning replay.',
+      'With background.service_worker in the manifest: Codebook restarts that worker before the clicks, so its startup and idle lifecycle is not observed.',
+      { from: 'disclosures.acknowledgedPermissions' },
+      "With adapter wxt-build: the build runs the project's own WXT config, modules and Vite plugins in the external Node before Chrome starts.",
+    ],
+    callsToFirstStop: [
+      { from: 'quickStart.callOrder', beginning: 'codebook_sources, then' },
+      { from: 'quickStart.callOrder', beginning: 'codebook_start with' },
+      { from: 'quickStart.callOrder', beginning: 'codebook_action with' },
+      { from: 'quickStart.callOrder', beginning: 'Read the run resource' },
+    ],
+  },
+  [REPOSITORY_BROWSER_PROFILE]: {
+    chooseWhen:
+      "A question about a page of this repository's own web app, or about what its server does for that page. Take the adapter that codebook_status reports ready and read its own start page, which adapters names here.",
+    example: 'viteQuickStart.configuration',
+    exampleChanges:
+      'This one is for Vite only. Every other adapter has its own example on its own page, named in adapters.',
+    completes: { profile: REPOSITORY_BROWSER_PROFILE },
+    rules: [
+      ARTICLE_RULE,
+      DEV_SERVER_LOOK_UP,
+      ...BROWSER_PLACE_RULES,
+      INSPECTION_RULE,
+      SOURCE_RANGE_RULE,
+    ],
+    tellTheLearnerFirst: BROWSER_DUTIES,
+    callsToFirstStop: [OPEN_STUDY_STEP, { from: 'viteQuickStart.callOrder' }],
+  },
+}
+
+/** What a browser adapter's quick start needs beside it before a first start. */
+export const BROWSER_QUICK_START_RULES = [
+  OPEN_STUDY_STEP,
+  ARTICLE_RULE,
+  ...BROWSER_PLACE_RULES,
+  INSPECTION_RULE,
+  SOURCE_RANGE_RULE,
+] as const
+
+/** Each adapter of the `repository-browser` profile with the section that is its start page, how the names of its sections begin, the apps it runs and what the learner hears first. */
+export const BROWSER_ADAPTER_PAGES = {
+  'next-dev-webpack': {
+    section: 'nextQuickStart',
+    sectionPrefixes: ['next', 'serverRender', 'routeHandler', 'apiRoute'],
+    when: 'a Next app, App Router or Pages Router',
+    tellTheLearnerFirst: [
+      ...BROWSER_DUTIES,
+      LIBRARY_BUILD_DUTY,
+      'With reverseProxy: ask one question for the origin the learner opens and the port their proxy forwards to, unless they stated both, and never guess the port. Then name both, and that Codebook starts the development server on that port itself.',
+      'When getServerSideProps, getStaticProps or a function they visibly call writes or sends something (a database write, an email, a payment): the run executes it at least twice. Ask first; the learner decides.',
+    ],
+  },
+  'vite-dev': {
+    section: 'viteQuickStart',
+    sectionPrefixes: ['vite'],
+    when: 'a Vite app, or vite-plus (vp dev)',
+    tellTheLearnerFirst: [
+      ...BROWSER_DUTIES,
+      LIBRARY_BUILD_DUTY,
+      API_SERVER_DUTY,
+    ],
+  },
+  'react-scripts-dev': {
+    section: 'reactScriptsQuickStart',
+    sectionPrefixes: ['reactScripts'],
+    when: 'a Create React App app (react-scripts)',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
+  },
+  'expo-web-dev': {
+    section: 'expoWebQuickStart',
+    sectionPrefixes: ['expoWeb'],
+    when: 'an Expo app on the web (Metro)',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, API_SERVER_DUTY],
+  },
+  'static-page': {
+    section: 'staticPageQuickStart',
+    sectionPrefixes: ['staticPage'],
+    when: 'a plain index.html without a bundler',
+    tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
+  },
+} as const
+
+/** What each section of a help holds, in a few words, for the list of sections on its start page; a section without an entry is listed by its name alone. */
+export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
+  additionalStops: 'several stops in one run',
+  anchors: "this profile's errors, each with its fix",
+  apiRouteStops: 'stops in a Next pages/api route',
+  attribution: 'whose request reached a stop',
+  bun: 'a server that runs on Bun',
+  bunTest: "a test on Bun's test runner (adapter bun-test)",
+  codes: "this profile's errors, each with its fix",
+  command: 'what the build command must be',
+  configurationSchema: 'every field with its type and limits',
+  confirmation: 'the question the learner answers in the editor',
+  contentScript: 'stops in a content script',
+  devServer:
+    'a Vite or react-scripts app whose script wraps its server or needs a variable',
+  disclosures: 'what to tell the learner about the run',
+  end: 'how a run ends and what it reports',
+  entry: 'what the profile runs',
+  events: 'the events a run writes',
+  failureExamples: 'failed runs, explained',
+  indexBases: 'which numbers count from 0 and which from 1',
+  initialState: 'the state the page starts in',
+  inspections: 'which values a stop can read',
+  learnerPauses: "the learner's own breakpoints",
+  learning: 'which explanations a saved run still lacks',
+  library: 'an Example run on the checked-out library',
+  limits: 'times, sizes and what does not run',
+  nextPackageRoot: 'a Next app below the repository root',
+  nextRefusals: 'errors of a Next start, each with its fix',
+  nextReverseProxy: "a Next app behind the learner's own proxy",
+  nextSupport: 'which code of a Next app a stop can stand in',
+  nodeNative: "a test on Node's own test runner (adapter node-native)",
+  nodeOptions:
+    "Node options of the project's own command (--import, --conditions)",
+  operationsDeclare: 'the fields of an operation',
+  operationsErrorCodes: 'errors of operations, each with its fix',
+  operationsPress: 'a screen that only a keyboard shortcut opens',
+  operationsQuickStart:
+    'several steps, or a password the learner types in the editor',
+  operationsSecrets: 'secrets the learner types',
+  pageRequests: 'the requests a page sent before a pause',
+  phases: 'the phases of a run and the outcomes of a click',
+  prerequisites: 'what must be installed',
+  profile: 'the profile as codebook_status describes it',
+  quickStart: 'every call from the status to the result',
+  recovery: 'what to do after a failure',
+  refusals: 'what refuses a start, and the fix',
+  replay: 'what the learner replays',
+  request: 'the one request of a run',
+  resultFields: 'the observed result',
+  results: 'passed, failed or stopped by a signal',
+  retainedFormats: 'saved studies of older versions',
+  routeHandlerQuickStart: 'a Next route handler (app/**/route.ts)',
+  routeHandlerStops: 'stops in a Next route handler',
+  samples: 'more complete configurations',
+  save: 'saving the explanation after the run',
+  savedSession: 'an app behind sign-in, with a saved session',
+  scriptSelection: 'which script can run',
+  startHere: 'how to choose the adapter, the app and the right section',
+  seedRules: "test data in the extension's browser",
+  sequence: 'the run in detail',
+  serverRenderErrors: 'errors of a server render, each with its fix',
+  serverRenderMigration: 'server renders with an older configuration',
+  serverRenderQuickStart:
+    'code a Next server runs while it renders a page (a server component, getServerSideProps)',
+  signIn: 'a server path behind sign-in',
+  since: 'what changed with the API versions',
+  sourceBinding: 'how a stop binds to the running code',
+  states: 'the states of a run',
+  stopRules: 'where a stop can stand',
+  stops: 'where a stop can stand and what it reads',
+  summary: 'what a run does',
+  supportedShape: 'what can run',
+  test: 'how the test is named and recognized',
+  testSelection: 'how the test is named',
+  viteApiServer: 'a Vite page that calls a Node API of this repository',
+  viteFirstRun: "a Vite app's first run",
+  viteLibrary: 'a Vite Example run on the checked-out library',
+  vitePackageRoot: 'a Vite app below the repository root',
+  viteRefusals: 'errors of a Vite start, each with its fix',
+  viteSupport: 'which code of a Vite app a stop can stand in',
+  vocabulary: 'the words of this help',
+  walkthrough: 'every call from the status to the saved replay',
+  workedExample: 'a whole extension with its run',
+  wxtBuild: 'an extension built with WXT',
+}

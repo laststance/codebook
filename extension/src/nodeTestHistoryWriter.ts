@@ -1,5 +1,4 @@
 import {
-  NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
@@ -15,12 +14,12 @@ import {
   type NodeTestHistorySeal,
 } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
-import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from './nodeTestNativeConstants'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { cutHistoryReason } from './utils/cutHistoryReason'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
+import { headerVersionAllowsUnattributedStops } from './utils/nodeTestHistoryHeaderVersion'
 import {
   nodeTestResultKind,
   type NodeTestResultFacts,
@@ -219,13 +218,10 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
    */
   appendStopsUnattributed(reason: string, elapsedMs: number): Promise<void> {
     // A Vitest journal keeps the entries an older Codebook reads; Bun (header 3) and node-native (header 4) journals support unattributed stop marks.
-    if (
-      this.header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION &&
-      this.header.version !== NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION
-    )
+    if (!headerVersionAllowsUnattributedStops(this.header.version))
       return Promise.reject(
         new Error(
-          'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+          'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
         ),
       )
     return this.appendTestEntry({
@@ -243,12 +239,9 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
    * @example writer.markStopsUnattributed('The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.')
    */
   markStopsUnattributed(reason: string): void {
-    if (
-      this.header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION &&
-      this.header.version !== NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION
-    )
+    if (!headerVersionAllowsUnattributedStops(this.header.version))
       throw new Error(
-        'Only a Bun or Node-native test history (header 3 or 4) attributes its stops to no test.',
+        'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
       )
     this.testRules.unattributedStopsReason = cutHistoryReason(reason)
   }

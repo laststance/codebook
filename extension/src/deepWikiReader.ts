@@ -9,10 +9,14 @@ import { join, relative, sep } from 'node:path'
 
 import {
   MS_PER_MINUTE,
+  WIKI_CLEAR_ROUTE,
+  WIKI_CONVERSATION_RETRY_LIMIT,
+  WIKI_CONVERSATION_RETRY_MS,
+  WIKI_CONVERSATION_ROUTE,
+  WIKI_CONVERSATION_STYLE,
   WIKI_ENTRY_FILE,
   WIKI_FRESHNESS_MIN_INTERVAL_MS,
   WIKI_FRESHNESS_ROUTE,
-  WIKI_HTTP_BODY_LIMIT_BYTES,
   WIKI_LOOPBACK_HOSTS,
   WIKI_MANIFEST_FILE,
   WIKI_MISSING_PAGE_PATH_LIMIT_CHARS,
@@ -21,7 +25,6 @@ import {
   WIKI_PAGE_FILE_LIMIT_BYTES,
   WIKI_PAGE_NAVIGATION_DESTINATIONS,
   WIKI_PAGE_SERVE_DEADLINE_MS,
-  WIKI_QUESTION_LIMIT_CHARS,
   WIKI_QUESTION_ROUTE,
   WIKI_QUESTION_WAITING_STATUS,
   WIKI_QUESTION_STATUS_STYLE,
@@ -31,6 +34,7 @@ import {
   WIKI_RESPONSE_SEND_LIMIT_MS,
   WIKI_SHELL_SCRIPT_HASHES,
   WIKI_SOURCE_CHANGE_DEBOUNCE_MS,
+  WIKI_STOP_ROUTE,
   WIKI_UPDATE_IDLE_POLL_MS,
   WIKI_UPDATE_REASON_LIMIT_CHARS,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
@@ -42,10 +46,7 @@ import {
   WIKI_UPDATE_STATUS_ROUTE,
 } from './constants'
 import { DEEP_WIKI_SHORTCUTS } from './ui/constants'
-import type {
-  WikiAnswer,
-  WikiIncludedSource,
-} from './utils/answerDeepWikiQuestion'
+import type { WikiIncludedSource } from './utils/answerDeepWikiQuestion'
 import { assertNoLinkOnWikiPath } from './utils/assertNoLinkOnWikiPath'
 import { describeWikiFreshness } from './utils/describeWikiFreshness'
 import { describeWikiUpdate } from './utils/describeWikiUpdate'
@@ -54,6 +55,7 @@ import {
   type WikiFreshness,
 } from './utils/inspectDeepWikiFreshness'
 import { installShortcutHelp } from './utils/installShortcutHelp'
+import { installWikiConversation } from './utils/installWikiConversation'
 import {
   installWikiUpdateStatus,
   type WikiUpdateStatusAnswer,
@@ -70,14 +72,20 @@ import { readWikiPublishedAt } from './utils/readWikiPublishedAt'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { takeWikiPagePlace } from './utils/takeWikiPagePlace'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
-import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
 import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from './utils/wikiPageRefusalHtml'
 import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
-import { withoutExcludedSources } from './utils/withoutExcludedSources'
+import {
+  createWikiConversation,
+  type WikiConversation,
+} from './wikiConversation'
+import {
+  createWikiConversationRoutes,
+  type AnswerQuestion,
+} from './wikiConversationRoutes'
 import { servedWikiPageOffThread } from './wikiPageWorker'
 
 /** A started Wiki reader: where the browser opens it, how it is told where the editor forwards it and that a project file changed, and how it is closed. */
@@ -89,13 +97,6 @@ export type DeepWikiReader = {
   noteSourceChange(path: string): Promise<void>
   close(): Promise<void>
 }
-type WikiQuestionResult = WikiAnswer | { handoff: string }
-type AnswerQuestion = (
-  question: string,
-  sources: WikiIncludedSource[],
-  signal: AbortSignal,
-  pageGuide: WikiPageGuide[],
-) => Promise<WikiQuestionResult>
 
 /** Tells whether a path names no file any more. Called when a changed file has no extension and is no script. @example await isMissingFile('/repo/scripts/old') // => true */
 const isMissingFile = async (path: string): Promise<boolean> =>
@@ -157,43 +158,10 @@ const qaClientTail = `
     questionStatusStyle.textContent = ${JSON.stringify(WIKI_QUESTION_STATUS_STYLE)};
     document.head.append(questionStatusStyle);
   }
-  // Only the latest question writes the status line and the answer when its reply comes.
-  var questionsAsked = 0;
-  form.addEventListener('submit', async function (event) {
-    event.preventDefault(); event.stopImmediatePropagation();
-    var input = form.querySelector('textarea, input[name="question"]');
-    var output = form.querySelector('.qa-answer, [data-codebook-answer]');
-    if (!input || !output) return;
-    var question = input.value.trim();
-    if (!question) return;
-    // The answer's disclosure is opened here too: the page's own script opens the element with the disclosure's id, which on such a page may be a heading of the article.
-    var disclosure = output.closest('details');
-    if (disclosure) { disclosure.hidden = false; disclosure.open = true; }
-    // The answer's region is shown and emptied now, so the answer written after the request changes a region already in the page; the progress goes to the status line, which was there before it.
-    output.style.display = 'block'; output.textContent = '';
-    var asked = ++questionsAsked;
-    questionStatus.textContent = ${JSON.stringify(WIKI_QUESTION_WAITING_STATUS)};
-    // A hand-off or a failure can come back within the frame that showed the answer's region, which would enter the page together with that text: the sentence is the status line's, which was in the page before it, and the answer's empty disclosure leaves again. A newer question keeps its own progress and disclosure.
-    var tell = function (sentence) {
-      if (asked !== questionsAsked) return;
-      questionStatus.textContent = sentence;
-      if (disclosure) disclosure.hidden = true;
-    };
-    try {
-      var response = await fetch(prefix + '${WIKI_QUESTION_ROUTE}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) });
-      var result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'The editor model could not answer.');
-      if (result.handoff) { tell(result.handoff); return; }
-      // An earlier question's answer that comes after a newer question was asked writes nothing: the region shows, and announces, the newer question's answer alone.
-      if (asked !== questionsAsked) return;
-      questionStatus.textContent = '';
-      output.textContent = result.answer;
-      if (result.sourceChanged) { var stale = document.createElement('p'); stale.textContent = 'Some indexed source changed. Update LLM Wiki before relying on this answer.'; output.appendChild(stale); }
-      var list = document.createElement('ul');
-      result.citations.forEach(function (citation) { var item = document.createElement('li'); var link = document.createElement('a'); link.href = citation.uri; link.textContent = citation.path + ':' + citation.line; item.appendChild(link); list.appendChild(item); });
-      output.appendChild(list);
-    } catch (error) { tell(String(error)); }
-  }, true);
+  // The answer box of the published page stays hidden, also when the shell's own script opens it for a question: the conversation above the field takes its place.
+  var answerBox = form.querySelector('.qa-answer, [data-codebook-answer]');
+  if (answerBox) (answerBox.closest('details') || answerBox).style.display = 'none';
+  if (field && submit) (${installWikiConversation.toString()})(window, { readerPrefix: prefix, routes: ${JSON.stringify({ ask: WIKI_QUESTION_ROUTE, conversation: WIKI_CONVERSATION_ROUTE, stop: WIKI_STOP_ROUTE, clear: WIKI_CLEAR_ROUTE })}, form: form, field: field, submit: submit, status: questionStatus, firstQuestionStatus: ${JSON.stringify(WIKI_QUESTION_WAITING_STATUS)}, styles: ${JSON.stringify(WIKI_CONVERSATION_STYLE)}, retryMs: ${WIKI_CONVERSATION_RETRY_MS}, retryLimit: ${WIKI_CONVERSATION_RETRY_LIMIT}, idleMs: ${WIKI_UPDATE_IDLE_POLL_MS} });
 })();`
 
 /** The fetch directives of every page the reader serves: a page fetches its images (and `data:` images), media, styles, fonts and requests from the reader's own address alone, opens no frame and submits a form only to that address. An address of another host (`//host`, `http://other`) or a frame that the filter left therefore fetches nothing under the reader; the reader's own features (the question route, the update panel, the theme, the keyboard help, inline styles and the Wiki's images) all stay on its address. */
@@ -305,7 +273,7 @@ export async function readDeepWikiManifest(
   }
 }
 
-/** Serves one generated Wiki on loopback and binds its editor links when the current host opens it. @param outputDirectory - Generated Wiki directory. @param projectRoot - Canonical opened repository. @param answerQuestion - Editor model request with validated source context. @param editorScheme - Active editor URI scheme. @param readUpdateStatus - The window's Wiki update run state; served at `api/update-status` when the run is for this reader's folder, else the reader answers idle. @returns The loopback URL, the entries for each forwarded address and for reported file changes, and the owned close operation. @example const reader = await startDeepWikiReader('/repo/.codebook/wiki', '/repo', answer, 'cursor') */
+/** Serves one generated Wiki on loopback and binds its editor links when the current host opens it. @param outputDirectory - Generated Wiki directory. @param projectRoot - Canonical opened repository. @param answerQuestion - Editor model request with validated source context. @param editorScheme - Active editor URI scheme. @param readUpdateStatus - The window's Wiki update run state; served at `api/update-status` when the run is for this reader's folder, else the reader answers idle. @param conversation - The questions and answers of this Wiki, which the window keeps longer than the reader; a new one that ends with the reader when omitted. @returns The loopback URL, the entries for each forwarded address and for reported file changes, and the owned close operation. @example const reader = await startDeepWikiReader('/repo/.codebook/wiki', '/repo', answer, 'cursor') */
 export async function startDeepWikiReader(
   outputDirectory: string,
   projectRoot: string,
@@ -313,6 +281,7 @@ export async function startDeepWikiReader(
   editorScheme: WikiEditorScheme = 'vscode',
   readUpdateStatus: () => WikiUpdateStatus = () => ({ state: 'idle' }),
   readUpdateStatusSequence?: () => number,
+  conversation: WikiConversation = createWikiConversation(),
 ): Promise<DeepWikiReader> {
   /** What the manifest last read says the Wiki covers: its indexed paths and its exclusions. A reported file change is weighed against them. */
   let coveredSource: { indexedPaths: Set<string>; excludedPaths: string[] } = {
@@ -428,8 +397,8 @@ export async function startDeepWikiReader(
   /** The manifest read in flight for the requests that come meanwhile, a page and a file that is no page alike ({@link readManifestShared}). */
   let sharedManifestRead: ReturnType<typeof readDeepWikiManifest> | undefined
   /**
-   * Reads the manifest for a page, a file that is no page or a question ({@link readManifest}): a request that comes while such a read is in flight joins it instead of reading and parsing the manifest once more, so the style sheets, images and fonts a page asks for at once, and the pages a browser opens at once, cost one read between them, on the extension host's thread, however many they are.
-   * Called by the reader for a file of the Wiki that is no page, for a question and, under its place among the pages in hand ({@link takeWikiPagePlace}), for a page. A request that joins gets the manifest of a read that began before it came, as a read that ended just before it came would have given it.
+   * Reads the manifest for a page or a file that is no page ({@link readManifest}): a request that comes while such a read is in flight joins it instead of reading and parsing the manifest once more, so the style sheets, images and fonts a page asks for at once, and the pages a browser opens at once, cost one read between them, on the extension host's thread, however many they are.
+   * Called by the reader for a file of the Wiki that is no page and, under its place among the pages in hand ({@link takeWikiPagePlace}), for a page. A request that joins gets the manifest of a read that began before it came, as a read that ended just before it came would have given it.
    * @returns The manifest, as {@link readDeepWikiManifest} answers it.
    * @throws What the read throws, to every request that joined it.
    * @example const { files } = await readManifestShared()
@@ -440,6 +409,26 @@ export async function startDeepWikiReader(
     })
     return sharedManifestRead
   }
+  /** Names the manifest file on disk by what a new one changes: its place in the file system, its size and its time. @throws When there is none, as while a publish replaces the Wiki. */
+  const manifestStamp = async (): Promise<string> => {
+    const { ino, size, mtimeNs } = await lstat(
+      join(outputDirectory, WIKI_MANIFEST_FILE),
+      { bigint: true },
+    )
+    return `${ino}:${size}:${mtimeNs}`
+  }
+  const conversationRoutes = createWikiConversationRoutes({
+    conversation,
+    projectRoot,
+    editorScheme,
+    answerQuestion,
+    readPresentManifest: () =>
+      readDeepWikiManifest(outputDirectory, projectRoot),
+    manifestStamp,
+    isOfOwnPage,
+    sendJson,
+    sendGetOnly,
+  })
   /**
    * Answers the page asked for with the refusal page of its reason, status 503, under the page policy.
    * @param response - The page's answer.
@@ -513,10 +502,13 @@ export async function startDeepWikiReader(
       sendJson(response, 200, await inspectFreshnessShared())
       return
     }
-    if (relativePath === WIKI_QUESTION_ROUTE) {
-      await answerQuestionRequest(request, response)
+    if (
+      await conversationRoutes.answer(request, response, {
+        route: relativePath,
+        searchParams: url.searchParams,
+      })
+    )
       return
-    }
     if (request.method !== 'GET') {
       sendGetOnly(response)
       return
@@ -583,74 +575,13 @@ export async function startDeepWikiReader(
     } satisfies WikiUpdateStatusAnswer)
   }
   /**
-   * Answers a question of the reader's own page with the editor model's answer, from the included sources of the manifest; a request that is no such question is refused before the manifest is read.
-   * Called by {@link handleRequest} for the question route.
-   * @param request - The question's request.
-   * @param response - Its answer.
-   * @example await answerQuestionRequest(request, response)
-   */
-  async function answerQuestionRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-  ): Promise<void> {
-    if (!isQuestionOfOwnPage(request)) {
-      sendJson(response, 403, {
-        error: 'This Wiki question must come from its reader.',
-      })
-      return
-    }
-    const bodyParts: Buffer[] = []
-    let bodyBytes = 0
-    for await (const part of request) {
-      bodyParts.push(part)
-      bodyBytes += part.length
-      if (bodyBytes > WIKI_HTTP_BODY_LIMIT_BYTES) {
-        sendJson(response, 413, { error: 'The Wiki question is too long.' })
-        return
-      }
-    }
-    // The body is decoded whole: a character whose bytes two parts share is one character, not two replacement characters.
-    const question = questionOf(Buffer.concat(bodyParts).toString('utf8'))
-    if (question === undefined) {
-      sendJson(response, 400, { error: 'Enter a shorter Wiki question.' })
-      return
-    }
-    // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now.
-    const { sources, pages, excludedPaths } = await readManifestShared()
-    // A client that went while the body or the manifest was read is closed already, and no model is asked for it; one that goes later stops its question when its answer closes. Both are looked at in one step, so no close falls between them.
-    if (response.destroyed) return
-    // The guide reads every page's article, so only a question builds it, never a page or asset request.
-    const pageGuide = wikiPageGuideOf(pages)
-    const controller = new AbortController()
-    response.on('close', () => {
-      if (!response.writableFinished) controller.abort()
-    })
-    try {
-      sendJson(
-        response,
-        200,
-        await answerQuestion(
-          question,
-          await withoutExcludedSources(projectRoot, sources, excludedPaths),
-          controller.signal,
-          pageGuide,
-        ),
-      )
-    } catch (error) {
-      if (!response.writableEnded)
-        sendJson(response, 503, {
-          error: error instanceof Error ? error.message : String(error),
-        })
-    }
-  }
-  /**
-   * Says whether a request to the question route is a question of this reader's own page: a POST of JSON from the reader's address, or from any one the editor forwarded it to.
-   * Called by {@link answerQuestionRequest} before it reads the request's body.
+   * Says whether a request that changes the conversation comes from this reader's own page: a POST of JSON from the reader's address, or from any one the editor forwarded it to.
+   * Called by the routes of {@link createWikiConversationRoutes} before they read a request's body.
    * @param request - The request.
-   * @returns `true` for such a question; `false` for any other request, also one without an origin, which comes from no page of this reader.
-   * @example isQuestionOfOwnPage(request) // => false for a request from another origin
+   * @returns `true` for such a request; `false` for any other request, also one without an origin, which comes from no page of this reader.
+   * @example isOfOwnPage(request) // => false for a request from another origin
    */
-  function isQuestionOfOwnPage(request: IncomingMessage): boolean {
+  function isOfOwnPage(request: IncomingMessage): boolean {
     const askedFrom = request.headers.origin
     // The reader's own page asks from the reader's address, or from an address the editor forwarded it to (every accepted forward stays accepted); a request without an origin is no page of this reader.
     const isOwnPage =
@@ -925,9 +856,11 @@ export async function startDeepWikiReader(
       },
       close: (): Promise<void> => {
         clearTimeout(sourceChangeTimer)
+        // No page of this reader can show the answer any more; its text so far stays in the conversation.
+        conversation.stop()
         return new Promise<void>((resolve, reject) => {
           server.close((error) => (error ? reject(error) : resolve()))
-          // A question in flight keeps its connection open, and the server would wait for it: ending the connections aborts the question and lets the close finish.
+          // A page that waits for the conversation keeps its connection open, and the server would wait for it: ending the connections lets the close finish.
           server.closeAllConnections()
         })
       },
@@ -936,30 +869,6 @@ export async function startDeepWikiReader(
     if (server.listening) server.close()
     throw error
   }
-}
-
-/**
- * Reads the question out of the body the reader's page sent to its question route.
- * Called by the reader for every question of its own page, once the body was read within {@link WIKI_HTTP_BODY_LIMIT_BYTES}.
- * @param rawBody - The request's body.
- * @returns The question, when the body is JSON whose `question` is text that is not blank and has at most {@link WIKI_QUESTION_LIMIT_CHARS} characters; `undefined` for any other JSON.
- * @throws What `JSON.parse` throws for a body that is no JSON; the reader answers it with status 500.
- * @example
- * questionOf('{"question":"Where is it?"}') // => 'Where is it?'
- * questionOf('{"question":"  "}')           // => undefined
- */
-function questionOf(rawBody: string): string | undefined {
-  const payload: unknown = JSON.parse(rawBody)
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    !('question' in payload) ||
-    typeof payload.question !== 'string' ||
-    !payload.question.trim() ||
-    payload.question.length > WIKI_QUESTION_LIMIT_CHARS
-  )
-    return undefined
-  return payload.question
 }
 
 /** A file of the Wiki by its device and its inode number, read exactly, so the reader tells it from another file that took its path. */

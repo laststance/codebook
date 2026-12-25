@@ -36,7 +36,7 @@ async function readLibraryHelp(context: TestContext): Promise<NextLibraryHelp> {
   context.after(() => harness.close())
   const resource = await readResource(
     harness.service,
-    'codebook://help/repository-browser',
+    'codebook://help/repository-browser/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}') as {
     nextQuickStart: { library: NextLibraryHelp }
@@ -166,7 +166,7 @@ test('the README and AGENTS.md document the Next library route', async () => {
   const agents = await readFile(join(__dirname, '../../../AGENTS.md'), 'utf8')
   // Act / Assert
   for (const phrase of [
-    'with **MCP API 1.62**',
+    'with **MCP API 1.63**',
     'Run the Example on the checked-out library (MCP API 1.36)',
     "the Example's own `next dev --webpack`",
     '`library-needs-package-root`',

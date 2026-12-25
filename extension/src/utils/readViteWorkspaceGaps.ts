@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 
 import { VITE_PLUS_PACKAGE_NAME, VITE_SUPPORTED_MAJORS } from '../constants'
+import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 import type { ErrorCode } from '../errors'
 
 import type { ViteNotFoundReason } from './findViteInsideRepository'
@@ -29,6 +30,7 @@ import {
 import { isViteAppManifest } from './viteAppManifest'
 import {
   VITE_ADAPTER_MISROUTE_MESSAGE,
+  VITE_COMMAND_NOT_NEEDED_MESSAGE,
   VITE_NODE_NOT_CONFIGURED_MESSAGE,
   VITE_NO_DEV_SCRIPT_MESSAGE,
   VITE_NOT_AVAILABLE_FOR_NEXT_MESSAGE,
@@ -57,7 +59,11 @@ const scriptsSchema = z.object({
 
 /** The `dev` script state of a Vite workspace. */
 export type ViteDevScriptReadiness =
-  | { form: 'accepted' }
+  | {
+      form: 'accepted'
+      /** How many statements stand before the last `&&` and are skipped; absent for a script that is the start alone. */
+      skippedStatements?: number
+    }
   | { form: 'refused'; refused: string[] }
   | { form: 'absent' }
 
@@ -70,6 +76,8 @@ type ViteWorkspaceGap = {
   message: string
   /** The sentence `codebook_status` reports instead of {@link ViteWorkspaceGap.message}, when the start's wording presumes a choice nobody made at status time. */
   statusMessage?: string
+  /** Set for the `dev` script's own gap: a declared `devServer.command` stands in for that script and lifts it ({@link startableWithOf}). */
+  liftedByCommand?: true
 }
 
 /** At least one gap: a reading with a gap always has a first one to refuse with. */
@@ -330,19 +338,75 @@ type ScriptReading =
   | { ready: false; devScript: ViteDevScriptReadiness; gaps: NonEmptyGaps }
 
 /**
- * Judges the manifest's scripts: the `dev` script state, and either the accepted script or the gaps in the order a start refuses them.
+ * Judges the `dev` script itself: the accepted script, or the gap that refuses it.
+ * A declared `devServer.command` stands in for a script outside the grammar or a missing one, never for one Codebook starts by itself, so the project's own script stays what a run follows.
+ *
+ * Called by {@link readScriptGaps}.
+ *
+ * @param workspace - The package root a `--config` must stay inside.
+ * @param dev - The value of `scripts.dev`.
+ * @param command - The declared `devServer.command`.
+ * @returns The script's state and the script to start, or the state and the gap.
+ * @example
+ * readDevScript('/repo', 'node ./scripts/dev.mjs', 'vite') // => { devScript: { form: 'refused', refused: ['the command word node'] }, script: { assignments: {}, … } }
+ */
+function readDevScript(
+  workspace: string,
+  dev: unknown,
+  command: string | undefined,
+): { devScript: ViteDevScriptReadiness } & (
+  { script: ViteDevScript } | { gap: ViteWorkspaceGap }
+) {
+  const gapOf = (message: string): { gap: ViteWorkspaceGap } => ({
+    gap: { code: 'VITE_UNSUPPORTED', message },
+  })
+  const own =
+    typeof dev === 'string' ? parseViteDevScript(dev, workspace) : undefined
+  if (own?.accepted) {
+    const { skippedStatements } = own.script
+    const devScript: ViteDevScriptReadiness = {
+      form: 'accepted',
+      ...(skippedStatements === undefined ? {} : { skippedStatements }),
+    }
+    return command === undefined
+      ? { devScript, script: own.script }
+      : { devScript, ...gapOf(VITE_COMMAND_NOT_NEEDED_MESSAGE) }
+  }
+  const devScript: ViteDevScriptReadiness = own
+    ? { form: 'refused', refused: own.refused }
+    : { form: 'absent' }
+  if (command === undefined)
+    return {
+      devScript,
+      gap: {
+        ...gapOf(
+          own ? viteScriptMessage(own.refused) : VITE_NO_DEV_SCRIPT_MESSAGE,
+        ).gap,
+        liftedByCommand: true,
+      },
+    }
+  const declared = parseViteDevScript(command, workspace)
+  return declared.accepted
+    ? { devScript, script: declared.script }
+    : { devScript, ...gapOf(viteScriptMessage(declared.refused)) }
+}
+
+/**
+ * Judges the manifest's scripts: the `dev` script state, and either the script to start or the gaps in the order a start refuses them.
  *
  * Called last by {@link readViteWorkspaceGaps}, after the Vite and Node checks.
  *
  * @param workspace - The package root the script's `--config` must stay inside.
  * @param manifest - The manifest reading of {@link readPackageScripts}.
- * @returns Ready with the accepted script, or blocked with at least one gap.
+ * @param command - The declared `devServer.command` ({@link readDevScript}).
+ * @returns Ready with the script to start, or blocked with at least one gap.
  * @example
  * readScriptGaps('/repo', { scripts: { dev: 'vite' } }) // => { ready: true, devScript: { form: 'accepted' }, script: … }
  */
 function readScriptGaps(
   workspace: string,
   manifest: PackageManifestReading,
+  command?: string,
 ): ScriptReading {
   if ('problem' in manifest)
     return {
@@ -351,50 +415,42 @@ function readScriptGaps(
       gaps: [{ code: 'VITE_UNSUPPORTED', message: manifest.problem }],
     }
   const { dev, predev } = manifest.scripts
-  const predevGap: ViteWorkspaceGap = {
-    code: 'VITE_UNSUPPORTED',
-    message: VITE_PREDEV_MESSAGE,
+  const reading = readDevScript(workspace, dev, command)
+  const { devScript } = reading
+  // A `predev` blocks an accepted script too.
+  const predevGaps: ViteWorkspaceGap[] =
+    predev === undefined
+      ? []
+      : [{ code: 'VITE_UNSUPPORTED', message: VITE_PREDEV_MESSAGE }]
+  const [predevGap] = predevGaps
+  if (!('gap' in reading))
+    return predevGap
+      ? { ready: false, devScript, gaps: [predevGap] }
+      : { ready: true, devScript, script: reading.script }
+  // A missing script is named before its `predev`, a refused one after it.
+  return {
+    ready: false,
+    devScript,
+    gaps:
+      devScript.form === 'absent' || !predevGap
+        ? [reading.gap, ...predevGaps]
+        : [predevGap, reading.gap],
   }
-  if (typeof dev !== 'string') {
-    const noDevGap: ViteWorkspaceGap = {
-      code: 'VITE_UNSUPPORTED',
-      message: VITE_NO_DEV_SCRIPT_MESSAGE,
-    }
-    return {
-      ready: false,
-      devScript: { form: 'absent' },
-      gaps: predev !== undefined ? [noDevGap, predevGap] : [noDevGap],
-    }
-  }
-  const reading = parseViteDevScript(dev, workspace)
-  if (!reading.accepted) {
-    const scriptGap: ViteWorkspaceGap = {
-      code: 'VITE_UNSUPPORTED',
-      message: viteScriptMessage(reading.refused),
-    }
-    return {
-      ready: false,
-      devScript: { form: 'refused', refused: reading.refused },
-      gaps: predev !== undefined ? [predevGap, scriptGap] : [scriptGap],
-    }
-  }
-  const devScript: ViteDevScriptReadiness = { form: 'accepted' }
-  // An accepted script with a `predev` is still blocked.
-  if (predev !== undefined)
-    return { ready: false, devScript, gaps: [predevGap] }
-  return { ready: true, devScript, script: reading.script }
 }
 
 /**
- * Checks whether the package's `dev` script invokes `vp`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite` even when trailing flags or subcommands fail script grammar validation.
+ * Checks whether the package's `dev` script, or the declared command that stands in for it, invokes `vp`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite` even when trailing flags or subcommands fail script grammar validation.
  * Called by {@link readViteWorkspaceGaps}.
  * @param manifest - Parsed scripts from {@link readPackageScripts}.
- * @returns `true` when `scripts.dev` invokes `vp` after any leading assignments.
+ * @param command - The declared `devServer.command`; it wins, since it is what starts.
+ * @returns `true` when the command or `scripts.dev` invokes `vp` after any leading assignments.
  * @example prefersVitePlusFromManifest({ scripts: { dev: 'vp dev --strictPort' } }) // => true
  */
 function prefersVitePlusFromManifest(
   manifest: PackageManifestReading,
+  command: string | undefined,
 ): boolean {
+  if (command !== undefined) return isVitePlusDevCommand(command)
   if ('problem' in manifest || typeof manifest.scripts.dev !== 'string')
     return false
   return isVitePlusDevCommand(manifest.scripts.dev)
@@ -483,6 +539,7 @@ function combineWorkspaceReading(
  * @param readNode - Reads the run's Node version, called only when the Node gate is reached; `undefined` when no Node is configured. A reader that rejects (a configured Node that cannot run) gives the same `PREREQUISITE_MISSING` gap to a start and to `codebook_status`.
  * @param firstGapOnly - Stop at the first gap, as a start does, so nothing after a refusal is read (no Node process after an unsupported major).
  * @param repositoryRoot - Set for a nested app: Vite is resolved inside the repository only ({@link resolveViteInstallation}, decision D7); absent for the root app.
+ * @param devServer - The run's `devServer` declaration; its `command` stands in for a `dev` script outside the grammar. Absent at status time.
  * @returns The facts found and the gaps, empty when `vite-dev` could start as far as this check can tell.
  * @example
  * const { gaps } = await readViteWorkspaceGaps('/repo', async () => 'v24.22.1', true)
@@ -515,9 +572,11 @@ export async function readViteWorkspaceGaps(
   readNode: () => Promise<string | undefined>,
   firstGapOnly: boolean,
   repositoryRoot?: string,
+  devServer?: DevServerDeclaration,
 ): Promise<ViteWorkspaceReading> {
   const manifest = await readPackageScripts(workspace, repositoryRoot)
-  const preferVitePlus = prefersVitePlusFromManifest(manifest)
+  const command = devServer?.command
+  const preferVitePlus = prefersVitePlusFromManifest(manifest, command)
   const lookup = await resolveViteInstallation(
     workspace,
     repositoryRoot,
@@ -551,7 +610,7 @@ export async function readViteWorkspaceGaps(
   const [earlyFirst] = earlierGaps
   if (firstGapOnly && earlyFirst)
     return { ...facts, ready: false, gaps: [earlyFirst] }
-  const scripts = readScriptGaps(workspace, manifest)
+  const scripts = readScriptGaps(workspace, manifest, command)
   facts.devScript = scripts.devScript
   const rootVpGap = scripts.ready
     ? await readRootVpAppGap(workspace, repositoryRoot, manifest)

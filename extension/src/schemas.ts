@@ -36,13 +36,39 @@ import {
 import { rustBinConfigSchema } from './rustBinConfigSchemas'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
 import { swiftTestConfigSchema } from './swiftTestConfigSchemas'
+import { reactScriptsPortProblem } from './utils/reactScriptsPortProblem'
 
 const instanceShape = { instanceId: z.uuid() }
 const runShape = { ...instanceShape, runId: z.uuid() }
 const key = z.string().min(1).max(KEY_LENGTH_LIMIT)
+/**
+ * The `repository-browser` configuration a new start accepts: {@link liveRepositoryConfigSchema} with the rules only a start enforces.
+ * Why it exists: a saved study keeps the configuration of its run and is read with the live shape, so a rule that became stricter after that run must not make its replay unreadable. Today that is one rule, the port of a react-scripts app ({@link reactScriptsPortProblem}).
+ * Read by {@link startSchema} and {@link startIntentSchema}.
+ * @example startRepositoryConfigSchema.safeParse({ ...configuration, adapter: 'react-scripts-dev', devServer: { env: { PORT: 'abc' } } }).success // => false
+ */
+export const startRepositoryConfigSchema =
+  liveRepositoryConfigSchema.superRefine((configuration, context) => {
+    if (
+      configuration.adapter !== 'react-scripts-dev' ||
+      !('devServer' in configuration)
+    )
+      return
+    for (const [name, value] of Object.entries(
+      configuration.devServer?.env ?? {},
+    )) {
+      const message = reactScriptsPortProblem(name, value)
+      if (message !== undefined)
+        context.addIssue({
+          code: 'custom',
+          path: ['devServer', 'env', name],
+          message,
+        })
+    }
+  })
 /** The configurations of the profiles whose declarations the tool boundary validates itself (repository-browser and node-test): a refusal there is the SDK's input validation error, as before node-server existed. */
 const checkedStartConfigurationSchema = z.union([
-  liveRepositoryConfigSchema,
+  startRepositoryConfigSchema,
   nodeTestConfigSchema,
 ])
 /** The node-server, node-script, rust-test, rust-bin, swift-test and chrome-extension member of the start's configuration: any object. The SDK validates the input before the handler runs, so a strict member would answer the SDK's "Input validation error" and never reach `INVALID_CONFIGURATION`, which lists every violation and names the profile's help (D4); {@link StudyService.start} parses it with its profile schema. */
@@ -69,7 +95,7 @@ export const startSchema = z
     key,
     configuration: z
       .union([
-        liveRepositoryConfigSchema,
+        startRepositoryConfigSchema,
         nodeTestConfigSchema,
         nodeServerStartConfigurationSchema,
       ])
@@ -97,7 +123,7 @@ export const startIntentSchema = z.discriminatedUnion('profile', [
     ...instanceShape,
     profile: z.literal(REPOSITORY_BROWSER_PROFILE),
     key,
-    configuration: liveRepositoryConfigSchema,
+    configuration: startRepositoryConfigSchema,
   }),
   z.strictObject({
     ...instanceShape,

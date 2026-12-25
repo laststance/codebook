@@ -174,6 +174,12 @@ test('a passing Node test run with every declared stop is demonstrated and seale
     )
     assert.ok('text' in firstStop)
     const firstDocument = JSON.parse(JSON.parse(firstStop.text).content)
+    const firstState = await readResource(
+      service,
+      firstDocument.debuggerSnapshotUri,
+    )
+    assert.ok('text' in firstState)
+    const firstStateDocument = JSON.parse(JSON.parse(firstState.text).content)
     await service.continue(first.participants.server!.continueArguments!)
     const second = service.state(record)
     await service.continue(second.participants.server!.continueArguments!)
@@ -182,7 +188,7 @@ test('a passing Node test run with every declared stop is demonstrated and seale
     const state = service.state(record),
       nodeTest = state.nodeTest!,
       source = await readResource(service, nodeTest.stops[0]!.sourceUri)
-    const help = await readResource(service, 'codebook://help/node-test')
+    const help = await readResource(service, 'codebook://help/node-test/all')
     const events = await readResource(service, state.eventsUri)
     const historyResource = await readResource(service, nodeTest.historyUri!)
     if (!('text' in historyResource))
@@ -214,7 +220,11 @@ test('a passing Node test run with every declared stop is demonstrated and seale
       'same-key retries and pause advances must reuse the accepted owned process',
     )
     assert.equal(firstDocument.historical, true)
-    assert.equal(firstDocument.debuggerSnapshot.variables[0].name, 'listener')
+    assert.deepEqual(firstDocument.locals, ['listener'])
+    assert.equal(
+      firstStateDocument.debuggerSnapshot.variables[0].name,
+      'listener',
+    )
     assert.ok('text' in source)
     assert.equal(source.text, 'const nextTheme = "dark";\n')
     assert.equal(nodeTest.stops.length, 2)
@@ -327,7 +337,7 @@ test('the saved Node history catalog stays readable after it spans several resou
     })
     await writer.finish(
       'partial',
-      `Interrupted run ${index}: ${'x'.repeat(900)}`,
+      `Interrupted run ${index}: ${'x'.repeat(1_000)}`,
     )
     studyIds.push(header.studyId)
   }
@@ -353,8 +363,8 @@ test('the saved Node history catalog stays readable after it spans several resou
     // Assert
     assert.equal(
       pages.length,
-      3,
-      'six long partial reasons span three catalog pages',
+      2,
+      'six long partial reasons span two catalog pages',
     )
     assert.deepEqual(
       catalog.map((entry) => entry.studyId).sort(),
@@ -890,7 +900,7 @@ test('a failed advance to the next Node stop names that failure in the continuat
             'Owned Node source pause was resumed before the next declared stop.',
           recovery:
             'Read the terminal reason and captured history. Stop owned resources; do not retry the click automatically.',
-          docs: 'codebook://help/errors',
+          docs: 'codebook://help/errors/RUNTIME_FAILED',
         },
         terminalReason:
           'The study operation failed. Cause: Owned Node source pause was resumed before the next declared stop.',

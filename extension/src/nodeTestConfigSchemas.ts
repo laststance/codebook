@@ -5,7 +5,9 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   NODE_TEST_TITLE_PATH_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
+  START_OPTIONS_API,
 } from './constants'
+import { nodeOptionsSchema } from './nodeOptionsSchema'
 import {
   NODE_NATIVE_TEST_API,
   NODE_NATIVE_TEST_FILE_PATTERN,
@@ -23,17 +25,20 @@ const STANDARD_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 /** Vitest-only relaxed filename pattern accepting bare or hyphen/underscore-prefixed `test.ts` / `test-ssr.ts` / `spec.ts` entries once Vitest's own single-file listing proves membership. */
 const VITEST_RELAXED_TEST_FILE_PATTERN =
   /(?:^|\/)(?:test|spec)(?:[-_.][^/]+)?\.[cm]?[jt]sx?$/
-/** Strict literal Vitest project name grammar rejecting leading `-`, glob/selector punctuation (`* ? ! , [ ] { } ( ) | \`), and ASCII control characters. */
-const VITEST_PROJECT_LITERAL_PATTERN =
-  /^[^-\x00-\x1f\x7f*?!,[\]{}()\\|][^\x00-\x1f\x7f*?!,[\]{}()\\|]*$/
+/**
+ * The Vitest project names `--project=<name>` selects literally.
+ * Vitest 3, 4 and 5 turn the option into a regular expression that escapes every character except `*` (any text) and a leading `!` (every other project), and give neither an escape (`wildcardPatternToRegExp`), so only those two are refused, with a leading `-` and ASCII control characters. Parentheses, brackets, commas and the like are ordinary characters: `runtime-runes (1/4)` in `sveltejs/svelte`.
+ */
+const VITEST_PROJECT_LITERAL_PATTERN = /^[^-!*\x00-\x1f\x7f][^*\x00-\x1f\x7f]*$/
 
 /**
- * Checks whether a candidate Vitest `project` name satisfies the strict literal grammar (non-empty, bounded, no leading `-`, no glob/selector punctuation, no leading/trailing whitespace, no control characters).
+ * Checks whether a candidate Vitest `project` name is one that Vitest selects literally (non-empty, bounded, no `*`, no leading `!` or `-`, no leading/trailing whitespace, no control characters).
  * Called by `vitestProjectSchema` and by `planNodeTestExecution` as defense in depth.
  *
  * @param name - Candidate Vitest project name.
  * @returns `true` when `name` is a valid literal project name.
- * @example isValidVitestProjectName('runtime-runes') // => true
+ * @example isValidVitestProjectName('runtime-runes (1/4)') // => true
+ * @example isValidVitestProjectName('runtime-*') // => false
  */
 export function isValidVitestProjectName(name: string): boolean {
   return (
@@ -64,10 +69,10 @@ const vitestProjectSchema = z
   .max(BOOK_TITLE_LIMIT_CHARS)
   .refine(
     isValidVitestProjectName,
-    'Vitest project must be a literal project name without leading "-", glob/selector punctuation (* ? ! , [ ] { } ( ) | \\), leading/trailing whitespace or control characters.',
+    'Vitest project must be one project\'s own name, as Vitest lists it (for example "unit" or "runtime-runes (1/4)"): without "*" and without a leading "!", which Vitest reads as a pattern and cannot escape, and without a leading "-", leading/trailing whitespace or control characters.',
   )
   .describe(
-    'Optional under adapter "vitest-node" only: exact literal Vitest workspace project name passed as --project=<name> to both listing and execution.',
+    `Optional under adapter "vitest-node" only: the exact name of one Vitest workspace project, parentheses included since API ${START_OPTIONS_API} (for example "runtime-runes (1/4)"), passed as --project=<name> to both listing and execution.`,
   )
 const vitestPackageRootSchema = z
   .union([
@@ -195,6 +200,7 @@ export const nodeTestConfigSchema = z
     config: vitestConfigSchema.optional(),
     project: vitestProjectSchema.optional(),
     packageRoot: vitestPackageRootSchema.optional(),
+    nodeOptions: nodeOptionsSchema.optional(),
     testName: testTitleSchema
       .optional()
       .describe(
@@ -222,6 +228,16 @@ export const nodeTestConfigSchema = z
       context,
     )
     addVitestOptionIssues(configuration, context)
+    // Vitest and Bun start their own processes: only `node --test` takes the options of the package's command.
+    if (
+      configuration.nodeOptions !== undefined &&
+      configuration.adapter !== 'node-native'
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['nodeOptions'],
+        message: 'nodeOptions is only supported with adapter "node-native".',
+      })
     // One citation names its test once; the retired field only remains for saved histories.
     if (
       configuration.testName !== undefined &&

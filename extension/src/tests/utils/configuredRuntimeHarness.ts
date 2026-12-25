@@ -825,6 +825,16 @@ export async function configuredRuntimeHarness(
       ? definition.configuration.action
       : { after: definition.configuration.after, selector: '#unused' }
   const afterExpression = configuredDomExpression(declaredAction.after)
+  // The same conditions read by their HTML attributes, once what a field holds met them before the input.
+  const afterAttributesExpression = configuredDomExpression(
+    declaredAction.after,
+    undefined,
+    'attributes',
+  )
+  const isAfterExpression = (
+    expression: string | undefined,
+  ): expression is string =>
+    expression === afterExpression || expression === afterAttributesExpression
   const scrollExpression = configuredScrollExpression(declaredAction.selector)
   // A Pages server stop is sealed from the build's real path (its maps name the canonical workspace), so the editor's breakpoints and the debugger's frames name that path too. A library stop with a server (`serverRuntime`) is covered by that; a browser-only library stop names it as well; no other caller passes `library`.
   const sourceRoot =
@@ -1605,16 +1615,16 @@ export async function configuredRuntimeHarness(
     if (operationAfterAnswer)
       return { ready: false, failure: operationAfterAnswer }
     if (
-      expression === afterExpression &&
+      isAfterExpression(expression) &&
       !isResultVisible() &&
       beforePageElements
     )
       return JSON.parse(
         JSON.stringify(
-          runInNewContext(afterExpression, fakePageContext(beforePageElements)),
+          runInNewContext(expression, fakePageContext(beforePageElements)),
         ),
       )
-    if (expression === afterExpression && !isResultVisible())
+    if (isAfterExpression(expression) && !isResultVisible())
       return {
         ready: false,
         failure: { conditionIndex: 0, reason: 'not-visible' },
@@ -1833,7 +1843,7 @@ export async function configuredRuntimeHarness(
       // After the input, the after conditions answer the failure a test chose, and every read of them is counted.
       if (
         method === 'Runtime.evaluate' &&
-        parameters?.expression === afterExpression &&
+        isAfterExpression(parameters?.expression) &&
         isResultVisible()
       ) {
         afterReadCount++
@@ -1845,7 +1855,10 @@ export async function configuredRuntimeHarness(
             result: {
               value: JSON.parse(
                 JSON.stringify(
-                  runInNewContext(afterExpression, fakePageContext(shown)),
+                  runInNewContext(
+                    parameters.expression,
+                    fakePageContext(shown),
+                  ),
                 ),
               ),
             },

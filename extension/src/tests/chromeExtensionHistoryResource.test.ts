@@ -172,6 +172,7 @@ test('the history events resource is lean and carries no snapshot or storage pat
     harness,
     `codebook://node-history/${studyId}/events/2`,
   )
+  const captureState = await readPagedJson(harness, detail.debuggerSnapshotUri)
   const top = await readPagedJson(harness, `codebook://node-history/${studyId}`)
 
   // Assert
@@ -183,7 +184,9 @@ test('the history events resource is lean and carries no snapshot or storage pat
   )
   assert.equal(events[1].type, 'capture')
   assert.equal(detail.type, 'capture')
-  assert.equal(detail.debuggerSnapshot.frames[0].name, 'onClick')
+  assert.equal('debuggerSnapshot' in detail, false)
+  assert.equal(detail.frames[0].name, 'onClick')
+  assert.equal(captureState.debuggerSnapshot.frames[0].name, 'onClick')
   assert.equal(top.profile, 'chrome-extension')
   assert.equal(top.status, 'partial')
 })
@@ -237,12 +240,14 @@ test('the history resources carry no frame bytes and no absolute paths for a his
   )
   const everyEvent: unknown[] = []
   for (const [index] of events.entries()) {
-    everyEvent.push(
-      await readPagedJson(
-        harness,
-        `codebook://node-history/${studyId}/events/${index + 1}`,
-      ),
+    const detail = await readPagedJson(
+      harness,
+      `codebook://node-history/${studyId}/events/${index + 1}`,
     )
+    everyEvent.push(detail)
+    // A capture's whole state stands at an address of its own.
+    if (detail.debuggerSnapshotUri)
+      everyEvent.push(await readPagedJson(harness, detail.debuggerSnapshotUri))
   }
   const top = await readPagedJson(harness, `codebook://node-history/${studyId}`)
 

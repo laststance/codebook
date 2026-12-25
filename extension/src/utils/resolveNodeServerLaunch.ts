@@ -11,6 +11,10 @@ import type { NodeServerConfiguration } from '../nodeServerConfigSchemas'
 import { isInsideFolder } from './isInsideFolder'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { resolveBunRuntime, type ResolvedBunRuntime } from './resolveBunRuntime'
+import {
+  resolveNodeOptions,
+  type ResolvedNodeOptions,
+} from './resolveNodeOptions'
 
 /** How the server's entry runs: directly on node, through the repository's own tsx loader (named by its real path and the file URL `--import` receives), or on the learner's Bun with Codebook's inspector bootstrap preloaded. */
 export type NodeServerLoader =
@@ -23,6 +27,8 @@ export type ResolvedNodeServerLaunch = {
   packageRoot: string
   entry: string
   loader: NodeServerLoader
+  /** The declared start options of Node (`nodeOptions`), checked; imports load after the tsx loader. Absent without the declaration, and never beside `libraryArguments`. */
+  nodeOptions?: ResolvedNodeOptions
   /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader (or alone with `loader: "node"`). */
   libraryArguments?: readonly string[]
   /** A `node-server` run with a node or tsx loader only: the file URL of Codebook's request-context preload ({@link NODE_REQUEST_CONTEXT_PRELOAD}), imported before the tsx loader ({@link resolveNodeServerRunLaunch}). */
@@ -235,9 +241,12 @@ async function resolveLoader(
  * Checks a node-server or node-script declaration's launch inputs on disk before anything is spawned: the package root is a folder inside the opened repository, the entry a file inside the package root, and when `loader` is `"tsx"` the repository's own tsx, each by its real path (`loader: "node"` needs no `tsx`, including explicit Node 24+ native TypeScript in `node-script`).
  * Called by the node-server and node-script runs' preparation after the declaration parsed and before the launch ({@link launchNodeServer}), which runs exactly these real paths.
  * @param workspace - The opened repository's real root.
- * @param configuration - The declaration's packageRoot, entry and (defaulted) loader.
+ * @param configuration - The declaration's packageRoot, entry, (defaulted) loader and Node options.
+ * @param resolveBun - Finds and checks the learner's Bun ({@link resolveBunRuntime}).
+ * @param bunBootstrap - The bootstrap a Bun launch preloads.
+ * @param node - The external Node executable, which resolves declared `nodeOptions` ({@link resolveNodeOptions}).
  * @returns The real package root, the real entry and the loader ({@link ResolvedNodeServerLaunch}).
- * @throws `NODE_SERVER_SOURCE_REFUSED` naming the field whose real path is missing or leaves the repository, or the tsx that is missing, outside the repository or without a loader.
+ * @throws `NODE_SERVER_SOURCE_REFUSED` naming the field whose real path is missing or leaves the repository, the tsx that is missing, outside the repository or without a loader, or the Node option that cannot be used.
  * @example
  * await resolveNodeServerLaunch('/repo', { packageRoot: 'apps/api', entry: 'src/server.ts', loader: 'tsx' })
  * // => { packageRoot: '/repo/apps/api', entry: '/repo/apps/api/src/server.ts', loader: { kind: 'tsx', path: '/repo/node_modules/.pnpm/tsx@4.23.15/node_modules/tsx/dist/loader.mjs', url: 'file:///repo/…' } }
@@ -246,10 +255,11 @@ export async function resolveNodeServerLaunch(
   workspace: string,
   configuration: Pick<
     NodeServerConfiguration,
-    'packageRoot' | 'entry' | 'loader'
+    'packageRoot' | 'entry' | 'loader' | 'nodeOptions'
   >,
   resolveBun: () => Promise<ResolvedBunRuntime> = () => resolveBunRuntime(),
   bunBootstrap: string = BUN_INSPECTOR_BOOTSTRAP,
+  node?: string,
 ): Promise<ResolvedNodeServerLaunch> {
   const packageRoot = await realPathOrNothing(
     join(workspace, configuration.packageRoot),
@@ -271,15 +281,24 @@ export async function resolveNodeServerLaunch(
     throw refusal(
       `node-server's entry ${configuration.entry} is not a file inside packageRoot ${configuration.packageRoot} by its real path.`,
     )
+  const loader = await resolveLoader(
+    workspace,
+    packageRoot,
+    configuration,
+    resolveBun,
+    bunBootstrap,
+  )
+  const { nodeOptions } = configuration
+  if (nodeOptions === undefined) return { packageRoot, entry, loader }
+  if (node === undefined)
+    throw new Error('A launch with nodeOptions needs the Node that runs it.')
   return {
     packageRoot,
     entry,
-    loader: await resolveLoader(
-      workspace,
-      packageRoot,
-      configuration,
-      resolveBun,
-      bunBootstrap,
+    loader,
+    nodeOptions: await resolveNodeOptions(
+      { node, workspace, folder: packageRoot, nodeOptions },
+      (problem) => refusal(`node-server's nodeOptions ${problem}.`),
     ),
   }
 }

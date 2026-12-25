@@ -4,9 +4,9 @@ import type {
 } from '../configuredStudySchemas'
 import {
   ENTRY_LOAD_OPERATION_KEY,
+  DEV_SERVER_STUDY_VERSION,
   OPERATIONS_CONFIG_VERSION,
   RECORDED_LOCATION_STUDY_VERSION,
-  REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
 } from '../constants'
@@ -17,8 +17,10 @@ import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
+import { declaresDevServer } from './declaresDevServer'
 import {
   assertNoFormat28FieldsBelow28,
+  mayHoldFormat28Fields,
   resolveCitedFact,
   resolveObservationInspections,
 } from './format28Fields'
@@ -81,7 +83,7 @@ function assertObservationFacts(
   index: number,
   continuedIndex: number,
 ): Map<string, ConfiguredObservation['values'][string]> {
-  const allowFormat28 = study.version === REDACTED_CITATION_STUDY_VERSION
+  const allowFormat28 = mayHoldFormat28Fields(study.version)
   const { resolvedValues: values, resolvedUnavailable: unavailable } =
     resolveObservationInspections(observation, stop.inspections, allowFormat28)
   const declared = new Set(
@@ -160,7 +162,7 @@ function assertObservationFactsAndInterpretations(
     observation,
     stop,
     values,
-    study.version === REDACTED_CITATION_STUDY_VERSION,
+    mayHoldFormat28Fields(study.version),
     seenInterpretationIds,
   )
 }
@@ -171,8 +173,14 @@ export function validateConfiguredStudyEvidence(
   workspaceKey: string,
 ): void {
   const configuration = study.configuration
+  // Format 29 is written exactly for a configuration that declares `devServer`, whatever else the study holds.
+  if (
+    (study.version === DEV_SERVER_STUDY_VERSION) !==
+    declaresDevServer(configuration)
+  )
+    throw new Error('Only a study of format 29 keeps a devServer.')
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Format 28 holds any configuration version and is judged by its base format; formats 7 to 27 hold version 3 only.
+  // Formats 28 and 29 are judged by their base format; format 28 holds any configuration version, formats 7 to 27 and 29 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(

@@ -26,6 +26,7 @@ import {
 } from './planNodeNativeTestExecution'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
+import type { ResolvedNodeOptions } from './resolveNodeOptions'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 
 /** One sealed `node --test` launch prepared for `adapter: "node-native"`, with its private `0700` NDJSON report location and per-run random window token. */
@@ -141,12 +142,13 @@ export async function verifyNodeNativeTestFile(
 }
 
 /**
- * Builds the exact Node 24 CLI argv vector for an `adapter: "node-native"` run using ONLY the space-joined anchored `--test-name-pattern=^<escaped titles>$`, dual reporters (`spec` to `stdout`, bundled zero-dep NDJSON reporter to the private `0700` report file), and a working-folder-relative `./` POSIX test path verified free of glob metacharacters.
+ * Builds the exact Node 24 CLI argv vector for an `adapter: "node-native"` run using ONLY the space-joined anchored `--test-name-pattern=^<escaped titles>$`, dual reporters (`spec` to `stdout`, bundled zero-dep NDJSON reporter to the private `0700` report file), a working-folder-relative `./` POSIX test path verified free of glob metacharacters, and the declared Node options, whose imports load after Codebook's own bootstrap, so a module of the project that loads `node:test` gets the watched one.
  * Called by {@link prepareNodeNativeTestLaunch}.
  *
  * @param testPath - Working-folder-relative POSIX path of the verified test file (for example `./scripts/rate.test.mts`).
  * @param testTitles - Enclosing suite titles followed by the leaf test title.
  * @param reportFile - Absolute path inside the run's private `0700` report folder.
+ * @param nodeOptions - The checked Node options of the plan, if any.
  * @returns Node argv vector starting with `--inspect-brk=127.0.0.1:0`.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `testPath` contains Node glob metacharacters.
  * @example buildNodeNativeTestArgs('./scripts/a.test.mts', ['A', 'B'], '/tmp/r/node-native-report.ndjson')
@@ -155,6 +157,7 @@ export function buildNodeNativeTestArgs(
   testPath: string,
   testTitles: readonly string[],
   reportFile: string,
+  nodeOptions?: ResolvedNodeOptions,
 ): string[] {
   assertLiteralNodeNativeTestPath(testPath)
   // Use ONLY space-joined `^A B$` (never union `^(?:A|A B)$`, which would run sibling tests inside describe('A')).
@@ -163,8 +166,10 @@ export function buildNodeNativeTestArgs(
     '--inspect-brk=127.0.0.1:0',
     '--require',
     BASELINE_TIER_OFF_PRELOAD,
+    ...(nodeOptions?.flags ?? []),
     '--import',
     NODE_NATIVE_TEST_BOOTSTRAP_URL,
+    ...(nodeOptions?.imports ?? []).flatMap(({ url }) => ['--import', url]),
     '--test',
     '--test-isolation=none',
     `--test-name-pattern=${pattern}`,
@@ -261,7 +266,12 @@ export async function prepareNodeNativeTestLaunch(
     testFile,
     testTitles,
     stops,
-    args: buildNodeNativeTestArgs(testPath, testTitles, report.file),
+    args: buildNodeNativeTestArgs(
+      testPath,
+      testTitles,
+      report.file,
+      plan.nodeOptions,
+    ),
     report,
     windowToken: randomUUID().replaceAll('-', ''),
   }

@@ -289,7 +289,9 @@ export function operationsHelp() {
         'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A custom select (shadcn, Base UI and the like) is no native select: drive it with click operations, one to open it and one for its option.',
         'click: { kind: "click", title, selector } presses the one visible enabled target at its centre.',
       ],
-      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation answers INPUT_NOT_ACCEPTED and nothing is sent. An optional after on an operation is checked before the next operation is offered.`,
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation answers INPUT_NOT_ACCEPTED and nothing is sent. An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
+      fieldStates:
+        'In a condition\'s selector [value="…"], [checked] and [selected] ask what a form field holds now, not its HTML attribute (API 1.63), and conditionNotes in the run resource names each condition compared so. A field that reads as a secret (type password, or its name, id or autocomplete) is never compared. A condition of kind attribute reads the attribute itself, which typing does not change.',
       afterOperation:
         "Each stop (the first and every additionalStops entry) declares afterOperation, from 1 to the number of operations, never lower than the stop before it; under next-dev-webpack, afterOperation 0 on a browser stop pauses client code that runs while the entry page loads (declare it after every server stop of the entry load). Stops of different operations are armed one operation at a time, so a stop's line cannot pause the run before its turn.",
       navigation: [

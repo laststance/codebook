@@ -154,7 +154,7 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   // Act
   const resource = await readResource(
     harness.service,
-    'codebook://help/node-test',
+    'codebook://help/node-test/all',
   )
   const help = JSON.parse('text' in resource ? resource.text : '{}')
 
@@ -166,7 +166,7 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   assert.match(help.nodeNative.titlePattern, /t\.test\(\)/)
   assert.match(help.limits.vitest, /explicit config/)
   assert.match(help.limits.vitest, /test\.ts/)
-  assert.equal(API_VERSION, '1.62')
+  assert.equal(API_VERSION, '1.63')
   assert.equal(NODE_NATIVE_TEST_API, '1.55')
   assert.equal(NODE_SCRIPT_ARGS_MINIMUM_API, '1.55')
 })
@@ -390,7 +390,7 @@ test('extension README and bundled skill reference document API 1.55 node-native
 
   // Act
   const missingReadme = [
-    'with **MCP API 1.62** (`codebook_status` reports the installed build). API 1.62 is additive:',
+    'with **MCP API 1.63** (`codebook_status` reports the installed build). API 1.63 moves one member:',
     "#### Tests on Node's built-in test runner (MCP API 1.55)",
     'Explicit Vitest `config`, `project`, and `packageRoot`, and `test.ts` filenames (MCP API 1.55)',
     'including Node 24 native TypeScript and bounded CLI `args`, MCP API 1.55',
@@ -690,7 +690,7 @@ test('McpServer instructions reflect API 1.55 node-script bounded CLI args and e
   assert.equal(
     instructions.includes(
       // pregate-literal: API_VERSION=1.56 asserts the historical Bun loader API 1.56 introduction sentence in MCP instructions
-      'with no port, request, environment or runtime option (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55; explicit loader "bun" on Bun 1.5.0+ since API 1.56, incompatible with library)',
+      'with no port, request or environment (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55; the Node options of its own command as nodeOptions since API 1.63, never with library; explicit loader "bun" on Bun 1.5.0+ since API 1.56, incompatible with library)',
     ),
     true,
   )

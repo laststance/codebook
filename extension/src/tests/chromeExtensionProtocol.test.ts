@@ -223,11 +223,11 @@ test('the server announces chrome-extension in its instructions and serves its h
   // Act
   const instructions = client.getInstructions() ?? ''
   const help = await client.readResource({
-    uri: 'codebook://help/chrome-extension',
+    uri: 'codebook://help/chrome-extension/all',
   })
   // Assert
   assert.equal(
-    instructions.startsWith('API 1.62. Call codebook_status first.'),
+    instructions.startsWith('API 1.63. Call codebook_status first.'),
     true,
   )
   assert.equal(instructions.includes('codebook://help/chrome-extension'), true)

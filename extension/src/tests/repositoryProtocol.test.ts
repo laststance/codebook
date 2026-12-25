@@ -120,6 +120,10 @@ test('installed SDK advertises object-shaped repository tools and source-only au
       name: 'codebook_status',
       arguments: {},
     })
+    const wholeStatus = await harness.client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri: `codebook://${instanceId}/status` },
+    })
     const catalog = await harness.client.callTool({
       name: 'codebook_sources',
       arguments: { instanceId },
@@ -139,19 +143,23 @@ test('installed SDK advertises object-shaped repository tools and source-only au
         discovery.tools.find((tool) => tool.name === name)?.inputSchema.type,
         'object',
       )
+    const short = z
+      .object({
+        data: z.object({ repository: z.object({ ready: z.boolean() }) }),
+      })
+      .parse(status.structuredContent).data
     const state = z
       .object({
         data: z.object({
           prerequisites: z.object({ ready: z.boolean() }),
           repository: z.object({
-            ready: z.boolean(),
             limits: z.object({ booksPerWorkspace: z.number() }),
           }),
         }),
       })
-      .parse(status.structuredContent).data
+      .parse(wholeStatus.structuredContent).data
     assert.equal(state.prerequisites.ready, false)
-    assert.equal(state.repository.ready, true)
+    assert.equal(short.repository.ready, true)
     assert.equal(
       state.repository.limits.booksPerWorkspace,
       64,
@@ -766,7 +774,7 @@ test('the description of codebook_source tells an agent to take every citation a
     // Assert
     assert.equal(
       tools.tools.find((tool) => tool.name === 'codebook_source')?.description,
-      "Read a tracked UTF-8 source with its full-byte hash and line count. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
+      "Read a tracked UTF-8 source with its full-byte hash and line count; of a long file ask for the lines you need with startLine and endLine. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
     )
   } finally {
     await harness.close()
@@ -781,11 +789,11 @@ test('the source-only help and the repository-browser help tell an agent to take
     // Act
     const repositoryHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository' },
+      arguments: { uri: 'codebook://help/repository/all' },
     })
     const browserHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository-browser' },
+      arguments: { uri: 'codebook://help/repository-browser/all' },
     })
 
     // Assert
@@ -833,12 +841,12 @@ test('the server reports API 1.55 and its instructions say that since API 1.7 co
       z
         .object({ data: z.object({ apiVersion: z.string() }) })
         .parse(status.structuredContent).data.apiVersion,
-      '1.62',
+      '1.63',
     )
-    assert.equal(harness.endpoint.descriptor.apiVersion, '1.62')
+    assert.equal(harness.endpoint.descriptor.apiVersion, '1.63')
     assert.equal(
       instructions.startsWith(
-        "API 1.62. Call codebook_status first. To learn repository source, discover sources, read exact files, publish structured cited articles and open the retained book; no runtime is required. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Authored relations are source interpretation.",
+        "API 1.63. Call codebook_status first. To learn repository source, discover sources, read exact files, publish structured cited articles and open the retained book; no runtime is required. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Authored relations are source interpretation.",
       ),
       true,
     )
@@ -865,7 +873,7 @@ test('the server instructions say that since API 1.12 next-dev-webpack serves Pa
     // Assert
     assert.equal(
       instructions.includes(
-        'repository-browser (since API 1.11 its adapters are next-dev-webpack and vite-dev: configure the one that codebook_status reports ready under profiles[].prerequisites.adapters; since API 1.12 next-dev-webpack serves Pages Router pages as well as App Router pages; since API 1.18 it also runs a Next app below the repository root, opened from the repository root: Choose the Next app the question is about:',
+        'repository-browser (since API 1.11 its adapters are next-dev-webpack and vite-dev: configure the one that codebook_status reports ready under profiles[].prerequisites.adapters, or one whose only gap is a start script that devServer.command replaces; since API 1.12 next-dev-webpack serves Pages Router pages as well as App Router pages; since API 1.18 it also runs a Next app below the repository root, opened from the repository root: Choose the Next app the question is about:',
       ),
       true,
     )
@@ -1127,7 +1135,7 @@ test('codebook://help/repository advertises .svelte, .vue, and .astro in boundar
     // Act
     const repositoryHelp = await harness.client.callTool({
       name: 'codebook_read_resource',
-      arguments: { uri: 'codebook://help/repository' },
+      arguments: { uri: 'codebook://help/repository/all' },
     })
 
     // Assert

@@ -57,7 +57,7 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
   // Act
   const missingPhrases = [
     '## Run a Rust binary',
-    'with **MCP API 1.62** (`codebook_status` reports the installed build). API 1.62 is additive:',
+    'with **MCP API 1.63** (`codebook_status` reports the installed build). API 1.63 moves one member:',
     // pregate-literal: API_VERSION=1.54 historical API 1.54 README bullet stays documented
     'API 1.54 is additive:',
     '- **Rust binary replay**: the learning replay of a Rust binary run',
@@ -72,7 +72,7 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
   const missingCodes = codes.filter((code) => !readme.includes(`| \`${code}\``))
 
   // Assert
-  assert.equal(API_VERSION, '1.62')
+  assert.equal(API_VERSION, '1.63')
   // pregate-literal: API_VERSION=1.54 RUST_BIN_API stays pinned to 1.54
   assert.equal(RUST_BIN_API, '1.54')
   assert.deepEqual(codes, [
@@ -200,8 +200,8 @@ test('the bundled skill routes Rust binaries to rust-bin, documents confirmation
 
   // Assert
   assert.ok(
-    skillBytes.byteLength <= 16_384,
-    `SKILL.md byte size ${skillBytes.byteLength} exceeds 16,384 cap`,
+    skillBytes.byteLength <= 9_000,
+    `SKILL.md byte size ${skillBytes.byteLength} exceeds 9,000 cap`,
   )
   assert.ok(
     refBytes.byteLength <= 46_080,

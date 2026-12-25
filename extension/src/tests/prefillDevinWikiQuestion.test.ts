@@ -54,7 +54,7 @@ test('prefillDevinWikiQuestion prepares the skill, calls openNewConversation(fal
   // Assert
   assert.deepEqual(answer, {
     handoff:
-      'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.',
+      'Your question is ready in Devin Local. Press Enter there. The answer appears in that chat, not on this page.',
   })
   assert.deepEqual(events, [
     'prepareSkill',

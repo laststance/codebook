@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { VITE_PLUS_PACKAGE_NAME } from '../constants'
+import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 import { StudyError } from '../errors'
 import { viteRefusal } from '../viteRefusals'
 
@@ -73,7 +74,8 @@ export async function refuseViteMisroute(workspace: string): Promise<void> {
  * @param node - The run's Node executable.
  * @param signal - Ends the check when the run is cancelled.
  * @param repositoryRoot - Set for a nested app: Vite is then resolved inside the repository only (decision D7).
- * @returns The Vite installation and the accepted script.
+ * @param devServer - The run's `devServer` declaration: a command that stands in for a refused script, and variables that win over the script's own.
+ * @returns The Vite installation and the script to start.
  * @throws `ADAPTER_MISROUTE` (no Vite, Next present), `PREREQUISITE_MISSING` (no Vite), `VITE_UNSUPPORTED` for the rest (an unreadable `package.json` included); each names the value it refuses.
  * @example
  * const { installation, script } = await assessViteWorkspace('/repo', '/usr/bin/node', signal)
@@ -83,6 +85,7 @@ export async function assessViteWorkspace(
   node: string,
   signal: AbortSignal,
   repositoryRoot?: string,
+  devServer?: DevServerDeclaration,
 ): Promise<ViteWorkspace> {
   signal.throwIfAborted()
   const reading = await readViteWorkspaceGaps(
@@ -90,6 +93,7 @@ export async function assessViteWorkspace(
     () => readNodeVersion(node, signal),
     true,
     repositoryRoot,
+    devServer,
   )
   // A blocked reading has a first gap; a ready one carries the installation and the script.
   if (!reading.ready) {
@@ -98,5 +102,12 @@ export async function assessViteWorkspace(
       throw new StudyError(gap.code, gap.message)
     throw viteRefusal(gap.code, gap.message)
   }
-  return { installation: reading.installation, script: reading.script }
+  const { installation, script } = reading
+  return {
+    installation,
+    script: {
+      ...script,
+      assignments: { ...script.assignments, ...devServer?.env },
+    },
+  }
 }

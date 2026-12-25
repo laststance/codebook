@@ -2205,7 +2205,7 @@ test('a node-test run that Vitest ends before its first stop reports a recovery 
     cause:
       "Vitest could not list the cited test file (exit code 1): MISSING DEPENDENCY Cannot find dependency 'jsdom'",
     recovery,
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/RUNTIME_FAILED',
   })
   assert.deepEqual(listingTimedOut, {
     code: 'RUNTIME_FAILED',
@@ -2213,7 +2213,7 @@ test('a node-test run that Vitest ends before its first stop reports a recovery 
       'The node-test run ended before its first stop: Vitest did not list the cited test file in time.',
     cause: 'Vitest did not list its test files within 15000 ms.',
     recovery,
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/RUNTIME_FAILED',
   })
   assert.deepEqual(exitedBeforeStop, {
     code: 'RUNTIME_FAILED',
@@ -2222,7 +2222,7 @@ test('a node-test run that Vitest ends before its first stop reports a recovery 
     originalCause:
       'Error: Owned Node debugger session terminated or was cancelled.',
     recovery,
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/RUNTIME_FAILED',
   })
 })
 

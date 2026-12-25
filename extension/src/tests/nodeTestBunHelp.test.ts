@@ -27,7 +27,7 @@ async function servedBunTestHelp() {
   try {
     const resource = await readResource(
       harness.service,
-      'codebook://help/node-test',
+      'codebook://help/node-test/all',
     )
     assert.ok('text' in resource)
     const help: unknown = JSON.parse(resource.text)

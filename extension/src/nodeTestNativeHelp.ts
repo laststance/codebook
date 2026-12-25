@@ -1,3 +1,4 @@
+import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_NATIVE_TEST_API,
   NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
@@ -27,8 +28,9 @@ export function nodeTestNativeHelp() {
       'The test runs in its working folder: the nearest directory at or above the test file inside the repository that holds a package.json (or the repository root when none does). The run manifest records runner "node-native" and repository-relative workingFolder ("." at the root).',
     prerequisite:
       'External Node.js 24 or later (codebook.nodeExecutable) and the native debugger; no Vitest installation or Bun runtime is required. Native Node 24 type stripping supports erasable TypeScript syntax (.ts, .mts, .cts) directly without tsx.',
+    nodeOptions: nodeOptionsHelp('test'),
     command:
-      "Codebook runs `node --inspect-brk=127.0.0.1:<port> --require <baselineTierOff> --import <nodeNativeTestBootstrap> --test --test-isolation=none --test-name-pattern=^<space-joined-escaped-titles>$ --test-reporter=spec --test-reporter-destination=stdout --test-reporter=<nodeNativeTestReporter> --test-reporter-destination=<private-0700-report> ./<testPath>` with Codebook's restricted test environment (CI=true, NODE_ENV=test) in an owned process group.",
+      "Codebook runs `node --inspect-brk=127.0.0.1:<port> --require <baselineTierOff> [declared Node flags and --conditions] --import <nodeNativeTestBootstrap> [--import <declared module>] --test --test-isolation=none --test-name-pattern=^<space-joined-escaped-titles>$ --test-reporter=spec --test-reporter-destination=stdout --test-reporter=<nodeNativeTestReporter> --test-reporter-destination=<private-0700-report> ./<testPath>` with Codebook's restricted test environment (CI=true, NODE_ENV=test) in an owned process group.",
     titlePattern: `testTitles lists every enclosing describe()/suite() title, outermost first, followed by the leaf it()/test() title. Codebook joins them with a single space, escapes regular-expression metacharacters, and anchors both ends (^…$) because Node's testMatchesPattern joins ancestor titles with spaces. Imperative nested t.test() subtests inside test() are skipped with 0 matches when the parent test() title does not match ^…$; cite a standalone top-level test() or group tests with describe()/suite(). Because Node has no dry-run listing, colliding titles (such as describe("A") > it("B") beside top-level it("A B")) both run and are detected and rejected after execution from the private NDJSON report ("${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}"), withdrawing stop attribution.`,
     refusals: [
       {
@@ -68,18 +70,24 @@ export function nodeTestNativeHelp() {
           'vite-plus/test',
         ),
       },
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: 'a declared nodeOptions import does not resolve from the working folder to a file inside the repository, or Node does not know a declared option',
+        message:
+          'node-test preparation refused: nodeOptions name the import <module>, which …',
+      },
     ],
     results: [
       `Codebook verifies the private 0700 NDJSON report after confirmed process-group exit using a bounded O_NOFOLLOW regular-file read (limit ${NODE_NATIVE_TEST_REPORT_LIMIT_BYTES} bytes). Exactly one executed leaf matching the exact testTitles array and canonical testFile, plus a terminal test:complete summary, is required. Report refusals: "${NODE_NATIVE_REPORT_REFUSAL.noReport}", "${NODE_NATIVE_REPORT_REFUSAL.incomplete}", "${NODE_NATIVE_REPORT_REFUSAL.noMatch('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}", "${NODE_NATIVE_REPORT_REFUSAL.differentTest('<its title path>')}", "${NODE_NATIVE_REPORT_REFUSAL.otherFile('<file>')}", "${NODE_NATIVE_REPORT_REFUSAL.missingFile}", "${NODE_NATIVE_REPORT_REFUSAL.hookFailed('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.cancelled('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.skipped('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.todo('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.countMismatch}", "${NODE_NATIVE_REPORT_REFUSAL.unreadable}", and "${NODE_NATIVE_REPORT_REFUSAL.tooLarge(NODE_NATIVE_TEST_REPORT_LIMIT_BYTES)}".`,
       `When a test exits before a declared stop, Codebook reads the private NDJSON report first and reports any pattern/report problem; otherwise it appends "${NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT}" if the stop paused only outside the cited test body, or "${NODE_NATIVE_TEST_UNREACHED_STOP_TEXT}".`,
-      `If the report cannot confirm exclusive execution of the cited leaf, or if a pause occurred after a second test entered ("${severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>')}") or with an unconfirmed synchronous test window ("${unconfirmedNodeNativeTestWindowText('<testFile>', '<K>')}"), Codebook withdraws stop attribution and seals the header-v4 history partial with unattributedStops.`,
+      `If the report cannot confirm exclusive execution of the cited leaf, or if a pause occurred after a second test entered ("${severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>')}") or with an unconfirmed synchronous test window ("${unconfirmedNodeNativeTestWindowText('<testFile>', '<K>')}"), Codebook withdraws stop attribution and seals the header-v4 (v5 with nodeOptions) history partial with unattributedStops.`,
     ],
     limits: [
       'Stop attribution uses synchronous AsyncLocalStorage wrapped around ESM import and CJS require of node:test via Node 24 registerHooks: pauses during module initialization (phase "outside"), before/after hooks (phase "hook"), beforeEach (phase "beforeEach"), afterEach (phase "afterEach"), or another test body are distinguished even across awaits and never attributed to the cited test.',
       'If a test bypasses import/require("node:test") (for example via process.getBuiltinModule("node:test")), registrationsCount remains 0 and Codebook marks node-test.test-window-unconfirmed and withdraws stop attribution truthfully rather than claiming a verified test-body pause.',
       "Post-run NDJSON verification detects title collisions after execution rather than preventing them before launch because Node's --test-name-pattern has no dry-run listing.",
       "Non-erasable TypeScript syntax (such as enum or parameter properties) fails under Node 24 strip-only mode; Codebook surfaces Node's diagnostic output truthfully.",
-      'Saved node-native histories use header format version 4 (node-tests.v1), leaving v1–v3 histories untouched and allowing older Codebook builds to skip v4 histories safely.',
+      'Saved node-native histories use header format version 4 (node-tests.v1), or 5 for a run that declares nodeOptions, leaving v1–v3 histories untouched and allowing older Codebook builds to skip v4 histories safely.',
     ],
   }
 }

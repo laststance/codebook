@@ -1,6 +1,6 @@
 /**
  * Splits an identifier into lowercase words at camelCase humps, `_`, `-`, `.` and spaces.
- * Why: the redaction name rule matches whole words, never substrings; called by {@link isSecretName}.
+ * Why: the redaction name rule matches whole words, never substrings; called by {@link isSecretName}, and sent into the owned page with `toString()` by {@link secretControlExpression}, so it uses nothing outside itself.
  * @param name - A variable, property or header name.
  * @returns The words in order, lowercase; empty for a name with no letters or digits.
  * @example

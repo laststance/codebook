@@ -262,7 +262,7 @@ test('a Vite API source drift refusal carries code, details and an API-worded re
       "The API ran a different version of apps/api/src/handler.ts than the stop declares (the source its map carries is not the declared file), so the stop was not shown. The API and the app were stopped; an operation already sent may have changed the application's data.",
     recovery:
       "Tell the learner the API ran another version of details.file than the repository's current one (a stale build, or an edit after the study was declared); never edit the project. Declare the stop again from the current file, then one new start. The API and the app were stopped; an operation already sent may have changed the application's data. Recovery: fix it, then one new start. See codebook://help/repository-browser#VITE_SEAL_FAILED.",
-    docs: 'codebook://help/errors',
+    docs: 'codebook://help/errors/VITE_SEAL_FAILED',
     details: {
       reason: 'source-drift',
       participant: 'apiServer',

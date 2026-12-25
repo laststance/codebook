@@ -78,6 +78,26 @@ function stripTestSummaryTexts(summary: {
 }
 
 /**
+ * Strips a script history's recorded words: its question, saved title, entry file, Node options and capture reasons.
+ * Called by {@link stripNodeHistorySummaryTexts}.
+ * @param summary - The script history's summary.
+ * @returns The summary with each text stripped.
+ * @example stripScriptSummaryTexts({ ...summary, entry: 'a\u202Eb.mjs' }).entry // => 'ab.mjs'
+ */
+function stripScriptSummaryTexts(
+  summary: NodeScriptHistorySummary,
+): NodeScriptHistorySummary {
+  return {
+    ...summary,
+    ...stripRunSummaryTexts(summary),
+    entry: stripTerminalControls(summary.entry),
+    ...(summary.nodeOptions === undefined
+      ? {}
+      : { nodeOptions: stripTerminalControls(summary.nodeOptions) }),
+  }
+}
+
+/**
  * Removes terminal and bidirectional controls from the recorded test file and titles of a Saved studies catalog entry, so a U+202E in a test title cannot reorder the text the Study message or a notice prints about a saved test replay (F131); called by the Study workspace for each catalog entry it sends or names, and by {@link sanitizeNodeTestHistory} for an opened replay's configuration.
  * The entry's identity and every other field are untouched.
  * @param summary - A catalog entry as the history store lists it.
@@ -104,13 +124,8 @@ export function stripNodeHistorySummaryTexts(
 ): unknown {
   if ('profile' in summary && summary.profile === 'node-server')
     return stripServerSummaryTexts(summary)
-  // A script history's recorded words are its question, saved title, entry file and capture reasons.
   if ('profile' in summary && summary.profile === 'node-script')
-    return {
-      ...summary,
-      ...stripRunSummaryTexts(summary),
-      entry: stripTerminalControls(summary.entry),
-    }
+    return stripScriptSummaryTexts(summary)
   // A Rust test history's recorded words are its question, saved title, test file, test name and capture reasons.
   if ('profile' in summary && summary.profile === 'rust-test')
     return {

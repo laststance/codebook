@@ -597,6 +597,9 @@ test('codebook://node-history serves a Rust test history’s events, one stop’
   const stop = readPageContent(
     await readResource(service, `codebook://node-history/${studyId}/events/5`),
   )
+  const stopState = readPageContent(
+    await readResource(service, stop.debuggerSnapshotUri),
+  )
   const material = readPageContent(
     await readResource(
       service,
@@ -612,7 +615,10 @@ test('codebook://node-history serves a Rust test history’s events, one stop’
   assert.equal(stop.type, 'stop')
   assert.equal(stop.declaredStopIndex, 1)
   assert.deepEqual(stop.facts, { 'value:distance': '9' })
-  assert.equal(stop.debuggerSnapshot.frames[0].source.text, RUST_FIXTURE_SOURCE)
+  assert.equal(
+    stopState.debuggerSnapshot.frames[0].source.text,
+    RUST_FIXTURE_SOURCE,
+  )
   assert.equal(material.revision, 1)
   assert.equal(material.content.title, 'Seeding the store')
 })

@@ -238,6 +238,53 @@ test('a node-script configuration with a port is refused and names codebook://he
   assert.match(refusal.message, /See codebook:\/\/help\/node-script\.$/)
 })
 
+// Protects from: "ran on the checked-out library" said of a run whose Node options can load another copy or another build of it.
+test('a script start that declares library and nodeOptions is refused before anything starts, with the reason and what to leave out', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  let createdRuns = 0
+  service.environment.createNodeScriptRun = async () => {
+    createdRuns += 1
+    throw new Error('A refused start creates no run.')
+  }
+  const declarations = [
+    { imports: ['tsx'] },
+    { conditions: ['development'] },
+    { flags: ['--no-experimental-require-module'] },
+    { flags: ['--experimental-test-module-mocks'] },
+  ]
+
+  for (const nodeOptions of declarations) {
+    // Act
+    let refusal: unknown
+    try {
+      service.start({
+        instanceId: service.instanceId,
+        profile: NODE_SCRIPT_PROFILE,
+        key: JSON.stringify(nodeOptions),
+        configuration: {
+          ...scriptConfigurationOf(harness),
+          library: { packageRoot: 'packages/toolkit' },
+          nodeOptions,
+        },
+      })
+    } catch (error) {
+      refusal = error
+    }
+
+    // Assert
+    assert.ok(refusal instanceof StudyError, JSON.stringify(nodeOptions))
+    assert.equal(refusal.code, 'INVALID_CONFIGURATION')
+    assert.match(
+      refusal.message,
+      /nodeOptions cannot be combined with library: .* Codebook could not say which one ran\. Leave out one of the two/,
+    )
+  }
+  assert.equal(createdRuns, 0)
+})
+
 // protects=codebook_status lists the node-script profile with its help, adapter, no action and the 60 s running-time limit; fails_when=the profile is missing or advertises an action; no_claim=the machine readiness
 test('codebook_status lists the node-script profile with its help and limits', async (context) => {
   // Arrange

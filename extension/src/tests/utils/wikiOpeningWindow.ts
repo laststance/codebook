@@ -7,11 +7,14 @@ import type {
   WikiAnswer,
   WikiIncludedSource,
 } from '../../utils/answerDeepWikiQuestion'
+import type { WikiTurnRun } from '../../wikiConversation'
 
 import { keepLocalAddress, parseFakeUri } from './fakeEditorAddresses'
 import { createFakeFileWatching, FakeRelativePattern } from './fakeFileWatching'
 import { loadModule } from './loadModule'
+import { questionRun } from './questionRun'
 import { removeTestFolder } from './removeTestFolder'
+import { WHOLE_READING } from './wholeReading'
 import { writeMinimalWiki } from './writeMinimalWiki'
 
 /** A step of opening or asking that a test can keep open: the start of a reader, the editor's answer to which chat models it has, or the learner's choice among them. */
@@ -198,7 +201,7 @@ async function activateWindowOn(
           answerQuestion: (
             question: string,
             sources: WikiIncludedSource[],
-            signal: AbortSignal,
+            run: WikiTurnRun,
           ) => Promise<unknown>,
           editorScheme?: string,
         ) => {
@@ -209,7 +212,8 @@ async function activateWindowOn(
             notedSourceChanges: [],
             acceptedOrigins: [],
             isClosed: false,
-            ask: (question, signal) => answerQuestion(question, [], signal),
+            ask: (question, signal) =>
+              answerQuestion(question, [], questionRun(signal)),
           }
           readers.push(reader)
           return {
@@ -236,7 +240,7 @@ async function activateWindowOn(
         ): Promise<WikiAnswer> => {
           answerSchemes.push(editorScheme ?? 'vscode')
           modelQuestions.push(question)
-          return { answer: 'Answered.', citations: [], sourceChanged: false }
+          return { answer: 'Answered.', citations: [], ...WHOLE_READING }
         },
       },
       './repositoryReader': {

@@ -75,7 +75,9 @@ test('codebook://help/rust-test is listed, readable and names every declaration 
   const listed = (await client.listResources()).resources.map(
     (resource) => resource.uri,
   )
-  const read = await client.readResource({ uri: 'codebook://help/rust-test' })
+  const read = await client.readResource({
+    uri: 'codebook://help/rust-test/all',
+  })
   const help = JSON.parse(
     z.object({ text: z.string() }).parse(read.contents[0]).text,
   )

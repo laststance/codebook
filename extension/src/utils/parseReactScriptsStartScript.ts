@@ -3,10 +3,15 @@ import {
   hasShellSyntax,
   KNOWN_RUNNER_WORDS,
 } from './parseViteDevScript'
+import { splitSkippedStatements } from './splitSkippedStatements'
 
 /** The `start` script state of a react-scripts app, in the shape of Vite's `devScript`. */
 export type ReactScriptsStartScriptReadiness =
-  | { form: 'accepted' }
+  | {
+      form: 'accepted'
+      /** How many statements stand before the last `&&` and are skipped; absent for a script that is the start alone. */
+      skippedStatements?: number
+    }
   | { form: 'refused'; refused: string[] }
   | { form: 'absent' }
 
@@ -16,6 +21,9 @@ type ReactScriptsStartScriptReading = {
   /** Leading `NAME=value` assignments of an accepted script; passed to the launcher as an environment object and never through a shell. */
   assignments: Record<string, string>
 }
+
+/** The command word that starts the react-scripts dev server. */
+const SERVER_COMMANDS: ReadonlySet<string> = new Set(['react-scripts'])
 
 const ASSIGNMENT_WORD = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/
 
@@ -135,7 +143,7 @@ function describeRestOfScript(rest: string[]): string[] {
 }
 
 /**
- * Reads the `start` script of a react-scripts app: accepted only as exactly `react-scripts start`, optionally preceded by `NAME=value` assignments.
+ * Reads the `start` script of a react-scripts app: accepted only as exactly `react-scripts start`, optionally preceded by `NAME=value` assignments and by statements joined with `&&`, which Codebook skips and counts ({@link splitSkippedStatements}).
  *
  * Why it exists: Codebook runs the app's installed `start.js` directly, so any other form (`cross-env`, extra arguments, a wrapper) would be silently skipped; it is listed as refused instead. Called by {@link readReactScriptsPackageReadiness}.
  *
@@ -146,6 +154,7 @@ function describeRestOfScript(rest: string[]): string[] {
  * - `refused` readiness describing every refused element by structure (command words, assignment names, character classes), never an assignment value or operand, because status and refusals publish it
  * @example
  * parseReactScriptsStartScript('PORT=4000 react-scripts start') // => { readiness: { form: 'accepted' }, assignments: { PORT: '4000' } }
+ * parseReactScriptsStartScript('node prepare.mjs && react-scripts start') // => { readiness: { form: 'accepted', skippedStatements: 1 }, assignments: {} }
  * parseReactScriptsStartScript('API_TOKEN=abc cross-env react-scripts start') // => { readiness: { form: 'refused', refused: ['the command word cross-env'] }, assignments: {} }
  */
 export function parseReactScriptsStartScript(
@@ -155,7 +164,10 @@ export function parseReactScriptsStartScript(
     return { readiness: { form: 'absent' }, assignments: emptyAssignments() }
   if (typeof script !== 'string')
     return refusedReading(['a start script that is not text'])
-  const words = script.trim().split(/\s+/)
+  const split = splitSkippedStatements(script, SERVER_COMMANDS)
+  if (!split.accepted) return refusedReading(split.refused)
+  const { statement, skippedStatements } = split
+  const words = statement.trim().split(/\s+/)
   const { assignments, refused, index } = readLeadingAssignments(
     words,
     CODEBOOK_OWNED_NAMES,
@@ -163,5 +175,11 @@ export function parseReactScriptsStartScript(
   refused.push(...describeRestOfScript(words.slice(index)))
   return refused.length > 0
     ? refusedReading([...new Set(refused)])
-    : { readiness: { form: 'accepted' }, assignments }
+    : {
+        readiness: {
+          form: 'accepted',
+          ...(skippedStatements > 0 ? { skippedStatements } : {}),
+        },
+        assignments,
+      }
 }

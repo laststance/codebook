@@ -26,6 +26,7 @@ import {
 } from './utils/createLinkIfAllowed'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { WHOLE_READING } from './utils/wholeReading'
 import { openWikiOpeningWindow } from './utils/wikiOpeningWindow'
 
 test('a source changed outside the editor reaches the open Wiki, which watches the project’s files until it is closed', async () => {
@@ -170,7 +171,7 @@ test('a question whose tab stays open is sent to the editor’s model', async ()
     assert.deepEqual(answer, {
       answer: 'Answered.',
       citations: [],
-      sourceChanged: false,
+      ...WHOLE_READING,
     })
     assert.deepEqual(window.modelQuestions, ['Where is it?'])
   } finally {
