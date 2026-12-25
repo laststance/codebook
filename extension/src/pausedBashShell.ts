@@ -37,13 +37,13 @@ export type BashStopReport = {
   status: string
   /** `LINENO`; 0 when the script unset it, whatever it keeps in it now. */
   line: number
-  /** The command about to run, as Bash prints it. */
+  /** The command about to run, as Bash prints it; empty, which is no line's command, for one above the bound. */
   command: string
   /** `PIPESTATUS` before the line. */
   pipeStatus: string[]
   /** How many arguments the function, or the script, was called with; {@link BashStopReport.args} holds the first 256. */
   argCount: number
-  args: string[]
+  args: BashText[]
   frames: BashReportedFrame[]
   /** `$0`: the name the script was started under. */
   scriptName: string
@@ -180,6 +180,19 @@ export class BashFieldReader {
   }
 }
 
+/** Reads texts of which the shell sent the length and the beginning. */
+async function readTexts(
+  fields: BashFieldReader,
+  count: number,
+): Promise<BashText[]> {
+  const texts: BashText[] = []
+  while (texts.length < count) {
+    const length = await fields.count()
+    texts.push({ length, text: await fields.next() })
+  }
+  return texts
+}
+
 /** The list a shell keeps of the file reports it knows. */
 async function reportNumbers(fields: BashFieldReader): Promise<number[]> {
   return (await fields.next()).split(' ').filter(Boolean).map(Number)
@@ -255,10 +268,10 @@ export async function readBashStopReport(
   const subshell = await fields.next()
   const status = await fields.next()
   const line = await fields.count()
-  const command = await fields.next()
+  const command = (await fields.nextWithinBound()) ?? ''
   const pipeStatus = await fields.list(await fields.count())
   const argCount = await fields.count()
-  const args = await fields.list(await fields.count())
+  const args = await readTexts(fields, await fields.count())
   const frames: BashReportedFrame[] = []
   const frameCount = await fields.count()
   while (frames.length < frameCount) {

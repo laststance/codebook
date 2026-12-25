@@ -482,8 +482,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
     socket: Socket,
     fields: BashFieldReader,
   ): Promise<void> {
-    const command = await fields.next()
-    socket.end(this.isEnding ? LET_GO : `${bashCommandReading(command)}/\n`)
+    const command = await fields.nextWithinBound()
+    // What Codebook does not read may read a file.
+    const reading =
+      command === undefined ? 'always' : bashCommandReading(command)
+    socket.end(this.isEnding ? LET_GO : `${reading}/\n`)
   }
 
   /** The first contact: Bash is there, and nothing of the script runs before it has the lines. */

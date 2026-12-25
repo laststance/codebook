@@ -82,10 +82,10 @@ __codebook_report() {
   builtin printf '%s\0' "$__codebook_again" "$__codebook_subshell" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
   builtin printf '%s\0' "${#__codebook_pipe[@]}" "${__codebook_pipe[@]}" >&211
   builtin printf '%s\0' "$#" "$(($# < 256 ? $# : 256))" >&211
-  # Not "${@:1:256}": Bash 3.2 joins that into one word when IFS holds no space.
+  # Length and beginning, as __codebook_get sends a value. Not "${@:1:256}": Bash 3.2 joins that into one word when IFS holds no space.
   for __codebook_argument in "$@"; do
     ((__codebook_n++ < 256)) || builtin break
-    builtin printf '%s\0' "$__codebook_argument" >&211
+    builtin printf '%s\0' "${#__codebook_argument}" "${__codebook_argument:0:4097}" >&211
   done
   # Index 0 is this function; the script's frames start at 1. A script can unset FUNCNAME, but not the other two.
   __codebook_n=1

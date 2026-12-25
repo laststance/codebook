@@ -29,6 +29,9 @@ function endOfValue(list: string, start: number): number | undefined {
   }
 }
 
+/** What newer versions print in a function with `local -`, which keeps the shell's options and is no variable; one that is named `local` has `declare` before it. */
+const KEPT_OPTIONS_ROW = 'local -\n'
+
 /**
  * Reads the names out of what `local` prints. The values are read over: one may hold a line that looks like a variable.
  * Called by {@link PausedBashShell.locals}.
@@ -42,7 +45,8 @@ export function readBashLocals(
   known: ReadonlySet<string>,
 ): string[] | undefined {
   const names: string[] = []
-  let position = 0
+  // Bash prints it first.
+  let position = list.startsWith(KEPT_OPTIONS_ROW) ? KEPT_OPTIONS_ROW.length : 0
   while (position < list.length) {
     ROW_NAME.lastIndex = position
     const [, name = '', sign] = ROW_NAME.exec(list) ?? []

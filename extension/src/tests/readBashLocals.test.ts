@@ -18,6 +18,8 @@ test('the locals are read as Bash 3.2 and newer versions print them, whatever th
     '',
   ].join('\n')
   const newer = [
+    // `local -` keeps the shell's options and is no variable; `declare -- local` would be one.
+    'local -',
     'declare -- a="1"',
     String.raw`declare -a arr=([0]="1" [1]=$'q\nr=2' [2]=")")`,
     'declare -- unset_one',

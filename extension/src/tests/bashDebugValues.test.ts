@@ -116,6 +116,74 @@ for (const bash of BASHES) {
     },
   )
 
+  // The report of the pause was longer than a connection may be: the script got SIGTERM, and the run called that the script's result.
+  test(
+    `${bash.label}: a function called with nine megabytes pauses, shows the argument's length and goes on`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { alone, run, scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'size() {',
+          '  echo "${#1} $2"',
+          '}',
+          'printf -v text "%9000000s" x',
+          'size "$text" two',
+        ],
+        line: 3,
+      })
+
+      // Assert
+      assert.deepEqual(run.stops, ['size run.sh:3'])
+      assert.deepEqual(
+        scopes.find(({ name }) => name === 'Arguments')?.variables,
+        {
+          '$#': '"2"',
+          $1: '[not shown: 9,000,000 characters]',
+          $2: '"two"',
+        },
+      )
+      assert.equal(alone.stdout, '9000000 two\n')
+      assert.equal(run.stdout, alone.stdout)
+      assert.equal(run.stderr, '')
+      assert.equal(run.exitCode, 0)
+    },
+  )
+
+  // `local -` keeps the shell's options; the list Bash prints then began with a variable `local` that nobody had set.
+  test(
+    `${bash.label}: a function that keeps the shell's options with local - lists only its variables`,
+    {
+      skip:
+        bash.skip ||
+        (bashVersionOf(bash.path).startsWith('3.') &&
+          'Bash 3.2 does not know local -'),
+    },
+    async (context) => {
+      // Act
+      const { run, scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'list() {',
+          '  local - name=ada',
+          '  set -f',
+          '  echo *',
+          '}',
+          'list',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      assert.equal(scopes[0]?.name, 'Locals')
+      assert.deepEqual(scopes[0]?.variables, { name: '"ada"' })
+      assert.equal(run.stdout, '*\n')
+    },
+  )
+
   // Cursor adds variables of its own to every process Codebook starts. They stood first among the script's own.
   test(
     `${bash.label}: a variable the editor adds to the script's environment stands under Environment`,
@@ -554,5 +622,38 @@ test(
     // Assert
     const pause = told.findIndex((entry) => entry.startsWith('stopped'))
     assert.equal(told.slice(0, pause).join(''), 'ready to ship\n')
+  },
+)
+
+// Such a command is a list a script printed with `declare -p` and reads back. Bash names its whole text, which was longer than a connection may be, and the script got SIGTERM.
+test(
+  'an eval of nine megabytes runs as it does alone, also under the number of a line with a breakpoint',
+  { skip: BASHES[0]?.skip },
+  async (context) => {
+    // Arrange
+    const repository = await folderWith({
+      'run.sh': [
+        '#!/bin/bash',
+        'printf -v text "%9000000s" x',
+        `eval "copy='$text'"`,
+        'echo "${#copy}"',
+        '',
+      ].join('\n'),
+    })
+    context.after(() => repository.dispose())
+
+    // Act
+    const run = await runUnderDebugger({
+      bash: BASHES[0]?.path ?? '',
+      folder: repository.folder,
+      script: 'run.sh',
+      breakpoints: { 'run.sh': [3, 4] },
+    })
+
+    // Assert
+    assert.deepEqual(run.stops, ['main run.sh:3', 'main run.sh:4'])
+    assert.equal(run.stdout, '9000000\n')
+    assert.equal(run.stderr, '')
+    assert.equal(run.exitCode, 0)
   },
 )

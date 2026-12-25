@@ -143,9 +143,7 @@ export class BashStopValues {
     const { argCount, args } = this.shell.report
     return [
       this.shownText('$#', String(argCount)),
-      ...args.map((argument, index) =>
-        this.shownText(`$${index + 1}`, argument),
-      ),
+      ...args.map((argument, index) => this.shown(`$${index + 1}`, argument)),
     ]
   }
 
@@ -320,13 +318,7 @@ export class BashStopValues {
       return {
         missing: `could not be read: ${name} is a name reference, whose elements Codebook does not follow. Ask for the name it refers to`,
       }
-    if (value.kind === 'text')
-      return given({
-        name: path,
-        value: this.textOf(value),
-        type: 'text',
-        children: [],
-      })
+    if (value.kind === 'text') return given(this.shown(path, value))
     return /^(?:0|[1-9]\d*)$/.test(key)
       ? NOT_SET
       : {
@@ -346,8 +338,7 @@ export class BashStopValues {
     // Never asked for: the value does not leave the shell.
     if (isSecretName(name)) return { ...MASKED, name }
     const value = await this.shell.read(name)
-    if (value.kind === 'text')
-      return { name, value: this.textOf(value), type: 'text', children: [] }
+    if (value.kind === 'text') return this.shown(name, value)
     if (value.kind === 'reference')
       return {
         name,
@@ -372,8 +363,11 @@ export class BashStopValues {
   }
 
   private shownText(name: string, text: string): ShownBashVariable {
-    const value = this.textOf({ text, length: text.length })
-    return { name, value, type: 'text', children: [] }
+    return this.shown(name, { text, length: text.length })
+  }
+
+  private shown(name: string, text: BashText): ShownBashVariable {
+    return { name, value: this.textOf(text), type: 'text', children: [] }
   }
 
   private referenceOf(target: BashText): string {
