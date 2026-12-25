@@ -5647,6 +5647,8 @@ export class StudyService {
     const isAsking =
       [state, libraryPhase].includes('confirming') ||
       record.operationAsk !== undefined ||
+      // The dialog of Review again has no pending call.
+      record.operationsConfirmation?.isAsking === true ||
       record.nodeServer?.isAsking === true
     return isAsking ? { whileAsking: WHILE_EDITOR_ASKS } : {}
   }
@@ -7041,8 +7043,8 @@ export class StudyService {
   /**
    * Has the reader leave saved history for the run, before the application, a server, a test process or a history recorder is created; called first by every profile's preparation.
    * Why: the learner who asks the next question is done with the open replay, and beside it the run's frames and values would be drawn into the replay's.
-   * Only a browser run is shown by the reader ({@link needsReader}), so only that one is refused when the reader does not follow it even then: it would fail at its first capture. Such a run had no effect: no study is saved for it, and its slot and start key are free.
-   * @param record - The run being prepared; its exclusion is set to `refused-at-admission` when it is refused.
+   * Only a browser run is shown by the reader ({@link needsReader}), so only that one is refused when the reader does not follow it even then: it would fail at its first capture. Such a run had no effect: no study is saved for it, and its slot and start key are free. A reader that was refused its layout after it already saved the run keeps that study: the run then ends as any failed preparation.
+   * @param record - The run being prepared; its exclusion is set to `refused-at-admission` when it is refused and nothing of it was saved.
    * @throws What the reader's return to the current run throws, or a `PRESENTATION_UNAVAILABLE` {@link StudyError} worded by {@link readerNotFollowingRunRefusal}, both for a run the reader is to show.
    * @example await this.leaveSavedHistory(record) // the saved replay is closed, and the Bash script starts
    */
@@ -7060,8 +7062,9 @@ export class StudyService {
           readerNotFollowingRunRefusal(reader.contentRevision),
         )
     } catch (error) {
-      // The run had no effect: no study is saved for it, as for a run the library refused.
-      record.historyExcluded = 'refused-at-admission'
+      // Without a checkpoint the run had no effect: no study is saved for it, as for a run the library refused. The reader can have saved one before the editor refused the layout.
+      if (record.historyReceipt === undefined)
+        record.historyExcluded = 'refused-at-admission'
       throw error
     }
   }

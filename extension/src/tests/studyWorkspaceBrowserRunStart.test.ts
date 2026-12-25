@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
 import { readerSeams, recordedReaderHarness } from './studyWorkspaceHarness'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 
 type Harness = Awaited<ReturnType<typeof recordedReaderHarness>>
 
@@ -125,6 +128,47 @@ for (const [place, isArranged] of [
       await harness.close()
     }
   })
+
+// protects=the reader saves the new run while it leaves the replay, then the editor refuses its layout: the answer said that nothing was saved, while Saved studies kept a study that never ended.
+test('a browser run refused after the reader already saved it is told as saved, and its study ends', async () => {
+  // Arrange
+  const harness = await windowAfterARun()
+  try {
+    await BEFORE_THE_START['with a saved replay open'](harness)
+    harness.reader['open'] = async (): Promise<void> => {
+      throw new Error('The editor kept its columns.')
+    }
+
+    // Act
+    await startBrowserRun(harness)
+    const run = [...harness.service.records.values()].at(-1)!
+    await waitUntil(
+      async () => {
+        // As the reader's own timer does.
+        await harness.reader['refresh']()
+        return harness.service.state(run).historyOutcome.status !== 'pending'
+      },
+      'the end of the refused run in the library',
+      READER_RESULT_BOUND_MS,
+    )
+
+    // Assert
+    const library = await harness.reader.learningStorage()
+    const studies = await library.list()
+    const { historyOutcome } = harness.service.state(run)
+    assert.equal(run.error?.causeDetail, 'The editor kept its columns.')
+    assert.equal(historyOutcome.reason, undefined)
+    assert.equal(historyOutcome.status, 'saved')
+    assert.deepEqual(
+      studies.flatMap(({ id, outcome }) =>
+        id.endsWith(run.id) ? [outcome] : [],
+      ),
+      ['not-demonstrated'],
+    )
+  } finally {
+    await harness.close()
+  }
+})
 
 // protects=a window whose Study cannot be opened costs the learner the run, which can show its page without the Study.
 test('a browser run goes on when the editor refuses to open the Study', async () => {

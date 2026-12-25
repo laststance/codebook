@@ -182,6 +182,65 @@ test('a browser run says that the editor asks while the learner confirms its ope
   assert.equal(building.whileAsking, WHILE_ASKING)
 })
 
+// Protects: the chat asks the learner a second time while the dialog of their own Review again stands open.
+test('a browser run says that the editor asks while the learner reviews its operations again', async (context) => {
+  // Arrange
+  const { service, configuration, environment, runtimes } =
+    await configuredServiceHarness(
+      context,
+      undefined,
+      (directory, definition) =>
+        new ControlledOperationsRuntime(directory, definition),
+    )
+  const review = defer<boolean>()
+  const answers = [Promise.resolve(false), review.promise]
+  environment.confirmSavedSessionOperations = () => answers.shift()!
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'start',
+    configuration: {
+      version: 3,
+      adapter: configuration.adapter,
+      book: configuration.book,
+      source: configuration.source,
+      participant: 'browser',
+      entryPath: '/dashboard/invoices/create',
+      afterOperation: 1,
+      before: configuration.action.before,
+      after: configuration.action.after,
+      operations: [{ kind: 'click', title: 'Pending', selector: '#pending' }],
+      inspections: configuration.inspections,
+    },
+  })
+  const record = service.record(receipt)
+  await record.preparation
+  const [runtime] = runtimes
+  assert.ok(runtime instanceof ControlledOperationsRuntime)
+  runtime.session = 'saved'
+  await assert.rejects(
+    service.performAction({
+      ...receipt,
+      key: 'op-1',
+      action: 'repository-operation',
+    }),
+    /declined the dialog/,
+  )
+  const declined = service.state(record)
+
+  // Act
+  const reviewing = service.reviewSavedSessionOperations(record.id)
+  const asking = service.state(record)
+  review.resolve(true)
+  await reviewing
+  const confirmed = service.state(record)
+
+  // Assert
+  assert.equal('whileAsking' in declined, false)
+  assert.equal(asking.whileAsking, WHILE_ASKING)
+  assert.equal('whileAsking' in confirmed, false)
+})
+
 // Protects: a learner who reads what the version changes finds why the chat does not ask them again.
 test('the README says that the chat waits for the answer to a question of the editor', async () => {
   // Act

@@ -186,6 +186,37 @@ test('a run ends the replay also when the editor keeps the tab of its recorded s
   }
 })
 
+// protects=a script the learner asked for is refused, because the editor kept a tab while they closed the Study: the refusal names a tab the script has nothing to do with.
+test("a run that needs no Study pane goes on when the learner's own Close fails at that moment", async () => {
+  // Arrange
+  const { harness } = await windowWithReplays()
+  try {
+    await harness.reader.open()
+    const closeOwnedEditorTabs = harness.reader['closeOwnedEditorTabs'].bind(
+      harness.reader,
+    )
+    harness.reader['closeOwnedEditorTabs'] = async (): Promise<never> => {
+      harness.reader['closeOwnedEditorTabs'] = closeOwnedEditorTabs
+      throw new Error('The editor refused to close "Captured-theme.ts".')
+    }
+    const learnersClose = harness.reader.close().then(
+      () => 'closed',
+      (error: Error) => error.message,
+    )
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(
+      await learnersClose,
+      'The editor refused to close "Captured-theme.ts".',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // protects=the run that starts stops itself, because closing the Study stops the current run.
 test('closing a replay for a run leaves the current run alone', async () => {
   // Arrange

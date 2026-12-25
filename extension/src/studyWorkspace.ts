@@ -16886,8 +16886,12 @@ export class StudyWorkspace {
     // A replay the learner chose a moment ago is older than this question, also while it opens nothing yet.
     const wasReplayOpening = this.replayOpening.isEntryUnderWay()
     this.supersedeReplayEntries()
-    await this.closingPromise
-    if (needsReader) return this.showBrowserRun()
+    if (needsReader) {
+      await this.closingPromise
+      return this.showBrowserRun()
+    }
+    // The learner's own Close tells them why it failed; the run goes on.
+    await this.closingPromise?.catch(() => undefined)
     try {
       if (wasReplayOpening || this.standsWithoutRun()) await this.close(true)
       // The learner may have closed the replay's tabs one by one, and left its panel.
