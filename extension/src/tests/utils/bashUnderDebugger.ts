@@ -11,6 +11,7 @@ import {
   type BashDebugTarget,
   type BashRunEnd,
 } from '../../bashDebugServer'
+import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
 import { dapFrame } from './fakeLldbDap'
 import { removeTestFolder } from './removeTestFolder'
@@ -54,6 +55,22 @@ export async function folderWith(files: Record<string, string>): Promise<{
     at: (name) => join(folder, name),
     dispose: (): Promise<void> => removeTestFolder(folder),
   }
+}
+
+/**
+ * Waits for the process id a script writes with `echo $! >name`, and gives it once its line is whole.
+ * Called by tests that signal one job of a script. A file that is still empty would read as 0, and a signal to 0 goes to the test's own process group.
+ * @param path - The file.
+ * @returns The process id, greater than 1.
+ * @example process.kill(await writtenPid(repository.at('a.pid')), 'SIGSTOP')
+ */
+export async function writtenPid(path: string): Promise<number> {
+  const read = (): number =>
+    existsSync(path)
+      ? Number(/^(\d+)\n$/.exec(readFileSync(path, 'utf8'))?.[1] ?? 0)
+      : 0
+  await waitUntil(() => read() > 1, `the process id in ${path}`)
+  return read()
 }
 
 /** The numbers of the lines that carry `# @<mark>`. */

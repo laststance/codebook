@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { connect } from 'node:net'
 import { test, type TestContext } from 'node:test'
 
@@ -13,6 +13,7 @@ import {
   type BashResult,
   folderWith,
   runUnderDebugger,
+  writtenPid,
 } from './utils/bashUnderDebugger'
 
 /** Two background jobs that pause on the same line, each with its process id in a file, and a script that waits for both. */
@@ -115,15 +116,14 @@ for (const bash of BASHES) {
             () => server['waitingShells'].length === 2,
             'both jobs to wait',
           )
-          const [first, second] = server['waitingShells'].map(({ shell }) => ({
-            socket: shell['socket'],
-            pid: Number(
-              readFileSync(
+          const [first, second] = await Promise.all(
+            server['waitingShells'].map(async ({ shell }) => ({
+              socket: shell['socket'],
+              pid: await writtenPid(
                 repository.at(`${shell.report.args[0]?.text}.pid`),
-                'utf8',
               ),
-            ),
-          }))
+            })),
+          )
           assert.ok(first && second)
           second.socket.once('close', () => events.push('second left'))
           process.kill(first.pid, 'SIGSTOP')
@@ -243,9 +243,45 @@ for (const bash of BASHES) {
     },
   )
 
-  // The debugger held the error output open with /dev/null, so the handler took the branch it does not take alone.
+  // The shell took the end of its connection for a lost debugger, and signalled the script a second time: its cleanup ran twice.
   test(
-    `${bash.label}: a handler that runs at a pause finds the error output closed when the script has closed it`,
+    `${bash.label}: a script that got its signal runs its TERM trap once when the editor goes away before the shell is let go`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const repository = await folderWith({
+        'run.sh':
+          "#!/bin/bash\ntrap 'echo handled; : >handled' TERM\necho work\n",
+      })
+      context.after(() => repository.dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+        async onPause(pause, _count, server) {
+          await pause.request('terminate')
+          await waitUntil(
+            () => existsSync(repository.at('handled')),
+            'the TERM trap',
+          )
+          for (const socket of server['openSockets']) socket.destroy()
+          return 'threads'
+        },
+      })
+
+      // Assert
+      assert.equal(run.stdout, 'handled\nwork\n')
+      assert.equal(run.stderr, '')
+      assert.equal(run.exitCode, 0)
+    },
+  )
+
+  // The debugger held the error output open with /dev/null, so the handler took the branch it does not take alone; and its `read` got the debugger's next line.
+  test(
+    `${bash.label}: a handler that runs at a pause finds the script's own input, and the error output closed when the script has closed it`,
     { skip: bash.skip },
     async (context) => {
       // Arrange
@@ -253,7 +289,7 @@ for (const bash of BASHES) {
         'run.sh': [
           '#!/bin/bash',
           'exec 2>&-',
-          "trap 'if : >&2; then echo open; else echo closed; fi' USR1",
+          'trap \'if : >&2; then echo open; else echo closed; fi; read -r line; echo "read [$line]"\' USR1',
           'echo work',
           '',
         ].join('\n'),
@@ -272,7 +308,7 @@ for (const bash of BASHES) {
       })
 
       // Assert
-      assert.equal(run.stdout, 'closed\nwork\n')
+      assert.equal(run.stdout, 'closed\nread []\nwork\n')
       assert.equal(run.exitCode, 0)
     },
   )

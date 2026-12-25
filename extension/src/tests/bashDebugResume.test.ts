@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -12,6 +11,7 @@ import {
   folderWith,
   runUnderDebugger,
   type SeenPause,
+  writtenPid,
 } from './utils/bashUnderDebugger'
 
 /** Two background jobs that reach the same line; the script waits for both. */
@@ -211,6 +211,7 @@ for (const bash of BASHES) {
           if (count === 2) return 'continue'
           context.after(() => server.signalTree('SIGKILL'))
           await bothWait(server)
+          const pid = await writtenPid(script.at(`${job}.pid`))
           await shell.names()
           // Nine megabytes do not fit between the two, so the job is still writing when it is killed.
           const socket = shell['socket']
@@ -223,10 +224,7 @@ for (const bash of BASHES) {
           const listed = answerOf(pause.request('scopes', { frameId: 1 }))
           await hasBegun
           const continued = answerOf(pause.request('continue'))
-          process.kill(
-            Number(readFileSync(script.at(`${job}.pid`), 'utf8')),
-            'SIGKILL',
-          )
+          process.kill(pid, 'SIGKILL')
           socket.resume()
           answers.push(await listed, await continued)
           return 'threads'

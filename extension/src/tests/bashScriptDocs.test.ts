@@ -132,7 +132,7 @@ test('the README describes a Bash script run, its replay and its limits', async 
     'Stop, at a pause or while the script runs, ends it as `kill` from a terminal ends the script and everything it started',
     "is up to the script's own traps",
     'A paused script that goes on does so half a second after Stop.',
-    "In a handler that runs at a pause, a few things are the debugger's and not the script's: `${PIPESTATUS[@]}`, descriptor 210, in Bash 3.2 `$LINENO`, and in rare cases on Linux the `$?` that a `TERM` trap finds; when another signal than a Stop's runs it, also `$_` and descriptors 211 and 212.",
+    "In a handler that runs at a pause, a few things are the debugger's and not the script's: `${PIPESTATUS[@]}`, descriptor 210, in Bash 3.2 `$LINENO`, and in rare cases on Linux the `$?` that a `TERM` trap finds; also `$_` and descriptors 211 and 212 when another signal than a Stop's runs it, when the script has a function named `exec`, or when the connection a Stop needs cannot be opened.",
     'What is left after 5 seconds is killed',
     'After `unset LINENO` or, in a function, `unset FUNCNAME` nobody knows which line runs',
     'Pause and commands in the Debug Console answer with a sentence',

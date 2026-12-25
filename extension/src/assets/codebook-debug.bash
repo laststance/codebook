@@ -40,7 +40,9 @@ __codebook_ask() {
 # Whether the script has closed its error output is tried, not asked: on a Mac [[ -e /dev/fd/2 ]] says no now and then while other shells run.
 # A pause that ends because the script is to be ended (__codebook_left) waits for the signal behind the connection, where the output, $?, $_ and
 # the descriptors are the script's again. Closing it is the last thing Bash does before, so its end tells Codebook that the shell is there.
-# All this stands in the condition of the loop, because set -e ends no script there.
+# All this stands in the condition of the loop, because set -e ends no script there. Whatever ends that wait, the shell lets go of the debugger
+# and sends no signal of its own: the script has got one. Should Codebook die between "leave" and its signal, the script goes on unwatched.
+# read takes the descriptor with -u: a redirection would hand the lines of Codebook to a handler that reads the input of the script.
 __codebook_call='__codebook_met="" __codebook_command="" __codebook_try=0 __codebook_left=""
 until
   if builtin : 212>&2; then __codebook_error=212; else __codebook_error=-; fi
@@ -49,10 +51,10 @@ until
     builtin eval "$__codebook_talk" 2>&"$__codebook_error"
     case $__codebook_left in 1) __codebook_say_status "$__codebook_last" ;; esac
   } 212>&"${__codebook_error/212/2}" 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port"
-  case $__codebook_left in 1) builtin read -r -t 1000000 "__codebook_reply[0]" <&210 ;; esac
+  case $__codebook_left in 1) builtin read -r -u 210 -t 1000000 "__codebook_reply[0]" ;; esac
   [[ -n $__codebook_met ]] || ((++__codebook_try > 49))
 do builtin :; done
-case $__codebook_left in 1) builtin set +a; __codebook_command=${__codebook_reply[0]%/}; \exec 210>&- ;; esac
+case $__codebook_left in 1) builtin set +a; __codebook_command="go |"; \exec 210>&- ;; esac
 case $__codebook_command in
   "") __codebook_lost=1 __codebook_step=() __codebook_lines="|" ;;
   # "go |", without a line, is how Codebook lets go of the shell.
@@ -153,7 +155,7 @@ __codebook_mask() {
 # would print to Codebook. The shell opens the connection it will wait on, and leaves this one ($__codebook_call); without one it stays here.
 # exec stands without "builtin", behind which it takes its redirections back.
 __codebook_pause='__codebook_report "$@"
-while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
+while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -u 211 -t 1000000 "__codebook_reply[0]"; do
   builtin set +a
   __codebook_command=${__codebook_reply[0]%/}
   case $__codebook_command in

@@ -145,7 +145,12 @@ const withoutReadEnd = (text: string): string =>
     .replaceAll(/^(handled|cleaned) [01] /gm, '$1 status ')
     .replaceAll(/^text=\n/gm, '')
 
-const TRAPS: ReadonlyArray<{ what: string; lines: string[] }> = [
+const TRAPS: ReadonlyArray<{
+  what: string
+  lines: string[]
+  /** The places that tell a difference; every one without them. */
+  places?: string[]
+}> = [
   { what: 'sets no trap', lines: [] },
   {
     what: 'has an EXIT trap',
@@ -158,6 +163,13 @@ const TRAPS: ReadonlyArray<{ what: string; lines: string[] }> = [
   {
     what: 'has a TERM trap that calls exit',
     lines: [`trap 'text=$(echo handled); echo "$text"; exit 7' TERM`],
+  },
+  {
+    what: 'has a TERM trap that reads a line of its input',
+    lines: [
+      `trap 'if read -r line; then echo "read $line"; else echo "nothing to read"; fi' TERM`,
+    ],
+    places: ['a function', 'the function its EXIT trap calls'],
   },
   {
     what: 'has a TERM and an EXIT trap',
@@ -201,8 +213,10 @@ const PLACES: ReadonlyArray<{ where: string; lines: string[] }> = [
 ]
 
 for (const bash of BASHES) {
-  for (const { what, lines: traps } of TRAPS)
-    for (const { where, lines } of PLACES)
+  for (const { what, lines: traps, places } of TRAPS)
+    for (const { where, lines } of PLACES.filter(
+      (place) => places?.includes(place.where) ?? true,
+    ))
       // Codebook ended a script by ways of its own, and each of them met a script that it ran on in, or whose cleanup it cut.
       test(
         `${bash.label}: Stop at a pause in ${where} of a script that ${what} does what kill does to it without a debugger`,
