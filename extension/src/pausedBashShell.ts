@@ -350,6 +350,8 @@ export class PausedBashShell {
   private lastQuestion: Promise<unknown> = Promise.resolve()
   private knownNames?: Promise<BashNames>
   private knownLocals?: Promise<string[] | undefined>
+  /** Whether the script is about to be ended: nothing is asked any more. */
+  private isEnding = false
 
   constructor(
     private readonly socket: Socket,
@@ -432,6 +434,7 @@ export class PausedBashShell {
     question: string,
     readAnswer: () => Promise<Answer>,
   ): Promise<Answer> {
+    if (this.isEnding) return Promise.reject(new Error(SHELL_GONE))
     const answer = this.lastQuestion.then(() => {
       this.socket.write(`${question}/\n`)
       return readAnswer()
@@ -450,9 +453,14 @@ export class PausedBashShell {
     return this.answer(`step ${kind} ${number} ${lines}`)
   }
 
-  /** Settles once no question is open. */
-  async settled(): Promise<void> {
-    await this.lastQuestion
+  /**
+   * Waits until the shell has answered every question and stands where the script left it, so that a signal finds it there: what a handler prints in the middle of an answer would come to Codebook.
+   * @param isBack - Settles when the shell has closed the connection it opens for this alone.
+   */
+  settle(isBack: () => Promise<unknown>): Promise<unknown> {
+    const settled = this.ask('ready', isBack)
+    this.isEnding = true
+    return settled
   }
 
   /** Lets a step go on that cannot end at this command. */

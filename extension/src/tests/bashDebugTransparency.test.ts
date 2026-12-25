@@ -299,6 +299,8 @@ const SCRIPTS: ReadonlyArray<{
       'echo two',
       'exec 2>&-',
       'echo three',
+      'exec 2>errors',
+      'echo four >&2; cat errors',
       'exec printf "%s\\n" last',
     ],
   },

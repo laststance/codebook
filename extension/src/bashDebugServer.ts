@@ -781,10 +781,22 @@ export class BashDebugServer implements SpawnedLldbProcess {
   ): Promise<void> {
     // The answer to an open question may keep a value of the script for a moment.
     const late = delay(BASH_QUESTION_WAIT_MS)
-    for (const shell of waiting) await Promise.race([shell.settled(), late])
+    const isBack = (): Promise<unknown> =>
+      Promise.race([this.nextClosedConnection(), late])
+    for (const shell of waiting)
+      await Promise.race([shell.settle(isBack), late])
     if (script.askToEnd()) this.tellConsole(ENDS_AS_KILLED)
     this.waitingShells.length = 0
     for (const shell of waiting) void shell.goOn('|')
+  }
+
+  /** Settles when the next connection that opens is closed again. */
+  private nextClosedConnection(): Promise<void> {
+    return new Promise((resolve) =>
+      this.listener?.once('connection', (socket) =>
+        socket.once('close', () => resolve()),
+      ),
+    )
   }
 
   /** Writes one sentence of Codebook's own to the Debug Console. */

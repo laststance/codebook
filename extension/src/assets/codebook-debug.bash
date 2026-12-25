@@ -37,9 +37,10 @@ __codebook_ask() {
 # Opens a connection and runs $__codebook_talk with it, as a text, so that a pause keeps the function it stands in: its arguments, its locals,
 # and what a handler of the script finds there when a signal comes. connect() is tried again: a child that ends meanwhile interrupts it
 # (SIGCHLD). Its message goes nowhere, but what a handler writes goes where the script writes. Without an answer the debugger is lost.
+# Whether the script has closed its error output is tried, not asked: on a Mac [[ -e /dev/fd/2 ]] says no now and then while other shells run.
 __codebook_call='__codebook_met="" __codebook_command="" __codebook_try=0
 while [[ -z $__codebook_met ]] && ((__codebook_try++ < 50)); do
-  if [[ -e /dev/fd/2 ]]; then { __codebook_met=1; builtin eval "$__codebook_talk" 2>&212; } 212>&2 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
+  if builtin : 212>&2; then { __codebook_met=1; builtin eval "$__codebook_talk" 2>&212; } 212>&2 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
   else { __codebook_met=1; builtin eval "$__codebook_talk"; } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :; fi
 done
 case $__codebook_command in
@@ -138,8 +139,15 @@ __codebook_mask() {
 # What the pause says and waits for. While it waits, the shell is as the script left it, because a handler of the script may run now: set -a is
 # on again if the script had it, no variable of the debugger is exported, and $? is what the last command gave (in Bash 5). The reply is an
 # element of an array, which Bash never hands to a program: a Stop's SIGTERM can come right behind it, while set -a is still on.
+# "ready" is answered by a connection that is closed again once all of this is so. Every other answer goes through the output of the shell, and a
+# handler that runs before Bash has put that back would print to Codebook.
 __codebook_pause='__codebook_report "$@"
-while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
+while case $__codebook_flags in *a*) builtin set -a ;; esac
+  case $__codebook_command in
+    ready) __codebook_say_status 210<>"/dev/tcp/127.0.0.1/$__codebook_port" ;;
+    *) __codebook_say_status ;;
+  esac
+  builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
   builtin set +a
   __codebook_command=${__codebook_reply[0]%/}
   case $__codebook_command in
@@ -150,6 +158,7 @@ while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_stat
       __codebook_mask uncover
       builtin printf "\0%s\0" "$__codebook_is_masked" >&211 ;;
     names|get*|element*) __codebook_answer ;;
+    ready) ;;
     *) builtin break ;;
   esac
 done
