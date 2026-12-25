@@ -80,8 +80,8 @@ test('two requests of the window with the same method and URL are attributed to 
   )
 })
 
-// Value: protects=DX-5 an API-route hit with no browser request is resumed after the bounded wait, and the run then ends SERVER_STOP_NOT_REACHED with details.apiRoute, the resumed hits and the module-scope and unclassified possibilities; fails_when=the hit is published, the failure names a route handler, or the DX-5 sentence is missing; no_claim=the 20 s bound in real time (the harness clock stands for it; the 1000 ms wait for the browser request runs in real time)
-test('an API-route hit with no browser request is resumed and the run ends SERVER_STOP_NOT_REACHED naming the API route', async (context) => {
+// Value: protects=DX-5 an API-route hit with no browser request is resumed after the bounded wait, and the run then goes on and names the stop as not reached with its apiRoute, the resumed hits and the module-scope and unclassified possibilities; fails_when=the hit is published, the failure names a route handler, or the DX-5 sentence is missing; no_claim=the 20 s bound in real time (the harness clock stands for it; the 1000 ms wait for the browser request runs in real time)
+test('an API-route hit with no browser request is resumed and the stop is named as not reached with its API route', async (context) => {
   // Arrange
   const harness = await apiRouteRunHarness(context)
   await harness.run.prepare()
@@ -96,23 +96,19 @@ test('an API-route hit with no browser request is resumed and the run ends SERVE
   )
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
-  const failure = JSON.parse(
-    JSON.stringify(harness.run.view().operationFailure),
-  )
+  const [stop] = JSON.parse(JSON.stringify(harness.run.view().stopsNotReached))
   assert.deepEqual(
     {
-      code: failure.code,
-      phase: failure.serverRender.phase,
-      stop: failure.serverRender.stop,
-      apiRoute: failure.serverRender.apiRoute,
-      routeHandler: failure.serverRender.routeHandler,
+      phase: stop.serverRender.phase,
+      stop: stop.serverRender.stop,
+      apiRoute: stop.serverRender.apiRoute,
+      routeHandler: stop.serverRender.routeHandler,
     },
     {
-      code: 'SERVER_STOP_NOT_REACHED',
       phase: 'after-operation',
       stop: 'src/pages/api/data.ts:1',
       apiRoute: {
@@ -123,7 +119,7 @@ test('an API-route hit with no browser request is resumed and the run ends SERVE
     },
   )
   assert.match(
-    harness.run.view().failures[0]!,
+    stop.reason,
     /A line outside the handler \(module scope\) never pauses for a request, and unclassified hits mean Codebook did not recognise Next's apiResolver as the caller\./,
   )
 })

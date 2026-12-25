@@ -42,7 +42,7 @@ function stoppedText(
  * @returns
  * - `Operation <k>/<m> · <title> · sending` or `… · paused in code` for the operation in flight
  * - `<m>/<m> sent · checking result` once the last input was acknowledged and its value checked
- * - `Done · <m> operations` when every operation is done
+ * - `Done · <m> operations` when every operation is done, or `Completed · declared result not seen` when the run ended without it
  * - `Stopped at operation <k> · <reason>` when the run failed or was stopped before that
  * - `undefined` for a run without operations and between two operations
  * @example
@@ -64,11 +64,23 @@ export function describeOperationStatus(
   // A failed run never reads Done: a final save that failed after every operation was done still names the last operation and why.
   if (failure || runState === 'failed')
     return stoppedText(failure, unfinished?.index ?? total)
-  if (!unfinished)
-    return `Done · ${total} ${total === 1 ? 'operation' : 'operations'}`
+  if (!unfinished) return finishedText(operations)
   // A run stopped before its end names where it stopped.
   if (runState === 'stopped') return stoppedText(failure, unfinished.index)
   return inFlightText(unfinished, total, runState)
+}
+
+/**
+ * Words the end of a run whose every operation is done: only a verified result reads `Done`.
+ * @param operations - The run's records, at least one.
+ * @returns `Done · <m> operations`, or that everything was sent and the declared result was not seen.
+ * @example finishedText([{ ...record, afterNotMet: '…' }]) // => 'Completed · declared result not seen'
+ */
+function finishedText(operations: readonly OperationRecord[]): string {
+  const total = operations.length
+  return operations.at(-1)?.afterNotMet === undefined
+    ? `Done · ${total} ${total === 1 ? 'operation' : 'operations'}`
+    : 'Completed · declared result not seen'
 }
 
 /**

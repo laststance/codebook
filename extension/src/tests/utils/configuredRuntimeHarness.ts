@@ -39,6 +39,7 @@ import {
 import { CdpRequestTimeoutError } from '../../runtimeSupport/utils/cdpRequestTimeoutError'
 import { describeWithheldImage } from '../../runtimeSupport/utils/describeWithheldImage'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
+import { UnpaintedApplicationError } from '../../runtimeSupport/utils/unpaintedApplicationError'
 import { WaitTimeoutError } from '../../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 import { citationContext } from '../../utils/citationContext'
@@ -487,6 +488,8 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
+    /** The capture phases whose picture the Application pane does not paint in time, as while the editor window is minimized. */
+    unpaintedPhases?: readonly string[]
     /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails, `'unanswered'` for a read the page never answers (it fails at the client's bound). Unset, the read gets the answer of any other expression, which is no list. */
     pagePaints?: readonly string[] | 'refused' | 'unanswered'
     /** What becomes of the document a server stop's paint read is bound to: `'new-document'` makes the main frame hold another document from the first timed-out screenshot on, while the isolated world made before it still answers (so only the second identity read can tell); `'committed-before-first-read'` makes the main frame hold another document from the first `Page.getFrameTree` on, whose commit event has not reached the run yet, as a document whose response headers were in transit when the server paused commits during the inspection (so every later read names it); `'world-lost'` makes every read in an isolated world fail, as a world whose document went away does; `'world-refused'` makes `Page.createIsolatedWorld` fail; `'world-without-id'` makes `Page.createIsolatedWorld` answer without an `executionContextId`, as an incomplete answer of a debugger's proxy does; `'frame-tree-without-frame'` makes `Page.getFrameTree` answer `{}`, as another incomplete answer does. Unset, the document stays and its world answers. */
@@ -514,6 +517,8 @@ export async function configuredRuntimeHarness(
       stopParticipants?: Participant[]
       /** The controls the stand-in page reports, by selector. */
       controls?: Record<string, FakeControl>
+      /** Selectors of text and choose operations that match nothing on the stand-in page, as a guessed one does. */
+      missingControls?: readonly string[]
       /** Selectors whose text the page reads back differently after the insert, as a control that rewrites its value does. */
       failValueCheck?: string[]
       /** The reason the page gives when a text's value check fails, in place of the default; a page may quote what it holds. */
@@ -921,6 +926,7 @@ export async function configuredRuntimeHarness(
   const clock = createManualClock()
   let requestSequence = 0
   const bindingWaitBudgetsMs: (number | undefined)[] = []
+  let heldBindingWait: Promise<void> | undefined
   const navigations: string[] = []
   // Every expression the run evaluated in the owned page, in order.
   const evaluatedExpressions: string[] = []
@@ -1347,6 +1353,8 @@ export async function configuredRuntimeHarness(
               laterStopBinding?.line ??
                 (requestedLater ? requestedLater.line + 1 : undefined),
             )
+          // A version 3 input that runs past the line is answered at once, as after {@link suppressInputPause}.
+          else if (operationsOption) inputResolve()
         } else inputResolve()
         return {}
       }
@@ -1896,11 +1904,11 @@ export async function configuredRuntimeHarness(
         const quoted = /\)\(("(?:[^"\\]|\\.)*"),\[/.exec(
           parameters.expression,
         )?.[1]
+        const selector: string = quoted ? JSON.parse(quoted) : ''
+        if (operationsOption?.missingControls?.includes(selector))
+          return { result: { type: 'undefined' } }
         return {
-          result: {
-            subtype: 'node',
-            objectId: `control:${quoted ? JSON.parse(quoted) : ''}`,
-          },
+          result: { subtype: 'node', objectId: `control:${selector}` },
         }
       }
       if (method === 'Runtime.callFunctionOn') {
@@ -2751,6 +2759,8 @@ export async function configuredRuntimeHarness(
                 releaseCapture = resolve
               })
             }
+            if (options.unpaintedPhases?.includes(phase))
+              throw new UnpaintedApplicationError(3)
             if (phase === rejectedCapture) return undefined
             return {
               epoch: 'test',
@@ -3117,10 +3127,29 @@ export async function configuredRuntimeHarness(
           ) {
             // The wait ends at once here, so the budget the run asked for is kept for the test to read.
             bindingWaitBudgetsMs.push(timeoutMs)
+            // A test that holds the wait lets the run's own time pass first.
+            if (heldBindingWait) await heldBindingWait
             signal?.throwIfAborted()
             await read()
             signal?.throwIfAborted()
             return waitUntil(read, description, 0, signal)
+          }
+          // A test that lets an operation's own after conditions never hold does not wait the real 20 s for it: the wait reads once and then times out by the real contract.
+          if (
+            operationAfterFailures.size > 0 &&
+            description.startsWith("the operation's after conditions")
+          ) {
+            const value = await read()
+            return value || waitUntil(read, description, 0, signal)
+          }
+          // The same for the result conditions of a run with operations, which ends without them instead of at its deadline.
+          if (
+            afterFailure &&
+            operationsOption?.operations.length &&
+            description.startsWith('configured after conditions')
+          ) {
+            const value = await read()
+            return value || waitUntil(read, description, 0, signal)
           }
           if (sourceBoundWait.holds(description))
             return sourceBoundWait.wait(read, description, signal)
@@ -3662,6 +3691,14 @@ export async function configuredRuntimeHarness(
     rejectBreakpointBinding(): void {
       rejectBinding = true
     },
+    /** Keeps each binding wait that {@link rejectBreakpointBinding} ends open until the returned function is called, so a test can let the run's time pass while the debugger still has not placed the stop. @example const endWait = harness.holdBindingWait(); harness.advance(20_000); endWait() */
+    holdBindingWait(): () => void {
+      let endWait = (): void => undefined
+      heldBindingWait = new Promise<void>((resolve) => {
+        endWait = resolve
+      })
+      return endWait
+    },
     /** Makes the editor answer every owned breakpoint's binding verified with its line and no column. @example harness.answerBindingWithoutColumn() */
     answerBindingWithoutColumn(): void {
       isBindingAnsweredWithoutColumn = true
@@ -3736,6 +3773,11 @@ export async function configuredRuntimeHarness(
     /** Lets the input run past its declared stop's line without a pause, as a handler that skips that line does: a version 1 or 2 click stays unanswered, a version 3 input is answered at once. @example harness.suppressInputPause() */
     suppressInputPause(): void {
       emitInputPause = false
+    },
+    /** Lets later inputs pause at their declared stop again after {@link suppressInputPause}, past the stops the page ran by meanwhile. @example harness.allowInputPause(1) */
+    allowInputPause(stopsRunPast: number): void {
+      emitInputPause = true
+      stopCount += stopsRunPast
     },
     /** Makes the pause of a version 3 input at its declared stop reach the run from the runtime alone, with no debugger `stopped`, as a debugger that never announces that stop does; the input stays unanswered. @example harness.withholdInputStopAnnouncement() */
     withholdInputStopAnnouncement(): void {

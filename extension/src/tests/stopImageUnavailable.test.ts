@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { imageTimeoutMs } from '../utils/imageTimeoutMs'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import {
@@ -124,8 +125,8 @@ test('a later stop whose image times out keeps the earlier captured stop image a
   assert.equal(view.finalOutcome, 'partial')
 })
 
-// protects=only a stop's image may be missing: a screenshot of no stop (the result image after the last continue) that times out still fails the run with the client's timeout; fails_when=the after image's timeout is swallowed and the run reads completed without its result image; no_claim=which phases a real page leaves unanswered
-test('a result image that times out still fails the run', async (context) => {
+// protects=the learner's answer when the page is too slow for its last picture: the result conditions were read and held; fails_when=the run ends as failed, or completes without saying that the picture of its result is missing; no_claim=which phases a real page leaves unanswered
+test('a run whose page answers the picture of the result too late completes with its verified result, partial, and says which moment is not recorded', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, [], {
     timedOutScreenshots: [3],
@@ -139,16 +140,76 @@ test('a result image that times out still fails the run', async (context) => {
     'the stop of the Show more click',
   )
   // Act
-  await run.continue('browser', stop.pause).catch(() => undefined)
-  await waitUntil(() => run.view().failures.length > 0, 'the run failed')
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the result')
+  await run.stop()
   // Assert
   const view = run.view()
-  assert.match(
-    view.failures.join('; '),
-    /CDP Page\.captureScreenshot timed out/,
-  )
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(view.operation?.afterVerified, true)
   assert.equal(view.captures.after?.status, 'failed')
+  assert.deepEqual(plain(view.unmetDeclarations), [
+    'The page drew no picture of the result within 10 s, so that moment is not recorded; the result conditions held all the same, and the run ends partial.',
+  ])
   assert.equal(view.snapshotCaptures?.[stop.id]?.status, 'captured')
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// protects=the run of a learner whose editor window is minimized or whose computer is busy: the picture is taken, only the Application pane did not show it; fails_when=an unpainted pane ends the run, or the picture counts as shown; seam=fake
+test('a run whose Application pane paints no picture in time goes on to its result and counts none of them as shown', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    unpaintedPhases: ['before', 'paused-browser', 'after'],
+    operations: { operations: [showMore], stopOperations: [1] },
+  })
+  const { run } = harness
+  // Act
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop of the Show more click',
+  )
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the result')
+  await run.stop()
+  // Assert
+  const view = run.view()
+  assert.deepEqual(plain(view.failures), [])
+  const notShown =
+    "The page's picture of this moment was taken, but the Application pane showed none within 3 s, so Codebook does not count it as shown; the run goes on and ends partial. Keep the editor window and the Application pane visible."
+  assert.deepEqual(plain(view.unmetDeclarations), [notShown, notShown])
+  assert.equal(view.snapshotCaptures?.[stop.id]?.status, 'failed')
+  assert.equal(view.finalOutcome, 'partial')
+})
+
+// protects=the learner's question on a busy computer: the first picture of a page took longer than its limit and the whole run ended before the first operation (Solid's todos, 2026-12-26); fails_when=a late first picture fails the preparation, or the run claims to be complete; seam=fake
+test('a run whose page answers its first picture too late still sends its operation, pauses and reaches its result, partial', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    timedOutScreenshots: [1],
+    operations: { operations: [showMore], stopOperations: [1] },
+  })
+  const { run } = harness
+  // Act
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop of the Show more click',
+  )
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the result')
+  await run.stop()
+  // Assert
+  const view = run.view()
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(view.captures.before?.status, 'failed')
+  assert.equal(view.captures.after?.status, 'captured')
+  assert.deepEqual(plain(view.unmetDeclarations), [
+    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on and ends partial.',
+  ])
+  assert.equal(view.finalOutcome, 'partial')
 })
 
 // protects=decision D3 (Cycle 0095, C94-L3): a server stop whose page draws no image within the 3 s bound keeps its committed source and values, its image reads failed with the server-stop sentence, and the run goes on instead of ending; fails_when=the timeout ends the run ("CDP Page.captureScreenshot timed out"), the snapshot or its values are lost, or the capture lacks the unavailable sentence; why_changed=this test pinned the old rule that a server stop's image timeout fails the run, which ended 2 of 2 Cursor runs on 2026-11-07; no_claim=a real Next server or Cursor's page (the stand-in page leaves the server stop's screenshot unanswered)
@@ -663,4 +724,12 @@ test('the run resource and the inspection resource of a not-drawn server stop ca
   assert.equal(observation.pageDrawn, false)
   assert.ok('text' in inspection)
   assert.equal(JSON.parse(JSON.parse(inspection.text).content).pageDrawn, false)
+})
+
+// Protects from: a page on a busy computer losing its first or last picture after 3 s although it would answer, and a paused page that never answers holding the learner for longer than that.
+test('a running page has 10 s for the first and the last picture, a page at a stop 3 s', () => {
+  assert.deepEqual(
+    ['before', 'paused-browser', 'paused-server', 'after'].map(imageTimeoutMs),
+    [10_000, 3_000, 3_000, 10_000],
+  )
 })

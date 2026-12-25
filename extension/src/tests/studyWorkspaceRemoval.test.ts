@@ -4750,9 +4750,9 @@ test('a saved study in a newer format is listed with its note, adds no storage e
     await writeFile(
       join(
         harness.reader.inspect().libraryDirectory!,
-        `${study.id}.study.v31.json`,
+        `${study.id}.study.v32.json`,
       ),
-      JSON.stringify({ ...study, version: 31 }),
+      JSON.stringify({ ...study, version: 32 }),
     )
     await harness.reader.action('retry')
     // Act
@@ -4769,7 +4769,7 @@ test('a saved study in a newer format is listed with its note, adds no storage e
         [
           study.id,
           'newer',
-          'This study was saved in format 31 by a newer Codebook; this Codebook reads formats up to 30. Update the extension to open it. The study is kept as it is.',
+          'This study was saved in format 32 by a newer Codebook; this Codebook reads formats up to 31. Update the extension to open it. The study is kept as it is.',
         ],
       ],
     )
@@ -4805,9 +4805,9 @@ test('a reader that starts with a study of a newer Codebook as its newest entry 
     await writeFile(
       join(
         harness.reader.inspect().libraryDirectory!,
-        `${savedAgainByNewer.id}.study.v31.json`,
+        `${savedAgainByNewer.id}.study.v32.json`,
       ),
-      JSON.stringify({ ...savedAgainByNewer, version: 31 }),
+      JSON.stringify({ ...savedAgainByNewer, version: 32 }),
     )
     const restarted = harness.createReader()
     try {

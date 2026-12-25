@@ -17,6 +17,7 @@ import {
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
   type PressRefusalReason,
+  UNMET_DECLARATION_MINIMUM_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
@@ -266,6 +267,25 @@ export function operationsHelp() {
         'The chat knows the first operation took effect only when the run resource shows operations[0].state done with ack yes, valueCheck passed or n/a and, if you claim its result, effect after-verified. A receipt or a ready state is not that evidence. The whole flow succeeded when every operation reads done and observed.afterVerified is true.',
       stops:
         "Every stop declares afterOperation, the one-based operation after whose input the stop is armed; Codebook arms a stop only in its operation's turn. The declared stops stay in order and afterOperation never decreases from one to the next.",
+      goesOnWithout: {
+        minimumApi: UNMET_DECLARATION_MINIMUM_API,
+        summary: `From API ${UNMET_DECLARATION_MINIMUM_API} the run goes on without what you declared and it did not get. unmetDeclarations in the run resource holds one sentence for each; tell the learner each one. finalOutcome is then partial, and the summary of the result can still be saved.`,
+        requiredValue:
+          "A required value that cannot be read (a getter, a reactive store's proxy, a name the stop does not hold): the stop stays paused with its other values, and unavailableValues of its inspection says why. Explain the stop with what it has and continue. reportedByProxy lists, by index, the declared values a proxy reported for its own property; Codebook did not run its get trap.",
+        after:
+          'The own after of an operation before the last did not hold in 20 s: operations[i] is done with afterNotMet, and the run is ready. The operation is not sent again and its effect is not proven. Go on only when the next operation does not need that effect; otherwise stop the run. A key may then have been ignored: read the handler of the app.',
+        stop: 'A stop its operation did not reach in 20 s, while nothing was paused: stopsNotReached names it with the reason, the run checks the after of the operation and, after the last one, records the final screen. That the line did not run is often the answer. Say only that it did not run in this time, never that it cannot run.',
+        result:
+          'The declared result (the run-level after, or the own after of the last operation) was not seen in 20 s: the run takes its last picture and reads completed with finalOutcome not-demonstrated and operationStatus Completed · declared result not seen, a continuation answers next result-not-seen, and afterNotMet of the last operation says what did not hold. The app may have refused the change, or the condition was a wrong guess. Look at the last picture (captures, phase after), tell the learner what the page shows instead, and save the summary as saveLearningSummary says. Never claim the result, and do not start again unasked. OPERATION_AFTER_NOT_MET stays for a run without operations and for one where something was still paused.',
+        picture:
+          'A picture the page or the Application pane delivered too late (a busy computer): captures[].error says which moment has none, and the run goes on. Without the picture of the result there is no terminalReference; saveLearningSummary then says how to write the last step.',
+        refusedOperation:
+          'An operation refused for its selector before anything was sent (no unique usable control, a covered one, or a key that would go to a text field): the run stays ready and operationRefused says why. Do not start a new run: call codebook_action repository-operation with a new key and correctedSelector, the selector of the control the operation is meant for; its kind, title, text, option and key stay as declared. A wrong option, a condition that already holds, a secret and a run with the saved session still end the run.',
+      },
+      drawnControls: {
+        minimumApi: UNMET_DECLARATION_MINIMUM_API,
+        rule: 'Many design systems lay the real check box, switch or select over or under their own drawing with opacity 0. Name the real control (input.toggle): Codebook operates it, and a visible condition on it holds, when it has a box, is enabled, is not hidden by display or visibility, and a click at its middle meets it or its own label. conditionNotes says that the control itself is transparent. A transparent message is not visible, and no secret goes to a transparent field.',
+      },
       recordedStops: {
         minimumApi: '1.43',
         field:
@@ -289,7 +309,7 @@ export function operationsHelp() {
         'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A custom select (shadcn, Base UI and the like) is no native select: drive it with click operations, one to open it and one for its option.',
         'click: { kind: "click", title, selector } presses the one visible enabled target at its centre.',
       ],
-      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation answers INPUT_NOT_ACCEPTED and nothing is sent. An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
       fieldStates:
         'In a condition\'s selector [value="…"], [checked] and [selected] ask what a form field holds now, not its HTML attribute (API 1.63), and conditionNotes in the run resource names each condition compared so. A field that reads as a secret (type password, or its name, id or autocomplete) is never compared. A condition of kind attribute reads the attribute itself, which typing does not change.',
       afterOperation:
@@ -360,13 +380,13 @@ export function operationsHelp() {
       afterRequired:
         "A press that is not the last operation must declare its own after: a condition only the opened UI satisfies, derived from the app's own source. Omitting it is INVALID_CONFIGURATION at start, naming operations[i].after. For the last press the run-level after applies. A condition that already holds before the key proves nothing, and the press is refused with press-after-already-holds.",
       ignoredKey:
-        "OPERATION_AFTER_NOT_MET on a press means the page did not show the effect (wrong key, focus elsewhere, a handler that tests another property, a handler guard): re-read the handler and fix the press, not the operation after it. A pause that begins between Codebook's check and the key can lose the key; after is the proof that the key worked.",
+        "A press whose after does not hold (operations[i].afterNotMet) means the page did not show the effect (wrong key, focus elsewhere, a handler that tests another property, a handler guard): re-read the handler and fix the press, not the operation after it. A pause that begins between Codebook's check and the key can lose the key; after is the proof that the key worked.",
       refusals: {
         anchor: 'codebook://help/repository-browser#press-refusals',
         code: 'INPUT_NOT_ACCEPTED',
         sent: 'not-sent',
         meaning:
-          'Each refusal is an INPUT_NOT_ACCEPTED error with sent "not-sent". operationFailure.reason is one of the reasons below and operationFailure.path is the field to fix. The message names the element by tag, type, id and name only, never a value or text.',
+          'Each refusal is an INPUT_NOT_ACCEPTED error with sent "not-sent". operationFailure.reason is one of the reasons below and operationFailure.path is the field to fix; when another selector settles it, both stand in operationRefused instead and the run stays ready for the corrected operation (API 1.68, goesOnWithout.refusedOperation). The message names the element by tag, type, id and name only, never a value or text.',
         reasons: Object.fromEntries(
           OPERATION_PRESS_REASONS.map((reason) => [
             reason,
@@ -377,7 +397,7 @@ export function operationsHelp() {
           'A press sent while the page is paused fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.',
       },
       recovery:
-        'An invalid declaration (rejected at start, nothing sent) is repaired with one corrected codebook_start. After a refusal or a failure once earlier operations were sent, sideEffects reads unknown: tell the learner what ran and the exact fix, and run the flow again only when the learner asks.',
+        'An invalid declaration (rejected at start, nothing sent) is repaired with one corrected codebook_start. While the run resource shows operationRefused, send the operation corrected in the same run. After another refusal or a failure once earlier operations were sent, sideEffects reads unknown: tell the learner what ran and the exact fix, and run the flow again only when the learner asks.',
       limits: [
         `One key per press operation, within the ${REPOSITORY_OPERATION_LIMIT}-operation limit.`,
         'Page only: not an operating-system, browser or editor shortcut, and not a browser-native popup such as an open select list (use choose or click).',

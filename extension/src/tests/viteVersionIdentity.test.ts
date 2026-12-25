@@ -86,7 +86,7 @@ async function runOnce(context: TestContext, adapter?: 'vite-dev') {
   const record = service.record(receipt)
   harness.observeRecording(() => createRecordingObserver(record))
   await record.preparation
-  harness.requireUnavailableValue()
+  harness.rejectCapture('paused-browser')
   service.action({ ...receipt, key: 'one', action: 'repository-click' })
   await waitUntil(
     () => harness.run.view().status === 'failed',

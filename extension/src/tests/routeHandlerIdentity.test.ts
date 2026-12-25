@@ -146,8 +146,8 @@ test("a GET handler hit naming the stop's own breakpoint id is resumed and the P
   )
 })
 
-// Value: protects=identity contract a hit with no browser request (the server fetching its own API) is resumed after the bounded wait, counted per reason, and the run then ends SERVER_STOP_NOT_REACHED with details.routeHandler and the resumed hits; fails_when=the hit is published, or the failure lacks the route, the reason or the count; no_claim=the 20 s not-reached bound in real time (the harness clock stands for it; the 1000 ms wait for the browser request runs in real time)
-test('a route-handler hit with no browser request is resumed and the run ends SERVER_STOP_NOT_REACHED naming the route and the resumed hit', async (context) => {
+// Value: protects=identity contract a hit with no browser request (the server fetching its own API) is resumed after the bounded wait, counted per reason, and the run then goes on and names the stop as not reached with its route and the resumed hits; fails_when=the hit is published, or the failure lacks the route, the reason or the count; no_claim=the 20 s not-reached bound in real time (the harness clock stands for it; the 1000 ms wait for the browser request runs in real time)
+test('a route-handler hit with no browser request is resumed and the stop is named as not reached with its route and the resumed hit', async (context) => {
   // Arrange
   const harness = await routeHandlerRunHarness(context)
   await harness.run.prepare()
@@ -160,32 +160,26 @@ test('a route-handler hit with no browser request is resumed and the run ends SE
   )
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
-  const failure = JSON.parse(
-    JSON.stringify(harness.run.view().operationFailure),
-  )
+  const [stop] = JSON.parse(JSON.stringify(harness.run.view().stopsNotReached))
   assert.deepEqual(
     {
-      code: failure.code,
-      phase: failure.serverRender.phase,
-      stop: failure.serverRender.stop,
-      routeHandler: failure.serverRender.routeHandler,
-      operationIndex: failure.operationIndex,
-      sent: failure.sent,
+      phase: stop.serverRender.phase,
+      stop: stop.serverRender.stop,
+      routeHandler: stop.serverRender.routeHandler,
+      afterOperation: stop.afterOperation,
     },
     {
-      code: 'SERVER_STOP_NOT_REACHED',
       phase: 'after-operation',
       stop: 'app/api/todos/route.ts:1',
       routeHandler: {
         route: '/api/todos',
         resumedHits: [{ reason: 'no-browser-request', count: 1 }],
       },
-      operationIndex: 1,
-      sent: 'sent',
+      afterOperation: 1,
     },
   )
 })

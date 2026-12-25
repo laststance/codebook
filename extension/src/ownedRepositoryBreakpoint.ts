@@ -15,6 +15,7 @@ import {
   verifiedLineSchema,
   verifiedPlaceSchema,
 } from './utils/configuredBrowserRunHelpers'
+import { StopNotPlacedError } from './utils/stopNotPlacedError'
 
 export { verifiedLineSchema, verifiedPlaceSchema }
 
@@ -818,7 +819,7 @@ export class OwnedRepositoryBreakpoint {
       this.reportedPlace(session),
     ) ?? { line: answered.line }
     if (this.isAwayFromDeclared(bound))
-      throw new Error(
+      throw new StopNotPlacedError(
         boundElsewhereRefusalText(
           { line: this.line, column: this.column },
           bound,

@@ -206,3 +206,11 @@ test('the Study pane’s stylesheet states the rules of the pane controls’ hea
   // Assert
   assert.equal(occurrences, 1)
 })
+
+// Protects from: a learner reading only "Evidence not demonstrated" for a run that went to its end, with no word that its declared result was never seen.
+test('the Study pane has its own words for a run that completed without its declared result', () => {
+  assert.equal(
+    studyHtml('context').includes('Completed, declared result not seen'),
+    true,
+  )
+})

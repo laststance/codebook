@@ -16,8 +16,10 @@ import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
   controlReadinessSchema,
   isSecretControl,
+  isUndrawnSecretControl,
 } from './utils/isSecretControl'
 import { locateClickCentre } from './utils/locateClickCentre'
+import { withPointerAtMiddle } from './utils/pointerAtMiddleOf'
 import { inspectInput, selectInput } from './utils/prepareRepositoryInputs'
 import {
   buildInspectExtensionInputDeclaration,
@@ -439,7 +441,7 @@ class ClickExecution {
     const sendStep = phase === 'focus' ? this.sendEffectful : this.send
     const functionDeclaration = this.input.allowShadowDom
       ? buildInspectExtensionInputDeclaration()
-      : inspectInput.toString()
+      : withPointerAtMiddle(inspectInput)
     return readySchema.safeParse(
       (
         (await sendStep.call(this, 'Runtime.callFunctionOn', {
@@ -474,6 +476,15 @@ class ClickExecution {
         input.selector,
         index + 1,
         focused.data?.reason,
+      )
+    }
+    // The focus ran, but no text goes to a secret field the page does not draw itself.
+    if (isUndrawnSecretControl(focused.data.control)) {
+      this.progressState.inputEffects[index] = 'confirmed'
+      throw this.selectorFailure(
+        input.selector,
+        index + 1,
+        'input-not-editable',
       )
     }
     // A control the page did not describe counts as secret: its text is masked wherever it is kept.

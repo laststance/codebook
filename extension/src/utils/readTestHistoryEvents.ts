@@ -22,7 +22,7 @@ type LeanTestEvent = Record<string, unknown> & {
 }
 
 /**
- * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash, the attribution of one that counts by its timing ({@link testStopNotesOf}) and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0.
+ * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash, the attribution of one that counts by its timing ({@link testStopNotesOf}) and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0; both name the declared stops the run went on without right before them (`stopsNotReached`).
  * Called by {@link readTestEventsPage}; the whole entry (snapshot, frame, output tail) is {@link readTestEntryDetail}'s answer.
  * @param entry - A test journal entry whose output was masked again ({@link maskSavedOutputEntries}).
  * @returns The lean event; `undefined` for the storage-only `stops-unattributed` entry, which no step cites (the history's `nodeTest.captureMissing` names the withdrawal).
@@ -46,6 +46,9 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
         line: entry.source.line,
         sourceHash: entry.source.hash,
         ...testStopNotesOf(entry),
+        ...(entry.stopsNotReached && {
+          stopsNotReached: entry.stopsNotReached,
+        }),
         facts: maskSavedFacts(entry.facts),
       }
     case 'output':
@@ -59,6 +62,9 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
         ...(entry.reportStatus === undefined
           ? {}
           : { reportStatus: entry.reportStatus }),
+        ...(entry.stopsNotReached && {
+          stopsNotReached: entry.stopsNotReached,
+        }),
       }
     case 'stops-unattributed':
       // The run's withdrawal of its stops is no moment a step cites, as a server history's storage-only entries are not.

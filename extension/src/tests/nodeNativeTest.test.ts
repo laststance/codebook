@@ -136,7 +136,7 @@ test('schema accepts node-native on non-JSX JS/TS test files and rejects JSX/TSX
   }
 })
 
-test('history header version 4 belongs strictly to node-native, a raised version 6 to every runner, and v1 through v3 stay backward-compatible', () => {
+test('history header version 4 belongs strictly to node-native, a raised version 6 or 7 to every runner, and v1 through v3 stay backward-compatible', () => {
   // Arrange
   const vitestHeader = nodeTestHistoryHeader(WORKSPACE_KEY)
   const bunHeader = bunTestHistoryHeader(WORKSPACE_KEY)
@@ -151,14 +151,16 @@ test('history header version 4 belongs strictly to node-native, a raised version
       .success,
     true,
   )
-  // Any runner's header is raised to 6 for a fact older builds do not know.
+  // Any runner's header is raised to 6 for a fact older builds do not know, and to 7 for a declared stop the run went on without.
   for (const header of [vitestHeader, bunHeader, nativeHeader])
-    assert.equal(
-      nodeTestHistoryHeaderSchema.safeParse({ ...header, version: 6 }).success,
-      true,
-    )
+    for (const version of [6, 7])
+      assert.equal(
+        nodeTestHistoryHeaderSchema.safeParse({ ...header, version }).success,
+        true,
+        `version ${version}`,
+      )
   // Version 5 is a run's that declares nodeOptions.
-  for (const wrongVersion of [1, 2, 3, 5, 7]) {
+  for (const wrongVersion of [1, 2, 3, 5, 8]) {
     assert.equal(
       nodeTestHistoryHeaderSchema.safeParse({
         ...nativeHeader,

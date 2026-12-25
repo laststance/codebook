@@ -152,8 +152,8 @@ test('every inspections field of codebook_start describes once what a stop insid
   }
 })
 
-// Value: protects=a learner reading the packaged README learning what a stop inside a callback reads and that a run requiring an outer value the callback does not use ends with a failure that says so (Issue 429, Task 6 clause (a)); fails_when=the README's paragraph on what a stop reads loses either sentence; no_claim=the README's other clauses of Task 6, which serverRenderDocs.test.ts pins
-test('the packaged README says what a stop inside a callback reads and that a run requiring an outer value it does not use fails saying so', async () => {
+// Value: protects=a learner reading the packaged README learning what a stop inside a callback reads and that a run requiring an outer value the callback does not use goes on without it and says so (Issue 429, Task 6 clause (a)); fails_when=the README's paragraph on what a stop reads loses either sentence; no_claim=the README's other clauses of Task 6, which serverRenderDocs.test.ts pins
+test('the packaged README says what a stop inside a callback reads and that a stop requiring an outer value it does not use says so', async () => {
   // Arrange
   const readmePath = join(__dirname, '..', '..', 'README.md')
 
@@ -163,7 +163,7 @@ test('the packaged README says what a stop inside a callback reads and that a ru
   // Assert
   assert.equal(
     readme.includes(
-      "A stop inside a callback (a function passed to `map`, `forEach` or `then`, or an event handler) reads that callback's parameters, the bindings its own body declares and the names of the enclosing functions that the callback's own code uses, so an outer name the callback does not use can be unavailable there. When such a name is a required value, the run ends at that stop and its failure says so: require a name the callback uses, declare the outer value optional (`required:false`), or declare a stop on a line of the enclosing function for it.",
+      "A stop inside a callback (a function passed to `map`, `forEach` or `then`, or an event handler) reads that callback's parameters, the bindings its own body declares and the names of the enclosing functions that the callback's own code uses, so an outer name the callback does not use can be unavailable there. When such a name is a required value, the stop says so and the run goes on without it: require a name the callback uses, declare the outer value optional (`required:false`), or declare a stop on a line of the enclosing function for it.",
     ),
     true,
   )

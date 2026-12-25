@@ -345,6 +345,11 @@ export const domResultSchema = z.object({
   y: z.number().finite().optional(),
   failure: configuredDomFailureSchema.optional(),
   textReadings: configuredTextReadingsSchema.optional(),
+  // The `visible` conditions that held on a control the page draws with opacity 0, by index.
+  transparentConditions: z
+    .array(z.number().int().nonnegative())
+    .max(REPOSITORY_CONDITION_LIMIT)
+    .optional(),
   // The conditions compared with what a form field holds now, by index.
   liveConditions: z
     .array(z.number().int().nonnegative())

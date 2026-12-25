@@ -25,6 +25,7 @@ import {
   OPERATION_TIMES_MS,
 } from './utils/createOperationsStudy'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { withoutDeclaredResult } from './utils/unmetStudies'
 
 /** Reads the `operations` records of a decoded study as `<index>:<state>` words. @example statesOf(study) // => ['1:done', '2:done'] */
 function statesOf(study: ConfiguredStudy): string[] {
@@ -262,6 +263,31 @@ test('a later checkpoint may advance operation records but never rewrite a finis
   })
 })
 
+// Protects from: every later save of a run failing because one checkpoint was written while an operation was about to be sent that the run then refused unsent.
+test('a saved operation that was about to be sent may wait again, and one that was sent may not', () => {
+  // Arrange
+  const [first] = createOperationsStudy().operations!
+  const aboutToBeSent = {
+    ...first!,
+    atMs: undefined,
+    state: 'sending' as const,
+    ack: 'pending' as const,
+    valueCheck: 'pending' as const,
+    effect: 'pending' as const,
+  }
+  const waiting = { ...aboutToBeSent, state: 'not-run' as const }
+  // Act
+  const refusedUnsent = (): void =>
+    assertOperationRecordsAdvance([aboutToBeSent], [waiting])
+  const takenBack = (): void =>
+    assertOperationRecordsAdvance([{ ...aboutToBeSent, atMs: 900 }], [waiting])
+  // Assert
+  assert.doesNotThrow(refusedUnsent)
+  assert.throws(takenBack, {
+    message: 'Operation 1 moved backwards or changed after it was accepted.',
+  })
+})
+
 // protects=a checkpoint of a saved study cannot erase or step back operation records; fails_when=assertStudyCheckpoint stops comparing operations; no_claim=the library's file writes
 test('a checkpoint that steps an operation back from its accepted effect is refused', () => {
   // Arrange
@@ -350,8 +376,8 @@ test('a study saved in a format one above the readable one is listed, refused wi
   context.after(() => removeTestFolder(directory))
   const study = createOperationsStudy()
   const library = new LearningLibrary(directory, study.workspaceKey)
-  const futurePath = join(directory, `${study.id}.study.v31.json`)
-  const futureBytes = JSON.stringify({ ...study, version: 31 })
+  const futurePath = join(directory, `${study.id}.study.v32.json`)
+  const futureBytes = JSON.stringify({ ...study, version: 32 })
   await writeFile(futurePath, futureBytes)
   // Act
   const listed = await library.list()
@@ -361,11 +387,11 @@ test('a study saved in a format one above the readable one is listed, refused wi
   assert.equal(listed[0]?.format, 'newer')
   assert.equal(
     listed[0]?.reason,
-    'This study was saved in format 31 by a newer Codebook; this Codebook reads formats up to 30. Update the extension to open it. The study is kept as it is.',
+    'This study was saved in format 32 by a newer Codebook; this Codebook reads formats up to 31. Update the extension to open it. The study is kept as it is.',
   )
   await assert.rejects(read, {
     message:
-      'This study was saved in format 31 by a newer Codebook; this Codebook reads formats up to 30. Update the extension to open it. The study is kept as it is.',
+      'This study was saved in format 32 by a newer Codebook; this Codebook reads formats up to 31. Update the extension to open it. The study is kept as it is.',
   })
   assert.equal(await readFile(futurePath, 'utf8'), futureBytes)
 })
@@ -451,6 +477,28 @@ test('the recording context lists four operations with time and final effect, an
   assert.throws(() => validateRecordingContext(tampered, study.workspaceKey), {
     message: 'Recording context operations differ from the study.',
   })
+})
+
+// Protects from: a replay that marks an operation as done like a proven one although its declared result was never seen.
+test('the replay marks an operation whose declared result was not seen apart from a done one', () => {
+  // Arrange
+  const study = withoutDeclaredResult(createOperationsStudy())
+  const context = validateRecordingContext(
+    buildRecordingContext(
+      decodeConfiguredStudy(study, study.workspaceKey),
+      [],
+      1,
+      (text) => text,
+    ),
+    study.workspaceKey,
+  )
+  // Act
+  const marks = projectReplayOperations(context, { startMs: 0, endMs: 9000 })
+  // Assert
+  assert.deepEqual(
+    marks.map(({ state }) => state),
+    ['done', 'done', 'done', 'unseen'],
+  )
 })
 
 // protects=the replay row has one mark per operation with done, failed or pending drawn from the saved state, the times clamped into the recording, and none for a replay without operations; fails_when=a stopped run's marks read done, a time outside the recording is kept, or a v1 replay gets marks; no_claim=how the Study page draws a mark (Reader DOM check)

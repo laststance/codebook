@@ -418,6 +418,7 @@ import { isCollapsedEditorGroup } from './utils/isCollapsedEditorGroup'
 import { isCollapsedEditorLayout } from './utils/isCollapsedEditorLayout'
 import { isColumnExpandedByEditor } from './utils/isColumnExpandedByEditor'
 import { isCurrentRunRememberedWhileClosed } from './utils/isCurrentRunRememberedWhileClosed'
+import { isDeclaredResultNotSeen } from './utils/isDeclaredResultNotSeen'
 import { isDiffTabOfDocument } from './utils/isDiffTabOfDocument'
 import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
 import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
@@ -548,6 +549,7 @@ import {
 import { toPixelEditorLayout } from './utils/toPixelEditorLayout'
 import { unconfirmedWritersInLocalTime } from './utils/unconfirmedWritersInLocalTime'
 import { unmatchedByKey } from './utils/unmatchedByKey'
+import { unmetNoteOf } from './utils/unmetNoteOf'
 import { unreportedEditorFocusObstacle } from './utils/unreportedEditorFocusObstacle'
 import { unsavedHistoryLine } from './utils/unsavedHistoryLine'
 import { untilAborted } from './utils/untilAborted'
@@ -13877,6 +13879,8 @@ export class StudyWorkspace {
         links: browserReplay ? [] : study.links,
         historyOutcome,
         studyOutcome,
+        isResultNotSeen:
+          'operations' in study && isDeclaredResultNotSeen(study),
         // A Node (Script) or test replay shows its own library line elsewhere; the previously selected Vite study's line must not stay under its title.
         ...(selectedNodeHistory ? {} : libraryLineFieldOf(study)),
         recordingSave: selectedState
@@ -13949,6 +13953,10 @@ export class StudyWorkspace {
         ...apiRequestSentenceOf(observation),
         // A format 26/27 study (or format 28 layered over them) names the page requests observed by each moment, or says they were not recorded there.
         ...(study && pageRequestsNoteOf(observation, study)),
+        // A run that went on without something it had declared says so where it is missing (API 1.68).
+        ...(study &&
+          'configuration' in study &&
+          unmetNoteOf(observation, study)),
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),

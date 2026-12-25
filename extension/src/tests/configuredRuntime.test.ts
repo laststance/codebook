@@ -1778,7 +1778,7 @@ test('a later stop whose line never runs after the preceding continuation ends t
   assert.equal(run.view().finalOutcome, 'not-demonstrated')
 })
 
-test('missing required facts at the second position retain both histories without reusing prior pixels but cannot continue or complete', async (context) => {
+test('a second stop whose required value is missing retains both histories, continues and completes as partial', async (context) => {
   // Arrange
   const { run, commands, mouse } = await configuredRuntimeHarness(
     context,
@@ -1799,10 +1799,15 @@ test('missing required facts at the second position retain both histories withou
   )
   // Act
   await run.continue('browser', first.pause)
-  await waitUntil(
-    () => run.view().status === 'failed',
-    'second inspection failure',
+  const second = await waitUntil(
+    () =>
+      run.view().status === 'paused-browser'
+        ? run.view().snapshots[1]
+        : undefined,
+    'the second stop',
   )
+  await run.continue('browser', second.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the result')
   await run.stop()
   // Assert
   assert.equal(run.view().snapshots.length, 2)
@@ -1810,11 +1815,11 @@ test('missing required facts at the second position retain both histories withou
     run.view().snapshots[1]?.unavailableValues[0]?.path,
     'value:missing',
   )
-  assert.equal(run.view().captures['paused-browser']?.status, 'failed')
-  assert.equal(run.view().finalOutcome, 'not-demonstrated')
-  assert.equal(run.view().operation?.continuedPause?.generation, 1)
+  assert.equal(run.view().captures['paused-browser']?.status, 'captured')
+  assert.equal(run.view().finalOutcome, 'partial')
+  assert.equal(run.view().operation?.continuedPause?.generation, 2)
   assert.equal(run.view().participants.browser.pause, undefined)
-  assert.equal(commands.filter((command) => command === 'continue').length, 1)
+  assert.equal(commands.filter((command) => command === 'continue').length, 2)
   assert.equal(mouse.length, 2)
 })
 
@@ -3282,7 +3287,7 @@ test('a stop on the first line of a declaration over several lines is requested 
 })
 
 // Value: protects=a stop whose declaring statement goes on past its citation keeping today's behavior instead of a guessed place; fails_when=the stop is requested on a line inside the unfinished statement; why_new=Cycle 0045 review of N14d-15 (HIGH); seam=the runtime harness's adapter, which verifies a breakpoint on every line and pauses where it was requested, and answers the required value as unavailable
-test('a stop on a declaration whose statement does not end within its citation stays on its line and fails naming that line as the one to follow', async (context) => {
+test('a stop on a declaration whose statement does not end within its citation stays on its line and pauses naming that line as the one to follow', async (context) => {
   // Arrange: lines 1 to 3 declare nextTheme through a callback, but the citation ends on line 2, inside the statement.
   const {
     run,
@@ -3305,7 +3310,7 @@ test('a stop on a declaration whose statement does not end within its citation s
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required value missing',
   )
   await run.stop()
@@ -3323,13 +3328,13 @@ test('a stop on a declaration whose statement does not end within its citation s
     false,
   )
   assert.equal(
-    run.view().failures[0],
-    'Error: Required inspection value:nextTheme is unavailable; captured facts remain readable. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
 })
 
 // Value: protects=an agent whose stop declares its required binding on the last line of the citation that can pause learning that the stop must follow that line; fails_when=the run moves the stop past its citation, or the failure advises a later line without naming the declaring line it must follow; why_new=Cycle 0045 N14d-15 (DX-1 c): the advice "declare the stop on a later line" led the Cursor agent to an earlier line that declared its binding again; seam=the runtime harness's adapter, which answers the required value as unavailable
-test('a stop that requires a value its own line declares, with no later line of its citation that can pause, stays on its line and fails naming that line as the one to follow', async (context) => {
+test('a stop that requires a value its own line declares, with no later line of its citation that can pause, stays on its line and pauses naming that line as the one to follow', async (context) => {
   // Arrange: line 1 declares nextTheme; line 2 of the citation is blank and has no mapped position.
   const { run, breakpoints, requireUnavailableValue } =
     await configuredRuntimeHarness(context, undefined, [], {
@@ -3344,7 +3349,7 @@ test('a stop that requires a value its own line declares, with no later line of 
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required value missing',
   )
   await run.stop()
@@ -3362,8 +3367,8 @@ test('a stop that requires a value its own line declares, with no later line of 
     false,
   )
   assert.equal(
-    run.view().failures[0],
-    'Error: Required inspection value:nextTheme is unavailable; captured facts remain readable. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
 })
 
@@ -3492,7 +3497,7 @@ test('a click target that matches no element ends preparation saying so, with th
 })
 
 // Value: protects=an agent whose required inspection is a getter (an accessor property such as a fetch Response's status) learning why it was refused and how to recover instead of reading a bare unavailability; fails_when=the failure drops the getter explanation, the optional-inspection advice or the new-run instruction, or names the reason for a value that merely has no bounded primitive; no_claim=the real V8 refusal, which the native check observes
-test('a required inspection the debugger refuses as a possible side effect fails explaining the getter and how to declare a readable value', async (context) => {
+test('a required inspection the debugger refuses as a possible side effect pauses and explains that reading it runs code of the app', async (context) => {
   // Arrange: the stop's line only uses nextTheme, and reading it is refused with V8's side-effect EvalError, as under throwOnSideEffect.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     mappings: 'AAAA',
@@ -3507,14 +3512,14 @@ test('a required inspection the debugger refuses as a possible side effect fails
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required getter refused',
   )
   await run.stop()
   // Assert
   assert.equal(
-    run.view().failures[0],
-    "Error: Required inspection value:nextTheme is unavailable: Codebook reads values without side effects, and reading it runs a getter (an accessor property, such as a fetch Response's status or a Map's size), which the debugger refused. Declare it as an optional inspection (required: false) or choose a value the code holds in a variable or a plain property, then start one new run; the getter's value can be read in the native debugger state of this observation. Captured facts remain readable.",
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    "Required inspection value:nextTheme could not be read: reading it runs code of the app (a getter, such as a fetch Response's status or a Map's size, or a proxy, such as a reactive store), which Codebook never runs. The native debugger state of this stop shows the object it belongs to.",
   )
 })
 
@@ -3534,19 +3539,19 @@ test('a required inspection whose name the paused frame does not define is not t
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required plain throw refused',
   )
   await run.stop()
   // Assert
   assert.equal(
-    run.view().failures[0],
-    "Error: Required inspection value:nextTheme is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    "Required inspection value:nextTheme could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
 })
 
 // Value: protects=a chat that requires an outer value at a stop inside a callback whose code does not use it learning from the run's failure why the value is unavailable and what to require instead (Issue 429, criterion 2; Devin Local run 6f290e55 required value:revenue.length inside the revenue.map callback); fails_when=the run's failure reason ends after "readable." without the callback sentence, or the run does not pass the read's not-defined list to the failure's wording; no_claim=V8's real scope pruning: the stand-in debugger holds only the callback's names (month, as the frame of a real callback that never uses revenue does) and answers the read of revenue with V8's `ReferenceError: revenue is not defined`, its class and message, and the native check observes the real frame
-test('a run whose stop inside a callback requires an outer value the paused frame does not hold fails saying what a stop inside a callback reads', async (context) => {
+test('a run whose stop inside a callback requires an outer value the paused frame does not hold pauses and says what a stop inside a callback reads', async (context) => {
   // Arrange: the stop is inside the forEach callback on line 2 and requires revenue.length; the paused frame holds the callback's month but no revenue.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     mappings: 'AAAA;AACA;AACA',
@@ -3564,21 +3569,21 @@ test('a run whose stop inside a callback requires an outer value the paused fram
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required outer value missing inside the callback',
   )
   await run.stop()
 
   // Assert
   assert.equal(
-    run.view().failures[0],
-    "Error: Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    "Required inspection value:revenue.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
   assert.equal(run.view().finalOutcome, 'not-demonstrated')
 })
 
 // Cycle 0044 (0042-N11-3): red while a required value that the stopped line itself declares ended the run with "is unavailable" and no word about why.
-test('a required value that the stopped line itself declares fails saying that the line declares it and where to declare the stop instead', async (context) => {
+test('a required value that the stopped line itself declares pauses and says that the line declares it and where to declare the stop instead', async (context) => {
   // Arrange: the stop is on `const nextTheme = "dark";` and requires value:nextTheme, which has no value before that line runs.
   const { run, requireUnavailableValue } =
     await configuredRuntimeHarness(context)
@@ -3587,14 +3592,14 @@ test('a required value that the stopped line itself declares fails saying that t
   // Act
   run.action('one', 'repository-click')
   await waitUntil(
-    () => run.view().status === 'failed',
+    () => run.view().status === 'paused-browser',
     'required value missing',
   )
   await run.stop()
   // Assert
   assert.equal(
-    run.view().failures[0],
-    'Error: Required inspection value:nextTheme is unavailable; captured facts remain readable. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
+    run.view().snapshots[0]?.unavailableValues[0]?.reason,
+    'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
 })
 

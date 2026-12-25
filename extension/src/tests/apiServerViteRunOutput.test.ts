@@ -8,6 +8,7 @@ import { maskRunSecrets } from '../utils/maskRunSecrets'
 import {
   apiServerRunHarness,
   type ApiServerRunHarness,
+  scriptApiThread,
 } from './utils/apiServerRunHarness'
 import { realRunInService } from './utils/realRunInService'
 import { sendOperation } from './utils/routeHandlerRunHarness'
@@ -39,11 +40,17 @@ async function hostedViteRun(
 }
 
 /**
- * Moves the clock past the 20 s bound after the operation was sent, so the API stop is not reached and the operation fails while the API is alive.
+ * Moves the clock past the 20 s bound after the operation was sent, while the API process stands paused elsewhere, so the API stop is not reached and the operation fails while the API is alive.
+ * @param context - The test.
  * @param harness - The run's harness with operation 1 sent.
- * @example await failOperation(harness)
+ * @example await failOperation(context, harness)
  */
-async function failOperation(harness: ApiServerRunHarness): Promise<void> {
+async function failOperation(
+  context: TestContext,
+  harness: ApiServerRunHarness,
+): Promise<void> {
+  // An API process that stands paused cannot answer the page, so the run ends at the stop.
+  scriptApiThread(context, harness, { kind: 'paused', line: 9 })
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
     () => harness.run.view().failures.length > 0,
@@ -58,7 +65,7 @@ test('a failed operation in a vite-dev apiServer run carries details.apiOutputTa
   harness.fake.outputTail = `${INSPECTOR_BANNER}${DATABASE_DOWN}\n`
   await sendOperation(harness, 1)
   // Act
-  await failOperation(harness)
+  await failOperation(context, harness)
   // Assert
   const state = service.state(service.record(receipt))
   assert.deepEqual(
@@ -100,7 +107,7 @@ test('Node inspector banner lines never reach details.apiOutputTail or apiServer
   harness.fake.outputTail = `${INSPECTOR_BANNER}first line\nsecond line\n`
   await sendOperation(harness, 1)
   // Act
-  await failOperation(harness)
+  await failOperation(context, harness)
   // Assert
   const state = service.state(service.record(receipt))
   const detailsTail = (state.error?.details as { apiOutputTail?: string })
@@ -151,7 +158,7 @@ test('a learner secret typed after launch and split across two output chunks nev
     printed.push(chunk)
     await harness.fake.emitOutput(chunk)
   }
-  await failOperation(harness)
+  await failOperation(context, harness)
   // Assert
   const state = service.state(service.record(receipt))
   assert.deepEqual(
@@ -181,7 +188,7 @@ test('an env-file value of the app that the API prints is masked in outputTail a
   harness.fake.outputTail = 'connect failed for env-file-value-31\n'
   await sendOperation(harness, 1)
   // Act
-  await failOperation(harness)
+  await failOperation(context, harness)
   // Assert
   const state = service.state(service.record(receipt))
   assert.deepEqual(

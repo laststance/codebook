@@ -22,6 +22,7 @@ import {
   STATIC_PAGE_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
   SERVER_RENDER_STUDY_VERSION,
+  UNMET_DECLARATION_STUDY_VERSION,
   VITE_API_SERVER_STUDY_VERSION,
   VITE_LIBRARY_STUDY_VERSION,
   VITE_PACKAGE_ROOT_STUDY_VERSION,
@@ -261,10 +262,10 @@ export function studyFormatOfConfiguration(
 }
 
 /**
- * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22 or 24 to 30 study follows the rules of the format its configuration takes without the press.
+ * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22 or 24 to 31 study follows the rules of the format its configuration takes without the press.
  * Why it exists: formats 21 and 22 keep every fact the underlying run's format keeps (`apiRequest`, library facts, evidence rules); the sites that compare a study version with a specific format for such a rule ask here instead of reading `study.version`. Formats 26 to 28 keep the rules of their base format, whose configuration-derived rules are these too (formats 12 to 14 follow the rules of the Next format 8 or 9 they move from). Called by {@link evidenceFormatOfStudy}, {@link assertObservationFormatFields}, {@link observationOfFormat}, {@link captureStudy} and {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, or anything with its `version` and `configuration`.
- * @returns `study.version`, or for formats 21, 22 and 24 to 30 the format {@link studyFormatWithoutPress} gives its configuration.
+ * @returns `study.version`, or for formats 21, 22 and 24 to 31 the format {@link studyFormatWithoutPress} gives its configuration.
  * @example
  * studyRulesVersionOf({ version: 21, configuration: viteApiServerPressConfiguration }) // => 20
  * studyRulesVersionOf({ version: 26, configuration: expoApiServerConfiguration }) // => 19
@@ -383,11 +384,12 @@ function evidenceFormatBelowRedaction(
 }
 
 /**
- * Gives the format a save takes once its observations and optional format 28 redaction fields are known: {@link VITE_SERVER_STUDY_VERSION} for a configuration with a stop in the Vite dev server's own process ({@link declaresViteServerStop}), else {@link DEV_SERVER_STUDY_VERSION} for one that declares `devServer`, whatever the study holds, so the format never changes within its run; else {@link REDACTED_CITATION_STUDY_VERSION} when `hasFormat28` is true, else {@link evidenceFormatBelowRedaction}.
+ * Gives the format a save takes once its observations and optional format 28 redaction fields are known: {@link UNMET_DECLARATION_STUDY_VERSION} for a study that holds something the run did not get ({@link holdsUnmetDeclarations}); else {@link VITE_SERVER_STUDY_VERSION} for a configuration with a stop in the Vite dev server's own process ({@link declaresViteServerStop}), else {@link DEV_SERVER_STUDY_VERSION} for one that declares `devServer`, whatever the study holds, so the format never changes within its run; else {@link REDACTED_CITATION_STUDY_VERSION} when `hasFormat28` is true, else {@link evidenceFormatBelowRedaction}.
  * Called by {@link captureStudy} at every checkpoint.
  * @param configuration - The sealed configuration of the run.
  * @param observations - The observations saved so far.
  * @param hasFormat28 - Whether the study holds any Cycle 0172 format 28 redaction field.
+ * @param isUnmet - Whether the study holds any format 31 fact.
  * @returns The study format to write.
  * @example
  * studyFormatOfEvidence(rootServerStopConfiguration, [{ scope: 'module' }]) // => 12
@@ -401,7 +403,10 @@ export function studyFormatOfEvidence(
   configuration: ConfiguredStudy['configuration'],
   observations: readonly FormatEvidence[],
   hasFormat28 = false,
+  isUnmet = false,
 ): ConfiguredStudy['version'] {
+  // It wins over the configuration's own formats: it holds what the run did not get, which no earlier reader accepts.
+  if (isUnmet) return UNMET_DECLARATION_STUDY_VERSION
   if (declaresViteServerStop(configuration)) return VITE_SERVER_STUDY_VERSION
   if (declaresDevServer(configuration)) return DEV_SERVER_STUDY_VERSION
   return hasFormat28
@@ -410,10 +415,10 @@ export function studyFormatOfEvidence(
 }
 
 /**
- * Strips only format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), 29 ({@link DEV_SERVER_STUDY_VERSION}) or 30 ({@link VITE_SERVER_STUDY_VERSION}) down to the underlying format its observations and configuration select (formats 6 to 27, preserving formats 26 and 27).
- * Why it exists: formats 28 to 30 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
+ * Strips only format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), 29 ({@link DEV_SERVER_STUDY_VERSION}) 30 ({@link VITE_SERVER_STUDY_VERSION}) or 31 ({@link UNMET_DECLARATION_STUDY_VERSION}) down to the underlying format its observations and configuration select (formats 6 to 27, preserving formats 26 and 27).
+ * Why it exists: formats 28 to 31 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
  * @param study - The saved study, or anything with its `version`, `configuration` and `observations`.
- * @returns `study.version`, or for formats 28 to 30 the underlying format from 6 to 27.
+ * @returns `study.version`, or for formats 28 to 31 the underlying format from 6 to 27.
  * @example
  * effectiveEvidenceFormatOf({ version: 28, configuration: rootServerStopConfiguration, observations: [{ pageDrawn: false }] }) // => 27
  * effectiveEvidenceFormatOf({ version: 28, configuration: v2Configuration, observations: [] }) // => 6
@@ -425,10 +430,10 @@ export function effectiveEvidenceFormatOf(study: StudyEvidenceSubject): number {
 }
 
 /**
- * Gives a saved study's base format: its own format, except that a format 26 to 30 study's is the format the same study takes without the rank of its Vite server stop, its `devServer` declaration, format 28, `pageDrawn` and `pageRequests` ({@link baseFormatOfEvidence}).
- * Why it exists: formats 26 to 30 keep every field and rule of their base format, which configuration and observations decide (format 6 for versions 1 and 2; formats 7 to 25 for version 3), so the readers of those rules ask here instead of reading `study.version`. Called by {@link validateConfiguredStudyEvidence}, {@link assertObservationFormatFields} and {@link isCheckpointFormatKept}.
+ * Gives a saved study's base format: its own format, except that a format 26 to 31 study's is the format the same study takes without the rank of what the run did not get, its Vite server stop, its `devServer` declaration, format 28, `pageDrawn` and `pageRequests` ({@link baseFormatOfEvidence}).
+ * Why it exists: formats 26 to 31 keep every field and rule of their base format, which configuration and observations decide (format 6 for versions 1 and 2; formats 7 to 25 for version 3), so the readers of those rules ask here instead of reading `study.version`. Called by {@link validateConfiguredStudyEvidence}, {@link assertObservationFormatFields} and {@link isCheckpointFormatKept}.
  * @param study - The saved study, or anything with its `version`, `configuration` and `observations`.
- * @returns `study.version`, or for formats 26 to 30 a format from 6 to 25.
+ * @returns `study.version`, or for formats 26 to 31 a format from 6 to 25.
  * @example
  * baseStudyFormatOf({ version: 26, configuration: rootServerStopConfiguration, observations: [{ execution: 'route-handler', pageRequests: fact }] }) // => 13
  * baseStudyFormatOf({ version: 28, configuration: v2Configuration, observations: [] }) // => 6
@@ -443,11 +448,11 @@ export function baseStudyFormatOf(study: StudyEvidenceSubject): number {
 }
 
 /**
- * Says whether a later checkpoint may carry a different format than the one before it, because an observation or format 28 redaction field moved it ({@link studyFormatOfEvidence}): the move of a Next study from format 8 or 9 to 12/13/14, from any version 3 format 7 to 25 to 26, from 7 to 26 to 27, and from any format 6 to 27 to 28.
+ * Says whether a later checkpoint may carry a different format than the one before it, because an observation or format 28 redaction field moved it ({@link studyFormatOfEvidence}): the move of a Next study from format 8 or 9 to 12/13/14, from any version 3 format 7 to 25 to 26, from 7 to 26 to 27, from any format 6 to 27 to 28, and from any format 6 to 29 to 31.
  * Called by {@link isCheckpointFormatKept} for a study's outer format, effective evidence format and base format; every other format change of a saved study is refused.
  * @param prior - The format of the kept checkpoint.
  * @param next - The format of the checkpoint being saved.
- * @returns `true` for allowed forward evidence moves up to format 28.
+ * @returns `true` for allowed forward evidence moves.
  * @example
  * isEvidenceFormatMove(9, 12) // => true
  * isEvidenceFormatMove(13, 14) // => true
@@ -457,6 +462,12 @@ export function baseStudyFormatOf(study: StudyEvidenceSubject): number {
  * isEvidenceFormatMove(28, 27) // => false
  */
 export function isEvidenceFormatMove(prior: number, next: number): boolean {
+  // Every format moves to 31 at the checkpoint that holds the first thing the run did not get.
+  if (next === UNMET_DECLARATION_STUDY_VERSION)
+    return (
+      prior >= RECORDED_LOCATION_STUDY_VERSION &&
+      prior < UNMET_DECLARATION_STUDY_VERSION
+    )
   // Format 28 holds both version 1/2 (format 6) and version 3 (formats 7 to 27) studies once any format 28 redaction field appears.
   if (next === REDACTED_CITATION_STUDY_VERSION)
     return (

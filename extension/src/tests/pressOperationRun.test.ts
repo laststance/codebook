@@ -88,39 +88,57 @@ test('a stop inside the key handler keeps the press unacknowledged until it is c
   assert.equal(run.view().operations?.[0]?.ack, 'yes')
 })
 
-// Value: protects=D13: a key the page ignores leaves the press's own after unmet, and the run fails as OPERATION_AFTER_NOT_MET at that press, naming its title; fails_when=the run reports success, or the failure names another operation; no_claim=Chrome's rendering of the conditions (harness)
-test('an ignored key fails the run as OPERATION_AFTER_NOT_MET at the press with its title', async (context) => {
+// Protects from: a run that ends, or claims the effect, when the app ignored a key; the chat reads which condition did not hold and goes on or stops.
+test('an ignored key leaves the run ready for the next operation and names the condition that did not hold; as the last operation it ends the run without a verified result', async (context) => {
   // Arrange
-  const { run, suppressInputPause, advance } = await configuredRuntimeHarness(
-    context,
-    undefined,
-    [],
-    {
+  const ignoringKeys = (operations: RepositoryOperation[]) =>
+    configuredRuntimeHarness(context, undefined, [], {
       operations: {
-        operations: [open, palette, submit],
-        stopOperations: [3],
+        operations,
+        stopOperations: [operations.length],
         press: { dropKeys: true },
       },
-    },
-  )
-  await run.prepare()
-  // The declared stop is only the run's requirement: the page runs past it.
-  suppressInputPause()
-  run.action('op-1', OPERATION_ACTION)
-  await waitUntil(() => run.view().operations?.[0]?.state === 'done', 'op 1')
+    })
+  const between = await ignoringKeys([palette, submit])
+  const atTheEnd = await ignoringKeys([open, palette])
+  await between.run.prepare()
+  await atTheEnd.run.prepare()
+  between.failOperationAfterWith(1, {
+    conditionIndex: 0,
+    reason: 'selector-missing',
+  })
+  atTheEnd.failOperationAfterWith(2, {
+    conditionIndex: 0,
+    reason: 'selector-missing',
+  })
+  atTheEnd.suppressInputPause()
+
   // Act
-  run.action('op-2', OPERATION_ACTION)
-  await waitUntil(() => run.view().operations?.[1]?.ack === 'yes', 'the key')
-  advance(20_000)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
-  // Assert
-  const view = run.view()
-  assert.match(
-    view.failures[0] ?? '',
-    /^OPERATION_AFTER_NOT_MET: Operation 2 \(Open palette\) was sent/,
+  between.run.action('op-1', OPERATION_ACTION)
+  await waitUntil(() => between.run.view().status === 'ready', 'operation 1')
+  atTheEnd.run.action('op-1', OPERATION_ACTION)
+  await waitUntil(() => atTheEnd.run.view().status === 'ready', 'operation 1')
+  atTheEnd.run.action('op-2', OPERATION_ACTION)
+  await waitUntil(
+    () => atTheEnd.run.view().operations?.[1]?.ack === 'yes',
+    'the last key',
   )
-  assert.equal(view.operationFailure?.operationIndex, 2)
-  assert.equal(view.operationFailure?.sent, 'sent')
+  atTheEnd.advance(20_000)
+  await waitUntil(() => atTheEnd.run.view().status === 'completed', 'the end')
+
+  // Assert
+  const [press] = between.run.view().operations!
+  assert.equal(press?.state, 'done')
+  assert.equal(press?.effect, 'dispatched')
+  assert.match(
+    press?.afterNotMet ?? '',
+    /^Operation 1 \(Open palette\) was sent and acknowledged by the browser, but its own after did not hold, so the page may have ignored the key: /,
+  )
+  assert.match(
+    atTheEnd.run.view().operations?.[1]?.afterNotMet ?? '',
+    /^Operation 2 \(Open palette\) was sent and acknowledged by the browser, .*the page may have ignored the key: /,
+  )
+  assert.equal(atTheEnd.run.view().operation?.afterVerified, false)
 })
 
 // Value: protects=D30: a press whose own after already holds is refused before the key, because the result could not prove the key caused it; fails_when=the key is sent anyway or the refusal lacks the reason and path; no_claim=the page's real conditions (harness)
@@ -188,45 +206,124 @@ test('a completed press is recorded with no value check and its effect verified 
   })
 })
 
-// Value: protects=D24: the closed reason of a press refusal reaches the run's operationFailure and the error details an agent reads; fails_when=the reason is dropped on either path; no_claim=the MCP transport (service tests)
-test('the reason of a press refusal appears in the run failure and in the error details', async (context) => {
+/** The description of a focused text field, as the page gives it for a key without a selector. */
+const focusedSearchField = {
+  ready: true,
+  tagName: 'input',
+  type: 'text',
+  name: 'q',
+  id: 'q',
+  autocomplete: '',
+  isTextEntry: true,
+  isInFrame: false,
+  isFocused: true,
+}
+
+// Protects from: a chat that starts the whole run over because a Tab key without a selector would have gone to the text field it had just filled (Solid's todos, 2026-12-26).
+test('a key refused because it would go to a text field leaves the run open, and the same operation with the field as its corrected selector sends it once', async (context) => {
   // Arrange
-  const { run, suppressInputPause } = await configuredRuntimeHarness(
+  const { run, keys, suppressInputPause } = await configuredRuntimeHarness(
     context,
     undefined,
     [],
     {
       operations: {
-        operations: [palette],
-        stopOperations: [1],
-        press: {
-          focus: {
-            ready: true,
-            tagName: 'input',
-            type: 'text',
-            name: 'q',
-            id: 'q',
-            autocomplete: '',
-            isTextEntry: true,
-            isInFrame: false,
-            isFocused: true,
-          },
-        },
+        operations: [open, palette, submit],
+        stopOperations: [3],
+        press: { focus: focusedSearchField },
       },
     },
   )
   await run.prepare()
-  // The declared stop is only the run's requirement: the page runs past it.
   suppressInputPause()
+  run.action('op-1', OPERATION_ACTION)
+  await waitUntil(() => run.view().operations?.[0]?.state === 'done', 'op 1')
+
+  // Act
+  run.action('op-2', OPERATION_ACTION)
+  const refused = await waitUntil(
+    () => run.view().operationRefused,
+    'the refusal',
+  )
+  const waiting = run.view()
+  const keysAfterRefusal = keys.length
+  run.action('op-2b', OPERATION_ACTION, { correctedSelector: '#q' })
+  await waitUntil(() => run.view().operations?.[1]?.state === 'done', 'op 2')
+
+  // Assert
+  assert.deepEqual(plain(refused), {
+    operationIndex: 2,
+    code: 'INPUT_NOT_ACCEPTED',
+    reason: 'press-focus-in-text-entry',
+    path: 'operations[1]',
+    message:
+      'Operation 2 (Open palette) was not sent: the key would go to the focused <input type="text" id="q" name="q">, a text-entry control. Declare operations[1].selector as that control if the key is meant for it; otherwise add an earlier click on a non-text element to move focus away.',
+    sent: 'not-sent',
+    next: 'Nothing was sent and the run is ready for operation 2. Do not start a new run: call codebook_action with action repository-operation, a new key and correctedSelector, the selector of the control this operation is meant for. Everything else of the operation stays as declared. If no selector can do it, stop the run.',
+  })
+  assert.equal(waiting.status, 'ready')
+  assert.equal(waiting.nextAction, 'repository-operation')
+  assert.deepEqual(plain(waiting.failures), [])
+  assert.deepEqual(plain(waiting.operations?.[1]), {
+    index: 2,
+    kind: 'press',
+    title: 'Open palette',
+    state: 'not-run',
+    ack: 'pending',
+    valueCheck: 'n/a',
+    effect: 'pending',
+  })
+  assert.equal(keysAfterRefusal, 0)
+  assert.deepEqual(plain(keys), [
+    { type: 'keyDown', key: 'k' },
+    { type: 'keyUp', key: 'k' },
+  ])
+  assert.equal(run.view().operationRefused, undefined)
+  assert.equal(run.view().operations?.[1]?.correctedSelector, '#q')
+})
+
+// Protects from: a correction that sends an operation the run never refused somewhere else than the learner's chat declared it.
+test('a corrected selector is refused while no refused operation waits for one', async (context) => {
+  // Arrange
+  const { run, mouse } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    {
+      operations: { operations: [open, submit], stopOperations: [2] },
+    },
+  )
+  await run.prepare()
+
+  // Act and Assert
+  assert.throws(
+    () => run.action('op-1', OPERATION_ACTION, { correctedSelector: '#other' }),
+    { message: 'conflict: no refused operation waits for a correction' },
+  )
+  assert.equal(run.view().status, 'ready')
+  assert.equal(mouse.length, 0)
+})
+
+// Value: protects=D24: the closed reason of a press refusal reaches the run's operationFailure and the error details an agent reads; fails_when=the reason is dropped on either path; no_claim=the MCP transport (service tests)
+test('the reason of a press refusal that no selector settles appears in the run failure and in the error details', async (context) => {
+  // Arrange
+  const { run } = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [palette],
+      stopOperations: [1],
+      press: { afterHoldsFromStart: true },
+    },
+  })
+  await run.prepare()
   // Act
   run.action('op-1', OPERATION_ACTION)
   await waitUntil(() => run.view().status === 'failed', 'the refusal')
   // Assert
   const failure = run.view().operationFailure!
-  assert.equal(failure.reason, 'press-focus-in-text-entry')
+  assert.equal(failure.reason, 'press-after-already-holds')
   assert.equal(
     describeOperationFailureDetails(failure).reason,
-    'press-focus-in-text-entry',
+    'press-after-already-holds',
   )
 })
 

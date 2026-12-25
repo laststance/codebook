@@ -2399,8 +2399,8 @@ test('a Bun test whose report reads passed while Bun exits 1 is recorded as fail
   assert.equal(describeNodeTestResult(result), 'Test failed · exit code 1')
 })
 
-// protects=a Bun test's next declared stop whose breakpoint the adapter's news moves to another line while the run reads a refreshed pause's frame again, after the stop verified, is refused before Codebook resumes the test, naming both places; fails_when=the run sends continue on the verification it read before that wait, so the move is refused only after the test ran on past the previous stop; no_claim=when js-debug sends such news (a reloaded script, for example)
-test('a Bun test’s next stop that the debugger moves while a refreshed pause is read again is refused before the test is resumed', async (t) => {
+// protects=a Bun test's next declared stop whose breakpoint the adapter's news moves to another line while the run reads a refreshed pause's frame again, after the stop verified, is left out before Codebook resumes the test, naming both places; fails_when=the run sends continue on the verification it read before that wait, so the move is refused only after the test ran on past the previous stop; no_claim=when js-debug sends such news (a reloaded script, for example)
+test('a Bun test’s next stop that the debugger moves while a refreshed pause is read again is left out before the test is resumed', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -2410,18 +2410,23 @@ test('a Bun test’s next stop that the debugger moves while a refreshed pause i
   await harness.run.prepare()
 
   // Act
-  const failure = await rejectionOf(harness.run.advance())
+  const next = await harness.run.advance()
 
   // Assert
-  assert.equal(
-    messageOf(failure),
-    'Declared breakpoint 4:3 is bound at 6:3; this stop is captured on its declared line, so declare 6:3 or another statement.',
-  )
+  assert.equal(next, undefined)
+  assert.deepEqual(structuredClone(harness.run.stopsNotReached), [
+    {
+      declaredIndex: 1,
+      stop: 'packages/app/src/slug.ts:4',
+      reason:
+        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 4:3 is bound at 6:3; this stop is captured on its declared line, so declare 6:3 or another statement.',
+    },
+  ])
   assert.equal(harness.calls.includes('continue'), false)
 })
 
-// protects=a Bun test's next declared stop whose verified breakpoint the adapter's news withdraws while the run reads a refreshed pause's frame again is refused with the unbound-stop sentence of a later stop before Codebook resumes the test; fails_when=the run resumes the test on a stop the debugger no longer verifies (on Bun it never binds again, so the test runs past it without the promised pause); no_claim=why js-debug withdraws a binding
-test('a Bun test’s next stop whose binding the debugger withdraws while a refreshed pause is read again is refused as unbound, without a resume', async (t) => {
+// protects=a Bun test's next declared stop whose verified breakpoint the adapter's news withdraws while the run reads a refreshed pause's frame again is left out with the unbound-stop sentence of a later stop before Codebook resumes the test; fails_when=the run resumes the test on a stop the debugger no longer verifies (on Bun it never binds again, so the test runs past it without the promised pause); no_claim=why js-debug withdraws a binding
+test('a Bun test’s next stop whose binding the debugger withdraws while a refreshed pause is read again is left out as unbound, without a resume', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -2431,18 +2436,23 @@ test('a Bun test’s next stop whose binding the debugger withdraws while a refr
   await harness.run.prepare()
 
   // Act
-  const failure = await rejectionOf(harness.run.advance())
+  const next = await harness.run.advance()
 
   // Assert
-  assert.equal(
-    messageOf(failure),
-    "Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at declared stop 1, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
-  )
+  assert.equal(next, undefined)
+  assert.deepEqual(structuredClone(harness.run.stopsNotReached), [
+    {
+      declaredIndex: 1,
+      stop: 'packages/app/src/slug.ts:4',
+      reason:
+        "The debugger could not place this stop, so the run went on without it. Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at an earlier declared stop. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads.",
+    },
+  ])
   assert.equal(harness.calls.includes('continue'), false)
 })
 
-// protects=a Bun test's second declared stop that the debugger never verifies while the test is paused at the first is refused with the test sentence that names that moment (the first stop's pause, when later stops are armed), and the test is not run on; fails_when=the sentence says the stop was armed once the test file had loaded, which is only the first stop's moment, or the run resumes the test past the first stop; no_claim=why js-debug leaves a line unverified (the help names the module-entry breakpoint and code loaded later)
-test('a Bun test’s second stop that never verifies during the first stop’s pause is refused naming that pause', async (t) => {
+// protects=a Bun test's second declared stop that the debugger never verifies while the test is paused at the first is left out with the test sentence that names that moment (an earlier stop's pause, when later stops are armed), and the test still stands there; fails_when=the sentence says the stop was armed once the test file had loaded, which is only the first stop's moment, or the run resumes the test past the first stop; no_claim=why js-debug leaves a line unverified (the help names the module-entry breakpoint and code loaded later)
+test('a Bun test’s second stop that never verifies during the first stop’s pause is left out, naming that moment', async (t) => {
   // Arrange
   const harness = await bunRunHarness(t, {
     bindsAfterMs: 0,
@@ -2453,13 +2463,18 @@ test('a Bun test’s second stop that never verifies during the first stop’s p
   await harness.run.prepare()
 
   // Act
-  const failure = await rejectionOf(harness.run.advance())
+  const next = await harness.run.advance()
 
   // Assert
-  assert.equal(
-    messageOf(failure),
-    "Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at declared stop 1, so the test was not run on. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.",
-  )
+  assert.equal(next, undefined)
+  assert.deepEqual(structuredClone(harness.run.stopsNotReached), [
+    {
+      declaredIndex: 1,
+      stop: 'packages/app/src/slug.ts:4',
+      reason:
+        "The debugger could not place this stop, so the run went on without it. Declared stop 2 at packages/app/src/slug.ts:4 did not bind on Bun: the debugger verified no breakpoint on that line while the test was paused at an earlier declared stop. On Bun the first line a module can pause at (in a module that only declares functions, the first statement of its first function) holds the debugger's own module-entry breakpoint, and code that is not loaded yet (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads.",
+    },
+  ])
   assert.equal(harness.calls.includes('continue'), false)
 })
 

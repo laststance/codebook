@@ -9,6 +9,7 @@ import {
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
+  UNMET_DECLARATION_STUDY_VERSION,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -28,6 +29,7 @@ import {
 } from './format28Fields'
 import { hasObservedOperationResult } from './hasObservedOperationResult'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
+import { isResultReferable } from './isResultReferable'
 import { isSavedBindingReceiptAtStop } from './isSavedBindingReceiptAtStop'
 import { isSavedSourceAtStop } from './isSavedSourceAtStop'
 import { legacyStudyFormatOfConfiguration } from './legacyStudyFormatOfConfiguration'
@@ -40,6 +42,7 @@ import {
   usesServerRenderEvidence,
 } from './studyFormatOfConfiguration'
 import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
+import { assertUnmetDeclarations } from './unmetDeclarations'
 import { validateOperationRecords } from './validateOperationRecords'
 
 /** Says whether a captured value for a `type:` inspection is an allowed JS type string (or Format 28 `[masked]`). */
@@ -100,10 +103,12 @@ function assertObservationFacts(
     throw new Error(
       'Configured captured facts differ from declared inspections.',
     )
+  // Format 31 keeps a run that went on without a required value; its outcome is judged by assertUnmetDeclarations.
   const requiresFacts =
-    study.finalOutcome === 'demonstrated' ||
-    Boolean(study.operation?.afterVerified) ||
-    continuedIndex >= index
+    study.version !== UNMET_DECLARATION_STUDY_VERSION &&
+    (study.finalOutcome === 'demonstrated' ||
+      Boolean(study.operation?.afterVerified) ||
+      continuedIndex >= index)
   for (const inspection of stop.inspections)
     assertDeclaredInspectionResult(
       inspection,
@@ -178,6 +183,8 @@ function assertObservationFactsAndInterpretations(
 function assertFormatOfDeclaration(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): void {
+  // Format 31 holds what a run went on without, whatever its configuration declares: it wins over both.
+  if (study.version === UNMET_DECLARATION_STUDY_VERSION) return
   const hasViteServerStop = declaresViteServerStop(study.configuration)
   if ((study.version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
     throw new Error(
@@ -198,7 +205,7 @@ export function validateConfiguredStudyEvidence(
   const configuration = study.configuration
   assertFormatOfDeclaration(study)
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Formats 28 to 30 are judged by their base format; format 28 holds any configuration version, formats 7 to 27, 29 and 30 hold version 3 only.
+  // Formats 28 to 31 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29 and 30 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(
@@ -247,6 +254,7 @@ export function validateConfiguredStudyEvidence(
     throw new Error('Configured observations exceed the declared stops.')
   // Format 8 matches observations to stops by `declaredIndex`; format 7 and earlier by position and carry no execution fields.
   assertObservationFormatFields(study, stops)
+  assertUnmetDeclarations(study)
   // A version 3 study keeps one record per declared operation; every operation's pauses and result are checked against it.
   validateOperationRecords(study)
   const continuedIndex = study.observations.findIndex(
@@ -402,7 +410,7 @@ export function validateConfiguredStudyEvidence(
       if (
         step.evidence !== 'observed' ||
         reference.configurationHash !== study.configurationHash ||
-        study.finalOutcome !== 'demonstrated' ||
+        !isResultReferable(study) ||
         !hasObservedOperationResult(study.operation)
       )
         throw new Error(
@@ -431,11 +439,13 @@ export function validateConfiguredStudyEvidence(
     !operation.inputDispatched &&
     configuration.version === OPERATIONS_CONFIG_VERSION &&
     declaredOperationsOf(configuration).length === 0
+  // A stop its operation did not reach owes no observation, and a run that reached none was never continued.
+  const owedObservations = stops.length - (study.stopsNotReached?.length ?? 0)
   if (
     operation?.afterVerified &&
     ((!operation.inputAcknowledged && !isEntryOnlyRecord) ||
-      !operation.continuedPause ||
-      study.observations.length !== stops.length ||
+      (!operation.continuedPause && owedObservations > 0) ||
+      study.observations.length !== owedObservations ||
       observation !== study.observations.at(-1))
   )
     throw new Error(

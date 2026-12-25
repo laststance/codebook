@@ -68,12 +68,20 @@ async function openScriptedApiRun(
   return { harness, session }
 }
 
+/** What the run says about the stop no request reached: the failure of a run that ended, or the reason of the stop it went on without. @example notReachedText(harness) // 'Declared stop apps/api/src/rpc/switches.ts:12 …' */
+function notReachedText(
+  harness: Pick<ApiServerRunHarness, 'run'>,
+): string | undefined {
+  const view = harness.run.view()
+  return view.failures[0] ?? view.stopsNotReached?.[0]?.reason
+}
+
 /**
- * Opens an API run whose threads answer as scripted and ends it by letting the not-reached deadline expire.
+ * Opens an API run whose threads answer as scripted and lets the not-reached deadline expire.
  * @param context - The test.
  * @param threads - What the API thread (or each thread, in order) answers.
  * @param threadsAnswer - How `threads` itself is answered.
- * @returns The harness, with the failure present, and the probe's requests as the scripted session recorded them.
+ * @returns The harness, whose run tells about the stop, and the probe's requests as the scripted session recorded them.
  * @example const { harness, asked } = await failApiStop(context, { kind: 'running' })
  */
 async function failApiStop(
@@ -88,22 +96,25 @@ async function failApiStop(
   )
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'the not-reached failure',
   )
   return { harness, asked: session.asked }
 }
 
 /**
- * Reads the measured API process state of the run's operation failure.
- * @param harness - A harness whose run failed.
+ * Reads the measured API process state of the stop that was not reached.
+ * @param harness - A harness whose run ended at the stop or went on without it.
  * @returns `serverRender.apiProcess` as plain data.
  * @example apiProcessOf(harness) // { state: 'not-paused' }
  */
 function apiProcessOf(harness: ApiServerRunHarness): unknown {
   return JSON.parse(
     JSON.stringify(
-      harness.run.view().operationFailure?.serverRender?.apiProcess,
+      (
+        harness.run.view().operationFailure ??
+        harness.run.view().stopsNotReached?.[0]
+      )?.serverRender?.apiProcess,
     ),
   )
 }
@@ -125,20 +136,71 @@ async function staysFalse(
 }
 
 // Value: protects=AC 5 not-reached wording: an API stop that no request reached after its operation fails SERVER_STOP_NOT_REACHED as an "API server handler" with the API's own possibilities (never the Next route-handler ones), and a probe that reads nothing says so; fails_when=the failure is a generic timeout, names a route handler or Next's apiResolver, states a cause as established, or does not ask the scripted session; no_claim=a real API's timing (the stand-in never pauses and the manual clock moves the 20 s bound)
-test('an API stop no request reaches fails SERVER_STOP_NOT_REACHED in the API handler words', async (context) => {
+test('an API stop no request reaches is listed as not reached in the API handler words, and the run goes on', async (context) => {
   // Arrange and Act
   const { harness, asked } = await failApiStop(context, {
     kind: 'error',
     message: 'Cannot read stack of an unknown thread',
   })
   // Assert
-  const failure = harness.run.view().failures[0]!
+  const failure = notReachedText(harness)!
   assert.match(
     failure,
-    /^SERVER_STOP_NOT_REACHED: Declared stop apps\/api\/src\/rpc\/switches\.ts:\d+ \(API server handler [^)]*\) was not reached within 20 s after operation 1\. Codebook could not read whether the API process was paused when the deadline ran out\. For a stop in the app's own API these are possibilities, never the established cause: /,
+    /^Declared stop apps\/api\/src\/rpc\/switches\.ts:\d+ \(API server handler [^)]*\) was not reached within 20 s after operation 1\. Codebook could not read whether the API process was paused when the deadline ran out\. For a stop in the app's own API these are possibilities, never the established cause: /,
   )
   assert.equal(failure.includes('apiResolver'), false)
   assert.deepEqual(asked, ['threads', 'stackTrace'])
+})
+
+// Protects from: the second of two missed API stops being explained by what the API process did 20 s and more before, or a paused process that nobody sees because the first look said running.
+test('each API stop no request reaches is explained by what the API process does at its own deadline', async (context) => {
+  // Arrange
+  const harness = await apiServerRunHarness(context, {
+    operations: [
+      { kind: 'click', title: 'Add', selector: 'button[type=submit]' },
+      { kind: 'click', title: 'Add again', selector: 'button[type=submit]' },
+    ],
+    stopOperations: [1, 2],
+    additionalStops: [
+      {
+        line: 3,
+        column: 1,
+        inspections: [{ path: 'enabled', mode: 'value', required: true }],
+      },
+    ],
+    extra: {
+      // The generated lines keep their places, so the second stop maps to the third line.
+      mappings: 'AAAA;AACA;AACA',
+      fixture: {
+        source: 'const enabled = true;\nvoid enabled;\nsetTheme(enabled);\n',
+        citationEndLine: 3,
+      },
+    },
+  })
+  await harness.run.prepare()
+  const session = scriptApiThread(context, harness, { kind: 'running' })
+  await sendOperation(harness, 1)
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => harness.run.view().status === 'ready',
+    'the run going on after operation 1',
+  )
+
+  // Act
+  await sendOperation(harness, 2)
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  await waitUntil(
+    () => harness.run.view().stopsNotReached?.length === 2,
+    'the second stop named as not reached',
+  )
+
+  // Assert
+  assert.deepEqual(session.asked, [
+    'threads',
+    'stackTrace',
+    'threads',
+    'stackTrace',
+  ])
 })
 
 // Value: protects=the API not-reached wording names the cause the native checks met most: the app's own request deadline ran out while an earlier stop held the request; fails_when=the possibilities leave that cause out, so the chat guesses a client-side or branch cause; no_claim=that the deadline was the cause of this harness run (the stand-in has no deadline; the sentence is a possibility)
@@ -147,11 +209,9 @@ test('an API stop no request reaches names the app deadline that ran out during 
   const { harness, asked } = await failApiStop(context, { kind: 'running' })
   // Assert
   assert.equal(
-    harness.run
-      .view()
-      .failures[0]!.includes(
-        "the app's own request deadline ran out while an earlier stop held the request (the API's output after the continue may say so)",
-      ),
+    notReachedText(harness)!.includes(
+      "the app's own request deadline ran out while an earlier stop held the request (the API's output after the continue may say so)",
+    ),
     true,
   )
   assert.deepEqual(asked, ['threads', 'stackTrace'])
@@ -166,7 +226,7 @@ test('an API stop no request reaches names the repository place where the API th
     line: 41,
   })
   // Assert
-  const failure = harness.run.view().failures[0]!
+  const failure = notReachedText(harness)!
   assert.deepEqual(apiProcessOf(harness), {
     state: 'paused',
     at: { path: 'apps/api/src/lib/pool.ts', line: 41 },
@@ -186,7 +246,7 @@ test('an API stop no request reaches says the API process was running when js-de
   // Assert
   assert.deepEqual(apiProcessOf(harness), { state: 'not-paused' })
   assert.match(
-    harness.run.view().failures[0]!,
+    notReachedText(harness)!,
     /after operation 1\. When the deadline ran out, the API process was running, not paused at any breakpoint\. If the request reached the API, it may be waiting inside the app, for example on its database or another service it calls; or no request reached the line\. For a stop in the app's own API/,
   )
   assert.deepEqual(asked, ['threads', 'stackTrace'])
@@ -238,11 +298,9 @@ for (const { name, frame } of [
     // Assert
     assert.deepEqual(apiProcessOf(harness), { state: 'paused' })
     assert.equal(
-      harness.run
-        .view()
-        .failures[0]!.includes(
-          "the API process was paused at a place Codebook could not map to a file of the repository. For a stop in the app's own API",
-        ),
+      notReachedText(harness)!.includes(
+        "the API process was paused at a place Codebook could not map to a file of the repository. For a stop in the app's own API",
+      ),
       true,
     )
     assert.deepEqual(asked, ['threads', 'stackTrace'])
@@ -263,7 +321,7 @@ test('an API stop no request reaches names no place for a frame js-debug gives a
   try {
     harness.advance(ACTIVE_TIMEOUT_MS)
     await waitUntil(
-      () => harness.run.view().failures.length > 0,
+      () => notReachedText(harness) !== undefined,
       'the not-reached failure',
     )
   } finally {
@@ -347,7 +405,7 @@ test('an API stop no request reaches reports unknown when one thread runs and an
 })
 
 // Value: protects=AC 1' a session that never answers ends the run with unknown after the 5 s bound, not before it and not never; fails_when=the run fails before the bound passes, never fails, or reports a guess; no_claim=real time (the harness clock stands for the 5 s bound; the run's own 20 s deadline has passed by then)
-test('an API stop no request reaches fails with unknown once the 5 s bound passes on a session that never answers', async (context) => {
+test('an API stop no request reaches is reported with unknown once the 5 s bound passes on a session that never answers', async (context) => {
   // Arrange
   const { harness, session } = await openScriptedApiRun(context, {
     kind: 'silent',
@@ -361,22 +419,20 @@ test('an API stop no request reaches fails with unknown once the 5 s bound passe
   harness.advance(API_PROCESS_PROBE_MS - 1)
   // Assert
   await staysFalse(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'a failure before the bound',
   )
   harness.advance(1)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'the failure after the bound',
   )
   assert.deepEqual(
     {
       apiProcess: apiProcessOf(harness),
-      sentence: harness.run
-        .view()
-        .failures[0]!.includes(
-          'Codebook could not read whether the API process was paused when the deadline ran out. ',
-        ),
+      sentence: notReachedText(harness)!.includes(
+        'Codebook could not read whether the API process was paused when the deadline ran out. ',
+      ),
     },
     { apiProcess: { state: 'unknown' }, sentence: true },
   )
@@ -396,7 +452,7 @@ test('an API stop no request reaches sends no further stack request after the bo
   )
   harness.advance(API_PROCESS_PROBE_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'the failure after the bound',
   )
   // Act
@@ -473,32 +529,35 @@ test('a run stopped while the probe waits gains no not-reached failure afterward
   )
 })
 
-// Value: protects=AC 2 details.apiProcess reaches the error the chat reads through the service, as details.apiOutputTail does; fails_when=the service's error builder or sanitizing drops the field; no_claim=the MCP transport (the service error is what the transport serves)
-test('details.apiProcess of an unreached API stop reaches the error the chat reads', async (context) => {
+// Value: protects=AC 2 apiProcess reaches the run resource the chat reads, in the entry of the stop; fails_when=the service drops the entry or its facts, or the run ends with an error; no_claim=the MCP transport (the service error is what the transport serves)
+test('the measured state of the API process of an unreached stop reaches the run resource the chat reads', async (context) => {
   // Arrange
   const { service, receipt, harness } =
     await realRunInService<ApiServerRunHarness>(context, {
       openHarness: (inner) => apiServerRunHarness(inner),
     })
   const { asked } = scriptApiThread(context, harness, { kind: 'running' })
+  harness.fake.outputTail = 'connect ECONNREFUSED 127.0.0.1:5432\n'
   await sendOperation(harness, 1)
   // Act
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'the not-reached failure',
   )
   // Assert
   const state = service.state(service.record(receipt))
   assert.deepEqual(
     {
-      code: state.error?.code,
-      apiProcess: (state.error?.details as { apiProcess?: unknown }).apiProcess,
+      error: state.error,
+      apiProcess: state.stopsNotReached?.[0]?.serverRender?.apiProcess,
+      outputTail: state.apiServer?.outputTail,
       asked,
     },
     {
-      code: 'SERVER_STOP_NOT_REACHED',
+      error: undefined,
       apiProcess: { state: 'not-paused' },
+      outputTail: 'connect ECONNREFUSED 127.0.0.1:5432',
       asked: ['threads', 'stackTrace'],
     },
   )
@@ -514,7 +573,7 @@ test('a Next route-handler stop no request reaches does not ask for the API proc
   // Act
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
+    () => notReachedText(harness) !== undefined,
     'the not-reached failure',
   )
   // Assert
@@ -524,7 +583,8 @@ test('a Next route-handler stop no request reaches does not ask for the API proc
         .server!.commands.slice(commandsBefore)
         .filter((command) => command === 'threads' || command === 'stackTrace'),
       apiProcess:
-        harness.run.view().operationFailure?.serverRender?.apiProcess ?? null,
+        harness.run.view().stopsNotReached?.[0]?.serverRender?.apiProcess ??
+        null,
     },
     { commands: [], apiProcess: null },
   )

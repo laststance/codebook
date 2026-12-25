@@ -4,8 +4,13 @@ import type { Cdp } from '../runtimeSupport/cdp'
 import {
   controlReadinessSchema,
   isSecretControl,
+  isUndrawnSecretControl,
   type ControlIdentity,
 } from './isSecretControl'
+import {
+  type pointerAtMiddleOf,
+  withPointerAtMiddle,
+} from './pointerAtMiddleOf'
 
 /** The page's answer, with the resolved control's identity from the focus phase so its text can be classified before it is sent. */
 const resultSchema = controlReadinessSchema
@@ -92,7 +97,7 @@ export async function writeTextInput(
       assertCurrent()
       const result = await cdp.request('Runtime.callFunctionOn', {
         objectId,
-        functionDeclaration: inspectInput.toString(),
+        functionDeclaration: withPointerAtMiddle(inspectInput),
         arguments: [{ value: { ...input, origins, phase } }],
         returnByValue: true,
       })
@@ -106,6 +111,10 @@ export async function writeTextInput(
     }
     const control = await inspect('focus')
     assertCurrent()
+    if (isUndrawnSecretControl(control))
+      throw new Error(
+        `${label} focus failed: the control has opacity 0, and Codebook sends no secret to a control the page does not draw itself`,
+      )
     // A control the page did not describe is treated as secret: the text is masked wherever it is kept.
     await progress?.classified?.(
       index,
@@ -147,6 +156,7 @@ export function inspectInput(
     origins: readonly string[]
     phase: 'focus' | 'verify'
   },
+  pointerAt: typeof pointerAtMiddleOf,
 ) {
   if (!input.origins.includes(location.origin))
     return { ready: false, reason: 'wrong-origin' }
@@ -177,15 +187,11 @@ export function inspectInput(
     rect.width <= 0 ||
     rect.height <= 0 ||
     style.display === 'none' ||
-    style.visibility !== 'visible' ||
-    style.opacity === '0'
+    style.visibility !== 'visible'
   )
     return { ready: false, reason: 'input-not-editable' }
-  const hit = document.elementFromPoint(
-    rect.x + rect.width / 2,
-    rect.y + rect.height / 2,
-  )
-  if (hit !== element && !element.contains(hit))
+  // The field's own opacity says nothing: a pointer at its middle must meet it, or the label that operates it.
+  if (!['element', 'label'].includes(pointerAt(element).meets))
     return { ready: false, reason: 'input-obscured' }
   if (input.phase === 'verify')
     return {
@@ -203,6 +209,7 @@ export function inspectInput(
       name: element.name,
       id: element.id,
       autocomplete: element.autocomplete,
+      isTransparent: style.opacity === '0',
     },
   }
 }

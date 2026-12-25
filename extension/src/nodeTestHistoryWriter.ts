@@ -2,6 +2,7 @@ import {
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
+  NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
 } from './constants'
 import type { HistoryWriterRules } from './historyStorageDescriptor'
@@ -15,9 +16,13 @@ import {
 } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
 import { NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION } from './nodeTestNativeConstants'
-import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import type {
+  NodeTestSourceStop,
+  NodeTestStopNotReached,
+} from './ownedNodeTestRun'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { cutHistoryReason } from './utils/cutHistoryReason'
+import { declaredStopsPassedAt } from './utils/declaredStopsPassedAt'
 import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
@@ -26,6 +31,30 @@ import {
   type NodeTestResultFacts,
 } from './utils/nodeTestResultKind'
 
+/**
+ * Gives the lowest history header version whose readers know an entry, or `undefined` for one every version knows.
+ * Called by {@link NodeTestWriterRules.headerFor} before an entry is written.
+ * @param entry - The entry about to be written.
+ * @returns 7 for one that names a stop the run went on without, 6 for a stop with an attribution or a timeout of its own, else `undefined`.
+ * @example headerVersionNeededBy({ type: 'stop', attribution: 'timing', ... }) // => 6
+ */
+function headerVersionNeededBy(
+  entry: NodeTestHistoryEntry,
+):
+  | typeof NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION
+  | typeof NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION
+  | undefined {
+  if (
+    (entry.type === 'stop' || entry.type === 'result') &&
+    entry.stopsNotReached !== undefined
+  )
+    return NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION
+  return entry.type === 'stop' &&
+    (entry.attribution !== undefined || entry.ownTimeout !== undefined)
+    ? NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION
+    : undefined
+}
+
 /** The node-test profile's writer rules: declared stops in order, then one result, time never going back; holds the state of one writer. */
 class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   readonly journalLimitBytes = NODE_TEST_HISTORY_LIMIT_BYTES
@@ -33,6 +62,8 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
   readonly sealLimitBytes = NODE_TEST_HISTORY_SEAL_LIMIT_BYTES
   private lastElapsedMs = 0
   private stopCount = 0
+  /** How many declared stops the entries passed: the captured ones and those named as not reached ({@link declaredStopsPassedAt}). */
+  private passedStops = 0
   private resultWritten = false
   private resultPassed = false
   /** The journal sequence of each stop entry confirmed, in stop order, and of the result entry. */
@@ -52,36 +83,36 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     return nodeTestHistoryEntrySchema.parse(value)
   }
 
-  /** Raises the header to {@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION} for the first stop that holds a field older builds do not know: an older Codebook then skips the history instead of failing on it, and a history without such a stop keeps its header. */
+  /**
+   * Raises the header before the first entry older builds do not know: to {@link NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION} for one that names a stop the run went on without, else to {@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION} for a stop with an added field.
+   * An older Codebook then skips the history instead of failing on it, and a history without such an entry keeps its header. A header is only ever raised.
+   */
   headerFor(
     entry: NodeTestHistoryEntry,
     header: NodeTestHistoryHeader,
   ): NodeTestHistoryHeader | undefined {
-    const holdsAddedFact =
-      entry.type === 'stop' &&
-      (entry.attribution !== undefined || entry.ownTimeout !== undefined)
-    return holdsAddedFact &&
-      header.version !== NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION
-      ? { ...header, version: NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION }
+    const needed = headerVersionNeededBy(entry)
+    return needed !== undefined && header.version < needed
+      ? { ...header, version: needed }
       : undefined
   }
 
   check(entry: NodeTestHistoryEntry): void {
     if (entry.elapsedMs < this.lastElapsedMs)
       throw new Error('Node history time moved backward.')
-    if (
-      this.resultWritten ||
-      (entry.type === 'stop' && entry.index !== this.stopCount)
-    )
+    const passedStops = declaredStopsPassedAt(entry, this.passedStops)
+    if (this.resultWritten || passedStops === undefined)
       throw new Error(
         'Node history source stops or terminal result are missing or reordered.',
       )
-    if (entry.type === 'result' && this.stopCount !== this.declaredStopCount)
+    if (entry.type === 'result' && passedStops !== this.declaredStopCount)
       throw new Error('Node history result arrived before every declared stop.')
   }
 
   commit(entry: NodeTestHistoryEntry): void {
     this.lastElapsedMs = entry.elapsedMs
+    this.passedStops =
+      declaredStopsPassedAt(entry, this.passedStops) ?? this.passedStops
     if (entry.type === 'stop') {
       this.stopCount++
       this.stopSequences.push(entry.sequence)
@@ -135,6 +166,27 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
           ? { reason: this.unattributedStopsReason }
           : undefined,
     })
+  }
+}
+
+/**
+ * Gives the entry field that names the declared stops the run went on without since the captured stop before it; absent when there is none, so the entry stays one an older reader knows.
+ * Called by {@link NodeTestHistoryWriter.appendStop} and {@link NodeTestHistoryWriter.appendResult}.
+ * @param observed - What the run observed next: a captured stop, or its result.
+ * @returns `{ stopsNotReached }` with each stop's index and its reason, cut to a reason's bound; an empty object without one.
+ * @example stopsNotReachedOf({ stopsNotReached: [{ declaredIndex: 1, stop: 'src/slug.ts:9', reason: 'The debugger could not place …' }] }) // => { stopsNotReached: [{ declaredIndex: 1, reason: 'The debugger could not place …' }] }
+ */
+function stopsNotReachedOf(observed: {
+  stopsNotReached?: readonly NodeTestStopNotReached[]
+}): { stopsNotReached?: { declaredIndex: number; reason: string }[] } {
+  if (!observed.stopsNotReached?.length) return {}
+  return {
+    stopsNotReached: observed.stopsNotReached.map(
+      ({ declaredIndex, reason }) => ({
+        declaredIndex,
+        reason: cutHistoryReason(reason),
+      }),
+    ),
   }
 }
 
@@ -197,6 +249,7 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
         ? {}
         : { attribution: stop.attribution }),
       ...(stop.ownTimeout === undefined ? {} : { ownTimeout: stop.ownTimeout }),
+      ...stopsNotReachedOf(stop),
     })
   }
 
@@ -213,6 +266,7 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       signal: NodeJS.Signals | null
       output: string
       reportStatus?: NodeTestResultFacts['reportStatus']
+      stopsNotReached?: readonly NodeTestStopNotReached[]
     },
     elapsedMs: number,
   ): Promise<void> {
@@ -224,6 +278,7 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       outputTail: result.output,
       // Written only when the report gave it, so a result without it keeps the entry an older reader knows.
       ...(result.reportStatus ? { reportStatus: result.reportStatus } : {}),
+      ...stopsNotReachedOf(result),
     })
   }
 

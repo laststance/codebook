@@ -15,6 +15,7 @@ import {
 } from '../nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from '../nodeTestHistoryTypes'
 
+import { declaredStopsPassedAt } from './declaredStopsPassedAt'
 import { nodeTestResultKind } from './nodeTestResultKind'
 
 /** A journal event a learning step can cite, as the store keeps it to check a learning material without reading the journal again. */
@@ -59,7 +60,10 @@ export type CitableEvent =
 export type JournalProgress = {
   entryCount: number
   lastElapsedMs: number
+  /** How many stops the entries hold. */
   stopCount: number
+  /** How many declared stops the entries passed: the captured ones and those named as not reached ({@link declaredStopsPassedAt}). */
+  passedStops: number
   hasResult: boolean
   passingResult: boolean
 }
@@ -101,20 +105,21 @@ export const NODE_TEST_SCAN_RULES: HistoryScanRules<NodeTestHistoryTypes> = {
 /**
  * Starts a journal's progress, with nothing accepted yet.
  * @returns A progress at the journal's beginning.
- * @example newJournalProgress() // => { entryCount: 0, lastElapsedMs: 0, stopCount: 0, hasResult: false, passingResult: false }
+ * @example newJournalProgress() // => { entryCount: 0, lastElapsedMs: 0, stopCount: 0, passedStops: 0, hasResult: false, passingResult: false }
  */
 function newJournalProgress(): JournalProgress {
   return {
     entryCount: 0,
     lastElapsedMs: 0,
     stopCount: 0,
+    passedStops: 0,
     hasResult: false,
     passingResult: false,
   }
 }
 
 /**
- * Applies the journal's ordering rules to the next entry: consecutive sequences, receipt times that never go back, source stops in declared order and nothing after the result; called for each entry by {@link NodeTestHistoryStore.read} and by {@link advanceRecordingScan}, so a whole read and an incremental one accept the same journals.
+ * Applies the journal's ordering rules to the next entry: consecutive sequences, receipt times that never go back, source stops in declared order (a stop left out only where the entry names it as not reached) and nothing after the result; called for each entry by {@link NodeTestHistoryStore.read} and by {@link advanceRecordingScan}, so a whole read and an incremental one accept the same journals.
  * @param progress - What the entries before this one established; updated when the entry is accepted.
  * @param entry - The next parsed entry.
  * @throws When the entry breaks an ordering rule; `progress` is left as it was.
@@ -130,8 +135,10 @@ function acceptJournalEntry(
     progress.hasResult
   )
     throw new Error('Node history order or receipt time changed.')
-  if (entry.type === 'stop' && entry.index !== progress.stopCount)
+  const passedStops = declaredStopsPassedAt(entry, progress.passedStops)
+  if (passedStops === undefined)
     throw new Error('Node history source stops are missing or reordered.')
+  progress.passedStops = passedStops
   if (entry.type === 'stop') progress.stopCount++
   if (entry.type === 'result') {
     progress.hasResult = true

@@ -287,10 +287,11 @@ import {
   fullLibraryMessage,
   type StudyRemovalAvailability,
 } from './utils/fullLibraryMessage'
-import { hasObservedOperationResult } from './utils/hasObservedOperationResult'
+import { hasReferableResult } from './utils/hasReferableResult'
 import { historyExclusionReason } from './utils/historyExclusionReason'
 import { historyExclusionState } from './utils/historyExclusionState'
 import { initialStudyRemovalAvailability } from './utils/initialStudyRemovalAvailability'
+import { isDeclaredResultNotSeen } from './utils/isDeclaredResultNotSeen'
 import { isPausedAtSnapshot } from './utils/isPausedAtSnapshot'
 import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
@@ -400,9 +401,33 @@ import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
 import { withRunStartRefusalDetails } from './utils/withRunStartRefusalDetails'
 import { withSetupDeadlineSideEffects } from './utils/withSetupDeadlineSideEffects'
 
+/** Names the end of a completed run for the chat that continued it: `result` says that Codebook saw the declared result, so a run that ended without it says that instead. @example completedStateOf({ ...view, operations: [{ ...record, state: 'done', afterNotMet: '…' }] }) // => 'result-not-seen' */
+function completedStateOf(
+  runtime: RuntimeView | undefined,
+): 'result' | 'result-not-seen' {
+  return runtime && isDeclaredResultNotSeen(runtime)
+    ? 'result-not-seen'
+    : 'result'
+}
+
+/** Names an action call for its receipt, so a repeat of the same call after a lost response is told from another call under the same key. @example actionSignature({ key: 'op-2', action: 'repository-operation', correctedSelector: '#q' }) // => '["op-2","repository-operation","#q"]' */
+function actionSignature(
+  input: Pick<ActionInput, 'key' | 'action' | 'correctedSelector'>,
+): string {
+  return JSON.stringify([
+    input.key,
+    input.action,
+    ...(input.correctedSelector === undefined ? [] : [input.correctedSelector]),
+  ])
+}
+
 /** What the run resource tells an agent after the result while no explanation of the run carries a learning summary; `codebook://help/studies` describes the step in the last entry of its sequence. */
 const SAVE_LEARNING_SUMMARY_ADVICE =
   "No learning summary is saved for this run yet, so its saved study would have no summary and no sequence. Save one now: call codebook_explain on a committed snapshot of this run with a new key and a complete learningSummary whose final step is observed and cites this resource's terminalReference. The last step of the sequence in codebook://help/studies describes it."
+
+/** The same advice for a run whose resource gives no `terminalReference`: its result has no picture ({@link RESULT_IMAGE_UNAVAILABLE_TEXT}), or the declared result was not seen. */
+const SAVE_LEARNING_SUMMARY_WITHOUT_RESULT_ADVICE =
+  'No learning summary is saved for this run yet, so its saved study would have no summary and no sequence. Save one now: call codebook_explain on a committed snapshot of this run with a new key and a complete learningSummary. This resource gives no terminalReference, because the declared result was not seen or has no picture; unmetDeclarations says which. Write the final step with evidence unknown and no reference, and say in it what the run shows instead. Do not start a new run for it unasked.'
 
 /** What the run resource tells an agent in place of {@link SAVE_LEARNING_SUMMARY_ADVICE} once the run's explanation keys are spent, because {@link StudyService.explain} refuses every new key then; the refusal of a new key begins with the same budget statement. */
 const EXPLANATION_BUDGET_SPENT_ADVICE = `The run's explanation budget (${MAX_EXPLANATIONS} keys) is spent; the saved study will have no learning summary.`
@@ -421,25 +446,27 @@ function failedEvidenceAdvice(failure: string): string {
 
 /**
  * Chooses what the run resource says under `saveLearningSummary`, for {@link StudyService.state} each time the resource is read.
- * @param lacksLearningSummary - Whether the released run reached its demonstrated result and no saved explanation carries a learning summary.
+ * @param lacksLearningSummary - Whether the released run went to its end and no saved explanation carries a learning summary.
  * @param explanationBudgetSpent - Whether {@link StudyService.explain} accepts no new key for the run.
+ * @param hasCitableResult - Whether the run resource gives a `terminalReference` a summary can cite.
  * @param isSavingLearningSummary - Whether an accepted key's explanation that carries a learning summary is still being saved. The budget counts a key when it is reserved, so the last key can be spent while its summary is on its way.
  * @param evidenceFailure - The failure of the stopped run's evidence, which refuses every further explanation ({@link StudyService.stoppedRunEvidenceFailure}); `undefined` while its evidence writes.
  * @returns
  * - `undefined` for a run that lacks no learning summary
  * - {@link failedEvidenceAdvice} for a stopped run whose evidence failed: explain refuses a new key, so the step is not offered
- * - {@link SAVE_LEARNING_SUMMARY_ADVICE} while explain still accepts a new key
+ * - {@link SAVE_LEARNING_SUMMARY_ADVICE}, or {@link SAVE_LEARNING_SUMMARY_WITHOUT_RESULT_ADVICE}, while explain still accepts a new key
  * - `undefined` once it does not, while a learning summary is still being saved: whether the study gets one is not known yet
  * - {@link EXPLANATION_BUDGET_SPENT_ADVICE} once the budget is spent and no summary is on its way
  * @example
- * learningSummaryAdvice(true, false, false, undefined) // => SAVE_LEARNING_SUMMARY_ADVICE
- * learningSummaryAdvice(true, false, false, 'Error: ENOSPC: no space left on device, write') // => failedEvidenceAdvice of that failure
- * learningSummaryAdvice(true, true, true, undefined)   // => undefined
- * learningSummaryAdvice(false, true, false, undefined) // => undefined
+ * learningSummaryAdvice(true, false, true, false, undefined) // => SAVE_LEARNING_SUMMARY_ADVICE
+ * learningSummaryAdvice(true, false, true, false, 'Error: ENOSPC: no space left on device, write') // => failedEvidenceAdvice of that failure
+ * learningSummaryAdvice(true, true, true, true, undefined)   // => undefined
+ * learningSummaryAdvice(false, true, true, false, undefined) // => undefined
  */
 function learningSummaryAdvice(
   lacksLearningSummary: boolean,
   explanationBudgetSpent: boolean,
+  hasCitableResult: boolean,
   isSavingLearningSummary: boolean,
   evidenceFailure: string | undefined,
 ): string | undefined {
@@ -447,7 +474,10 @@ function learningSummaryAdvice(
   // A new key would fail at the same failed evidence: the run's own advice replaces the step.
   if (evidenceFailure !== undefined)
     return failedEvidenceAdvice(evidenceFailure)
-  if (!explanationBudgetSpent) return SAVE_LEARNING_SUMMARY_ADVICE
+  if (!explanationBudgetSpent)
+    return hasCitableResult
+      ? SAVE_LEARNING_SUMMARY_ADVICE
+      : SAVE_LEARNING_SUMMARY_WITHOUT_RESULT_ADVICE
   return isSavingLearningSummary ? undefined : EXPLANATION_BUDGET_SPENT_ADVICE
 }
 
@@ -3246,6 +3276,41 @@ export class StudyService {
       if (keyedRecord === record) this.startKeys.delete(key)
   }
 
+  /** Refuses a `correctedSelector` on any other action than `repository-operation`, whose own check comes after the search for a repeated call's receipt ({@link StudyService.action}). @example this.assertNoStrayCorrection(record, { ...run, key: 'send', action: 'http-request', correctedSelector: '#q' }) // throws INVALID_CONFIGURATION */
+  private assertNoStrayCorrection(
+    record: StudyRecord,
+    input: ActionInput,
+  ): void {
+    if (input.action !== REPOSITORY_OPERATION_ACTION)
+      this.assertCorrectionWanted(record, input)
+  }
+
+  /**
+   * Refuses a `correctedSelector` nobody asked for: only an operation the run refused unsent takes another selector than the declared one. Called by {@link StudyService.action} and {@link StudyService.performAction} before anything is sent.
+   * @param record - The run.
+   * @param input - The action as the tool received it.
+   * @throws `INVALID_CONFIGURATION` for a corrected selector while no refused operation waits for one.
+   * @example this.assertCorrectionWanted(record, { ...run, key: 'op-2', action: 'repository-operation', correctedSelector: '#q' })
+   */
+  private assertCorrectionWanted(
+    record: StudyRecord,
+    input: ActionInput,
+  ): void {
+    if (
+      input.correctedSelector === undefined ||
+      record.runtime?.view().operationRefused
+    )
+      return
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      'correctedSelector is taken only for an operation the run refused unsent, while the run resource shows operationRefused. Nothing was sent.',
+      undefined,
+      'Send the action again with a new key and without correctedSelector: the operation then uses its declared selector.',
+      undefined,
+      { sent: 'not-sent', runUri: this.uri(record.id) },
+    )
+  }
+
   /**
    * Finds the receipt an action key already holds, so a repeat after a lost response gets the original answer; called first by {@link StudyService.action} and {@link StudyService.requestNodeServer}.
    * @param record - The run.
@@ -3302,7 +3367,7 @@ export class StudyService {
   action(input: ActionInput, options?: { learnerSecret?: string }) {
     this.assertMutable(input.instanceId)
     const record = this.record(input)
-    const signature = JSON.stringify([input.key, input.action])
+    const signature = actionSignature(input)
     const replayed = this.replayedAction(record, input.key, signature)
     if (replayed) return replayed
     this.presentationController?.assertPresentationIdle()
@@ -3329,9 +3394,13 @@ export class StudyService {
     const nextAction = record.runtime.view().nextAction
     if (nextAction !== input.action)
       throw this.mismatchedActionError(record, nextAction, input.action)
+    this.assertCorrectionWanted(record, input)
     let operation: ReturnType<StudyRuntime['action']>
     try {
-      operation = record.runtime.action(input.key, input.action, options)
+      operation = record.runtime.action(input.key, input.action, {
+        ...options,
+        correctedSelector: input.correctedSelector,
+      })
     } catch (error) {
       throw new StudyError(
         String(error).includes('conflict:') ? 'BUSY' : 'RUNTIME_FAILED',
@@ -3484,7 +3553,7 @@ export class StudyService {
    * @param committedBefore - The ids of the snapshots committed before the continuation.
    * @returns
    * - `'failure'` once the run has an error, a runtime or evidence failure, or passed its whole-run deadline ({@link StudyService.expireAtDeadline} applies it at once instead of at the next maintenance turn)
-   * - `'result'` once the runtime completed and its final save succeeded, also while the service already cleans the completed run up
+   * - `'result'` once the runtime completed and its final save succeeded, also while the service already cleans the completed run up; `'result-not-seen'` when it completed without its declared result ({@link completedStateOf})
    * - `'stopped'` once a run that did not complete is being stopped or was cancelled, or the service is shutting down
    * - `'observation'` once a participant is paused at a snapshot committed after the continuation
    * - `undefined` while the run is still on its way; a snapshot that was committed and then failed its inspection is no observation to continue, and the failure that follows it is what ends the wait
@@ -3493,7 +3562,13 @@ export class StudyService {
   private nextRunState(
     record: StudyRecord,
     committedBefore: ReadonlySet<string>,
-  ): 'failure' | 'stopped' | 'result' | 'observation' | undefined {
+  ):
+    | 'failure'
+    | 'stopped'
+    | 'result'
+    | 'result-not-seen'
+    | 'observation'
+    | undefined {
     // The whole-run deadline is the run's own end: apply it now, so the answer carries it.
     this.expireAtDeadline(record)
     const runtime = record.runtime?.view()
@@ -3510,7 +3585,7 @@ export class StudyService {
    * @param status - The status of that view; `undefined` without a runtime.
    * @returns
    * - `'failure'` for a failed run ({@link StudyService.hasRunFailed})
-   * - `'result'` for a completed runtime whose final save settled, also while the service already cleans the completed run up
+   * - `'result'` for a completed runtime whose final save settled, also while the service already cleans the completed run up; `'result-not-seen'` when it completed without its declared result ({@link completedStateOf})
    * - `'stopped'` for a run that is being stopped or was cancelled ({@link StudyService.isRunBeingStopped})
    * - `undefined` while the run is still on its way, and while a completed runtime's final save is under way ({@link StudyRuntime.isSavingCompletion})
    * @example this.endedRunState(record, runtime, 'completed') // => 'result'
@@ -3519,11 +3594,13 @@ export class StudyService {
     record: StudyRecord,
     runtime: RuntimeView | undefined,
     status: RuntimeView['status'] | undefined,
-  ): 'failure' | 'stopped' | 'result' | undefined {
+  ): 'failure' | 'stopped' | 'result' | 'result-not-seen' | undefined {
     if (this.hasRunFailed(record, runtime, status)) return 'failure'
     // Before the stop check: the service cleans a completed run up by itself, and that cleanup is no stop of the run. A completion whose final save is under way is no result yet: a failed save fails the run (Cycle 0047 row 241).
     if (status === 'completed')
-      return record.runtime?.isSavingCompletion?.() ? undefined : 'result'
+      return record.runtime?.isSavingCompletion?.()
+        ? undefined
+        : completedStateOf(runtime)
     return this.isRunBeingStopped(record, status) ? 'stopped' : undefined
   }
 
@@ -3687,7 +3764,7 @@ export class StudyService {
   }
 
   /**
-   * Runs a test run's continuation to its next declared stop or to its result, with the journal entry each writes; called by {@link StudyService.continue}, which keeps the promise on the run so a stop settles it before the seal (EN5).
+   * Runs a test run's continuation to its next declared stop or to its result, with the journal entry each writes; a stop the debugger cannot place is passed over ({@link NodeTestRuntime.stopsNotReached}), so the last one leads to the result; called by {@link StudyService.continue}, which keeps the promise on the run so a stop settles it before the seal (EN5).
    * A result whose exit says the test did not pass is recorded even when the test runner's report (Vitest's or Bun's) could not confirm the cited test, and the run's error names the report ({@link OwnedNodeTestRun.complete}); an exit 0 without a confirming report rejects, so no result entry claims a pass nothing confirmed.
    * @param record - The test run.
    * @param run - Its owned Node test runtime.
@@ -3700,8 +3777,8 @@ export class StudyService {
   ): Promise<void> {
     let refusal: StudyError | undefined
     try {
-      if (run.hasNextStop()) {
-        const next = await run.advance()
+      const next = run.hasNextStop() ? await run.advance() : undefined
+      if (next) {
         await record.nodeHistoryWriter?.appendStop(next)
         record.nodeStops?.push(next)
         // A deadline that passed during the advance already marked the test failed: the late stop is journaled, the phase stays (F77).
@@ -4062,8 +4139,8 @@ export class StudyService {
       if (
         step.evidence !== 'observed' ||
         !record.stopped ||
-        runtime?.finalOutcome !== 'demonstrated' ||
-        !hasObservedOperationResult(runtime.operation) ||
+        !runtime ||
+        !hasReferableResult(runtime) ||
         !record.definition ||
         step.reference.configurationHash !==
           this.canonicalConfigurationHash(record, record.definition) ||
@@ -5888,13 +5965,17 @@ export class StudyService {
     const holdsHistory =
       historyExclusionState(record.historyExcluded) !== 'ended' &&
       !this.isRemovedEmptyNodeHistory(record)
-    // A run that reached its result and saved no learning summary would be saved without a summary and a sequence: say so where the agent reads after the result.
+    // A run that went to its end and saved no learning summary would be saved without a summary and a sequence, also when its declared result was not seen: say so where the agent reads after the end.
     // Only once the run is released: until then this resource has no terminalReference to cite, and an explanation is refused as busy.
     const lacksLearningSummary =
       holdsHistory &&
       record.stopped &&
       runtime?.status === 'completed' &&
-      finalOutcome === 'demonstrated' &&
+      !terminalReason &&
+      // A summary is saved with an explanation, which cites at least one captured value: a run whose every declared value could not be read has none to cite.
+      runtime.snapshots.some(
+        (snapshot) => Object.keys(snapshot.values).length > 0,
+      ) &&
       ![...record.explanations.values()].some(
         (explanation) => explanation.learningSummary,
       )
@@ -6022,6 +6103,17 @@ export class StudyService {
         [...record.actions.values()].map((action) => action.receipt),
       ...(operationStatus ? { operationStatus } : {}),
       ...this.recordedStopsOf(record, runtime),
+      // What the run declared and did not get (API 1.68): the run went on, and its outcome is at most partial.
+      ...(runtime?.stopsNotReached
+        ? { stopsNotReached: runtime.stopsNotReached }
+        : {}),
+      ...(runtime?.unmetDeclarations
+        ? { unmetDeclarations: runtime.unmetDeclarations }
+        : {}),
+      // The next operation was refused before anything reached the page, and the run takes it again with another selector.
+      ...(runtime?.operationRefused && canControl
+        ? { operationRefused: runtime.operationRefused }
+        : {}),
       // A server render in progress says what it waits for, and that its first execution was not observed.
       ...(runtime?.renderMessage ? { message: runtime.renderMessage } : {}),
       ...(runtime?.libraryPhase === 'building' && runtime.library
@@ -6071,6 +6163,10 @@ export class StudyService {
                   ...testStopNotesOf(stop),
                 }
               }),
+              // The same name as a browser run's: the declared stops the run went on without, each with why.
+              ...(record.nodeRun?.stopsNotReached?.length
+                ? { stopsNotReached: [...record.nodeRun.stopsNotReached] }
+                : {}),
               result: record.nodeResult && {
                 exitCode: record.nodeResult.exitCode,
                 signal: record.nodeResult.signal,
@@ -6216,8 +6312,8 @@ export class StudyService {
       ),
       terminalReference:
         record.stopped &&
-        runtime?.finalOutcome === 'demonstrated' &&
-        hasObservedOperationResult(runtime.operation) &&
+        runtime !== undefined &&
+        hasReferableResult(runtime) &&
         runtime.captures.after?.status === 'captured' &&
         runtime.captures.after.renderer?.hash &&
         record.definition
@@ -6398,6 +6494,7 @@ export class StudyService {
       saveLearningSummary: learningSummaryAdvice(
         lacksLearningSummary,
         explanationBudgetSpent,
+        material.terminalReference !== undefined,
         [...record.explanationKeys.values()].some(
           (accepted) => accepted.isSavingLearningSummary,
         ),
@@ -6734,6 +6831,7 @@ export class StudyService {
       hasError: Boolean(record.error),
       stopped: record.stopped,
       stopsUnattributed: this.nodeStopsUnattributed(record),
+      hasStopsNotReached: Boolean(record.nodeRun?.stopsNotReached?.length),
     })
     if (!isStudyRemovalExclusion(record.historyExcluded)) return outcome
     const downgraded =
@@ -8083,12 +8181,12 @@ export class StudyService {
 
   /**
    * Decides how a test run's history is sealed, from the test's own facts (EN4); called by {@link StudyService.sealNodeHistory} before it seals.
-   * `complete` needs the last continuation completed, every declared stop captured with every required fact read, the result verifiably passed and, for a Bun run, its stops attributed to the cited test: a Bun run keeps an unread test window's withdrawal after a report that confirmed the cited test passed (F3), and the writer refuses a complete seal that attributes the stops to no test.
+   * `complete` needs the last continuation completed, every declared stop captured (none that the run went on without) with every required fact read, the result verifiably passed and, for a Bun run, its stops attributed to the cited test: a Bun run keeps an unread test window's withdrawal after a report that confirmed the cited test passed (F3), and the writer refuses a complete seal that attributes the stops to no test.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.
    * @returns
    * - `{ complete: true }` for a history that holds every observation the question asked for
-   * - `{ complete: false, reason }` otherwise, sanitized: the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}); for a passing test, the required facts the debugger could not read (task 72), else the sentence the Bun run attributes its stops to no test with
+   * - `{ complete: false, reason }` otherwise, sanitized: the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}); for a passing test, the declared stops the run went on without, else the required facts the debugger could not read (task 72), else the sentence the Bun run attributes its stops to no test with
    * @example this.nodeHistorySealOutcome(record, writer) // => { complete: false, reason: 'The test passed, but the debugger could not read the required fact value:nextTheme at src/theme.ts:1.' }
    */
   private nodeHistorySealOutcome(
@@ -8101,13 +8199,22 @@ export class StudyService {
     const passed =
       nodeTestResultKind(record.nodeResult) === 'passed' &&
       record.nodeResult?.reportFailure === undefined
-    const capturedAll =
+    const notReached = record.nodeRun?.stopsNotReached ?? []
+    const passedAll =
       record.nodePhase === 'completed' &&
       passed &&
-      record.nodeStops?.length === expectedStops
-    // A run that did not pass with every declared stop ends partial for its own cause.
-    if (!capturedAll)
+      (record.nodeStops?.length ?? 0) + notReached.length === expectedStops
+    // A run that did not pass, or did not get past every declared stop, ends partial for its own cause.
+    if (!passedAll)
       return { complete: false, reason: this.partialHistoryReason(record) }
+    // A run that went on without a stop holds no pause there, however the test ended.
+    if (notReached.length > 0)
+      return {
+        complete: false,
+        reason: this.sanitizedCause(
+          `The test passed, but the run has no pause at ${notReached.map(({ stop }) => stop).join(', ')}. ${notReached.map(({ reason }) => reason).join(' ')}`,
+        ),
+      }
     const unread = (record.nodeStops ?? []).flatMap((stop) =>
       this.unreadRequiredFacts(record, stop).map(
         (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
@@ -8348,6 +8455,7 @@ export class StudyService {
   ): Promise<ActionReceipt | ExtensionClickReceipt> {
     this.assertMutable(input.instanceId)
     const record = this.record(input)
+    this.assertNoStrayCorrection(record, input)
     if (isChromeExtensionRecord(record))
       return this.clickExtension(record, input)
     if (isNodeServerRecord(record)) return this.requestNodeServer(record, input)
@@ -8391,7 +8499,7 @@ export class StudyService {
    * @example await this.sendOperation(record, { ...run, key: 'op-1', action: 'repository-operation' })
    */
   private async sendOperation(record: StudyRecord, input: ActionInput) {
-    const signature = JSON.stringify([input.key, input.action])
+    const signature = actionSignature(input)
     const replayed = this.replayedAction(record, input.key, signature)
     if (replayed) return replayed
     const asking = record.operationAsk
@@ -9021,7 +9129,7 @@ export class StudyService {
     record: NodeServerStudyRecord,
     input: ActionInput,
   ) {
-    const signature = JSON.stringify([input.key, input.action])
+    const signature = actionSignature(input)
     const replayed = this.replayedAction(record, input.key, signature)
     if (replayed) return replayed
     const pending = record.nodeServer.pendingRequest
@@ -9535,7 +9643,7 @@ export class StudyService {
     record: ChromeExtensionStudyRecord,
     input: ActionInput,
   ) {
-    const signature = JSON.stringify([input.key, input.action])
+    const signature = actionSignature(input)
     const bound = record.chromeExtension.clicks.get(input.key)
     // A repeat of a bound key answers before any state check, so a lost response is recovered without a second click.
     if (bound) {

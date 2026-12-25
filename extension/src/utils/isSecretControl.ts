@@ -8,6 +8,8 @@ const controlIdentitySchema = z.object({
   name: z.string().optional(),
   id: z.string().optional(),
   autocomplete: z.string().optional(),
+  /** The page draws the control with opacity 0; read by {@link writeTextInput}, which then sends no secret. */
+  isTransparent: z.boolean().optional(),
 })
 
 /** What a page reports of a resolved text control; see {@link controlReadinessSchema}. */
@@ -19,6 +21,19 @@ export const controlReadinessSchema = z.object({
   reason: z.string().optional(),
   control: controlIdentitySchema.optional(),
 })
+
+/**
+ * Tells whether a control would take a secret the page does not draw as dots itself: one that reads as secret and has opacity 0, whose text the app draws in elements Codebook cannot tell from other text.
+ * Called right before a text is inserted, by {@link writeTextInput} and the Chrome extension click executor, which then send nothing.
+ * @param control - The control as the page reports it.
+ * @returns `true` for a transparent control that reads as secret.
+ * @example isUndrawnSecretControl({ type: 'password', isTransparent: true }) // => true
+ */
+export function isUndrawnSecretControl(
+  control: ControlIdentity | undefined,
+): boolean {
+  return control?.isTransparent === true && isSecretControl(control)
+}
 
 /**
  * Tells whether text typed into a control the page reported is a secret, by the one rule of {@link classifySecretControl}.

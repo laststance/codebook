@@ -86,7 +86,7 @@ export function viteServerStopsHelp() {
       'VITE_UNSUPPORTED with details.reason server-code-outside-vite: the app runs its server code outside the Vite process, named in details.runtimes: Nitro (SolidStart 2 and TanStack Start with nitro/vite) in a worker thread, the Cloudflare plugin in workerd. Nothing listened. Explain that code from its source, say it was not observed, and pause the page side of the click.',
       'afterOperation 0 on a server stop, a server stop in a file that is no JavaScript or TypeScript (a .svelte or .vue file too), and one beside library (INVALID_CONFIGURATION names the field).',
     ],
-    notReached: `SERVER_STOP_NOT_REACHED with phase after-operation. ${VITE_SERVER_NOT_REACHED_POSSIBILITIES}`,
+    notReached: `The run goes on without the stop, and stopsNotReached names it with serverRender.viteServer (goesOnWithout). ${VITE_SERVER_NOT_REACHED_POSSIBILITIES}`,
     studies: `A run with such a stop is saved as study format ${VITE_SERVER_STUDY_VERSION} (.study.v${VITE_SERVER_STUDY_VERSION}.json), whatever else it declares, with every field and rule of the format it would otherwise take. A Codebook older than API ${VITE_SERVER_STOP_MINIMUM_API} lists it as saved by a newer Codebook and does not open it. A run of page stops only keeps the format it takes today.`,
   }
 }

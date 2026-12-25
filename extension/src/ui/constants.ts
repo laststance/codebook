@@ -310,7 +310,12 @@ export const STUDY_UI_OPTIONS = {
     labelWidthPx: 52,
     /** The replay still presents a sought operation's moment while its presented position lies less than this many milliseconds from it. */
     momentToleranceMs: OPERATION_MOMENT_TOLERANCE_MS,
-    stateWords: { done: 'done', failed: 'failed', pending: 'not finished' },
+    stateWords: {
+      done: 'done',
+      failed: 'failed',
+      pending: 'not finished',
+      unseen: 'sent, declared effect not seen',
+    },
     notSent: 'not sent',
     /** The announcement of a move; `{n}` is the operation number. */
     moved: 'Moved to operation {n}',

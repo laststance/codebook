@@ -10,6 +10,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   apiServerRunHarness,
   type ApiServerRunHarness,
+  scriptApiThread,
 } from './utils/apiServerRunHarness'
 import { realRunInService } from './utils/realRunInService'
 import { sendOperation } from './utils/routeHandlerRunHarness'
@@ -57,11 +58,17 @@ async function hostedRun(
 }
 
 /**
- * Moves the clock past the 20 s bound after the operation was sent, so the operation fails while the API is alive.
+ * Moves the clock past the 20 s bound after the operation was sent, while the API process stands paused elsewhere, so the operation fails while the API is alive.
+ * @param context - The test.
  * @param harness - The run's harness with operation 1 sent.
- * @example await failOperation(harness)
+ * @example await failOperation(context, harness)
  */
-async function failOperation(harness: ApiServerRunHarness): Promise<void> {
+async function failOperation(
+  context: TestContext,
+  harness: ApiServerRunHarness,
+): Promise<void> {
+  // An API process that stands paused cannot answer the page, so the run ends at the stop.
+  scriptApiThread(context, harness, { kind: 'paused', line: 9 })
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
     () => harness.run.view().failures.length > 0,
@@ -97,7 +104,7 @@ test("a value only in the API package's .env is masked in the journal, outputTai
   await sendOperation(harness, 1)
   await harness.fake.emitOutput(printed, 'stdout')
   // Act
-  await failOperation(harness)
+  await failOperation(context, harness)
   // Assert
   const state = service.state(service.record(receipt))
   const journaled = harness.run
@@ -150,7 +157,7 @@ test('the run resource carries apiServer.outputTail after a failed operation and
   })
   await sendOperation(failed.harness, 1)
   // Act
-  await failOperation(failed.harness)
+  await failOperation(context, failed.harness)
   // Assert
   const healthyRun = await readRun(healthy.service, healthy.receipt.runUri)
   const failedRun = await readRun(failed.service, failed.receipt.runUri)

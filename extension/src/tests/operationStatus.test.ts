@@ -69,6 +69,17 @@ test('a finished run reads Done with its operation count', () => {
   assert.equal(oneStatus, 'Done · 1 operation')
 })
 
+// Protects from: a learner reading Done although the app refused the change and the declared result never showed.
+test('a run that ended without its declared result reads that everything was sent, never Done', () => {
+  // Arrange
+  const records = recordsIn(['done', 'done', 'done', 'done'])
+  records[3]!.afterNotMet = 'Operation 4 (Create Invoice) was sent, but …'
+  // Act
+  const status = describeOperationStatus(records, 'completed', undefined)
+  // Assert
+  assert.equal(status, 'Completed · declared result not seen')
+})
+
 // protects=a failed run names the operation it stopped at and a short reason, and a stopped run without a failure says stopped; fails_when=the failing operation or the reason is missing, or an unknown code leaks its raw name; no_claim=the failure itself (run tests)
 test('a failed run reads Stopped at the failing operation with a short reason, and an unknown code reads run failed', () => {
   // Arrange

@@ -113,9 +113,6 @@ test('a failure whose reason already names the cause gets no hint', () => {
   const notVisible = configuredConditionHint('before', visibleCondition, {
     reason: 'not-visible',
   })
-  const clickTargetObscured = configuredConditionHint('before', undefined, {
-    reason: 'click-target-obscured',
-  })
   const attributeWithoutCondition = configuredConditionHint(
     'before',
     undefined,
@@ -123,7 +120,6 @@ test('a failure whose reason already names the cause gets no hint', () => {
   )
   // Assert
   assert.equal(notVisible, '')
-  assert.equal(clickTargetObscured, '')
   assert.equal(attributeWithoutCondition, '')
 })
 
@@ -201,5 +197,15 @@ test('a timed-out text condition whose selector matched several elements, none o
   assert.equal(
     hint,
     " A text condition compares the element's whole textContent, trimmed and with whitespace runs collapsed; the texts of child elements are joined without a space (<b>Total</b><i>5</i> reads Total5), and CSS white-space, zero-width spaces and soft hyphens are not applied. Here the selector matched 3 elements and none of them reads the expected text; a text condition holds when one of them does, so correct the expected text or choose a selector that matches the element that shows it.",
+  )
+})
+
+// Protects from: a chat that gives up on a check box whose real control lies one pixel wide beside its drawing, although a click on the label ticks it.
+test('a click target that another element covers names what to click instead', () => {
+  assert.equal(
+    configuredConditionHint('before', undefined, {
+      reason: 'click-target-obscured',
+    }),
+    " A click at its middle meets another element. Name the element a person clicks there, such as the control's label, or close what covers it.",
   )
 })

@@ -30,7 +30,7 @@ import { cssSizeOf } from './utils/cssSizeOf'
 import { describeWithheldImage } from './utils/describeWithheldImage'
 import { isStackFrameItem } from './utils/isStackFrameItem'
 import { sha256 } from './utils/sha256'
-import { unpaintedApplicationReason } from './utils/unpaintedApplicationReason'
+import { UnpaintedApplicationError } from './utils/unpaintedApplicationError'
 import { ViewportAckTimeoutError } from './utils/viewportAckTimeoutError'
 import { viewportHtml } from './utils/viewportHtml'
 import type { ExtensionPaneState } from './utils/viewportHtml'
@@ -868,13 +868,11 @@ export class BrowserViewport {
     if (frame.delayAck) this.record('fault.viewport-ack-delayed', { phase })
     // A replay keeps the delivery's own reason, which its same-frame retry reads.
     if (this.mode === 'recording') return this.delivery.offer(frame)
-    // A live run ends with this capture, so its reason says what was observed and what the reader does next.
+    // A live run goes on without this confirmation, so its reason says what was observed and what the reader does.
     return this.delivery.offer(frame).catch((error: unknown) => {
       if (!(error instanceof ViewportAckTimeoutError)) throw error
-      throw new Error(
-        unpaintedApplicationReason(
-          CAPTURE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
-        ),
+      throw new UnpaintedApplicationError(
+        CAPTURE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
       )
     })
   }

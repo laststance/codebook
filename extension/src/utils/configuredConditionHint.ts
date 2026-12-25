@@ -3,6 +3,7 @@ import {
   ATTRIBUTE_VALUE_BEFORE_INPUT_HINT,
   CLICK_TARGET_MISSING_HINT,
   CLICK_TARGET_MISSING_REMEDY_HINT,
+  CLICK_TARGET_OBSCURED_HINT,
   TEXT_BESIDE_OTHER_TEXT_AFTER_HINT,
   TEXT_BESIDE_OTHER_TEXT_BEFORE_HINT,
   TEXT_CONDITION_RULE_HINT,
@@ -25,6 +26,7 @@ type ConditionPhase = 'before' | 'after'
  * - `text-mismatch`: the text rule, followed for `surrounding-text` by the fix that fits the phase
  * - `attribute-mismatch` on a declared attribute condition: the before-input sentence for a before `value`, the entire-value sentence otherwise
  * - `click-target-missing`: that the action selector matched nothing, how many controls the page holds when the page reported it, and what to read
+ * - `click-target-obscured`: that another element takes the click, and which element to name
  * - Every other failure: `''`
  * @example
  * configuredConditionHint('before', { kind: 'text', selector: 'button', equals: 'Log in' }, { reason: 'text-mismatch' })
@@ -42,6 +44,8 @@ export function configuredConditionHint(
     return attributeConditionHint(phase, condition)
   if (failure.reason === 'click-target-missing')
     return clickTargetMissingHint(failure.candidates)
+  if (failure.reason === 'click-target-obscured')
+    return CLICK_TARGET_OBSCURED_HINT
   return ''
 }
 
