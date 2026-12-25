@@ -45,7 +45,6 @@ import {
 } from './utils/recordSwiftCommand'
 import { resolveDeclaredSwiftCommand } from './utils/resolveDeclaredSwiftCommand'
 import type { ResolveSwiftToolchainDependencies } from './utils/resolveSwiftToolchain'
-import { settlesBeforeOnClock } from './utils/rustRunShared'
 import { swiftBuildError } from './utils/swiftBuildError'
 import { SwiftHitCounter } from './utils/swiftHitCounter'
 
@@ -315,24 +314,15 @@ export class OwnedSwiftTestRun
     const { runClock } = this.deps
     const deadlineAtMs = runClock.now() + NODE_SERVER_STOP_DEADLINE_MS
     this.enterStoppedState()
-    const isPreparationSettled = await settlesBeforeOnClock(
-      this.preparation,
-      deadlineAtMs,
-      runClock,
-    )
-    await settlesBeforeOnClock(this.failureRelease, deadlineAtMs, runClock)
-    const debuggerStop = await this.stopDebuggerAndTerminal(deadlineAtMs)
+    const { debuggerStop, unsettled } =
+      await this.endPreparationAndDebugger(deadlineAtMs)
     const trees = await this.trees.endRemaining(deadlineAtMs, runClock)
     const isFolderGone = await this.removePrivateFolder()
     this.settleStop({
       debuggerStop,
       remaining: [
         ...trees.remaining,
-        ...(isPreparationSettled
-          ? []
-          : [
-              'the preparation of the run did not end within the stop deadline',
-            ]),
+        ...unsettled,
         ...debuggerStop.remainingProcesses,
       ],
       unconfirmable: [
@@ -370,13 +360,8 @@ export class OwnedSwiftTestRun
       testLines: this.testLines.lines(),
     }
     this.result = result
-    this.tellHistory((history) =>
-      history.end(this.elapsedSinceLaunchMs(), {
-        kind: 'exited',
-        result,
-        ...this.endStops(),
-      }),
+    this.endWithResult((history, elapsedMs, stops) =>
+      history.end(elapsedMs, { kind: 'exited', result, ...stops }),
     )
-    this.transition('ended')
   }
 }

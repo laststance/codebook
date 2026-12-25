@@ -36,8 +36,8 @@ const DISALLOWED_ARG_CONTROL_CHARS = /[\x00-\x1f\x7f]/
 const UNPAIRED_UTF16_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
-/** One bounded CLI argument passed verbatim to the script after the verified entry file (never through a shell). */
-const nodeScriptArgSchema = z
+/** One bounded CLI argument passed verbatim to the script after the verified entry file (never through a shell); a `bash-script` declaration takes the same. */
+export const nodeScriptArgSchema = z
   .string()
   .max(
     NODE_SCRIPT_ARG_MAX_CHARS,
@@ -52,8 +52,10 @@ const nodeScriptArgSchema = z
     'CLI arguments cannot contain unpaired UTF-16 surrogates.',
   )
 
-/** Returns the combined UTF-8 byte length of declared script CLI arguments. */
-function argsUtf8ByteLength(args: readonly string[] | undefined): number {
+/** Returns the combined UTF-8 byte length of declared script CLI arguments; {@link nodeScriptConfigSchema} and {@link bashScriptConfigSchema} bound it. */
+export function argsUtf8ByteLength(
+  args: readonly string[] | undefined,
+): number {
   let bytes = 0
   for (const arg of args ?? []) bytes += Buffer.byteLength(arg, 'utf8')
   return bytes

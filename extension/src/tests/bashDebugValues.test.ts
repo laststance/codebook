@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { test, type TestContext } from 'node:test'
+
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
+import { BashFieldReader } from '../pausedBashShell'
+
+import {
+  BASHES,
+  bashVersionOf,
+  type DebuggedResult,
+  folderWith,
+  runPlainly,
+  runUnderDebugger,
+} from './utils/bashUnderDebugger'
+
+/** What the Variables view holds at one pause: each scope in its order, whether it is folded, and its variables. */
+type SeenScope = {
+  name: string
+  isFolded: boolean
+  variables: Record<string, unknown>
+}
+
+/** Runs a script alone and then with a pause on one line, where every scope is read. */
+async function variablesAt(
+  context: TestContext,
+  options: { bash: string; script: string[]; line: number },
+): Promise<{
+  alone: { stdout: string; stderr: string; exitCode: number }
+  run: DebuggedResult
+  scopes: SeenScope[]
+  has(file: string): boolean
+}> {
+  const repository = await folderWith({
+    'run.sh': [...options.script, ''].join('\n'),
+  })
+  context.after(() => repository.dispose())
+  const run = {
+    bash: options.bash,
+    folder: repository.folder,
+    script: 'run.sh',
+  }
+  const alone = await runPlainly(run)
+  const scopes: SeenScope[] = []
+  const debugged = await runUnderDebugger({
+    ...run,
+    breakpoints: { 'run.sh': [options.line] },
+    async onPause(pause) {
+      const listed = await pause.request<{ scopes: DebugProtocol.Scope[] }>(
+        'scopes',
+        { frameId: 1 },
+      )
+      for (const { name, expensive } of listed.scopes)
+        scopes.push({
+          name,
+          isFolded: expensive,
+          variables: await pause.scope(name),
+        })
+    },
+  })
+  return {
+    alone,
+    run: debugged,
+    scopes,
+    has: (file) => existsSync(repository.at(file)),
+  }
+}
+
+for (const bash of BASHES) {
+  // The editor opens the first scope by itself; in a script's main part that was an empty "Locals", and its variables stood folded below.
+  test(
+    `${bash.label}: outside a function the script's own variables stand open, and there is no Locals`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: ['#!/bin/bash', 'keep=1', 'names=(a "b c")', 'echo "$keep"'],
+        line: 4,
+      })
+
+      // Assert
+      assert.deepEqual(
+        scopes.map(({ name, isFolded }) => [name, isFolded]),
+        [
+          ['Script variables', false],
+          ['Arguments', false],
+          ['Shell', false],
+          ['Environment', true],
+        ],
+      )
+      assert.deepEqual(scopes[0]?.variables, {
+        keep: '"1"',
+        names: { '[0]': '"a"', '[1]': '"b c"' },
+      })
+    },
+  )
+
+  // In a function its own values come first, and everything else needs a click.
+  test(
+    `${bash.label}: in a function its locals and arguments stand open, and a function without locals shows none`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const script = [
+        '#!/bin/bash',
+        'mode=fast',
+        'with_local() {',
+        '  local item="$1"',
+        '  echo "$item"',
+        '}',
+        'without_local() {',
+        '  echo "$1"',
+        '}',
+        'with_local a; without_local b',
+      ]
+
+      // Act
+      const withLocal = await variablesAt(context, {
+        bash: bash.path,
+        script,
+        line: 5,
+      })
+      const withoutLocal = await variablesAt(context, {
+        bash: bash.path,
+        script,
+        line: 8,
+      })
+
+      // Assert
+      const placesOf = (scopes: SeenScope[]): Array<[string, boolean]> =>
+        scopes.map(({ name, isFolded }) => [name, isFolded])
+      assert.deepEqual(placesOf(withLocal.scopes), [
+        ['Locals', false],
+        ['Arguments', false],
+        ['Shell', false],
+        ['Globals and Callers', true],
+        ['Environment', true],
+      ])
+      assert.deepEqual(withLocal.scopes[0]?.variables, { item: '"a"' })
+      assert.deepEqual(placesOf(withoutLocal.scopes), [
+        ['Arguments', false],
+        ['Shell', false],
+        ['Globals and Callers', true],
+        ['Environment', true],
+      ])
+    },
+  )
+
+  // Every value is a question to the paused shell; a script that made thousands of variables must not hold the view for minutes.
+  test(
+    `${bash.label}: of more than 256 variables the first ones are listed, with the number of the others`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'for ((n = 100; n < 400; n++)); do printf -v "name_$n" %s "$n"; done',
+          'echo ready',
+        ],
+        line: 3,
+      })
+
+      // Assert
+      const { variables = {} } = scopes[0] ?? {}
+      assert.equal(Object.keys(variables).length, 257)
+      assert.equal(variables.name_100, '"100"')
+      assert.equal(
+        variables['not listed'],
+        '45 more variables. The article can ask for one by its name.',
+      )
+    },
+  )
+
+  // `read` without a name writes to REPLY; where the script had made it read-only, the list of locals stayed empty and Bash printed an error.
+  test(
+    `${bash.label}: a script that makes REPLY and IFS read-only shows its locals and gives the output it gives alone`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { alone, run, scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'readonly REPLY=mine IFS=,',
+          'work() {',
+          '  local first="a b" second=c',
+          '  echo "$first $second $REPLY"',
+          '}',
+          'work',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      assert.deepEqual(scopes[0], {
+        name: 'Locals',
+        isFolded: false,
+        variables: { first: '"a b"', second: '"c"' },
+      })
+      assert.deepEqual(
+        [run.stdout, run.stderr, run.exitCode],
+        [alone.stdout, alone.stderr, alone.exitCode],
+      )
+    },
+  )
+
+  // Bash 5 runs the DEBUG trap in the subshell that lists the locals: a pause of a large tool took 1.4 seconds, one question for each command of the debugger's own.
+  test(
+    `${bash.label}: reading the values at a pause asks Codebook about no command of the debugger's own`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const connections = new Map<BashFieldReader, string[]>()
+      const next = BashFieldReader.prototype.next
+      context.mock.method(
+        BashFieldReader.prototype,
+        'next',
+        async function (this: BashFieldReader) {
+          const field = await next.call(this)
+          connections.set(this, [...(connections.get(this) ?? []), field])
+          return field
+        },
+      )
+
+      // Act
+      const { scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'work() {',
+          '  local first=1',
+          '  total=$((first + 1))',
+          '  echo "$first"',
+          '}',
+          'work',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      const asked = [...connections.values()].flatMap(
+        ([kind, _secret, command]) => (kind === 'command' ? [command] : []),
+      )
+      assert.deepEqual(scopes[0]?.variables, { first: '"1"' })
+      assert.deepEqual(asked, ['total=$((first + 1))'])
+    },
+  )
+
+  // Every row was cut off the whole list behind it: with this script a pause took 24 seconds on Bash 3.2.
+  test(
+    `${bash.label}: a script with 2,000 read-only texts pauses without a wait`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const startedAt = performance.now()
+
+      // Act
+      const { scopes } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          "printf -v text '%0150d' 7",
+          'for ((n = 1000; n < 3000; n++)); do readonly "text_$n=$text"; done',
+          'work() { local first=1',
+          '  echo "$first"',
+          '}',
+          'work',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      assert.deepEqual(scopes[0]?.variables, { first: '"1"' })
+      assert.ok(performance.now() - startedAt < 8000)
+    },
+  )
+
+  // A name reference with `i++` in its index counted up at every look at it, so the script went on with other values than it has alone.
+  test(
+    `${bash.label}: a name reference is shown with the name it refers to and runs nothing`,
+    {
+      skip:
+        bash.skip ||
+        (bashVersionOf(bash.path).startsWith('3.')
+          ? 'Bash 3.2 has no name references'
+          : false),
+    },
+    async (context) => {
+      // Act
+      const { alone, run, scopes, has } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'work() {',
+          '  local i=0 values=(red blue)',
+          "  local -n next='values[i++]' made='values[$(touch made)]' all=values",
+          '  echo "$i"',
+          '  echo "${all[0]}"',
+          '}',
+          'work',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      assert.deepEqual(scopes[0]?.variables, {
+        all: 'refers to values',
+        i: '"0"',
+        made: 'refers to values[$(touch made)]',
+        next: 'refers to values[i++]',
+        values: { '[0]': '"red"', '[1]': '"blue"' },
+      })
+      assert.equal(run.stdout, alone.stdout)
+      assert.equal(run.stdout, '0\nred\n')
+      assert.equal(run.stderr, '')
+      assert.equal(has('made'), false)
+    },
+  )
+}

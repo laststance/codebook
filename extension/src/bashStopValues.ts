@@ -1,0 +1,312 @@
+import {
+  BASH_LISTED_VARIABLES_LIMIT,
+  BASH_VALUE_MAX_CHARS,
+  REDACTION_MASK,
+} from './constants'
+import type { BashText, PausedBashShell } from './pausedBashShell'
+import { isSecretName } from './utils/isSecretName'
+
+/** A variable of a paused script as Codebook shows it, in the editor, the chat and the replay alike. */
+export type ShownBashVariable = {
+  name: string
+  /** The value in double quotes with its control characters written out, or what stands for it. */
+  value: string
+  type: 'text' | 'array' | 'reference' | 'not set'
+  /** An array's elements. */
+  children: ShownBashVariable[]
+}
+
+/** Variables Bash itself keeps: reading some changes them (`RANDOM`), others show the debugger's own state. */
+const BASH_OWN_NAME =
+  /^(?:BASH.*|COMP_.*|COPROC|DIRSTACK|EPOCH.*|EUID|FUNCNAME|GROUPS|HISTCMD|HOSTNAME|HOSTTYPE|IFS|LINENO|MACHTYPE|OLDPWD|OPTERR|OPTIND|OSTYPE|PATH|PIPESTATUS|PPID|PS4|PWD|RANDOM|SECONDS|SHELL|SHELLOPTS|SHLVL|SRANDOM|TERM|UID|_)$/
+
+/** What a declared path gives: the variable, or why there is none, as the end of a sentence that names the path. */
+type BashInspection = { variable: ShownBashVariable } | { missing: string }
+
+/** A part of the Variables view; `isFolded` for one that is read only when the learner opens it. */
+type BashScope = {
+  name: string
+  isFolded: boolean
+  read(): ShownBashVariable[] | Promise<ShownBashVariable[]>
+}
+
+/** Variables whose value at a pause is the debugger's own, or changes because it is read. A local of the same name is an ordinary one. */
+const NOT_THE_SCRIPTS =
+  /^(?:BASH_(?:ARGC|ARGV|ARGV0|COMMAND|LINENO|SOURCE|TRAPSIG)|FUNCNAME|LINENO|RANDOM|SRANDOM|SHELLOPTS|_)$/
+
+/** `list[0]`, `map[some key]`, `$1`, `$?`, `usage`: a name with an optional index. A key with a control character is no path. */
+const VALUE_PATH = /^(\$[1-9]\d*|\$[?#]|[A-Za-z_]\w*)(?:\[([^\]\p{Cc}]+)\])?$/u
+
+const NOT_SET: BashInspection = { missing: 'was not set at this stop' }
+const NO_PATH: BashInspection = {
+  missing:
+    'could not be read: Codebook reads a name, an element such as files[0] or count[apples], $1, $# and $?',
+}
+
+/** A name the script unset, or declared without a value. */
+function notSet(name: string): ShownBashVariable {
+  return { name, value: '[not set]', type: 'not set', children: [] }
+}
+
+const MASKED: Omit<ShownBashVariable, 'name'> = {
+  value: REDACTION_MASK,
+  type: 'text',
+  children: [],
+}
+
+/** A variable that was read; one without a value was not set. */
+function given(variable: ShownBashVariable): BashInspection {
+  return variable.type === 'not set' ? NOT_SET : { variable }
+}
+
+/** One of the values the stop's report brought, or an element of it. */
+function withKey(
+  variable: ShownBashVariable,
+  key: string | undefined,
+  path: string,
+): BashInspection {
+  if (key === undefined) return given(variable)
+  const element = variable.children.find(({ name }) => name === `[${key}]`)
+  return element ? given({ ...element, name: path }) : NOT_SET
+}
+
+/**
+ * Reads the variables of a paused script and gives each the text Codebook shows for it.
+ *
+ * Why it exists: the editor's Variables view, the facts the chat reads and the replay have to say the same about one value, and a name that can hold a secret must never be asked for.
+ * Created by {@link BashDebugServer} for every pause; the arguments and the shell's state come from the stop's report, everything else is read on demand.
+ *
+ * @example
+ * const values = new BashStopValues(shell, ['PATH', 'HOME'], sanitize)
+ * await values.at('usage') // => { variable: { name: 'usage', value: '"usage: dw effort"', type: 'text', children: [] } }
+ */
+export class BashStopValues {
+  private readonly inherited: ReadonlySet<string>
+
+  constructor(
+    private readonly shell: PausedBashShell,
+    /** The names Codebook gave the script in its environment. */
+    inheritedNames: readonly string[],
+    private readonly sanitize: (text: string) => string,
+  ) {
+    this.inherited = new Set(inheritedNames)
+  }
+
+  /**
+   * The parts of the Variables view of the paused frame, in their order; the first one stands open. The replay records the ones that are not folded.
+   * @returns Outside a function the script's own variables come first, in a function its locals and arguments. `Locals` is left out when there are none.
+   * @example (await values.scopes()).map(({ name }) => name) // => ['Script variables', 'Arguments', 'Shell', 'Environment']
+   */
+  async scopes(): Promise<BashScope[]> {
+    const { frames } = this.shell.report
+    // Below the script itself stand only files it reads.
+    const isInFunction = frames
+      .slice(0, -1)
+      .some(({ name }) => name !== 'source')
+    const hasLocals = (await this.shell.locals()).length > 0
+    const others = (name: string, isFolded: boolean): BashScope => ({
+      name,
+      isFolded,
+      read: () => this.globals(),
+    })
+    const locals: BashScope = {
+      name: 'Locals',
+      isFolded: false,
+      read: async () => this.readAll(await this.shell.locals()),
+    }
+    return [
+      ...(isInFunction ? [] : [others('Script variables', false)]),
+      ...(hasLocals ? [locals] : []),
+      { name: 'Arguments', isFolded: false, read: () => this.arguments() },
+      { name: 'Shell', isFolded: false, read: () => this.state() },
+      ...(isInFunction ? [others('Globals and Callers', true)] : []),
+      { name: 'Environment', isFolded: true, read: () => this.environment() },
+    ]
+  }
+
+  /** `$#` and the arguments of the running function, or of the script outside a function. */
+  private arguments(): ShownBashVariable[] {
+    const { argCount, args } = this.shell.report
+    return [
+      this.shownText('$#', String(argCount)),
+      ...args.map((argument, index) =>
+        this.shownText(`$${index + 1}`, argument),
+      ),
+    ]
+  }
+
+  /** What the last command left, and where the script stands. */
+  private state(): ShownBashVariable[] {
+    const { status, pipeStatus, folder, command, subshell } = this.shell.report
+    return [
+      this.shownText('$?', status),
+      {
+        name: 'PIPESTATUS',
+        value: `(${pipeStatus.join(' ')})`,
+        type: 'array',
+        children: pipeStatus.map((code, index) =>
+          this.shownText(`[${index}]`, code),
+        ),
+      },
+      folder === undefined ? notSet('PWD') : this.shownText('PWD', folder),
+      this.shownText('BASH_COMMAND', command),
+      this.shownText('BASH_SUBSHELL', String(subshell)),
+    ]
+  }
+
+  /** Every other variable of the script, up to a bound that it names; a calling function's locals stand among them, because Bash does not keep them apart. */
+  private async globals(): Promise<ShownBashVariable[]> {
+    const { all } = await this.shell.names()
+    const locals = new Set(await this.shell.locals())
+    const names = all.filter(
+      (name) =>
+        !locals.has(name) &&
+        !this.inherited.has(name) &&
+        !BASH_OWN_NAME.test(name),
+    )
+    const listed = await this.readAll(
+      names.slice(0, BASH_LISTED_VARIABLES_LIMIT),
+    )
+    const left = names.length - listed.length
+    return left > 0
+      ? [
+          ...listed,
+          {
+            name: 'not listed',
+            value: `${left} more variables. The article can ask for one by its name.`,
+            type: 'text',
+            children: [],
+          },
+        ]
+      : listed
+  }
+
+  /** What the script got from its environment. */
+  private async environment(): Promise<ShownBashVariable[]> {
+    const { all } = await this.shell.names()
+    return this.readAll(all.filter((name) => this.inherited.has(name)))
+  }
+
+  /**
+   * Reads one declared path. Nothing of the path is evaluated in the shell.
+   * @param path - A name, `$1`, `$?`, `$#`, or an array with an index or key.
+   * @returns The variable under the declared path, or why it cannot be given.
+   * @example await values.at('list[0]') // => { variable: { name: 'list[0]', value: '"a b"', type: 'text', children: [] } }
+   */
+  async at(path: string): Promise<BashInspection> {
+    const match = VALUE_PATH.exec(path)
+    if (!match) return NO_PATH
+    const [, name = '', key] = match
+    const reported = [...this.arguments(), ...this.state()].find(
+      (variable) => variable.name === name,
+    )
+    if (reported) return withKey(reported, key, path)
+    if (name.startsWith('$')) return this.missingArgument(name)
+    const isLocal = (await this.shell.locals()).includes(name)
+    if (!isLocal && NOT_THE_SCRIPTS.test(name))
+      return {
+        missing: `could not be read: Bash keeps ${name} itself, and at a pause it holds the debugger's value or changes when it is read`,
+      }
+    const { all } = await this.shell.names()
+    if (!all.includes(name)) return NOT_SET
+    return key === undefined
+      ? given(await this.readOne(name))
+      : this.element(name, key, path)
+  }
+
+  /** An argument behind the first ones the shell sent, or one the function was not given. */
+  private missingArgument(name: string): BashInspection {
+    const { argCount, args } = this.shell.report
+    return Number(name.slice(1)) > argCount
+      ? NOT_SET
+      : {
+          missing: `could not be read: Codebook reads the first ${args.length} of the ${argCount} arguments`,
+        }
+  }
+
+  private async element(
+    name: string,
+    key: string,
+    path: string,
+  ): Promise<BashInspection> {
+    if (isSecretName(name) || isSecretName(key))
+      return given({ ...MASKED, name: path })
+    const value = await this.shell.element(name, key)
+    if (value.kind === 'reference')
+      return {
+        missing: `could not be read: ${name} is a name reference, whose elements Codebook does not follow. Ask for the name it refers to`,
+      }
+    if (value.kind === 'text')
+      return given({
+        name: path,
+        value: this.textOf(value),
+        type: 'text',
+        children: [],
+      })
+    return /^(?:0|[1-9]\d*)$/.test(key)
+      ? NOT_SET
+      : {
+          missing: `could not be read: ${name} has no key ${key}, and Codebook works out no index such as i + 1 or -1`,
+        }
+  }
+
+  private async readAll(
+    names: readonly string[],
+  ): Promise<ShownBashVariable[]> {
+    const variables: ShownBashVariable[] = []
+    for (const name of names) variables.push(await this.readOne(name))
+    return variables
+  }
+
+  private async readOne(name: string): Promise<ShownBashVariable> {
+    // Never asked for: the value does not leave the shell.
+    if (isSecretName(name)) return { ...MASKED, name }
+    const value = await this.shell.read(name)
+    if (value.kind === 'text')
+      return { name, value: this.textOf(value), type: 'text', children: [] }
+    if (value.kind === 'reference')
+      return {
+        name,
+        value: this.referenceOf(value),
+        type: 'reference',
+        children: [],
+      }
+    if (value.kind !== 'array') return notSet(name)
+    const { total, elements } = value
+    const isWhole = elements.length === total
+    return {
+      name,
+      value: isWhole
+        ? `(${total})`
+        : `(${total}, the first ${elements.length} shown)`,
+      type: 'array',
+      children: elements.map(({ index, ...text }) => ({
+        name: `[${index}]`,
+        value: isSecretName(index) ? REDACTION_MASK : this.textOf(text),
+        type: 'text',
+        children: [],
+      })),
+    }
+  }
+
+  private shownText(name: string, text: string): ShownBashVariable {
+    const value = this.textOf({ text, length: text.length })
+    return { name, value, type: 'text', children: [] }
+  }
+
+  private referenceOf(target: BashText): string {
+    const shown = `refers to ${this.sanitize(target.text)}`
+    return target.length + shown.length - target.text.length >
+      BASH_VALUE_MAX_CHARS
+      ? `refers to a name of ${target.length.toLocaleString('en-US')} characters`
+      : shown
+  }
+
+  private textOf({ text, length }: BashText): string {
+    const isWhole = length <= BASH_VALUE_MAX_CHARS
+    const shown = isWhole ? JSON.stringify(this.sanitize(text)) : ''
+    return isWhole && shown.length <= BASH_VALUE_MAX_CHARS
+      ? shown
+      : `[not shown: ${length.toLocaleString('en-US')} characters]`
+  }
+}

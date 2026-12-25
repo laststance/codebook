@@ -69,6 +69,10 @@ import {
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
 export const API_VERSION = '1.63'
+/** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
+export const CITABLE_EVENTS_MINIMUM_API = '1.64'
+/** How many stops that list holds; a history with more names the events list for the rest. */
+export const CITABLE_STOPS_LISTED_LIMIT = 64
 /** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
 export const EXPLAIN_STOP_BEFORE_CONTINUING =
   'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
@@ -127,6 +131,12 @@ export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
 
 /** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
 export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
+
+/** The API that first serves the `bash-script` profile (`adapter: "bash"`, Cycle 0195): live run, saving and replay. */
+export const BASH_SCRIPT_API = '1.64'
+
+/** The first extension version that offers the `bash-script` profile, for `codebook_status`. */
+export const BASH_SCRIPT_MINIMUM_EXTENSION_VERSION = '0.2.194'
 
 /** The API that first serves the `swift-test` profile (`adapter: "swiftc-command"`, Cycle 0194): live run, saving and replay. */
 export const SWIFT_TEST_API = '1.62'
@@ -2573,6 +2583,99 @@ export const RUST_TEST_FAILURE_REASONS = [
   'debugger-exited',
   'developer-mode-disabled',
 ] as const
+/** The profile of one run of a Bash script of the opened repository. */
+export const BASH_SCRIPT_PROFILE = 'bash-script'
+/** The largest Bash file an article may cite; a command line tool can be one script of several hundred kilobytes. The same bound as {@link WIKI_SOURCE_LIMIT_BYTES}. */
+export const BASH_SCRIPT_SOURCE_LIMIT_BYTES = 1_048_576
+/** The most tracked files without an extension the source catalog looks into for a Bash first line; a repository of data files without extensions would otherwise cost a file read each. */
+export const SHELL_SOURCE_CANDIDATE_LIMIT = 2_000
+/** How many of them are read at once. */
+export const SHELL_SOURCE_READ_CONCURRENCY = 32
+/** The largest script a bash-script run starts. It need not be cited, so a check script of some megabytes can run while the stop lies in a file it sources. */
+export const BASH_SCRIPT_FILE_LIMIT_BYTES = 16 * 1024 * 1024
+/** How long a bash-script run may take in all, outside its pauses. */
+export const BASH_SCRIPT_RUN_TIMEOUT_MS = 120_000
+/** The debug type of a Bash run, whose debugger runs inside the extension host ({@link BashDebugServer}). */
+export const BASH_DEBUG_TYPE = 'codebook-bash'
+/** The debug session name of a bash-script run starts with this; the run's id follows. */
+export const BASH_SCRIPT_SESSION_NAME_PREFIX = 'codebook bash '
+/** The most bytes a paused shell's connection may leave unread; one report holds a command and up to 256 arguments. */
+export const BASH_DEBUG_CONNECTION_LIMIT_BYTES = 8 * 1024 * 1024
+/** How long a connection to the Bash debugger may take to name its run's secret. */
+export const BASH_DEBUG_GREETING_TIMEOUT_MS = 5_000
+/** How long a script told to exit at a pause may take for its `EXIT` trap before `SIGTERM` reaches it. */
+export const BASH_EXIT_TRAP_GRACE_MS = 3_000
+/** How long after the learner or Codebook asked a script to end it is killed. */
+export const BASH_END_DEADLINE_MS = 5_000
+/** How long Codebook waits after the script's end for output that a process it left behind still holds open. */
+export const BASH_OUTPUT_DRAIN_MS = 1_000
+/** How long the programs a script left in its process group may take to end after `SIGTERM`, before `SIGKILL`. */
+export const BASH_LEFTOVER_TERM_WAIT_MS = 2_000
+/** How long Codebook waits after that `SIGKILL` until the group is gone; then the run says that a program is still running. */
+export const BASH_LEFTOVER_KILL_WAIT_MS = 1_000
+/** The exit code of a Bash that could not reach the debugger, set by `codebook-debug.bash` before the script's first line. */
+export const BASH_NO_CONTACT_EXIT_CODE = 97
+/** A file shorter than this is never taken for a copy of a cited one. */
+export const BASH_SOURCED_COPY_MIN_CHARS = 200
+/** The longest value of a variable Codebook shows; of a longer one it says the length alone, since a part could hold half a secret. */
+export const BASH_VALUE_MAX_CHARS = 4_096
+/** How many variables of a paused script one scope lists; each is a question to the shell, and the view reads them all when it opens. */
+export const BASH_LISTED_VARIABLES_LIMIT = 256
+/** The longest version text of a Bash, and the longest first line of a script, a history keeps. */
+export const BASH_VERSION_MAX_CHARS = 64
+export const BASH_FIRST_LINE_MAX_CHARS = 256
+/** The folder of bash-script histories beside `swift-tests.v1`, so older Codebooks never read it. */
+export const BASH_SCRIPT_HISTORY_DIRECTORY = 'bash-scripts.v1'
+/** The `formatVersion` of a bash-script history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const BASH_SCRIPT_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a bash-script history's seal. */
+export const BASH_SCRIPT_HISTORY_SEAL_VERSION = 1
+/** How a bash-script run ended, as the `end` entry of its history records it. */
+export const BASH_SCRIPT_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** Who stopped a bash-script run: the learner in the debugger's toolbar, or Codebook (the chat, the window's close, a limit). */
+export const BASH_SCRIPT_STOPPERS = ['learner', 'codebook'] as const
+/** Why a line that ran was not shown as a stop: Codebook could not prove that the text it has for the line is what Bash ran ({@link describeBashStopDoubt}). */
+export const BASH_STOP_DOUBTS = [
+  'text-changed',
+  'two-files',
+  'which-file',
+  'read-unseen',
+  'other-command',
+] as const
+/** The error codes of a bash-script run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const BASH_SCRIPT_END_FAILURE_CODES = [
+  'BASH_SCRIPT_SOURCE_REFUSED',
+  'BASH_SCRIPT_NOT_CONFIRMED',
+  'BASH_SCRIPT_FAILED',
+] as const
+/** Every `details.reason` word the bash-script run modules throw, as the recovery texts of the `BASH_SCRIPT_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const BASH_SCRIPT_FAILURE_REASONS = [
+  'script-file',
+  'interpreter',
+  'debugger-conflict',
+  'cwd-invalid',
+  'args-preview-too-long',
+  'stop-file',
+  'stop-line',
+  'declined',
+  'debugger-not-reached',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'cwd-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'cleanup-unconfirmed',
+] as const
+/** The most variables one recorded stop of a bash-script run holds, an array's elements counted. */
+export const BASH_REPLAY_MAX_VARIABLES = 256
+/** How many of an array's first elements a bash-script replay records. */
+export const BASH_REPLAY_MAX_ELEMENTS = 16
+/** The most characters all values of one recorded stop may have together, so eight stops fit the journal beside a large script. */
+export const BASH_REPLAY_MAX_VALUE_CHARS = 131_072
 /** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
@@ -4523,6 +4626,21 @@ export const SWIFT_TEST_HISTORY_REASON_CODES = {
   captureBudgetExhausted: 'SWIFT_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'SWIFT_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
+/** The stable codes of the reasons a bash-script history is partial; every code in its `captureMissing` is one of these. */
+export const BASH_SCRIPT_HISTORY_REASON_CODES = {
+  endMissing: 'BASH_SCRIPT_HISTORY_END_MISSING',
+  runStopped: 'BASH_SCRIPT_HISTORY_RUN_STOPPED',
+  runFailed: 'BASH_SCRIPT_HISTORY_RUN_FAILED',
+  targetMissing: 'BASH_SCRIPT_HISTORY_TARGET_MISSING',
+  stopNotReached: 'BASH_SCRIPT_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'BASH_SCRIPT_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'BASH_SCRIPT_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'BASH_SCRIPT_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'BASH_SCRIPT_HISTORY_APPEND_FAILED',
+  sizeLimit: 'BASH_SCRIPT_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'BASH_SCRIPT_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'BASH_SCRIPT_HISTORY_OUTPUT_TRUNCATED',
+} as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'
 /** The one action a chrome-extension run offers: perform its next declared click. */
@@ -4748,7 +4866,7 @@ export const EXTENSION_HISTORY_FORMAT_NEWER_TEXT =
 
 /** What `codebook_explain` answers for a chrome-extension run: its stops are saved in the durable history, read at `chromeExtension.historyUri`, and the explanation is saved through `codebook_explain_node_history`. */
 export const CHROME_EXTENSION_EXPLAIN_REDIRECT =
-  'Extension stops are saved in their durable history instead: read chromeExtension.historyUri in the run resource and its events, then save learning through codebook_explain_node_history after codebook_stop.'
+  'Extension stops are saved in their durable history instead: read the history at chromeExtension.historyUri of the run resource (its citableEvents name what a step cites), then save learning through codebook_explain_node_history after codebook_stop.'
 /** What `codebook_explain_node_history` answers, with the code `HISTORY_STILL_RECORDING`, for a chrome-extension history whose run has not ended: the fix and what changed. */
 export const EXTENSION_HISTORY_STILL_RECORDING_TEXT =
   'The chrome-extension history is still recording, so its learning material cannot be saved yet. Stop the run with codebook_stop, then save.'

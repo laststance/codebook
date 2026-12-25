@@ -65,6 +65,28 @@
             }
           }
         }
+      },
+      {
+        "type": "codebook-bash",
+        "label": "Codebook Bash Debugger",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "codebookRustOwner"
+            ],
+            "properties": {
+              "codebookRustOwner": {
+                "type": "string",
+                "description": "Owned by Codebook's bash-script runs. Start Bash debugging through Codebook rather than launch.json."
+              }
+            }
+          }
+        }
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "shellscript"
       }
     ],
     "chatSkills": [

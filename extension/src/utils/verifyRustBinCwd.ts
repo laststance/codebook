@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { StudyError } from '../errors'
 
 import { isInsideFolder } from './isInsideFolder'
+import type { LldbRunProfile } from './lldbRunWords'
 
 /** Filesystem identity of a verified directory (`dev` and `ino`; excludes `mtimeNs`/`size` so creating build outputs inside the directory does not read as replacement). */
 export type DirectoryIdentity = {
@@ -73,24 +74,28 @@ function isWorkspaceOrDescendant(
  * Resolves and verifies that a declared repository-relative `cwd` exists as a directory inside `workspaceRoot` (or `workspaceRoot` itself for `"."`), returning its canonical path and `{ dev, ino }` identity.
  *
  * Why it exists: prevents symlink escapes or non-directory working folders before learner confirmation, and captures the filesystem identity needed to detect directory replacement before build and launch.
- * Called by {@link planRustBinExecution}.
+ * Called by {@link planRustBinExecution} and {@link planBashScriptExecution}.
  *
  * @param workspaceRoot - Canonical repository root.
  * @param declaredCwd - Declared `cwd` (`"."` or repository-relative POSIX path).
+ * @param refusalCode - The profile's code for a refused declaration.
  * @returns Verified {@link CheckedRustBinCwd}.
- * @throws `RUST_BIN_SOURCE_REFUSED` (`reason: 'cwd-invalid'`, `sideEffects: 'none'`).
+ * @throws `refusalCode` (`reason: 'cwd-invalid'`, `sideEffects: 'none'`).
  * @example await verifyRustBinCwd('/repo', '.') // => { declaredPath: '.', realPath: '/repo', identity: { ... } }
  */
 export async function verifyRustBinCwd(
   workspaceRoot: string,
   declaredCwd: string,
+  refusalCode:
+    | 'RUST_BIN_SOURCE_REFUSED'
+    | 'BASH_SCRIPT_SOURCE_REFUSED' = 'RUST_BIN_SOURCE_REFUSED',
 ): Promise<CheckedRustBinCwd> {
   const candidate =
     declaredCwd === '.' ? workspaceRoot : resolve(workspaceRoot, declaredCwd)
   const realPath = await realpath(candidate).catch(() => undefined)
   if (!realPath || !isWorkspaceOrDescendant(workspaceRoot, realPath))
     throw new StudyError(
-      'RUST_BIN_SOURCE_REFUSED',
+      refusalCode,
       `Working folder "${declaredCwd}" does not resolve inside the opened repository.`,
       undefined,
       undefined,
@@ -100,7 +105,7 @@ export async function verifyRustBinCwd(
   const info = await stat(realPath, { bigint: true }).catch(() => undefined)
   if (!info || !info.isDirectory())
     throw new StudyError(
-      'RUST_BIN_SOURCE_REFUSED',
+      refusalCode,
       `Working folder "${declaredCwd}" is not an existing directory.`,
       undefined,
       undefined,
@@ -168,9 +173,19 @@ export async function assertRustBinCwdUnchanged(
  * Called by {@link VscodeRustLldbDebugger} when the LLDB adapter refuses launch on `cwd-changed`.
  *
  * @returns `StudyError` with code `'RUST_BIN_FAILED'` and `{ reason: 'cwd-changed', sideEffects: 'partial' }`.
+ * @param profile - The run's profile; a Bash run built nothing before.
  * @example rustBinCwdChangedError().details?.sideEffects // => 'partial'
  */
-export function rustBinCwdChangedError(): StudyError {
+export function rustBinCwdChangedError(profile?: LldbRunProfile): StudyError {
+  if (profile === 'bash-script')
+    return new StudyError(
+      'BASH_SCRIPT_FAILED',
+      'Working folder changed after it was approved, so Codebook did not start the script. Start a new run.',
+      undefined,
+      undefined,
+      undefined,
+      { reason: 'cwd-changed', sideEffects: 'none' },
+    )
   return new StudyError(
     'RUST_BIN_FAILED',
     'Working folder changed after it was approved; Cargo already compiled the binary, so Codebook did not start it. Start a new run.',

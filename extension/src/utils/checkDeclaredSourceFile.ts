@@ -14,7 +14,7 @@ export type SourceRefusal = (
 
 /**
  * Verifies that a declared file resolves inside the repository and, where the declaration has its hash, still holds the bytes the article cites.
- * Called by {@link planRustTestExecution} and {@link planSwiftTestExecution} for the test file, the command and every stop's file.
+ * Called by {@link planRustTestExecution}, {@link planSwiftTestExecution} and {@link checkDeclaredStops} for the test file, the command and every stop's file.
  * @param workspaceRoot - The canonical repository root.
  * @param declared - The declared path and its SHA-256; a command has none, since `codebook_source` reads no script without an extension.
  * @param label - How the refusal names the file (`Stop 0 source`).
@@ -56,7 +56,7 @@ export async function checkDeclaredSourceFile(
 
 /**
  * Refuses a declaration with two stops on one line of one file, judged by canonical path, so two spellings of a file meet the same check: a line binds one breakpoint, so the second stop would take the first one's pause and leave it listed as never reached.
- * Called by {@link planRustTestExecution} and {@link planSwiftTestExecution} once every stop's real path is known, before anything runs.
+ * Called by {@link planRustTestExecution} and {@link checkDeclaredStops} once every stop's real path is known, before anything runs.
  * @param stops - The checked stops, in declared order.
  * @param refuse - Builds the profile's refusal.
  * @throws What `refuse` builds, naming both stops by index and their line.
