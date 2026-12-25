@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -400,3 +401,47 @@ for (const kind of ['test replay', 'browser replay'] as const)
       await harness.close()
     }
   })
+
+// protects=about one replay in four after a window reload leaves its bottom panel open, because the new pane's page answers with the 150 px an iframe has before the editor gave it its place, and nothing gets lower than that (measured in VS Code 1.151.1).
+test('a pane that first answers with the height of an iframe nobody laid out yet still proves the replay’s panel', async () => {
+  // Arrange
+  const { harness, key } = await windowWithReplay()
+  try {
+    let hasAnsweredEarly = false
+    harness.onNextPanel('codebook.scopedBrowser', (app) => {
+      const post = app.webview.postMessage.bind(app.webview)
+      app.webview.postMessage = async (message) => {
+        if (
+          hasAnsweredEarly ||
+          !app.webview.html ||
+          message.type !== 'codebook-focus' ||
+          message.phase !== 'inspect'
+        )
+          return post(message)
+        hasAnsweredEarly = true
+        app.emit({
+          type: 'codebook-focus-receipt',
+          phase: 'prepared',
+          requestId: message.requestId,
+          epoch: randomUUID(),
+          focused: false,
+          height: 150,
+        })
+        return true
+      }
+    })
+
+    // Act
+    await openReplayWithItsPanel(harness, key)
+    const heightDuringReplay = harness.bottomPanelHeightPx()
+    goBackToChat(harness)
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(hasAnsweredEarly, true)
+    assert.equal(heightDuringReplay, 260)
+    assert.equal(harness.bottomPanelHeightPx(), 0)
+  } finally {
+    await harness.close()
+  }
+})

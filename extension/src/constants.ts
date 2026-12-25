@@ -1345,6 +1345,10 @@ export const GRID_RECORD_SETTLE_MS = 1_500
 export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
 /** How long one question for a pane's height waits for the answer. A pane whose document is replaced while it loads loses the question, so it is asked again. */
 export const PANE_HEIGHT_READ_TIMEOUT_MS = 150
+/** The height HTML gives an iframe nobody laid out (300 × 150): a new pane's document can answer with it before the editor gave the pane its place, so it says nothing of the pane (measured in VS Code 1.151.1). */
+export const UNPLACED_IFRAME_HEIGHT_PX = 150
+/** The pause before a pane without an answer is asked for its height again: about one frame of the screen. */
+export const PANE_HEIGHT_RETRY_DELAY_MS = 16
 /** How long a new pane may take until its document answers how high it is drawn; the first webview of a window needs the longest. */
 export const PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS = 1_500
 

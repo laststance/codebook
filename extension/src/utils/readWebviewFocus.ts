@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type * as vscode from 'vscode'
 import type { z } from 'zod'
 
+import { UNPLACED_IFRAME_HEIGHT_PX } from '../constants'
 import { webviewFocusReceiptSchema } from '../webviewFocusSchemas'
 
 import { settledWithin } from './settledWithin'
@@ -40,14 +41,15 @@ export async function readWebviewFocus(
  * Reads how high a pane's document is drawn; {@link StudyWorkspace} asks before and after the bottom panel opens, because no API tells whether that panel was open already.
  * @param panel - The pane; a document that is still loading answers once it runs.
  * @param timeoutMs - The maximum wait for the answer.
- * @returns The height in CSS pixels; `undefined` for a hidden, closed or silent pane.
+ * @returns The height in CSS pixels; `undefined` for a hidden, closed or silent pane, and for a document that still has {@link UNPLACED_IFRAME_HEIGHT_PX}. A pane that is really that high reads as silent too: its caller then claims nothing.
  * @example await readWebviewHeight(panel, 500) // => 620
  */
 export async function readWebviewHeight(
   panel: InspectablePane,
   timeoutMs: number,
 ): Promise<number | undefined> {
-  return (await inspectVisiblePane(panel, timeoutMs))?.height
+  const height = (await inspectVisiblePane(panel, timeoutMs))?.height
+  return height === UNPLACED_IFRAME_HEIGHT_PX ? undefined : height
 }
 
 /** Asks a visible pane's document what it observes; the shared step of {@link readWebviewFocus} and {@link readWebviewHeight}. */

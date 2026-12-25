@@ -5,6 +5,7 @@ import {
   BOTTOM_PANEL_PROOF_ATTEMPTS,
   BOTTOM_PANEL_PROOF_INTERVAL_MS,
   PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS,
+  PANE_HEIGHT_RETRY_DELAY_MS,
 } from '../constants'
 
 /** What {@link ReplayBottomPanel} reads of the window. */
@@ -123,6 +124,8 @@ export class ReplayBottomPanel {
     while (this.host.hasPane() && performance.now() < giveUpAtMs) {
       const height = await this.host.readPaneHeight()
       if (height !== undefined) return height
+      // A pane whose document runs before the editor laid it out answers at once, but with no height.
+      await delay(PANE_HEIGHT_RETRY_DELAY_MS, undefined, { ref: false })
     }
     return undefined
   }
