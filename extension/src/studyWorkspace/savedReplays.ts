@@ -18,12 +18,14 @@ import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
 import { describeHistoryReplayRow } from '../utils/describeHistoryReplayRow'
 import { describeLibraryReadFailure } from '../utils/describeLibraryReadFailure'
+import { describeRunGaps } from '../utils/describeRunGaps'
 import {
   describeSavedReplay,
   type SavedReplayFacts,
   type UnderstandingMarks,
 } from '../utils/describeSavedReplay'
 import { explainedStopsOf } from '../utils/explainedStopsOf'
+import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
 import { savedReplayKind } from '../utils/savedReplayKind'
 import { savedReplayLabel } from '../utils/savedReplayLabel'
 import { hashSteps, stepUnderstandingState } from '../utils/stepUnderstanding'
@@ -77,6 +79,18 @@ const RECORDING_STATUS_WORDS: Record<RecordingCatalogEntry['status'], string> =
 /** Names a row: its profile, or `browser`, and its study id. @example keyOf('a_b', 'rust-test') // => 'rust-test:a_b' */
 function keyOf(studyId: string, profile?: NodeHistoryProfile): string {
   return `${profile ?? 'browser'}:${studyId}`
+}
+
+/**
+ * Words how a browser run ended, as the Study pane does: a run that went to its end without its declared result did not fail.
+ * @param study - The validated archive.
+ * @returns The outcome's word.
+ * @example outcomeWordsOf(studyWithoutResult) // => 'declared result not seen'
+ */
+function outcomeWordsOf(study: RetainedStudy): string {
+  return 'operations' in study && isDeclaredResultNotSeen(study)
+    ? 'declared result not seen'
+    : study.finalOutcome
 }
 
 /** The newest first, as the Saved studies list has them. */
@@ -639,7 +653,13 @@ export class SavedReplays {
     return {
       ...(material ? { question: material.content.question } : {}),
       ...(history.profile === 'node-test'
-        ? { result: words }
+        ? {
+            result: words,
+            // A test can pass although the run went on without a declared stop; `capture partial` alone does not say so.
+            ...(history.status === 'partial' && history.reason
+              ? { gaps: history.reason }
+              : {}),
+          }
         : {
             // The words of these kinds start with the label, which the hover text says apart.
             result: words.slice(
@@ -684,11 +704,12 @@ export class SavedReplays {
       ...(summary ? { question: summary.question } : {}),
       result: [
         replay.kind,
-        ...(study ? [study.finalOutcome] : []),
+        ...(study ? [outcomeWordsOf(study)] : []),
         recording ? RECORDING_STATUS_WORDS[recording.status] : 'no recording',
       ].join(' · '),
       ...(study
         ? {
+            gaps: describeRunGaps(study),
             stops: {
               total: study.observations.length,
               explained: study.observations.filter(
