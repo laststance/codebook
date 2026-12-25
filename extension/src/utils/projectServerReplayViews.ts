@@ -1,7 +1,11 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import type { StudyViewMessage } from '../ui/studyHtml'
 
 import type { ServerReplayPresentation } from './adaptServerReplay'
+import type { ServerReplayEvent } from './buildServerReplayModel'
+import { describeServerPosition } from './describeNodeServerReplay'
 import { nodeStopSourceMatches } from './nodeStopSourceMatches'
 import {
   projectNodeLearningSummary,
@@ -36,6 +40,8 @@ type ServerReplayViewsInput = {
   /** Gives the next view generation; called only when the view is projected again. */
   nextGeneration: () => number
   learningMaterial: NodeLearningMaterialOfHistory | undefined
+  /** The figures saved with the learning material. */
+  figures?: readonly SavedFigure[]
   /** The context both profiles' sections share (chosen step, Application pane state, timeline marks). */
   sectionContext: (
     learning: NodeLearningSummaryProjection | undefined,
@@ -58,6 +64,7 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   >
   memo: ServerApplicationMemo
 } {
@@ -115,6 +122,32 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
         ...input.sectionContext(learning),
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
+      ...projectServerFigures(input, selectedEvent, pendingEvent !== undefined),
     },
   }
+}
+
+/**
+ * Projects the figures of a server, script, Rust, Swift or Bash replay with the replay's own words for each stop; called by {@link projectServerReplayViews}.
+ * @param input - The replay and its saved figures.
+ * @param selected - The selected event.
+ * @param isPending - Whether the replay is on its way to another event.
+ * @returns What {@link projectReplayFigures} returns.
+ * @example projectServerFigures(input, stop, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 3'
+ */
+function projectServerFigures(
+  { replay: { shownModel: model }, figures }: ServerReplayViewsInput,
+  selected: ServerReplayEvent | undefined,
+  isPending: boolean,
+): ReturnType<typeof projectReplayFigures> {
+  return projectReplayFigures(figures, {
+    events: model.events,
+    wordsOf: (sequence) => {
+      const event = model.events[model.indexBySequence.get(sequence) ?? -1]
+      return event && describeServerPosition(event, model)
+    },
+    selected: selected?.sequence,
+    shownStop: selected?.type === 'stop' ? selected.sequence : undefined,
+    isPending,
+  })
 }

@@ -98,6 +98,7 @@ export interface ReplayOpeningHost {
   repositoryObservation: StudyWorkspace['repositoryObservation']
   selectedNodeHistoryLearningDecision: StudyWorkspace['selectedNodeHistoryLearningDecision']
   selectedNodeHistoryLearningMaterial: StudyWorkspace['selectedNodeHistoryLearningMaterial']
+  selectedNodeHistoryFigures: StudyWorkspace['selectedNodeHistoryFigures']
   selectedNodeHistoryPage: StudyWorkspace['selectedNodeHistoryPage']
   selectedNodeHistorySequence: StudyWorkspace['selectedNodeHistorySequence']
   nodeSurfacesSequence: StudyWorkspace['nodeSurfacesSequence']
@@ -474,6 +475,12 @@ export function createReplayOpeningHost(
     },
     set selectedNodeHistoryLearningMaterial(value) {
       workspace['selectedNodeHistoryLearningMaterial'] = value
+    },
+    get selectedNodeHistoryFigures() {
+      return workspace['selectedNodeHistoryFigures']
+    },
+    set selectedNodeHistoryFigures(value) {
+      workspace['selectedNodeHistoryFigures'] = value
     },
     get selectedNodeHistoryPage() {
       return workspace['selectedNodeHistoryPage']

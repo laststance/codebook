@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import {
+  projectReplayFigures,
+  type FigureTimeline,
+} from '../replayFigures/projectReplayFigures'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
+
+/** A Trace Table over the stops 2, 4 and 6 of a replay whose events are 1 to 8; stop 7 has no row. */
+const RETRIES: SavedFigure = {
+  kind: 'trace-table',
+  id: 'retries',
+  title: 'How long each try waits',
+  point: 'The wait doubles.',
+  columns: [{ label: 'wait', fact: 'delay' }],
+  rows: [2, 4, 6].map((stop) => ({
+    stop,
+    moment: stop,
+    place: 'poll.ts:9',
+    wholePlace: 'poll · src/poll.ts:9',
+    cells: [{ isGap: true }],
+  })),
+}
+const STOPS = [2, 4, 6, 7]
+
+/** Shows the figure at an event of the replay, as the Study message does after each move. */
+const stateAt = (
+  selected: number | undefined,
+  timeline: Partial<FigureTimeline> = {},
+) =>
+  projectReplayFigures([RETRIES], {
+    events: Array.from({ length: 8 }, (_, index) => ({ sequence: index + 1 })),
+    wordsOf: (sequence) => `Stop at ${sequence}`,
+    selected,
+    shownStop:
+      selected !== undefined && STOPS.includes(selected) ? selected : undefined,
+    isPending: false,
+    ...timeline,
+  }).nodeHistoryFigures?.states[0]
+
+// Value: protects=the learner who plays, goes back or seeks: the figure stands where the video, the source and the debugger stand; fails_when=a figure keeps a row of its own, keeps the row of the moment left, or counts rows ahead as reached; why_new=Cycle 0199, "No second clock"; seam=none
+test('the lit row follows the playhead forward and back, and Back and Next aim at the rows around it', () => {
+  // Act
+  const states = [2, 4, 6, 4].map((sequence) => stateAt(sequence))
+
+  // Assert
+  assert.deepEqual(states, [
+    { current: [0], reached: 1, now: 'At row 1 of 3', next: 4, selected: 2 },
+    {
+      current: [1],
+      reached: 2,
+      now: 'At row 2 of 3',
+      previous: 2,
+      next: 6,
+      selected: 4,
+    },
+    {
+      current: [2],
+      reached: 3,
+      now: 'At row 3 of 3',
+      previous: 4,
+      selected: 6,
+    },
+    {
+      current: [1],
+      reached: 2,
+      now: 'At row 2 of 3',
+      previous: 2,
+      next: 6,
+      selected: 4,
+    },
+  ])
+})
+
+// Value: protects=the learner from the last stop's values shown as fresh between two stops; fails_when=a row stays lit in a gap, or a stop without a row is called unrecorded; why_new=Cycle 0199, partial history (approved choice 4A); seam=none
+test('no row is lit in a gap, which reads Not recorded at this moment, nor at a stop without a row', () => {
+  // Act
+  const beforeAll = stateAt(1)
+  const between = stateAt(3)
+  const otherStop = stateAt(7)
+
+  // Assert
+  assert.deepEqual(beforeAll, {
+    current: [],
+    reached: 0,
+    now: 'Not recorded at this moment · before row 1',
+    next: 2,
+    selected: 1,
+  })
+  assert.deepEqual(between, {
+    current: [],
+    reached: 1,
+    now: 'Not recorded at this moment · after row 1',
+    previous: 2,
+    next: 4,
+    selected: 3,
+  })
+  assert.deepEqual(otherStop, {
+    current: [],
+    reached: 3,
+    now: 'This stop has no row here · after row 3',
+    previous: 6,
+    selected: 7,
+  })
+})
+
+// Value: protects=the learner from a row lit before the debugger shows its stop; fails_when=a pending moment lights its row; why_new=Cycle 0199; seam=none
+test('while a moment loads, and before one is selected, no row is lit', () => {
+  // Act
+  const pending = stateAt(4, { isPending: true })
+  const unselected = stateAt(undefined)
+
+  // Assert
+  assert.equal(pending?.now, 'Loading…')
+  assert.deepEqual(pending?.current, [])
+  assert.deepEqual(unselected, { current: [], reached: 3, now: '', next: 2 })
+})
+
+// Value: protects=the learner of a Chrome extension replay, whose pause lasts over several frames; fails_when=the row goes out at the first frame after the stop although the debugger still shows it, or Back leads to the row the learner stands at; why_new=Cycle 0199; seam=none
+test('inside a pause that lasts over later events its row stays lit, and Back leads to the row before', () => {
+  // Act
+  const state = stateAt(5, { shownStop: 4 })
+
+  // Assert
+  assert.deepEqual(state, {
+    current: [1],
+    reached: 2,
+    now: 'At row 2 of 3',
+    previous: 2,
+    next: 6,
+    selected: 5,
+  })
+})
+
+// Value: protects=a carry figure that reads two values at one stop; fails_when=only one of the two steps is lit, or Next stays at the moment the learner is at; why_new=Cycle 0199; seam=none
+test('two steps of one stop are lit together, and Next leaves both', () => {
+  // Arrange
+  const steps = [2, 4, 4, 6].map((stop) => ({
+    stop,
+    moment: stop,
+    place: 'poll.ts:9',
+    wholePlace: 'poll · src/poll.ts:9',
+    label: 'here',
+    fact: 'delay',
+    cell: { isGap: true } as const,
+  }))
+  const carry: SavedFigure = {
+    kind: 'carry',
+    id: 'wait',
+    title: 'The wait',
+    point: 'It grows.',
+    steps,
+  }
+
+  // Act
+  const { nodeHistoryFigures: view } = projectReplayFigures([carry], {
+    events: [1, 2, 3, 4, 5, 6].map((sequence) => ({ sequence })),
+    wordsOf: () => undefined,
+    selected: 4,
+    shownStop: 4,
+    isPending: false,
+  })
+
+  // Assert
+  assert.deepEqual(view?.states[0], {
+    current: [1, 2],
+    reached: 3,
+    now: 'At steps 2 and 3 of 4',
+    previous: 2,
+    next: 6,
+    selected: 4,
+  })
+})
+
+// Value: protects=the learner's page from controls a recording or a chat put into a text, and from a row that leads nowhere; fails_when=a bidirectional control reaches a title or a label, or a row whose moment the timeline lacks can be pressed; why_new=Cycle 0199; seam=none
+test('texts lose bidirectional controls, and a row without a moment in the replay has no event to select', () => {
+  // Act
+  const { nodeHistoryFigures: view } = projectReplayFigures(
+    [{ ...RETRIES, title: 'How long\u202E each try waits' }],
+    {
+      events: [{ sequence: 2 }, { sequence: 4 }],
+      wordsOf: (sequence) => (sequence === 2 ? 'Stop 1 · 0.02 s' : undefined),
+      selected: 2,
+      shownStop: 2,
+      isPending: false,
+    },
+  )
+
+  // Assert
+  const [figure] = view?.figures ?? []
+  assert.equal(figure?.title, 'How long each try waits')
+  assert.deepEqual(
+    figure?.kind === 'trace-table' &&
+      figure.rows.map(({ sequence, when }) => ({ sequence, when })),
+    [
+      { sequence: 2, when: 'Stop 1 · 0.02 s' },
+      { sequence: 4, when: 'Stop 4' },
+      { sequence: undefined, when: 'Stop 6' },
+    ],
+  )
+})
+
+// Value: protects=a replay saved before figures existed; fails_when=its Study message gains an empty view; why_new=Cycle 0199; seam=none
+test('a replay without figures has no figures view', () => {
+  // Act and assert
+  const timeline: FigureTimeline = {
+    events: [],
+    wordsOf: () => undefined,
+    selected: undefined,
+    shownStop: undefined,
+    isPending: false,
+  }
+  assert.deepEqual(projectReplayFigures(undefined, timeline), {})
+  assert.deepEqual(projectReplayFigures([], timeline), {})
+})

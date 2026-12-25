@@ -152,6 +152,7 @@ import type {
 } from './presentationSchemas'
 import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
+import { drawnFigureOf } from './replayFigures/drawnFigureOf'
 import type { RepositoryBookStore } from './repositoryBook'
 import {
   canonicalizePressKeys,
@@ -333,6 +334,7 @@ import { projectBashScriptState } from './utils/projectBashScriptState'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
 import { projectExplanationReceipt } from './utils/projectExplanationReceipt'
+import type { NodeLearningMaterialOfHistory } from './utils/projectNodeLearningSummary'
 import { projectNodeScriptState } from './utils/projectNodeScriptState'
 import { projectNodeServerHistory } from './utils/projectNodeServerHistory'
 import { projectNodeServerState } from './utils/projectNodeServerState'
@@ -4210,9 +4212,9 @@ export class StudyService {
   ) {
     this.assertMutable(this.instanceId)
     // The content is parsed below with the schema of the profile the study id resolves to; the rest is strict as before.
-    const { content: _content, ...rest } = input
+    const { content, ...rest } = input
     const identity = explainNodeHistorySchema
-      .pick({ studyId: true, expectedRevision: true })
+      .pick({ studyId: true, expectedRevision: true, explainers: true })
       .parse(rest)
     this.assertExtensionRunSavableForExplain(identity.studyId, profile)
     if (!this.nodeHistoryStore)
@@ -4227,80 +4229,97 @@ export class StudyService {
       profile,
     )
     try {
+      const { studyId, expectedRevision, explainers } = identity
       if (resolved?.profile === 'chrome-extension') {
         const { store: extensionStore } = resolved
         // A history another window still records is refused as this window's own is.
-        if (
-          (await extensionStore.summarize(identity.studyId))?.status ===
-          'recording'
-        )
+        if ((await extensionStore.summarize(studyId))?.status === 'recording')
           throw new StudyError(
             'HISTORY_STILL_RECORDING',
             EXTENSION_HISTORY_STILL_RECORDING_TEXT,
           )
         const extensionMaterial = await withKnownNodeHistory(
           extensionStore,
-          identity.studyId,
+          studyId,
           () =>
             extensionStore.saveLearningMaterial(
-              identity.studyId,
-              identity.expectedRevision,
-              chromeExtensionLearningMaterialContentSchema.parse(input.content),
+              studyId,
+              expectedRevision,
+              chromeExtensionLearningMaterialContentSchema.parse(content),
+              explainers,
             ),
         )
-        await this.refreshExtensionSummary(identity.studyId)
-        // The open Extension replay shows the new revision without a reopen, as a server or test history does.
-        this.presentationController?.nodeHistoryLearningMaterialSaved(
-          identity.studyId,
+        await this.refreshExtensionSummary(studyId)
+        return await this.showSavedExplanation(
+          extensionStore,
           extensionMaterial,
           'chrome-extension',
         )
-        return extensionMaterial
       }
       // An unknown id, or a history removed while it is saved, is a reference to correct, as at the history's resources (Cycle 0052 tasks 60, 75).
       if (resolved?.profile === 'node-server') {
         const { store: serverStore } = resolved
         const serverMaterial = await withKnownNodeHistory(
           serverStore,
-          identity.studyId,
+          studyId,
           () =>
             serverStore.saveLearningMaterial(
-              identity.studyId,
-              identity.expectedRevision,
-              nodeServerLearningMaterialContentSchema.parse(input.content),
+              studyId,
+              expectedRevision,
+              nodeServerLearningMaterialContentSchema.parse(content),
+              explainers,
             ),
         )
-        await this.refreshNodeServerSummary(identity.studyId)
-        this.presentationController?.nodeHistoryLearningMaterialSaved(
-          identity.studyId,
+        await this.refreshNodeServerSummary(studyId)
+        return await this.showSavedExplanation(
+          serverStore,
           serverMaterial,
           'node-server',
         )
-        return serverMaterial
       }
       if (isEndClosedHistory(resolved))
-        return await this.saveEndClosedLearning(
-          resolved,
-          identity,
-          input.content,
-        )
-      const material = await withKnownNodeHistory(store, identity.studyId, () =>
+        return await this.saveEndClosedLearning(resolved, identity, content)
+      const material = await withKnownNodeHistory(store, studyId, () =>
         store.saveLearningMaterial(
-          identity.studyId,
-          identity.expectedRevision,
-          nodeTestLearningMaterialContentSchema.parse(input.content),
+          studyId,
+          expectedRevision,
+          nodeTestLearningMaterialContentSchema.parse(content),
+          explainers,
         ),
       )
-      await this.cacheNodeLearning(identity.studyId, material)
-      this.presentationController?.nodeHistoryLearningMaterialSaved(
-        identity.studyId,
-        material,
-        'node-test',
-      )
-      return material
+      await this.cacheNodeLearning(studyId, material)
+      return await this.showSavedExplanation(store, material, 'node-test')
     } catch (error) {
       throw this.describeMaterialFailure(error, identity)
     }
+  }
+
+  /**
+   * Shows a saved explanation with its figures in the open replay of that history without a reopen, and tells the chat what each figure now shows.
+   * Called by {@link StudyService.explainNodeHistory} for every profile once the store saved the explanation. Figures that cannot be read right after the save stay for the replay's next open.
+   * @param store - The store that saved it.
+   * @param material - The saved revision.
+   * @param profile - The history's profile, so that a replay of another one with the same id is left alone.
+   * @returns The material, with `explainers` when it has figures: each figure's id and its rows or steps in words.
+   * @example await this.showSavedExplanation(store, material, 'node-test') // => { revision: 1, content: { … }, explainers: [{ id: 'card', shows: ['stop 18: x = 900'] }] }
+   */
+  private async showSavedExplanation<
+    Material extends NodeLearningMaterialOfHistory,
+  >(
+    store: Pick<NodeTestHistoryStore, 'readFigures'>,
+    material: Material,
+    profile: NodeHistoryProfile,
+  ): Promise<Material & { explainers?: ReturnType<typeof drawnFigureOf>[] }> {
+    const figures = await store.readFigures(material.studyId).catch(() => [])
+    this.presentationController?.nodeHistoryLearningMaterialSaved(
+      material.studyId,
+      material,
+      profile,
+      figures,
+    )
+    return figures.length === 0
+      ? material
+      : { ...material, explainers: figures.map(drawnFigureOf) }
   }
 
   /** Refuses an active unsavable `chrome-extension` run before reading stores when `explainNodeHistory` targets it (explicitly or with omitted profile). */
@@ -4367,32 +4386,32 @@ export class StudyService {
    * A partial run (stops never reached, stopped, failed, a limit, or an exit before the first stop) saves like a complete one: its missing parts are named by the summary's verdicts.
    * Called by {@link StudyService.explainNodeHistory} for an id {@link isEndClosedHistory} accepts, so that method keeps one path for both profiles.
    * @param resolved - The resolved script or Rust test history.
-   * @param identity - The history's id and the revision the agent expected.
+   * @param identity - The history's id, the revision the agent expected and the records of the figures.
    * @param content - The authored content, not yet parsed.
    * @returns The saved material with its new revision.
-   * @throws `NOT_FOUND` for an id without a history folder; `INVALID_REFERENCE` for a step the journal does not hold; a revision conflict for a stale `expectedRevision`.
+   * @throws `NOT_FOUND` for an id without a history folder; `INVALID_REFERENCE` for a step or a figure the journal does not hold; a revision conflict for a stale `expectedRevision`.
    * @example await this.saveEndClosedLearning(resolved, { studyId, expectedRevision: 0 }, content)
    */
   private async saveEndClosedLearning(
     resolved: EndClosedHistory,
-    identity: { studyId: string; expectedRevision: number },
+    {
+      studyId,
+      expectedRevision,
+      explainers,
+    }: Omit<ExplainNodeHistoryInput, 'content'>,
     content: unknown,
   ) {
-    const { store } = resolved
-    const material = await withKnownNodeHistory(store, identity.studyId, () =>
+    const { store, profile } = resolved
+    const material = await withKnownNodeHistory(store, studyId, () =>
       store.saveLearningMaterial(
-        identity.studyId,
-        identity.expectedRevision,
-        parseEndClosedContent(content, resolved.profile),
+        studyId,
+        expectedRevision,
+        parseEndClosedContent(content, profile),
+        explainers,
       ),
     )
-    await this.refreshEndClosedSummary(resolved.profile, identity.studyId)
-    this.presentationController?.nodeHistoryLearningMaterialSaved(
-      identity.studyId,
-      material,
-      resolved.profile,
-    )
-    return material
+    await this.refreshEndClosedSummary(profile, studyId)
+    return this.showSavedExplanation(store, material, profile)
   }
 
   /**
@@ -4841,7 +4860,12 @@ export class StudyService {
         'Retry the same save once; nothing was written.',
       )
     // A step that cites another event is the store's own INVALID_REFERENCE, which names the step and the event; it also names the history and the recovery.
-    if (error instanceof StudyError && error.code === 'INVALID_REFERENCE')
+    // A refused figure words its own recovery.
+    if (
+      error instanceof StudyError &&
+      error.code === 'INVALID_REFERENCE' &&
+      error.recoveryOverride === undefined
+    )
       return new StudyError(
         'INVALID_REFERENCE',
         `${error.message} (history ${uri})`,

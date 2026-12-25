@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 
+import { projectReplayFigures } from '../dist/replayFigures/projectReplayFigures.js'
 import { projectStudy } from '../dist/studyModel.js'
 import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
@@ -13021,6 +13022,228 @@ async function check(page, options, collected) {
         })
       },
     )
+    /** Reads what the summary's figures show now: each figure's line, its lit rows or steps, and which of them say so to assistive technology. */
+    const shownFigures = () =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll('.replay-figure'), (figure) => {
+          const parts = Array.from(
+            figure.querySelectorAll('[data-figure-part]'),
+          )
+          return {
+            now: figure.querySelector('.figure-now')?.textContent,
+            lit: parts.flatMap((part, index) =>
+              part.classList.contains('figure-lit') ? [index] : [],
+            ),
+            current: parts.flatMap((part, index) =>
+              part
+                .querySelector('.figure-press')
+                .getAttribute('aria-current') === 'step'
+                ? [index]
+                : [],
+            ),
+          }
+        }),
+      )
+    /** Names the figure's control that holds the keyboard. */
+    const focusedFigureControl = () =>
+      page.evaluate(() => {
+        const focused = document.activeElement
+        return `${focused.closest('.replay-figure')?.dataset.figure}: ${focused.firstChild?.textContent}`
+      })
+    // Value: protects=the learner who reads recorded values in the summary: by mouse and by keyboard a row or a step moves the one playhead through the page's own message, and both figures stand where the replay stands, forward, back, playing and in a gap; fails_when=a press sends nothing, another event or a message of its own, a row stays lit in a gap, a redraw takes the keyboard's place, or a text is read as markup; why_new=Cycle 0199; seam=the figures' views come from the product's projection of written values; no_claim=how the host answers a press (studyWorkspaceReplayFigures.test.ts) and native themes
+    await regionTwoCase(
+      'both figures of a saved replay are operated by mouse and keyboard and follow the playhead, also back and in a gap',
+      async () => {
+        await freshPane('context')
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        const at = (sequence, mode = 'paused') => {
+          const message = regionTwoAt(sequence, {
+            nodeHistoryFigures: options.replayFigures[sequence],
+          })
+          return {
+            ...message,
+            nodeHistoryPlayback: { ...message.nodeHistoryPlayback, mode },
+          }
+        }
+        const press = async (locator, key) => {
+          await clearSent()
+          if (key) await locator.press(key)
+          // Forced: the row the replay stands at is aria-disabled, which the browser CLI would wait for although a learner can press it.
+          else await locator.click({ force: true })
+          return nodeRequests()
+        }
+        const table = page.locator('[data-figure=rows-read]')
+        const carry = page.locator('[data-figure=month-carried]')
+        await publish(at(2))
+        const opened = await shownFigures()
+        // Act: a value of the second row by mouse, the first row's own button by keyboard, and the row the replay stands at.
+        const byMouse = await press(table.locator('tbody td').nth(4))
+        const lit = await press(table.locator('.figure-press').first())
+        await publish(at(4))
+        const atSecond = await shownFigures()
+        const byEnter = await press(
+          table.locator('.figure-press').first(),
+          'Enter',
+        )
+        const bySpace = await press(
+          carry.locator('.figure-press').first(),
+          'Space',
+        )
+        // Playback goes on under the keyboard: a gap, then back to the first stop.
+        await publish(at(3, 'playing'))
+        const inGap = await shownFigures()
+        const heldInGap = await focusedFigureControl()
+        const byNext = await press(
+          carry.getByRole('button', { name: 'Next' }),
+          'Enter',
+        )
+        await publish(at(2, 'playing'))
+        const back = await shownFigures()
+        const heldAfterBack = await focusedFigureControl()
+        const atFirst = await press(
+          carry.getByRole('button', { name: 'Back' }),
+          'Enter',
+        )
+        const drawn = await page.evaluate(() => {
+          const figure = document.querySelector('[data-figure=rows-read]')
+          return {
+            gap: figure.querySelector('.figure-gap').textContent,
+            changed: figure.querySelector('.figure-changed').textContent,
+            markup: document.querySelectorAll('#node-learning-figures img')
+              .length,
+            point: figure.querySelector('figcaption p').textContent,
+            notice: document.querySelector('[data-figure=hot-code] .muted')
+              .textContent,
+            moving: Array.from(
+              document.querySelectorAll('#node-learning-figures *'),
+            ).filter((element) => {
+              const style = getComputedStyle(element)
+              return (
+                style.transitionDuration !== '0s' ||
+                style.animationName !== 'none'
+              )
+            }).length,
+          }
+        })
+        await page.emulateMedia({ reducedMotion: null })
+        const actual = {
+          opened,
+          byMouse,
+          lit,
+          atSecond,
+          byEnter,
+          bySpace,
+          inGap,
+          heldInGap,
+          byNext,
+          back,
+          heldAfterBack,
+          atFirst,
+          drawn,
+        }
+        const standing = (row, step, index) => [
+          { now: row, lit: index, current: index },
+          { now: step, lit: index, current: index },
+          { lit: [], current: [] },
+        ]
+        const event = (sequence) => [{ type: 'node-history-event', sequence }]
+        cases.push({
+          name: 'a value, a row, a step and Next of a replay’s two figures select their events by mouse, Enter and Space; the figures follow the replay, light no row in a gap and keep the keyboard’s place',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              opened: standing('At row 1 of 2', 'At step 1 of 2', [0]),
+              byMouse: event(4),
+              lit: [],
+              atSecond: standing('At row 2 of 2', 'At step 2 of 2', [1]),
+              byEnter: event(2),
+              bySpace: event(2),
+              inGap: standing(
+                'Not recorded at this moment · after row 1',
+                'Not recorded at this moment · after step 1',
+                [],
+              ),
+              heldInGap: 'month-carried: Asked for',
+              byNext: event(4),
+              back: standing('At row 1 of 2', 'At step 1 of 2', [0]),
+              heldAfterBack: 'month-carried: Next',
+              atFirst: [],
+              drawn: {
+                gap: 'Not recorded at this moment',
+                changed: '12 (changed)',
+                markup: 0,
+                point: 'Twelve rows come back, <img src=x> in none.',
+                notice: 'Flame Graph: this figure needs a newer Codebook.',
+                moving: 0,
+              },
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner whose summary is a narrow column: the page never scrolls sideways, and a table wider than the column is reached by the keyboard; fails_when=a figure widens the page, a wide table is no tab stop or loses its first column while it scrolls, or a press target is lower than 24 px; why_new=Cycle 0199; seam=the views come from the product's projection; no_claim=native widths and themes
+    await regionTwoCase(
+      'the figures of a saved replay fit a summary of 300, 400 and 480 px',
+      async () => {
+        await freshPane('context')
+        const layouts = []
+        for (const width of [300, 400, 480]) {
+          await page.setViewportSize({ width, height: 900 })
+          await publish(
+            regionTwoAt(4, { nodeHistoryFigures: options.replayFigures[4] }),
+          )
+          // The table's place in the tab order is measured in the frame after its size changed.
+          await page.waitForFunction(() => {
+            const scroller = document.querySelector('.figure-scroll')
+            return (
+              scroller.scrollWidth > scroller.clientWidth ===
+              scroller.hasAttribute('tabindex')
+            )
+          })
+          layouts.push(
+            await page.evaluate(() => {
+              const scroller = document.querySelector('.figure-scroll')
+              scroller.scrollLeft = 1000
+              const head = scroller.querySelector('tbody th')
+              const layout = {
+                pageOverflowPx:
+                  document.documentElement.scrollWidth - window.innerWidth,
+                isTableCut: scroller.scrollWidth > scroller.clientWidth,
+                isTabStop: scroller.tabIndex === 0,
+                firstColumnShift: Math.round(
+                  head.getBoundingClientRect().left -
+                    scroller.getBoundingClientRect().left,
+                ),
+                lowestPressPx: Math.min(
+                  ...Array.from(
+                    document.querySelectorAll('.replay-figure button'),
+                    (button) =>
+                      Math.floor(button.getBoundingClientRect().height),
+                  ),
+                ),
+              }
+              scroller.scrollLeft = 0
+              return layout
+            }),
+          )
+          await page.locator('#node-learning-figures').screenshot({
+            path: `${options.output}/replay-figures-${width}.png`,
+          })
+        }
+        cases.push({
+          name: 'a replay’s figures fit a summary of 300, 400 and 480 px: a wider table scrolls under its first column and is a tab stop',
+          actual: layouts,
+          passed:
+            layouts.every(
+              (layout) =>
+                layout.pageOverflowPx <= 0 &&
+                layout.isTableCut === layout.isTabStop &&
+                layout.firstColumnShift <= 1 &&
+                layout.lowestPressPx >= 24,
+            ) && layouts[0].isTableCut,
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -13178,6 +13401,103 @@ const serverReplayViews = {
   }),
 }
 
+/** The figures of the revenue query's saved replay, as {@link NodeHistoryStore.readFigures} gives them: a Trace Table and a carry figure over its two stops (events 2 and 4 of 5), and one that only a newer Codebook draws. */
+const replayFigures = [
+  {
+    kind: 'trace-table',
+    id: 'rows-read',
+    title: 'What the query holds at each stop',
+    point: 'Twelve rows come back, <img src=x> in none.',
+    columns: [
+      { label: 'rows', fact: 'data.rows.length' },
+      { label: 'month', fact: 'month' },
+      { label: 'latest', fact: 'latest' },
+      { label: 'year', fact: 'latest.year' },
+    ],
+    rows: [
+      {
+        stop: 2,
+        moment: 2,
+        place: 'data.ts:12',
+        wholePlace: 'fetchRevenue · app/lib/data.ts:12',
+        label: 'before the query',
+        cells: [
+          { text: '0', scope: 'inspected' },
+          { text: "'2026-01'", scope: 'Local: fetchRevenue' },
+          { isGap: true },
+          { text: '2025', scope: 'inspected' },
+        ],
+      },
+      {
+        stop: 4,
+        moment: 4,
+        place: 'data.ts:18',
+        wholePlace: 'fetchRevenue · app/lib/data.ts:18',
+        cells: [
+          { text: '12', scope: 'inspected', isChanged: true },
+          { text: "'2026-01'", scope: 'Local: fetchRevenue' },
+          {
+            text: "{month: '2026-12', revenue: 4800}",
+            scope: 'Local: fetchRevenue',
+          },
+          { text: '2026', scope: 'inspected', isChanged: true },
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'carry',
+    id: 'month-carried',
+    title: 'How the month becomes a row',
+    point: 'The month asked for comes back with its revenue.',
+    steps: [
+      {
+        stop: 2,
+        moment: 2,
+        place: 'data.ts:12',
+        wholePlace: 'fetchRevenue · app/lib/data.ts:12',
+        label: 'Asked for',
+        fact: 'month',
+        cell: {
+          text: "'2026-01'",
+          type: 'string',
+          scope: 'Local: fetchRevenue',
+        },
+      },
+      {
+        stop: 4,
+        moment: 4,
+        place: 'data.ts:18',
+        wholePlace: 'fetchRevenue · app/lib/data.ts:18',
+        label: 'Read from the database',
+        note: 'The row holds the revenue beside it.',
+        fact: 'data.rows[0]',
+        cell: { text: "{month: '2026-01', revenue: 2000}", scope: 'inspected' },
+      },
+    ],
+  },
+  {
+    kind: 'notice',
+    id: 'hot-code',
+    title: 'Hot code',
+    notice: 'Flame Graph: this figure needs a newer Codebook.',
+  },
+]
+/** The figures' views at each of the replay's five events, from the product's own projection. */
+const replayFigureViews = Object.fromEntries(
+  [1, 2, 3, 4, 5].map((selected) => [
+    selected,
+    projectReplayFigures(replayFigures, {
+      events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
+      wordsOf: (sequence) =>
+        sequence === 2 ? 'Stop 1 of 2 · 0.30 s' : 'Stop 2 of 2 · 0.60 s',
+      selected,
+      shownStop: [2, 4].includes(selected) ? selected : undefined,
+      isPending: false,
+    }).nodeHistoryFigures,
+  ]),
+)
+
 const report = {
   mode,
   qualification:
@@ -13222,6 +13542,7 @@ try {
       },
       testReplayViews,
       serverReplayViews,
+      replayFigures: replayFigureViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

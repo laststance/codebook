@@ -1,4 +1,6 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import type { StudyViewMessage } from '../ui/studyHtml'
 
 import type { ExtensionReplayPresentation } from './adaptExtensionReplay'
@@ -56,6 +58,8 @@ type ExtensionReplayViewsInput = {
   timeline: NodeHistoryTimeline | undefined
   /** The history's saved learning material; absent shows the recording alone. */
   learningMaterial?: NodeLearningMaterialOfHistory
+  /** The figures saved with the learning material. */
+  figures?: readonly SavedFigure[]
   /** The step the learner chose with the selected event. */
   chosenStepId?: string
 }
@@ -73,6 +77,7 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   >
   memo: ExtensionApplicationMemo
 } {
@@ -141,8 +146,40 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
         selectedSequence: pendingEvent?.sequence ?? selected?.sequence,
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
+      ...projectExtensionFigures(
+        input,
+        selectedPosition,
+        pendingEvent !== undefined,
+      ),
     },
   }
+}
+
+/**
+ * Projects the figures of an Extension replay. A pause lasts until it closes, and the debugger keeps its values over the frames in between, so its row stays lit as long.
+ * Called by {@link projectExtensionReplayViews}.
+ * @param input - The replay and its saved figures.
+ * @param position - The selected event's place in the timeline.
+ * @param isPending - Whether the replay is on its way to another event.
+ * @returns What {@link projectReplayFigures} returns.
+ * @example projectExtensionFigures(input, 0, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 2'
+ */
+function projectExtensionFigures(
+  { replay: { model }, figures }: ExtensionReplayViewsInput,
+  position: number | undefined,
+  isPending: boolean,
+): ReturnType<typeof projectReplayFigures> {
+  const moment = position === undefined ? undefined : model.moments[position]
+  return projectReplayFigures(figures, {
+    events: model.events,
+    wordsOf: (sequence) => {
+      const event = model.events[model.indexBySequence.get(sequence) ?? -1]
+      return event && describeExtensionPosition(event, model)
+    },
+    selected: moment?.event.sequence,
+    shownStop: moment?.stop?.openSequence,
+    isPending,
+  })
 }
 
 /**

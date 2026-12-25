@@ -37,6 +37,7 @@ import {
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { type PlaybackBundle, type PlaybackData } from '../playbackController'
 import { type ReplayInspection } from '../replayDebugger'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import { retainedStudySelectionSchema } from '../retainedStudySchemas'
 import { BrowserViewport } from '../runtimeSupport/browserViewport'
 import {
@@ -1320,6 +1321,7 @@ export class ReplayOpening {
         history,
         learningDecision,
         learningMaterial,
+        figures,
         savedSequence,
         positionError,
         serverReplay,
@@ -1353,6 +1355,7 @@ export class ReplayOpening {
       this.host.repositoryObservation = undefined
       this.host.selectedNodeHistoryLearningDecision = learningDecision
       this.host.selectedNodeHistoryLearningMaterial = learningMaterial
+      this.host.selectedNodeHistoryFigures = figures
       this.host.selectedNodeHistoryPage = 0
       this.host.selectedNodeHistorySequence = undefined
       this.host.nodeSurfacesSequence = undefined
@@ -1733,8 +1736,8 @@ export class ReplayOpening {
   }
 
   /**
-   * Reads what opening a history shows besides its journal (the learner's decision, the learning material and the saved reader position) from either profile's store, stopping as soon as a newer request, a newer reader revision or the reader's close supersedes the open; called by {@link readNodeHistoryOpening}, {@link readServerHistoryOpening} and {@link readExtensionHistoryOpening}.
-   * A decision or material that cannot be read is reported and left out, and a position that cannot be read is returned as its error, which the open reports once the replay is selected.
+   * Reads what opening a history shows besides its journal (the learner's decision, the learning material with its figures and the saved reader position) from either profile's store, stopping as soon as a newer request, a newer reader revision or the reader's close supersedes the open; called by {@link readNodeHistoryOpening}, {@link readServerHistoryOpening} and {@link readExtensionHistoryOpening}.
+   * A decision, a material or figures that cannot be read are reported and left out, and a position that cannot be read is returned as its error, which the open reports once the replay is selected.
    * @param store - The store that holds the history.
    * @param studyId - The history's study id.
    * @param request - The open's request token.
@@ -1753,6 +1756,7 @@ export class ReplayOpening {
     | {
         learningDecision?: NodeTestHistoryLearningDecision
         learningMaterial?: NodeLearningMaterialOfHistory
+        figures?: readonly SavedFigure[]
         savedSequence?: number
         positionError?: unknown
       }
@@ -1772,7 +1776,16 @@ export class ReplayOpening {
         return undefined
       })
     if (this.historyOpenSuperseded(request, revision)) return undefined
-    return { ...progress, learningMaterial }
+    // Figures belong to an explanation; one that could not be read shows none.
+    const figures =
+      learningMaterial === undefined
+        ? undefined
+        : await store.readFigures(studyId).catch((error: unknown) => {
+            this.host.reportTestReplayFailure('history-learning', error)
+            return undefined
+          })
+    if (this.historyOpenSuperseded(request, revision)) return undefined
+    return { ...progress, learningMaterial, figures }
   }
 
   /**

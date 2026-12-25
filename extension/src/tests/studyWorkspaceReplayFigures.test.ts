@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict'
+import { before, test } from 'node:test'
+
+import { StudyError } from '../errors'
+import { readResource } from '../resources'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+
+import { workspaceHarness } from './studyWorkspaceHarness'
+import { POPUP_SOURCE_TEXT } from './utils/chromeExtensionHistoryFixture'
+import {
+  openExtensionReplay,
+  selectExtensionEvent,
+  writeExtensionHistoryFor,
+} from './utils/extensionWorkspaceHarness'
+import { realProcessStart } from './utils/realProcessStart'
+import { writeServerHistory } from './utils/sealedServerHistory'
+import { serverMaterialCiting } from './utils/serverLearningMaterial'
+import {
+  openServerReplay,
+  repositoryOf,
+  selectEvent,
+  workspaceKeyOf,
+} from './utils/serverWorkspaceHarness'
+import { lastView, saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+before(async () => {
+  await realProcessStart(process.pid)
+})
+
+type Harness = Awaited<ReturnType<typeof workspaceHarness>>
+
+/** What the pane was told last of the first figure: where it stands, and its rows' words. */
+const shownFigure = (harness: Harness) => {
+  const view = lastView(harness)?.nodeHistoryFigures
+  const [figure] = view?.figures ?? []
+  const [state] = view?.states ?? []
+  return {
+    now: state?.now,
+    current: state?.current,
+    rows:
+      figure?.kind === 'trace-table'
+        ? figure.rows.map(({ sequence, when, cells }) => ({
+            sequence,
+            when,
+            texts: cells.map(({ text }) => text),
+          }))
+        : undefined,
+  }
+}
+/** A Trace Table of one value over the given stops. */
+const tableOf = (fact: string, stops: readonly number[]) => ({
+  id: 'values',
+  kind: 'trace-table',
+  title: 'One value at each stop',
+  point: 'It stays as it is.',
+  columns: [{ label: fact, fact }],
+  rows: stops.map((stop) => ({ stop })),
+})
+/** An explanation of a test replay whose one step cites its result. */
+const TEST_CONTENT = {
+  question: 'Which theme comes next?',
+  title: 'Theme switch',
+  summary: 'The test reads the next theme twice.',
+  participants: [{ id: 'test', label: 'Theme test' }],
+  steps: [
+    {
+      id: 'result',
+      from: 'test',
+      to: 'test',
+      label: 'Finish test',
+      explanation: 'The test passes.',
+      evidence: 'observed' as const,
+      reference: { type: 'result' as const, sequence: 5 },
+    },
+  ],
+}
+
+// Value: protects=the learner who opens a saved test replay, seeks, crosses a gap, goes back and restarts: its figure shows the recorded values at the replay's one moment; fails_when=the figure is not read at the open, keeps the row of the moment left, or shows one in a gap; why_new=Cycle 0199; seam=the editor's API is the reader harness
+test('a test replay opens with its figure at the playhead, which leaves the rows in a gap and lights the earlier row again', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: TEST_CONTENT,
+      explainers: [tableOf('nextTheme', [2, 4])],
+    })
+
+    // Act
+    await openServerReplay(harness, studyId)
+    const opened = shownFigure(harness)
+    await selectEvent(harness, studyId, 3)
+    const inGap = shownFigure(harness)
+    await selectEvent(harness, studyId, 4)
+    const atSecond = shownFigure(harness)
+    await selectEvent(harness, studyId, 2)
+    const back = shownFigure(harness)
+
+    // Assert
+    assert.deepEqual(opened, {
+      now: 'At row 1 of 2',
+      current: [0],
+      rows: [
+        { sequence: 2, when: 'Stop 1 of 2 · 0.20 s', texts: ['dark'] },
+        { sequence: 4, when: 'Stop 2 of 2 · 0.30 s', texts: ['dark'] },
+      ],
+    })
+    assert.equal(inGap.now, 'Not recorded at this moment · after row 1')
+    assert.deepEqual(inGap.current, [])
+    assert.deepEqual(atSecond.current, [1])
+    assert.deepEqual(back, opened)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner of a server replay whose chat adds a figure while the replay is open, and the chat that has to see what it shows; fails_when=the open replay needs a reopen, a server's facts, kept by another form than a test's, are not read, or the answer and the resource leave the figure out; why_new=Cycle 0199; seam=the editor's API is the reader harness
+test('a figure saved while its server replay is open appears there, and the chat is told what it shows', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { header, sequences } = await writeServerHistory(
+      repositoryOf(harness),
+      {
+        workspaceKey: workspaceKeyOf(harness),
+        declaredStops: 2,
+        hits: [
+          [0, 1],
+          [1, 1],
+        ],
+      },
+    )
+    const { studyId } = header
+    const [first, second] = sequences.stops
+    await openServerReplay(harness, studyId)
+    const before = lastView(harness)?.nodeHistoryFigures
+
+    // Act
+    const answer = await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: serverMaterialCiting([
+        { type: 'request', sequence: sequences.request },
+      ]),
+      explainers: [tableOf('id', [first!, second!])],
+    })
+    const shown = shownFigure(harness)
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${studyId}/learning-material`,
+    )
+    await selectEvent(harness, studyId, sequences.request)
+    const atRequest = shownFigure(harness)
+
+    // Assert
+    assert.equal(before, undefined)
+    assert.deepEqual(shown, {
+      now: 'At row 1 of 2',
+      current: [0],
+      rows: [
+        { sequence: first, when: 'Stop 1 · 0.01 s', texts: ['7'] },
+        { sequence: second, when: 'Stop 2 · 0.02 s', texts: ['7'] },
+      ],
+    })
+    assert.deepEqual('explainers' in answer && answer.explainers, [
+      {
+        id: 'values',
+        shows: [`stop ${first}: id = 7`, `stop ${second}: id = 7`],
+      },
+    ])
+    assert.ok('text' in resource)
+    assert.deepEqual(JSON.parse(JSON.parse(resource.text).content).explainers, [
+      tableOf('id', [first!, second!]),
+    ])
+    assert.equal(atRequest.now, 'Not recorded at this moment · before row 1')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner of a Chrome extension replay, whose stop is a pause that lasts over frames; fails_when=a row leads to the capture, which is no moment of the replay, or goes out while the pause lasts; why_new=Cycle 0199; seam=the editor's API is the reader harness
+test('a figure of an Extension replay stands at its pauses and stays lit as long as each lasts', async () => {
+  // Arrange: a page pause (event 1, capture 2) with a frame inside it, then a worker pause (event 5, capture 6).
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await writeExtensionHistoryFor(harness, [
+      { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+      {
+        at: 101,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 1,
+        context: 'page',
+      },
+      { at: 150, type: 'frame', kind: 'stream', salt: 'a' },
+      { at: 200, type: 'close', pauseId: 'p1' },
+      { at: 300, type: 'open', pauseId: 'p2', stopIndex: 1, context: 'page' },
+      {
+        at: 301,
+        type: 'capture',
+        pauseId: 'p2',
+        stopIndex: 1,
+        context: 'page',
+      },
+      { at: 400, type: 'close', pauseId: 'p2' },
+      { at: 500, type: 'result' },
+    ])
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: {
+        ...TEST_CONTENT,
+        steps: [
+          {
+            ...TEST_CONTENT.steps[0]!,
+            reference: {
+              type: 'stop',
+              sequence: 2,
+              sourceHash: sha256(POPUP_SOURCE_TEXT),
+              context: 'page',
+            },
+          },
+        ],
+      },
+      explainers: [tableOf('type', [2, 6])],
+    })
+
+    // Act
+    await openExtensionReplay(harness, studyId)
+    const opened = shownFigure(harness)
+    await selectExtensionEvent(harness, studyId, 3)
+    const atFrame = shownFigure(harness)
+    await selectExtensionEvent(harness, studyId, 4)
+    const afterClose = shownFigure(harness)
+
+    // Assert
+    assert.deepEqual(opened, {
+      now: 'At row 1 of 2',
+      current: [0],
+      rows: [
+        { sequence: 1, when: 'Page stop 1 · 0.10 s', texts: ['"ping"'] },
+        { sequence: 5, when: 'Page stop 1 · 0.30 s', texts: ['"ping"'] },
+      ],
+    })
+    assert.deepEqual(atFrame.current, [0])
+    assert.equal(afterClose.now, 'Not recorded at this moment · after row 1')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a small model that corrects its record from the refusal; fails_when=the refusal is worded as a wrong citation of a step, asks for one more read of the history, or repeats itself as its own cause; why_new=Cycle 0199; seam=none
+test('a refused figure answers with its own recovery: correct each place and send the whole save again', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+
+    // Act
+    const refusal = await harness.service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: TEST_CONTENT,
+        explainers: [tableOf('theme', [2, 4])],
+      })
+      .catch((error: unknown) => error)
+
+    // Assert
+    assert.ok(refusal instanceof StudyError)
+    assert.deepEqual(refusal.describe(), {
+      code: 'INVALID_REFERENCE',
+      message: [
+        '2 places in the figures (explainers) must be corrected:',
+        '- “values” rows[0]: stop 2 does not hold “theme”. Stop 2 holds nextTheme.',
+        '- “values” rows[1]: stop 4 does not hold “theme”. Stop 4 holds nextTheme.',
+      ].join('\n'),
+      cause: 'Nothing was saved.',
+      recovery:
+        'Correct each place, then send the whole save again with every figure. A value that its stop does not hold is a gap: its fact goes into "gaps" of the row, or the step gets "gap": true. The formats stand in references/explainer-recorded.md of Codebook\'s skill folder.',
+      docs: 'codebook://help/errors/INVALID_REFERENCE',
+    })
+  } finally {
+    await harness.close()
+  }
+})

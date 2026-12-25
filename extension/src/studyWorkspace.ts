@@ -225,6 +225,8 @@ import {
   type NodeHistoryMomentInput,
 } from './replayDebuggerSlot'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { projectTestReplayFigures } from './replayFigures/projectTestReplayFigures'
+import type { SavedFigure } from './replayFigures/resolveExplainer'
 import type {
   RepositoryFocusTarget,
   RepositoryKeyboardReturn,
@@ -1221,6 +1223,8 @@ export class StudyWorkspace {
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
+  /** The figures of that explanation with the values read from the history; they change only with it. */
+  private selectedNodeHistoryFigures?: readonly SavedFigure[]
   /** The learner's per-step understanding checks of the shown replay: their file's decisions, saves in flight and failures. */
   private readonly stepUnderstanding = new StepUnderstandingSessions(
     () => {
@@ -6945,6 +6949,7 @@ export class StudyWorkspace {
    * @param studyId - The exact saved journal whose learning material changed.
    * @param material - The newly committed, journal-validated agent explanation.
    * @param profile - When provided, applies the refresh only if the currently open replay belongs to that exact profile.
+   * @param figures - The figures of the new explanation; none when omitted.
    * @returns No value; an unrelated, different-profile, or closed reader is left untouched.
    * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material, 'node-test')
    */
@@ -6952,6 +6957,7 @@ export class StudyWorkspace {
     studyId: string,
     material: NodeLearningMaterialOfHistory,
     profile?: NodeHistoryProfile,
+    figures?: readonly SavedFigure[],
   ): void {
     if (
       this.selectedNodeHistory?.header.studyId !== studyId ||
@@ -6960,6 +6966,7 @@ export class StudyWorkspace {
     )
       return
     this.selectedNodeHistoryLearningMaterial = material
+    this.selectedNodeHistoryFigures = figures
     this.publish()
   }
 
@@ -12565,6 +12572,7 @@ export class StudyWorkspace {
     this.nodeHistoryOpenToken = undefined
     this.selectedNodeHistoryLearningDecision = undefined
     this.selectedNodeHistoryLearningMaterial = undefined
+    this.selectedNodeHistoryFigures = undefined
     // The retired replay's output index goes with it, so its entries leave the extension host's memory.
     this.selectedNodeHistoryOutputIndex = undefined
     this.selectedNodeHistoryShown = undefined
@@ -12813,6 +12821,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     if (!history) return {}
     const serverReplay = this.selectedServerReplay
@@ -12870,6 +12879,12 @@ export class StudyWorkspace {
       this.selectedNodeHistoryLearningMaterial,
       history,
     )
+    const figuresView = projectTestReplayFigures(
+      this.selectedNodeHistoryFigures,
+      history.entries,
+      selected,
+      pendingEvent !== undefined,
+    )
     return {
       nodeHistoryApplication: this.nodeHistoryApplicationMemo.view,
       nodeHistorySection: projectNodeTestSection({
@@ -12885,6 +12900,7 @@ export class StudyWorkspace {
         ...this.replaySectionContext(history, learning),
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
+      ...figuresView,
     }
   }
 
@@ -12903,6 +12919,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     const { views, memo } = projectServerReplayViews({
       replay,
@@ -12914,6 +12931,7 @@ export class StudyWorkspace {
       memo: this.nodeHistoryApplicationMemo,
       nextGeneration: () => ++this.nodeHistoryApplicationGeneration,
       learningMaterial: this.selectedNodeHistoryLearningMaterial,
+      figures: this.selectedNodeHistoryFigures,
       sectionContext: (learning) =>
         this.replaySectionContext(replay.history, learning),
     })
@@ -12936,6 +12954,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     const { views, memo } = projectExtensionReplayViews({
       replay,
@@ -12950,6 +12969,7 @@ export class StudyWorkspace {
       applicationClosed: !this.app,
       timeline: this.nodeHistoryTimelineMarks(replay.history).timeline,
       learningMaterial: this.selectedNodeHistoryLearningMaterial,
+      figures: this.selectedNodeHistoryFigures,
       chosenStepId: this.selectedNodeHistoryStepId,
     })
     this.nodeHistoryApplicationMemo = memo
@@ -29934,6 +29954,7 @@ export class StudyWorkspace {
           studyId: message.studyId,
           expectedRevision: message.expectedRevision,
           content: message.content,
+          explainers: message.explainers,
         },
         selectedProfile,
       )
