@@ -5,10 +5,15 @@ import { test, type TestContext } from 'node:test'
 
 import type * as deepWikiReaderModule from '../deepWikiReader'
 import { startDeepWikiReader } from '../deepWikiReader'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { WikiAnswer } from '../utils/answerDeepWikiQuestion'
 import type * as readWikiFileToOpenModule from '../utils/readWikiFileToOpen'
 import { readWikiFileToOpen } from '../utils/readWikiFileToOpen'
-import { createWikiConversation, type WikiTurnRun } from '../wikiConversation'
+import {
+  createWikiConversation,
+  type WikiConversation,
+  type WikiTurnRun,
+} from '../wikiConversation'
 
 import {
   createLinkIfAllowed,
@@ -50,6 +55,7 @@ async function openWiki(
   include(paths: string[]): Promise<void>
   runs: { question: string; run: WikiTurnRun; paths: string[] }[]
   answerNext(answer: Promise<WikiAnswer> | WikiAnswer): void
+  conversation: WikiConversation
   root: string
   hashOf(path: string): string
 }> {
@@ -99,8 +105,51 @@ async function openWiki(
     include: (paths): Promise<void> => publish([], paths),
     runs,
     answerNext: (answer) => answers.push(answer),
+    conversation,
     root,
     hashOf: (path) => sources.find((source) => source.path === path)!.sha256,
+  }
+}
+
+/**
+ * Loads a reader whose reads of the manifest a test can hold once each has its text, as a slow disk does.
+ * @returns `startReader`; `holdNextRead` holds the next read and resolves once it is held; `letItGoOn` ends the hold.
+ */
+async function createHoldingReader(): Promise<{
+  startReader: typeof startDeepWikiReader
+  holdNextRead(): Promise<void>
+  letItGoOn(): void
+}> {
+  let hold: { wait: Promise<void>; noteHeld(): void } | undefined
+  let letItGoOn = (): void => {}
+  const holdingReader: typeof readWikiFileToOpenModule = {
+    readWikiFileToOpen: async (...parameters) => {
+      const file = await readWikiFileToOpen(...parameters)
+      const held = parameters[1] === 'manifest' ? hold : undefined
+      if (!held) return file
+      hold = undefined
+      held.noteHeld()
+      await held.wait
+      return file
+    },
+  }
+  const { startDeepWikiReader: startReader } = await loadModule<
+    typeof deepWikiReaderModule
+  >(
+    join(__dirname, '..', 'deepWikiReader.js'),
+    { './utils/readWikiFileToOpen': holdingReader },
+    { URL },
+  )
+  return {
+    startReader,
+    holdNextRead: (): Promise<void> =>
+      new Promise((resolve) => {
+        const wait = new Promise<void>((end) => {
+          letItGoOn = end
+        })
+        hold = { wait, noteHeld: resolve }
+      }),
+    letItGoOn: (): void => letItGoOn(),
   }
 }
 
@@ -251,6 +300,40 @@ test('after a file is excluded, the answer that read it and every later one are 
   assert.doesNotMatch(JSON.stringify(shown), /src\/a\.ts/)
 })
 
+// Bug: the twenty-first question pushed the answer from the excluded file out, and the page showed and the model was told all answers that could repeat it.
+test('answers after one from an excluded file stay hidden and untold when that one is no longer kept', async (context) => {
+  // Arrange: twenty answers, the first from the file that is excluded then.
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  for (let index = 1; index <= 20; index++) {
+    const path = index === 1 ? 'src/a.ts' : 'src/b.ts'
+    wiki.answerNext(answerFrom(path, wiki.hashOf(path)))
+    await reader.ask(`Question ${index}`)
+  }
+  await wiki.exclude(['src/a.ts'])
+
+  // Act
+  for (const question of ['Question 21', 'Question 22']) {
+    wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+    await reader.ask(question)
+  }
+  const shown = await reader.read()
+
+  // Assert
+  assert.equal(shown.turns.length, 20)
+  assert.deepEqual(
+    shown.turns
+      .filter(({ blocks }) => blocks.length > 0)
+      .map(({ question }) => question),
+    ['Question 21', 'Question 22'],
+  )
+  assert.deepEqual(
+    wiki.runs[21]!.run.earlierTurns.map(({ question }) => question),
+    ['Question 21'],
+  )
+  assert.doesNotMatch(JSON.stringify(shown), /src\/a\.ts/)
+})
+
 // Bug: a page that was open while the Wiki was published anew kept an answer from a file the Wiki leaves out now, because it asks only for the turns that changed.
 test('an open page gets an answer and those after it again, without their text, once the Wiki excludes or no longer includes its file, and back when the file returns', async (context) => {
   // Arrange
@@ -290,56 +373,91 @@ test('an open page gets an answer and those after it again, without their text, 
 // Bug: a look at the conversation joined a read of the manifest that a page had begun before the publish, and an answer from a file taken out stayed until the publish after it.
 test('an answer goes with the file a publish takes out, also when a page began to read the Wiki before that publish', async (context) => {
   // Arrange: the read of the manifest a page begins is held once it has the old text.
-  let heldRead: Promise<void> | undefined
-  let noteHeld = (): void => {}
-  const isHeld = new Promise<void>((resolve) => {
-    noteHeld = resolve
-  })
-  let letItGoOn = (): void => {}
-  const holdingReader: typeof readWikiFileToOpenModule = {
-    readWikiFileToOpen: async (...parameters) => {
-      const file = await readWikiFileToOpen(...parameters)
-      const wait = parameters[1] === 'manifest' ? heldRead : undefined
-      if (!wait) return file
-      heldRead = undefined
-      noteHeld()
-      await wait
-      return file
-    },
-  }
-  const { startDeepWikiReader: startReader } = await loadModule<
-    typeof deepWikiReaderModule
-  >(
-    join(__dirname, '..', 'deepWikiReader.js'),
-    { './utils/readWikiFileToOpen': holdingReader },
-    { URL },
-  )
+  const { startReader, holdNextRead, letItGoOn } = await createHoldingReader()
   const wiki = await openWiki(context, startReader)
   const { url } = await wiki.open()
   const reader = wikiReaderClient(url)
   wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
   await reader.ask('Where is a?')
-  heldRead = new Promise((resolve) => {
-    letItGoOn = resolve
-  })
+  const isHeld = holdNextRead()
   const page = fetch(url)
   await isHeld
 
   // Act: a look and a question while the page's read is still held.
   await wiki.exclude(['src/a.ts'])
-  setTimeout(letItGoOn, 100)
-  const { turns } = await reader.read()
-  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
-  await reader.ask('And why?')
+  let look: Awaited<ReturnType<typeof reader.read>> | undefined
+  try {
+    void reader.read().then((answer) => {
+      look = answer
+    })
+    await waitUntil(
+      () => look !== undefined,
+      'a look that reads the manifest by itself',
+      6_000,
+    )
+    wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+    await reader.ask('And why?')
+  } finally {
+    letItGoOn()
+  }
   await (await page).text()
 
   // Assert
   assert.deepEqual(
-    turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)]),
+    look?.turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)]),
     [['Where is a?', '']],
   )
   assert.deepEqual(wiki.runs[1]!.paths, ['src/b.ts'])
   assert.deepEqual(wiki.runs[1]!.run.earlierTurns, [])
+})
+
+// Bug: a turn that came while the reader looked up which turns are hidden was sent without a look at its own files.
+test('a page gets no turn that came while the reader judged the others', async (context) => {
+  // Arrange: a page waits for the first answer, and the next read of the manifest is held.
+  const { startReader, holdNextRead, letItGoOn } = await createHoldingReader()
+  const wiki = await openWiki(context, startReader)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  await reader.post('api/ask', { question: 'Where is b?' })
+  const { revision } = await reader.read()
+  const waits = context.mock.method(wiki.conversation, 'waitForChange')
+  const waiting = reader.read(revision)
+  await waitUntil(
+    () => waits.mock.callCount() === 1,
+    'the page to wait for the answer',
+    6_000,
+  )
+
+  // Act: the file is excluded, the first question ends, and a second one that read the file comes while the turns are judged.
+  await wiki.exclude(['src/a.ts'])
+  const isHeld = holdNextRead()
+  try {
+    await reader.post('api/stop', { turn: 1 })
+    await isHeld
+    wiki.answerNext(answerFrom('src/a.ts', wiki.hashOf('src/a.ts')))
+    await reader.post('api/ask', { question: 'Where is a?' })
+    await waitUntil(
+      () => wiki.runs[1]?.run.signal.aborted,
+      'the end of the second question',
+      6_000,
+    )
+  } finally {
+    letItGoOn()
+  }
+  const { turns } = await waiting
+  const next = await reader.read()
+
+  // Assert
+  assert.deepEqual(
+    turns.map(({ question }) => question),
+    ['Where is b?'],
+  )
+  assert.deepEqual(
+    next.turns.map(({ question, blocks }) => [question, blocks.length]),
+    [
+      ['Where is b?', 0],
+      ['Where is a?', 0],
+    ],
+  )
 })
 
 // Bug: a link that was turned to a file the Wiki leaves out kept its answer on the page until the next publish.

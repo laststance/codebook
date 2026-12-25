@@ -461,13 +461,16 @@ test('Clear conversation leaves nothing on the page or on the next one and puts 
   await page.click(page.find('.wiki-conversation-clear'))
   await page.until(() => status(page) === 'Conversation cleared.')
   const nextPage = await openPage(wiki.url)
+  // The next page shows a question asked after it has read the conversation, and none of before.
+  await nextPage.ask('Which one runs?')
+  await nextPage.until(() => button(nextPage) === 'Stop')
 
   // Assert
   assert.equal(page.isShown(page.find('.wiki-conversation')), false)
   assert.deepEqual(texts(page, '.wiki-question'), [])
   assert.equal(button(page), 'Ask Codebook')
   assert.equal(page.find('textarea')?.focusCount, 1)
-  assert.deepEqual(texts(nextPage, '.wiki-question'), [])
+  assert.deepEqual(texts(nextPage, '.wiki-question'), ['Which one runs?'])
   assert.equal(
     page.find('.composer')?.hasAttribute('data-codebook-has-turns'),
     false,

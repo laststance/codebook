@@ -700,6 +700,48 @@ for (const wikiChat of ['copilot', 'claude-code'] as const)
     )
   })
 
+// Bug: the look for the page of a question takes up to a second, and a folder opened in that time got the question of the repository before in its chat.
+for (const { wikiChat, lastLook } of [
+  { wikiChat: 'copilot', lastLook: 1 },
+  // The page is looked for before the skill is readied, and again before the chat opens.
+  { wikiChat: 'claude-code', lastLook: 2 },
+] as const)
+  test(`a question opens no chat when another folder is opened while Codebook looks for its page and ${wikiChat} would take it`, async (context) => {
+    // Arrange
+    const otherFolder = await mkdtemp(join(tmpdir(), 'codebook-other-'))
+    context.after(() => removeTestFolder(otherFolder))
+    const window = await openPublishedWikiWithClaude(context, {
+      wikiChat,
+      editorModels: async () => [],
+    })
+    let looks = 0
+
+    // Act
+    const outcome = await window
+      .askReaderQuestion(
+        'Where is the total computed?',
+        undefined,
+        async () => {
+          looks += 1
+          if (looks === lastLook) window.changeWorkspaceFolders(otherFolder)
+          return true
+        },
+      )
+      .then(
+        () => 'opened',
+        (error: unknown) => thrownMessage(error),
+      )
+
+    // Assert
+    assert.equal(looks, lastLook)
+    assert.equal(outcome, 'The opened repository changed. Reopen its Wiki.')
+    assert.deepEqual(window.chatRequests, [])
+    assert.equal(
+      window.executedCommands.includes('workbench.action.chat.open'),
+      false,
+    )
+  })
+
 // Value: protects=a learner whose project asks for the chat in its workspace settings: the answer is kept there, and the choice for every other project stays; fails_when=the answer replaces the user setting, and the workspace asks again at the next press because its own value still wins
 test('an answer to a workspace that asks for the chat is kept in that workspace, so it asks once and other projects keep their chat', async (context) => {
   // Arrange

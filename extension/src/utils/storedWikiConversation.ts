@@ -41,6 +41,10 @@ const turnSchema = z.object({
   note: z.string().optional(),
   /** The last turn that was hidden when this question was asked; the model was told only turns after it. */
   toldAfter: z.number().int().optional(),
+  /** Kept by the oldest turn: the files that turns before it were written from, which are no longer stored, each with the last such turn. A turn that is still here can repeat them. */
+  formerReads: z
+    .array(z.object({ path: z.string(), turn: z.number().int().positive() }))
+    .optional(),
 })
 
 /** The editor's model a learner picked: two vendors can offer one of the same id. */
@@ -112,34 +116,68 @@ function turnWithinLimit(turn: WikiTurn): WikiTurn {
   return cut
 }
 
+/** Hands the files of a turn that leaves on to the next one, with those it was handed itself. Of a file that several turns read the last one counts: whoever was told an earlier one after it was told the last too. The next turn stays the same object, as a running one is written on. Called by {@link newestWikiTurns}. */
+function handReadsOn(leaving: WikiTurn, next: WikiTurn): void {
+  const turnByPath = new Map(
+    leaving.formerReads?.map(({ path, turn }) => [path, turn]),
+  )
+  for (const path of ownPathsOfWikiTurn(leaving))
+    turnByPath.set(path, leaving.id)
+  if (turnByPath.size)
+    next.formerReads = Array.from(turnByPath, ([path, turn]) => ({
+      path,
+      turn,
+    }))
+}
+
+/** Tells whether turns take more than a conversation may keep. Called by {@link newestWikiTurns}. */
+function isOverLimit(turns: readonly WikiTurn[]): boolean {
+  if (turns.length > WIKI_CONVERSATION_TURN_LIMIT) return true
+  const bytes = turns.map((turn) => Buffer.byteLength(JSON.stringify(turn)))
+  return (
+    bytes.reduce((sum, size) => sum + size, 0) > WIKI_CONVERSATION_LIMIT_BYTES
+  )
+}
+
 /**
- * Leaves out the oldest turns until the rest is within {@link WIKI_CONVERSATION_TURN_LIMIT} turns and {@link WIKI_CONVERSATION_LIMIT_BYTES}; the newest stays, cut when it alone is too long.
+ * Leaves out the oldest turns until the rest is within {@link WIKI_CONVERSATION_TURN_LIMIT} turns and {@link WIKI_CONVERSATION_LIMIT_BYTES}; the newest stays, cut when it alone is too long. The files of a turn that leaves go to the oldest that stays, so an answer after it is still hidden when one of them is left out of the Wiki ({@link hiddenWikiTurns}).
  * Called by {@link createWikiConversation} whenever a turn is added or ends.
  * @param turns - The turns, oldest first.
  * @returns The turns to keep.
  * @example newestWikiTurns(twentyOneTurns).length // => 20
  */
 export function newestWikiTurns(turns: readonly WikiTurn[]): WikiTurn[] {
-  const kept: WikiTurn[] = []
-  let bytes = 0
-  for (const turn of turns
-    .toReversed()
-    .slice(0, WIKI_CONVERSATION_TURN_LIMIT)) {
-    // A running turn is written on, so it stays the same object; it is cut when it ends.
-    const isNewest = kept.length === 0 && turn.state !== 'running'
-    const bounded = isNewest ? turnWithinLimit(turn) : turn
-    bytes += Buffer.byteLength(JSON.stringify(bounded))
-    if (kept.length > 0 && bytes > WIKI_CONVERSATION_LIMIT_BYTES) break
-    kept.push(bounded)
+  const kept = [...turns]
+  const newest = kept.at(-1)
+  // A running turn is written on, so it stays the same object; it is cut when it ends.
+  if (newest && newest.state !== 'running')
+    kept[kept.length - 1] = turnWithinLimit(newest)
+  while (kept.length > 1 && isOverLimit(kept)) {
+    const leaving = kept.shift()!
+    handReadsOn(leaving, kept[0]!)
   }
-  return kept.toReversed()
+  // The files it was handed count too.
+  const [only] = kept
+  return kept.length === 1 && only!.state !== 'running'
+    ? [turnWithinLimit(only!)]
+    : kept
 }
 
-/** Lists every file a turn was written from or cites, which decides whether the turn may still be shown and told. Called by the Wiki reader and by {@link answerDeepWikiQuestionWithPrompt}. @example pathsOfWikiTurn(turn) // => ['src/a.ts'] */
-export function pathsOfWikiTurn(
+/** Lists the files a turn itself was written from or cites. Called by {@link hiddenWikiTurns} and {@link pathsOfWikiTurn}. @example ownPathsOfWikiTurn(turn) // => ['src/a.ts'] */
+export function ownPathsOfWikiTurn(
   turn: Pick<WikiTurn, 'readSources' | 'citations'>,
 ): string[] {
   return [...turn.readSources, ...Object.values(turn.citations)].map(
     ({ path }) => path,
   )
+}
+
+/** Lists every file that decides whether a turn and those after it may still be shown and told: its own, and those of turns no longer stored that it keeps. Called by the Wiki reader and by {@link answerDeepWikiQuestionWithPrompt}. @example pathsOfWikiTurn(turn) // => ['src/a.ts', 'src/former.ts'] */
+export function pathsOfWikiTurn(
+  turn: Pick<WikiTurn, 'readSources' | 'citations' | 'formerReads'>,
+): string[] {
+  return [
+    ...ownPathsOfWikiTurn(turn),
+    ...(turn.formerReads ?? []).map(({ path }) => path),
+  ]
 }

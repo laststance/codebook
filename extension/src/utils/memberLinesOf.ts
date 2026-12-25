@@ -9,9 +9,9 @@ import { linesAround } from './linesAround'
 /** A line of an owner's body with the text of it that stands directly in the body. */
 type BodyLine = { line: number; code: string }
 
-/** The head of a type. */
+/** The head of a type; the head of a function, a loop or a condition can hold one of these words too. */
 const TYPE_HEAD =
-  /\b(?:class|struct|enum|actor|extension|impl|trait|protocol|interface|object|record)\b/
+  /^(?!\s*(?:def|fun|func|fn|function|for|if|while|guard|switch|return)\b).*\b(?:class|struct|enum|actor|extension|impl|trait|protocol|interface|object|record)\b/
 
 /** Sources whose bodies have no braces. */
 const INDENTED_BODIES = /\.(?:pyi?|rb)$/i

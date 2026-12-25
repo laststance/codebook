@@ -44,6 +44,13 @@ type WikiManifest = {
 /** What a Wiki covers, which decides which turns may be shown and told. */
 type WikiCoverage = Pick<WikiManifest, 'sources' | 'excludedPaths'>
 
+/** The conversation at one moment, with the turns of it that are hidden. */
+type JudgedConversation = {
+  revision: number
+  entries: ReturnType<WikiConversation['read']>['turns']
+  hidden: ReadonlySet<number>
+}
+
 /** What the conversation's routes need of the reader that serves them. */
 type WikiConversationRoutesInput = {
   conversation: WikiConversation
@@ -154,13 +161,19 @@ export function createWikiConversationRoutes(
       throw error
     }
   }
-  /** Finds the turns that are hidden by what the Wiki covers, and tells the pages of those that came or went since. Where each file leads to is looked up every time: a link can be turned without a publish. */
-  const hiddenTurnsBy = async (
+  /** Judges which turns are hidden by what the Wiki covers, and tells the pages of those that came or went since. Where each file leads to is looked up every time: a link can be turned without a publish. @returns The turns as they were judged: what is sent is taken from these, as a turn can change or leave while the files are looked up. */
+  const judgedTurnsBy = async (
     coverage: () => Promise<WikiCoverage>,
-  ): Promise<ReadonlySet<number>> => {
-    const turns = conversation.read().turns.map(({ turn }) => turn)
+  ): Promise<JudgedConversation> => {
+    const { revision, turns: present } = conversation.read()
+    // A running turn is written on, so each is copied.
+    const entries = present.map((entry) => ({
+      ...entry,
+      turn: { ...entry.turn },
+    }))
+    const turns = entries.map(({ turn }) => turn)
     // A conversation without turns names no file, so no manifest is read for it.
-    const now = turns.length
+    const hidden = turns.length
       ? hiddenWikiTurns(
           turns,
           await allowedWikiPaths(
@@ -171,10 +184,10 @@ export function createWikiConversationRoutes(
         )
       : new Set<number>()
     const before = hiddenTurns
-    hiddenTurns = now
-    const changed = turns.filter(({ id }) => now.has(id) !== before.has(id))
+    hiddenTurns = hidden
+    const changed = turns.filter(({ id }) => hidden.has(id) !== before.has(id))
     if (changed.length) conversation.showAgain(changed.map(({ id }) => id))
-    return now
+    return { revision, entries, hidden }
   }
 
   /** Reads the body of a request of the reader's own page; refuses any other request, and a body that is too long, before the manifest is read. @returns The parsed body, or `undefined` once the request was refused. @throws What `JSON.parse` throws for a body that is no JSON. */
@@ -220,7 +233,10 @@ export function createWikiConversationRoutes(
     }
     // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now, by a read of its own.
     const { sources, pages, excludedPaths } = await input.readPresentManifest()
-    const hidden = await hiddenTurnsBy(async () => ({ sources, excludedPaths }))
+    const { hidden } = await judgedTurnsBy(async () => ({
+      sources,
+      excludedPaths,
+    }))
     // A client that went while the body or the manifest was read is closed already, and no model is asked for it.
     if (response.destroyed) return
     const turn = conversation.ask(
@@ -264,15 +280,15 @@ export function createWikiConversationRoutes(
     const gone = new AbortController()
     response.on('close', () => gone.abort())
     // Looked at before the wait too: a page must not wait while it shows what the Wiki leaves out.
-    await hiddenTurnsBy(presentCoverage)
+    await judgedTurnsBy(presentCoverage)
     await conversation.waitForChange(after, gone.signal)
-    const hidden = await hiddenTurnsBy(presentCoverage)
+    // What this look itself changes comes with the next request, which is answered at once.
+    const { revision, entries, hidden } = await judgedTurnsBy(presentCoverage)
     if (response.destroyed) return
-    const { revision, turns } = conversation.read()
     sendJson(response, 200, {
       revision,
-      turnIds: turns.map(({ turn }) => turn.id),
-      turns: turns
+      turnIds: entries.map(({ turn }) => turn.id),
+      turns: entries
         // A page that names no revision of this conversation gets every turn.
         .filter((entry) => !(after <= revision) || entry.revision > after)
         .map(({ turn }) =>

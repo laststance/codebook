@@ -79,3 +79,23 @@ test('without a picked model the editor’s Auto answers and is not kept, and a 
     /No editor model was selected/,
   )
 })
+
+// Bug: a model with "auto" somewhere in its name was taken for the one that chooses by itself, and the learner was never asked.
+test('a model whose name only holds the word Auto is not chosen without asking', async () => {
+  // Arrange
+  const automation = { id: 'automation', name: 'Fast Auto', vendor: 'acme' }
+
+  // Act
+  const asked = await choose(
+    [automation, FAST_OF_COPILOT],
+    { model: undefined },
+    'copilot',
+  )
+  const chosen = await choose([automation, AUTO], { model: undefined })
+
+  // Assert
+  assert.equal(asked.lists.length, 1)
+  assert.equal(asked.model, FAST_OF_COPILOT)
+  assert.deepEqual(chosen.lists, [])
+  assert.equal(chosen.model, AUTO)
+})

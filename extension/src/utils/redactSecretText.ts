@@ -2,13 +2,13 @@ import { REDACTION_MASK } from '../constants'
 
 import { secretStartBoundary } from './secretStartBoundary'
 
-/** Private-key PEM blocks, whole; an unterminated block is masked to the end of the text. Public keys and certificates are not secrets and stay. The label words are bounded so a crafted run of labels cannot backtrack quadratically. Read by {@link maskSecretSourceValues} too, which keeps the lines a block takes. */
-export const PRIVATE_KEY_BLOCK =
+/** Private-key PEM blocks, whole; an unterminated block is masked to the end of the text. Public keys and certificates are not secrets and stay. The label words are bounded so a crafted run of labels cannot backtrack quadratically. */
+const PRIVATE_KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----|$)/g
 
 /** A URL's userinfo password: `scheme://user:password@host`; the user name stays. */
 const URL_USERINFO_PASSWORD = new RegExp(
-  `(${secretStartBoundary('[a-z0-9+.-]')}[a-z][a-z0-9+.-]*:\\/\\/[^\\s:/?#@]*):[^\\s/?#]*@`,
+  `(${secretStartBoundary('[a-z0-9+.-]')}[a-z][a-z0-9+.-]*:\\/\\/[^\\s:/?#@]*:)[^\\s/?#]*(@)`,
   'gi',
 )
 
@@ -39,6 +39,18 @@ const PREFIXED_KEYS = [
   `${secretStartBoundary('[A-Z0-9]')}A(?:KI|SI)A[0-9A-Z]{16}(?![A-Z0-9])`,
 ].map((source) => new RegExp(source, 'g'))
 
+/** Every known shape of a secret with what replaces it. The first group of a pattern is what stays before the mask, the second what stays behind it; a pattern without groups is hidden whole. Read by {@link knownSecretRangesOf} too, so both hide the same. */
+export const KNOWN_SECRET_SHAPES: readonly {
+  pattern: RegExp
+  replacement: string
+}[] = [
+  { pattern: PRIVATE_KEY_BLOCK, replacement: REDACTION_MASK },
+  { pattern: URL_USERINFO_PASSWORD, replacement: `$1${REDACTION_MASK}$2` },
+  { pattern: JSON_WEB_TOKEN, replacement: REDACTION_MASK },
+  { pattern: BEARER_TOKEN, replacement: `$1${REDACTION_MASK}` },
+  ...PREFIXED_KEYS.map((pattern) => ({ pattern, replacement: REDACTION_MASK })),
+]
+
 /**
  * Replaces secret-looking values in text with {@link REDACTION_MASK}: URL userinfo passwords, JWTs, Bearer tokens, the provider keys of {@link PREFIXED_KEYS}, and private-key PEM blocks; a value right after a terminal escape sequence (a color code) counts as starting a word ({@link secretStartBoundary}), and the sequence itself stays.
  * Why: the redaction contract keeps credentials out of chat, history and logs; called by {@link createOutputRedactor}, {@link redactInspectedValue}, {@link sanitizeCause} and {@link formatCodebookDiagnostic}. It detects these shapes only, never a secret in plain text.
@@ -51,11 +63,7 @@ const PREFIXED_KEYS = [
  */
 export function redactSecretText(text: string): string {
   let redacted = text
-    .replace(PRIVATE_KEY_BLOCK, REDACTION_MASK)
-    .replace(URL_USERINFO_PASSWORD, `$1:${REDACTION_MASK}@`)
-    .replace(JSON_WEB_TOKEN, REDACTION_MASK)
-    .replace(BEARER_TOKEN, `$1${REDACTION_MASK}`)
-  for (const pattern of PREFIXED_KEYS)
-    redacted = redacted.replace(pattern, REDACTION_MASK)
+  for (const { pattern, replacement } of KNOWN_SECRET_SHAPES)
+    redacted = redacted.replace(pattern, replacement)
   return redacted
 }

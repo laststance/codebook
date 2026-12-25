@@ -77,7 +77,7 @@ const NO_STORAGE: WikiConversationStorage = {
  * Opens the conversation of one Wiki: its turns, the question that runs, and who waits for it.
  *
  * Why here and not in the page: opening another chapter ended the page and with it the question, and the answer before was lost.
- * Called by {@link createWikiConversations} once per output folder and window, and by a reader started without a conversation.
+ * Called by {@link createWikiConversations} once per project, output folder and window, and by a reader started without a conversation.
  *
  * @param storage - Where the turns are kept over an editor restart; nowhere when omitted.
  * @returns The conversation with the stored turns.
@@ -108,7 +108,7 @@ export function createWikiConversation(
   /** The waiting requests of pages, each by the function that answers it. */
   const waiting = new Set<() => void>()
 
-  /** When a page was last answered, by the clock of this process; a page that went is not counted. */
+  /** When a page was last answered since the present question was asked, by the clock of this process; a page that went is not counted. */
   let answeredAtMs = -Infinity
   /** Who asks whether a page is there, each by the function that answers it. */
   const lookingForPage = new Set<() => void>()
@@ -250,6 +250,8 @@ export function createWikiConversation(
     },
     ask(question, answer, toldAfter = 0): number | undefined {
       if (running) return undefined
+      // A page that was answered before this question does not show it yet.
+      answeredAtMs = -Infinity
       const earlierTurns = turns.filter(({ id }) => id > toldAfter)
       const turn: WikiTurn = {
         id: nextId++,
@@ -305,20 +307,21 @@ export function createWikiConversation(
 }
 
 /**
- * Keeps the conversations of a window's Wikis, one per output folder, so reopening a Wiki shows the turns before, and an editor restart too.
- * Called once by `activate()`; the command that opens a Wiki asks for the one of its folder.
+ * Keeps the conversations of a window's Wikis, one per project and output folder, so reopening a Wiki shows the turns before, and an editor restart too.
+ * Why the project counts: two repositories can be set to one output folder, and the answers about one are not told in a question about the other.
+ * Called once by `activate()`; the command that opens a Wiki asks for the one of its project and folder.
  * @param workspaceState - Gives the editor's storage of this workspace, which stays on this machine; read at the first conversation.
- * @returns The conversation of an output folder, the same object at every call.
- * @example createWikiConversations(() => context.workspaceState)('/repo/.codebook/wiki').read().turns // => []
+ * @returns The conversation of a project's output folder, the same object at every call.
+ * @example createWikiConversations(() => context.workspaceState)('/repo', '/repo/.codebook/wiki').read().turns // => []
  */
 export function createWikiConversations(
   workspaceState: () => Pick<vscode.Memento, 'get' | 'update'>,
-): (outputDirectory: string) => WikiConversation {
+): (projectRoot: string, outputDirectory: string) => WikiConversation {
   const conversations = new Map<string, WikiConversation>()
-  return (outputDirectory) => {
-    const known = conversations.get(outputDirectory)
+  return (projectRoot, outputDirectory) => {
+    const key = `${WIKI_CONVERSATION_STATE_KEY_PREFIX}${JSON.stringify([projectRoot, outputDirectory])}`
+    const known = conversations.get(key)
     if (known) return known
-    const key = `${WIKI_CONVERSATION_STATE_KEY_PREFIX}${outputDirectory}`
     const conversation = createWikiConversation({
       load: () => workspaceState().get(key),
       save: (stored) => {
@@ -328,7 +331,7 @@ export function createWikiConversations(
         void (async () => workspaceState().update(key, copy))().catch(() => {})
       },
     })
-    conversations.set(outputDirectory, conversation)
+    conversations.set(key, conversation)
     return conversation
   }
 }

@@ -13,6 +13,13 @@ const CONDITION_HEAD =
 const BINDING_HEAD =
   /=>|\b(?:function|func|fun|fn|def|for|catch|init|constructor|lambda)\b|^[^=]*\([^]*\{\s*$/
 
+/** Tells whether a head only reads a name: what a loop goes through (`for (const row of rows)`), or the default of a parameter (`(other = rows)`). Called by {@link bindsName}. @example readsName('for row in rows {', 'rows') // => true */
+function readsName(code: string, name: string): boolean {
+  return new RegExp(
+    `(?:\\b(?:of|in)\\b[^{]*|=\\s*)(?<![\\w$.])${escapeRegExp(name)}(?![\\w$])(?!\\s*=>)`,
+  ).test(code)
+}
+
 /** Tells whether a line binds a name in another way than a declaration does: as a parameter, a variable of a loop, or alone on its line in a list of parameters. Called by {@link lexicalPlaceOf}. @example bindsName('function show(rows) {', 'rows', false) // => true */
 function bindsName(code: string, name: string, isInList: boolean): boolean {
   if (isInList)
@@ -23,7 +30,8 @@ function bindsName(code: string, name: string, isInList: boolean): boolean {
   return (
     wholeName(name).test(code) &&
     !CONDITION_HEAD.test(code) &&
-    BINDING_HEAD.test(code)
+    BINDING_HEAD.test(code) &&
+    !readsName(code, name)
   )
 }
 

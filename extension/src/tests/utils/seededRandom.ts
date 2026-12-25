@@ -1,4 +1,4 @@
-/** Makes a source of numbers from 0 to 1 that a seed decides (mulberry32). Called by the writers of random sources, {@link writeSecretLines} and {@link writeSecretProgram}. @example seededRandom(1)() // the same at every run */
+/** Makes a source of numbers from 0 to 1 that a seed decides (mulberry32). Called by tests that write random lines, so a failure comes back at every run. @example seededRandom(1)() // the same at every run */
 export function seededRandom(seed: number): () => number {
   let state = seed
   return () => {

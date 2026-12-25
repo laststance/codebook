@@ -7,7 +7,7 @@ type OfferedModel = { id: string; name: string; vendor: string }
 type ModelItem<Model> = { label: string; description: string; model: Model }
 
 /**
- * Chooses the editor's model for a question on the Wiki page: the one the learner picked for this conversation, else the one that chooses by itself ("Auto") when the editor offers it, else the one they pick now.
+ * Chooses the editor's model for a question on the Wiki page: the one the learner picked for this conversation, else the one that chooses by itself (id `auto` or name `Auto`, and nothing like it) when the editor offers it, else the one they pick now.
  *
  * Why the vendor counts: two providers can offer a model of the same id, and the source must go to the one the learner chose. A choice the editor does not offer any more is asked for again and not replaced.
  * Called by the reader's question callback in `extension.ts` for an editor that offers models.
@@ -31,7 +31,7 @@ export async function chooseWikiQuestionModel<Model extends OfferedModel>(
     ? models.find(
         ({ vendor, id }) => vendor === chosen.vendor && id === chosen.id,
       )
-    : models.find(({ id, name }) => /auto/i.test(`${id} ${name}`))
+    : models.find(({ id, name }) => id === 'auto' || name === 'Auto')
   if (known) return known
   const picked = await pick(
     models.map((model) => ({

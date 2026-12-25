@@ -997,7 +997,7 @@ test('closing the reader while a question is in flight stops the question and en
 
     // Assert
     assert.equal(closing, 'closed')
-    assert.notEqual(await within(waiting, 2_000), 'pending')
+    assert.notEqual(await within(waiting, 2_000), 'still waiting')
     assert.equal(questionSignal?.aborted, true)
   } finally {
     await removeTestFolder(projectRoot)

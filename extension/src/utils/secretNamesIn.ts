@@ -12,7 +12,10 @@ const QUOTED_NAME_LIMIT_CHARS = 80
 const NAMED_KEY =
   /(?:api|signing|encryption|master|client|auth|session|access|secret)[ \t]$/i
 
-/** Finds the run of characters a place stands in. Called by {@link nameAt}. @example runAround('my_api_key = 1', 7, /\w/) // => { start: 0, end: 10 } */
+/** Names joined by dots (`api.key`), and whether they name a secret together. */
+type DottedName = TextRange & { isSecret: boolean }
+
+/** Finds the run of characters a place stands in. Called by {@link secretNamesIn} and {@link dottedNameAt}. @example runAround('my_api_key = 1', 7, /\w/) // => { start: 0, end: 10 } */
 function runAround(text: string, at: number, characters: RegExp): TextRange {
   let start = at
   while (start > 0 && characters.test(text[start - 1]!)) start--
@@ -33,14 +36,22 @@ function quotedAround(text: string, run: TextRange): TextRange | undefined {
     : undefined
 }
 
-/** Finds the name of a secret a word is a part of: by itself, with the words before its dots, as a whole key in quotes, or as two words of writing. Called by {@link secretNamesIn}. */
-function nameAt(text: string, at: number): TextRange | undefined {
+/** Judges the names joined by dots around a place as one. Called by {@link secretNamesIn} once for all the words of such a run, which can be as long as the source. */
+function dottedNameAt(text: string, at: number): DottedName {
+  const run = runAround(text, at, DOTTED_NAME_CHARACTER)
+  return { ...run, isSecret: isSecretName(text.slice(run.start, run.end)) }
+}
+
+/** Finds the name of a secret a word is a part of: by itself, with the words before its dots, as a whole key in quotes, or as two words of writing. Called by {@link secretNamesIn}. @param run - The word with what is written against it. */
+function nameAt(
+  text: string,
+  run: TextRange,
+  dotted: DottedName,
+): TextRange | undefined {
   const isSecret = ({ start, end }: TextRange): boolean =>
     isSecretName(text.slice(start, end))
-  const run = runAround(text, at, NAME_CHARACTER)
   if (isSecret(run)) return run
-  const dotted = runAround(text, at, DOTTED_NAME_CHARACTER)
-  if (isSecret(dotted)) return dotted
+  if (dotted.isSecret) return { start: dotted.start, end: dotted.end }
   const quoted = quotedAround(text, run)
   if (quoted && isSecret(quoted)) return quoted
   const wordBefore = NAMED_KEY.exec(
@@ -61,10 +72,13 @@ function nameAt(text: string, at: number): TextRange | undefined {
 export function secretNamesIn(text: string): TextRange[] {
   const names: TextRange[] = []
   let readUpTo = 0
+  let dotted: DottedName | undefined
   for (const { index } of text.matchAll(SECRET_WORD)) {
     if (index < readUpTo) continue
-    const name = nameAt(text, index)
-    readUpTo = name?.end ?? runAround(text, index, NAME_CHARACTER).end
+    const run = runAround(text, index, NAME_CHARACTER)
+    if (!dotted || dotted.end <= index) dotted = dottedNameAt(text, index)
+    const name = nameAt(text, run, dotted)
+    readUpTo = name?.end ?? run.end
     if (name) names.push(name)
   }
   return names

@@ -28,6 +28,14 @@ async function openTypedService(
   await service.registerLearnerSecrets(learnerValues)
   const endpoint = await startServer(service)
   const client = new Client({ name: 'own-address-test', version: '1.0' })
+  // Before the connection: one that fails leaves a server to close too.
+  context.after(async () => {
+    try {
+      await client.close()
+    } finally {
+      await endpoint.close().finally(() => harness.close())
+    }
+  })
   await client.connect(
     new StreamableHTTPClientTransport(new URL(endpoint.descriptor.url), {
       requestInit: {
@@ -35,11 +43,6 @@ async function openTypedService(
       },
     }),
   )
-  context.after(async () => {
-    await client.close()
-    await endpoint.close()
-    await harness.close()
-  })
   /** Reads an address with the tool and as an MCP resource, and gives the one JSON value both answer. */
   const read = async (uri: string) => {
     const tool = await client.callTool({

@@ -617,6 +617,53 @@ for (const { what, path, files, own, unseen } of [
     unseen: [],
   },
   {
+    what: 'a default import whose module exports what it computes from a constant',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts': 'const BASE = 91\nexport default BASE * 2\n',
+    },
+    own: undefined,
+    unseen: ['ROWS'],
+  },
+  {
+    what: 'a default import whose module goes on with the constant on the next line',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts': 'const BASE = 91\nexport default BASE\n  * 2\n',
+    },
+    own: undefined,
+    unseen: ['ROWS'],
+  },
+  {
+    what: 'a default import whose module passes on a constant of another module that has the name of its own',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts':
+        "const COUNT = 91\nexport { COUNT as default } from './other'\n",
+      'src/other.ts': 'export const COUNT = 5\n',
+    },
+    own: undefined,
+    unseen: ['ROWS'],
+  },
+  {
+    what: 'a default import whose module names it in its list of exports',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts':
+        'const ROWS = 91\nconst MOST = 5\nexport { ROWS as OTHER, MOST as default }\n',
+    },
+    own: 'const MOST = 5',
+    unseen: [],
+  },
+  {
     what: 'a Rust import from a module the Wiki does not hold',
     path: 'src/table.rs',
     files: {
@@ -650,6 +697,27 @@ for (const { what, path, files, own, unseen } of [
     assert.deepEqual(found.unseen, unseen)
     assert.doesNotMatch(found.request, /91/)
   })
+
+// Bug: a function that no longer fitted beside two others was missing without a word, and the answer guessed what it does.
+test('a definition that a limit leaves out is reported as not read', async (context) => {
+  // Arrange: three functions of another file, one more than a question brings.
+  const names = ['firstRows', 'secondRows', 'thirdRows']
+
+  // Act
+  const { excerpts, unseen } = await askForRows(context, 'src/table.ts', {
+    'src/table.ts': `import { ${names.join(', ')} } from './rows'\nexport const rows = () => [${names.map((name) => `${name}()`).join(', ')}]\n`,
+    'src/rows.ts': names
+      .map((name) => `export function ${name}() {\n  return read()\n}\n`)
+      .join(''),
+  })
+
+  // Assert
+  const quoted = linesOf(excerpts, 'src/rows.ts').join('\n')
+  assert.match(quoted, /firstRows/)
+  assert.match(quoted, /secondRows/)
+  assert.doesNotMatch(quoted, /thirdRows/)
+  assert.deepEqual(unseen, ['thirdRows'])
+})
 
 // Bug: the file a function is imported from was not found when its name says it is a secret, because the path of the module is masked with the line.
 test('a function named for a secret is followed to its file, though the line of its import is masked', async (context) => {

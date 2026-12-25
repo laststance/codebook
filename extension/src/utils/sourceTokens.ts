@@ -38,20 +38,20 @@ export function tokenTextOf(
 const TOKEN = /[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*|\d[\w.]*|=>|\S/g
 /** Signs that names, members, calls, types and conditions are written with. A division sign is none: it can begin a regular expression or close a tag. */
 const PLAIN_SIGNS: ReadonlySet<string> = new Set(['=>', ...'.?!&|+-*<>=@:'])
-const BRACKET_KINDS: Readonly<Record<string, SourceTokenKind>> = {
-  '(': 'open',
-  '[': 'open',
-  '{': 'open',
-  ')': 'close',
-  ']': 'close',
-  '}': 'close',
-  ',': 'comma',
-  ';': 'semicolon',
-}
+const BRACKET_KINDS: ReadonlyMap<string, SourceTokenKind> = new Map([
+  ['(', 'open'],
+  ['[', 'open'],
+  ['{', 'open'],
+  [')', 'close'],
+  [']', 'close'],
+  ['}', 'close'],
+  [',', 'comma'],
+  [';', 'semicolon'],
+])
 
 /** Tells what a token outside comments and texts is. Called by {@link sourceTokensOf}. @example kindOf('=>') // => 'sign' */
 function kindOf(token: string): SourceTokenKind {
-  const bracket = BRACKET_KINDS[token]
+  const bracket = BRACKET_KINDS.get(token)
   if (bracket) return bracket
   if (/^\d/.test(token)) return 'number'
   if (/^[A-Za-z_$\u0080-\uffff]/.test(token)) return 'word'

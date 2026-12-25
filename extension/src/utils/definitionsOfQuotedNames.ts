@@ -82,6 +82,14 @@ type Search<Source extends QuotedSource> = DefinitionInput<Source> & {
 }
 
 const JAVASCRIPT_PATH = /\.(?:[cm]?[jt]sx?|svelte|vue|astro)$/i
+/** `export default ROWS` with nothing behind the name on its line, `export default function show` and `export default class Table`. */
+const DEFAULT_NAME =
+  /^[ \t]*export\s+default\s+(?:(?:async\s+)?function\b\s*\*?\s*([A-Za-z_$][\w$]*)|(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)[ \t]*(?:;|$))/m
+/** What a line begins with that goes on with an expression of the line before. */
+const GOES_ON = /^\s*(?:[.,([`?*/%+\-<>=&|^]|(?:as|satisfies|in|instanceof)\b)/
+/** `export { ROWS as default }`, unless it passes the name of another module on. */
+const DEFAULT_ALIAS =
+  /\bexport\s*\{[^{}]*?([\w$]+)\s+as\s+default\b[^{}]*\}(?!\s*from\b)/
 /** Names before a dot that mean the type the line stands in. */
 const OWN_TYPE_NAMES: ReadonlySet<string> = new Set(['this', 'self', 'Self'])
 
@@ -187,17 +195,18 @@ function passedOnPlaceOf<Source extends QuotedSource>(
     .find(Boolean)
 }
 
-/** Finds the name a module exports by default: `export default ROWS`, `export default function show`, `export { ROWS as default }`. Called by {@link throughBinding}. @returns `undefined` for a value without a name, whose definition is reported as not read. */
+/** Finds the name a module exports by default: `export default ROWS`, `export default function show`, `export { ROWS as default }`. Called by {@link throughBinding}. @returns `undefined` for an expression (`ROWS * 2`) and for a name of another module: what they come to is reported as not read. */
 function defaultNameOf<Source extends QuotedSource>(
   search: Search<Source>,
   module: Source,
 ): string | undefined {
   const code = declarationsIn(search, module).codeLines.join('\n')
-  return (
-    /^\s*export\s+default\s+(?:(?:async\s+)?function\b\s*\*?\s*|(?:abstract\s+)?class\s+)?([A-Za-z_$][\w$]*)/m.exec(
-      code,
-    )?.[1] ?? /\bexport\s*\{[^{}]*?([\w$]+)\s+as\s+default\b/.exec(code)?.[1]
-  )
+  const found = DEFAULT_NAME.exec(code)
+  const [statement, ofFunction, ofClass, value] = found ?? []
+  if (!found || statement === undefined) return DEFAULT_ALIAS.exec(code)?.[1]
+  const behind = code.slice(found.index + statement.length).trimStart()
+  const isWhole = statement.endsWith(';') || !GOES_ON.test(behind)
+  return ofFunction ?? ofClass ?? (isWhole ? value : undefined)
 }
 
 /** Follows a binding to the module it names and, when that module only passes the name on, one module further. Called by {@link outsidePlacesOf} and {@link memberPlacesOf}. @example throughBinding(search, source, binding, (module, name) => outerPlaceOf(search, module, name)) */
@@ -209,14 +218,13 @@ function throughBinding<Source extends QuotedSource>(
 ): Place<Source> | undefined {
   const [module] = search.importsOf(source, binding.specifier)
   if (!module) return undefined
-  // The name a default import is given here says nothing about its module.
-  const name =
-    binding.original === 'default'
-      ? defaultNameOf(search, module)
-      : binding.original
-  return name === undefined
-    ? undefined
-    : (placeIn(module, name) ?? passedOnPlaceOf(search, module, name, placeIn))
+  if (binding.original === 'default') {
+    // The name a default import is given here says nothing about its module; what the module exports is declared there or not found.
+    const name = defaultNameOf(search, module)
+    return name === undefined ? undefined : placeIn(module, name)
+  }
+  const name = binding.original
+  return placeIn(module, name) ?? passedOnPlaceOf(search, module, name, placeIn)
 }
 
 /** Finds the statement that brings a name into a source. @example bindingOf(search, source, 'ROWS')?.specifier // => './constants' */
@@ -458,19 +466,18 @@ function isQuoted<Source extends QuotedSource>(
   return known !== undefined && lines.every((line) => known.has(line))
 }
 
-/** Adds the lines of a definition to the quoted ones, unless too many functions or files are in. Called by {@link addPlace}. @returns Whether they were added. */
+/** Adds the lines of a definition to the quoted ones, unless too many definitions, functions or files are in. Called by {@link addPlace}. @returns Whether they were added. */
 function quoteDefinition<Source extends QuotedSource>(
   search: Search<Source>,
   name: string,
   source: Source,
   { lines, neededLines, isUnit }: DefinitionLines,
 ): boolean {
-  if (isUnit && search.units >= WIKI_DEFINITION_UNIT_LIMIT) return false
-  const quotedLines = quotedLinesOf(search, source)
-  if (!quotedLines) {
-    search.unseenNames.add(name)
-    return false
-  }
+  const isFull =
+    search.additions >= WIKI_DEFINITION_LIMIT ||
+    (isUnit && search.units >= WIKI_DEFINITION_UNIT_LIMIT)
+  const quotedLines = isFull ? undefined : quotedLinesOf(search, source)
+  if (!quotedLines) return false
   for (const line of lines) quotedLines.add(line)
   search.quotedDefinitions.set(name, {
     name,
@@ -508,6 +515,8 @@ function addPlace<Source extends QuotedSource>(
     return []
   }
   const wasAdded = quoteDefinition(search, name, source, definition)
+  // What a limit leaves out is told as not read, as a gap of the answer.
+  if (!wasAdded && isOnMatchingLine) search.unseenNames.add(name)
   return wasAdded && isValue ? definition.lines : []
 }
 
@@ -536,7 +545,6 @@ function addDefinitionOf<Source extends QuotedSource>(
   search: Search<Source>,
   quoted: QuotedName<Source>,
 ): QuotedName<Source>[] {
-  if (search.additions >= WIKI_DEFINITION_LIMIT) return []
   const places = placesOf(search, quoted)
   if (typeof places !== 'string')
     return places.flatMap((place) =>

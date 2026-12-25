@@ -1,6 +1,9 @@
-import { basename, extname } from 'node:path'
+import { extname } from 'node:path'
 
-import { WIKI_SECRET_WALK_TOKENS_PER_TOKEN } from '../constants'
+import {
+  WIKI_CODE_EXTENSIONS,
+  WIKI_SECRET_WALK_TOKENS_PER_TOKEN,
+} from '../constants'
 
 import { sourceTokensOf, tokenTextOf, type SourceTokens } from './sourceTokens'
 import { textRegionsOf, type TextRegion } from './textRegionsOf'
@@ -10,15 +13,12 @@ export type TextRange = { start: number; end: number }
 
 /**
  * How values are written in a file, which decides what can be shown of one.
- * - `names`: a bare word is a name, so a value of names alone holds no secret
+ * - `names`: code whose bare words are names, so a value of names alone holds no secret
+ * - `opaque`: code whose bare words can be the value itself (templates, Ruby, PHP)
  * - `data`: a bare word is `true`, `false` or `null` (JSON, TOML)
- * - `settings`: a value needs no quotes, and deeper lines belong to it (YAML, `.env`, `.ini`)
- * - `opaque`: code whose bare words can be the value itself (templates, Ruby, style sheets)
- * - `shell`: a value ends at a blank and needs no quotes
- * - `prose`: no part of the file is code
+ * - `writing`: settings, scripts, documents and every file that is not known to be code
  */
-export type ValueLanguage =
-  'names' | 'data' | 'settings' | 'opaque' | 'shell' | 'prose'
+type ValueLanguage = 'names' | 'opaque' | 'data' | 'writing'
 
 /** One source while its secrets are looked for. */
 export type MaskedSource = {
@@ -30,7 +30,6 @@ export type MaskedSource = {
   isPython: boolean
   /** The comments, texts and, in markup, the words between tags: what is written there is no code. */
   written: readonly TextRegion[]
-  writtenStarts: readonly number[]
   tokens: SourceTokens
   /** For each place in the token list how many tokens before it could be a value themselves, or stand where no expression has them. */
   unclear: Uint32Array
@@ -38,31 +37,19 @@ export type MaskedSource = {
   walk: { left: number }
 }
 
+/** Code whose bare words are names, unless {@link LANGUAGE_BY_EXTENSION} says otherwise. */
+const CODE_EXTENSIONS: ReadonlySet<string> = new Set(WIKI_CODE_EXTENSIONS)
 const LANGUAGE_BY_EXTENSION: Readonly<Record<string, ValueLanguage>> = {
-  '.md': 'prose',
-  '.mdx': 'prose',
-  '.html': 'prose',
   '.json': 'data',
   '.jsonc': 'data',
   '.json5': 'data',
   '.toml': 'data',
-  '.yaml': 'settings',
-  '.yml': 'settings',
-  '.ini': 'settings',
-  '.cfg': 'settings',
-  '.conf': 'settings',
-  '.env': 'settings',
-  '.properties': 'settings',
-  '.css': 'opaque',
   '.vue': 'opaque',
   '.svelte': 'opaque',
   '.astro': 'opaque',
   '.rb': 'opaque',
   '.php': 'opaque',
-  '.sh': 'shell',
-  '.bash': 'shell',
-  '.zsh': 'shell',
-  '.dockerfile': 'shell',
+  '.sh': 'writing',
 }
 const MARKUP_EXTENSION = /^\.(?:[jt]sx|js|mjs|vue|svelte|astro|php)$/
 /** Interpreters a script without an extension can name in its first line, whose values are written as code. */
@@ -80,28 +67,23 @@ const EXPRESSION_WORDS: ReadonlySet<string> = new Set(
   ),
 )
 const DATA_WORDS: ReadonlySet<string> = new Set(['true', 'false', 'null'])
-/** Files whose name tells their language and whose extension does not: `Dockerfile.dev`, `.env.local`. */
-const LANGUAGE_BY_NAME: readonly [RegExp, ValueLanguage][] = [
-  [/^(?:Dockerfile|Containerfile)\b/i, 'shell'],
-  [/^\.env\b/, 'settings'],
-]
 
 /**
- * Tells how values are written in a file: by its name, by its extension, or for a script without one by its first line.
- * Called by {@link maskSecretSourceValues}, which hides a line by the rule of its language.
+ * Tells how values are written in a file: by its extension, or for a script without one by its first line. A file that is not known to be code is read as writing, of which more is hidden.
+ * Called by {@link maskSecretSourceValues}.
  * @param path - The file's path.
  * @param firstLine - Its first line.
  * @returns The language.
- * @example languageOf('scripts/dw', '#!/bin/bash') // => 'shell'
+ * @example languageOf('scripts/dw', '#!/bin/bash') // => 'writing'
  */
 export function languageOf(path: string, firstLine: string): ValueLanguage {
-  const name = basename(path)
-  const [, named] = LANGUAGE_BY_NAME.find(([form]) => form.test(name)) ?? []
-  if (named) return named
   const extension = extname(path).toLowerCase()
-  if (extension !== '') return LANGUAGE_BY_EXTENSION[extension] ?? 'names'
-  if (NAMES_INTERPRETER.test(firstLine)) return 'names'
-  return OPAQUE_INTERPRETER.test(firstLine) ? 'opaque' : 'shell'
+  if (extension === '') {
+    if (NAMES_INTERPRETER.test(firstLine)) return 'names'
+    return OPAQUE_INTERPRETER.test(firstLine) ? 'opaque' : 'writing'
+  }
+  const known = LANGUAGE_BY_EXTENSION[extension]
+  return known ?? (CODE_EXTENSIONS.has(extension) ? 'names' : 'writing')
 }
 
 /** Lists where each line of a text begins. Called by {@link maskedSourceOf} and {@link maskSecretSourceValues}. @example lineStartsOf('a\nb') // => [0, 2] */
@@ -195,7 +177,6 @@ export function maskedSourceOf(
     hasMarkup,
     isPython: extension === '.py',
     written,
-    writtenStarts: written.map(({ start }) => start),
     tokens,
     unclear: unclearCountsOf(text, tokens, language),
     walk: { left: tokens.kinds.length * WIKI_SECRET_WALK_TOKENS_PER_TOKEN },

@@ -90,6 +90,18 @@ test('a name after this or self is a member of the type around the line, and of 
       ],
     ],
     ['a.ts', 1, ['const ROWS = 91', 'show(this.ROWS)']],
+    // A word of a type in the head of a method or a loop opens no type.
+    [
+      'a.py',
+      4,
+      [
+        'class Table:',
+        '    ROWS = 5',
+        '    def show(self, record):',
+        '        for object in record:',
+        '            show(self.ROWS)',
+      ],
+    ],
   ]
 
   // Act
@@ -98,5 +110,5 @@ test('a name after this or self is a member of the type around the line, and of 
   )
 
   // Assert
-  assert.deepEqual(found, [[2], [], [2], []])
+  assert.deepEqual(found, [[2], [], [2], [], [1]])
 })

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { WikiTurn } from '../utils/storedWikiConversation'
+import { hiddenWikiTurns } from '../utils/hiddenWikiTurns'
+import { pathsOfWikiTurn, type WikiTurn } from '../utils/storedWikiConversation'
 import {
   createWikiConversation,
   createWikiConversations,
@@ -95,16 +96,17 @@ test('a Wiki’s questions and answers are there again after an editor restart, 
   // Arrange
   const storage = createWorkspaceStorage()
   const firstWindow = createWikiConversations(() => storage)
-  await askHeld(firstWindow('/repo/wiki'), 'Where is it saved?').answer(
-    answered('In src/a.ts.'),
-  )
-  askHeld(firstWindow('/repo/wiki'), 'Which one runs?')
+  await askHeld(
+    firstWindow('/repo', '/repo/wiki'),
+    'Where is it saved?',
+  ).answer(answered('In src/a.ts.'))
+  askHeld(firstWindow('/repo', '/repo/wiki'), 'Which one runs?')
 
   // Act: the editor restarts while the second question runs.
   const secondWindow = createWikiConversations(() => storage)
-  const restored = turnsOf(secondWindow('/repo/wiki'))
-  const ofAnotherWiki = turnsOf(secondWindow('/other/wiki'))
-  secondWindow('/repo/wiki').clear()
+  const restored = turnsOf(secondWindow('/repo', '/repo/wiki'))
+  const ofAnotherWiki = turnsOf(secondWindow('/repo', '/other/wiki'))
+  secondWindow('/repo', '/repo/wiki').clear()
   const thirdWindow = createWikiConversations(() => storage)
 
   // Assert
@@ -122,25 +124,55 @@ test('a Wiki’s questions and answers are there again after an editor restart, 
   )
   assert.equal(restored[0]!.citations['S1:3']?.line, 3)
   assert.deepEqual(ofAnotherWiki, [])
-  assert.deepEqual(turnsOf(secondWindow('/repo/wiki')), [])
-  assert.deepEqual(turnsOf(thirdWindow('/repo/wiki')), [])
+  assert.deepEqual(turnsOf(secondWindow('/repo', '/repo/wiki')), [])
+  assert.deepEqual(turnsOf(thirdWindow('/repo', '/repo/wiki')), [])
   assert.deepEqual(storage.keys(), [])
+})
+
+// Bug: two repositories set to one output folder shared a conversation, and a question about one told the model the answers about the other.
+test('two projects with the same output folder have a conversation each, also after an editor restart', async () => {
+  // Arrange
+  const storage = createWorkspaceStorage()
+  const conversations = createWikiConversations(() => storage)
+
+  // Act
+  await askHeld(conversations('/one', '/shared/wiki'), 'Of one?').answer(
+    answered('Yes.'),
+  )
+  await askHeld(conversations('/two', '/shared/wiki'), 'Of two?').answer(
+    answered('Yes.'),
+  )
+  const restored = createWikiConversations(() => storage)
+
+  // Assert
+  assert.deepEqual(
+    ['/one', '/two'].map((root) =>
+      turnsOf(restored(root, '/shared/wiki')).map(({ question }) => question),
+    ),
+    [['Of one?'], ['Of two?']],
+  )
 })
 
 // Bug: after an editor restart the next question went to another model than the one the learner had picked, though the choice holds until Clear conversation.
 test('the model a learner picked for a conversation is there after an editor restart, and gone after Clear', async () => {
   // Arrange
   const storage = createWorkspaceStorage()
-  const conversation = createWikiConversations(() => storage)('/repo/wiki')
+  const conversation = createWikiConversations(() => storage)(
+    '/repo',
+    '/repo/wiki',
+  )
   const first = askHeld(conversation, 'Where is it saved?')
   conversation.model = { vendor: 'copilot', id: 'mai-code-2' }
   await first.answer(answered('In src/a.ts.'))
 
   // Act
-  const restored = createWikiConversations(() => storage)('/repo/wiki')
+  const restored = createWikiConversations(() => storage)('/repo', '/repo/wiki')
   const modelAfterRestart = restored.model
   restored.clear()
-  const afterClear = createWikiConversations(() => storage)('/repo/wiki')
+  const afterClear = createWikiConversations(() => storage)(
+    '/repo',
+    '/repo/wiki',
+  )
 
   // Assert
   assert.deepEqual(modelAfterRestart, { vendor: 'copilot', id: 'mai-code-2' })
@@ -153,7 +185,10 @@ test('the model a learner picked for a conversation is there after an editor res
 test('a stored turn that cannot be read is left out, and the others stay', () => {
   // Arrange
   const storage = createWorkspaceStorage()
-  const conversation = createWikiConversations(() => storage)('/repo/wiki')
+  const conversation = createWikiConversations(() => storage)(
+    '/repo',
+    '/repo/wiki',
+  )
   void askHeld(conversation, 'Where is it saved?')
   const [key] = storage.keys()
   const { turns } = storage.get(key!) as { turns: WikiTurn[] }
@@ -163,7 +198,7 @@ test('a stored turn that cannot be read is left out, and the others stay', () =>
   })
 
   // Act
-  const restored = createWikiConversations(() => storage)('/repo/wiki')
+  const restored = createWikiConversations(() => storage)('/repo', '/repo/wiki')
 
   // Assert
   assert.deepEqual(
@@ -199,7 +234,10 @@ test('a conversation keeps its newest twenty questions within half a megabyte', 
 test('an answer that alone is over the limit is cut, and its citations go with their marks', async () => {
   // Arrange
   const storage = createWorkspaceStorage()
-  const conversation = createWikiConversations(() => storage)('/repo/wiki')
+  const conversation = createWikiConversations(() => storage)(
+    '/repo',
+    '/repo/wiki',
+  )
 
   // Act
   await askHeld(conversation, 'Where is it saved?').answer(
@@ -207,11 +245,80 @@ test('an answer that alone is over the limit is cut, and its citations go with t
   )
 
   // Assert
-  const [turn] = turnsOf(createWikiConversations(() => storage)('/repo/wiki'))
+  const [turn] = turnsOf(
+    createWikiConversations(() => storage)('/repo', '/repo/wiki'),
+  )
   assert.ok(Buffer.byteLength(JSON.stringify(turn)) <= 524_288)
   assert.match(turn!.text, /^It is there \[\[S1:3\]\]\. src\/a\.ts/)
   assert.deepEqual(Object.keys(turn!.citations), ['S1:3'])
 })
+
+// Bug: a page that was answered before the question, and closed right after it was asked, counted as one that shows the question.
+test('a page that was answered before a question was asked does not count as one that shows it', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const conversation = createWikiConversation()
+  await conversation.waitForChange(0, new AbortController().signal)
+
+  // Act
+  const { run } = askHeld(conversation, 'Where is it?')
+  const isWatched = run.isWatched()
+  await new Promise((resolve) => setImmediate(resolve))
+  context.mock.timers.tick(1_000)
+
+  // Assert
+  assert.equal(await isWatched, false)
+})
+
+// Bug: when the answer from an excluded file was the oldest and left the conversation, all answers that could repeat it were shown and told again.
+for (const { limit, length, questions, kept } of [
+  { limit: 'twenty questions', length: 10, questions: 21, kept: 20 },
+  { limit: 'half a megabyte', length: 200_000, questions: 4, kept: 2 },
+])
+  test(`answers after one from a file that is left out stay hidden when that one leaves a conversation of ${limit}, also after an editor restart, and new questions stay shown`, async () => {
+    // Arrange: the first answer read a file of its own.
+    const storage = createWorkspaceStorage()
+    const answerFrom = (path: string): WikiTurnResult => ({
+      ...answered('x'.repeat(length)),
+      citations: {},
+      readSources: [{ path, sha256: 'a'.repeat(64), shown: 3, total: 3 }],
+    })
+    const before = createWikiConversations(() => storage)('/repo', '/repo/wiki')
+    for (let index = 1; index <= questions; index++)
+      await askHeld(before, `Question ${index}`).answer(
+        answerFrom(index === 1 ? 'src/former.ts' : 'src/a.ts'),
+      )
+    const restored = createWikiConversations(() => storage)(
+      '/repo',
+      '/repo/wiki',
+    )
+    /** The turns that are shown while the Wiki holds these files. */
+    const shownWith = (...paths: string[]): number[] => {
+      const turns = turnsOf(restored)
+      const hidden = hiddenWikiTurns(turns, new Set(paths))
+      return turns.map(({ id }) => id).filter((id) => !hidden.has(id))
+    }
+
+    // Act: the file is left out, and as many questions follow as push out every turn before them.
+    const shownWithIt = shownWith('src/a.ts', 'src/former.ts')
+    const shownWithoutIt = shownWith('src/a.ts')
+    const keptFiles = new Set(turnsOf(restored).flatMap(pathsOfWikiTurn))
+    for (let index = 1; index <= questions; index++) {
+      const hidden = hiddenWikiTurns(turnsOf(restored), new Set(['src/a.ts']))
+      restored.ask(
+        'Next?',
+        async () => answerFrom('src/a.ts'),
+        Math.max(0, ...hidden),
+      )
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+
+    // Assert
+    assert.equal(shownWithIt.length, kept)
+    assert.deepEqual(shownWithoutIt, [])
+    assert.deepEqual([...keptFiles].toSorted(), ['src/a.ts', 'src/former.ts'])
+    assert.equal(shownWith('src/a.ts').length, kept)
+  })
 
 // Bug: a question whose page was closed while the editor listed its models opened a chat nobody waited for.
 test('a question tells whether a page still shows it: at once while one waits, and not a second after it was closed', async (context) => {

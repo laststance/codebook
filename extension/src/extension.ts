@@ -6286,9 +6286,10 @@ export function activate(
             /** Refuses a question that was stopped, whose browser tab was closed, or whose repository is no longer the opened one; asked again right before any chat opens. */
             const verifyStillValid = async (): Promise<void> => {
               signal.throwIfAborted()
-              await assertReaderWorkspaceCurrent()
               // An answer may come to a page that is back in a moment; a chat that opens for a page that went surprises.
               await assertWikiPageThere(run)
+              // Last, as the look for the page can take a second in which another folder is opened.
+              await assertReaderWorkspaceCurrent()
               signal.throwIfAborted()
             }
             /** What a question for a chat with a managed skill needs: that skill, and a look for a removal of it or a closing window right before the question is placed. */
@@ -6374,7 +6375,7 @@ export function activate(
             }
           }
           // The window keeps the conversation, so a Wiki opened again shows the turns before.
-          const conversation = wikiConversationOf(outputDirectory)
+          const conversation = wikiConversationOf(projectRoot, outputDirectory)
           const openedReader = await startDeepWikiReader(
             outputDirectory,
             projectRoot,

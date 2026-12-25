@@ -79,3 +79,21 @@ test('a parameter hides a declaration outside its function, in every way a funct
     functions.map(() => 'parameter'),
   )
 })
+
+// Bug: the list a loop goes through, and a value a parameter takes when it is left out, counted as parameters, and the constant they read was not explained.
+test('a name that a loop or a default only reads means the declaration outside', () => {
+  // Arrange
+  const readers: [path: string, lines: string[]][] = [
+    ['a.ts', ['for (const row of rows) {', '  show(rows) // use', '}']],
+    ['a.py', ['for row in rows:', '    show(rows) # use']],
+    ['a.ts', ['const show = (other = rows) => {', '  return rows // use', '}']],
+  ]
+
+  // Act
+  const places = readers.map(([path, lines]) =>
+    placeOfRows(path, ['const rows = 5', ...lines]),
+  )
+
+  // Assert
+  assert.deepEqual(places, [0, 0, 0])
+})
