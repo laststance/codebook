@@ -5,6 +5,7 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
+import { describeCargoOptions } from './describeCargoOptions'
 import {
   describeServerRequestClaim,
   describeServerResponseState,
@@ -156,6 +157,15 @@ function responseRegion(
   }
 }
 
+/** Names the program a Rust binary replay's header declares; an example says so, because it can have a binary's name. @example describeDeclaredProgram({ declaredExample: 'show', … }) // => 'example show' */
+function describeDeclaredProgram(
+  header: Extract<ServerReplayModel['header'], { profile: 'rust-bin' }>,
+): string {
+  return header.declaredExample === undefined
+    ? (header.declaredBin ?? header.declaredPackage ?? header.cwd)
+    : `example ${header.declaredExample}`
+}
+
 /**
  * Words what the replay's header declares the run was: a server's request line, a script's entry file, a Bash script's path, or a Rust test's libtest path.
  * @param header - The replay model's header.
@@ -172,20 +182,40 @@ function describeDeclaredRun(header: ServerReplayModel['header']): string {
     case 'swift-test':
       return stripTerminalControls(header.testName)
     case 'rust-bin':
-      return stripTerminalControls(
-        header.declaredBin ?? header.declaredPackage ?? header.cwd,
-      )
+      return stripTerminalControls(describeDeclaredProgram(header))
     case 'node-server':
       return `${header.declaredRequest.method} ${stripTerminalControls(header.declaredRequest.path)}`
   }
 }
 
 /**
- * Projects the two fixed regions of the Application pane for the selected moment: a server replay's request and response regions, or a script or Rust test replay's end region, which takes the place of the response region and has no request region.
+ * Words how a Rust run differs from its target's ordinary one, in the place of the request region: an example, which can have a binary's name, and the declared Cargo folder and features, under which the same test can end differently.
+ * Called by {@link momentRegions}.
+ * @param header - The replay model's header.
+ * @returns The run and its Cargo options; `undefined` for every other run, whose pane has no such region.
+ * @example rustRunRegion({ profile: 'rust-bin', declaredExample: 'show', cargoFolder: 'vendor/aube', … }) // => { line: 'example show', claim: 'Built in Cargo folder vendor/aube' }
+ */
+function rustRunRegion(
+  header: ServerReplayModel['header'],
+): NodeServerApplicationView['request'] {
+  if (header.profile !== 'rust-test' && header.profile !== 'rust-bin')
+    return undefined
+  const options = describeCargoOptions(header)
+  const isExample =
+    header.profile === 'rust-bin' && header.declaredExample !== undefined
+  if (!options && !isExample) return undefined
+  return {
+    line: describeDeclaredRun(header),
+    claim: options ? stripTerminalControls(`Built ${options}`) : '',
+  }
+}
+
+/**
+ * Projects the two fixed regions of the Application pane for the selected moment: a server replay's request and response regions, or a script or Rust test replay's end region, which takes the place of the response region, with no request region but that of {@link rustRunRegion}.
  * @param model - The replay model.
  * @param selected - The selected event.
  * @param noResponseReason - The no-response reason of a server history that never answered.
- * @returns The `request` (server only) and `response` fields of the view.
+ * @returns The `request` (a server's, or a Rust run's with Cargo options) and `response` fields of the view.
  * @example momentRegions(scriptModel, end, undefined).response.state // => 'Exited with code 0'
  */
 function momentRegions(
@@ -195,7 +225,13 @@ function momentRegions(
 ): Pick<NodeServerApplicationView, 'request' | 'response'> {
   // A replay with end words (a script's, a Rust test's) is closed by its end, which takes the response region's place.
   const endWords = nodeRunReplayTraits(model).end
-  if (endWords) return { response: endRegion(model, selected, endWords) }
+  if (endWords) {
+    const run = rustRunRegion(model.header)
+    return {
+      ...(run ? { request: run } : {}),
+      response: endRegion(model, selected, endWords),
+    }
+  }
   const request = requestRegion(model, selected)
   return {
     ...(request ? { request } : {}),

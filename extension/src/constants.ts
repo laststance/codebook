@@ -2,12 +2,14 @@ import type * as vscode from 'vscode'
 
 import {
   CAPTURE_TIMEOUT_MS,
+  REPOSITORY_RUN_TIMEOUT_MS,
   V8_BASELINE_TIER_OFF_FLAG,
 } from './runtimeSupport/constants'
 
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.66 is additive: `rust-test` and `rust-bin` accept `cargoFolder` (the folder below the repository root Cargo runs in), `features`, `allFeatures` and `noDefaultFeatures`, and `rust-bin` accepts `example` in place of `bin`; a stop may stand in a package of the repository that the chosen target compiles as a path dependency or through a `[patch]` in use, whatever Cargo workspace it belongs to; while Cargo builds, the `rustTest` or `rustBin` block of the run resource holds `buildState` (`Compiling 143 of 390`), and `rustBin.targetKind` reads `example` for a run of one. `RUST_TEST_SOURCE_REFUSED` and `RUST_BIN_SOURCE_REFUSED` add the reason `cargo-folder-invalid`, and `RUST_TEST_BUILD_FAILED` and `RUST_BIN_BUILD_FAILED` add `required-features` with `details.features`, the list to declare (Cargo judges the features; a binary's `required-features` were a reason of `RUST_BIN_SOURCE_REFUSED` before); `breakpoint-unbound` names in `details.stops[].package` a package Cargo did not compile; `outside-package` and a package that was not found name `details.cargoFolder` when the code belongs to another Cargo workspace of the repository. `RUST_BIN_FAILED` adds `cargo-folder-changed`: the folder Cargo runs in or a `Cargo.toml` changed while the learner was asked. Of the declared `args` of `rust-bin` and `node-script`, only a value whose flag's name or own shape says secret still reads `[masked]`; every other one now reads plainly in values, output and replays. It also changes a time limit: a Cargo build may take 20 minutes in all and is ended after 5 minutes in which Cargo wrote nothing (before: 180 s for a test, 300 s for a binary), `timeout` names which in `details.limit` with `details.buildState`, and a Rust run may take 30 minutes in all (before: 10).
  * 1.65 is additive: `codebook_explain_node_history` accepts `explainers`, the figures of the saved explanation: a list of records of the kinds `trace-table` and `carry`, whose formats stand in the bundled skill's `references/explainer-recorded.md`. A record names stops and facts and never a value; one refusal (`INVALID_REFERENCE`) names every place to correct and what the stop holds, and nothing is saved then. A save without the field keeps the figures the replay has, and `[]` takes them away. The answer's `explainers` say what each figure shows, and the `learning-material` resource gives the saved records. An older Codebook refuses the field, shows a replay that has figures without them and keeps its file `explainers.r<revision>.json`. A history's own page (`codebook://node-history/<studyId>`) gives in `figureDraft` a `trace-table` record of the inspected values that changed from stop to stop, without its words, and in `figureNote` what to do with it; both are left out when no inspected value changed.
  * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
  * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
@@ -154,6 +156,9 @@ export const RUST_BIN_API = '1.54'
 
 /** The first extension version that offers the `rust-bin` profile, for `codebook_status`. */
 export const RUST_BIN_MINIMUM_EXTENSION_VERSION = '0.2.177'
+
+/** The API that first accepts `cargoFolder`, `features`, `allFeatures` and `noDefaultFeatures` in both Rust profiles and `example` in `rust-bin`, and lets a stop stand in a path dependency (Cycle 0202). */
+export const RUST_CARGO_OPTIONS_API = '1.66'
 
 /** The API that first serves the `rust-test` profile (`adapter: "cargo-test"`, Cycle 0176 Part 1). */
 export const RUST_TEST_API = '1.52'
@@ -2611,8 +2616,6 @@ export const RUST_LLDB_DEBUG_TYPE = 'codebook-lldb'
 export const RUST_LLDB_SESSION_NAME_PREFIX = 'codebook rust test '
 /** Prefix of the debug session name of a `rust-bin` run (`codebook rust bin <runId>`). */
 export const RUST_BIN_LLDB_SESSION_NAME_PREFIX = 'codebook rust bin '
-/** Maximum time allowed for `cargo build --package <pkg> --bin <name> --message-format=json` to compile a Rust binary (accommodates cold multi-crate workspace builds). */
-export const RUST_BIN_BUILD_TIMEOUT_MS = 300_000
 /** Maximum active running time a `rust-bin` run may spend outside pauses before ending as timed out. */
 export const RUST_BIN_RUN_TIMEOUT_MS = 60_000
 /** Maximum number of CLI arguments a `rust-bin` declaration may pass. */
@@ -2629,8 +2632,27 @@ export const RUST_BIN_CARGO_CONFIG_MAX_BYTES = 1024 * 1024
 export const RUST_HOST_TRIPLE_MAX_CHARS = 128
 /** Maximum time allowed for `cargo metadata --no-deps --format-version 1` during a `rust-test` start. */
 export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
-/** Maximum time allowed for `cargo test --no-run --message-format=json` to compile the targeted test binary. */
-export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
+/** The longest a Cargo build of a Rust run may take in all; a first build of a workspace with several hundred crates takes minutes on a small machine (a `nub-cli` test needed more than three in the QA VM). */
+export const RUST_BUILD_TIMEOUT_MS = 1_200_000
+/** The longest a Cargo build may say nothing, on either channel. Cargo speaks at the start and at the end of each compile step, so a silence is one long step, or a wait for another Cargo that holds the lock. It is as long as the longest whole build an earlier version allowed, so no build that ended well then ends now. */
+export const RUST_BUILD_SILENCE_TIMEOUT_MS = 300_000
+/** Makes Cargo report how many compile steps are done although nobody looks at a terminal (it writes `Building [==>  ] 143/390: …` and a carriage return); it must state a width then. Given as `--config`, not as environment variables, so build scripts do not inherit it. */
+export const RUST_CARGO_PROGRESS_ARGUMENTS = [
+  '--config',
+  'term.progress.when="always"',
+  '--config',
+  'term.progress.width=100',
+] as const
+/** The most characters of an unfinished Cargo line kept while its end is awaited. */
+export const RUST_CARGO_LINE_LIMIT_CHARS = 65_536
+/** The most characters of a line of Cargo's that stands for the state of a build, once its private folders are hidden. */
+export const RUST_BUILD_STATE_LIMIT_CHARS = 160
+/** The longest line of Cargo's that is taken for a state at all; a longer one is left out whole, never cut before its private folders are hidden. */
+export const RUST_BUILD_STATE_LINE_LIMIT_CHARS = 2_048
+/** The most features one Rust declaration names. */
+export const RUST_MAX_FEATURES = 32
+/** The most characters of one declared Cargo feature. */
+export const RUST_FEATURE_NAME_LIMIT_CHARS = 128
 /** Maximum time allowed for `<test-binary> --list --format terse` to verify exact test existence. */
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
 /** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
@@ -2711,8 +2733,10 @@ export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
 
 /** The folder of rust-test histories beside `node-scripts.v1`, so older Codebooks never read it. */
 export const RUST_TEST_HISTORY_DIRECTORY = 'rust-tests.v1'
-/** The `formatVersion` of a rust-test history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
-export const RUST_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `formatVersion` of a rust-test or rust-bin history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
+export const RUST_HISTORY_FORMAT_VERSION = 1
+/** The header format of a rust-test or rust-bin history whose declaration names a Cargo folder, features or an example; every other history keeps format 1, which older versions read. */
+export const RUST_CARGO_OPTIONS_HISTORY_FORMAT_VERSION = 2
 /** The `version` of a rust-test history's seal, separate from the header format so a header change never rejects existing seals. */
 export const RUST_TEST_HISTORY_SEAL_VERSION = 1
 /** How a rust-test run ended, as the `end` entry of its history records it: the test exited by itself (with libtest's verdict), `codebook_stop`, Save or a window close stopped it, or the run itself failed (a debugger failure or the whole-run deadline). */
@@ -2732,6 +2756,7 @@ export const RUST_TEST_END_FAILURE_CODES = [
 export const RUST_TEST_FAILURE_REASONS = [
   'stop-file',
   'metadata-failed',
+  'cargo-folder-invalid',
   'package-not-found',
   'outside-package',
   'target-not-found',
@@ -2740,6 +2765,7 @@ export const RUST_TEST_FAILURE_REASONS = [
   'manifest-unreadable',
   'binary-outside-target',
   'build-error',
+  'required-features',
   'timeout',
   'cancelled',
   'artifact-missing',
@@ -2977,8 +3003,6 @@ export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
 export const RUST_REPLAY_DEBUG_MAX_VARIABLES = 256
 /** The folder of rust-bin histories beside `rust-tests.v1`, so older Codebooks never read it. */
 export const RUST_BIN_HISTORY_DIRECTORY = 'rust-bins.v1'
-/** The `formatVersion` of a rust-bin history header; a header above it fails, so an older reader neither lists nor deletes it. */
-export const RUST_BIN_HISTORY_FORMAT_VERSION = 1
 /** The `version` of a rust-bin history's seal. */
 export const RUST_BIN_HISTORY_SEAL_VERSION = 1
 /** How a rust-bin run ended, as the `end` entry of its history records it: the binary exited by itself (with exit code), `codebook_stop`/Save/window close stopped it, or the run failed. */
@@ -2998,13 +3022,14 @@ export const RUST_BIN_FAILURE_REASONS = [
   'package-not-found',
   'bin-not-found',
   'bin-ambiguous',
-  'required-features',
+  'cargo-folder-invalid',
   'outside-package',
   'cross-target',
   'cargo-config-unreadable',
   'args-preview-too-long',
   'binary-outside-target',
   'build-error',
+  'required-features',
   'timeout',
   'cancelled',
   'artifact-missing',
@@ -3017,6 +3042,7 @@ export const RUST_BIN_FAILURE_REASONS = [
   'launch-failed',
   'binary-changed',
   'cwd-changed',
+  'cargo-folder-changed',
   'breakpoint-unbound',
   'pause-failed',
   'run-timeout',
@@ -3877,6 +3903,9 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
+/** The longest a `rust-test` or `rust-bin` run may take in all: the longest build, then the time every other run has. */
+export const RUST_WHOLE_RUN_TIMEOUT_MS =
+  RUST_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS
 export const REPOSITORY_RESERVED_INSPECTION_ROOTS = [
   'await',
   'break',

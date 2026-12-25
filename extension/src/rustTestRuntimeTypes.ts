@@ -52,6 +52,8 @@ export type RustTestView = {
   target?: { kind: 'lib' | 'bin' | 'test'; name: string }
   testFile: string
   testName: string
+  /** Where the Cargo build stands while it runs, such as `Compiling 143 of 390`; Cargo's own last line before it counts, and its line about a lock while it waits for another Cargo. Private folders are hidden and secrets masked. */
+  buildState?: string
   /** Whether the toolchain's Rust formatters were loaded into the debugger, so `String`, `Vec` and `Option` read as values. */
   prettyPrintersLoaded: boolean
   stops: RustTestStop[]

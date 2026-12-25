@@ -1,16 +1,12 @@
 import { realpath } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
-import type * as SmolToml from 'smol-toml' with { 'resolution-mode': 'import' }
 import { z } from 'zod'
 
-import { RUST_TEST_MANIFEST_MAX_BYTES } from '../constants'
-import { EvidenceIntegrityError } from '../errors'
-
-import { readBoundedFile } from './readBoundedFile'
-
-// smol-toml ships a CommonJS build beside its ESM one; `require` loads that build, and the VSIX build bundles it.
-const { parse }: typeof SmolToml = require('smol-toml')
+import {
+  type CargoManifestFailure,
+  readCargoManifest,
+} from './readCargoManifest'
 
 /** One target table of a manifest, as far as the harness question reads it. Cargo refuses a manifest whose fields have other types, so another shape means the file is not the one `cargo metadata` read. */
 const manifestTargetSchema = z.object({
@@ -36,51 +32,11 @@ type CargoTargetIdentity = {
   srcRealPath: string
 }
 
-/**
- * Why a manifest gave no answer:
- * - `unreadable`: the file could not be opened or read
- * - `over-limit`: it is larger than {@link RUST_TEST_MANIFEST_MAX_BYTES}, or it changed while it was read
- * - `not-a-manifest`: it is not valid TOML, or its target tables have types Cargo refuses
- */
-export type CargoManifestFailure =
-  'unreadable' | 'over-limit' | 'not-a-manifest'
-
 /** What a package's manifest says about the test harness of one target. */
 type CargoTargetHarness =
   | { outcome: 'libtest' }
   | { outcome: 'harness-false' }
   | { outcome: 'manifest-unreadable'; cause: CargoManifestFailure }
-
-/**
- * Reads a manifest's target tables: bounded in size, parsed as TOML, checked for the shape of its `[lib]`, `[[bin]]` and `[[test]]` tables.
- * Called by {@link readCargoTargetHarness}.
- * @param manifestPath - The package's `Cargo.toml`.
- * @returns The target tables, or why the manifest gave none; a manifest over the bound is never parsed.
- * @example await readManifestTargets('/repo/crates/core/Cargo.toml') // => { targets: { test: [{ name: 'api', harness: false }] } }
- */
-async function readManifestTargets(
-  manifestPath: string,
-): Promise<{ targets: ManifestTargets } | { cause: CargoManifestFailure }> {
-  let bytes: Buffer
-  try {
-    bytes = await readBoundedFile(manifestPath, RUST_TEST_MANIFEST_MAX_BYTES)
-  } catch (error) {
-    // readBoundedFile reports a file over the bound, or one that changed during the read, as an integrity failure.
-    return {
-      cause:
-        error instanceof EvidenceIntegrityError ? 'over-limit' : 'unreadable',
-    }
-  }
-  let document: unknown
-  try {
-    // A large integer elsewhere in the manifest (`[package.metadata]`) parses as a BigInt instead of failing the read.
-    document = parse(bytes.toString('utf8'), { integersAsBigInt: 'asNeeded' })
-  } catch {
-    return { cause: 'not-a-manifest' }
-  }
-  const parsed = manifestTargetsSchema.safeParse(document)
-  return parsed.success ? { targets: parsed.data } : { cause: 'not-a-manifest' }
-}
 
 /**
  * Says whether one `[[bin]]` or `[[test]]` entry configures the target: by its `name` when it has one, else by its `path` resolved against the manifest's folder and compared canonically with the target's root file.
@@ -134,7 +90,7 @@ async function findTargetEntry(
  *
  * Covered, as Cargo's book ("Cargo Targets") defines them: the `[lib]` table for the library target; a `[[bin]]` or `[[test]]` entry whose `name` is the target's name; an entry without `name` whose `path`, resolved against the manifest's folder, is the target's root file (Cargo requires `name` for every target but `[lib]` and refuses such an entry, so this match only fails toward a refusal); a target with no entry, which Cargo discovered by itself, has Cargo's default `harness = true`. `[[bench]]` and `[[example]]` entries are not read: the planner selects no bench or example target.
  *
- * @param manifestPath - The package's `Cargo.toml`: the canonical form of the `manifest_path` `cargo metadata` reported.
+ * @param manifestPath - The package's `Cargo.toml`: in the package's canonical folder; a link is followed.
  * @param target - The selected target: its kind and name as `cargo metadata` names them, and its canonical root file.
  * @returns
  * - `libtest` when no entry configures the target or its entry keeps the harness
@@ -149,11 +105,11 @@ export async function readCargoTargetHarness(
   manifestPath: string,
   target: CargoTargetIdentity,
 ): Promise<CargoTargetHarness> {
-  const manifest = await readManifestTargets(manifestPath)
-  if ('cause' in manifest)
-    return { outcome: 'manifest-unreadable', cause: manifest.cause }
+  const read = await readCargoManifest(manifestPath, manifestTargetsSchema)
+  if ('cause' in read)
+    return { outcome: 'manifest-unreadable', cause: read.cause }
   const entry = await findTargetEntry(
-    manifest.targets,
+    read.manifest,
     dirname(manifestPath),
     target,
   )

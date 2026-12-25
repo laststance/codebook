@@ -1,6 +1,7 @@
 import {
   DEV_SERVER_LOOK_UP,
   REPOSITORY_BROWSER_PROFILE,
+  RUST_CARGO_OPTIONS_API,
   START_OPTIONS_API,
 } from './constants'
 
@@ -67,6 +68,13 @@ const BROWSER_PLACE_RULES = [
   "Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail.",
   "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
 ] as const
+
+/** Makes a chat look for the way the project's own command calls Cargo; what may be declared stands in the section. @example rustCargoLookUp('rust-bin') // names codebook://help/rust-bin/cargo */
+function rustCargoLookUp(profile: 'rust-test' | 'rust-bin'): string {
+  const [example, field] =
+    profile === 'rust-bin' ? [', runs an example', ', example'] : ['', '']
+  return `When the code's Cargo workspace is a folder below the root, or the project's command names features${example}, read codebook://help/${profile}/cargo: cargoFolder, features, allFeatures, noDefaultFeatures${field} (API ${RUST_CARGO_OPTIONS_API}).`
+}
 
 /** Who arranges the editor for a run whose panes a chat used to open itself: the Study then stood on Overview as a third column beside the run. */
 const PANES_RULE =
@@ -178,6 +186,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     example: 'configurationExample',
     completes: { profile: 'rust-test' },
     rules: [
+      rustCargoLookUp('rust-test'),
       ARTICLE_RULE,
       { from: 'stops', beginning: 'A stop belongs to its line' },
       { from: 'stops', beginning: 'A line the compiled test holds no code' },
@@ -197,10 +206,11 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'rust-bin': {
     chooseWhen:
-      'What a binary of a Cargo workspace (cargo run) does with its arguments.',
+      'What a binary or an example of a Cargo workspace (cargo run) does with its arguments.',
     example: 'configurationExample',
     completes: { profile: 'rust-bin' },
     rules: [
+      rustCargoLookUp('rust-bin'),
       ARTICLE_RULE,
       { from: 'stops', beginning: 'Put stops on executable' },
       { from: 'stops', beginning: 'Each declared line' },
@@ -381,6 +391,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   apiRouteStops: 'stops in a Next pages/api route',
   attribution: 'whose request reached a stop',
   bun: 'a server that runs on Bun',
+  cargo:
+    "a Cargo folder below the root, features, and a first build's progress",
   bunTest: "a test on Bun's test runner (adapter bun-test)",
   codes: "this profile's errors, each with its fix",
   command: 'what the build command must be',

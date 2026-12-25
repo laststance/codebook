@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
+import { RUST_BUILD_TIMEOUT_MS } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type {
   BuildProcess,
@@ -84,7 +84,7 @@ function commandOptions(
     arguments: ['metadata', '--no-deps'],
     cwd: '/repo',
     environment: { PATH: '/usr/bin' },
-    timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
+    timeoutMs: RUST_BUILD_TIMEOUT_MS,
     signal: new AbortController().signal,
     maxLineBytes: 64,
     maxStdoutBytes: 256,
@@ -258,6 +258,26 @@ test('a tree that outlives both signals reads as not ended', async () => {
   assert.deepEqual(fake.signals, ['SIGTERM', 'SIGKILL'])
   assert.equal(end.ending, 'cancelled')
   assert.equal(end.treeEnded, false)
+})
+
+// protects=an error message quotes the words of a tool that colors its output (`[term] color = "always"`), and a rule that looks for `error` at a line's start finds it; fails_when=color codes stay in the kept lines
+test('the last lines of a command that colors its output read without the color codes', async () => {
+  // Arrange
+  const { spawner } = fakeSpawner((command) => {
+    command.stderr(
+      '\u001b[1m\u001b[92m   Compiling\u001b[0m app v0.1.0\n\u001b[K\n\u001b[1m\u001b[91merror\u001b[0m: no feature\n',
+    )
+    command.exit(101)
+  })
+
+  // Act
+  const end = await runRustCommand(commandOptions({ spawner }))
+
+  // Assert
+  assert.deepEqual(end.stderrTail, [
+    '   Compiling app v0.1.0',
+    'error: no feature',
+  ])
 })
 
 // protects=a leader that exits while its children run has its leftover tree ended before the command reports, and stderr stays apart from the stdout records; fails_when=leftovers are not signalled or stderr leaks into stdout lines; no_claim=the masking rules of the stderr tail

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
-import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
+import { RUST_BUILD_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -135,6 +135,10 @@ test('the build compiles the planned target with debug information for each pack
     'profile.test.package.fallow-core.debug=true',
     '--config',
     'profile.test.package.fallow-core.strip="none"',
+    '--config',
+    'term.progress.when="always"',
+    '--config',
+    'term.progress.width=100',
   ])
   assert.equal(build?.cwd, workspace.root)
   assert.deepEqual(build?.environment, {
@@ -269,6 +273,10 @@ test('a binary or integration test target is selected by its own Cargo flag and 
     'profile.test.package.fallow-core.debug=true',
     '--config',
     'profile.test.package.fallow-core.strip="none"',
+    '--config',
+    'term.progress.when="always"',
+    '--config',
+    'term.progress.width=100',
   ])
   assert.deepEqual(
     binBuild.cargo.requestsOf('capture')[0]?.arguments.slice(1, 5),
@@ -410,7 +418,7 @@ test('a compile error is reported with the compiler lines and the exit code', as
   })
 })
 
-// protects=a build past its budget ends Cargo's tree and fails as timeout; fails_when=the build waits on; no_claim=the real 180 s budget
+// protects=a build past its budget ends Cargo's tree and fails as timeout; fails_when=the build waits on; no_claim=the budget's length
 test('a build past its time budget fails as timeout', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -429,13 +437,14 @@ test('a build past its time budget fails as timeout', async (context) => {
   )
 
   // Act
-  await clock.advance(RUST_TEST_BUILD_TIMEOUT_MS)
+  await clock.advance(RUST_BUILD_TIMEOUT_MS)
   const { failure } = await building
 
   // Assert
   assert.ok(failure instanceof StudyError)
   assert.deepEqual(failure.details, {
     reason: 'timeout',
+    limit: 'whole-build',
     cleanupConfirmed: true,
   })
   assert.deepEqual(cargo.signals, [{ kind: 'build', signal: 'SIGTERM' }])

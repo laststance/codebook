@@ -11,6 +11,8 @@ import { projectPauseControl } from './projectNodePause'
 /** Shared fields of a Rust run view projected identically for `rust-test` and `rust-bin`. */
 type RustProjectionCommonView<TState extends string> = {
   state: TState
+  /** Where the Cargo build stands, while one runs. */
+  buildState?: string
   /** Whether the Rust formatters were loaded; absent for a language that needs none. */
   prettyPrintersLoaded?: boolean
   stops: RustTestStop[]
@@ -107,6 +109,9 @@ export function projectRustCommonState<TState extends string>(
       view && pauseAndCaptures
         ? {
             state,
+            ...(view.buildState
+              ? { buildState: input.sanitize(view.buildState) }
+              : {}),
             ...(view.prettyPrintersLoaded === undefined
               ? {}
               : { prettyPrintersLoaded: view.prettyPrintersLoaded }),
@@ -271,6 +276,7 @@ export function describeRustCommonViewStatus<TState extends string>(
     pause?: { stopIndex: number }
     stops: readonly unknown[]
     runFailure?: { code: string }
+    buildState?: string
   },
   stateWords: Record<Exclude<TState, 'ended'>, string>,
   describeEnded: () => string,
@@ -279,5 +285,7 @@ export function describeRustCommonViewStatus<TState extends string>(
   if (view.state === 'paused' && view.pause)
     return `Paused at stop ${view.pause.stopIndex + 1} of ${view.stops.length}`
   if (view.state === 'ended') return describeEnded()
+  // A build that takes minutes shows that it moves.
+  if (view.buildState) return view.buildState
   return stateWords[view.state as Exclude<TState, 'ended'>]
 }

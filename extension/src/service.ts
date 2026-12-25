@@ -89,6 +89,7 @@ import {
   RUST_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
   BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+  RUST_WHOLE_RUN_TIMEOUT_MS,
   SWIFT_TEST_PROFILE,
   WHILE_EDITOR_ASKS,
 } from './constants'
@@ -1231,14 +1232,22 @@ function assertRustTestPrerequisitesReady(prerequisites: {
     )
 }
 
+/** How long a run of a profile may take in all: a Rust run gets the time of its build on top, so a first build of minutes leaves the learner as long at the stops as any other. @example wholeRunLimitMs('rust-test') // => 1_800_000 */
+function wholeRunLimitMs(profile: string): number {
+  return profile === RUST_TEST_PROFILE || profile === RUST_BIN_PROFILE
+    ? RUST_WHOLE_RUN_TIMEOUT_MS
+    : REPOSITORY_RUN_TIMEOUT_MS
+}
+
 /** Builds the whole-run deadline error of a run under `codebook-lldb`. */
 function buildLldbRunDeadlineError(
   code: LldbRunFailureCode,
   label: LldbRunSubject,
   targetNoun: 'test' | 'binary' | 'test program' | 'script',
   blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript',
+  limitMs: number,
 ): StudyError {
-  const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
+  const limitMinutes = limitMs / MS_PER_MINUTE
   return new StudyError(
     code,
     `The ${label} run reached its whole-run limit of ${limitMinutes} minutes before the ${targetNoun} exited, so Codebook is ending the ${targetNoun} and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and ${blockName}.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
@@ -1255,6 +1264,7 @@ function rustTestRunDeadlineError(): StudyError {
     'Rust test',
     'test',
     'rustTest',
+    RUST_WHOLE_RUN_TIMEOUT_MS,
   )
 }
 
@@ -1264,6 +1274,7 @@ function rustBinRunDeadlineError(): StudyError {
     'Rust binary',
     'binary',
     'rustBin',
+    RUST_WHOLE_RUN_TIMEOUT_MS,
   )
 }
 
@@ -1273,6 +1284,7 @@ function swiftTestRunDeadlineError(): StudyError {
     'Swift test',
     'test program',
     'swiftTest',
+    REPOSITORY_RUN_TIMEOUT_MS,
   )
 }
 
@@ -1282,6 +1294,7 @@ function bashScriptRunDeadlineError(): StudyError {
     'Bash script',
     'script',
     'bashScript',
+    REPOSITORY_RUN_TIMEOUT_MS,
   )
 }
 
@@ -3026,7 +3039,7 @@ export class StudyService {
       throw new StudyError('BUSY', 'Another run still owns resources.')
     this.reserveRunSlot(refusal)
     const createdAt = this.now()
-    const timeout = REPOSITORY_RUN_TIMEOUT_MS
+    const timeout = wholeRunLimitMs(intent.profile)
     const record: StudyRecord = {
       ...intent,
       id: randomUUID(),
@@ -10537,7 +10550,11 @@ export class StudyService {
       this.now,
     )
     this.environment.assertWorkspace?.()
-    assertRustTestPrerequisitesReady(await this.rustTestStartPrerequisites())
+    assertRustTestPrerequisitesReady(
+      await this.rustTestStartPrerequisites(
+        state.prepared.configuration.cargoFolder,
+      ),
+    )
     const run = await this.createRecordedRustTestRun(record, state.prepared)
     // A stop arrived before the run was created: nothing of it starts.
     if (!run) return
@@ -10585,12 +10602,13 @@ export class StudyService {
   /**
    * Reads the prerequisites a rust-test start waits on: the environment's own rust-test check when it has one, else the rust-test entry of the full report; called by {@link StudyService.startRustTestRun} once the sources are pinned.
    * A start waits only on the workspace and the toolchain, not on the other profiles' searches.
+   * @param cargoFolder - The declared folder Cargo runs in, with which the root needs no `Cargo.toml`.
    * @returns The pending prerequisites, `ready` with the toolchain's `missing` sentences.
    * @example const prerequisites = await this.rustTestStartPrerequisites() // => { ready: false, missing: ['…lldb-dap…'] }
    */
-  private rustTestStartPrerequisites() {
+  private rustTestStartPrerequisites(cargoFolder: string | undefined) {
     return this.environment.rustTestStartPrerequisites
-      ? this.environment.rustTestStartPrerequisites()
+      ? this.environment.rustTestStartPrerequisites(cargoFolder)
       : this.environment
           .prerequisites()
           .then(
@@ -10915,7 +10933,11 @@ export class StudyService {
       this.now,
     )
     this.environment.assertWorkspace?.()
-    assertRustTestPrerequisitesReady(await this.rustBinStartPrerequisites())
+    assertRustTestPrerequisitesReady(
+      await this.rustBinStartPrerequisites(
+        state.prepared.configuration.cargoFolder,
+      ),
+    )
     const run = await this.createRecordedRustBinRun(record, state.prepared)
     if (!run) return
     state.run = run
@@ -10971,11 +10993,11 @@ export class StudyService {
     return state.history?.sink
   }
 
-  private rustBinStartPrerequisites() {
+  private rustBinStartPrerequisites(cargoFolder: string | undefined) {
     if (this.environment.rustBinStartPrerequisites)
-      return this.environment.rustBinStartPrerequisites()
+      return this.environment.rustBinStartPrerequisites(cargoFolder)
     if (this.environment.rustTestStartPrerequisites)
-      return this.environment.rustTestStartPrerequisites()
+      return this.environment.rustTestStartPrerequisites(cargoFolder)
     return this.environment
       .prerequisites()
       .then(

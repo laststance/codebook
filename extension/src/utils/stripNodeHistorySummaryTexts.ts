@@ -65,23 +65,12 @@ function stripNamedTest(summary: { testFile: string; testName: string }) {
   }
 }
 
-/** The recorded words of a Rust binary history (package, binary and folder), a Swift test history (command, test file and name) or a Bash script history (script and folder), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
+/** The recorded words of a Rust binary history (package, binary, example and folder), a Swift test history (command, test file and name) or a Bash script history (script and folder), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
 function stripCommandSummaryTexts(
   summary:
     RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary,
 ): RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary {
-  if (summary.profile === 'rust-bin')
-    return {
-      ...summary,
-      ...stripRunSummaryTexts(summary),
-      ...(summary.packageName
-        ? { packageName: stripTerminalControls(summary.packageName) }
-        : {}),
-      ...(summary.binName
-        ? { binName: stripTerminalControls(summary.binName) }
-        : {}),
-      cwd: stripTerminalControls(summary.cwd),
-    }
+  if (summary.profile === 'rust-bin') return stripRustBinSummaryTexts(summary)
   if (summary.profile === 'swift-test')
     return {
       ...summary,
@@ -128,6 +117,28 @@ function stripScriptSummaryTexts(
     ...(summary.nodeOptions === undefined
       ? {}
       : { nodeOptions: stripTerminalControls(summary.nodeOptions) }),
+  }
+}
+
+/**
+ * Strips a Rust binary history's recorded words: its question, saved title, package, binary and example names, working folder and capture reasons.
+ * Called by {@link stripCommandSummaryTexts}.
+ * @param summary - The Rust binary history's summary.
+ * @returns The summary with each text stripped; a name it does not have stays absent.
+ * @example stripRustBinSummaryTexts({ ...summary, binName: 'a\u202Eb' }).binName // => 'ab'
+ */
+function stripRustBinSummaryTexts(
+  summary: RustBinHistorySummary,
+): RustBinHistorySummary {
+  const { packageName, binName, exampleName, cwd } = summary
+  const names = Object.entries({ packageName, binName, exampleName }).flatMap(
+    ([name, text]) => (text ? [[name, stripTerminalControls(text)]] : []),
+  )
+  return {
+    ...summary,
+    ...stripRunSummaryTexts(summary),
+    ...Object.fromEntries(names),
+    cwd: stripTerminalControls(cwd),
   }
 }
 

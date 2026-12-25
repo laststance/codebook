@@ -866,13 +866,13 @@ export interface StudyEnvironment {
     ready: boolean
     missing: string[]
   }>
-  /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
-  rustTestStartPrerequisites?(): Promise<{
+  /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, and the root's `Cargo.toml` unless a `cargoFolder` is declared), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
+  rustTestStartPrerequisites?(cargoFolder?: string): Promise<{
     ready: boolean
     missing: string[]
   }>
   /** The prerequisites a `rust-bin` start waits on: same passive Rust toolchain & workspace check as `rust-test`. */
-  rustBinStartPrerequisites?(): Promise<{
+  rustBinStartPrerequisites?(cargoFolder?: string): Promise<{
     ready: boolean
     missing: string[]
   }>

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 
 import { RUST_BIN_CARGO_CONFIG_MAX_BYTES } from '../constants'
 import { StudyError } from '../errors'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type {
   BuildProcess,
   BuildProcessExit,
@@ -109,6 +110,56 @@ test('probeRustHostTriple fails with sideEffects none when rustc -vV omits host'
       error.details?.reason === 'environment-capture-failed' &&
       error.details?.step === 'host-triple' &&
       error.details?.sideEffects === 'none',
+  )
+})
+
+// protects=a repository that pins a toolchain rustup has to install first (oxc's 1.101.0) starts, and one that rustup cannot install says so; fails_when=the install is cut off after the probe's five seconds, or the refusal hides rustup's words
+test('the host triple waits for rustup to install a pinned toolchain and names what rustup answered', async () => {
+  // Arrange
+  const clock = createLibraryClock()
+  let control: Parameters<Parameters<typeof fakeRustcSpawner>[0]>[0] | undefined
+  const probing = probeRustHostTriple(
+    'rustc',
+    '/repo',
+    new AbortController().signal,
+    {
+      spawner: fakeRustcSpawner((started) => {
+        control = started
+        started.stderr("info: downloading component 'rustc'\n")
+      }),
+      clock,
+      env: {},
+    },
+  )
+  await waitUntil(() => control !== undefined, 'rustc started', 5_000)
+  await clock.advance(60_000)
+  control?.stdout('host: aarch64-apple-darwin\n')
+  control?.exit(0)
+
+  // Act
+  const triple = await probing
+  const failure = await probeRustHostTriple(
+    'rustc',
+    '/repo',
+    new AbortController().signal,
+    {
+      spawner: fakeRustcSpawner(({ stderr, exit }) => {
+        stderr(
+          "error: missing manifest in toolchain '1.101.0'\nhelp: try reinstalling\n",
+        )
+        exit(1)
+      }),
+      clock,
+      env: {},
+    },
+  ).catch((error: unknown) => error)
+
+  // Assert
+  assert.equal(triple, 'aarch64-apple-darwin')
+  assert.ok(failure instanceof StudyError)
+  assert.equal(
+    failure.message,
+    "Codebook could not read the host target triple from `rustc -vV`, so nothing was built or run. It answered: error: missing manifest in toolchain '1.101.0'. Ask the learner to run `rustup show` once in the repository's terminal so rustup installs the toolchain it pins, then start the run again.",
   )
 })
 

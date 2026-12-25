@@ -118,6 +118,8 @@ export function computeRustEndStops(
  */
 export async function checkProbedRustToolchain(input: {
   workspace: string
+  /** The declared folder Cargo runs in, whose `Cargo.toml` counts instead of the root's. */
+  cargoFolder?: string
   signal: AbortSignal
   spawner: BuildSpawner
   toolchainDeps?: ResolveRustToolchainDependencies
@@ -134,6 +136,7 @@ export async function checkProbedRustToolchain(input: {
 }> {
   const toolchain = await probeRustToolchain(input.workspace, input.signal, {
     ...input.toolchainDeps,
+    cargoFolder: input.cargoFolder,
     spawner: input.spawner,
   })
   if (toolchain.developerMode === 'disabled')

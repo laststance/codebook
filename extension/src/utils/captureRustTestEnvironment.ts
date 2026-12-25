@@ -337,7 +337,7 @@ async function compileRecorder(
   const compile = await compileRustEnvironmentRecorder(
     {
       rustcExecutable: input.rustcExecutable,
-      workspace: input.plan.workspace,
+      workspace: input.plan.cargoRoot,
       folder,
       signal: input.signal,
     },
@@ -498,7 +498,7 @@ async function recordCargoRun(
       '--',
       ...rustTestHarnessArguments(input.plan.testName),
     ],
-    cwd: input.plan.workspace,
+    cwd: input.plan.cargoRoot,
     environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
     signal: input.signal,

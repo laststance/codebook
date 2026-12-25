@@ -57,7 +57,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'refuses the run with `breakpoint-unbound` before the test runs',
     'once the test ended, the run lists such a stop in `rustTest.stopsNotReached`',
     '**Restart** in the debug toolbar is refused',
-    'and to 10 minutes in all with its build and its pauses',
+    'and to 30 minutes in all with its build and its pauses',
     'records what Cargo would execute and executes nothing',
     '`.rs` and `.toml` files count as repository sources in every workspace',
     'the **Codebook · Test output** terminal on the left',
@@ -135,7 +135,9 @@ test('the rust-test help states the stop rules and the saved replay without nami
     help.stops[4] ?? '',
     /`rustTest\.stopsNotReached` lists such a stop by its index/,
   )
-  assert.equal(help.limits.runTimeoutMs, 600_000)
+  assert.equal(help.limits.buildTimeoutMs, 1_200_000)
+  assert.equal(help.limits.buildSilenceTimeoutMs, 300_000)
+  assert.equal(help.limits.runTimeoutMs, 1_800_000)
   assert.equal(
     help.limits.recording,
     // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
@@ -289,6 +291,10 @@ const RUST_RUN_MODULES = [
   'ownedRustTestRun.js',
   'utils/planRustTestExecution.js',
   'utils/buildRustTestBinary.js',
+  'utils/resolveCargoFolder.js',
+  'utils/assertStopDependenciesCompiled.js',
+  'utils/rustCargoShared.js',
+  'utils/rustFileOwners.js',
   'utils/captureRustTestEnvironment.js',
   'utils/resolveRustToolchain.js',
   'utils/runRustCommand.js',
@@ -345,7 +351,7 @@ test('the rust-test recovery texts name exactly reason words the run modules pro
   ].filter((word) => !namedWords.has(word))
 
   // Assert
-  assert.equal(namedWords.size, 27)
+  assert.equal(namedWords.size, 29)
   assert.deepEqual(namedButNeverProduced, [])
   assert.deepEqual(producedButNeverNamed, [])
   assert.deepEqual(

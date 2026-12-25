@@ -33,7 +33,7 @@ const RUST_TEST_VERDICT_WORDS: Record<RustLibtestVerdict['outcome'], string> = {
 export function describeRustTestViewStatus(
   view: Pick<
     RustTestView,
-    'state' | 'pause' | 'stops' | 'verdict' | 'runFailure'
+    'state' | 'pause' | 'stops' | 'verdict' | 'runFailure' | 'buildState'
   >,
 ): string {
   return describeRustCommonViewStatus(view, RUST_TEST_STATE_WORDS, () =>

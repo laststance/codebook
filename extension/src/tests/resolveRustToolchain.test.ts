@@ -194,10 +194,36 @@ test('a workspace without a root Cargo.toml is answered without probing any tool
   assert.deepEqual(table.calls, [])
   assert.deepEqual(status, {
     ready: false,
-    missing: ['The opened workspace has no root Cargo.toml.'],
+    missing: [
+      'The opened workspace has no root Cargo.toml. If a folder below it holds one, declare that folder as cargoFolder (API 1.66).',
+    ],
     hasCargoManifest: false,
     executables: {},
   })
+})
+
+// protects=a repository without a root Cargo.toml runs the crate whose folder is declared, and a wrong folder gets the planner's refusal instead of a toolchain gap; fails_when=the root's manifest is still asked for
+test('a declared cargoFolder needs no root Cargo.toml', async () => {
+  // Arrange
+  const table = tableProbe(READY_MAC)
+
+  // Act
+  const status = await probeRustToolchain(
+    '/repo',
+    new AbortController().signal,
+    {
+      cargoFolder: 'packages/compiler',
+      probe: table.probe,
+      platform: 'darwin',
+      home: '/Users/learner',
+      env: {},
+      fileExists: async () => false,
+    },
+  )
+
+  // Assert
+  assert.equal(status.ready, true)
+  assert.deepEqual(status.missing, [])
 })
 
 // protects=a Windows editor reads rust-test not ready with one sentence saying this version does not run Rust tests there, before any stat or tool probe, so no run starts without Cargo's environment, and it states no root Cargo.toml fact it never read; fails_when=Windows probes the tools and reads ready, stats the workspace first, or claims hasCargoManifest false; no_claim=a later version's Windows support

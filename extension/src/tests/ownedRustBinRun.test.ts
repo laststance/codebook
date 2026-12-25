@@ -836,7 +836,9 @@ test('createRustBinRunAsker formats modal title and detail naming package, bin, 
     {
       runId: 'abcdef123456',
       packageName: 'fallow-cli',
+      kind: 'bin',
       binName: 'fallow',
+      cargoFeatures: {},
       cwd: 'crates/cli',
       argsPreview: ', 2 arguments ["list", "--json"]',
     },
@@ -1115,7 +1117,11 @@ test('VscodeRustLldbDebugger fails rust-bin as debugger-exited on missing exitCo
   }
 })
 
-test('OwnedRustBinRun masks opaque CLI argument values across chunked stdout and stderr while keeping ordinary subcommands readable', async (context) => {
+/** A random run of letters and digits as an argument without a flag, built at run time so that no secret scan reads it here. */
+const RANDOM_KEY = ['q7RzT0aX', 'b93LkVw2', 'MnY4pS1d'].join('')
+
+// protects=the learner's own word stays readable in what the program prints, and a secret is caught also when two chunks split it; fails_when=every argument is masked (`nub run gret` once read "[masked]" at each stop), or the value of a secret flag or a random key is not
+test('OwnedRustBinRun masks secret CLI argument values across chunked stdout and stderr while keeping ordinary words readable', async (context) => {
   // Arrange
   const fixture = await createRunFixture(context)
   const config: RustBinConfiguration = {
@@ -1126,7 +1132,8 @@ test('OwnedRustBinRun masks opaque CLI argument values across chunked stdout and
       'json',
       '--token',
       'demo-flag-val',
-      'cust-opaque-482910',
+      'gret',
+      RANDOM_KEY,
     ],
   }
   const fakeDbg = createFakeDebugger()
@@ -1158,35 +1165,46 @@ test('OwnedRustBinRun masks opaque CLI argument values across chunked stdout and
     resolvePrettyPrinter: async () => undefined,
   })
 
-  // Act — echo opaque arg split across chunks on BOTH stdout and stderr
+  // Act — echo secret args split across chunks on BOTH stdout and stderr
   await run.prepare()
   const launched = fakeDbg.getInput()
   assert.ok(launched)
-  launched.onOutput('command list format json cust-opaque-', 'stdout')
-  launched.onOutput('482910 tok=demo-flag-val\n', 'stdout')
-  launched.onOutput('err cust-', 'stderr')
-  launched.onOutput('opaque-482910\n', 'stderr')
+  launched.onOutput(
+    `command gret format json ${RANDOM_KEY.slice(0, 9)}`,
+    'stdout',
+  )
+  launched.onOutput(`${RANDOM_KEY.slice(9)} tok=demo-flag-val\n`, 'stdout')
+  launched.onOutput('err demo-', 'stderr')
+  launched.onOutput('flag-val\n', 'stderr')
   launched.onEnded(0)
 
-  // Assert — opaque arg and secret-flag value masked in both live tail and history sink; ordinary `list` and `json` preserved
+  // Assert — random key and secret-flag value masked in both live tail and history sink; ordinary words preserved
   const allRecorded = recordedOutput
     .map((e) => `${e.channel}:${e.text}`)
     .join('')
   const tailText = run.view().outputTail.join('\n')
-  assert.equal(allRecorded.includes('cust-opaque-482910'), false)
+  assert.equal(allRecorded.includes(RANDOM_KEY), false)
   assert.equal(allRecorded.includes('demo-flag-val'), false)
-  assert.equal(tailText.includes('cust-opaque-482910'), false)
+  assert.equal(tailText.includes(RANDOM_KEY), false)
   assert.equal(tailText.includes('demo-flag-val'), false)
-  assert.equal(allRecorded.includes('command list format json [masked]'), true)
+  assert.equal(
+    allRecorded.includes('command gret format json [masked] tok=[masked]'),
+    true,
+  )
   assert.equal(allRecorded.includes('stderr:err [masked]\n'), true)
+  // The debugger hides the texts of a stop, its values and its frames, with this function.
+  assert.equal(
+    launched.hideRoots?.(`selector = "gret", key = "${RANDOM_KEY}"`),
+    'selector = "gret", key = "[masked]"',
+  )
   // Verify launch input also passes sanitizeEditorOutput masking CLI args, root-hidden paths, and secret patterns for Debug Console.
   assert.ok(launched.sanitizeEditorOutput)
   const fakePat = `${'ghp'}_${'a'.repeat(36)}`
   assert.equal(
     launched.sanitizeEditorOutput(
-      `cust-opaque-482910 demo-flag-val Bearer ${fakePat}`,
+      `gret ${RANDOM_KEY} demo-flag-val Bearer ${fakePat}`,
     ),
-    '[masked] [masked] Bearer [masked]',
+    'gret [masked] [masked] Bearer [masked]',
   )
 })
 
