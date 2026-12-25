@@ -271,7 +271,7 @@ export function studyHtml(kind: 'context' | 'moments'): string {
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><style nonce="${nonce}">${STUDY_STYLES}</style></head><body class="${markupOnlyIn(kind, 'moments', 'moments-only')}">
 <p id="bootstrap-status" class="status" role="status" aria-live="polite">Loading study…</p><main id="study-content" hidden inert>
-<header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">Keyboard shortcuts <kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
+<header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><span class="shortcut-help-label">Keyboard shortcuts </span><kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
 <button data-action="return-wiki" hidden>← Return to Wiki</button><button data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
 <p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
@@ -1267,6 +1267,49 @@ function studyClient(
   readerOptions.querySelector('summary')?.addEventListener('click', () => {
     readerOptionsOpenedByLearner = !readerOptions.hasAttribute('open')
   })
+  let paneControlsStandBelow = false
+  /**
+   * Puts the pane controls where a replay's summary leaves them, folded below the explanation, and back on top of the Study pane; called for every Study message, and moves nothing while the page stays the same kind.
+   * Why: region 2 of the approved image starts with the title, the sentence and the diagram; the controls stood open above them at the first replay after a window reload (seen natively).
+   * They are moved in the page, not by the stylesheet, so the keyboard reaches them where they are seen.
+   * @param isReplay - Whether the page is a replay's Learning summary.
+   * @example placePaneControls(true)
+   */
+  const placePaneControls = (isReplay: boolean): void => {
+    if (isReplay === paneControlsStandBelow) return
+    paneControlsStandBelow = isReplay
+    element(isReplay ? 'node-history' : 'study-library-line').after(
+      readerOptions,
+    )
+    if (!isReplay) return
+    readerOptions.removeAttribute('open')
+    readerOptionsOpenedByLearner = false
+  }
+  /**
+   * Opens or folds the pane controls for the page that comes; called for every Study message, and changes nothing while the tab stays the same.
+   * On the Recording tab and on a narrow Live reader the captured evidence is the first visible content; the controls stay one click away, and open where the learner opened them.
+   * @param contentTab - The tab the message shows.
+   * @param isReplay - Whether the page is a replay's Learning summary, which keeps them folded ({@link placePaneControls}).
+   * @example foldPaneControlsForTab('overview', false) // open again after a visit to Live
+   */
+  const foldPaneControlsForTab = (
+    contentTab: StudyViewMessage['contentTab'],
+    isReplay: boolean,
+  ): void => {
+    placePaneControls(isReplay)
+    if (contentTab === selectedContentTab) return
+    const showsEvidenceFirst =
+      contentTab === 'recording' ||
+      (contentTab === 'live' &&
+        window.innerWidth <= options.compactReaderMaxWidthPx)
+    if (showsEvidenceFirst && !readerOptionsOpenedByLearner)
+      readerOptions.removeAttribute('open')
+    const leavesLive =
+      contentTab === 'overview' && selectedContentTab === 'live'
+    if (leavesLive && !isReplay) readerOptions.setAttribute('open', '')
+    selectedContentTab = contentTab
+    readerOptionsOpenedByLearner = false
+  }
   /** The fixed words the replay surfaces print now: the test catalog, or the server catalog while the message names a server replay; set at the start of each Study message ({@link useReplayWords}). */
   let replayWords: Readonly<Record<keyof typeof options.testReplay, string>> =
     options.testReplay
@@ -4167,6 +4210,18 @@ function studyClient(
     )
   }
   /**
+   * Says whether the page's heading reads the learning title already, as it does for a replay that is no test with a name of its own; read by {@link renderTestReplayLearning}, which then shows the title once.
+   * @param message - The current Study message.
+   * @param title - The learning title.
+   * @returns `true` in the summary of a replay the catalog names by that title.
+   * @example isHeadingLearningTitle(message, 'Seeding the store') // => true for the script replay 'Seeding the store'
+   */
+  const isHeadingLearningTitle = (
+    message: StudyViewMessage,
+    title: string,
+  ): boolean =>
+    replayFamilyOf(message) === 'test' && testReplayTitle(message) === title
+  /**
    * Draws the test replay's learning material with the one renderer the browser replay uses (Design 5): the diagram, the numbered steps under Step details, the selected step marked `aria-current` and the selected event's other steps marked `Same recorded moment` (DS21); without material, the line that none was saved. Called by {@link renderTestReplay}.
    * @param message - The current Study message.
    * @param section - The section's worded view.
@@ -4196,6 +4251,10 @@ function studyClient(
       return
     }
     text('node-learning-title', learning.content.title)
+    element('node-learning-title').hidden = isHeadingLearningTitle(
+      message,
+      learning.content.title,
+    )
     // The title is clamped to two lines (DS19); its tooltip keeps the whole sentence.
     element('node-learning-title').title = learning.content.title
     text('node-learning-question', `Question: ${learning.content.question}`)
@@ -4941,15 +5000,25 @@ function studyClient(
     return inspect
   }
   /**
-   * Says whether this pane shows the live strip for a Study message; read by {@link liveStripStatus}.
+   * Says whether this window's run is over, so no pause of it can be returned to or continued and no time limit still counts; read by {@link showsLiveStrip} and before the deadline's line is written.
    * @param message - The current Study message.
-   * @returns `true` while a run of this window has not stopped, except in the bottom panel during a replay ({@link isReplayInBottomPanel}).
-   * @example showsLiveStrip(message) // => false once the run stopped
+   * @returns `true` once the run completed, ended, failed or stopped, and without a run.
+   * @example isLiveRunOver({ ...message, liveState: 'ended' }) // => true
+   */
+  const isLiveRunOver = (message: StudyViewMessage): boolean =>
+    !message.liveState || options.overRunStates.includes(message.liveState)
+  /**
+   * Says whether this pane shows the live strip for a Study message; read by {@link liveStripStatus}.
+   * A replay's summary starts with the replay (region 2 of the approved image), so it shows the strip only beside a run that still goes on. Outside a replay an ended run keeps its strip until it is stopped, because Stop is what releases it.
+   * @param message - The current Study message.
+   * @returns `true` while a run of this window has not stopped, except in the bottom panel during a replay ({@link isReplayInBottomPanel}) and in a replay's summary once the run is over ({@link isLiveRunOver}).
+   * @example showsLiveStrip({ ...message, liveState: 'ended', replayFamily: 'test' }) // => false
    */
   const showsLiveStrip = (message: StudyViewMessage): boolean =>
     Boolean(message.liveState) &&
     message.liveState !== 'stopped' &&
-    !isReplayInBottomPanel(message)
+    !isReplayInBottomPanel(message) &&
+    !(replayFamilyOf(message) && isLiveRunOver(message))
   /**
    * Gives what the live strip's status says; read on every Study message.
    * The strip is never taken from the page: its status is empty while this pane does not show the strip ({@link showsLiveStrip}), and the stylesheet shows nothing of a strip whose status is empty. The first state of a run therefore changes a status region that exists.
@@ -5108,20 +5177,7 @@ function studyClient(
       Boolean(model.observation) &&
       model.observation?.id !== revealedFollowedObservationId &&
       window.innerWidth <= options.compactReaderMaxWidthPx
-    // On a narrow Live reader, make captured evidence the first visible content without hiding pane controls from the learner.
-    if (contentTab !== selectedContentTab) {
-      if (
-        (contentTab === 'recording' ||
-          (contentTab === 'live' &&
-            window.innerWidth <= options.compactReaderMaxWidthPx)) &&
-        !readerOptionsOpenedByLearner
-      )
-        readerOptions.removeAttribute('open')
-      if (contentTab === 'overview' && selectedContentTab === 'live')
-        readerOptions.setAttribute('open', '')
-      selectedContentTab = contentTab
-      readerOptionsOpenedByLearner = false
-    }
+    foldPaneControlsForTab(contentTab, Boolean(replayFamily))
     const mode = message.presentation,
       applying = mode?.state === 'applying'
     if (mode) {
@@ -5353,7 +5409,7 @@ function studyClient(
     text('runtime', liveStripStatus(message, liveProfile?.title))
     text(
       'deadline',
-      message.deadlineAt && !message.study?.terminal
+      message.deadlineAt && !message.study?.terminal && !isLiveRunOver(message)
         ? `Study wall limit: ${new Date(message.deadlineAt).toLocaleTimeString()}. History remains readable after expiry.`
         : 'Reading history does not restart execution.',
     )
@@ -5432,6 +5488,9 @@ function studyClient(
       savedRecording?.status !== 'partial'
     button('continue')!.disabled =
       applying || message.busy || message.loading || !model.continueArguments
+    // A recorded moment is no pause of the run, so a replay's summary offers Continue only where it acts.
+    button('continue')!.hidden =
+      Boolean(replayFamily) && !model.continueArguments
     // A selected Node history masks the live application even while following, so leaving it is always available.
     button('return-current')!.disabled =
       !message.nodeHistory &&
