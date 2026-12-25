@@ -195,9 +195,14 @@ test('Open replay in the learning library plays the replay again and keeps the r
           (editor) => editor.document.uri.toString() === sourceUri,
         ),
         pinnedStillPinned: pinnedTab.isPinned,
-        pinnedStillOpen: harness.groups.some((group) =>
-          group.tabs.includes(pinnedTab),
-        ),
+        // The one tab of the recorded source in the whole window is the pinned one.
+        sourceTabs: harness.groups
+          .flatMap((group) => group.tabs)
+          .filter(
+            (tab) =>
+              'uri' in tab.input && tab.input.uri.toString() === sourceUri,
+          )
+          .map((tab) => tab === pinnedTab),
         sourceIsPinnedCopy: sourceUri === pinnedUri,
       },
       {
@@ -205,7 +210,7 @@ test('Open replay in the learning library plays the replay again and keeps the r
         errors: [],
         sourceVisible: true,
         pinnedStillPinned: true,
-        pinnedStillOpen: true,
+        sourceTabs: [true],
         sourceIsPinnedCopy: true,
       },
     )
