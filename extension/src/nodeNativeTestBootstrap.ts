@@ -20,6 +20,7 @@ import {
   type NodeNativeTestWindowPhase,
   type NodeNativeTimingDoubt,
 } from './nodeTestNativeConstants'
+import { REPOSITORY_RUN_TIMEOUT_MS } from './runtimeSupport/constants'
 import { forgetOwnPreloadEntries } from './runtimeSupport/forgetOwnPreloadEntries'
 
 /** Virtual ESM URL returned by `registerHooks.resolve` for intercepted `'node:test'` imports. */
@@ -54,6 +55,8 @@ type PendingSuiteEntry = {
   orderPath: readonly number[]
   matchedByPattern: boolean
   promoted: boolean
+  /** The shortest timeout that the suite and those around it give their tests ({@link withTimeoutOff}); `Infinity` without one. */
+  ownTimeoutMs: number
 }
 
 type RegistrationEntry = {
@@ -88,6 +91,8 @@ type BootstrapState = {
   hasOtherServerConnection: boolean
   /** Whether a suite, test or hook was registered in work without an async context before the first test, so {@link markModuleLoad} did not reach the loading file. */
   isModuleLoadUnmarked: boolean
+  /** The cited test's own timeout, which the bootstrap switched off ({@link withTimeoutOff}). */
+  ownTimeoutOffMs?: number
 }
 
 /**
@@ -540,6 +545,43 @@ function extractTestArguments(args: readonly unknown[]): {
   const fnIndex = findCallbackIndex(args)
   const fn = fnIndex >= 0 ? (args[fnIndex] as UnknownFn) : undefined
   return { name: resolveTestTitle(args[0], fn), fnIndex, fn }
+}
+
+/**
+ * Switches the timeout off that a registration's options give a test or suite: Node gets the run's limit instead.
+ *
+ * Why it exists: Node's timer runs on while the learner reads at a stop, so a test that passes without the debugger failed. A suite's timeout is that of its tests, too.
+ * Called by {@link wrapSuiteRegistration}, and by {@link wrapLeafRegistration} for the cited test. A hook keeps its timeout.
+ *
+ * @param args - The call's arguments.
+ * @param suite - The suite around the call, if any.
+ * @returns The arguments for Node, and the shortest timeout switched off for the call and the suites around it; `Infinity` when none gives one.
+ * @example withTimeoutOff(['adds', { timeout: 300 }, body], undefined) // => { args: ['adds', { timeout: 600_000 }, body], ownMs: 300 }
+ */
+function withTimeoutOff(
+  args: readonly unknown[],
+  suite: PendingSuiteEntry | undefined,
+): {
+  args: unknown[]
+  ownMs: number
+} {
+  const aroundMs = suite?.ownTimeoutMs ?? Infinity
+  const index = args.findIndex(
+    (argument) => typeof argument === 'object' && argument !== null,
+  )
+  // Node copies the object's own options the same way.
+  const options: { timeout?: unknown } = { ...Object(args[index]) }
+  const { timeout } = options
+  // Node checks any other value itself; a timeout of 0 ends the test at once.
+  if (
+    typeof timeout !== 'number' ||
+    !(timeout >= 0 && timeout < REPOSITORY_RUN_TIMEOUT_MS)
+  )
+    return { args: [...args], ownMs: aroundMs }
+  return {
+    args: args.with(index, { ...options, timeout: REPOSITORY_RUN_TIMEOUT_MS }),
+    ownMs: Math.min(timeout, aroundMs),
+  }
 }
 
 /**
@@ -1122,6 +1164,7 @@ function wrapSuiteRegistration(
     const selfMatches =
       parentEntry?.matchedByPattern === true ||
       matchesNamePatterns(state.namePatterns, suitePath)
+    const untimed = withTimeoutOff(args, parentSuite)
     const pendingSuite: PendingSuiteEntry = {
       titlePath: suitePath,
       location: captureCallerLocation(state.skipFiles),
@@ -1129,9 +1172,16 @@ function wrapSuiteRegistration(
       orderPath,
       matchedByPattern: selfMatches,
       promoted: false,
+      ownTimeoutMs: untimed.ownMs,
     }
     if (selfMatches) promoteSuiteChain(state, pendingSuite)
-    const nextArgs = wrapSuiteArguments(state, args, fnIndex, fn, pendingSuite)
+    const nextArgs = wrapSuiteArguments(
+      state,
+      untimed.args,
+      fnIndex,
+      fn,
+      pendingSuite,
+    )
     return Reflect.apply(original, this, nextArgs)
   }
 }
@@ -1301,9 +1351,15 @@ function wrapLeafRegistration(
     const parentPath = fixedParentPath ?? parentEntry?.suitePath ?? []
     const titlePath = [...parentPath, name]
     const matches = recordMatchedLeafCallSite(state, parentEntry, titlePath)
+    // A subtest of the cited test keeps its timeout: the stops lie in the test that the learner asked about.
+    const isCited = matches && fixedParentPath === undefined
+    const untimed = isCited
+      ? withTimeoutOff(args, parentEntry?.pendingSuite)
+      : { args, ownMs: Infinity }
+    if (Number.isFinite(untimed.ownMs)) state.ownTimeoutOffMs = untimed.ownMs
     const nextArgs = wrapLeafArguments(
       state,
-      args,
+      untimed.args,
       fnIndex,
       fn,
       titlePath,
@@ -1579,6 +1635,10 @@ function readWindowState(state: BootstrapState): NodeNativeTestWindow {
   const store = state.windowStore.getStore()
   // The loading file's context is no hook's or test's window.
   const active = store === state.moduleLoadEntry ? undefined : store
+  const ownTimeoutOff =
+    state.ownTimeoutOffMs === undefined
+      ? {}
+      : { ownTimeoutOffMs: state.ownTimeoutOffMs }
   if (active !== undefined && isRunning(active))
     return {
       phase: active.phase,
@@ -1586,6 +1646,7 @@ function readWindowState(state: BootstrapState): NodeNativeTestWindow {
       registrationsCount: state.registrationsCount,
       testsEntered: state.testsEntered,
       untracked: false,
+      ...ownTimeoutOff,
     }
   const runningTest = readRunningTest(state)
   // An untracked test's body runs in the loading file's context, so work without one that counts by its timing is never such a body.
@@ -1600,6 +1661,7 @@ function readWindowState(state: BootstrapState): NodeNativeTestWindow {
     // A closed tracked window (for example a dangling setTimeout from a finished test) is still tracked, just outside.
     untracked: isTracked ? false : isUntrackedBuiltinContext(state),
     ...(runningTest === undefined ? {} : { runningTest }),
+    ...ownTimeoutOff,
   }
 }
 

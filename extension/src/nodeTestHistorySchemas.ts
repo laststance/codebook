@@ -33,6 +33,7 @@ import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import { learningSummaryIssues } from './utils/learningSummaryIssues'
 import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
+import { ownTimeoutFactSchema } from './utils/ownTimeoutFact'
 
 const elapsed = z.number().finite().nonnegative()
 const base = {
@@ -127,6 +128,8 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
       .optional(),
     // Only a node-native test history with a raised header holds it: the stopped work has no async context of its own and counts because it ran while the cited test, and only that test, ran; a stop without it ran in the test's own work.
     attribution: z.literal('timing').optional(),
+    // Only a test with a timeout of its own holds it, in a history with a raised header.
+    ownTimeout: ownTimeoutFactSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('result'),

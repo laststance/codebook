@@ -616,7 +616,7 @@ test('a saved history names the stop that counts by its timing and takes header 
 })
 
 // Protects from: the chat reads a stop that an event reached, or why one was not counted, without the words that say so.
-test('the run answers the chat that a stop counts by its timing and why another pause did not count', async (context) => {
+test('the run answers the chat that a stop counts by its timing, why another pause did not count, and what became of the timeout', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -630,6 +630,9 @@ test('the run answers the chat that a stop counts by its timing and why another 
   service.environment.createNodeTestRun = async (_configuration, record) => ({
     id: 'run',
     async prepare() {
+      await record('node-test.own-timeouts-count-pauses', {
+        reason: 'This version of the test runner is unknown.',
+      })
       await record('node-test.stop-outside-test', {
         index: 0,
         testsEntered: 1,
@@ -663,6 +666,7 @@ test('the run answers the chat that a stop counts by its timing and why another 
           limitations: [],
         },
         attribution: 'timing',
+        ownTimeout: { countsPauses: true },
       }
     },
     hasNextStop: () => false,
@@ -701,19 +705,31 @@ test('the run answers the chat that a stop counts by its timing and why another 
   // Assert
   const [stop] = service.state(record).nodeTest?.stops ?? []
   assert.deepEqual(
-    [stop?.attribution, stop?.attributionNote],
-    ['timing', TIMING_NOTE],
+    [stop?.attribution, stop?.attributionNote, stop?.timeoutNote],
+    [
+      'timing',
+      TIMING_NOTE,
+      "Pauses count towards this test's own timeout in this run.",
+    ],
   )
-  assert.ok((await answered('node-stops/0')).includes(TIMING_NOTE))
+  const stopAnswer = await answered('node-stops/0')
+  assert.ok(stopAnswer.includes(TIMING_NOTE))
+  assert.ok(
+    stopAnswer.includes(
+      "Pauses count towards this test's own timeout in this run.",
+    ),
+  )
   assert.deepEqual(
     events
       .filter(
         ({ type }) =>
+          type === 'node-test.own-timeouts-count-pauses' ||
           type === 'node-test.stop-outside-test' ||
           type === 'node-test.source-stopped',
       )
       .map(({ detail }) => detail),
     [
+      { reason: 'This version of the test runner is unknown.' },
       {
         index: 0,
         testsEntered: 1,

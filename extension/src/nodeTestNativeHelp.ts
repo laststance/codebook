@@ -1,3 +1,4 @@
+import { NODE_TEST_OWN_TIMEOUT_HELP } from './constants'
 import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_NATIVE_TEST_API,
@@ -89,6 +90,7 @@ export function nodeTestNativeHelp() {
     limits: [
       'Stop attribution uses synchronous AsyncLocalStorage wrapped around ESM import and CJS require of node:test via Node 24 registerHooks: pauses during module initialization (phase "outside"), before/after hooks (phase "hook"), beforeEach (phase "beforeEach"), afterEach (phase "afterEach"), or another test body are distinguished even across awaits and never attributed to the cited test, and neither is what they started, also while the cited test runs: a timer the file set while it loaded, the timer of a hook, the request handler of a server a hook opened, or anything after the test ended or timed out.',
       "The events of a connection to a server that a before or beforeEach hook, or the loading file, opened are never the cited test's, and once such a server accepted a connection, no event without an async context counts any more in that run: cite a test that opens its server itself.",
+      NODE_TEST_OWN_TIMEOUT_HELP,
       'If a test bypasses import/require("node:test") (for example via process.getBuiltinModule("node:test")), registrationsCount remains 0 and Codebook marks node-test.test-window-unconfirmed and withdraws stop attribution truthfully rather than claiming a verified test-body pause.',
       "Post-run NDJSON verification detects title collisions after execution rather than preventing them before launch because Node's --test-name-pattern has no dry-run listing.",
       "Non-erasable TypeScript syntax (such as enum or parameter properties) fails under Node 24 strip-only mode; Codebook surfaces Node's diagnostic output truthfully.",

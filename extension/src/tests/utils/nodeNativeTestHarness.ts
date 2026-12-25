@@ -363,7 +363,7 @@ export function nodeNativeHistoryHeader() {
  * Creates a mocked `OwnedNodeTestRun` configured for `adapter: "node-native"` where each breakpoint pause answers the synchronous CDP window expression from `windowAnswers` in order.
  *
  * @param context - Test context owning cleanup.
- * @param windowAnswers - Ordered answers returned to `Runtime.evaluate(nodeNativeTestWindowExpression(...))`.
+ * @param windowAnswers - Ordered answers returned to `Runtime.evaluate(nodeNativeTestWindowExpression(...))`; a function is called with the harness's events and gives the answer.
  * @param verifyOutcome - Outcome returned by mocked `verifyNodeNativeTestResult`.
  * @returns The `OwnedNodeTestRun`, recorded journal events, and total DAP `continue` calls.
  * @example const { run, events } = await createMockedNodeNativeRun(context, [beforeEachWindow, testWindow])
@@ -678,7 +678,15 @@ export async function createMockedNodeNativeRun(
               ) {
                 const answer = windowAnswers[pauseIndex]
                 pauseIndex += 1
-                return { result: { type: 'object', value: answer } }
+                return {
+                  result: {
+                    type: 'object',
+                    value:
+                      typeof answer === 'function'
+                        ? answer({ emitContinued, emitStop })
+                        : answer,
+                  },
+                }
               }
               if (options.rejectLivenessProbe && parameters.expression === '1')
                 throw new Error('Cannot find context with specified id')

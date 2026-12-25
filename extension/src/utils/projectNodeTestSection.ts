@@ -9,6 +9,7 @@ import {
   describeNodeTestResult,
   type NodeTestVerdict,
 } from './describeNodeTestResult'
+import { ownTimeoutText } from './ownTimeoutFact'
 import { projectNodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeLearningSummaryProjection } from './projectNodeLearningSummary'
@@ -31,6 +32,8 @@ export type NodeTestSectionView = {
   unverified?: string
   /** Why the capture is interrupted or partial, worded without "Node" (DS14); absent for a complete capture or one without a stored reason. */
   captureReason?: string
+  /** What became of the test's own timeout ({@link ownTimeoutText}), at every moment, its result included; absent for a test without one and every other replay. */
+  timeoutNote?: string
   /** The line under a Script replay's title that says whether the run used the checked-out library; absent for every other replay. */
   libraryLine?: string
   /** Where the output up to the selected moment is, or that its pane is closed. */
@@ -83,6 +86,7 @@ export function projectNodeTestSection(
 ): NodeTestSectionView {
   const { history, selected, learning } = input
   const stops = history.entries.filter((entry) => entry.type === 'stop')
+  const ownTimeout = stops.find((stop) => stop.ownTimeout)?.ownTimeout
   const verdict = historyVerdict(history)
   // A moment that is only pending has no step, explanation or not-recorded line yet.
   const pendingMoment = input.pending === true
@@ -102,6 +106,7 @@ export function projectNodeTestSection(
   return {
     status: sectionStatus(history, stops, verdict, learning),
     ...captureReasonLine(history),
+    ...(ownTimeout && { timeoutNote: ownTimeoutText(ownTimeout) }),
     ...(selected
       ? { position: positionLine(selected, stops.length, pendingMoment) }
       : {}),

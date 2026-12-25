@@ -97,3 +97,5 @@ export const RESUME_COMMANDS = new Set([
  * Why it is never an option of the command line itself: Next moves the command line's options into `NODE_OPTIONS` for its forked server, where Node refuses this flag, and a V8 flag in `process.execArgv` breaks code that hands its `execArgv` to a worker thread (`ERR_WORKER_INVALID_EXEC_ARGV`).
  */
 export const V8_BASELINE_TIER_OFF_FLAG = '--no-sparkplug'
+/** How long one repository run may take; the test bootstraps give it to a test in place of the timeout its file gives it. */
+export const REPOSITORY_RUN_TIMEOUT_MS = 600_000

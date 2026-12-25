@@ -894,6 +894,32 @@ function reasonField(
 }
 
 /**
+ * Gives the detail of a run event about the time limits of a test runner, and leaves out the detail of an event no answer lists.
+ * Called by the `node-test` event journal callback in {@link StudyService} for the events it does not word itself.
+ *
+ * @param type - The event's type.
+ * @param input - Its raw detail.
+ * @returns
+ * - `{ released }`: how many call limits of a Vitest 3 worker the run ended at a pause
+ * - `{ reason }`: why it could not, or why pauses count towards the test's own timeout
+ * - `{ omitted: true }` for every other event
+ * @example timeLimitDetailOf('node-test.own-timeouts-count-pauses', { reason: 'bun:test imported before the bootstrap' }) // => { reason: 'bun:test imported before the bootstrap' }
+ */
+function timeLimitDetailOf(
+  type: string,
+  input: Record<string, unknown>,
+): { released: number } | { reason: string | null } | { omitted: true } {
+  if (
+    type !== 'node-test.worker-call-deadlines' &&
+    type !== 'node-test.own-timeouts-count-pauses'
+  )
+    return { omitted: true }
+  return typeof input.released === 'number'
+    ? { released: input.released }
+    : { reason: boundedText(input.reason, BUN_TEST_WINDOW_REASON_LIMIT_CHARS) }
+}
+
+/**
  * Extracts a validated `phase` property for `node-test.stop-outside-test` run events when present.
  * Called by the `node-test` event journal callback in {@link StudyService}.
  * @param phase - Raw `phase` value emitted by {@link OwnedNodeTestRun}.
@@ -7414,23 +7440,10 @@ export class StudyService {
                                                             elapsedMs:
                                                               input.elapsedMs,
                                                           }
-                                                        : // How many call limits of a Vitest 3 worker the run ended at a pause, or why it could not.
-                                                          type ===
-                                                            'node-test.worker-call-deadlines'
-                                                          ? typeof input.released ===
-                                                            'number'
-                                                            ? {
-                                                                released:
-                                                                  input.released,
-                                                              }
-                                                            : {
-                                                                reason:
-                                                                  boundedText(
-                                                                    input.reason,
-                                                                    BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
-                                                                  ),
-                                                              }
-                                                          : { omitted: true }
+                                                        : timeLimitDetailOf(
+                                                            type,
+                                                            input,
+                                                          )
             const serialized = JSON.stringify(safe)
             const byteLength = Buffer.byteLength(serialized)
             if (

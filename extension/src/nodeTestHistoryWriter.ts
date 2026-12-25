@@ -52,14 +52,15 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
     return nodeTestHistoryEntrySchema.parse(value)
   }
 
-  /** Raises the header to {@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION} for the first stop that counts by its timing: an older Codebook then skips the history instead of failing on a field it does not know, and a history without such a stop keeps its header. */
+  /** Raises the header to {@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION} for the first stop that holds a field older builds do not know: an older Codebook then skips the history instead of failing on it, and a history without such a stop keeps its header. */
   headerFor(
     entry: NodeTestHistoryEntry,
     header: NodeTestHistoryHeader,
   ): NodeTestHistoryHeader | undefined {
-    const needsTimingHeader =
-      entry.type === 'stop' && entry.attribution !== undefined
-    return needsTimingHeader &&
+    const holdsAddedFact =
+      entry.type === 'stop' &&
+      (entry.attribution !== undefined || entry.ownTimeout !== undefined)
+    return holdsAddedFact &&
       header.version !== NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION
       ? { ...header, version: NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION }
       : undefined
@@ -191,10 +192,11 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       ...(stop.unattributed === undefined
         ? {}
         : { unattributed: { reason: cutHistoryReason(stop.unattributed) } }),
-      // Written only for a stop that counts by its timing, for the same reason; it raises the header ({@link NodeTestWriterRules.headerFor}).
+      // Written only for a stop that holds them, for the same reason; they raise the header ({@link NodeTestWriterRules.headerFor}).
       ...(stop.attribution === undefined
         ? {}
         : { attribution: stop.attribution }),
+      ...(stop.ownTimeout === undefined ? {} : { ownTimeout: stop.ownTimeout }),
     })
   }
 

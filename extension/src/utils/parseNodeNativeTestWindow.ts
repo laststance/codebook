@@ -16,6 +16,7 @@ const nodeNativeTestWindowSchema = z.object({
       doubt: z.enum(['other-server', 'other-work', 'unmarked-load']).optional(),
     })
     .optional(),
+  ownTimeoutOffMs: z.number().nonnegative().optional(),
 })
 
 /**

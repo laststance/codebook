@@ -3693,7 +3693,6 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
-export const REPOSITORY_RUN_TIMEOUT_MS = 600_000
 export const REPOSITORY_RESERVED_INSPECTION_ROOTS = [
   'await',
   'break',
@@ -3765,6 +3764,7 @@ export {
   RUN_TIMEOUT_MS,
   HOLD_DURATION_MS,
   CONTROL_RESPONSE_LIMIT_MS,
+  REPOSITORY_RUN_TIMEOUT_MS,
 } from './runtimeSupport/constants'
 export const REPOSITORY_JAVASCRIPT_LIMIT_BYTES = 8_388_608
 export const REPOSITORY_CHUNK_LIMIT_BYTES = 33_554_432
@@ -4245,6 +4245,9 @@ export const STATUS_WORD_LIMIT_CHARS = 40
 export const RESOURCE_JSON_PAGE_BYTES = 6_656
 /** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link readStopDetail}). */
 export const STOP_ANSWER_MINIMUM_API = '1.63'
+/** What the help of every test runner says about a test's own timeout; {@link testStopNotesOf} gives the `timeoutNote` it names. */
+export const NODE_TEST_OWN_TIMEOUT_HELP =
+  "While Codebook runs a test, the timeout its file gives it is off, so a pause never ends it and a test that hangs ends at the run's limit or by codebook_stop. A stop of such a test carries timeoutNote: tell the learner, and never read a pass as fast enough. It says instead that pauses count when Codebook could not switch the timeout off, with the reason in node-test.own-timeouts-count-pauses among the run's events: tell the learner before you continue, and again beside a result that is a timeout."
 /** What API 1.63 changed, said in the server's instructions ({@link createProtocol}) and in the node-test help ({@link readResource}), so a client written for an older API finds the recorded state that left a stop's first answer ({@link readStopDetail}). */
 export const STOP_ANSWER_SINCE_API_1_63_HELP = `Since API ${STOP_ANSWER_MINIMUM_API} the first answer of a recorded stop (node-stops/<index> of a node-test run, events/<sequence> of a saved history) holds its facts, the names of its frames and locals, and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts, and read debuggerSnapshotUri, which answers the whole recorded state with its values first, only for a value you need that is not among the facts or is cut short.`
 /** How many stack frames (those of the top), locals and limitation sentences the first answer of a stop names: as many as the first form allows, and fewer when its facts need the page ({@link readStopDetail}). The rest is counted beside each list and stands at `debuggerSnapshotUri`. */

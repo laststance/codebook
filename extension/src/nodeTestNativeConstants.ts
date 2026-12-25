@@ -9,8 +9,12 @@ export const NODE_NATIVE_TEST_API = '1.55'
 /** The `version` a node-test history header is written with for an `adapter: "node-native"` run; older Codebook builds read headers 1–3 only, so they skip version 4 histories and keep their files on disk. */
 export const NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION = 4
 
-/** The `version` a node-test history's header is raised to right before its first entry that holds a fact older builds do not know, such as a stop with `attribution: "timing"` ({@link NODE_TEST_TIMING_STOP_TEXT}). Older Codebook builds read headers 1–5 only, so they skip such a history and keep its files on disk, while a history without such an entry keeps its runner's header. */
+/** The `version` a node-test history's header is raised to right before its first entry that holds a fact older builds do not know, a stop with `attribution: "timing"` ({@link NODE_TEST_TIMING_STOP_TEXT}) or with `ownTimeout` ({@link ownTimeoutText}). Older Codebook builds read headers 1–5 only, so they skip such a history and keep its files on disk, while a history without such an entry keeps its runner's header. */
 export const NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION = 6
+
+/** What a run says when it could not switch off the timeout its test gives itself, or cannot tell that it did ({@link ownTimeoutText}); it stands beside whatever the test runner then reports. */
+export const NODE_TEST_PAUSES_COUNT_TEXT =
+  "Pauses count towards this test's own timeout in this run."
 
 /** Environment variable carrying the per-run random window token to `nodeNativeTestBootstrap.ts`; the preload reads and deletes it from `process.env` immediately on load before user code runs. */
 export const NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE =
@@ -114,6 +118,8 @@ export type NodeNativeTestWindow = {
   untracked: boolean
   /** Present only when the paused work has no async context of its own while a tracked test body runs: that test's title path, and why the pause cannot be counted as the test's by its timing, when it cannot. */
   runningTest?: { titlePath: string[]; doubt?: NodeNativeTimingDoubt }
+  /** The timeout that the cited test, or a suite around it, gives itself and the bootstrap switched off; absent for a test without one. */
+  ownTimeoutOffMs?: number
 }
 
 /** One caller declaration site recovered via V8 `Error.prepareStackTrace` (`CallSite`). */

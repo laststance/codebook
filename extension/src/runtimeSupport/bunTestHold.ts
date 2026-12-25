@@ -40,6 +40,14 @@ export type BunTestHold = {
   release: (entriesFile?: string) => void
   testWindow?: KeptBunTestWindow
   testWindowAbsence?: BunTestWindowAbsence
+  /** Tells what became of the timeout that the test of these titles gives itself ({@link switchOffOwnTimeouts}), or why Bun kept every timeout. */
+  ownTimeoutOf?: (
+    titles: readonly string[],
+  ) =>
+    | { offMs: number }
+    | { countsPauses: true }
+    | BunTestWindowAbsence
+    | undefined
 }
 
 /**
@@ -64,6 +72,21 @@ export function bunTestHoldGlobalName(token: string): string {
  */
 export function bunTestHoldReachedExpression(token: string): string {
   return `globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]?.reached === true`
+}
+
+/**
+ * The expression a run evaluates in the test process, once its Bun test reached the hold, to learn what became of the cited test's own timeout.
+ * Called by the node-test run before it releases the hold.
+ * @param token - The run's hold token.
+ * @param titles - The cited test's describes, outermost first, and its title.
+ * @returns An expression that evaluates to the fact, to why Bun kept every timeout ({@link BunTestWindowAbsence}), or to `null` for a test without a timeout of its own.
+ * @example bunTestOwnTimeoutExpression('0f3c…', ['cart', 'adds']) // => 'globalThis["__codebookBunTestHold_0f3c…"]?.ownTimeoutOf?.(["cart","adds"]) ?? null'
+ */
+export function bunTestOwnTimeoutExpression(
+  token: string,
+  titles: readonly string[],
+): string {
+  return `globalThis[${JSON.stringify(bunTestHoldGlobalName(token))}]?.ownTimeoutOf?.(${JSON.stringify(titles)}) ?? null`
 }
 
 /**

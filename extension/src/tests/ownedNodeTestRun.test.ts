@@ -3,6 +3,7 @@ import { mkdtemp, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
@@ -20,6 +21,7 @@ import {
   type VitestListingReleaseFailure,
 } from '../utils/listVitestTestFiles'
 import type { CauseRoots } from '../utils/sanitizeCause'
+import * as vitestOwnTimeout from '../utils/vitestOwnTimeout'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -117,6 +119,10 @@ async function nodeRunHarness({
   finalContinueRefusedAfterExit = false,
   vitestWindow,
   endWorkerCallLimits,
+  ownTimeoutAnswer = 'none',
+  whileTimeoutsAreSwitchedOff,
+  isForeignInspector = false,
+  answerEarly = async () => ({}),
 }: {
   declaredStops?: number
   testProgram?: string
@@ -191,6 +197,16 @@ async function nodeRunHarness({
   stopFailures?: number
   /** The output terminal refuses a reveal or a write once the run released it or the learner closed it, as the real terminal does ("Owned Node test output terminal was closed."). */
   outputRefusesOnceClosed?: boolean
+  /** What Vitest answers at the first stop about the cited test's own timeout; `none` (a test without one) by default. */
+  ownTimeoutAnswer?: string
+  /** Lets the run find where Vitest arms its timeouts, and runs while js-debug's connection takes the change over, before the entry pause is continued. */
+  whileTimeoutsAreSwitchedOff?: (learner: {
+    runsOnToAnotherPause: () => void
+  }) => void
+  /** Answers a request of the connection that switches the timeouts off before js-debug attaches; at once by default. */
+  answerEarly?: (method: string) => Promise<object>
+  /** Whether the announced inspector proves to be another process's. */
+  isForeignInspector?: boolean
   /** The adapter never answers the `nth` request of this command (1 is the first), as an adapter that hangs; a `continue` held this way also never resumes the test. */
   unansweredRequest?: {
     command: 'continue' | 'stackTrace' | 'scopes'
@@ -786,6 +802,38 @@ async function nodeRunHarness({
           return launch
         },
       },
+      './utils/vitestOwnTimeout': {
+        ...vitestOwnTimeout,
+        findVitestOwnTimeoutPlace: async () =>
+          whileTimeoutsAreSwitchedOff && {
+            url: 'file:///vitest/run.js',
+            lineNumber: 3,
+            condition: 'false',
+          },
+      },
+      './utils/verifyNodeTestInspectorOwnership': {
+        verifyNodeTestInspectorOwnership: async () => {
+          if (whileTimeoutsAreSwitchedOff) calls.push('early ownership check')
+          if (isForeignInspector)
+            throw new Error(
+              'Node test Inspector belongs to a different process group.',
+            )
+        },
+        NodeTestInspectorFolderError: class extends Error {},
+      },
+      './runtimeSupport/cdp': {
+        Cdp: {
+          connect: async () => ({
+            request: async (method: string) => {
+              calls.push(`early ${method}`)
+              return answerEarly(method)
+            },
+            close: (): void => {
+              if (whileTimeoutsAreSwitchedOff) calls.push('early close')
+            },
+          }),
+        },
+      },
       './utils/listVitestTestFiles': {
         listVitestTestFiles: async (request: {
           signal?: AbortSignal
@@ -889,6 +937,22 @@ async function nodeRunHarness({
                 method: string,
                 params: { expression?: string; objectId?: string },
               ) {
+                if (method === 'Debugger.setBreakpointByUrl') {
+                  calls.push('takes the change over')
+                  whileTimeoutsAreSwitchedOff?.({
+                    runsOnToAnotherPause: () => {
+                      tracker?.onDidSendMessage?.({
+                        type: 'event',
+                        event: 'continued',
+                        body: { threadId: 1 },
+                      })
+                      stopped('breakpoint', [99])
+                    },
+                  })
+                  return {}
+                }
+                if (params.expression?.includes('codebookOwnTimeouts'))
+                  return { result: { type: 'string', value: ownTimeoutAnswer } }
                 // The one function the run keeps in the worker, and each call of it.
                 if (params.expression?.includes('onTimeoutError')) {
                   calls.push('prepare-worker-call-release')
@@ -1100,6 +1164,161 @@ test('a Vitest run verifies its worker in the target child within a second of th
     await harness.run.stop()
     await harness.cleanup()
   }
+})
+
+// Protects from: Codebook continues the learner's own pause as if it were the entry pause, so the test runs past what the learner stopped at.
+test("a pause that replaced the entry pause while the test's timeouts were switched off is refused and never continued", async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    whileTimeoutsAreSwitchedOff: (learner) => learner.runsOnToAnotherPause(),
+  })
+  try {
+    // Act
+    const failure = await harness.run.prepare().then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+    // Assert: the module runs in its own context, so its error is read by its message.
+    assert.match(
+      String((failure as { message?: unknown } | undefined)?.message),
+      /^The entry pause changed while Codebook prepared theme\.test\.ts; Codebook did not resume the changed pause\./,
+    )
+    assert.deepEqual(
+      harness.calls.filter((call) => /early|takes|continue/.test(call)),
+      [
+        'early ownership check',
+        'early Debugger.enable',
+        'early Debugger.setBreakpointByUrl',
+        'takes the change over',
+        'early close',
+      ],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Protects from: a Stop during the change waits for a debugger that answers nothing, or starts the native debugger all the same.
+test("a run stopped while its test's timeouts are switched off ends at once and starts no debugger", async () => {
+  // Without an answer, and stopped so many reactions after the last answer that some lie between it and the attach.
+  for (const reactions of [undefined, ...Array.from({ length: 16 }).keys()]) {
+    // Arrange
+    let harness: Awaited<ReturnType<typeof nodeRunHarness>>
+    let release: Promise<void> | undefined
+    let attachesAtStop: number | undefined
+    const stopLater = async (): Promise<void> => {
+      for (let each = 0; each < (reactions ?? 0); each++)
+        await Promise.resolve()
+      attachesAtStop = harness.attachDirectories.length
+      release = harness.run.stop()
+    }
+    harness = await nodeRunHarness({
+      whileTimeoutsAreSwitchedOff: () => undefined,
+      answerEarly: async (method) => {
+        if (method !== 'Debugger.setBreakpointByUrl') return {}
+        void stopLater()
+        return reactions === undefined ? new Promise(() => undefined) : {}
+      },
+    })
+    try {
+      // Act
+      const ending = await Promise.race([
+        harness.run.prepare().then(
+          () => 'prepared',
+          () => 'ended',
+        ),
+        delay(1_000, 'still waiting', { ref: false }),
+      ])
+
+      // Assert
+      assert.equal(ending, 'ended', `${reactions} reactions`)
+      // A stop that came after the attach had begun finds that one, and no later one.
+      assert.equal(
+        harness.attachDirectories.length,
+        attachesAtStop,
+        `${reactions} reactions`,
+      )
+      await release
+      assert.ok(harness.calls.includes('early close'))
+    } finally {
+      await harness.cleanup()
+    }
+  }
+})
+
+// Protects from: a process that is not the run's own is changed because its inspector answered at the announced address.
+test("nothing is switched off in a process that is not the run's own", async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    whileTimeoutsAreSwitchedOff: () => undefined,
+    isForeignInspector: true,
+    ownTimeoutAnswer: 'on',
+  })
+  try {
+    // Act
+    const stop = await harness.run.prepare()
+
+    // Assert
+    assert.deepEqual(
+      harness.calls.filter((call) => /early|takes/.test(call)),
+      ['early ownership check', 'early close'],
+    )
+    assert.equal(JSON.stringify(stop.ownTimeout), '{"countsPauses":true}')
+    assert.equal(
+      JSON.stringify(
+        harness.events.find(
+          ({ type }) => type === 'node-test.own-timeouts-count-pauses',
+        )?.detail,
+      ),
+      '{"reason":"Node test Inspector belongs to a different process group."}',
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+// Protects from: a pass of a test that Codebook let run past its timeout reads as fast enough, or a test without a timeout of its own gets a sentence about one.
+test("every stop of a run says what became of the test's own timeout, and a test without one says nothing", async () => {
+  // Arrange
+  const seen: unknown[] = []
+  for (const ownTimeoutAnswer of ['off 300', 'on', 'none']) {
+    const harness = await nodeRunHarness({ ownTimeoutAnswer, declaredStops: 2 })
+    try {
+      // Act
+      const stops = [await harness.run.prepare(), await harness.run.advance()]
+      seen.push([
+        ...stops.map((stop) => stop.ownTimeout),
+        harness.events
+          .map(({ type }) => type)
+          .filter((type) => /own-timeouts|source-stopped/.test(type))
+          .join(),
+      ])
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  }
+
+  // Assert: the run's objects live in another context, so they are compared as text.
+  assert.equal(
+    JSON.stringify(seen),
+    JSON.stringify([
+      [
+        { offMs: 300 },
+        { offMs: 300 },
+        'node-test.source-stopped,node-test.source-stopped',
+      ],
+      [
+        { countsPauses: true },
+        { countsPauses: true },
+        'node-test.own-timeouts-count-pauses,node-test.source-stopped,node-test.source-stopped',
+      ],
+      [null, null, 'node-test.source-stopped,node-test.source-stopped'],
+    ]),
+  )
 })
 
 test('continuing the final declared stop retires its owned breakpoint first so a repeated line cannot pause the finished test again', async () => {

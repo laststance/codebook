@@ -69,10 +69,11 @@ import {
   BUN_TEST_CALLBACK_APART_MARKER,
   bunTestHoldReachedExpression,
   bunTestHoldReleaseExpression,
+  bunTestOwnTimeoutExpression,
   bunTestWindowExpression,
   type BunTestWindow,
 } from './runtimeSupport/bunTestHold'
-import type { Cdp } from './runtimeSupport/cdp'
+import { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { RESUME_COMMANDS } from './runtimeSupport/constants'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
@@ -109,6 +110,10 @@ import {
   openNodeTestOutputTerminal,
   type OutputTerminalCloseBound,
 } from './utils/openRunOutputTerminal'
+import {
+  ownTimeoutFactSchema,
+  type OwnTimeoutFact,
+} from './utils/ownTimeoutFact'
 import { parseNodeNativeTestWindow } from './utils/parseNodeNativeTestWindow'
 import { PausedSessions } from './utils/pausedSessions'
 import type {
@@ -150,8 +155,16 @@ import { unboundBunStopText } from './utils/unboundBunStopText'
 import { unconfirmedBunTestWindowText } from './utils/unconfirmedBunTestWindowText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
-import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
+import {
+  NodeTestInspectorFolderError,
+  verifyNodeTestInspectorOwnership,
+} from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
+import {
+  findVitestOwnTimeoutPlace,
+  VITEST_OWN_TIMEOUT_EXPRESSION,
+  vitestOwnTimeoutOf,
+} from './utils/vitestOwnTimeout'
 import {
   parseVitestFrameEvaluateResult,
   parseVitestTestWindow,
@@ -203,6 +216,8 @@ export type NodeTestSourceStop = {
   unattributed?: string
   /** `timing` when the stopped work has no async context of its own and counts because it ran while the cited test, and only that test, ran (a `node-native` run: {@link judgeNodeNativePause}); absent when it ran in the test's own work. */
   attribution?: 'timing'
+  /** What became of the timeout that the test gives itself ({@link OwnedNodeTestRun.ownTimeout}); absent for a test without one. */
+  ownTimeout?: OwnTimeoutFact
 }
 
 /** The sealed command of one run: a Vitest command, a `bun test` command, or a `node --test` (`node-native`) command. */
@@ -691,6 +706,10 @@ export class OwnedNodeTestRun {
   private workerCallRelease?: Promise<string | undefined>
   /** Whether the run journaled that it ended Vitest 3's worker call limits, or why it could not ({@link journalWorkerCallRelease}). */
   private isWorkerCallReleaseJournaled = false
+  /** What became of the timeout that the cited test gives itself, once the run knows it: at Bun's hold, else at the first stop. */
+  private ownTimeout?: OwnTimeoutFact
+  /** Why the timeouts of a Vitest test could not be switched off ({@link attachWithTimeoutsOff}). */
+  private timeoutsOnReason?: string
 
   /**
    * Journals one event of the run, after the records of a pause that waited until it was told apart ({@link journalPauseRecords}), so the run's events keep the order they happened in.
@@ -1167,7 +1186,9 @@ export class OwnedNodeTestRun {
       launch.stops[0]!.source.line,
       launch.stops[0]!.source.column,
     )
-    await this.attachOwned(launch, endpoint, signal)
+    await (launch.runner === 'node-native'
+      ? this.attachOwned(launch, endpoint, signal)
+      : this.attachWithTimeoutsOff(launch, endpoint, signal))
     return this.prepareFirstVitestStop(launch, signal)
   }
 
@@ -1395,6 +1416,191 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Attaches the debugger to a Vitest test with the timeouts that its file gives its tests switched off: a breakpoint whose condition never pauses gives Vitest the run's limit in their place ({@link findVitestOwnTimeoutPlace}).
+   * Why a connection of its own comes first: Vitest waits for a debugger before it loads anything, and js-debug lets it run on before Codebook can use js-debug's connection, so a first stop in the test file itself came too late for the change (measured with js-debug 1.151 and Vitest 3.0 to 5.1). It closes once js-debug's connection holds the breakpoint too. It changes nothing before the process proved to be the run's own.
+   * Called by {@link prepareOwned}. A run that cannot switch them off goes on; {@link readVitestOwnTimeout} reads at the first stop what became of the test's.
+   * @param launch - The sealed Vitest command.
+   * @param endpoint - The inspector the process announced.
+   * @param signal - The attach budget and the run's cancellation.
+   * @throws What {@link attachOwned} throws, and the signal's reason once it aborted.
+   * @example await this.attachWithTimeoutsOff(launch, 'ws://127.0.0.1:9229/…', signal)
+   */
+  private async attachWithTimeoutsOff(
+    launch: PreparedNodeTestLaunch,
+    endpoint: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const opening = Cdp.connect(endpoint, () => undefined)
+    /** Ends the wait for one answer of the change with the attach: a debugger that answers nothing holds no stop. */
+    const answered = <Answer>(answer: Promise<Answer>): Promise<Answer> =>
+      awaitResponse(
+        answer,
+        "the change of the test's own timeouts",
+        signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+    /** Runs one step of the change, whose failure only leaves the timeouts on. */
+    const attempt = <Result>(
+      step: () => Promise<Result>,
+    ): Promise<Result | undefined> =>
+      step().catch((error: unknown) => {
+        signal.throwIfAborted()
+        this.timeoutsOnReason = this.sanitizeWindowReadError(error, '')
+        return undefined
+      })
+    try {
+      const place = await attempt(async () => {
+        const early = await answered(opening)
+        await answered(
+          verifyNodeTestInspectorOwnership(
+            early,
+            launch.vitestRoot,
+            this.owned!.processGroup!,
+            signal,
+            () => this.abort.signal.throwIfAborted(),
+          ),
+        )
+        const found = await findVitestOwnTimeoutPlace(launch.program, signal)
+        if (!found)
+          throw new Error(
+            'This version of Vitest sets its timeouts in a way Codebook does not know.',
+          )
+        await answered(early.request('Debugger.enable', {}))
+        await answered(early.request('Debugger.setBreakpointByUrl', found))
+        return found
+      })
+      // A Stop, a closed output or the budget's end during the change starts no debugger.
+      signal.throwIfAborted()
+      await this.attachOwned(launch, endpoint, signal)
+      if (place)
+        await attempt(() =>
+          answered(
+            this.bound!.cdp.request('Debugger.setBreakpointByUrl', place),
+          ),
+        )
+    } finally {
+      // Also a connection that opens only after the wait for it ended.
+      void opening.then(
+        (early) => early.close(),
+        () => undefined,
+      )
+    }
+  }
+
+  /**
+   * Reads at a Vitest test's first stop what became of its own timeout, in the paused frame where Vitest keeps its state in another context (`vmThreads`, `vmForks`).
+   * Called by {@link captureStop}. Bun's hold and Node's window tell it otherwise.
+   * @param index - The stop's index: a later stop has the first one's answer.
+   * @param frameId - The paused frame.
+   * @throws When the run was cancelled.
+   * @example await this.readVitestOwnTimeout(0, 1) // this.ownTimeout is { offMs: 300 } for test('adds', body, 300)
+   */
+  private async readVitestOwnTimeout(
+    index: number,
+    frameId: number,
+  ): Promise<void> {
+    if (this.tracksTestWindow || index > 0) return
+    let answer: unknown
+    try {
+      answer = await this.evaluateInTest(
+        VITEST_OWN_TIMEOUT_EXPRESSION,
+        "what became of the test's own timeout",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+      if (answer === 'no worker')
+        answer = Reflect.get(
+          Object(
+            await awaitResponse(
+              this.bound!.session.customRequest('evaluate', {
+                expression: VITEST_OWN_TIMEOUT_EXPRESSION,
+                frameId,
+                context: 'variables',
+              }),
+              "what became of the test's own timeout",
+              this.abort.signal,
+              BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+            ),
+          ),
+          'result',
+        )
+    } catch {
+      this.abort.signal.throwIfAborted()
+    }
+    const fact = vitestOwnTimeoutOf(answer)
+    if (fact)
+      this.keepOwnTimeout(
+        fact,
+        this.timeoutsOnReason ??
+          'Vitest did not say what became of the timeout of this test.',
+      )
+  }
+
+  /**
+   * Keeps what Node's test bootstrap says at a pause about the cited test's own timeout; a window that could not be read says nothing certain.
+   * Called by {@link stopInsideCitedNodeNativeTest}.
+   * @param testWindow - The window at the pause.
+   * @example this.keepNodeOwnTimeout({ …, ownTimeoutOffMs: 300 }) // this.ownTimeout is { offMs: 300 }
+   */
+  private keepNodeOwnTimeout(
+    testWindow: NodeNativeTestWindow | undefined,
+  ): void {
+    if (testWindow === undefined)
+      this.keepOwnTimeout(
+        { countsPauses: true },
+        "The test bootstrap could not follow the test, so it changed no timeout of the test's.",
+      )
+    else if (testWindow.ownTimeoutOffMs !== undefined)
+      this.keepOwnTimeout({ offMs: testWindow.ownTimeoutOffMs }, '')
+  }
+
+  /**
+   * Keeps what Bun's test bootstrap says at the hold about the cited test's own timeout.
+   * Called by {@link waitForBunHold}, while the tests are held.
+   * @param answer - The fact, why Bun kept every timeout, or `null` for a test without one.
+   * @example this.keepBunOwnTimeout({ offMs: 300 })
+   */
+  private keepBunOwnTimeout(answer: unknown): void {
+    if (answer === null || answer === undefined) return
+    this.keepOwnTimeout(
+      ownTimeoutFactSchema.safeParse(answer).data ?? { countsPauses: true },
+      typeof answer === 'string'
+        ? answer
+        : 'Codebook changes only the timeout of a plain test() without a done parameter.',
+    )
+  }
+
+  /**
+   * Gives what a captured stop says beside its place and its values, as an object to spread, so a stop with nothing to say gains no key.
+   * Called by {@link captureStop}.
+   * @param target - The candidate the stop is captured from.
+   * @returns `attribution` for a stop that counts by its timing, and `ownTimeout` for a test with a timeout of its own.
+   * @example this.notedFactsOf({ attribution: 'timing' }) // => { attribution: 'timing' }
+   */
+  private notedFactsOf(
+    target: Pick<NodeTestSourceStop, 'attribution'>,
+  ): Pick<NodeTestSourceStop, 'attribution' | 'ownTimeout'> {
+    return {
+      ...timingAttributionOf(target),
+      ...(this.ownTimeout && { ownTimeout: this.ownTimeout }),
+    }
+  }
+
+  /**
+   * Keeps what became of the cited test's own timeout for every stop the run captures, and says in the run's events why pauses count, when they do.
+   * Called once the run knows it, before the first stop is captured; the first answer stays.
+   * @param fact - What became of it.
+   * @param onReason - Why it could not be switched off, for the events.
+   * @example this.keepOwnTimeout({ countsPauses: true }, 'bun:test imported before the bootstrap')
+   */
+  private keepOwnTimeout(fact: OwnTimeoutFact, onReason: string): void {
+    if (this.ownTimeout) return
+    this.ownTimeout = fact
+    if ('countsPauses' in fact)
+      this.record('node-test.own-timeouts-count-pauses', { reason: onReason })
+  }
+
+  /**
    * Starts the run's `pwa-node` attach to the announced inspector and binds the session whose target is the launched test process ({@link bindOwnedNodeTestDebugSession}); a Bun test's attach adds the bootstrap's skipped frames and the source-map overrides of {@link bunTestAttachOptions}.
    * A failed binding is tried again until the budget ends, except a Bun test's process that runs in another folder than its working folder ({@link NodeTestInspectorFolderError}): Bun loads the test file while the debugger attaches, so a `process.chdir()` at load time moved it there, and the run ends at once ({@link bunFolderChangedRefusal}). A Vitest worker is still held at its entry pause and is tried again.
    * @param launch - The sealed command: its folders name the attach's and the binding's working directory.
@@ -1576,20 +1782,17 @@ export class OwnedNodeTestRun {
       })
       return this.captureStop(0, this.stops.indexOf(entry))
     }
-    // Re-verify the node-native test file identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes; never resume if the pause changed during the read.
+    // Re-verify the node-native test file identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes.
     if (launch.runner === 'node-native') {
-      const pausesBeforeRead = this.stops.length
       await verifyNodeNativeTestFile(launch, this.configuration)
       signal.throwIfAborted()
       this.abort.signal.throwIfAborted()
-      if (
-        !this.pausedSessions.remainsPaused(bound.session.id) ||
-        this.stops.length !== pausesBeforeRead
-      )
-        throw new Error(
-          `The node-native entry pause changed while ${this.configuration.testFile} was re-verified before continuing; Codebook did not resume the changed pause.`,
-        )
     }
+    // The learner may have continued the entry pause meanwhile, and the thread may stand at another pause, which is not Codebook's to resume.
+    if (!this.isCurrentPause(entry))
+      throw new Error(
+        `The entry pause changed while Codebook prepared ${this.configuration.testFile}; Codebook did not resume the changed pause. Start the run again and let Codebook continue the entry pause.`,
+      )
     const fromIndex = this.stops.length
     // An adapter that never answers would hold the preparation, which a stop waits for; every request below takes the run's cancellation for the same reason.
     await awaitResponse(
@@ -1736,7 +1939,20 @@ export class OwnedNodeTestRun {
         )
         // A read a pause overtook is asked again, with the hold, once the learner continued.
         if (folder === undefined) return undefined
-        return this.assertBunTestFolderAtHold(launch, folder.value)
+        const workingFolder = await this.assertBunTestFolderAtHold(
+          launch,
+          folder.value,
+        )
+        const ownTimeout = await this.evaluateUnlessPaused(
+          bunTestOwnTimeoutExpression(
+            launch.holdToken,
+            this.configuration.testTitles ?? [],
+          ),
+          "what became of the test's own timeout",
+        )
+        if (ownTimeout === undefined) return undefined
+        this.keepBunOwnTimeout(ownTimeout.value)
+        return workingFolder
       },
       'the Bun test hold',
       Number.POSITIVE_INFINITY,
@@ -2508,6 +2724,7 @@ export class OwnedNodeTestRun {
         maxDepth: NODE_REPLAY_DEBUG_MAX_DEPTH,
       },
     })
+    await this.readVitestOwnTimeout(index, target.frame.id)
     assertCurrent()
     // A required fact the debugger could not read is named among the stop's limitations: the stop keeps its other facts and the run stays paused here (Cycle 0052 task 5).
     for (const fact of result.unavailable)
@@ -2533,7 +2750,7 @@ export class OwnedNodeTestRun {
       facts: result.facts,
       debuggerSnapshot,
       ...(withdrawal === undefined ? {} : { unattributed: withdrawal }),
-      ...timingAttributionOf(target),
+      ...this.notedFactsOf(target),
     })
     this.record('node-test.source-stopped', {
       index,
@@ -2999,6 +3216,8 @@ export class OwnedNodeTestRun {
       !this.isCurrentPause(candidate.stop)
     )
       return this.lookAgainWhileResumeAwaited(candidate.stop)
+    // Only now: a read that the learner's Continue overtook says nothing about the test.
+    this.keepNodeOwnTimeout(testWindow)
     this.withdrawNodeNativeAtPause(index, testWindow, countsBy !== undefined)
     if (testWindow === undefined || judgement === undefined) return candidate
     if (judgement.countsBy === undefined)

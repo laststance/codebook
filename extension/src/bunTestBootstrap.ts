@@ -17,6 +17,7 @@ import {
   type BunTestWindowAbsence,
   type KeptBunTestWindow,
 } from './runtimeSupport/bunTestHold'
+import { switchOffOwnTimeouts } from './runtimeSupport/bunTestOwnTimeouts'
 import {
   markOtherTimersWork,
   replaceFunction,
@@ -24,6 +25,7 @@ import {
   type OtherTimersMarks,
   type ReplacedFunction,
 } from './runtimeSupport/bunTestTimers'
+import { REPOSITORY_RUN_TIMEOUT_MS } from './runtimeSupport/constants'
 
 /** The environment variable that names the one process this bootstrap opened an inspector in; a child the test starts through `node:child_process` (a `fork()` too) inherits it and so recognises it is not that process. `Bun.spawn` or `Bun.spawnSync` without `env`, and a global `Worker`, get the environment Bun started with instead, which lacks it (Bun 1.4.5); none of them runs this bootstrap anyway, since `bun test` hands its `--preload` to no child and no Worker. It differs from the server bootstrap's, so neither bootstrap mistakes the other's process for its own. */
 const INSPECTOR_OWNER_ENV = 'CODEBOOK_BUN_TEST_INSPECTOR_PID'
@@ -217,7 +219,7 @@ function replaceBunTestFunctions(
  * @example await importsReplacedFunctions(replaced) // => false once a bunfig.toml preload ran `import { expect } from 'bun:test'`
  */
 async function importsReplacedFunctions(
-  replaced: readonly ReplacedFunction[],
+  replaced: readonly Pick<ReplacedFunction, 'name' | 'replacement'>[],
 ): Promise<boolean> {
   try {
     const imported: unknown = await import(BUN_TEST_MODULE)
@@ -338,7 +340,7 @@ function workingFolderNamesLoader(): boolean {
  * Why it exists: a working folder's `bunfig.toml` test preload, and every module it loads, runs before the bootstrap (Bun 1.4.5), and a function it takes then (`const { onTestFinished } = require('bun:test')`, kept for a helper) stays Bun's own, which no replacement reaches: called in another timer's work, Bun waits there for a done call that never comes, and a hook registered through it has no guard (/gstack-ship pass 2, Codex outside voice and structured review). Bun's `jest` hands out the same functions under any name a module gives it (`const { jest: getTestApi } = Bun`, `import { jest } from 'bun'`), so the word `jest` counts beside `Bun` or the `bun` module, also when another module of the registry names the object, as one that hands `Bun` on under another name (Bun 1.4.5, probed; /gstack-ship pass 3, Codex structured review and outside voice). Bun's registry lists every such module, the ones a preload imports or requires included (Bun 1.4.5). It lists Bun's own modules too, by a bare name that `node:module`'s `isBuiltin` knows, such as the `ws` that Bun gives happy-dom in place of the package (Bun 1.4.5, probed): they hold Bun's code, not the learner's, and no file to read, so they are left out, where a module that cannot be read would leave no window beside every happy-dom preload (/gstack-ship pass 3, probed with happy-dom 21.0.4). A preload whose modules name none of these, as one that only registers happy-dom's globals, could not have taken them, so the window stays beside it. A preload that uses Bun's test functions as globals without naming `bun:test` makes Bun's import of `bun:test` for it, which the check of the test file's imports finds instead ({@link importsReplacedFunctions}).
  * A file that Bun loads as data ({@link isDataModule}: a `package.json` with a script named `bun:test`, a large JSON fixture) runs no code, so it is neither read nor matched (/gstack-ship pass 3, Codex outside voice and structured review), unless a loader setting can run it as code: a module that names a code loader ({@link CODE_LOADER_NAMING}), or the working folder's `bunfig.toml` that names one ({@link workingFolderNamesLoader}); then it is read as the others are.
  * Not seen: code that names `bun:test`, `Bun`, the `bun` module, `jest` or a loader under a computed name (`require(['bun', 'test'].join(':'))`, `Bun['je' + 'st']`), code that a module runs from a string or a file it reads (`eval`, `node:vm`), a native addon's machine code, and a plugin's module that takes the name of one of Bun's own (`build.module('ws', …)`).
- * Called once, at preload, by {@link keepTestWindow}, before the bootstrap marks or replaces anything: Bun loads the test file after the preloads, so every module in the registry then that is not the bootstrap's own ran before it.
+ * Called once, at preload, by {@link holdTestsUntilReleased}, before the bootstrap marks or replaces anything: Bun loads the test file after the preloads, so every module in the registry then that is not the bootstrap's own ran before it.
  * @returns Why such a module could have taken them ({@link BunTestWindowAbsence}): it names `bun:test`, it names Bun's `jest`, or it cannot be read, also when the registry cannot be listed (/gstack-ship pass 3, native adversarial review); `undefined` when none could.
  * @example couldEarlierModulesHoldBunTestFunctions() // => "a module loaded before the bootstrap names Bun's jest" beside a bunfig.toml test preload that runs `const { jest: getTestApi } = Bun`; undefined beside one that only registers happy-dom's globals
  */
@@ -373,16 +375,15 @@ function couldEarlierModulesHoldBunTestFunctions():
  * Why it exists: a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run a declared stop's line while Bun's report still shows that the cited test passed, and such a pause must not count as the test's observation. Bun runs the preload's `beforeEach` before the test file's own and its `afterEach` after the file's own (Bun 1.4.5), so the file's `beforeEach` and `afterEach` run inside the window and its `beforeAll` and `afterAll` outside it. A working folder's `bunfig.toml` test preload loads before this one, so its global `beforeEach` runs before the window opens and its `afterEach` inside it (Bun 1.4.5, Cycle 0156 /gstack-ship pass 3, red team): a pause in that `beforeEach` is outside the cited test too.
  * Work that another timer started can run while the window is open, such as a timer that the test file set while it loaded: the window's `read` answers it as outside the test ({@link markOtherTimersWork}, Cycle 0157, crf#08). A test that itself began in such work (that timer calls the `done` of the test's earlier attempt with an error, or throws in it, and Bun 1.4.5 enters the next attempt within that call) reads as that work does, so `read` then answers nothing and the run attributes no stop to the test; so does work that the marks cannot tell from another timer's, such as the test's continuation that runs inside such a timer's callback once that callback ran the event loop (/gstack-ship pass 1), and a test that Bun began inside the callback of a timer that fired before it, once that callback ran the event loop, whose work after it would otherwise read as the test's (a `beforeAll` timer's `expect(promise).resolves`, /gstack-ship pass 2). An `onTestFinished` callback registered in such work is registered outside the marks' context, since Bun would never end it otherwise.
  * The count at the end exists because Bun's report shows a test that its `retry` or `repeats` option ran again as one test case with its last attempt's result: each attempt enters the test once more, so the run learns from the count that Bun ran the test again (Cycle 0156 /gstack-ship pass 3). Bun runs the preload's `afterAll` after the test file's own (Bun 1.4.5). When an `afterEach` hook of the file fails, Bun skips the preload's, and the test's `onTestFinished` callbacks too, so the window stays open until the guard registered before the file's next `beforeAll` or `afterAll` hook closes it ({@link replaceBunTestFunctions}): a pause there reads outside the test, and no count is written, so the run attributes none of its stops (Cycle 0157, review round and /gstack-ship pass 1). When the marks registered an `onTestFinished` callback of the test apart ({@link OtherTimersMarks.hasRegisteredApart}), the `afterAll` writes {@link BUN_TEST_CALLBACK_APART_MARKER} instead of the count: Bun ended that callback where Bun alone could wait for its `done` and time the test out, so the result Bun's report shows is unconfirmed, and the run attributes none of its stops either (/gstack-ship pass 3, Codex structured review).
- * The window is kept only while the bootstrap can make sure of three functions of `bun:test`: no module that ran before it could have taken Bun's own ({@link couldEarlierModulesHoldBunTestFunctions}), it replaces them at preload, and the check it returns confirms, once the test file loaded, that the test file imports the replacements. Otherwise nothing is marked, or the marks stop, so no callback can register an `onTestFinished` callback in their context, which Bun would never end, and the run reads no window.
+ * The window is kept only while the bootstrap can make sure of three functions of `bun:test`: no module that ran before it could have taken Bun's own (asked before, {@link couldEarlierModulesHoldBunTestFunctions}), it replaces them at preload, and the check it returns confirms, once the test file loaded, that the test file imports the replacements. Otherwise nothing is marked, or the marks stop, so no callback can register an `onTestFinished` callback in their context, which Bun would never end, and the run reads no window.
  * When it runs: once, at preload, from {@link holdTestsUntilReleased}, after the hold's `beforeAll` was registered; the hooks then run around every test Bun runs, and the `afterAll` once after the last.
  *
  * @param bunTest - The `bun:test` module, `undefined` outside Bun.
  * @param entriesFile - Gives the file the run's release named for the count; `undefined` while the hold was not released with one, and then no count is written.
- * @returns The window the hooks keep, with the check of the test file's imports ({@link TestWindowKeeper}); else why none is kept ({@link BunTestWindowAbsence}): a module that ran before the bootstrap names `bun:test` or Bun's `jest`, or cannot be read, a timer function could not be replaced, Bun refused one of the hooks, or one of the three functions of `bun:test` could not be replaced, so the run reads no window and attributes no stop of the run to the cited test.
+ * @returns The window the hooks keep, with the check of the test file's imports ({@link TestWindowKeeper}); else why none is kept ({@link BunTestWindowAbsence}): a timer function could not be replaced, Bun refused one of the hooks, or one of the three functions of `bun:test` could not be replaced, so the run reads no window and attributes no stop of the run to the cited test.
  * @example
  * ```ts
  * keepTestWindow(bunTest, () => entriesFile) // => { testWindow: { insideTest: false, testsEntered: 0, read }, confirmImports }; the window reads { insideTest: true, testsEntered: 1 } while the first test runs; the release's file holds '2' once a test that ran twice ended
- * keepTestWindow(bunTest, () => entriesFile) // => 'a module loaded before the bootstrap names bun:test' beside a bunfig.toml preload that runs require('bun:test')
  * keepTestWindow(bunTest, () => entriesFile) // => a window as above; the release's file holds 'callback-apart' once a test that registered an onTestFinished callback in another timer's work ended
  * ```
  */
@@ -390,9 +391,6 @@ function keepTestWindow(
   bunTest: object | undefined,
   entriesFile: () => string | undefined,
 ): TestWindowKeeper | BunTestWindowAbsence {
-  // Asked before anything is marked or replaced: a function such a module took stays Bun's own, which no replacement reaches.
-  const earlierModulesAbsence = couldEarlierModulesHoldBunTestFunctions()
-  if (earlierModulesAbsence !== undefined) return earlierModulesAbsence
   const testWindow: BunTestWindow = { insideTest: false, testsEntered: 0 }
   const marks = markOtherTimersWork(testWindow)
   // Without the marks a pause in another timer's work would read as the cited test's, so no window is kept.
@@ -507,6 +505,13 @@ function holdTestsUntilReleased(token: string): void {
     },
   }
   const bunTest = process.getBuiltinModule('bun:test')
+  // Asked before anything is marked or replaced: a function such a module took stays Bun's own, which no replacement reaches.
+  const earlierModules = couldEarlierModulesHoldBunTestFunctions()
+  /** The timeouts switched off; none where such a module may register the tests with Bun's own function. */
+  const untimed =
+    bunTest !== undefined && earlierModules === undefined
+      ? switchOffOwnTimeouts(bunTest, REPOSITORY_RUN_TIMEOUT_MS)
+      : undefined
   const isHeld = registerTestHook(
     bunTest,
     'beforeAll',
@@ -516,13 +521,21 @@ function holdTestsUntilReleased(token: string): void {
         hold.testWindow = undefined
         hold.testWindowAbsence = 'bun:test imported before the bootstrap'
       }
+      const isTestImported =
+        untimed !== undefined &&
+        (await importsReplacedFunctions([
+          { name: 'test', replacement: untimed.replacement },
+        ]))
+      hold.ownTimeoutOf = isTestImported
+        ? untimed.ownTimeoutOf
+        : () => earlierModules ?? 'bun:test imported before the bootstrap'
       hold.reached = true
       await released
     },
   )
   // No test runs in Node or outside `bun test`, so there is none to hold.
   if (!isHeld) return
-  const kept = keepTestWindow(bunTest, () => entriesFile)
+  const kept = earlierModules ?? keepTestWindow(bunTest, () => entriesFile)
   // A window the bootstrap could not keep leaves its reason on the hold instead.
   if (typeof kept === 'string') hold.testWindowAbsence = kept
   else {
