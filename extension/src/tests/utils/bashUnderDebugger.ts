@@ -113,6 +113,8 @@ export type DebuggedResult = BashResult & {
   stops: string[]
   /** The whole stack of each pause. */
   stacks: string[][]
+  /** What the editor was told of the run, in order: `stopped 1`, `continued 1` (each with its thread), and each output of the script. */
+  told: string[]
   breakpoints: DebugProtocol.Breakpoint[]
   wasKilled: boolean
   /** How the run told its end. */
@@ -145,6 +147,7 @@ export async function runUnderDebugger(options: {
   const output = { stdout: '', stderr: '', console: '' }
   const stops: string[] = []
   const stacks: string[][] = []
+  const told: string[] = []
   const bound: DebugProtocol.Breakpoint[] = []
   let end: BashRunEnd | undefined
   let hadContact = false
@@ -233,6 +236,10 @@ export async function runUnderDebugger(options: {
       const message = JSON.parse(
         frame.subarray(frame.indexOf('\r\n\r\n') + 4).toString('utf8'),
       )
+      if (message.event === 'stopped' || message.event === 'continued')
+        told.push(`${message.event} ${message.body.threadId}`)
+      if (message.event === 'output' && message.body.category !== 'console')
+        told.push(message.body.output)
       if (message.type === 'response') {
         waiting.get(message.request_seq)?.(message)
         waiting.delete(message.request_seq)
@@ -270,6 +277,7 @@ export async function runUnderDebugger(options: {
     hadContact,
     stops,
     stacks,
+    told,
     breakpoints: bound,
     server,
   }

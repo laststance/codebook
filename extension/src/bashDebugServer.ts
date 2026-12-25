@@ -468,8 +468,13 @@ export class BashDebugServer implements SpawnedLldbProcess {
     const threadId = this.thread().id
     this.waitingShells.splice(index, 1)
     if (index > 0) return
-    this.sendEvent('continued', { threadId, allThreadsContinued: false })
+    this.tellResumed(threadId)
     this.publishPause()
+  }
+
+  /** Tells the editor that a shell is not paused any more. When the chat let it go on, the editor asked for nothing and would show the pause until the next one. */
+  private tellResumed(threadId: number): void {
+    this.sendEvent('continued', { threadId, allThreadsContinued: false })
   }
 
   private requireBreakpoints(): BashBreakpoints {
@@ -556,8 +561,10 @@ export class BashDebugServer implements SpawnedLldbProcess {
 
   private async goOn(): Promise<DebugProtocol.ContinueResponse['body']> {
     const { shell } = this.requirePause()
+    const threadId = this.thread().id
     await shell.goOn(this.breakpoints?.lineTable() ?? '|')
     this.waitingShells.shift()
+    this.tellResumed(threadId)
     return { allThreadsContinued: false }
   }
 
