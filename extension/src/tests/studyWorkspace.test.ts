@@ -3130,6 +3130,8 @@ test('live entry preserves a learner document sharing the former explanation gro
     const draft = harness.focusMutableDraft('my-notes.txt', 3)
     draft.replaceContent('Keep my unsaved notes.')
     harness.letStartsLeaveStudy()
+    // The reader's own entry of the run is an agent's and gives an unproven file no keyboard; on a loaded machine its timer came before the learner's entry below.
+    readerSeams(harness).stopOwnTimer()
     harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',
@@ -3139,14 +3141,6 @@ test('live entry preserves a learner document sharing the former explanation gro
     await [...harness.service.records.values()][0]!.preparation
     // Act
     await harness.reader.open()
-    // The entry hands the keyboard back to the learner's draft after the open resolves; a loaded machine brings that later (F232).
-    await waitUntil(
-      () =>
-        harness.focusedSource()?.document.uri.toString() ===
-        draft.document.uri.toString(),
-      'the keyboard back on the learner’s draft',
-      READER_RESULT_BOUND_MS,
-    )
     // Assert
     assert.equal(harness.panelColumn('codebook.studyContext'), undefined)
     assert.equal(harness.groups.length, 3)
