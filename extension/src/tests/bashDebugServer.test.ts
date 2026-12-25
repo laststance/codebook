@@ -343,63 +343,81 @@ for (const bash of BASHES) {
   )
 
   // The value of a secret must not even reach Codebook's process, nor that of a readonly local, which Bash lists with its value.
-  test(
-    `${bash.label} sends no value of a variable whose name can hold a secret`,
+  for (const { what, declared, scope } of [
     {
-      skip: bash.skip,
+      what: 'beside other locals',
+      declared: "local password='hunter2-local'",
+      scope: 'Locals',
     },
-    async (context) => {
-      // Arrange
-      const script = await folderWith({
-        'secret.sh': [
-          '#!/bin/bash',
-          'export API_TOKEN=hunter2-global',
-          'login() {',
-          "  local -r password='hunter2-readonly'",
-          "  local -ra tokens=('hunter2-list' $'hunter2\\n\")\\nuser=x')",
-          '  local user=ada',
-          '  echo "ready"',
-          '}',
-          'login',
-          '',
-        ].join('\n'),
-      })
-      const received: string[] = []
-      const next = BashFieldReader.prototype.next
-      context.mock.method(
-        BashFieldReader.prototype,
-        'next',
-        async function (this: BashFieldReader) {
-          const field = await next.call(this)
-          received.push(field)
-          return field
-        },
-      )
-      let locals: Record<string, unknown> = {}
-
-      // Act
-      await runUnderDebugger({
-        bash: bash.path,
-        folder: script.folder,
-        script: 'secret.sh',
-        breakpoints: { 'secret.sh': [7] },
-        async onPause(pause) {
-          locals = await pause.scope('Locals')
-          await pause.scope('Globals and Callers')
-        },
-      })
-      await script.dispose()
-
-      // Assert
-      assert.deepEqual(locals, {
-        password: '[masked]',
-        tokens: '[masked]',
-        user: '"ada"',
-      })
-      assert.equal(received.includes('ada'), true)
-      assert.equal(received.join('').includes('hunter2'), false)
+    {
+      // Bash prints locals with their values only, and this one cannot be emptied for that moment.
+      what: 'that is readonly',
+      declared: "local -r password='hunter2-readonly'",
+      scope: 'Globals and Callers',
     },
-  )
+    {
+      what: 'that is an array',
+      declared: "local -a password=('hunter2-list' $'hunter2\\n\")\\nuser=x')",
+      scope: 'Globals and Callers',
+    },
+  ])
+    test(
+      `${bash.label} sends no value of a variable ${what} whose name can hold a secret, and shows the others`,
+      {
+        skip: bash.skip,
+      },
+      async (context) => {
+        // Arrange
+        const script = await folderWith({
+          'secret.sh': [
+            '#!/bin/bash',
+            'export API_TOKEN=hunter2-global',
+            'login() {',
+            `  ${declared}`,
+            '  local user=ada',
+            '  echo "ready"',
+            '}',
+            'login',
+            '',
+          ].join('\n'),
+        })
+        const received: string[] = []
+        const next = BashFieldReader.prototype.next
+        context.mock.method(
+          BashFieldReader.prototype,
+          'next',
+          async function (this: BashFieldReader) {
+            const field = await next.call(this)
+            received.push(field)
+            return field
+          },
+        )
+        let locals: Record<string, unknown> = {}
+        let shown: Record<string, unknown> = {}
+        let password: unknown
+
+        // Act
+        await runUnderDebugger({
+          bash: bash.path,
+          folder: script.folder,
+          script: 'secret.sh',
+          breakpoints: { 'secret.sh': [6] },
+          async onPause(pause) {
+            locals = await pause.scope('Locals')
+            shown = { ...(await pause.scope('Globals and Callers')), ...locals }
+            password = (await pause.scope(scope)).password
+          },
+        })
+        await script.dispose()
+
+        // Assert
+        assert.equal(password, '[masked]')
+        assert.equal(shown.user, '"ada"')
+        assert.equal(shown.API_TOKEN, '[masked]')
+        assert.equal(received.includes('ada'), true)
+        assert.equal(received.join('').includes('hunter2'), false)
+      },
+    )
 
   // A child that ends while the shell connects interrupts the connection (SIGCHLD); before the second try every third pause was lost.
   test(
@@ -465,7 +483,7 @@ for (const bash of BASHES) {
       assert.deepEqual(debugged.stops, ['work endings.sh:7'])
       assert.equal(debugged.exitCode, 143)
       assert.equal(debugged.stdout, '')
-      assert.equal(readFileSync(marker, 'utf8'), 'cleanup 143\n')
+      assert.equal(readFileSync(marker, 'utf8'), 'cleanup 0\n')
       assert.equal(debugged.wasKilled, false)
       await waitUntil(
         () => debugged.server.isTreeGone(),
@@ -539,62 +557,56 @@ for (const bash of BASHES) {
       assert.equal(debugged.stdout, '')
       assert.equal(
         debugged.stderr,
-        'Codebook ended the script at line 7: its debugger did not answer.\n',
+        'Codebook sent the script SIGTERM at line 7: its debugger did not answer.\n',
       )
     },
   )
 
-  for (const { what, trap, exitCode } of [
-    { what: 'sets no trap', trap: ':', exitCode: 143 },
-    { what: 'ignores SIGTERM', trap: "trap '' TERM", exitCode: 152 },
-    { what: 'only handles SIGTERM', trap: 'trap : TERM', exitCode: 143 },
-  ])
-    // Only the subshell ended, and the script went on with an empty text, unwatched, while the message said that it had ended.
-    test(
-      `${bash.label} ends the whole script when its debugger went away at a pause in a subshell of one that ${what}`,
-      {
-        skip: bash.skip,
-      },
-      async (context) => {
-        // Arrange
-        const script = await folderWith({
-          'run.sh': [
-            '#!/bin/bash',
-            'part() {',
-            '  echo row',
-            '}',
-            trap,
-            'text=$(part)',
-            'touch after-the-end',
-            '',
-          ].join('\n'),
-        })
-        context.after(() => script.dispose())
-        context.mock.method(
-          PausedBashShell.prototype,
-          'goOn',
-          async function (this: PausedBashShell) {
-            Reflect.get(this, 'socket').destroy()
-          },
-        )
+  // Only the subshell ended, and the script went on with an empty text, unwatched, while the message said that it had ended.
+  test(
+    `${bash.label} ends the whole script when its debugger went away at a pause in a subshell`,
+    {
+      skip: bash.skip,
+    },
+    async (context) => {
+      // Arrange
+      const script = await folderWith({
+        'run.sh': [
+          '#!/bin/bash',
+          'part() {',
+          '  echo row',
+          '}',
+          'text=$(part)',
+          'touch after-the-end',
+          '',
+        ].join('\n'),
+      })
+      context.after(() => script.dispose())
+      context.mock.method(
+        PausedBashShell.prototype,
+        'goOn',
+        async function (this: PausedBashShell) {
+          Reflect.get(this, 'socket').destroy()
+        },
+      )
 
-        // Act
-        const debugged = await runUnderDebugger({
-          bash: bash.path,
-          folder: script.folder,
-          script: 'run.sh',
-          breakpoints: { 'run.sh': [3] },
-        })
+      // Act
+      const debugged = await runUnderDebugger({
+        bash: bash.path,
+        folder: script.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+      })
 
-        // Assert
-        assert.equal(existsSync(script.at('after-the-end')), false)
-        assert.equal(debugged.exitCode, exitCode)
-        assert.equal(
-          debugged.stderr,
-          'Codebook ended the script at line 3: its debugger did not answer.\n',
-        )
-      },
-    )
+      // Assert
+      assert.equal(existsSync(script.at('after-the-end')), false)
+      assert.equal(debugged.exitCode, 143)
+      assert.equal(
+        debugged.stderr,
+        'Codebook sent the script SIGTERM at line 3: its debugger did not answer.\n',
+      )
+    },
+  )
 
   // Without its debugger the script would run to its end with no pause, and with all its effects.
   test(

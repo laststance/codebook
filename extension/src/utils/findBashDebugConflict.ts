@@ -82,6 +82,10 @@ const REFUSED_TEXTS: ReadonlyArray<
     'changes to POSIX mode',
   ],
   [/extdebug/, DEBUGGER_MODE],
+  [
+    /\b(?:declare|typeset|local)\s+-\w*n\w*\s+(?:LINENO|BASH_COMMAND)\b/,
+    'makes a name reference of a variable the debugger reads before every command',
+  ],
   [/\benable\s+(?:-\w+\s+)*-\w*n/, BUILTINS_OFF],
   [/\bfunction\s+builtin\b|\bbuiltin\s*\(\s*\)/, BUILTIN_REPLACED],
 ]

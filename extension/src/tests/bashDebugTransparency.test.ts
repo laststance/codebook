@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
+import { BASH_DEBUG_HELPER } from '../bashDebugHelperPath'
 import { scanBashLines } from '../utils/scanBashLines'
 
 import {
@@ -213,6 +215,7 @@ const SCRIPTS: ReadonlyArray<{
       '. ./lib.sh',
       'env | grep -c codebook',
       'env | grep -c "^one="',
+      'export -p | grep -c codebook; declare -x | grep -c codebook',
       'set +a',
       'bash -c "echo inner \\$one"',
     ],
@@ -353,6 +356,69 @@ const SCRIPTS: ReadonlyArray<{
     ],
   },
   {
+    // Bash 3.2 forgets the first commands of a pipeline when the debugger starts a process before the last one.
+    what: 'ends at a pipeline over rows with a comment in it, after a background job, under set -eo pipefail',
+    lines: [
+      'true &',
+      'wait',
+      'trap "echo left" EXIT',
+      'false | true; echo "${PIPESTATUS[*]}"',
+      'set -eo pipefail',
+      'false |',
+      '  # nothing here',
+      '',
+      '  true',
+      'echo never',
+    ],
+  },
+  {
+    // Their values are emptied for a moment while Bash lists the locals.
+    what: 'keeps secrets in references, read-only variables, numbers and texts with blanks',
+    lines: [
+      'other="a value" i=0 list=(p q r s)',
+      'keep() {',
+      '  declare -n token=other 2>/dev/null',
+      "  declare -n next_token='list[i++]' 2>/dev/null",
+      '  local -r fixed_secret=x',
+      '  local -i session=4',
+      '  local pass=" a  b " cookie',
+      '  echo "$other ${token-} $fixed_secret $session $pass ${cookie-unset}"',
+      '}',
+      'keep; echo "$other $i ${list[*]}"',
+      'gather() {',
+      '  local -i session=4',
+      '  local pass=" a  b " cookie',
+      '  echo "$session $pass ${cookie-unset}"',
+      '}',
+      'gather',
+    ],
+  },
+  {
+    // The line that asks for the places of functions ends with a slash.
+    what: 'reads a file of functions while IFS is a slash and a blank',
+    lines: [
+      'IFS=" /"',
+      '. ./lib.sh',
+      'hello x',
+      'IFS=/; . ./lib.sh',
+      'hello y',
+    ],
+    files: { 'lib.sh': 'hello() {\n  echo "hello $1"\n}\n' },
+  },
+  {
+    // To read such a variable runs what stands in the brackets.
+    what: 'makes references of variables that Bash keeps',
+    lines: [
+      'i=0; a=(zero one two)',
+      'unset BASH_SUBSHELL BASHPID FUNCNAME',
+      "declare -n BASH_SUBSHELL='a[i++]' BASHPID='a[i++]' FUNCNAME='a[i++]'",
+      'say() { echo "$1 $i"; }',
+      'say one',
+      '(say two)',
+      'echo "$i"',
+    ],
+  },
+  {
     what: 'uses getopts, shift, select-free loops and a here-document',
     lines: [
       'set -- -a -b value rest',
@@ -466,3 +532,24 @@ for (const bash of BASHES)
       },
     )
   }
+
+// Every process the debugger started inside its trap cost a script something: Bash 3.2 forgot the pipeline it was building, and with that its exit codes.
+test('the half of the debugger that runs in the script starts no process', () => {
+  // Arrange
+  const rows = readFileSync(BASH_DEBUG_HELPER, 'utf8')
+    .split('\n')
+    .filter((row) => !/^\s*#/.test(row))
+  /** `$( … )`, backticks, `<( … )`, `( … )`, a pipeline, a background job, and a program by its path. */
+  const STARTS_PROCESS =
+    /\$\((?!\()|`|[<>]\(|(?:^\s*|[;&|{]\s*)\((?!\()|[^|"')*]\s\|\s|[^&>]\s&\s*(?:$|;)|\/(?:usr|bin)\//
+
+  // Act
+  const starting = rows.filter((row) => STARTS_PROCESS.test(row))
+
+  // Assert
+  assert.ok(rows.length > 200)
+  assert.deepEqual(starting, [])
+  assert.equal(STARTS_PROCESS.test('  x=$(builtin pwd)'), true)
+  assert.equal(STARTS_PROCESS.test('  (builtin set -e)'), true)
+  assert.equal(STARTS_PROCESS.test('  builtin trap -p | read'), true)
+})

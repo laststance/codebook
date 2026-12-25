@@ -91,7 +91,7 @@ export class BashStopValues {
 
   constructor(
     private readonly shell: PausedBashShell,
-    /** The names Codebook gave the script in its environment. */
+    /** The exported names the script began with. */
     inheritedNames: readonly string[],
     private readonly sanitize: (text: string) => string,
   ) {
@@ -100,12 +100,13 @@ export class BashStopValues {
 
   /**
    * The parts of the Variables view of the paused frame, in their order; the first one stands open. The replay records the ones that are not folded.
-   * @returns Outside a function the script's own variables come first, in a function its locals and arguments. `Locals` is left out when there are none.
+   * @returns Outside a function the script's own variables come first, in a function its locals and arguments. `Locals` is left out when there are none; when they cannot be told from the others, all variables stand open.
    * @example (await values.scopes()).map(({ name }) => name) // => ['Script variables', 'Arguments', 'Shell', 'Environment']
    */
   async scopes(): Promise<BashScope[]> {
     const isInFunction = this.isInFunction()
-    const hasLocals = (await this.shell.locals()).length > 0
+    const known = isInFunction ? await this.shell.locals() : []
+    const hasLocals = known !== undefined && known.length > 0
     const others = (name: string, isFolded: boolean): BashScope => ({
       name,
       isFolded,
@@ -114,14 +115,16 @@ export class BashStopValues {
     const locals: BashScope = {
       name: 'Locals',
       isFolded: false,
-      read: async () => this.readAll(await this.shell.locals()),
+      read: () => this.readAll(known ?? []),
     }
     return [
       ...(isInFunction ? [] : [others('Script variables', false)]),
       ...(hasLocals ? [locals] : []),
       { name: 'Arguments', isFolded: false, read: () => this.arguments() },
       { name: 'Shell', isFolded: false, read: () => this.state() },
-      ...(isInFunction ? [others('Globals and Callers', true)] : []),
+      ...(isInFunction
+        ? [others('Globals and Callers', known !== undefined)]
+        : []),
       { name: 'Environment', isFolded: true, read: () => this.environment() },
     ]
   }
@@ -152,7 +155,7 @@ export class BashStopValues {
       },
       folder === undefined ? notSet('PWD') : this.shownText('PWD', folder),
       this.shownText('BASH_COMMAND', command),
-      subshell === undefined
+      subshell === ''
         ? notSet('BASH_SUBSHELL')
         : this.shownText('BASH_SUBSHELL', subshell),
       ...this.place(),
@@ -197,10 +200,15 @@ export class BashStopValues {
     }
   }
 
+  /** The names of the running function's own variables, as far as they are known. */
+  private async locals(): Promise<string[]> {
+    return (this.isInFunction() && (await this.shell.locals())) || []
+  }
+
   /** Every other variable of the script, up to a bound that it names; a calling function's locals stand among them, because Bash does not keep them apart. */
   private async globals(): Promise<ShownBashVariable[]> {
     const { all } = await this.shell.names()
-    const locals = new Set(await this.shell.locals())
+    const locals = new Set(await this.locals())
     const names = all.filter(
       (name) =>
         !locals.has(name) &&
@@ -260,7 +268,7 @@ export class BashStopValues {
     key: string | undefined,
     path: string,
   ): Promise<BashInspection> {
-    const isLocal = (await this.shell.locals()).includes(name)
+    const isLocal = (await this.locals()).includes(name)
     // A local hides Bash's own variable of its name.
     const reported = isLocal ? undefined : this.reported(name)
     if (reported) return withKey(reported, key, path)

@@ -10,8 +10,6 @@ import {
   EXTENSION_BUILD_TREE_POLL_MS,
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
-import { listGroupMembers } from './utils/listGroupMembers'
-import type { BashEndingWay } from './utils/readBashTraps'
 import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
 
@@ -33,9 +31,6 @@ type BashProcessOwner = {
   onEnd(end: BashProcessEnd): void
 }
 
-/** The exit code of a script that ended because it was asked to, as `SIGTERM` gives it. */
-const ASKED_TO_END_EXIT_CODE = 128 + osConstants.signals.SIGTERM
-
 /** The exit code a shell would give for a process a signal ended. */
 function exitCodeOf(
   code: number | null,
@@ -43,15 +38,6 @@ function exitCodeOf(
 ): number {
   if (code !== null) return code
   return signal ? 128 + osConstants.signals[signal] : 1
-}
-
-/** Sends a signal to a process that may have ended meanwhile. */
-function sendQuietly(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(pid, signal)
-  } catch {
-    // It ended meanwhile.
-  }
 }
 
 /**
@@ -62,7 +48,7 @@ function sendQuietly(pid: number, signal: NodeJS.Signals): void {
  *
  * @example
  * const script = new BashScriptProcess(child, pid, { isPaused: () => false, onEnd: (end) => tell(end) })
- * if (script.beginEnd()) void script.sendEnd('term') // SIGTERM now, SIGKILL after BASH_END_DEADLINE_MS; then onEnd({ exitCode: 143, wasAskedToEnd: true, … })
+ * script.askToEnd() // SIGTERM now, SIGKILL after BASH_END_DEADLINE_MS; then onEnd({ exitCode: 143, wasAskedToEnd: true, … })
  */
 export class BashScriptProcess {
   private readonly group: ReturnType<typeof watchBuildTree>
@@ -83,52 +69,22 @@ export class BashScriptProcess {
       pollMs: EXTENSION_BUILD_TREE_POLL_MS,
     })
     child.once('exit', (code, signal) => {
-      // The signal that ends a script which ignores or handles SIGTERM.
-      const isOurs = this.wasAskedToEnd && signal === 'SIGXCPU'
-      void this.settle(
-        isOurs ? ASKED_TO_END_EXIT_CODE : exitCodeOf(code, signal),
-      )
+      void this.settle(exitCodeOf(code, signal))
     })
   }
 
   /**
-   * Notes that the script is asked to end, once; a later call changes nothing. It is killed after {@link BASH_END_DEADLINE_MS}.
-   * @returns Whether it is to be sent its end now ({@link BashScriptProcess.sendEnd}).
+   * Asks the script to end, once, as `kill -TERM` to its process group does; what is left of it after {@link BASH_END_DEADLINE_MS} is killed.
+   * @returns Whether it was asked now.
    */
-  beginEnd(): boolean {
+  askToEnd(): boolean {
     if (this.wasAskedToEnd || this.isSettled) return false
     // A script that ended by itself is not interrupted by a late request, unless a job of it still waits at a breakpoint.
     if (this.hasExited() && !this.owner.isPaused()) return false
     this.wasAskedToEnd = true
+    this.signal('SIGTERM')
     this.deadline = setTimeout(() => this.kill(), BASH_END_DEADLINE_MS)
     return true
-  }
-
-  /**
-   * Sends the script its end.
-   * @param way - How its own shell is ended from outside; `alone` when it ends by itself and a signal would cut its `EXIT` trap: it was told to at a pause, or that trap runs. What else runs is ended after it.
-   * @returns Resolves once the signals are sent; a shell that waits for the debugger must not go on before.
-   */
-  async sendEnd(way: BashEndingWay | 'alone'): Promise<void> {
-    if (way === 'alone') return
-    if (way === 'term' || this.hasExited()) this.signal('SIGTERM')
-    // Everything the script starts ignores SIGTERM as it does.
-    else if (way === 'cpu') sendGroupSignal(this.pid, 'SIGXCPU')
-    else if (way === 'both') await this.endBesideItsHandler()
-    else {
-      // The debugger's handler for this one ends the script behind its own handler for SIGTERM.
-      sendQuietly(this.pid, 'SIGVTALRM')
-      this.signal('SIGTERM')
-    }
-  }
-
-  /** Ends the script's own shell at once, so that its `EXIT` trap runs and its handler for `SIGTERM` does not cut into it, and everything it started by `SIGTERM`. */
-  private async endBesideItsHandler(): Promise<void> {
-    const members = await listGroupMembers(this.pid)
-    if (this.hasExited()) return
-    sendQuietly(this.pid, 'SIGXCPU')
-    for (const member of members)
-      if (member !== this.pid) sendQuietly(member, 'SIGTERM')
   }
 
   /** Ends everything of the script at once. */
@@ -161,10 +117,13 @@ export class BashScriptProcess {
     await this.lastOutput()
     while (this.owner.isPaused() && !this.wasAskedToEnd)
       await delay(EXTENSION_BUILD_TREE_POLL_MS)
-    // What the script left running in its group ends with it.
-    const isGroupGone =
-      (await this.isGoneAfter('SIGTERM', BASH_LEFTOVER_TERM_WAIT_MS)) ||
-      (await this.isGoneAfter('SIGKILL', BASH_LEFTOVER_KILL_WAIT_MS))
+    // What the script left running in its group ends with it; one that was asked to end has its time.
+    const isGroupGone = this.wasAskedToEnd
+      ? await this.isGoneWithin(
+          BASH_END_DEADLINE_MS + BASH_LEFTOVER_KILL_WAIT_MS,
+        )
+      : (await this.isGoneAfter('SIGTERM', BASH_LEFTOVER_TERM_WAIT_MS)) ||
+        (await this.isGoneAfter('SIGKILL', BASH_LEFTOVER_KILL_WAIT_MS))
     clearTimeout(this.deadline)
     this.isSettled = true
     const { wasAskedToEnd, wasKilled } = this
@@ -193,6 +152,10 @@ export class BashScriptProcess {
   ): Promise<boolean> {
     if (this.group.isTreeGone()) return true
     this.signal(signal)
+    return this.isGoneWithin(waitMs)
+  }
+
+  private async isGoneWithin(waitMs: number): Promise<boolean> {
     const until = performance.now() + waitMs
     while (!this.group.isTreeGone()) {
       if (performance.now() >= until) return false

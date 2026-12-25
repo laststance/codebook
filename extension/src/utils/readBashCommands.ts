@@ -17,8 +17,6 @@ export type BashCommand = {
   redirections: string
   /** Whether it stands inside a `$( … )`, backticks or `<( … )` of another command. */
   isNested: boolean
-  /** Whether a `|` stands before it. */
-  isPiped: boolean
 }
 
 /** Words that stand before a command of their own. */
@@ -74,8 +72,6 @@ class BashCommandReader {
   /** How many `case` are open in the current `$( … )`; the bracket behind a pattern does not end it. */
   private openCases = 0
   private hereDocuments: Array<{ end: string; isIndented: boolean }> = []
-  /** Whether a `|` was read behind the last command. */
-  private isPiped = false
   /** Whether a quote or a bracket was still open at the end. */
   isBroken = false
 
@@ -161,8 +157,6 @@ class BashCommandReader {
     this.endCommand()
     const isDouble = character === this.at(1) && /[&|]/.test(character)
     const operator = isDouble ? character + character : character
-    // `|&` is one sign, and the next command may stand on the next line.
-    this.isPiped = operator === '|' || (this.isPiped && /[&\n]/.test(operator))
     if (!/[;\n]/.test(operator)) this.forms.push(operator)
     this.position += operator.length
     if (character === '\n') this.skipHereDocuments()
@@ -573,8 +567,6 @@ class BashCommandReader {
   private readNested(opening: string, end: ')' | '`'): void {
     const { words, word, forms, openCases, redirections, hereRedirections } =
       this
-    const { isPiped } = this
-    this.isPiped = false
     this.words = []
     this.redirections = ''
     this.hereRedirections = ''
@@ -593,7 +585,6 @@ class BashCommandReader {
     this.hereRedirections = hereRedirections
     this.forms = forms
     this.openCases = openCases
-    this.isPiped = isPiped
     // Newer versions of Bash print these commands their own way, so their form counts, not their spelling.
     this.add('$()', '', `${opening}${inner}${end}`)
   }
@@ -630,14 +621,7 @@ class BashCommandReader {
     this.redirections = ''
     this.hereRedirections = ''
     if (words.length === 0 && redirections === '') return
-    const { isPiped } = this
-    this.isPiped = false
-    this.commands.push({
-      words,
-      redirections,
-      isNested: this.depth > 0,
-      isPiped,
-    })
+    this.commands.push({ words, redirections, isNested: this.depth > 0 })
     const own = ownWords(words)
     const keywords = words.slice(0, words.length - own.length)
     this.forms.push(...keywords.map(({ form }) => form))
@@ -688,19 +672,6 @@ export function readBashCommands(text: string): {
   const reader = new BashCommandReader(text)
   const commands = reader.read()
   return { commands, isBroken: reader.isBroken }
-}
-
-/**
- * Gives the name of a command: its first word behind keywords such as `if` and `!`.
- * Called by {@link BashBreakpoints} to look for a command in a pipeline.
- * @param command - The command as {@link readBashCommands} gives it.
- * @returns The word as it is written; `undefined` for keywords or a redirection alone.
- * @example bashCommandName(readBashCommands('if grep -q x f').commands[0]) // => 'grep'
- */
-export function bashCommandName({
-  words,
-}: Pick<BashCommand, 'words'>): string | undefined {
-  return ownWords(words)[0]?.text
 }
 
 /**

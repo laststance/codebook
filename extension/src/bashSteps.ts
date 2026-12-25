@@ -1,12 +1,12 @@
 import type { BashStopDoubt } from './bashSourceReads'
-import type { BashStopReport } from './pausedBashShell'
+import type { BashStepKind, BashStopReport } from './pausedBashShell'
 
 /** A step the learner asked for, until it ends. */
 type OpenBashStep = {
   /** Why each command it came to could not be shown for certain, since the last pause it led to. */
   readonly passed: BashStopDoubt[]
-  /** Whether it already paused a shell that was started meanwhile. */
-  hasEntered: boolean
+  /** Whether a shell that was started meanwhile can still end it: only for a step into, and once. */
+  mayEnter: boolean
 }
 
 /** What a report says about steps. */
@@ -20,7 +20,7 @@ type StepReport = Pick<BashStopReport, 'step' | 'isStartedMeanwhile'>
  *
  * @example
  * const steps = new BashSteps()
- * const number = steps.begin() // the shell hears this number and names it in its reports
+ * const number = steps.begin('over') // the shell hears this number and names it in its reports
  * steps.openAt(report)?.passed.push('other-command')
  * steps.end(report)
  */
@@ -29,16 +29,16 @@ export class BashSteps {
   private lastNumber = 0
 
   /** Opens a step and gives its number. */
-  begin(): number {
+  begin(kind: BashStepKind): number {
     this.lastNumber += 1
-    this.open.set(this.lastNumber, { passed: [], hasEntered: false })
+    this.open.set(this.lastNumber, { passed: [], mayEnter: kind === 'into' })
     return this.lastNumber
   }
 
   /** The step that may end at a reported command; none when it ended, or another shell took its place. */
   openAt(report: StepReport): OpenBashStep | undefined {
     const step = this.open.get(report.step)
-    return report.isStartedMeanwhile && step?.hasEntered ? undefined : step
+    return report.isStartedMeanwhile && !step?.mayEnter ? undefined : step
   }
 
   /** Notes a pause at a reported command. In the step's own shell it ends the step and every later one: those were asked for in shells it started. */
@@ -46,7 +46,7 @@ export class BashSteps {
     if (number === 0) return
     const step = this.open.get(number)
     if (isStartedMeanwhile) {
-      if (step) step.hasEntered = true
+      if (step) step.mayEnter = false
       return
     }
     for (const other of this.open.keys())

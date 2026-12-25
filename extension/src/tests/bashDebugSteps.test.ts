@@ -454,6 +454,47 @@ for (const bash of BASHES) {
     },
   )
 
+  // Without the name of the function nobody can tell its line from the trap's text.
+  test(
+    `${bash.label}: after the script unset FUNCNAME no command of a function is shown, and the console says why`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await walk(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'unset FUNCNAME',
+            'set -E',
+            "trap 'echo error' ERR",
+            'work() {',
+            '  false',
+            '}',
+            'work || :',
+            'work',
+            'echo end',
+          ],
+        },
+        breakpoints: { 'run.sh': [2] },
+        presses: Array.from({ length: 12 }, () => 'stepIn' as const),
+      })
+
+      // Assert
+      assert.deepEqual(run.stops, [
+        'main run.sh:2',
+        'main run.sh:3',
+        'main run.sh:4',
+        // work, then the colon
+        'main run.sh:8',
+        'main run.sh:8',
+        'main run.sh:9',
+        'main run.sh:10',
+      ])
+      assert.match(run.console, /could not be shown for certain/)
+    },
+  )
+
   // The debugger counted with the text, and the script printed 1.
   test(
     `${bash.label}: a step evaluates nothing that a script keeps in BASH_SUBSHELL`,

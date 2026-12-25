@@ -604,6 +604,36 @@ for (const bash of BASHES) {
     },
   )
 
+  // Newer versions number the handler's text from 1 and name the command before it: its third row was shown as line 3, which never runs.
+  test(
+    `${bash.label}: a row of a signal's handler is not shown as the line of the same number`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'if false; then',
+            '  kill -USR1 $$',
+            'fi',
+            "trap 'x=1",
+            'y=2',
+            "echo third' USR1",
+            'kill -USR1 $$',
+            'echo end',
+          ],
+        },
+        breakpoints: { 'run.sh': [3] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [])
+      assert.equal(run.stdout, 'third\nend\n')
+    },
+  )
+
   // Bash 3.2 numbers it by the lines behind the bracket and does not say that a subshell runs it: `[[ -n first ]]` was shown as line 8.
   test(
     `${bash.label}: the code of a <( … ) of several lines is not shown as a line behind it`,

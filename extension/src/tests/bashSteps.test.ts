@@ -11,7 +11,7 @@ const started = (step: number) => ({ step, isStartedMeanwhile: true })
 test('a step pauses one of the shells it started, and still the shell it was asked in', () => {
   // Arrange
   const steps = new BashSteps()
-  const step = steps.begin()
+  const step = steps.begin('into')
 
   // Act
   steps.end(started(step))
@@ -25,9 +25,9 @@ test('a step pauses one of the shells it started, and still the shell it was ask
 test('a step that ends in its own shell ends the later ones in the shells it started', () => {
   // Arrange
   const steps = new BashSteps()
-  const step = steps.begin()
+  const step = steps.begin('into')
   steps.end(started(step))
-  const stepInSubshell = steps.begin()
+  const stepInSubshell = steps.begin('into')
 
   // Act
   steps.end(own(step))
@@ -41,9 +41,9 @@ test('a step that ends in its own shell ends the later ones in the shells it sta
 test('a step that ends in a subshell leaves the one of the shell that started it open', () => {
   // Arrange
   const steps = new BashSteps()
-  const step = steps.begin()
+  const step = steps.begin('into')
   steps.end(started(step))
-  const stepInSubshell = steps.begin()
+  const stepInSubshell = steps.begin('into')
 
   // Act
   steps.end(own(stepInSubshell))
@@ -55,8 +55,8 @@ test('a step that ends in a subshell leaves the one of the shell that started it
 test('Continue ends every step', () => {
   // Arrange
   const steps = new BashSteps()
-  const step = steps.begin()
-  const next = steps.begin()
+  const step = steps.begin('into')
+  const next = steps.begin('into')
 
   // Act
   steps.cancel()

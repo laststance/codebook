@@ -227,6 +227,23 @@ test('a trap or an option is found however the script writes it', async (context
   ])
 })
 
+// The debugger reads the two before every command, and each time it would run what stands in the brackets.
+test('a script that makes a name reference of LINENO or BASH_COMMAND is refused with the text', async (context) => {
+  // Act
+  const answers = await Promise.all(
+    ["declare -n LINENO='a[i++]'", 'local -rn BASH_COMMAND=other'].map((line) =>
+      plan(context, { run: `#!/bin/bash\n${line}\n` }),
+    ),
+  )
+
+  // Assert
+  for (const answer of answers)
+    assert.match(
+      String(answer),
+      /"run" line 2 holds the text .*, and Codebook cannot rule out that it makes a name reference of a variable the debugger reads before every command\./,
+    )
+})
+
 // Refusing ordinary traps and options would keep most scripts out.
 test('ordinary traps and options, and a comment about a trap, are no conflict', async (context) => {
   // Act

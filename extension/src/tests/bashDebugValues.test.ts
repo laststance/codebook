@@ -76,6 +76,43 @@ function processorSecondsOf(times: string): number {
 }
 
 for (const bash of BASHES) {
+  // Cursor adds variables of its own to every process Codebook starts. They stood first among the script's own.
+  test(
+    `${bash.label}: a variable the editor adds to the script's environment stands under Environment`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const repository = await folderWith({
+        // Stands where Bash does, and adds a variable as the editor does.
+        editor: `#!/bin/sh\nexport EDITOR_SPAWN_CHAIN=1\nexec ${bash.path} "$@"\n`,
+        'run.sh': '#!/bin/bash\nexport mine=2\necho "$mine"\n',
+      })
+      context.after(() => repository.dispose())
+      let own: Record<string, unknown> = {}
+      let environment: Record<string, unknown> = {}
+
+      // Act
+      await runUnderDebugger({
+        bash: repository.at('editor'),
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+        async onPause(pause) {
+          own = await pause.scope('Script variables')
+          environment = await pause.scope('Environment')
+        },
+      })
+
+      // Assert
+      assert.deepEqual(own, { mine: '"2"' })
+      assert.deepEqual(environment, {
+        EDITOR_SPAWN_CHAIN: '"1"',
+        LANG: '"en_US.UTF-8"',
+        PATH: '"/usr/bin:/bin"',
+      })
+    },
+  )
+
   // The view listed two empty names and a depth where the script holds neither.
   test(
     `${bash.label}: FUNCNAME and BASH_SUBSHELL read as the script left them`,
@@ -86,23 +123,18 @@ for (const bash of BASHES) {
         bash: bash.path,
         script: [
           '#!/bin/bash',
-          'work() {',
-          '  echo "$BASH_SUBSHELL"',
-          '}',
           'unset FUNCNAME BASH_SUBSHELL',
           'BASH_SUBSHELL=mine',
-          'work',
+          'echo "$BASH_SUBSHELL"',
         ],
-        line: 3,
+        line: 4,
       })
 
       // Assert
       const shell = scopes.find(({ name }) => name === 'Shell')?.variables ?? {}
       assert.equal(shell.FUNCNAME, '[not set]')
       assert.equal(shell.BASH_SUBSHELL, '"mine"')
-      assert.deepEqual(run.stacks, [
-        ['(name not known) run.sh:3', 'main run.sh:7'],
-      ])
+      assert.deepEqual(run.stacks, [['main run.sh:4']])
       assert.equal(run.stdout, 'mine\n')
     },
   )

@@ -14,7 +14,7 @@ import { sha256 } from './runtimeSupport/utils/sha256'
 import { compareBashCommand } from './utils/compareBashCommand'
 import { describeBashLine } from './utils/describeBashLine'
 import { shellKindOfPath } from './utils/isShellSource'
-import { bashCommandName, readBashCommands } from './utils/readBashCommands'
+import { bashCommandForm, readBashCommands } from './utils/readBashCommands'
 import { type BashLine, scanBashLines } from './utils/scanBashLines'
 
 /** One breakpoint as it stands in its file. */
@@ -55,6 +55,9 @@ export type BashDecline = {
   doubt: BashStopDoubt
 }
 
+/** The outermost frame's name; also when the script unset `FUNCNAME`. */
+const MAIN = 'main'
+
 /** Doubts that leave open whether the line ran at all. */
 const MAY_BE_ELSEWHERE: ReadonlySet<BashStopDoubt> = new Set([
   'read-unseen',
@@ -93,8 +96,38 @@ function mayRepeatLines({
   return hasEvaluated || mayRunHandlers || !isScriptShell
 }
 
-/** A row whose pipeline goes on below it, comment or not. */
-const ENDS_IN_PIPE = /(?<!\|)\|&?\s*(?:#.*)?$/
+/** Whether the `EXIT` trap holds the very command. Bash runs the trap's text under the number of the line the script ended on. */
+function standsInExitTrap({
+  command,
+  exitHandler = '',
+}: BashStopReport): boolean {
+  const withoutBlanks = (text: string): string => text.replaceAll(/\s+/g, '')
+  return withoutBlanks(exitHandler).includes(withoutBlanks(command))
+}
+
+/**
+ * Whether a report fits another place beside the line it names. Bash 4 and later numbers a handler's text from 1 and goes on naming the command before it; an `ERR` handler, and in 3.2 the first assignment of any, keeps that command's line too. Without `FUNCNAME` nobody knows which function runs.
+ */
+function fitsTwoPlaces({
+  major,
+  line,
+  frames,
+  hasTraps,
+  isRepeated,
+  trapHandlers,
+}: BashStopReport): boolean {
+  const isInHandlerRows =
+    major > 3 &&
+    trapHandlers.some((handler) => line <= handler.split('\n').length)
+  const isNameless = frames.length > 1 && frames[0]?.name === undefined
+  return isNameless || (hasTraps && isRepeated) || isInHandlerRows
+}
+
+/** The one form of a command as Bash prints it. */
+function formOf(printed: string): string {
+  const command = readBashCommands(printed).commands.at(-1)
+  return command ? bashCommandForm(command) : ''
+}
 
 /** The start of a function's definition, in either spelling. */
 const FUNCTION_HEADER = /^\s*(?:function\s+([^\s()]+)|([^\s()=$'"]+)\s*\(\s*\))/
@@ -105,59 +138,13 @@ function functionDefinedOn(row: string): string | undefined {
   return header?.[1] ?? header?.[2]
 }
 
-/** The words of a piece of Bash, without its comments. */
-function wordsOf(text: string): string {
-  const { commands } = readBashCommands(text)
-  return commands
-    .map(({ words }) => words.map((word) => word.text).join(' '))
-    .join('\n')
-}
-
-/** Whether a text names a function; code in a sourced file runs as `source`, which is written `.` too. A script that unset `FUNCNAME` leaves no name to look for. */
+/** Whether a text names a function; code in a sourced file runs as `source`, which is written `.` too. */
 function namesFunction(text: string, name: string | undefined): boolean {
   if (name === undefined) return false
-  const words = wordsOf(text)
   return (
-    words.split(/[^\w.:+-]+/).includes(name) ||
-    (name === 'source' && /(?:^|[\s;&|({])\.\s/.test(words))
+    text.split(/[^\w.:+-]+/).includes(name) ||
+    (name === 'source' && /(?:^|[\s;&|({])\.\s/.test(text))
   )
-}
-
-/** Whether a row holds a command whose name is the value of a variable, so that it may call any function. */
-function callsByValue(row: string): boolean {
-  return readBashCommands(row).commands.some((command) =>
-    bashCommandName(command)?.includes('$'),
-  )
-}
-
-/** The name of the command Bash prints; those of its `$( … )` stand before it. */
-function nameOfLast(printed: string): string | undefined {
-  const command = readBashCommands(printed).commands.at(-1)
-  return command && bashCommandName(command)
-}
-
-/** Whether the shell itself says that an `EXIT` or `ERR` trap runs. */
-function isTrapSeen({ exitTrap, isInErrTrap }: BashStopReport): boolean {
-  return exitTrap !== undefined || isInErrTrap
-}
-
-/** Whether the shell stands in the text of an `EXIT` or `ERR` trap itself, not in a function the trap called: Bash numbers that text by lines of the script on which other commands stand, and names the command before it. */
-function isTrapText(report: BashStopReport, isInHandler: boolean): boolean {
-  return isTrapSeen(report) && !isInHandler
-}
-
-/** Whether a trap handler can have called a function: one that the shell says runs, or one for a signal, of which it cannot say it. */
-function mayBeCalledByTrap(report: BashStopReport): boolean {
-  return report.exitTrap !== undefined || report.mayRunHandlers
-}
-
-/** The name the editor shows for a frame, 0 being the innermost; the outermost one is the script itself. */
-function shownName(
-  { frames }: Pick<BashStopReport, 'frames'>,
-  index: number,
-): string {
-  const isScript = index === frames.length - 1
-  return frames[index]?.name ?? (isScript ? 'main' : '(name not known)')
 }
 
 /** The real path of an existing file. */
@@ -293,11 +280,7 @@ export class BashBreakpoints {
     if (!this.isTextRead(file, files))
       return [{ path, line, doubt: 'text-changed' }]
     const { frames, isInHandler } = this.callersOf(report, files)
-    if (this.isFunctionEntry(path, report)) return []
-    if (
-      isTrapText(report, isInHandler) ||
-      !this.isItsCommand(placed, path, report, isInHandler)
-    )
+    if (!this.isItsCommand(placed, path, report, isInHandler))
       return placed.command === undefined
         ? [{ path, line, doubt: 'other-command' }]
         : []
@@ -306,7 +289,7 @@ export class BashBreakpoints {
       path,
       line,
       // A command of several lines is shown where it begins.
-      frames: [{ name: shownName(report, 0), line, path }, ...frames],
+      frames: [{ name: top.name ?? MAIN, line, path }, ...frames],
     }
   }
 
@@ -331,7 +314,7 @@ export class BashBreakpoints {
     const { frames, isInHandler } = this.callersOf(report, files)
     const line = this.lineOfStep(path, report, isInHandler)
     if (line !== undefined)
-      return [{ name: shownName(report, 0), line, path }, ...frames]
+      return [{ name: top.name ?? MAIN, line, path }, ...frames]
     return this.beginsFunction(path, report.line, top.name)
       ? undefined
       : { doubt: 'other-command' }
@@ -344,7 +327,7 @@ export class BashBreakpoints {
     isInHandler: boolean,
   ): number | undefined {
     const place = this.commandAround(path, report.line)
-    if (!place || isTrapText(report, isInHandler)) return undefined
+    if (!place || fitsTwoPlaces(report)) return undefined
     const isCertain =
       this.standsOn(place, path, report) ||
       this.isInterrupted(path, report, isInHandler)
@@ -352,56 +335,51 @@ export class BashBreakpoints {
   }
 
   /**
-   * Says whether a subshell may have been started by the script's running `EXIT` trap although it does not know it: in Bash 4 and later a `( … )` forgets it. The text of the trap is numbered from line 1, where a script has its first line, never a command.
-   * Called by {@link BashDebugServer} when it has to end the script.
-   * @param report - What the subshell reported.
-   * @param exitHandler - The script's `EXIT` trap.
-   * @example breakpoints.mayBeInExitTrap(report, '( rm -r "$work" )') // => true, at a pause inside these brackets
+   * Fills in what Bash 3.2 does not tell: whether a shell is the script's own or that of a `<( … )`. The commands of the latter stand inside its brackets.
+   * Called by {@link BashDebugServer} for every report.
+   * @param report - What the shell reported; it keeps an answer that Bash gave, and stays open when both fit.
+   * @example breakpoints.settleShell(report) // report.isScriptShell === false, at `part` in `read -r x < <(part)`
    */
-  mayBeInExitTrap(
-    { frames, line, isScriptShell, exitTrap }: BashStopReport,
-    exitHandler: string,
-  ): boolean {
-    const ofScript = frames.length > 1 ? (frames.at(-1)?.line ?? 0) : line
-    return (
-      !isScriptShell &&
-      exitTrap === undefined &&
-      exitHandler !== '' &&
-      ofScript <= exitHandler.split('\n').length
-    )
+  settleShell(report: BashStopReport): void {
+    const own = report.isScriptShell ?? this.isOutsideBrackets(report)
+    report.isScriptShell = own
+    if (report.isStartedMeanwhile === undefined && own !== undefined)
+      report.isStartedMeanwhile = !own
   }
 
-  /**
-   * Says whether the command about to run can stand behind the first one of a pipeline. Bash 3.2 reports it before it has started the whole pipeline.
-   * Called by {@link BashDebugServer}, which then asks the shell for nothing that costs a process.
-   * @param report - What the shell reported.
-   * @returns `true` in doubt.
-   * @example breakpoints.mayStandInPipe(report) // => true, at `sort` in `ls | sort`
-   */
-  mayStandInPipe(report: BashStopReport): boolean {
-    const [top] = report.frames
-    const file = top && this.fileOf(report, top)
-    if (!file || 'doubt' in file) return true
-    const text = this.pipelineAround(file.path, report.line)
-    if (text === undefined) return true
-    const written = readBashCommands(text)
-    const name = nameOfLast(report.command)
-    return (
-      written.isBroken ||
-      written.commands.some(
-        (command) => command.isPiped && bashCommandName(command) === name,
-      )
+  private isOutsideBrackets(report: BashStopReport): boolean | undefined {
+    const places = report.frames.map((frame, index) =>
+      this.sidesOf(report, frame, index),
     )
+    if (places.some((sides) => sides.size !== 1)) return undefined
+    return places.every((sides) => sides.has('outside'))
   }
 
-  /** The rows of the command a line belongs to, from the first one of its pipeline on. */
-  private pipelineAround(path: string, line: number): string | undefined {
-    const around = this.commandAround(path, line)
-    if (!around) return undefined
-    const rows = this.sourceOf(path)?.rows ?? []
-    let begin = around.firstLine - 1
-    while (begin > 0 && ENDS_IN_PIPE.test(rows[begin - 1] ?? '')) begin -= 1
-    return rows.slice(begin, around.lastLine).join('\n')
+  /** Where the command of a frame stands on its line: outside the brackets of a `<( … )`, inside them, or both; nowhere when the line holds no such command. */
+  private sidesOf(
+    report: BashStopReport,
+    frame: BashStopReport['frames'][number],
+    index: number,
+  ): Set<'inside' | 'outside'> {
+    const file = this.fileOf(report, frame)
+    if ('doubt' in file) return new Set()
+    const rows = this.sourceOf(file.path)?.rows ?? []
+    if (!rows.some((row) => /[<>]\(/.test(row))) return new Set(['outside'])
+    const line = index === 0 ? report.line : frame.line
+    const around = this.commandAround(file.path, line)
+    const text = around
+      ? rows.slice(around.firstLine - 1, around.lastLine).join('\n')
+      : ''
+    const called = report.frames[index - 1]?.name
+    const isSought = (form: string): boolean =>
+      index === 0
+        ? form === formOf(report.command)
+        : form.split(' ')[0] === called
+    return new Set(
+      readBashCommands(text)
+        .commands.filter((command) => isSought(bashCommandForm(command)))
+        .map(({ isNested }) => (isNested ? 'inside' : 'outside')),
+    )
   }
 
   /** Whether Bash reports the entry of a function, under the command that called it, on a line that holds the call too: `say() { echo hi; }; say`. */
@@ -464,8 +442,7 @@ export class BashBreakpoints {
     const callers = report.frames.slice(1)
     let isInHandler = false
     const frames = callers.map((caller, index): LocatedBashFrame => {
-      const { line } = caller
-      const name = shownName(report, index + 1)
+      const { name = MAIN, line } = caller
       const called = report.frames[index]?.name
       const own = this.fileOf(report, caller)
       const path = 'doubt' in own || !files.holds(own) ? undefined : own.path
@@ -502,20 +479,23 @@ export class BashBreakpoints {
     )
   }
 
-  /** Whether a trap handler called a function: a trap runs, or a handler names the function, and the line that seems to call it does not. */
+  /** Whether a function runs because a trap handler names it: the line that seems to call it does not. */
   private isHandlerCall(
-    report: BashStopReport,
+    { trapHandlers, command }: BashStopReport,
     name: string | undefined,
     line: number,
     path: string | undefined,
   ): boolean {
-    if (!mayBeCalledByTrap(report)) return false
     const names = (text: string): boolean => namesFunction(text, name)
-    const isOfTrap =
-      isTrapSeen(report) || [...report.traps.values()].some(names)
     const row =
       path === undefined ? undefined : this.sourceOf(path)?.rows[line - 1]
-    return isOfTrap && (row === undefined || !(names(row) || callsByValue(row)))
+    if (row === undefined) return trapHandlers.some(names)
+    // Bash hides an ERR handler from the function it calls, but the failing command stands on the calling line.
+    return (
+      !names(row) &&
+      (trapHandlers.some(names) ||
+        compareBashCommand(command, [row]) === 'same')
+    )
   }
 
   /** Whether the command a line belongs to names the function it seems to call. Else Bash may have numbered other code by this line: that of an `eval`, of a trap handler, or of a `$( … )` of several lines. */
@@ -536,14 +516,15 @@ export class BashBreakpoints {
   /** Whether a function stands around a line of the file: the definition nearest above the line is its own, and no trap handler defines another one of that name. */
   private standsIn(
     path: string,
-    { line, frames, traps }: BashStopReport,
+    line: number,
+    name: string | undefined,
+    trapHandlers: readonly string[],
   ): boolean {
-    const name = frames[0]?.name
     const source = this.sourceOf(path)
     const above = source?.rows
       .slice(0, line)
       .filter((_, index) => source.lines?.[index]?.kind !== 'inside')
-    const isOfHandler = [...traps.values()].some((handler) =>
+    const isOfHandler = trapHandlers.some((handler) =>
       handler.split(/[\n;]/).some((row) => functionDefinedOn(row) === name),
     )
     return (
@@ -590,6 +571,8 @@ export class BashBreakpoints {
     report: BashStopReport,
     isInHandler: boolean,
   ): boolean {
+    if (fitsTwoPlaces(report) || this.isFunctionEntry(path, report))
+      return false
     if (placed.command === undefined && this.standsOn(placed, path, report))
       placed.command = report.command
     return (
@@ -604,7 +587,12 @@ export class BashBreakpoints {
     report: BashStopReport,
     isInHandler: boolean,
   ): boolean {
-    return isInHandler && !report.hasEvaluated && this.standsIn(path, report)
+    const [top] = report.frames
+    return (
+      isInHandler &&
+      !report.hasEvaluated &&
+      this.standsIn(path, report.line, top?.name, report.trapHandlers)
+    )
   }
 
   /** Two spellings that cannot be compared are the same command only while Bash cannot have numbered other code by the lines of this file. */
@@ -618,8 +606,7 @@ export class BashBreakpoints {
       report.command,
       rows.slice(firstLine - 1, lastLine),
     )
-    return (
-      compared === 'same' || (compared === 'unknown' && !mayRepeatLines(report))
-    )
+    if (compared !== 'unknown') return compared === 'same'
+    return !mayRepeatLines(report) && !standsInExitTrap(report)
   }
 }

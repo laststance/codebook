@@ -63,7 +63,8 @@ export function markedLines(path: string, mark = 'stop'): number[] {
     .flatMap((line, index) => (line.includes(`# @${mark}`) ? [index + 1] : []))
 }
 
-const ENVIRONMENT = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
+/** What a script gets from its environment. */
+export const SCRIPT_ENVIRONMENT = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
 
 /** What a script gave: both outputs and its end. */
 export type BashResult = { exitCode: number; stdout: string; stderr: string }
@@ -82,7 +83,7 @@ export function runPlainly(options: {
       [options.script, ...(options.args ?? [])],
       {
         cwd: options.folder,
-        env: { ...ENVIRONMENT, ...options.env },
+        env: { ...SCRIPT_ENVIRONMENT, ...options.env },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
@@ -260,7 +261,7 @@ export async function runUnderDebugger(options: {
   await request('launch', {
     args: options.args ?? [],
     cwd: options.folder,
-    env: { ...ENVIRONMENT, ...options.env },
+    env: { ...SCRIPT_ENVIRONMENT, ...options.env },
   })
   for (const [name, lines] of Object.entries(options.breakpoints)) {
     const body = await request<DebugProtocol.SetBreakpointsResponse['body']>(

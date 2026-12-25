@@ -216,8 +216,10 @@ export class BashSourceReads {
   }
 
   private pathOf(name: string, folder: string): string | undefined {
-    if (!isAbsolute(name) && folder === '') return undefined
-    const path = realPathOf(resolve(folder, name))
+    // A name such as ../lib.sh starts from the folder itself, not from a link to it.
+    const base = isAbsolute(folder) ? realPathOf(folder) : undefined
+    if (!isAbsolute(name) && base === undefined) return undefined
+    const path = realPathOf(resolve(base ?? '', name))
     return path === undefined || NO_REPOSITORY_FILE.test(path)
       ? undefined
       : path

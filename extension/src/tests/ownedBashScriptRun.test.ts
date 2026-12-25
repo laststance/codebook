@@ -589,7 +589,7 @@ test('a script that is killed in its EXIT trap keeps what the trap printed, and 
   await run.stop()
 
   // Assert
-  assert.deepEqual(heard.output, ['begun\n'])
+  assert.deepEqual(heard.output, ['working\n', 'begun\n'])
   assert.equal(run.view().state, 'stopped')
   assert.equal(run.view().exitTrap, 'unconfirmed')
 })

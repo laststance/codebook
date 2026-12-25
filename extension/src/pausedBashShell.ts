@@ -1,7 +1,11 @@
 import type { Socket } from 'node:net'
 
-import { BASH_DEBUG_CONNECTION_LIMIT_BYTES } from './constants'
-import { type BashTraps, readBashTraps } from './utils/readBashTraps'
+import {
+  BASH_DEBUG_CONNECTION_LIMIT_BYTES,
+  BASH_FUNCTION_NAME_MAX_CHARS,
+} from './constants'
+import { isSecretName } from './utils/isSecretName'
+import { readBashLocals } from './utils/readBashLocals'
 
 /** One frame of a paused script, innermost first, as Bash names it; without a name when the script unset `FUNCNAME`. */
 type BashReportedFrame = {
@@ -10,31 +14,25 @@ type BashReportedFrame = {
   line: number
 }
 
-/** What the shell itself says about a trap that runs, whatever its handler is called. */
-type BashRunningTrap = {
-  /** Whose `EXIT` trap runs: the script's own, in this shell or in one this shell was started by, or that of a subshell. */
-  exitTrap: 'script' | 'subshell' | undefined
-  /** Whether an `ERR` trap runs. */
-  isInErrTrap: boolean
-  /** Whether the shell could not find it out, or did not try ({@link PausedBashShell.learnItself}). */
-  isTrapUnknown: boolean
-}
-
 /** How the learner goes on from a pause: into the next command that runs, over the functions it calls, or out of the running function or file. */
 export type BashStepKind = 'into' | 'over' | 'out'
 
 /** What a shell tells when it reaches a line Codebook asked for, or a command at which a step may end. */
-export type BashStopReport = BashRunningTrap & {
+export type BashStopReport = {
+  /** The first number of the version of Bash. */
+  major: number
   /** The numbers {@link BashSourceReads} gave to the files this shell, and the shells it came from, have read. */
   fileReports: number[]
   /** The number of the step that may end at this command; 0 for none. */
   step: number
-  /** Whether that step was asked for in another shell, which started this one meanwhile: a subshell, a part of a pipeline, a background job. */
-  isStartedMeanwhile: boolean
-  /** `BASH_SUBSHELL`: how many subshells deep Bash says it runs, or what the script keeps in it; `undefined` when the script unset it. Bash 3.2 does not count the shell of a `<( … )`. */
-  subshell: string | undefined
-  /** Whether it is the script's own shell, which ends the script when it exits, not one the script started; `undefined` when that is not known. */
+  /** Whether that step was asked for in another shell, which started this one meanwhile: a subshell, a part of a pipeline, a background job; `undefined` when Bash 3.2 does not tell. */
+  isStartedMeanwhile: boolean | undefined
+  /** Whether it is the script's own shell, not one the script started; `undefined` when Bash 3.2 does not tell. */
   isScriptShell: boolean | undefined
+  /** Whether the command before was the same, on the same line and as deep. */
+  isRepeated: boolean
+  /** `BASH_SUBSHELL`, whatever the script keeps in it; empty when it is unset. Bash 3.2 does not count the shell of a `<( … )`. */
+  subshell: string
   /** `$?` before the line. */
   status: string
   /** `LINENO`; 0 when the script unset it, whatever it keeps in it now. */
@@ -49,10 +47,14 @@ export type BashStopReport = BashRunningTrap & {
   frames: BashReportedFrame[]
   /** `$0`: the name the script was started under. */
   scriptName: string
-  /** `PWD`; `undefined` when the script unset it. */
+  /** `PWD`; `undefined` when it is unset or empty. */
   folder: string | undefined
-  /** The script's trap handlers by signal, as it wrote them; Bash 3.2 lists none in a `( … )`. */
-  traps: BashTraps
+  /** The script's trap handlers, as it wrote them. */
+  trapHandlers: string[]
+  /** The one of them that runs at the script's end; also while it runs. */
+  exitHandler: string | undefined
+  /** Whether the script has set any trap. */
+  hasTraps: boolean
   /** Whether a trap handler for a signal or an error can have run by now, or runs. Bash may not name its commands, so nobody saw what it read. */
   mayRunHandlers: boolean
   /** Whether the script has run an `eval`, or a command that can have been one: Bash numbers its code by lines of the file. */
@@ -65,7 +67,7 @@ export type BashFileReport = {
   fileReports: number[]
   /** The file's name when Bash stands inside it; else empty: no file was read, or one without a command of its own. */
   entered: string
-  /** The shell's folder, which a relative name starts from; empty when that folder was removed. */
+  /** The shell's folder, which a relative name starts from; empty when `PWD` does not lead there. */
   folder: string
   /** Every function of the shell as `name line file`; empty when {@link BashFileReport.entered} says the name. */
   functions: string
@@ -167,14 +169,22 @@ async function reportNumbers(fields: BashFieldReader): Promise<number[]> {
   return (await fields.next()).split(' ').filter(Boolean).map(Number)
 }
 
-/** Reads the letters the shell names a running trap by. */
-function runningTrapOf(letters: string): BashRunningTrap {
-  const ofSubshell = letters.includes('s') ? 'subshell' : undefined
-  return {
-    exitTrap: letters.includes('x') ? 'script' : ofSubshell,
-    isInErrTrap: letters.includes('e'),
-    isTrapUnknown: letters.includes('?'),
-  }
+/** One row of `trap -p`: the handler in single quotes, then its signal. */
+const TRAP_ROW = /^trap -- '((?:[^']|'\\'')*)' (\S+)$/gm
+
+/** The handlers `trap -p` lists, without the debugger's own. */
+function trapHandlersOf(list: string): string[] {
+  return [...list.matchAll(TRAP_ROW)].flatMap(([, handler = '', signal]) =>
+    signal === 'DEBUG' ? [] : [handler],
+  )
+}
+
+/** The handler for `EXIT` in the list `trap -p` prints. */
+function exitHandlerOf(list: string): string | undefined {
+  const row = [...list.matchAll(TRAP_ROW)].find(
+    ([, , signal]) => signal === 'EXIT',
+  )
+  return row?.[1]?.replaceAll(String.raw`'\''`, "'")
 }
 
 /** `trap 'one handler' EXIT`; with another signal before it, the handler may run at any time. */
@@ -184,11 +194,14 @@ const EXIT_TRAP =
 /**
  * Says whether a handler for a signal or an error can have run. One for `EXIT` alone runs when everything else is over, so it does not count.
  * @param noted - The `trap` commands the shell saw, one per row; `any` for one that is not for `EXIT` alone.
- * @param traps - The handlers that are set now.
+ * @param list - What `trap -p` prints now.
  */
-function runsHandlers(noted: string, traps: BashTraps): boolean {
+function runsHandlers(noted: string, list: string): boolean {
+  const signals = [...list.matchAll(TRAP_ROW)].flatMap(([, handler, signal]) =>
+    handler === '' ? [] : signal,
+  )
   return (
-    [...traps].some(([signal, handler]) => handler && signal !== 'EXIT') ||
+    signals.some((signal) => signal !== 'EXIT' && signal !== 'DEBUG') ||
     noted
       .split(/\n(?=trap |any$)/)
       .filter(Boolean)
@@ -196,40 +209,12 @@ function runsHandlers(noted: string, traps: BashTraps): boolean {
   )
 }
 
-/** What a shell says about itself: whose it is, and which trap it runs. */
-async function readItself(
+/** Yes, no, or `?` for what Bash 3.2 does not tell. */
+async function readAnswer(
   fields: BashFieldReader,
-): Promise<BashRunningTrap & Pick<BashStopReport, 'isScriptShell'>> {
-  const isScript = await fields.next()
-  return {
-    isScriptShell: isScript === '?' ? undefined : isScript === '1',
-    ...runningTrapOf(await fields.next()),
-  }
-}
-
-/** A variable the script may have unset: whether it is set, then its text. */
-async function optionalText(
-  fields: BashFieldReader,
-): Promise<string | undefined> {
-  const isSet = (await fields.next()) !== ''
-  const text = await fields.next()
-  return isSet ? text : undefined
-}
-
-/** The paused stack, innermost frame first. */
-async function readFrames(
-  fields: BashFieldReader,
-): Promise<BashReportedFrame[]> {
-  const hasNames = (await fields.next()) !== ''
-  const frameCount = await fields.count()
-  const frames: BashReportedFrame[] = []
-  while (frames.length < frameCount) {
-    const name = await fields.next()
-    const source = await fields.next()
-    const line = await fields.count()
-    frames.push({ name: hasNames ? name : undefined, source, line })
-  }
-  return frames
+): Promise<boolean | undefined> {
+  const answer = await fields.next()
+  return answer === '?' ? undefined : answer === '1'
 }
 
 /**
@@ -243,28 +228,39 @@ async function readFrames(
 export async function readBashStopReport(
   fields: BashFieldReader,
 ): Promise<BashStopReport> {
+  const major = await fields.count()
   const fileReports = await reportNumbers(fields)
   const handlers = await fields.next()
   const hasEvaluated = (await fields.next()) !== ''
   const step = await fields.count()
-  const isStartedMeanwhile = (await fields.count()) === 1
-  const itself = await readItself(fields)
-  const subshell = await optionalText(fields)
+  const isStartedMeanwhile = await readAnswer(fields)
+  const isScriptShell = await readAnswer(fields)
+  const isRepeated = (await fields.count()) === 1
+  const subshell = await fields.next()
   const status = await fields.next()
   const line = await fields.count()
   const command = await fields.next()
   const pipeStatus = await fields.list(await fields.count())
   const argCount = await fields.count()
   const args = await fields.list(await fields.count())
-  const frames = await readFrames(fields)
+  const frames: BashReportedFrame[] = []
+  const frameCount = await fields.count()
+  while (frames.length < frameCount) {
+    const name = await fields.next()
+    const source = await fields.next()
+    const line = await fields.count()
+    frames.push({ name: name || undefined, source, line })
+  }
   const scriptName = await fields.next()
-  const folder = await optionalText(fields)
-  const traps = readBashTraps(await fields.next())
+  const folder = await fields.next()
+  const traps = await fields.next()
   return {
-    ...itself,
+    major,
     fileReports,
     step,
     isStartedMeanwhile,
+    isScriptShell,
+    isRepeated,
     subshell,
     status,
     line,
@@ -274,8 +270,10 @@ export async function readBashStopReport(
     args,
     frames,
     scriptName,
-    folder,
-    traps,
+    folder: folder || undefined,
+    trapHandlers: trapHandlersOf(traps),
+    exitHandler: exitHandlerOf(traps),
+    hasTraps: handlers !== '' || trapHandlersOf(traps).length > 0,
     mayRunHandlers: runsHandlers(handlers, traps),
     hasEvaluated,
   }
@@ -285,18 +283,24 @@ export async function readBashStopReport(
  * Reads the report a shell sends after it may have read a file.
  * Called by {@link BashDebugServer} once the secret was compared.
  * @param fields - The connection's fields.
+ * @param ask - Sends the shell a line; it is asked where its functions stand when no file has a command of its own.
  * @returns The report.
  * @throws When the shell goes away.
- * @example (await readBashFileReport(fields)).entered // => './lib.sh'
+ * @example (await readBashFileReport(fields, ask)).entered // => './lib.sh'
  */
 export async function readBashFileReport(
   fields: BashFieldReader,
+  ask: (line: string) => void,
 ): Promise<BashFileReport> {
   const fileReports = await reportNumbers(fields)
   const entered = await fields.next()
-  // `pwd -P` ends its line; a folder's own name may hold a line end.
-  const folder = (await fields.next()).replace(/\n$/, '')
-  return { fileReports, entered, folder, functions: await fields.next() }
+  const folder = await fields.next()
+  const names = namesOf(await fields.next()).filter(
+    (name) => name.length < BASH_FUNCTION_NAME_MAX_CHARS,
+  )
+  if (names.length > 0) ask(`places ${names.join(' ')} `)
+  const functions = names.length > 0 ? await fields.next() : ''
+  return { fileReports, entered, folder, functions }
 }
 
 /** The non-empty lines of a list of names, the debugger's own left out. */
@@ -316,9 +320,7 @@ function namesOf(list: string): string[] {
 export class PausedBashShell {
   private lastQuestion: Promise<unknown> = Promise.resolve()
   private knownNames?: Promise<BashNames>
-  private knownLocals?: Promise<string[]>
-  /** Whether a question may cost the shell a process: not while Bash 3.2 may be building a pipeline, which would lose its exit codes. */
-  mayStartProcess = true
+  private knownLocals?: Promise<string[] | undefined>
 
   constructor(
     private readonly socket: Socket,
@@ -335,27 +337,26 @@ export class PausedBashShell {
     return this.knownNames
   }
 
-  /** Has the shell find out what its report leaves open, where that may cost it a process. */
-  async learnItself(): Promise<void> {
-    const { isScriptShell, isTrapUnknown } = this.report
-    if (
-      !this.mayStartProcess ||
-      (isScriptShell !== undefined && !isTrapUnknown)
-    )
-      return
-    Object.assign(
-      this.report,
-      await this.ask('self', () => readItself(this.fields)),
-    )
+  /**
+   * The names of the running function's own variables. Bash prints them only with their values, so the shell empties every variable with a secret name for that moment.
+   * @returns `undefined` when one of those cannot be emptied, or when the list cannot be read; none outside a function.
+   */
+  locals(): Promise<string[] | undefined> {
+    this.knownLocals ??= this.askLocals()
+    return this.knownLocals
   }
 
-  /** The names of the running function's own variables; none outside a function, or where the shell cannot tell them from the others. Their values stay in the shell. */
-  locals(): Promise<string[]> {
-    if (!this.mayStartProcess) return Promise.resolve([])
-    this.knownLocals ??= this.ask('locals', async () =>
-      namesOf(await this.fields.next()),
+  private async askLocals(): Promise<string[] | undefined> {
+    const { all, arrays } = await this.names()
+    const secrets = all.filter(
+      (name) => isSecretName(name) && !/PWD$/.test(name),
     )
-    return this.knownLocals
+    if (secrets.some((name) => arrays.has(name))) return undefined
+    const [list = '', isMasked] = await this.ask(
+      ['locals', ...secrets].join(' '),
+      () => this.fields.list(2),
+    )
+    return isMasked === '1' ? readBashLocals(list, new Set(all)) : undefined
   }
 
   /**
@@ -415,6 +416,11 @@ export class PausedBashShell {
     return this.answer(`step ${kind} ${number} ${lines}`)
   }
 
+  /** Settles once no question is open. */
+  async settled(): Promise<void> {
+    await this.lastQuestion
+  }
+
   /** Lets a step go on that cannot end at this command. */
   keepStepping(lines: string): Promise<void> {
     return this.answer(`again ${lines}`)
@@ -423,10 +429,5 @@ export class PausedBashShell {
   private async answer(text: string): Promise<void> {
     await this.lastQuestion
     this.socket.end(`${text}/\n`)
-  }
-
-  /** Ends the shell with exit code 143, as a `SIGTERM` would; its `EXIT` trap runs. */
-  end(): void {
-    this.socket.end('end/\n')
   }
 }
