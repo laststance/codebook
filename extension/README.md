@@ -606,7 +606,7 @@ pnpm --dir extension build
 code --new-window --extensionDevelopmentPath="$PWD/extension" /Users/ryotamurakami/repository/nextjs-dashboard
 ```
 
-Use `cursor` in place of `code` for the other host. Configure `codebook.nodeExecutable` and `codebook.chromeExecutable` if the defaults do not resolve. When Chrome does not tell its version in time on a busy machine, `codebook_status` says that Chrome is installed and that no setting is wrong; a start asks Chrome once more before it refuses. On macOS Codebook reads the version from Chrome's application bundle and starts no Chrome for it. The target application stays in its own repository; extension builds and packages contain no validation application.
+Use `cursor` in place of `code` for the other host. Configure `codebook.nodeExecutable` and `codebook.chromeExecutable` if the defaults do not resolve. When Chrome does not tell its version in time on a busy machine, `codebook_status` says that Chrome is installed and that no setting is wrong; a start asks Chrome once more before it refuses. A Chrome file that lacks the permission to run is named with that reason. On macOS Codebook reads the version from Chrome's application bundle and starts no Chrome for it. The target application stays in its own repository; extension builds and packages contain no validation application.
 
 Run **Codebook: Set Up AI Chat**, then use `/codebook` in the editor's standard chat. For an external MCP client, run **Codebook: Start Agent Server** and **Codebook: Copy Agent Connection**. Keep its private connection descriptor and bearer outside chat, screenshots and published evidence. Reconnect after server restart.
 
