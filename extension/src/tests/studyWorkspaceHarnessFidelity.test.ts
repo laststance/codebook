@@ -618,3 +618,114 @@ test('the fake editor merges the main editor’s removed group into its first gr
     await harness.close()
   }
 })
+
+// Value: protects=layout tests with a column that is itself split: the fake newGroupLeft takes no width such a column needs, as VS Code's split view does; fails_when=every sibling is taken down to the minimum of one group (220 px), so the split column of two groups ends at 280 px and a test reads sizes no editor shows; why_new=Issue 436 comment (hosted review of PR 437); seam=useNativeLayout with a nested pair of columns; no_claim=the pixel rounding of a real grid
+test('the fake editor takes no width a split column needs when a new group opens at the left', async () => {
+  // Arrange: a column of 400 px and one of 500 px whose lower row holds two groups side by side.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({
+      orientation: 0,
+      groups: [
+        { size: 400 },
+        {
+          size: 500,
+          groups: [
+            { size: 400 },
+            { size: 400, groups: [{ size: 250 }, { size: 250 }] },
+          ],
+        },
+      ],
+    })
+    harness.activateEditorGroup(1)
+
+    // Act
+    await harness.editor.commands.executeCommand(
+      'workbench.action.newGroupLeft',
+    )
+
+    // Assert: 220 px for the new group, and the two groups side by side keep 2 × 220 px.
+    const { groups } = harness.editorLayout() as { groups: { size: number }[] }
+    assert.deepEqual(
+      groups.map((column) => column.size),
+      [220, 240, 440],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=tests of Cursor's stop files beside a floating window: the fake newGroupRight splits the main editor's one group; fails_when=the floating window's group counts as a group of the main editor and the fake refuses the command; why_new=Issue 436 comment (hosted review of PR 437); seam=addFloatingEditorWindow; no_claim=a main editor of several groups, which the model refuses
+test('the fake editor splits the main editor’s only group to the right beside a floating window', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.addFloatingEditorWindow(['notes.ts'])
+    harness.activateEditorGroup(1)
+
+    // Act
+    await harness.editor.commands.executeCommand(
+      'workbench.action.newGroupRight',
+    )
+
+    // Assert
+    assert.deepEqual(
+      harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
+      [['actions.ts'], [], ['notes.ts']],
+    )
+    assert.deepEqual(harness.editorLayout(), {
+      orientation: 0,
+      groups: [{ size: 550 }, { size: 550 }],
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=output terminal tests around a locked column: a terminal that a locked only group sends beside it adds its column to the layout too, and closing it works after the editor gave its tab another object; fails_when=the tab model shows two columns while a layout read answers one, or the disposed terminal's tab stays because the fake looks for the first Tab object; why_new=Issue 436 comment (hosted review of PR 437); seam=createTerminal and rebuildTabObjectsNow of the fake; no_claim=a real terminal's process
+test('the fake editor gives a terminal beside a locked only group a column in the layout, and closes its tab after the tab objects were made anew', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.groups[0]!.locked = true
+
+    // Act
+    const terminal = harness.editor.window.createTerminal({
+      name: 'zsh',
+      pty: {
+        onDidWrite: () => ({ dispose: (): void => {} }),
+        open: () => {},
+        close: () => {},
+      },
+      location: { viewColumn: 1, preserveFocus: true },
+    })
+
+    // Assert
+    assert.deepEqual(
+      harness.groups.map((group) => group.tabs.map((tab) => tab.label)),
+      [['actions.ts'], ['zsh']],
+    )
+    assert.deepEqual(harness.editorLayout(), {
+      orientation: 0,
+      groups: [{ size: 550 }, { size: 550 }],
+    })
+
+    // Act
+    harness.rebuildTabObjectsNow()
+    terminal.dispose()
+
+    // Assert
+    assert.deepEqual(
+      harness.groups.flatMap((group) => group.tabs.map((tab) => tab.label)),
+      ['actions.ts'],
+    )
+  } finally {
+    await harness.close()
+  }
+})

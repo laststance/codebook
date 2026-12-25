@@ -1970,9 +1970,11 @@ export async function workspaceHarness(
           : GROUP_MINIMUM_PX.width
     // Both editors' split view sizes the split the first group stands in along the insertion axis; a grid in proportions keeps halving the first leaf.
     if (pixelSplit) {
+      const stacksRows = targetOrientation === 1
       const [added, ...kept] = sizesAfterNewGroupBefore(
         pixelSplit.map(layoutSize),
         minimumPx,
+        pixelSplit.map((node) => minimumAlong(node, stacksRows, !stacksRows)),
       )
       pixelSplit.splice(
         0,
@@ -2352,31 +2354,39 @@ export async function workspaceHarness(
   /**
    * Sizes siblings after `workbench.action.newGroupLeft` or `workbench.action.newGroupAbove` inserts a group before the first one, as VS Code 1.140.0's split view does with its default `workbench.editor.splitSizing` ("auto"): siblings within 2 px of each other are distributed evenly; otherwise the new group takes half of the first sibling (clamped to at least `minimumPx`) and the missing span is taken from the last sibling backward, each giving only what it has above `minimumPx`.
    * @param siblings - The widths or heights of the existing siblings along the split axis before insertion.
-   * @param minimumPx - The axis minimum (220 px horizontally, 70 px vertically).
+   * @param minimumPx - The axis minimum of the new group (220 px horizontally, 70 px vertically).
+   * @param siblingMinimums - The axis minimum of each existing sibling ({@link minimumAlong}); a sibling that is a split of columns needs the sum of theirs.
    * @returns The sibling sizes after insertion, the new group first.
    * @example
-   * sizesAfterNewGroupBefore([343, 344], 70) // => [229, 229, 229]
-   * sizesAfterNewGroupBefore([524, 163], 70) // => [262, 355, 70]
+   * sizesAfterNewGroupBefore([343, 344], 70, [70, 70]) // => [229, 229, 229]
+   * sizesAfterNewGroupBefore([524, 163], 70, [70, 70]) // => [262, 355, 70]
+   * sizesAfterNewGroupBefore([400, 500], 220, [220, 440]) // => [220, 240, 440]
    */
   function sizesAfterNewGroupBefore(
     siblings: readonly number[],
     minimumPx: number,
+    siblingMinimums: readonly number[],
   ): number[] {
-    const total = siblings.reduce((sum, size) => sum + size, 0)
-    // Siblings that are distributed already stay distributed, the new one among them.
-    if (Math.max(...siblings) - Math.min(...siblings) <= 2) {
-      const even = Math.floor(total / (siblings.length + 1))
-      return [
-        total - even * siblings.length,
-        ...Array.from({ length: siblings.length }, () => even),
-      ]
-    }
-    const insertedSize = Math.max(minimumPx, siblings[0]! / 2)
-    const sized = [insertedSize, ...siblings]
-    let missing = insertedSize
+    const total = siblings.reduce((sum, size) => sum + size, 0),
+      minimums = [minimumPx, ...siblingMinimums],
+      isDistributed = Math.max(...siblings) - Math.min(...siblings) <= 2,
+      even = Math.floor(total / (siblings.length + 1))
+    // Siblings that are distributed already stay distributed, the new one among them; otherwise the new group takes half of the first.
+    const sized = isDistributed
+      ? [
+          total - even * siblings.length,
+          ...siblings.map((_size, index) =>
+            Math.max(even, siblingMinimums[index]!),
+          ),
+        ]
+      : [Math.max(minimumPx, siblings[0]! / 2), ...siblings]
+    let missing = sized.reduce((sum, size) => sum + size, 0) - total
     // From the last sibling back to the new one, each gives only what it has above its axis minimum.
     for (let index = sized.length - 1; index >= 0 && missing > 0; index--) {
-      const given = Math.max(0, Math.min(missing, sized[index]! - minimumPx))
+      const given = Math.max(
+        0,
+        Math.min(missing, sized[index]! - minimums[index]!),
+      )
       sized[index]! -= given
       missing -= given
     }
@@ -3251,29 +3261,11 @@ export async function workspaceHarness(
     )
   }
   /**
-   * Adds the empty main-editor group beside (right or below) the active group, as `workbench.action.newGroupRight` / `workbench.action.newGroupBelow` does with the main editor holding the keyboard: the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. Preserves pixel splits when the sole group carries a measured span along `targetOrientation`.
-   * @example insertNativeGroupBesideActiveGroup(0) // column 2 is the new empty group; the Agent part's group moves to column 3
+   * Splits the layout of a main editor of one group into two equal ones; asked by {@link insertNativeGroupBesideActiveGroup} and by a terminal that a locked only group sends beside it.
+   * @param targetOrientation - `0` for two columns, `1` for two rows.
+   * @example splitSoleGroupInLayout(0) // { groups: [{ size: 1100 }] } => { orientation: 0, groups: [{ size: 550 }, { size: 550 }] }
    */
-  function insertNativeGroupBesideActiveGroup(
-    targetOrientation: 0 | 1 = 0,
-  ): void {
-    // The command acts on the active part's active group: a chat that is still the active part would get the group.
-    assert.equal(Boolean(separateEditorPart?.lastActive), false)
-    const mainGroups = groups.filter(
-      (group) => group !== separateEditorPart?.group,
-    )
-    assert.equal(
-      mainGroups.length,
-      1,
-      'the model of newGroupRight/newGroupBelow splits a main editor of one group only',
-    )
-    const column = activeTabGroup.viewColumn + 1
-    for (const group of groups)
-      if (group.viewColumn >= column) group.viewColumn++
-    for (const current of panels)
-      current.viewColumn = groups.find((group) =>
-        group.tabs.includes(current.nativeTab),
-      )?.viewColumn
+  function splitSoleGroupInLayout(targetOrientation: 0 | 1): void {
     const currentLayout = editorLayout as
       { orientation?: number; groups?: { size?: number }[] } | undefined
     const soleSize =
@@ -3290,6 +3282,29 @@ export async function workspaceHarness(
           ? [{ size: soleSize / 2 }, { size: soleSize / 2 }]
           : [{ size: 0.5 }, { size: 0.5 }],
     }
+  }
+  /**
+   * Adds the empty main-editor group beside (right or below) the active group, as `workbench.action.newGroupRight` / `workbench.action.newGroupBelow` does with the main editor holding the keyboard: the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. Preserves pixel splits when the sole group carries a measured span along `targetOrientation`.
+   * @example insertNativeGroupBesideActiveGroup(0) // column 2 is the new empty group; the Agent part's group moves to column 3
+   */
+  function insertNativeGroupBesideActiveGroup(
+    targetOrientation: 0 | 1 = 0,
+  ): void {
+    // The command acts on the active part's active group: a chat that is still the active part would get the group.
+    assert.equal(Boolean(separateEditorPart?.lastActive), false)
+    assert.equal(
+      groups.filter(isMainEditorGroup).length,
+      1,
+      'the model of newGroupRight/newGroupBelow splits a main editor of one group only',
+    )
+    const column = activeTabGroup.viewColumn + 1
+    for (const group of groups)
+      if (group.viewColumn >= column) group.viewColumn++
+    for (const current of panels)
+      current.viewColumn = groups.find((group) =>
+        group.tabs.includes(current.nativeTab),
+      )?.viewColumn
+    splitSoleGroupInLayout(targetOrientation)
     const created: (typeof groups)[number] = { viewColumn: column, tabs: [] }
     groups.push(created)
     groups.sort((left, right) => left.viewColumn - right.viewColumn)
@@ -5778,28 +5793,32 @@ export async function workspaceHarness(
           location?: { viewColumn?: number; preserveFocus?: boolean }
           isTransient?: boolean
         }) => {
-          const isMainGroup = (group: (typeof groups)[number]): boolean =>
-            group !== separateEditorPart?.group &&
-            !floatingEditorWindow?.groups.includes(group)
           const requestedColumn = options.location?.viewColumn
           const requestedGroup =
             requestedColumn === undefined
               ? undefined
               : groups.find(
                   (group) =>
-                    isMainGroup(group) && group.viewColumn === requestedColumn,
+                    isMainEditorGroup(group) &&
+                    group.viewColumn === requestedColumn,
                 )
           // Match real VS Code/Cursor locked-group behavior: an editor terminal requested into a locked main group redirects to another unlocked main group, or opens a new unlocked main group beside it if every main group is locked.
           const lockedAtOpen = Boolean(requestedGroup?.locked)
           let targetGroup = lockedAtOpen
-            ? groups.find((group) => isMainGroup(group) && !group.locked)
+            ? groups.find((group) => isMainEditorGroup(group) && !group.locked)
             : requestedGroup
           let createdRedirectGroup: (typeof groups)[number] | undefined
           if (lockedAtOpen && !targetGroup && requestedGroup) {
+            assert.equal(
+              groups.filter(isMainEditorGroup).length,
+              1,
+              'the model of a terminal beside locked groups knows a main editor of one group only',
+            )
+            splitSoleGroupInLayout(0)
             const nextColumn =
               Math.max(
                 0,
-                ...groups.filter(isMainGroup).map((g) => g.viewColumn),
+                ...groups.filter(isMainEditorGroup).map((g) => g.viewColumn),
               ) + 1
             for (const group of groups)
               if (group.viewColumn >= nextColumn) group.viewColumn++
@@ -5846,13 +5865,18 @@ export async function workspaceHarness(
             if (!targetGroup) return
             const currentGroup = currentGroupOf(targetGroup)
             if (!currentGroup) return
-            const tabIndex = currentGroup.tabs.indexOf(terminalTab)
-            if (tabIndex === -1) return
-            currentGroup.tabs.splice(tabIndex, 1)
-            if (currentGroup.activeTab === terminalTab)
+            // The editor may have given the terminal another Tab object since; its input stays the same one.
+            const openTab = currentGroup.tabs.find(
+              (tab) => tab.input === terminalTab.input,
+            )
+            if (!openTab) return
+            currentGroup.tabs = currentGroup.tabs.filter(
+              (tab) => tab !== openTab,
+            )
+            if (currentGroup.activeTab === openTab)
               currentGroup.activeTab = currentGroup.tabs.at(-1)
             for (const listener of tabChangeListeners)
-              listener({ opened: [], closed: [terminalTab], changed: [] })
+              listener({ opened: [], closed: [openTab], changed: [] })
             if (
               closeDisposedPanelTabsLater &&
               currentGroup.tabs.length === 0 &&
