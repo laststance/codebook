@@ -40,6 +40,7 @@ import {
   LEARNER_SIGN_FRESH_MS,
   LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
   LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
+  LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE,
   LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   SHOW_LEARNING_SUMMARY_ACTION,
   CONTROL_RETIRING_MESSAGE_TYPES,
@@ -372,7 +373,7 @@ import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
 import { describeSwiftTestViewStatus } from './utils/describeSwiftTestViewStatus'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
-import { editorHost } from './utils/editorHost'
+import { editorHost, type EditorHost } from './utils/editorHost'
 import { editorInputState } from './utils/editorInputState'
 import { editorLayoutGroupCount } from './utils/editorLayoutGroupCount'
 import { editorSelectionState } from './utils/editorSelectionState'
@@ -807,6 +808,16 @@ type HistoryPaneMessage = Extract<
   z.infer<typeof messageSchema>,
   { type: 'history' }
 >
+
+/**
+ * What {@link StudyWorkspace.tellSummaryKeptBehindChat} tells in the editors whose side bar head offers no click on the Learning summary; an editor without an entry is told {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}.
+ * @example SUMMARY_KEPT_BEHIND_AGENT_MESSAGES.vscode // => undefined
+ */
+const SUMMARY_KEPT_BEHIND_AGENT_MESSAGES: Partial<Record<EditorHost, string>> =
+  {
+    antigravity: LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
+    devin: LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE,
+  }
 
 /** Mutable ownership record tracked across output-terminal retirement, lock repair, and delayed tab-close callbacks. */
 interface OutputTerminalRetirementState {
@@ -24258,7 +24269,7 @@ export class StudyWorkspace {
    * @param signal - Cancels an obsolete Summary entry.
    * @param revealPlayback - Reveals the bottom controls for explicit recording entry only.
    * @param preserveFocus - Reveals both native views without taking the current keyboard; an explicit Summary command keeps its default focus behavior.
-   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}; in Antigravity {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with a button that brings the summary to the front).
+   * @param keepsViewsInFront - `true` for an entry an agent asked for ({@link open} with `forAgent`): Observed moments comes to the front of the bottom panel only where it is shown already ({@link revealsObservedMoments}, row 621), and in VS Code a summary that is not shown yet stays behind the view in front of the secondary side bar, where VS Code puts its chat, because opening either container removes the element in front with the keyboard inside even when the focus is kept; the summary's document is made ready, and the learner is told once where the replay's controls wait ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}; in Antigravity and Devin Desktop a sentence of {@link SUMMARY_KEPT_BEHIND_AGENT_MESSAGES} with a button that brings the summary to the front).
    * @param isLearnersOwnEntry - Whether the entry is the learner's own replay entry (a Learning Outline click, the library's or the status bar's Open replay, the Activity Bar entry, the Recording tab), the only one that may give the summary a tab of its own in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}) and ask about it. A caller that names no entry is an action that only shows the summary (Show Learning Summary, Focus Explanation, Read Explanation, the Study pane's button) and moves nothing: the editor's showing of the view then records `shown` in the profile ({@link noteSummaryShown}) and the learner's own first replay open offers the move instead of making it (Issue 405, O9). {@link open} names the answer for every load, so the Wiki's evidence open, which keeps the agent flag off, neither moves the summary nor spends the profile's first move ({@link isLearnersOwnReplayEntry}).
    * @example await workspace.showLearningSummary() // Show Learning Summary: the summary shows and nothing moves
    * @example await workspace.showLearningSummary(signal, true, true, false, true) // the learner's Open replay of a replay that stands already
@@ -24413,25 +24424,23 @@ export class StudyWorkspace {
   /**
    * Tells the learner, once in an editor session, that the Learning summary of the replay an agent asked for waits behind the view in front of the secondary side bar, and its controls in the bottom panel's codebook tab ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}); called by {@link showLearningSummary} in place of bringing it to the front.
    *
-   * In Antigravity the sentence is {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the Agent panel's side bar head shows only the conversation's controls, so the learner has no click on the summary to be told, and the button is the route that exists. Its step ({@link showLearningSummaryFromNotice}) runs the learner's own Show Learning Summary command, not a method of this reader: the mark of this notice outlives the reader (the extension replaces it when the workspace's folders change), so a press must reach the reader the extension holds when it is pressed, which shows the summary where it stands ({@link showLearningSummary} with no entry flags: nothing moves). Every other editor keeps the first sentence and gets no button.
+   * Antigravity and Devin Desktop have sentences of their own ({@link SUMMARY_KEPT_BEHIND_AGENT_MESSAGES}) with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the head of their side bar shows only the agent's conversations and controls, so the learner has no click on the summary to be told, and the button is the route that exists. Its step ({@link showLearningSummaryFromNotice}) runs the learner's own Show Learning Summary command, not a method of this reader: the mark of this notice outlives the reader (the extension replaces it when the workspace's folders change), so a press must reach the reader the extension holds when it is pressed, which shows the summary where it stands ({@link showLearningSummary} with no entry flags: nothing moves). VS Code keeps the first sentence and gets no button.
    * @example this.tellSummaryKeptBehindChat() // after an agent's codebook_playback open in VS Code
    */
   private tellSummaryKeptBehindChat(): void {
-    if (editorHost(vscode.env) !== 'antigravity') {
+    const besideAgent =
+      SUMMARY_KEPT_BEHIND_AGENT_MESSAGES[editorHost(vscode.env)]
+    if (besideAgent === undefined) {
       tellKeyboardNoticeOnce(
         'summaryBehindChat',
         LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
       )
       return
     }
-    tellKeyboardNoticeOnce(
-      'summaryBehindChat',
-      LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE,
-      {
-        label: SHOW_LEARNING_SUMMARY_ACTION,
-        run: showLearningSummaryFromNotice,
-      },
-    )
+    tellKeyboardNoticeOnce('summaryBehindChat', besideAgent, {
+      label: SHOW_LEARNING_SUMMARY_ACTION,
+      run: showLearningSummaryFromNotice,
+    })
   }
 
   /**
