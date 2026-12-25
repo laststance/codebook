@@ -8997,7 +8997,7 @@
       "totalMs": 2
     },
     "withServedAddresses.test.js": {
-      "totalMs": 16268,
+      "totalMs": 16786,
       "tests": {
         "HTML form, button, heading, table and formatting rules keep later foreign links visible": 1,
         "a </p> or </br> leaves svg and a heading end closes an open heading of any other level, so what follows is judged where a browser reads it": 0,
@@ -9052,6 +9052,7 @@
         "browser addresses trim every C0 control and ASCII space only at their ends and keep other spaces": 0,
         "current select rules keep foreign elements, end tags, table resets and templates": 2,
         "markup a browser reads as a comment, as a style’s or a script’s text or inside a quoted value is served as written, and a link after each is still judged": 0,
+        "select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone": 690,
         "the Wiki timing worker reports a completed ordinary link through its real message channel": 195,
         "the Wiki timing worker stops a stuck ordinary-page calibration and clears its timer on exit": 0,
         "the Wiki worker can resume a descheduled turn but still stops a CPU overrun or a blocked call": 3,
@@ -9061,7 +9062,6 @@
         "the reader filters a page of more than 1 MB with a select, a noscript and an svg closed before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within six times the time of an ordinary page served the same way": 4394,
         "the reader filters a page of more than 1 MB with a select, a noscript and an svg open before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within four times the time of an ordinary page served the same way": 3488,
         "the reader filters an ordinary page of more than 1 MB within three times the time of its first half": 602,
-        "the reader reads select pairs after deep nesting within twice the time the HTML parser alone takes for them": 172,
         "the reader reads the same attributes and values as the shipped publisher in pages the publisher accepts, with comments, quoted brackets, bare values and escaped code": 3,
         "the reader serves a page of more than 1 MB built to make a pattern of its tags or its ids slow, Codebook’s addresses and the rail’s entry included, within four times the time of an ordinary page of that size": 772,
         "the reader takes the effect from an address of another scheme in exactly the attributes in which the shipped publisher refuses it": 1,

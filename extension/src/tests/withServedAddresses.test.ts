@@ -30,10 +30,10 @@ const CRAFTED_PAGE_BOUND_RATIO = 4
 const CLOSED_SVG_PAGE_BOUND_RATIO = 6
 /** How many times as long as its first half the whole {@link ORDINARY_PAGE} may take in the growth test: time that grows with the page gives about two, time that grows with its square about four. On the development host (16 CPUs, Node 24) the ratio was 1.97 to 2.29 plain and 2.01 to 2.03 under c8. */
 const ORDINARY_PAGE_GROWTH_BOUND_RATIO = 3
-/** How many times as long as the HTML parser alone the reader may take for select pairs after deep nesting. Under parse5 8.1.0 the parser alone walked the stack at each select end, so its time grew with the square of the nesting, and the reader, which keeps the mode a select was pushed in, took 0.16 to 0.18 times the parser's time (0.09 under c8); when each select start and end walked the stack to reset the mode, 2.2 times (2.9 under c8). parse5 8.1.1 finds the topmost select without a walk, so the parser alone is linear here and the reader's own work per tag shows: on the development host (16 CPUs, Node 24.22) the shortest of five runs each gave 1.33 to 1.54 times the parser's time in 24 samples (the shortest of two, 1.09 to 1.68), and a reader that walks the stack at each select would grow with the square of the nesting against a linear parser, many times the bound. The bound is the test's own failing line, twice the parser's time (Cycle 0103). */
-const SELECT_PAIRS_PARSER_BOUND_RATIO = 2
-/** How many runs of the page the select-pairs timing test times for the reader and for the parser alone, in turns ({@link shortestTimesInTurns}); the shortest of each counts, so one scheduling stall on a loaded host does not decide the ratio. */
-const SELECT_PAIRS_TIMED_RUNS = 5
+/** How many times as much as the HTML parser alone the reader may slow down when its select pairs stand under deep nesting instead of before it. A reader that walks the open elements at a select slows down with the depth, which the pinned parser (parse5 8.1.1) does not. The reader's time was compared with the parser's before, against the same bound: the reader's own work per tag alone makes that 1.5 to 2.5 times on GitHub's runners (4 CPUs, Node 24.23), whatever the nesting, so an unchanged reader failed (Issue #493). Compared with itself, that work cancels out: 504 samples on six processor models of those runners, alone, two at once and six at once, gave 0.75 to 1.36, and 20 samples of a reader that walks the open elements at each select's end 7.3 to 11.8. */
+const SELECT_PAIRS_SLOWDOWN_BOUND_RATIO = 2
+/** How many runs of each page the select-pairs timing test times, in turns ({@link shortestTimesInTurns}); the shortest of each counts. Five still caught the compiler at work in some samples on GitHub's runners (up to 2.1 against the bound of 2); ten and more stayed below 1.4. */
+const SELECT_PAIRS_TIMED_RUNS = 15
 /** How long the timing test waits for worker startup and each ordinary-page calibration before marking the remaining work unfinished, in milliseconds; a two-core CI runner under coverage takes several times as long as the development host. */
 const FILTER_DEADLINE_MS = 30_000
 /** How much worker CPU time one measured call may spend relative to its same-turn ordinary page. This exceeds the largest wall-time acceptance ratio ({@link CLOSED_SVG_PAGE_BOUND_RATIO}). The independent wall watchdog uses the larger of this budget and {@link FILTER_DEADLINE_MS}, so a descheduled or blocked worker cannot keep a test open indefinitely. */
@@ -877,22 +877,26 @@ test('the reader filters a page of more than 1 MB of select pairs after deep nes
   )
 })
 
-// Value: protects=the extension host against the reader's own cost on select pairs after deep nesting, which the HTML parser makes as long as the nesting is deep for each pair; fails_when=a select start or end sets the mode by the pinned reset, which walks the stack, so the reader takes twice as long as the parser alone or more (8.3 s against 3.2 s for 1 MB); why_new=Cycle 0046 second /ship PERF1 residual, point 7 of its brief; seam=a worker thread that times the reader and the parser alone on the same page in turns (reader, parser, reader, parser …), the shortest of five runs each after a warm-up; no_claim=the parser's own time, which only the Wiki reader's deadline bounds; timing the two in turns and comparing each one's shortest time removes a busy moment that falls on all of the reader's runs while the parser ran before or after it (Discussion 354: 34.8 ms against 10.4 ms under the parallel suite), not a load that covers every run of one side, which still fails the test
-test('the reader reads select pairs after deep nesting within twice the time the HTML parser alone takes for them', async () => {
-  // Arrange: 5,000 open elements, then 15,000 select pairs.
-  const page = '<x>'.repeat(5_000) + '<select></select>'.repeat(15_000)
+// Value: protects=the extension host against a reader whose cost per select grows with the nesting above it; fails_when=a select start or end walks the open elements, for example to find the insertion mode, so the reader slows down under deep nesting many times as much as the HTML parser does (7.3 to 11.8 times for a walk at each select's end); why_new=Cycle 0046 second /ship PERF1 residual, point 7 of its brief; seam=a worker thread that times two pages of the same characters, the select pairs under the nesting and before it, in turns (under, before, under, before …), the shortest of fifteen runs each after a warm-up, first by the reader and then by the parser alone, on the thread's own processor time, which stands still while a loaded machine runs other work; no_claim=the parser's own slowdown, which only the Wiki reader's deadline bounds, and the reader's work per tag at any depth, which the test above bounds by the ordinary page's
+test('select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone', async () => {
+  // Arrange: 5,000 elements that stay open and 15,000 select pairs, once under the open elements and once before them.
+  const nesting = '<x>'.repeat(5_000)
+  const selectPairs = '<select></select>'.repeat(15_000)
 
-  // Act: in a worker, the reader's time and the parser's time for the page, timed in turns.
+  // Act: in a worker, the processor time of the reader and of the parser for both pages, timed in turns.
   const worker = new Worker(
     `const { parentPort, workerData } = require('node:worker_threads')
 const { readHtmlStartTags } = require(workerData.reader)
 const { parse } = require(workerData.parser)
-const { shortestTimesInTurns } = require(workerData.timing)
+const { shortestTimesInTurns, threadCpuMs } = require(workerData.timing)
 const parseAlone = (html) => parse(html, { sourceCodeLocationInfo: true, scriptingEnabled: true })
 readHtmlStartTags(workerData.warmUp)
 parseAlone(workerData.warmUp)
-const { measured, baseline } = shortestTimesInTurns(() => readHtmlStartTags(workerData.page), () => parseAlone(workerData.page), workerData.runs)
-parentPort.postMessage({ reader: measured, parser: baseline })`,
+const timesOf = (read) => {
+  const { measured, baseline } = shortestTimesInTurns(() => read(workerData.underNesting), () => read(workerData.beforeNesting), workerData.runs, threadCpuMs)
+  return { underNesting: measured, beforeNesting: baseline }
+}
+parentPort.postMessage({ reader: timesOf(readHtmlStartTags), parser: timesOf(parseAlone) })`,
     {
       eval: true,
       workerData: {
@@ -900,30 +904,41 @@ parentPort.postMessage({ reader: measured, parser: baseline })`,
         parser: require.resolve('parse5'),
         timing: join(__dirname, 'utils', 'shortestTimesInTurns.js'),
         warmUp: WARM_UP_PAGE,
-        page,
+        underNesting: nesting + selectPairs,
+        beforeNesting: selectPairs + nesting,
         runs: SELECT_PAIRS_TIMED_RUNS,
       },
     },
   )
+  type SelectPairsTimes = { underNesting: number; beforeNesting: number }
   const times = await new Promise<
-    { reader: number; parser: number } | 'unfinished'
-  >((resolve) => {
+    { reader: SelectPairsTimes; parser: SelectPairsTimes } | 'unfinished'
+  >((resolve, reject) => {
     const deadline = setTimeout(() => {
       void worker.terminate().then(() => resolve('unfinished'))
     }, FILTER_DEADLINE_MS)
-    worker.once('message', (message: { reader: number; parser: number }) => {
+    worker.once('error', (error) => {
       clearTimeout(deadline)
-      void worker.terminate()
-      resolve(message)
+      reject(error)
     })
+    worker.once(
+      'message',
+      (message: { reader: SelectPairsTimes; parser: SelectPairsTimes }) => {
+        clearTimeout(deadline)
+        void worker.terminate()
+        resolve(message)
+      },
+    )
   })
 
   // Assert
   if (times === 'unfinished')
-    assert.fail('the page was not read before the deadline')
+    assert.fail('the pages were not read before the deadline')
+  const readerSlowdown = times.reader.underNesting / times.reader.beforeNesting
+  const parserSlowdown = times.parser.underNesting / times.parser.beforeNesting
   assert.ok(
-    times.reader <= SELECT_PAIRS_PARSER_BOUND_RATIO * times.parser,
-    `the reader took ${times.reader} ms and the parser alone ${times.parser} ms`,
+    readerSlowdown <= SELECT_PAIRS_SLOWDOWN_BOUND_RATIO * parserSlowdown,
+    `the nesting slowed the reader down ${readerSlowdown} times and the parser alone ${parserSlowdown} times: ${JSON.stringify(times)} ms`,
   )
 })
 

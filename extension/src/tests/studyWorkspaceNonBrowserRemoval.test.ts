@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
 
@@ -1332,6 +1332,8 @@ test('WSL hand-removal retires open replay and MCP run-resource projections even
     const serverDir =
       repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
 
+    // Opening the replay commits its first moment and writes the reader position in the background (F197): the folder is removed only after that write ended, or its new file can stand in the folder between the removal's listing and its rmdir (ENOTEMPTY).
+    await repositoryOf(wslHarness).serverHistories.settleReaderPositionWrites()
     // not cleanup: simulate learner removing the history folder by hand before polling refresh and Retry storage / refresh
     await rm(serverDir, { recursive: true, force: true })
     await wslHarness.reader['listNodeHistoryCatalog'](repositoryOf(wslHarness))
@@ -1727,6 +1729,52 @@ test('cross-profile colliding studyIds isolate learning material refreshes and e
     assert.equal(record.historyExcluded, undefined)
   } finally {
     await emptyHarness.close()
+  }
+})
+
+// protects=what a learner and an agent read of a run that ended before its first entry when a refresh of Saved studies falls into the removal of its empty history: the run is never called removed by hand; fails_when=a listing that finds the header without the journal, as the seal's own removal leaves the folder for a moment, counts as a saved replay seen in Saved studies, so the next Retry excludes the run as archive-removed; no_claim=the order in which the file system removes the folder's files
+test('a refresh of Saved studies during the removal of an empty recording never marks the run as removed by hand', async (context) => {
+  // Arrange: a server run without a request, and a refresh that runs when the seal's removal has taken the journal but not yet the header.
+  const harness = await workspaceHarness()
+  try {
+    const { record } = await startHistoryServerRun(harness, context, {
+      repository: repositoryOf(harness),
+    })
+    await harness.reader.open()
+    const historyDirectory = repositoryOf(
+      harness,
+    ).serverHistories.historyDirectory(
+      `${harness.service.instanceId}_${record.id}`,
+    )
+    const removeFolder = fsPromises.rm.bind(fsPromises)
+    let refreshesDuringTheRemoval = 0
+    context.mock.method(
+      fsPromises,
+      'rm',
+      async (...removal: Parameters<typeof removeFolder>) => {
+        // Only the seal's removal of the empty history is held; every other removal runs as it is.
+        if (removal[0] === historyDirectory) {
+          await removeFolder(join(historyDirectory, 'events.jsonl'))
+          await harness.reader['listNodeHistoryCatalog'](repositoryOf(harness))
+          refreshesDuringTheRemoval += 1
+        }
+        return removeFolder(...removal)
+      },
+    )
+
+    // Act: the run stops before any request arrives, then the learner presses Retry storage / refresh.
+    await harness.service.stop({
+      instanceId: harness.service.instanceId,
+      runId: record.id,
+    })
+    await harness.reader.action('retry')
+
+    // Assert
+    assert.equal(refreshesDuringTheRemoval, 1)
+    assert.equal(existsSync(historyDirectory), false)
+    assert.equal(record.historyExcluded, undefined)
+  } finally {
+    await harness.close()
   }
 })
 
