@@ -327,6 +327,30 @@ test('a parenthesis or quote in a heredoc inside a command substitution neither 
   ])
 })
 
+// Value: protects=commands the shell runs out of a heredoc body or a $'...' text, and the syntax check of a shell script: an unquoted heredoc runs its $(...) and backticks for any reader, `\\t` separates words, and `-n` runs nothing; fails_when=`cat <<EOF` with `$(node --test ...)` in its body runs unguarded, the same text behind a quoted delimiter is refused, or `bash -n` is refused for commands it never runs; no_claim=numeric escapes in $'...' (`\\x20`), which nobody types by mistake
+test('substitutions in an unquoted heredoc are inspected, and commands a shell only checks are not', () => {
+  assertVerdicts(true, [
+    'cat <<EOF\n$(node --test a.test.js)\nEOF',
+    'gh pr comment 1 --body-file - <<EOF\nIt\'s "$(node --test a.test.js)"\nEOF',
+    'cat <<-EOF\n\t`node --test a.test.js`\n\tEOF',
+    "bash -c $'node\\t--test a.test.js'",
+    // An array is written to be run, and `"${args[@]}"` does not show what it holds.
+    'args=(node --test a.test.js); "${args[@]}"',
+  ])
+  assertVerdicts(false, [
+    "cat <<'EOF'\n$(node --test a.test.js)\nEOF",
+    'cat <<"EOF"\n`node --test a.test.js`\nEOF',
+    'cat <<\\EOF\n$(node --test a.test.js)\nEOF',
+    'cat <<EOF\nnode --test a.test.js\n\\$(node --test a.test.js) \\`node --test a.test.js\\`\nEOF',
+    'cat <<EOF\n$(node --test --test-timeout=60000 a.test.js)\nEOF',
+    'args=(node --test --test-timeout=60000 a.test.js); "${args[@]}"',
+    "bash -n -c 'node --test a.test.js'",
+    "zsh -nc 'node --test a.test.js'",
+    "bash -n <<'EOF'\nnode --test a.test.js\nEOF",
+    'bash -n run.sh && echo "syntax ok"',
+  ])
+})
+
 // Value: protects=the guard reading Node's options as Node 24 does: a timeout is a base-10 number (0x10 is 0, which means no timeout), `_` equals `-` in option names, the last timeout counts, and --experimental-test-isolation takes a value; fails_when=a run Node starts without a timeout passes, or a timed run in either spelling is refused; no_claim=other Node major versions
 test('a timeout counts only when Node reads it as a positive number of milliseconds, in either spelling of the option', () => {
   assertVerdicts(true, [

@@ -50,6 +50,8 @@ const SHELL_VALUE_FLAGS = new Set(['--rcfile', '--init-file', '--emulate'])
 /** `-o`, `+o` and `-O`, alone or in a cluster such as `-euo`, take the next word as their value. */
 const SHELL_OPTION_NAME_FLAG = /^[-+][A-Za-z]*[oO][A-Za-z]*$/
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/
+/** `-n` reads the commands and runs none of them. */
+const SHELL_CHECK_FLAG = /^-[A-Za-z]*n[A-Za-z]*$/
 const SHELL_STDIN_FLAG = /^-[A-Za-z]*s[A-Za-z]*$/
 const STDIN_PATHS = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0'])
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
@@ -128,6 +130,8 @@ const BLANK = /[^\S\n]+/y
 /** Longest first: `<<<` is no heredoc, and the `&` of `2>&1` or `&>log` separates no commands. */
 const REDIRECTION = /&>>?\|?|<<<|<<-?|<[&>]?|>&|>>?\|?/y
 const SEPARATOR = /&&|\|\||\|&?|[;&]/y
+/** A heredoc delimiter with any quote in it, as in `<<'EOF'`: the shell then leaves the body as it is. */
+const QUOTED_DELIMITER = /[^\S\n]*[^\s;&|<>()'"\\]*['"\\]/y
 /** The descriptor written right before a redirection: `2` in `2>err.log`, `{log}` in `{log}>out.log`. */
 const REDIRECTED_DESCRIPTOR = /^(\d+|\{\w+\})$/
 
@@ -174,6 +178,8 @@ function createShellReader(text, index, depth, found, isNested) {
     word: undefined,
     /** The redirection operator whose operand is being read. */
     redirection: '',
+    /** Whether that operand is a quoted heredoc delimiter. */
+    isDelimiterQuoted: false,
     words: [],
     inputs: [],
     /** Heredocs of the current line, whose bodies start after its line break. */
@@ -222,6 +228,7 @@ function endWord(reader) {
     const heredoc = {
       delimiter: word,
       stripTabs: redirection === '<<-',
+      isQuoted: reader.isDelimiterQuoted,
       body: '',
     }
     reader.inputs.push(heredoc)
@@ -304,7 +311,13 @@ function findClosingQuote(text, start, quote) {
   return Math.min(end, text.length)
 }
 
-/** Reads `$'...'`, in which `\'` is a quote of the text and `\n` a line break. */
+/** The escapes of `$'...'` that separate words or commands. */
+const ANSI_SEPARATORS = new Map([
+  ['n', '\n'],
+  ['t', '\t'],
+])
+
+/** Reads `$'...'`, in which `\'` is a quote of the text, `\n` a line break and `\t` a tab; numeric escapes stay undecoded. */
 function readAnsiQuoted(reader) {
   const { text, index } = reader
   if (!text.startsWith("$'", index)) return false
@@ -313,7 +326,7 @@ function readAnsiQuoted(reader) {
     reader,
     text
       .slice(index + 2, end)
-      .replace(/\\([\s\S])/g, (_, ch) => (ch === 'n' ? '\n' : ch)),
+      .replace(/\\([\s\S])/g, (_, ch) => ANSI_SEPARATORS.get(ch) ?? ch),
   )
   reader.index = end + 1
   return true
@@ -325,20 +338,25 @@ function readDoubleQuoted(reader) {
   if (text[reader.index] !== '"') return false
   addToWord(reader, '')
   reader.index++
-  while (reader.index < text.length && text[reader.index] !== '"') {
-    const isRead =
-      readEscape(reader) ||
-      readBackticks(reader) ||
-      readArithmetic(reader, '$((') ||
-      readCommandSubstitution(reader, '$(', true)
-    if (isRead) continue
-    const plain =
-      matchAt(PLAIN_QUOTED_TEXT, text, reader.index) || text[reader.index]
-    addToWord(reader, plain)
-    reader.index += plain.length
-  }
+  while (reader.index < text.length && text[reader.index] !== '"')
+    readExpandedText(reader)
   reader.index++
   return true
+}
+
+/** Reads the next piece of a text in which only backslashes and substitutions are special: a double-quoted one or the body of an unquoted heredoc. */
+function readExpandedText(reader) {
+  const isRead =
+    readEscape(reader) ||
+    readBackticks(reader) ||
+    readArithmetic(reader, '$((') ||
+    readCommandSubstitution(reader, '$(', true)
+  if (isRead) return
+  const plain =
+    matchAt(PLAIN_QUOTED_TEXT, reader.text, reader.index) ||
+    reader.text[reader.index]
+  addToWord(reader, plain)
+  reader.index += plain.length
 }
 
 /** Reads a backtick command substitution, whose text is inspected as commands of its own. */
@@ -471,6 +489,8 @@ function readRedirection(reader) {
   else endWord(reader)
   reader.redirection = operator
   reader.index += operator.length
+  reader.isDelimiterQuoted =
+    matchAt(QUOTED_DELIMITER, reader.text, reader.index) !== ''
   return true
 }
 
@@ -485,7 +505,7 @@ function readLineBreak(reader) {
   return true
 }
 
-/** Reads one heredoc body up to its delimiter line, or up to the end of the text. */
+/** Reads one heredoc body up to its delimiter line, or up to the end of the text; the substitutions of an unquoted heredoc run whatever command reads it. */
 function readHeredocBody(reader, heredoc) {
   const { text } = reader
   const lines = []
@@ -499,6 +519,15 @@ function readHeredocBody(reader, heredoc) {
     lines.push(line)
   }
   heredoc.body = lines.join('\n')
+  if (heredoc.isQuoted) return
+  const body = createShellReader(
+    heredoc.body,
+    0,
+    reader.depth,
+    reader.found,
+    false,
+  )
+  while (body.index < body.text.length) readExpandedText(body)
 }
 
 /** Reads a parenthesis: a subshell, a function's `()`, the end of a `case` pattern, or the end of the substitution being read. */
@@ -787,11 +816,13 @@ function readShellOptions(args) {
 /**
  * Reads what a started shell runs.
  * @param args - The shell's arguments.
- * @returns `script`: the commands after `-c`; `readsInput`: whether it reads its commands from standard input, as a shell without `-c` and without a script file does.
+ * @returns `script`: the commands after `-c`; `readsInput`: whether it reads its commands from standard input, as a shell without `-c` and without a script file does. A shell that only checks the syntax (`-n`) runs neither.
  * @example readShellArguments(['-o', 'pipefail', '-c', 'ls']) // => { script: 'ls', readsInput: false }
  */
 function readShellArguments(args) {
   const { options, operand } = readShellOptions(args)
+  if (options.some((option) => SHELL_CHECK_FLAG.test(option)))
+    return { readsInput: false }
   if (options.some((option) => SHELL_COMMAND_FLAG.test(option)))
     return { script: operand, readsInput: false }
   return {
