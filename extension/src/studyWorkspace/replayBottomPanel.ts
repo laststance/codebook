@@ -41,8 +41,11 @@ export class ReplayBottomPanel {
 
   /** Whether the editor brought the replay's panel back after a reload, and nobody left its view since. */
   private isRestored = false
-  /** Whether {@link reveal} is showing the view now, so its first appearance is this window's replay's. */
-  private isRevealing = false
+  /**
+   * The {@link generation} the last {@link reveal} began: while it is the present one, the view's first appearance in this window is that replay's.
+   * No end is noted when the command that shows the view answers: the editor reports a view it never showed before about 20 ms later (measured in VS Code 1.151.1).
+   */
+  private revealedGeneration?: number
 
   constructor(private readonly host: ReplayBottomPanelHost) {}
 
@@ -61,12 +64,8 @@ export class ReplayBottomPanel {
     this.forget()
     const { generation } = this,
       heightBefore = await this.readFirstHeight()
-    this.isRevealing = true
-    try {
-      await show()
-    } finally {
-      this.isRevealing = false
-    }
+    this.revealedGeneration = generation
+    await show()
     if (heightBefore !== undefined) void this.prove(generation, heightBefore)
   }
 
@@ -75,7 +74,7 @@ export class ReplayBottomPanel {
    * Why no clock tells a reload's panel from a later click of the learner: a busy machine asks for the view many seconds after the reload. The kept claim ends instead with the first run or replay that finds the view hidden ({@link isStillReplays}, {@link reveal}).
    */
   noteFirstShown(): void {
-    if (this.isRevealing) return
+    if (this.revealedGeneration === this.generation) return
     this.isRestored = this.host.hasKeptClaim()
     if (!this.isRestored) this.forget()
   }

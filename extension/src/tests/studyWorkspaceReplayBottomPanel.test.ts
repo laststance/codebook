@@ -9,6 +9,7 @@ import {
   REPLAY_PANEL_CLAIM_KEY,
 } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { ReplayBottomPanel } from '../studyWorkspace/replayBottomPanel'
 
 import {
   readerSeams,
@@ -444,4 +445,31 @@ test('a pane that first answers with the height of an iframe nobody laid out yet
   } finally {
     await harness.close()
   }
+})
+
+// protects=the first replay of a window opens the bottom panel; fails_when=the editor reports the controls' view, which it never showed before, only after its command answered, and that report takes the panel from the replay: the next run and Close leave it open.
+test('the first replay of a window keeps its panel when the editor reports the controls after its command answered', async () => {
+  // Arrange
+  let isShown = false
+  const panel = new ReplayBottomPanel({
+    isShown: () => isShown,
+    hasPane: () => true,
+    readPaneHeight: async () => (isShown ? 653 : 949),
+    hasKeptClaim: () => false,
+    keepClaim: () => undefined,
+  })
+
+  // Act
+  await panel.reveal(async () => {
+    setTimeout(() => {
+      isShown = true
+      panel.noteFirstShown()
+    }, 20)
+  })
+
+  // Assert
+  await waitUntil(
+    () => panel.isStillReplays(),
+    'the panel to be known as the replay’s',
+  )
 })
