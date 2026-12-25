@@ -58,6 +58,7 @@ test('a script whose first line names no Bash is refused with the line', async (
       '#!/usr/bin/env zsh',
       '# no first line',
       '#!/bin/bash -x',
+      '#!/bin/bash -ek',
     ].map((firstLine) => plan(context, { run: `${firstLine}\necho hello\n` })),
   )
 
@@ -78,6 +79,10 @@ test('a script whose first line names no Bash is refused with the line', async (
     refused(
       'interpreter',
       '"run" starts with "#!/bin/bash -x". Codebook cannot pause a script that Bash runs with "-x".',
+    ),
+    refused(
+      'interpreter',
+      '"run" starts with "#!/bin/bash -ek". Codebook cannot pause a script that Bash runs with "-ek".',
     ),
   ])
 })
@@ -180,6 +185,10 @@ test('a trap or an option is found however the script writes it', async (context
     'function builtin { :; }',
     "2>/dev/null trap ':' DEBUG",
     '<<<x >&2 set -x',
+    'set -ek',
+    'shopt -s -o keyword',
+    'ulimit -n 128',
+    '(ulimit -c 0 -Sn "212"; make)',
   ]
   const continued = '#!/bin/bash\necho a\ntrue && \\\n  set -x\n'
 
@@ -223,6 +232,22 @@ test('a trap or an option is found however the script writes it', async (context
     ],
     ['3', 'sets or removes a trap on DEBUG'],
     ['3', 'turns on its own command trace (set -x)'],
+    [
+      '3',
+      "takes assignments behind a command as its environment (set -k), also in the debugger's own commands",
+    ],
+    [
+      '3',
+      "takes assignments behind a command as its environment (set -k), also in the debugger's own commands",
+    ],
+    [
+      '3',
+      'limits the open files to fewer than 213 (ulimit -n), too few for the debugger',
+    ],
+    [
+      '3',
+      'limits the open files to fewer than 213 (ulimit -n), too few for the debugger',
+    ],
     ['4', 'turns on its own command trace (set -x)'],
   ])
 })
@@ -265,6 +290,8 @@ test('ordinary traps and options, and a comment about a trap, are no conflict', 
       'case $1 in -x) set -- -v ;; esac',
       "perl -e 'print $-[0]'",
       'builtin echo a',
+      'ulimit -n 213; ulimit -Sn "$MAX_FILES"; ulimit -c 0',
+      'set +k; grep keyword notes.txt',
       '',
     ].join('\n'),
   })

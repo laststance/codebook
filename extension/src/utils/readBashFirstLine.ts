@@ -9,7 +9,7 @@ type BashFirstLine = {
 }
 
 /** Single-letter options that leave the debugger's trap, the output and the script's text as they are. */
-const PLAIN_OPTIONS = /^-[aefhkmuBCEH]+$/
+const PLAIN_OPTIONS = /^-[aefhmuBCEH]+$/
 /** The long names of the same options, after `-o`. */
 const PLAIN_OPTION_NAMES: ReadonlySet<string> = new Set([
   'allexport',

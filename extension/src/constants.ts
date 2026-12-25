@@ -2712,6 +2712,8 @@ export const BASH_DEBUG_TYPE = 'codebook-bash'
 export const BASH_SCRIPT_SESSION_NAME_PREFIX = 'codebook bash '
 /** The most bytes a paused shell's connection may leave unread; one report holds a command and up to 256 arguments. */
 export const BASH_DEBUG_CONNECTION_LIMIT_BYTES = 8 * 1024 * 1024
+/** The lowest limit of open files (`ulimit -n`) under which `codebook-debug.bash` can open its descriptors, 211 and 212. */
+export const BASH_DEBUG_MIN_OPEN_FILES = 213
 /** A function with a longer name is not looked for in a file; the shell cuts the list of names in parts of 2,000. */
 export const BASH_FUNCTION_NAME_MAX_CHARS = 1_000
 /** How long a connection to the Bash debugger may take to name its run's secret. */

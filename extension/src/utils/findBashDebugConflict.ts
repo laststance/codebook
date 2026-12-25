@@ -1,5 +1,7 @@
 import { constants as osConstants } from 'node:os'
 
+import { BASH_DEBUG_MIN_OPEN_FILES } from '../constants'
+
 import { cutTextToLength } from './cutTextToLength'
 import { type BashWord, readBashCommands } from './readBashCommands'
 import type { BashLine } from './scanBashLines'
@@ -8,7 +10,8 @@ import type { BashLine } from './scanBashLines'
 type BashDebugConflict = { line: number; what: string }
 
 /** A line that can hold one of the commands below; only such a line is worth reading. */
-const NOTABLE = /\b(?:trap|set|shopt|builtin|enable|SHELLOPTS)\b|\$-|\$\{-/
+const NOTABLE =
+  /\b(?:trap|set|shopt|builtin|enable|ulimit|SHELLOPTS)\b|\$-|\$\{-/
 /** Words before a command's own name. */
 const LEADERS: ReadonlySet<string> = new Set([
   'if',
@@ -33,6 +36,8 @@ const SHELL_FLAGS = /(?<!\$)\$-|\$\{-|\$\{?SHELLOPTS\b/
 const TRACE = 'turns on its own command trace (set -x)'
 const VERBOSE = 'prints its own lines as it reads them (set -v)'
 const FUNCTION_TRACE = 'changes which traps functions inherit (set -T)'
+const KEYWORD =
+  "takes assignments behind a command as its environment (set -k), also in the debugger's own commands"
 /** What an option does to the debugger when it is turned on. */
 const REFUSED_OPTIONS: Readonly<Record<string, string>> = {
   x: TRACE,
@@ -41,6 +46,8 @@ const REFUSED_OPTIONS: Readonly<Record<string, string>> = {
   verbose: VERBOSE,
   T: FUNCTION_TRACE,
   functrace: FUNCTION_TRACE,
+  k: KEYWORD,
+  keyword: KEYWORD,
   posix: 'changes to POSIX mode',
 }
 
@@ -50,11 +57,13 @@ const DEBUGGER_MODE = "turns on Bash's own debugger mode (extdebug)"
 const BUILTINS_OFF = 'turns off commands of Bash itself (enable -n)'
 const BUILTIN_REPLACED =
   'defines a function with the name builtin, which the debugger calls its own commands through'
+const FEW_FILES = `limits the open files to fewer than ${BASH_DEBUG_MIN_OPEN_FILES} (ulimit -n), too few for the debugger`
 const trapOn = (signal: string): string => `sets or removes a trap on ${signal}`
 
 /**
  * Texts that stand in every spelling a script normally uses for one of the refused commands. They are looked for in every row, also in a quoted text or a here-document, so a script {@link readBashCommands} misreads is still refused.
  * Measured on 4,572 scripts: every script the reading refuses is refused by these too, and 7 more, for a help text or for code of another language.
+ * `set -k` and `ulimit -n` are left to the reading: there the debugger only prints an error, or the limit has to be read as a number.
  */
 const REFUSED_TEXTS: ReadonlyArray<
   [text: RegExp, does: string | ((signal: string) => string)]
@@ -135,6 +144,18 @@ function shoptConflict(args: readonly string[]): string | undefined {
     : undefined
 }
 
+/** What `ulimit -n 128`, `-Sn 128` or `-c 0 -n 128` does to it. A limit that a variable names is not known. */
+function ulimitConflict(args: readonly string[]): string | undefined {
+  const limits = args.flatMap((arg, index) => {
+    const option = /^-[A-Za-z]*n(\d*)$/.exec(arg)
+    return option ? [option[1] || (args[index + 1] ?? '')] : []
+  })
+  const isTooLow = limits.some(
+    (limit) => /^\d+$/.test(limit) && Number(limit) < BASH_DEBUG_MIN_OPEN_FILES,
+  )
+  return isTooLow ? FEW_FILES : undefined
+}
+
 /** Checks one simple command. */
 function commandConflict(words: readonly BashWord[]): string | undefined {
   if (words.some(({ expanded }) => SHELL_FLAGS.test(expanded)))
@@ -147,6 +168,7 @@ function commandConflict(words: readonly BashWord[]): string | undefined {
   if (name === 'trap') return trapConflict(args)
   if (name === 'set') return setConflict(args)
   if (name === 'shopt') return shoptConflict(args)
+  if (name === 'ulimit') return ulimitConflict(args)
   if (name === 'enable' && args.some((arg) => arg.startsWith('-n')))
     return BUILTINS_OFF
   return undefined

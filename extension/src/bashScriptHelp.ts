@@ -72,8 +72,8 @@ export function bashScriptHelp() {
       'The script itself need not be cited: to explain a function of a file, run any script of the repository that sources that file, or a copy of its beginning, and stop in the cited file.',
     ],
     refusedScripts: [
-      'Refused: sh, zsh and other shells, and `--posix`, `-p`, `-x`, `-v` or `-n` in the first line.',
-      'Refused: a script, or a cited file, that sets a DEBUG, RETURN or CHLD trap, turns on set -x, set -v, set -T, extdebug or POSIX mode, turns off builtins (enable -n), names a function builtin, or reads $-. The debugger is a DEBUG trap that functions inherit, so such a script would behave otherwise under it. The refusal names the line. A text that only mentions such a command (`echo "use set -x"`) is refused too, and the refusal shows the text.',
+      'Refused: sh, zsh and other shells, and `--posix`, `-p`, `-x`, `-v`, `-n` or `-k` in the first line.',
+      'Refused: a script, or a cited file, that sets a DEBUG, RETURN or CHLD trap, turns on set -x, set -v, set -T, set -k, extdebug or POSIX mode, turns off builtins (enable -n), limits the open files to fewer than 213 (ulimit -n), names a function builtin, or reads $-. The debugger is a DEBUG trap that functions inherit, so such a script would behave otherwise under it. The refusal names the line. A text that only mentions such a command (`echo "use set -x"`) is refused too, and the refusal shows the text.',
       'A script that reads the keyboard finds an empty standard input: explain it from its source, or run a path of it that asks nothing.',
     ],
     confirmation: [
