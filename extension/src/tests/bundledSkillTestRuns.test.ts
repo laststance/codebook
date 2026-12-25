@@ -308,13 +308,10 @@ test('the bundled skill points the learner to Save learning replay in the status
   )
 
   // Assert
+  assert.match(skill, /\*\*Save learning replay\*\* is in the status bar/)
   assert.match(
     skill,
-    /\*\*Save learning replay\*\* is in the status bar and that the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens the test replay/,
-  )
-  assert.match(
-    skill,
-    /the learner opens the test replay \(`codebook_playback` controls browser recordings only\)/,
+    /the learner opens the test replay from the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or with \*\*Codebook: Open Saved Replay…\*\* \(`codebook_playback` controls browser recordings only\)/,
   )
 })
 
