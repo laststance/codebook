@@ -15,6 +15,7 @@ import {
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   BASH_SCRIPT_HISTORY_DIRECTORY,
   BASH_SCRIPT_HISTORY_FORMAT_VERSION,
+  EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import { buildNodeRunLearningCodec } from './nodeRunStorageParts'
@@ -82,6 +83,21 @@ function endFields(
   }
 }
 
+/**
+ * Parses a stored header; a format above the one this Codebook writes is refused with a sentence, not with the schema's issues.
+ * Called by the store for each header it reads.
+ * @param value - The parsed JSON of a header file.
+ * @returns The header.
+ * @throws The sentence for a newer format; the schema's error otherwise.
+ * @example parseHeader({ ...header, formatVersion: 2 }) // throws 'Recorded by a newer Codebook; update Codebook to open it.'
+ */
+function parseHeader(value: unknown): BashScriptHistoryHeader {
+  const format: unknown = Reflect.get(Object(value), 'formatVersion')
+  if (typeof format === 'number' && format > BASH_SCRIPT_HISTORY_FORMAT_VERSION)
+    throw new Error(EXTENSION_HISTORY_FORMAT_NEWER_TEXT)
+  return bashScriptHistoryHeaderSchema.parse(value)
+}
+
 /** What `NodeHistoryStore` needs to keep `bash-scripts.v1/`; given to it by `NodeHistoryRepository`. */
 export const bashScriptStorageDescriptor: HistoryStorageDescriptor<BashScriptHistoryTypes> =
   {
@@ -103,7 +119,7 @@ export const bashScriptStorageDescriptor: HistoryStorageDescriptor<BashScriptHis
       ...input,
       formatVersion: BASH_SCRIPT_HISTORY_FORMAT_VERSION,
     }),
-    parseHeader: (value) => bashScriptHistoryHeaderSchema.parse(value),
+    parseHeader,
     parseSeal: (value) => bashScriptHistorySealSchema.parse(value),
     parseIndex: (value) => value,
     scanRules: {

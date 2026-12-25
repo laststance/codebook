@@ -111,7 +111,7 @@ export type BashScriptView = {
   stoppedBy?: BashScriptStopper
   /** After a stop: whether Bash ended by itself, which runs the script's `EXIT` trap to its end, or was killed, and nobody saw how far the trap came. */
   exitTrap?: 'ran' | 'unconfirmed'
-  /** Once the script ended: the stops that could not be shown for certain. */
+  /** The stops that could not be shown for certain so far; until the script ended, one of them can still be shown. */
   stopsDeclined: BashDeclinedStop[]
   /** The run's own failure, never the script's exit code. */
   runFailure?: StudyError

@@ -20,13 +20,16 @@ export type BashScriptHistoryHeaderInput = {
   configuration: BashScriptConfiguration
   configurationHash: string
   repositoryRevision: BashScriptHistoryHeader['repositoryRevision']
+  /** Hides private folders and the declared secret arguments. */
   hideRoots: (text: string) => string
+  /** Hides private folders alone, for paths: the journal's stops name the same files in full. */
+  hidePathRoots?: (text: string) => string
 }
 
 /**
  * Builds the header of a confirmed `bash-script` run's history.
  * Called by {@link startBashScriptHistory}.
- * @param input - The run's identity, its declaration, the repository's revision and the hider of private folders.
+ * @param input - The run's identity, its declaration, the repository's revision and the two hiders.
  * @returns The header before the store stamps its `formatVersion`.
  * @example buildBashScriptHistoryHeader(input).script // => 'scripts/check'
  */
@@ -34,7 +37,8 @@ export function buildBashScriptHistoryHeader(
   input: BashScriptHistoryHeaderInput,
 ): BashScriptHistoryHeaderDraft {
   const { configuration, hideRoots, instanceId, runId } = input
-  const path = (value: string): string => recordedPath(value, hideRoots)
+  const path = (value: string): string =>
+    recordedPath(value, input.hidePathRoots ?? hideRoots)
   const stops = [configuration.source, ...(configuration.additionalStops ?? [])]
   return {
     profile: 'bash-script',

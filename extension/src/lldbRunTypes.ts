@@ -43,6 +43,8 @@ export type LldbRunCapture = {
   facts: NodeTestFact[]
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailableFacts: string[]
+  /** Those of {@link LldbRunCapture.unavailableFacts} that were only not set; absent for a debugger that cannot tell (every one but Bash's). */
+  factsNotSet?: string[]
   /** Why required inspections could not be read, as sentences: no value of the stop was recorded (the debugger did not answer in time; {@link LldbRunCapture.facts} is empty then), or, for a Bash stop, why Codebook cannot read a declared path. Absent when the values were read or were only not set. */
   unavailableReason?: string
   capturedAtMs: number

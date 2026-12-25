@@ -1208,7 +1208,11 @@ function swiftTestDeadlineEnd(view: SwiftTestView): SwiftTestEnd {
 }
 
 function bashScriptDeadlineEnd(view: BashScriptView): BashScriptEnd {
-  return lldbDeadlineEnd(view, 'BASH_SCRIPT_FAILED')
+  const { stopsDeclined } = view
+  return {
+    ...lldbDeadlineEnd(view, 'BASH_SCRIPT_FAILED'),
+    ...(stopsDeclined.length > 0 ? { stopsDeclined } : {}),
+  }
 }
 
 /** What sentences call each run under `codebook-lldb`. */

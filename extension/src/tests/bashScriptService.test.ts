@@ -337,6 +337,36 @@ test('a Bash script run left paused past its time limit fails with run-deadline,
   assert.equal(summary?.endKind, 'failed')
 })
 
+// Protects: a replay does not call a line "not reached" when Codebook only could not show it for certain.
+test('a Bash script run that its whole-run limit ends is saved with the stop that could not be shown for certain', async (context) => {
+  // Arrange
+  let clock = 1_000
+  const { service, repository, start } = await createBashScriptHarness(
+    context,
+    { now: () => clock },
+  )
+  const { record, studyId } = await start()
+  const run = record.bashScript!.run!
+  const view = run.view()
+  context.mock.method(run, 'view', () => ({
+    ...view,
+    stopsDeclined: [{ stopIndex: 1, doubt: 'text-changed' }],
+  }))
+
+  // Act
+  clock = record.deadlineAt + 1
+  service.maintain()
+  await waitUntil(() => record.stopped, 'the time limit released the run')
+  const { entries } = await repository.bashScriptHistories.read(studyId)
+
+  // Assert
+  const end = entries.at(-1)
+  assert.ok(end?.type === 'end')
+  assert.equal(end.failure?.reason, 'run-deadline')
+  assert.deepEqual(end.stopsNotReached, [1])
+  assert.deepEqual(end.stopsDeclined, [{ stopIndex: 1, doubt: 'text-changed' }])
+})
+
 // Protects: Save learning replay in the status bar works on a paused Bash script run as on every other run.
 test('Save learning replay asks before it stops a paused Bash script run and keeps a partial replay', async (context) => {
   // Arrange

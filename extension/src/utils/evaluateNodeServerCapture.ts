@@ -1,6 +1,7 @@
 import {
   NODE_SERVER_HISTORY_REASON_CODES as CODES,
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
+  VALUE_NOT_SET_REASON,
 } from '../constants'
 import type {
   NodeServerHistoryEntry,
@@ -157,6 +158,17 @@ export function stopNotReachedReason(
   }
 }
 
+/** Words why a required inspection of a stop has no value: it was not set there, or it could not be read. */
+function valueUnavailableText(
+  { reason }: NodeServerStopEntry['unavailable'][number],
+  path: string,
+  stopNumber: number,
+): string {
+  return reason === VALUE_NOT_SET_REASON
+    ? `${path} was not set at stop ${stopNumber}.`
+    : `${path} at stop ${stopNumber} could not be read.`
+}
+
 /**
  * The reasons of the stops a history holds: unpresentable snapshots, executed sources that were not stored and unreadable values.
  * @param stops - The stop entries.
@@ -211,7 +223,7 @@ export function capturedStopReasons(
       reasons.push({
         code: codes.valueUnavailable,
         params: { path, stop: number, hit: stop.hit },
-        text: `${path} at stop ${number} could not be read.`,
+        text: valueUnavailableText(value, path, number),
       })
     }
   }

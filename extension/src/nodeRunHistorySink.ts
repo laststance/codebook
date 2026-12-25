@@ -6,6 +6,7 @@ import {
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
+  VALUE_NOT_SET_REASON,
 } from './constants'
 import type { NodeRunWriterStop } from './nodeRunHistoryEvidence'
 import type {
@@ -225,7 +226,7 @@ export abstract class NodeRunHistorySinkBase<
    * @param at - The entry's time, from {@link structural}.
    * @param pause - The pause the capture belongs to.
    * @param generation - The debug generation of the hit.
-   * @param read - The run's capture.
+   * @param read - The run's capture; `factsNotSet` names the unavailable inspections that were only not set.
    * @returns Settles when the stop is durable.
    * @example this.guard(() => this.captureStop(this.structural(elapsedMs), pause, generation, read))
    */
@@ -233,7 +234,7 @@ export abstract class NodeRunHistorySinkBase<
     at: number,
     pause: Pick<NodeServerDebuggerPause, 'declaredStopIndex'>,
     generation: number,
-    read: NodeServerDebuggerCapture,
+    read: NodeServerDebuggerCapture & { factsNotSet?: readonly string[] },
   ): Promise<void> {
     const index = pause.declaredStopIndex ?? 0
     const hit = (this.hits.get(index) ?? 0) + 1
@@ -269,7 +270,9 @@ export abstract class NodeRunHistorySinkBase<
           this.hidePath(path),
           NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
         ),
-        reason: 'The debugger could not read this required value at the stop.',
+        reason: read.factsNotSet?.includes(path)
+          ? VALUE_NOT_SET_REASON
+          : 'The debugger could not read this required value at the stop.',
       })),
       // Apply saved-snapshot variable rules before root/CLI-arg masking so short CLI args cannot break secret variable-name detection and cannot be re-introduced by `maskSavedDebugSnapshot`'s default truncation suffix.
       snapshot: maskSnapshot(

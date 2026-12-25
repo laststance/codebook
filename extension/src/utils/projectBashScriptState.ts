@@ -1,4 +1,7 @@
-import type { BashScriptView } from '../bashScriptRuntimeTypes'
+import {
+  BASH_SCRIPT_ENDED_STATES,
+  type BashScriptView,
+} from '../bashScriptRuntimeTypes'
 
 import { BASH_STOP_NOT_REACHED_NOTE } from './describeBashScriptEnd'
 import { describeBashStopDoubt } from './describeBashStopDoubt'
@@ -25,7 +28,11 @@ export function projectBashScriptState(input: BashScriptProjectionInput) {
   })
   if (!view || !commonBlock) return { ...common, bashScript: undefined }
   const { script, cwd, argCount, bashVersion, result, exitTrap } = view
-  const { stopsDeclined, stoppedBy } = view
+  const { stoppedBy } = view
+  // While the script runs, a declined stop can still be shown.
+  const stopsDeclined = BASH_SCRIPT_ENDED_STATES.has(view.state)
+    ? view.stopsDeclined
+    : []
   const hasMissedStop =
     result &&
     view.stopsReached.length + stopsDeclined.length < view.stops.length
@@ -40,7 +47,7 @@ export function projectBashScriptState(input: BashScriptProjectionInput) {
       result,
       /** Who stopped the run: the learner in the debugger, or Codebook. */
       stoppedBy,
-      /** The stops that could not be shown for certain, each with why. */
+      /** Once the run is over: the stops that could not be shown for certain, each with why. */
       stopsDeclined:
         stopsDeclined.length > 0
           ? stopsDeclined.map(({ stopIndex, doubt }) => ({

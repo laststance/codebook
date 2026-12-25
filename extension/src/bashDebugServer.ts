@@ -233,6 +233,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
     else this.end()
   }
 
+  /** The breakpoints that may have been reached so far, never with certain evidence; for a run that ends before its script does. */
+  get declinedSoFar(): BashDecline[] {
+    return [...this.declined.values()]
+  }
+
   /** The shell that is paused now, for the run to read a declared stop from. */
   get paused(): PausedBash | undefined {
     return this.waitingShells[0]
@@ -417,7 +422,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   private tellRun(end: BashProcessEnd | undefined): void {
-    const declined = [...this.declined.values()]
+    const declined = this.declinedSoFar
     // A breakpoint of the learner has no run to tell it.
     for (const { path, line, doubt } of declined)
       this.tellConsole(

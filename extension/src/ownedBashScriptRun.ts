@@ -81,7 +81,8 @@ export class OwnedBashScriptRun
   private result?: BashScriptResult
   private exitTrap?: BashScriptView['exitTrap']
   private stoppedBy?: BashScriptStopper
-  private stopsDeclined: BashDeclinedStop[] = []
+  /** The declared stops of the started script, as they were checked. */
+  private checkedStops: readonly CheckedRustStop[] = []
   /** From Codebook's stop until the script told its end. */
   private isStopping = false
 
@@ -134,7 +135,7 @@ export class OwnedBashScriptRun
       ...(this.result ? { result: this.result } : {}),
       ...(this.stoppedBy ? { stoppedBy: this.stoppedBy } : {}),
       ...(this.exitTrap ? { exitTrap: this.exitTrap } : {}),
-      stopsDeclined: [...this.stopsDeclined],
+      stopsDeclined: this.declinedStops(),
     }
   }
 
@@ -189,6 +190,7 @@ export class OwnedBashScriptRun
   private async launch(plan: BashScriptPlan): Promise<void> {
     this.launchedAtMs = this.deps.runClock.now()
     this.runningLimit.start()
+    this.checkedStops = plan.stops
     const environment = Object.fromEntries(
       Object.entries(this.environment).flatMap(([name, value]) =>
         value === undefined ? [] : [[name, value]],
@@ -246,7 +248,7 @@ export class OwnedBashScriptRun
         )
       },
       onNoContact: () => this.handleFailure(noContactError()),
-      onEnd: (end) => this.settleScriptEnd(end, plan.stops),
+      onEnd: (end) => this.settleScriptEnd(end),
     }
     return {
       debugType: BASH_DEBUG_TYPE,
@@ -261,22 +263,10 @@ export class OwnedBashScriptRun
   }
 
   /**
-   * Takes the script's end as its process tells it, before the editor's session ends: which stops could not be shown for certain, whether anything is left, and who asked for the end.
+   * Takes the script's end as its process tells it, before the editor's session ends: whether anything is left, and who asked for the end.
    * Called by {@link BashDebugServer} once per run.
    */
-  private settleScriptEnd(
-    end: BashRunEnd,
-    stops: readonly CheckedRustStop[],
-  ): void {
-    this.stopsDeclined = stops.flatMap(({ index, realPath, line }) => {
-      const decline = end.declined.find(
-        (candidate) => candidate.path === realPath && candidate.line === line,
-      )
-      // A stop that paused once keeps what it showed, whatever ran under its line later.
-      return decline && !this.stopsReached.includes(index)
-        ? [{ stopIndex: index, doubt: decline.doubt }]
-        : []
-    })
+  private settleScriptEnd(end: BashRunEnd): void {
     this.cleanupConfirmed = end.leftGroup === undefined
     if (end.leftGroup !== undefined)
       this.cleanupUnconfirmable = [describeBashLeftProgram(end.leftGroup)]
@@ -308,11 +298,25 @@ export class OwnedBashScriptRun
     )
   }
 
+  /** The declared stops that could not be shown for certain so far. Read from the debugger as it stands, because a time limit ends the run before the debugger tells the script's end. */
+  private declinedStops(): BashDeclinedStop[] {
+    const declined = this.server?.declinedSoFar ?? []
+    return this.checkedStops.flatMap(({ index, realPath, line }) => {
+      const decline = declined.find(
+        (candidate) => candidate.path === realPath && candidate.line === line,
+      )
+      // A stop that paused once keeps what it showed, whatever ran under its line later.
+      return decline && !this.stopsReached.includes(index)
+        ? [{ stopIndex: index, doubt: decline.doubt }]
+        : []
+    })
+  }
+
   /** The declared stops at the end, with those that could not be shown for certain. */
   protected override endStops(): LldbRunEndStops & {
     stopsDeclined?: BashDeclinedStop[]
   } {
-    const { stopsDeclined } = this
+    const stopsDeclined = this.declinedStops()
     return {
       ...super.endStops(),
       ...(stopsDeclined.length > 0 ? { stopsDeclined } : {}),

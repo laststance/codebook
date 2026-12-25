@@ -53,6 +53,7 @@ export abstract class RustRunHistorySinkBase<
           frameName: capture.frame.name,
           facts: capture.facts,
           unavailable: capture.unavailableFacts,
+          factsNotSet: capture.factsNotSet,
           snapshot: snapshot ?? MISSING_RUST_SNAPSHOT,
         },
       )

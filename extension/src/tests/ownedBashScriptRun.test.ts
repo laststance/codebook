@@ -968,6 +968,50 @@ test('a declared stop in a file that changed before Bash read it is not recorded
   ])
 })
 
+// The replay said "not reached" of a line that may have run, because the time limit ended the run before the debugger told its end.
+test('a run that its time limit ends still tells its replay which stop could not be shown for certain', async (context) => {
+  // Arrange
+  const { run, heard } = await bashScriptRun(context, {
+    files: {
+      'scripts/run': [
+        '#!/bin/bash',
+        'cd "${0%/*}"',
+        "printf 'say() {\\n  echo new\\n}\\n' > lib.sh",
+        '. ./lib.sh',
+        'say',
+        'sleep 60',
+        'echo done',
+        '',
+      ].join('\n'),
+      'scripts/lib.sh': 'say() {\n  echo old\n}\n',
+    },
+    script: 'scripts/run',
+    stops: [
+      { path: 'scripts/lib.sh', line: 2, values: ['$?'] },
+      { path: 'scripts/run', line: 7, values: ['$?'] },
+    ],
+  })
+  await run.prepare()
+  await waitUntil(
+    () => heard.output.includes('new\n'),
+    'the script to pass the stop',
+  )
+
+  // Act
+  run['handleRunningTimeout']()
+
+  // Assert
+  assert.deepEqual(heard.end, [
+    {
+      kind: 'failed',
+      failure: { code: 'BASH_SCRIPT_FAILED', reason: 'run-timeout' },
+      stopsReached: [],
+      stopsNotReached: [0, 1],
+      stopsDeclined: [{ stopIndex: 0, doubt: 'text-changed' }],
+    },
+  ])
+})
+
 // Without the note a learner takes the sixteen recorded calls for the whole stack.
 test('a stop deeper than the recorded frames says that the stack below was not recorded', async (context) => {
   // Arrange

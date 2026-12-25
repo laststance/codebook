@@ -133,17 +133,24 @@ async function createRun(
  * Called by the history and replay tests; the project folder is the caller's.
  * @param repository - Where the history goes.
  * @param directory - The project folder, where the script is written.
+ * @param changes - What the declaration says otherwise than {@link countDeclaration}.
  * @returns The study's id.
  */
 export async function recordCountRun(
   repository: NodeHistoryRepository,
   directory: string,
+  changes: Partial<BashScriptConfiguration> = {},
 ): Promise<string> {
   await writeCountRepository(directory)
-  return recordRun(repository, directory, countDeclaration(directory), {
-    question: 'How does the script count the files?',
-    cited: { path: 'scripts/count', text: COUNT_SCRIPT },
-  })
+  return recordRun(
+    repository,
+    directory,
+    { ...countDeclaration(directory), ...changes },
+    {
+      question: 'How does the script count the files?',
+      cited: { path: 'scripts/count', text: COUNT_SCRIPT },
+    },
+  )
 }
 
 /**

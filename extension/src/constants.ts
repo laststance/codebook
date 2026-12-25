@@ -4736,6 +4736,8 @@ export const SWIFT_TEST_HISTORY_REASON_CODES = {
   captureBudgetExhausted: 'SWIFT_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'SWIFT_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
+/** The reason a saved stop gives for a required inspection that was only not set there; any other one the debugger could not read. {@link capturedStopReasons} words the history's gap from it. */
+export const VALUE_NOT_SET_REASON = 'It was not set at this stop.'
 /** The stable codes of the reasons a bash-script history is partial; every code in its `captureMissing` is one of these. */
 export const BASH_SCRIPT_HISTORY_REASON_CODES = {
   endMissing: 'BASH_SCRIPT_HISTORY_END_MISSING',
@@ -4970,7 +4972,7 @@ export const EXTENSION_HISTORY_REASON_CODES = {
 export const EXTENSION_REPLAY_FRAME_CACHE_SIZE = 8
 /** The folder under the learning directory a removed history's folder is renamed into before it goes to the Trash; no listing or count scans it, so the rename is the removal's one atomic step. */
 export const NODE_HISTORY_REMOVAL_DIRECTORY = 'removed-histories.v1'
-/** What a listing says of a chrome-extension history one of whose entries names a context this build does not know. */
+/** What a listing says of a chrome-extension history one of whose entries names a context this build does not know, and a read of a bash-script history in a newer format. */
 export const EXTENSION_HISTORY_FORMAT_NEWER_TEXT =
   'Recorded by a newer Codebook; update Codebook to open it.'
 

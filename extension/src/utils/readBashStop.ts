@@ -13,6 +13,8 @@ type BashStopReading = {
   facts: NodeTestFact[]
   /** The required inspections that gave no value, as `value:<path>`. */
   unavailable: string[]
+  /** Those of them that were only not set. */
+  factsNotSet: string[]
   /** Why, for the ones Codebook could not read; absent when each was only not set. */
   unavailableReason?: string
   /** Present while a history records the run. */
@@ -75,6 +77,9 @@ export async function readBashStop(input: {
   const reading: BashStopReading = {
     facts,
     unavailable: missing.map(({ fact }) => fact),
+    factsNotSet: missing
+      .filter((inspection) => !unread.includes(inspection))
+      .map(({ fact }) => fact),
     ...(unread.length > 0
       ? {
           unavailableReason: unread
