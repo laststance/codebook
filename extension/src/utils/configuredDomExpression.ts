@@ -1,6 +1,10 @@
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import {
+  type classifySecretControl,
+  secretControlExpression,
+} from './classifySecretControl'
+import {
   livePropertySelector,
   type LiveSelectorBranch,
 } from './livePropertySelector'
@@ -27,7 +31,7 @@ export function configuredDomExpression(
   if (!liveSelectors.some(Boolean))
     return `(${inspectDom.toString()})(${parameters},${selectAsWritten.toString()})`
   return `((liveConditions) => {
-  const select = (${liveSelection.toString()})(${JSON.stringify(liveSelectors.map((branches) => branches ?? null))},${selectAsWritten.toString()},${matchesLiveValues.toString()},liveConditions)
+  const select = (${liveSelection.toString()})(${JSON.stringify(liveSelectors.map((branches) => branches ?? null))},${selectAsWritten.toString()},${matchesLiveValues.toString()},${secretControlExpression()},liveConditions)
   const answer = (${inspectDom.toString()})(${parameters},select)
   return liveConditions.length ? { ...answer, liveConditions } : answer
 })([])`
@@ -44,20 +48,31 @@ function selectAsWritten(selector: string) {
 
 /**
  * Tells inside the page whether an element meets the value comparisons of one selector part, serialized by {@link configuredDomExpression} and called by {@link liveSelection}.
- * An editable field is compared with the value it holds now; every other element with its attribute, which is what the page shows. A password field is one of them, so no condition can probe a secret.
+ * An editable field is compared with the value it holds now; every other element with its attribute, which is what the page shows. So is a control that reads as a secret by {@link classifySecretControl}: what the learner typed there is never read, or a chat could find it out from which condition holds.
  * @param element - A candidate the rest of the part matched.
  * @param tests - The comparisons ({@link LiveSelectorBranch}).
+ * @param secretReasonOf - {@link classifySecretControl}, as the page has it.
  * @returns Whether all hold, and whether a live value was compared.
- * @example matchesLiveValues(document.querySelector('#new'), [{ operator: '=', expected: 'Buy milk', ignoresCase: false, isNegated: false }]) // => { holds: true, isLive: true }
+ * @example matchesLiveValues(document.querySelector('#new'), [{ operator: '=', expected: 'Buy milk', ignoresCase: false, isNegated: false }], classifySecretControl) // => { holds: true, isLive: true }
  */
 function matchesLiveValues(
   element: Element,
   tests: LiveSelectorBranch['values'],
+  secretReasonOf: typeof classifySecretControl,
 ) {
+  const attributeOf = (name: string) => element.getAttribute(name) ?? ''
   // The controls whose value the learner edits: their attribute keeps the first value only.
-  const isEditable = element.matches(
-    'textarea,select,input:not([type=password],[type=hidden],[type=checkbox],[type=radio],[type=file],[type=submit],[type=image],[type=reset],[type=button])',
-  )
+  const isEditable =
+    element.matches(
+      'textarea,select,input:not([type=password],[type=hidden],[type=checkbox],[type=radio],[type=file],[type=submit],[type=image],[type=reset],[type=button])',
+    ) &&
+    // Asked before the value is read.
+    !secretReasonOf({
+      type: 'type' in element ? String(element.type) : '',
+      name: attributeOf('name'),
+      id: attributeOf('id'),
+      autocomplete: attributeOf('autocomplete'),
+    })
   const value =
     isEditable && 'value' in element
       ? String(element.value)
@@ -88,14 +103,16 @@ function matchesLiveValues(
  * @param liveSelectors - The live reading of each condition's selector ({@link livePropertySelector}); `null` for one read as written.
  * @param selectPlain - {@link selectAsWritten}.
  * @param matches - {@link matchesLiveValues}.
+ * @param secretReasonOf - {@link classifySecretControl}, as the page has it.
  * @param liveConditions - Gains the index of each condition that was compared with a field's live state.
  * @returns The selection: the elements of every comma-separated part whose live values hold; `undefined` for a selector the page refuses as written.
- * @example liveSelection([[{ selector: '#new', values, readsState: false }]], selectAsWritten, matchesLiveValues, [])('#new[value="Buy milk"]', 0)?.length // => 1
+ * @example liveSelection([[{ selector: '#new', values, readsState: false }]], selectAsWritten, matchesLiveValues, classifySecretControl, [])('#new[value="Buy milk"]', 0)?.length // => 1
  */
 function liveSelection(
   liveSelectors: readonly (readonly LiveSelectorBranch[] | null)[],
   selectPlain: typeof selectAsWritten,
   matches: typeof matchesLiveValues,
+  secretReasonOf: typeof classifySecretControl,
   liveConditions: number[],
 ) {
   return (selector: string, conditionIndex = -1) => {
@@ -109,7 +126,7 @@ function liveSelection(
       return (
         candidates &&
         Array.from(candidates).filter((candidate) => {
-          const match = matches(candidate, branch.values)
+          const match = matches(candidate, branch.values, secretReasonOf)
           isLive ||= match.isLive
           return match.holds
         })
@@ -125,7 +142,7 @@ function liveSelection(
 
 /**
  * Evaluates the declared DOM conditions and an optional hittable click center inside the owned page, for every read of before and after conditions by {@link ConfiguredBrowserRun}; it only reads the page (the click step scrolls with {@link configuredScrollExpression}), and it is serialized with `toString()`, so everything it calls is declared inside it.
- * Text is compared on textContent trimmed with whitespace runs collapsed, attributes exactly; a selector's comparison of `value`, `checked` or `selected` is made with what the form field holds now (a password field's `value` stays the attribute, so a condition cannot probe a secret). A `text` condition holds when one of the elements its selector matches reads the expected text; a `visible` or `attribute` condition and the click target need exactly one element.
+ * Text is compared on textContent trimmed with whitespace runs collapsed, attributes exactly; a selector's comparison of `value`, `checked` or `selected` is made with what the form field holds now (the `value` of a control that reads as a secret stays the attribute, so a condition cannot probe it). A `text` condition holds when one of the elements its selector matches reads the expected text; a `visible` or `attribute` condition and the click target need exactly one element.
  * @param conditions - The declared conditions of one phase.
  * @param selector - The click target's selector, before input only.
  * @param select - Finds the elements a selector matches, for the condition at an index or for the click target; `undefined` for a selector the page refuses ({@link selectAsWritten}, {@link liveSelection}).

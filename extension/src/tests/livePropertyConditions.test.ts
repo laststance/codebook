@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import type { RepositoryCondition } from '../repositoryConfigSchemas'
+import {
+  classifySecretControl,
+  secretControlExpression,
+} from '../utils/classifySecretControl'
 import { configuredDomExpression } from '../utils/configuredDomExpression'
 
 import {
@@ -119,25 +124,127 @@ test('a selector the browser refuses stays invalid when it names a form field’
   assert.deepEqual(valid, { ready: true, liveConditions: [0] })
 })
 
-// Value: protects=the learner's secret: a chat cannot learn a typed password letter by letter from which condition holds; fails_when=the live value of a password field is compared
-test('a condition cannot read what the learner typed into a password field', async (context) => {
+// Protects from: a chat that finds out a typed password, one-time code or key letter by letter, from which condition holds.
+test('a condition cannot read what the learner typed into a field that reads as a secret', async (context) => {
   const page = await launchRealHeadlessPage(context)
   if (!page) return
-  // Arrange
-  await page.load(EDITED_FORM)
+  // Arrange: every field holds "s3cret" while its attribute says "first"; the last one is no secret.
+  await page.load(`
+    <input class="secret" type="password" value="first">
+    <input class="secret" type="text" name="accessToken" value="first">
+    <input class="secret" type="text" id="apiKey" value="first">
+    <input class="secret" type="text" name="code" autocomplete="section-a one-time-code" value="first">
+    <input class="secret" type="tel" autocomplete="cc-number" value="first">
+    <textarea class="secret" name="private_key"></textarea>
+    <select class="secret" name="session"><option>first</option><option>s3cret</option></select>
+    <input class="plain" type="text" name="tokenCount" value="first">
+    <script>
+      for (const field of document.querySelectorAll('input,textarea,select')) field.value = 's3cret'
+    </script>`)
+  const matchedBy = async (selector: string): Promise<unknown> =>
+    page.evaluate(
+      configuredDomExpression([
+        { kind: 'text', selector, equals: 'no such text' },
+      ]),
+    )
 
   // Act
-  const byPrefix = await page.evaluate(
-    configuredDomExpression([
-      { kind: 'visible', selector: '#pin[value^="h"]' },
+  const byPrefix = await matchedBy('.secret[value^="s"]')
+  const byAbsence = await matchedBy('.secret[value]:not([value^="s"])')
+  const byAttribute = await matchedBy('.secret[value="first"]')
+  const plain = await matchedBy('.plain[value^="s"]')
+
+  // Assert: no secret field answers to its typed value, and none is reported as compared with it.
+  const missing = { conditionIndex: 0, reason: 'selector-missing' }
+  assert.deepEqual(byPrefix, { ready: false, failure: missing })
+  const fiveByAttribute = {
+    ready: false,
+    failure: { conditionIndex: 0, reason: 'text-mismatch', matchedElements: 5 },
+  }
+  assert.deepEqual(byAbsence, fiveByAttribute)
+  assert.deepEqual(byAttribute, fiveByAttribute)
+  assert.deepEqual(plain, {
+    ready: false,
+    failure: { conditionIndex: 0, reason: 'text-mismatch' },
+    liveConditions: [0],
+  })
+})
+
+// Protects from: a page that applies another rule than the extension, so a field the extension calls secret is compared in the page.
+test('the page tells a secret field by the same rule as the extension', () => {
+  // Arrange
+  const plain = { type: 'text', name: '', id: '', autocomplete: '' }
+  const controls = [
+    plain,
+    { ...plain, type: 'password' },
+    ...[
+      'accessToken',
+      'db_passwd',
+      'JSESSIONID',
+      'ASPSESSIONIDQQCD',
+      'csrftoken',
+      'AWS_SECRET_ACCESS_KEY',
+      'session-id',
+      'tokenCount',
+      'publicKey',
+      'email',
+    ].flatMap((name) => [
+      { ...plain, name },
+      { ...plain, id: name },
     ]),
+    { ...plain, autocomplete: 'section-a One-Time-Code' },
+    { ...plain, autocomplete: 'email' },
+  ]
+
+  // Act
+  const inPage: unknown = runInNewContext(
+    `JSON.stringify(controls.map((control) => ${secretControlExpression()}(control) ?? null))`,
+    { controls },
   )
 
   // Assert
-  assert.deepEqual(byPrefix, {
-    ready: false,
-    failure: { conditionIndex: 0, reason: 'selector-missing' },
-  })
+  assert.deepEqual(
+    JSON.parse(String(inPage)),
+    controls.map((control) => classifySecretControl(control) ?? null),
+  )
+  assert.equal(
+    controls.filter((control) => classifySecretControl(control)).length,
+    16,
+  )
+})
+
+// Protects from: a text field that counts as an unticked box, so a condition on the one unticked box finds two fields, or holds on a page without any box.
+test('a condition on checked asks check boxes and radio buttons only', async (context) => {
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  // Arrange
+  await page.load(`
+    <form>
+      <input id="title" type="text"><input type="hidden"><input type="submit">
+      <input id="done" type="checkbox"><input id="big" type="radio" checked>
+    </form>
+    <p><input type="text"></p>
+    <my-switch checked>on</my-switch>`)
+  const isReady = async (selector: string): Promise<unknown> => {
+    const answer = await page.evaluate(
+      configuredDomExpression([{ kind: 'visible', selector }]),
+    )
+    return typeof answer === 'object' && answer !== null && 'ready' in answer
+      ? answer.ready
+      : answer
+  }
+
+  // Act
+  const oneUnticked = await isReady('form [checked="false"]')
+  const textFieldOnly = await isReady('p [checked="false"]')
+  const oneTicked = await isReady('form [checked]')
+  const otherElement = await isReady('form + p + my-switch[checked]')
+
+  // Assert
+  assert.equal(oneUnticked, true)
+  assert.equal(textFieldOnly, false)
+  assert.equal(oneTicked, true)
+  assert.equal(otherElement, true)
 })
 
 // Value: protects=a chat that must say what a condition was compared with: the answer names each condition that met a form field's live state, and no other; fails_when=a condition on a button's value or a plain selector is reported as compared with a field, or a typed value is not; no_claim=the sentence of the run resource, which the run's own test reads

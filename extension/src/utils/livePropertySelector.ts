@@ -15,6 +15,8 @@ export interface LiveSelectorBranch {
   readsState: boolean
 }
 
+/** The inputs that have a checked state, for {@link liveStateSelector}. */
+const CHECKABLE_INPUT = 'input:is([type=checkbox],[type=radio])'
 /** One attribute selector such as `[value="Buy milk" i]`: its name, operator, double-quoted, single-quoted or bare text, and case flag. */
 const ATTRIBUTE_SELECTOR =
   /^\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"'\]\\]+))\s*([iIsS])?\s*)?\]/
@@ -58,16 +60,16 @@ function attributeSelectorAt(text: string): AttributeSelector | undefined {
 }
 
 /**
- * Rewrites an attribute selector on `checked` or `selected` so that a checkbox, radio button or option is judged by its live state; every other element keeps the attribute's own reading.
+ * Rewrites an attribute selector on `checked` or `selected` so that a checkbox, radio button or option is judged by its live state; every other element, a text field included, keeps the attribute's own reading.
  * Called by {@link livePropertySelector}.
  * @param attribute - The attribute selector.
  * @returns The rewritten selector; the selector as it was written for another attribute or a text that names no state.
- * @example liveStateSelector({ text: '[checked]', name: 'checked', expected: '', ignoresCase: false }) // => ':is(input:checked,[checked]:not(input))'
+ * @example liveStateSelector({ text: '[checked]', name: 'checked', expected: '', ignoresCase: false }) // => ':is(input:is([type=checkbox],[type=radio]):checked,[checked]:not(input:is([type=checkbox],[type=radio])))'
  */
 function liveStateSelector(attribute: AttributeSelector): string {
   const { name, operator, expected, text } = attribute
   if (name !== 'checked' && name !== 'selected') return text
-  const element = name === 'checked' ? 'input' : 'option'
+  const element = name === 'checked' ? CHECKABLE_INPUT : 'option'
   const isExact = operator === undefined || operator === '='
   const isOn = ['', name, 'true'].includes(expected.toLowerCase())
   // Any other comparison (an operator such as ^=, a text such as "yes") has no certain live meaning.
@@ -228,7 +230,7 @@ function soleNotRange(
  * - otherwise its comma-separated parts, each with the value comparisons the page makes itself
  * @example
  * livePropertySelector('#new[value="Buy milk"]') // => [{ selector: '#new', values: [{ operator: '=', expected: 'Buy milk', ignoresCase: false, isNegated: false }], readsState: false }]
- * livePropertySelector('li [checked]') // => [{ selector: 'li :is(input:checked,[checked]:not(input))', values: [], readsState: true }]
+ * livePropertySelector('li [checked]') // => [{ selector: 'li :is(input:is([type=checkbox],[type=radio]):checked,[checked]:not(input:is([type=checkbox],[type=radio])))', values: [], readsState: true }]
  * livePropertySelector('#new') // => undefined
  */
 export function livePropertySelector(
