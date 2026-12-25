@@ -458,7 +458,7 @@ test('the hook refuses an empty, damaged or non-object payload and a failing str
   })
 })
 
-// Value: protects=both Antigravity (.agents/hooks.json PreToolUse) and Claude Code (.claude/settings.json PreToolUse) hook protocols denying bare `node --test` and allowing positive `--test-timeout`; fails_when=either hook config drops the registration or the script emits the wrong protocol/exit code; no_claim=host hook runner delivery itself
+// Value: protects=both Antigravity (.agents/hooks.json PreToolUse) and Claude Code (.claude/settings.json PreToolUse) hook protocols denying bare `node --test` and allowing positive `--test-timeout`; fails_when=either hook config drops the registration, Antigravity's group is switched off with `enabled: false`, or the script emits the wrong protocol/exit code; no_claim=host hook runner delivery itself
 test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-node-test-timeout.mjs', () => {
   // Arrange: verify both config files register the guard script
   const agentsHooks = JSON.parse(
@@ -569,6 +569,8 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
   )
 
   // Assert: configs wired
+  // Antigravity runs a hook group unless it says `enabled: false`; leaving the field out keeps it on.
+  assert.notEqual(agentsHooks['guard-node-test-timeout']?.enabled, false)
   assert.equal(
     agentsHooks['guard-node-test-timeout']?.PreToolUse?.[0]?.matcher,
     'run_command',
