@@ -760,6 +760,7 @@ test('a study that was saved without a recording reads as one that cannot be ope
       .replays
     for (const folder of await readdir(library.directory))
       if (folder.startsWith('recordings.'))
+        // not cleanup: the recording is removed by hand, its study stays
         await rm(join(library.directory, folder, harness.studyId), {
           recursive: true,
           force: true,
