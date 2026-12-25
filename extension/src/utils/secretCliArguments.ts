@@ -15,11 +15,12 @@ import {
  * @example secretCliArguments(['login', '--token', 'abc', '--user=ada']) // => ['--token', 'abc']
  */
 export function secretCliArguments(args: readonly string[]): string[] {
-  return args.filter((argument, index) => {
-    const flag =
-      RUST_BIN_STANDALONE_LONG_FLAG.exec(args[index - 1] ?? '')?.[1] ??
-      RUST_BIN_STANDALONE_LONG_FLAG.exec(argument)?.[1] ??
-      RUST_BIN_LONG_FLAG_ASSIGNMENT.exec(argument)?.[1]?.slice(2)
-    return flag !== undefined && isRustBinSecretFlagName(flag)
-  })
+  return args.filter((argument, index) =>
+    // The flag before it says nothing about an argument that is a flag itself.
+    [
+      RUST_BIN_STANDALONE_LONG_FLAG.exec(args[index - 1] ?? '')?.[1],
+      RUST_BIN_STANDALONE_LONG_FLAG.exec(argument)?.[1],
+      RUST_BIN_LONG_FLAG_ASSIGNMENT.exec(argument)?.[1]?.slice(2),
+    ].some((flag) => flag !== undefined && isRustBinSecretFlagName(flag)),
+  )
 }

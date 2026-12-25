@@ -27,7 +27,10 @@ import { OwnedLldbRunBase, type SharedLldbRunInput } from './ownedLldbRunBase'
 import { awaitRunConfirmation } from './utils/awaitRunConfirmation'
 import { buildNodeServerEnvironment } from './utils/buildNodeServerEnvironment'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
-import { createRustBinArgSanitizer } from './utils/maskRustBinArgValues'
+import {
+  createCliArgKnownValueMask,
+  createRustBinArgSanitizer,
+} from './utils/maskRustBinArgValues'
 import {
   type BashScriptPlan,
   planBashScriptExecution,
@@ -226,6 +229,12 @@ export class OwnedBashScriptRun
         const text = this.citedTextOf(citedPath)
         return text === undefined ? [] : [{ realPath, text }]
       }),
+      knownOutput: createCliArgKnownValueMask(
+        this.privateRootHider,
+        secretCliArguments(this.deps.configuration.args),
+        plan.workspace,
+        () => undefined,
+      )?.knownValues,
       sanitizeValue: (text) => redactSecretText(this.hideRoots(text)),
       onContact: (bashVersion) => {
         this.bashVersion = bashVersion

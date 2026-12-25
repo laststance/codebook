@@ -60,6 +60,15 @@ const MASKED: Omit<ShownBashVariable, 'name'> = {
   children: [],
 }
 
+/** What stands under Locals when they cannot be told from the other variables. */
+const LOCALS_NOT_LISTED: ShownBashVariable = {
+  name: 'not listed',
+  value:
+    "Bash cannot list them here without a secret's value, or they are too long together. Globals and Callers holds them.",
+  type: 'text',
+  children: [],
+}
+
 /** A variable that was read; one without a value was not set. */
 function given(variable: ShownBashVariable): BashInspection {
   return variable.type === 'not set' ? NOT_SET : { variable }
@@ -100,13 +109,13 @@ export class BashStopValues {
 
   /**
    * The parts of the Variables view of the paused frame, in their order; the first one stands open. The replay records the ones that are not folded.
-   * @returns Outside a function the script's own variables come first, in a function its locals and arguments. `Locals` is left out when there are none; when they cannot be told from the others, all variables stand open.
+   * @returns Outside a function the script's own variables come first, in a function its locals and arguments. `Locals` is left out when there are none; when they cannot be told from the others it says so, and all variables stand open.
    * @example (await values.scopes()).map(({ name }) => name) // => ['Script variables', 'Arguments', 'Shell', 'Environment']
    */
   async scopes(): Promise<BashScope[]> {
     const isInFunction = this.isInFunction()
     const known = isInFunction ? await this.shell.locals() : []
-    const hasLocals = known !== undefined && known.length > 0
+    const hasLocals = known === undefined || known.length > 0
     const others = (name: string, isFolded: boolean): BashScope => ({
       name,
       isFolded,
@@ -115,7 +124,7 @@ export class BashStopValues {
     const locals: BashScope = {
       name: 'Locals',
       isFolded: false,
-      read: () => this.readAll(known ?? []),
+      read: () => (known ? this.readAll(known) : [LOCALS_NOT_LISTED]),
     }
     return [
       ...(isInFunction ? [] : [others('Script variables', false)]),
@@ -353,7 +362,8 @@ export class BashStopValues {
       value: arraySizeOf(total, elements.length),
       type: 'array',
       children: elements.map(({ index, ...text }) => ({
-        name: `[${index}]`,
+        // A script can keep a secret as a key.
+        name: `[${this.sanitize(index)}]`,
         value: isSecretName(index) ? REDACTION_MASK : this.textOf(text),
         type: 'text',
         children: [],

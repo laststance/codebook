@@ -394,6 +394,20 @@ const SCRIPTS: ReadonlyArray<{
     ],
   },
   {
+    // Under set -e the attempt to empty a read-only variable ended the script.
+    what: 'keeps a read-only secret in a function under set -e',
+    lines: [
+      'set -e',
+      'deploy() {',
+      '  local -r token=abc',
+      '  local target=here',
+      '  echo "deploying to $target"',
+      '}',
+      'deploy',
+      'echo done',
+    ],
+  },
+  {
     // The line that asks for the places of functions ends with a slash.
     what: 'reads a file of functions while IFS is a slash and a blank',
     lines: [

@@ -106,6 +106,8 @@ const SHELL_GONE = 'The paused shell went away.'
 export class BashFieldReader {
   private buffer: Buffer = Buffer.alloc(0)
   private isClosed = false
+  /** Whether the field that is read has passed the bound; `undefined` while none may. */
+  private isTooLong?: boolean
   private readonly waiting: Array<{
     resolve(field: string): void
     reject(error: Error): void
@@ -122,6 +124,15 @@ export class BashFieldReader {
       this.waiting.push({ resolve, reject })
       this.deliver()
     })
+  }
+
+  /** Reads a field that may be longer than the bound; `undefined` for one that is. Its text is read over, because a closed connection would end the script in the middle of it. */
+  async nextWithinBound(): Promise<string | undefined> {
+    this.isTooLong = false
+    const field = await this.next()
+    const { isTooLong } = this
+    this.isTooLong = undefined
+    return isTooLong ? undefined : field
   }
 
   /** Reads a whole number from 0; anything else ends the connection's use. */
@@ -141,8 +152,13 @@ export class BashFieldReader {
   private receive(chunk: Buffer): void {
     this.buffer = Buffer.concat([this.buffer, chunk])
     this.deliver()
-    if (this.buffer.length > BASH_DEBUG_CONNECTION_LIMIT_BYTES)
+    if (this.buffer.length <= BASH_DEBUG_CONNECTION_LIMIT_BYTES) return
+    if (this.isTooLong === undefined) {
       this.socket.destroy()
+      return
+    }
+    this.isTooLong = true
+    this.buffer = Buffer.alloc(0)
   }
 
   private finish(): void {
@@ -339,7 +355,7 @@ export class PausedBashShell {
 
   /**
    * The names of the running function's own variables. Bash prints them only with their values, so the shell empties every variable with a secret name for that moment.
-   * @returns `undefined` when one of those cannot be emptied, or when the list cannot be read; none outside a function.
+   * @returns `undefined` when one of those cannot be emptied, or when the list is too long or cannot be read; none outside a function.
    */
   locals(): Promise<string[] | undefined> {
     this.knownLocals ??= this.askLocals()
@@ -349,14 +365,19 @@ export class PausedBashShell {
   private async askLocals(): Promise<string[] | undefined> {
     const { all, arrays } = await this.names()
     const secrets = all.filter(
-      (name) => isSecretName(name) && !/PWD$/.test(name),
+      (name) => isSecretName(name) && !/^(?:OLD)?PWD$/.test(name),
     )
     if (secrets.some((name) => arrays.has(name))) return undefined
-    const [list = '', isMasked] = await this.ask(
+    const [list, isMasked] = await this.ask(
       ['locals', ...secrets].join(' '),
-      () => this.fields.list(2),
+      async () => [
+        await this.fields.nextWithinBound(),
+        await this.fields.next(),
+      ],
     )
-    return isMasked === '1' ? readBashLocals(list, new Set(all)) : undefined
+    return isMasked === '1' && list !== undefined
+      ? readBashLocals(list, new Set(all))
+      : undefined
   }
 
   /**

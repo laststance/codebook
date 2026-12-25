@@ -110,6 +110,23 @@ const withoutFolder = (text: string): string =>
 const withoutNumbers = (text: string): string =>
   text.replaceAll(/\d+/g, 'N').replaceAll(/ +/g, ' ')
 
+/**
+ * Takes out what Bash 3.2 leaves to chance where a shell waits for another one: it sees its own signal and the end of that shell in either order.
+ * After a plain `kill`, without a debugger, one and the same script therefore ends with or without a report of the killed shell, with 0 or 143 in its trap's `$?`, and with a cleanup that one or two shells ran.
+ */
+const withoutChance = (text: string): string =>
+  [
+    ...new Set(
+      text
+        .replaceAll(/^.*Terminated: \d+.*\n(?: *\d+ .*\| .*\n)?/gm, '')
+        .replaceAll(/^rm: scratch: .*\n/gm, '')
+        .replaceAll(/\b(?:0|143)\b/g, 'status')
+        .split('\n'),
+    ),
+  ].join('\n')
+/** The places where the script's own shell waits for the one that is stopped. */
+const LEFT_TO_CHANCE = ['a pipeline', 'a $( … )']
+
 const TRAPS: ReadonlyArray<{ what: string; lines: string[] }> = [
   { what: 'sets no trap', lines: [] },
   {
@@ -187,15 +204,19 @@ for (const bash of BASHES) {
           const stopped = await endedByStop(context, bash.path, script)
 
           // Assert
+          const comparable = (text: string): string =>
+            bash.path === '/bin/bash' && LEFT_TO_CHANCE.includes(where)
+              ? withoutChance(text)
+              : text
           assert.equal(
-            withoutFolder(stopped.stdout),
-            withoutFolder(killed.stdout),
+            withoutFolder(comparable(stopped.stdout)),
+            withoutFolder(comparable(killed.stdout)),
           )
           assert.deepEqual(stopped.files, killed.files)
           assert.equal(stopped.exitCode, killed.exitCode)
           assert.equal(
-            withoutNumbers(stopped.stderr),
-            withoutNumbers(killed.stderr),
+            withoutNumbers(comparable(stopped.stderr)),
+            withoutNumbers(comparable(killed.stderr)),
           )
         },
       )

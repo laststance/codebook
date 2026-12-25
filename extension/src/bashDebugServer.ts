@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server, type Socket } from 'node:net'
 import { basename } from 'node:path'
+import type { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -23,6 +24,7 @@ import {
   BASH_NO_CONTACT_EXIT_CODE,
   BASH_QUESTION_WAIT_MS,
   LLDB_DAP_HEADER_SEPARATOR,
+  NODE_SERVER_OUTPUT_ROOT_HOLD_MS,
 } from './constants'
 import type { SpawnedLldbProcess } from './lldbDebugAdapter'
 import {
@@ -34,6 +36,11 @@ import {
   readBashStopReport,
 } from './pausedBashShell'
 import { bashCommandReading } from './utils/bashCommandReading'
+import { scheduleWithRealTimer } from './utils/captureProcessOutput'
+import {
+  createKnownValueMaskStage,
+  type KnownValueMask,
+} from './utils/createKnownValueMaskStage'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
 import { describeBashStopDoubt } from './utils/describeBashStopDoubt'
 
@@ -59,6 +66,8 @@ export type BashDebugTarget = {
   /** How the script is started, which it reads as `$0`. */
   scriptName: string
   citedFiles: ReadonlyArray<{ realPath: string; text: string }>
+  /** The declared secrets: the output is masked also where two chunks divide one. */
+  knownOutput?: KnownValueMask
   /** Hides private folders and masks secrets in a value before the editor shows it. */
   sanitizeValue(text: string): string
   /** The shell asked for its first breakpoints; nothing of the script has run yet. */
@@ -152,6 +161,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
   > = []
   private readonly waitingShells: PausedBash[] = []
   private readonly openSockets = new Set<Socket>()
+  /** Give what the output masks still hold. */
+  private readonly heldOutputs: Array<() => void> = []
   private readonly steps = new BashSteps()
   /** The breakpoints declined so far, by place; one that pauses later is taken out. */
   private readonly declined = new Map<string, BashDecline>()
@@ -336,18 +347,42 @@ export class BashDebugServer implements SpawnedLldbProcess {
     })
     if (child.pid === undefined) return
     // Decoded per stream, so a character split between two chunks stays whole.
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (text: string) => this.sendOutput('stdout', text))
-    child.stderr.on('data', (text: string) => this.sendOutput('stderr', text))
+    this.passOutput('stdout', child.stdout.setEncoding('utf8'))
+    this.passOutput('stderr', child.stderr.setEncoding('utf8'))
     this.script = new BashScriptProcess(child, child.pid, {
       isPaused: () => this.waitingShells.length > 0,
       onEnd: (end) => this.finish(end),
     })
   }
 
-  private sendOutput(category: 'stdout' | 'stderr', output: string): void {
-    if (!this.hasEnded) this.sendEvent('output', { category, output })
+  /** Passes a stream on. In a run with declared secrets its last characters wait for the next chunk, up to a second; a pause and the end let them go. */
+  private passOutput(category: 'stdout' | 'stderr', stream: Readable): void {
+    const send = (output: string): void => {
+      if (!this.hasEnded && output)
+        this.sendEvent('output', { category, output })
+    }
+    const { knownOutput } = this.target
+    if (!knownOutput) {
+      stream.on('data', send)
+      return
+    }
+    const stage = createKnownValueMaskStage(knownOutput, {
+      holdMs: NODE_SERVER_OUTPUT_ROOT_HOLD_MS,
+      schedule: scheduleWithRealTimer,
+      release: send,
+    })
+    const release = (): void => send(stage.end())
+    this.heldOutputs.push(release)
+    stream.on('data', (text: string) => {
+      send(stage.write(text))
+      // The pause came before this text of the line above it.
+      if (this.paused) release()
+    })
+  }
+
+  /** Sends what waits at the end of both streams, a secret that has only begun masked too. */
+  private releaseOutputs(): void {
+    for (const release of this.heldOutputs) release()
   }
 
   /**
@@ -356,6 +391,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
    */
   private finish(end: BashProcessEnd | undefined): void {
     if (this.hasEnded) return
+    this.releaseOutputs()
     this.hasEnded = true
     this.listener?.close()
     for (const socket of this.openSockets) socket.destroy()
@@ -567,6 +603,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private publishPause(): void {
     const { paused } = this
     if (!paused) return
+    this.releaseOutputs()
     // Again, for a shell that waited: a step asked for meanwhile in a shell it started is over.
     this.steps.end(paused.shell.report)
     this.variables = new BashVariableTree(paused.values)

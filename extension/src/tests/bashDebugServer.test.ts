@@ -343,10 +343,17 @@ for (const bash of BASHES) {
   )
 
   // The value of a secret must not even reach Codebook's process, nor that of a readonly local, which Bash lists with its value.
-  for (const { what, declared, scope } of [
+  for (const { what, declared, name = 'password', scope } of [
     {
       what: 'beside other locals',
       declared: "local password='hunter2-local'",
+      scope: 'Locals',
+    },
+    {
+      // Every name that ends like PWD counted as a folder.
+      what: 'that ends like the name of a folder',
+      declared: "local DB_PWD='hunter2-local'",
+      name: 'DB_PWD',
       scope: 'Locals',
     },
     {
@@ -405,7 +412,7 @@ for (const bash of BASHES) {
           async onPause(pause) {
             locals = await pause.scope('Locals')
             shown = { ...(await pause.scope('Globals and Callers')), ...locals }
-            password = (await pause.scope(scope)).password
+            password = (await pause.scope(scope))[name]
           },
         })
         await script.dispose()

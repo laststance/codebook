@@ -116,8 +116,10 @@ __codebook_answer() {
 
 # Takes the names out of "locals a b" and empties these variables ("cover"), whose values may be secrets, or gives them their values back
 # ("uncover"). Only what surely is empty may be printed. Of a name reference Bash prints the name it refers to, and that one stands for itself.
+# Bash 3.2 tells no variable that is read-only before it is written, and under set -e that ends the script: set -e is off meanwhile.
 __codebook_mask() {
   builtin local __codebook_rest="${__codebook_command#locals}" __codebook_name='' __codebook_n=0
+  builtin set +e
   while [[ -n $__codebook_rest ]]; do
     __codebook_rest=${__codebook_rest# } __codebook_name=${__codebook_rest%% *}
     __codebook_rest=${__codebook_rest#"$__codebook_name"}
@@ -130,6 +132,7 @@ __codebook_mask() {
     fi
     __codebook_n=$((__codebook_n + 1))
   done
+  case $__codebook_flags in *e*) builtin set -e ;; esac
 }
 
 # What the pause says and waits for. While it waits, the shell is as the script left it, because a handler of the script may run now: set -a is

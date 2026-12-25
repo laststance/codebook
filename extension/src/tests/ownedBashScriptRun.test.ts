@@ -777,6 +777,39 @@ test('a command in the Debug Console is refused and the declared pause stays Cod
   assert.deepEqual(ended.result, { exitCode: 0, expectedExitCode: 0 })
 })
 
+// The flag before it hid that the argument is one itself, and each chunk of the output was looked at alone.
+test('a secret behind an equals sign is masked after another flag, and in output that comes in two parts', async (context) => {
+  // Arrange
+  const { run, reaches, goesOn, heard } = await bashScriptRun(context, {
+    files: {
+      ship: [
+        '#!/bin/bash',
+        'value=${2#--token=}',
+        'printf "%s" "${value:0:4}"; sleep 0.3',
+        'echo "${value:4} sent"',
+        'echo "last"',
+        '',
+      ].join('\n'),
+    },
+    script: 'ship',
+    declares: { args: ['--verbose', '--token=demo5832'] },
+    stops: [{ path: 'ship', line: 5, values: ['$1', '$2', 'value'] }],
+  })
+
+  // Act
+  await run.prepare()
+  const paused = await reaches('paused')
+  await goesOn()
+  await reaches('ended')
+
+  // Assert
+  assert.deepEqual(
+    paused.captures[0]?.facts.map(({ display }) => display),
+    ['"--verbose"', '"--token=[masked]"', '"[masked]"'],
+  )
+  assert.equal(heard.output.join(''), '[masked] sent\nlast\n')
+})
+
 // A token passed to the script would otherwise stand in the chat, the terminal and the saved replay.
 test('the value of a secret flag is masked in the values and the output, and the other arguments stay readable', async (context) => {
   // Arrange

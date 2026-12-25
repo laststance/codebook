@@ -5,6 +5,7 @@ import { test, type TestContext } from 'node:test'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { BashFieldReader } from '../pausedBashShell'
+import { createCliArgKnownValueMask } from '../utils/maskRustBinArgValues'
 
 import {
   BASHES,
@@ -76,6 +77,45 @@ function processorSecondsOf(times: string): number {
 }
 
 for (const bash of BASHES) {
+  // The list was longer than a connection may be, and the script ended with it.
+  test(
+    `${bash.label}: a function that holds nine megabytes in a local goes on, and Locals says that they are not listed`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { scopes, run } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'work() {',
+          '  local payload name=ada',
+          "  printf -v payload '%*s' 9000000 x",
+          '  echo "${#payload} $name"',
+          '}',
+          'work',
+        ],
+        line: 5,
+      })
+
+      // Assert
+      const [locals] = scopes
+      assert.equal(locals?.name, 'Locals')
+      assert.match(
+        String(locals?.variables['not listed']),
+        /^Bash cannot list them here .* Globals and Callers holds them\.$/,
+      )
+      const others = scopes.find(({ name }) => name === 'Globals and Callers')
+      assert.equal(others?.isFolded, false)
+      assert.equal(others?.variables.name, '"ada"')
+      assert.equal(
+        others?.variables.payload,
+        '[not shown: 9,000,000 characters]',
+      )
+      assert.equal(run.stdout, '9000000 ada\n')
+      assert.equal(run.exitCode, 0)
+    },
+  )
+
   // Cursor adds variables of its own to every process Codebook starts. They stood first among the script's own.
   test(
     `${bash.label}: a variable the editor adds to the script's environment stands under Environment`,
@@ -452,3 +492,67 @@ for (const bash of BASHES) {
     },
   )
 }
+
+// The value was masked where it stood as `$2`, and readable where the script used it as a key.
+test(
+  'the key of an associative array is masked like a value',
+  { skip: BASHES[1]?.skip },
+  async (context) => {
+    // Arrange
+    const repository = await folderWith({
+      'run.sh': '#!/bin/bash\ndeclare -A seen\nseen["$1"]=ok\necho end\n',
+    })
+    context.after(() => repository.dispose())
+    let own: Record<string, unknown> = {}
+
+    // Act
+    await runUnderDebugger({
+      bash: BASHES[1]?.path ?? '',
+      folder: repository.folder,
+      script: 'run.sh',
+      args: ['demo5832'],
+      breakpoints: { 'run.sh': [4] },
+      target: {
+        sanitizeValue: (text) => text.replaceAll('demo5832', '[masked]'),
+      },
+      async onPause(pause) {
+        own = await pause.scope('Script variables')
+      },
+    })
+
+    // Assert
+    assert.deepEqual(own, { seen: { '[[masked]]': '"ok"' } })
+  },
+)
+
+// The end of the output waited up to a second for the rest of a secret, and the pause was told before it.
+test(
+  'with a declared secret, the output before a pause is told whole before the pause',
+  { skip: BASHES[0]?.skip },
+  async (context) => {
+    // Arrange
+    const repository = await folderWith({
+      'run.sh': '#!/bin/bash\necho "ready to ship"\nsleep 0.3\necho end\n',
+    })
+    context.after(() => repository.dispose())
+    const known = createCliArgKnownValueMask(
+      (text) => text,
+      ['demo5832'],
+      undefined,
+      () => undefined,
+    )
+
+    // Act
+    const { told } = await runUnderDebugger({
+      bash: BASHES[0]?.path ?? '',
+      folder: repository.folder,
+      script: 'run.sh',
+      breakpoints: { 'run.sh': [4] },
+      target: { knownOutput: known?.knownValues },
+    })
+
+    // Assert
+    const pause = told.findIndex((entry) => entry.startsWith('stopped'))
+    assert.equal(told.slice(0, pause).join(''), 'ready to ship\n')
+  },
+)
