@@ -30,6 +30,10 @@ export type ScriptHarnessOptions = Omit<HarnessOptions, 'history'> & {
   stopCount?: 1 | 2 | 3
   /** Replaces the real-path resolution of the launch. */
   resolveLaunchFails?: StudyError
+  /** The declared loader; `node` by default. */
+  loader?: NodeScriptConfiguration['loader']
+  /** Resolves the launch in place of the harness's fixed answer, with what the run hands its resolver. */
+  resolveLaunch?: NodeScriptRunDependencies['resolveLaunch']
   /** Stop files by declared index, repository-absolute; each defaults to a file in the package root. */
   stopFiles?: string[]
   /** Replaces the stop resolution. */
@@ -47,6 +51,7 @@ export type ScriptHarnessOptions = Omit<HarnessOptions, 'history'> & {
 function declaration(
   stopCount: number,
   library?: { packageRoot: string },
+  loader: NodeScriptConfiguration['loader'] = 'node',
 ): NodeScriptConfiguration {
   const hash = 'a'.repeat(64)
   const stop = (index: number) => ({
@@ -66,7 +71,7 @@ function declaration(
     },
     packageRoot: '.',
     entry: 'script.mjs',
-    loader: 'node',
+    loader,
     ...(library ? { library } : {}),
     source: stop(0),
     inspections: [{ path: 'user.id', mode: 'value', required: true }],
@@ -140,9 +145,10 @@ export function createScriptHarness(options: ScriptHarnessOptions = {}) {
       debuggers.push(created)
       return created
     },
-    resolveLaunch: async () => {
+    resolveLaunch: async (...request) => {
       order.push('resolveLaunch')
       if (options.resolveLaunchFails) throw options.resolveLaunchFails
+      if (options.resolveLaunch) return options.resolveLaunch(...request)
       return {
         packageRoot: WORKSPACE,
         entry: `${WORKSPACE}/script.mjs`,
@@ -214,7 +220,7 @@ export function createScriptHarness(options: ScriptHarnessOptions = {}) {
   }
   const run: NodeScriptRuntime = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
-    configuration: declaration(stopCount, options.library),
+    configuration: declaration(stopCount, options.library, options.loader),
     record: (type, detail) => events.push({ type, detail }),
     citedSources: [],
     runId: options.runId ?? 'script-run-1',

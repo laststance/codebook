@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { StudyError } from '../errors'
 import { resolveBunScriptRuntime } from '../utils/resolveBunRuntime'
+import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
 
 import {
   createScriptHarness,
@@ -12,6 +16,7 @@ import {
   until,
   type ScriptHarness,
 } from './utils/nodeScriptRunHarness'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** Hits declared stop `index` and continues it, the way the chat does at each pause. */
 async function hitAndContinue(
@@ -173,16 +178,35 @@ test('a TypeScript entry with no repository tsx is refused with reason tsx-missi
   assert.equal(failure.details?.reason, 'tsx-missing')
 })
 
-// protects=a learner without Bun is never asked to confirm a run that cannot start: the installed Bun is looked for before the dialog; fails_when=the look at Bun moves behind the dialog, or the refusal loses its reason; no_claim=the real look at an installed Bun
-test('a run on Bun without a Bun is refused with reason bun-missing before the learner is asked', async () => {
-  // Arrange / Act
-  const bunMissing = await resolveBunScriptRuntime(async () => {
+// protects=a learner without Bun is never asked to confirm a run that cannot start: the installed Bun is looked for before the dialog; fails_when=the look at Bun moves behind the dialog, or the refusal loses its reason; no_claim=the program that looks (a probe that finds no bun stands in)
+test('a run on Bun without a Bun is refused with reason bun-missing before the learner is asked', async (context) => {
+  // Arrange: the product's launch resolver over a real package, whose look at Bun finds no program.
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-script-bun-')),
+  )
+  context.after(() => removeTestFolder(workspace))
+  await writeFile(join(workspace, 'script.mjs'), 'console.log(1)\n')
+  const probed: string[] = []
+  const findNoBun = async (program: string): Promise<string> => {
+    probed.push(program)
     throw Object.assign(new Error('spawn bun ENOENT'), { code: 'ENOENT' })
-  }, '/home/learner').catch((error: unknown) => error)
-  assert.ok(bunMissing instanceof StudyError)
-  const failure = await refusalOf({ resolveLaunchFails: bunMissing })
+  }
+
+  // Act: refusalOf also asserts that the learner was not asked and nothing was launched.
+  const failure = await refusalOf({
+    loader: 'bun',
+    resolveLaunch: (_workspace, configuration, resolveBun, bunBootstrap) =>
+      resolveNodeServerLaunch(
+        workspace,
+        configuration,
+        resolveBun ??
+          (() => resolveBunScriptRuntime(findNoBun, '/home/learner')),
+        bunBootstrap,
+      ),
+  })
 
   // Assert
+  assert.deepEqual(probed, ['bun', '/home/learner/.bun/bin/bun'])
   assert.equal(failure.code, 'NODE_SCRIPT_SOURCE_REFUSED')
   assert.equal(failure.details?.reason, 'bun-missing')
   assert.equal(failure.details?.sideEffects, 'none')
