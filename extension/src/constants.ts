@@ -1015,6 +1015,10 @@ export const APPLICATION_GROUP_MARKER_VERSION = 1
 /** The version of the record under {@link APPLICATION_GROUP_MARKER_KEY} that names two or more groups Codebook created by their `columns` (the Application's group and the Study Context's created group, finding 599); a reader of {@link APPLICATION_GROUP_MARKER_VERSION} alone ignores it, so it never retires one group of the pair on a proof made for the pair. */
 export const STUDY_GROUPS_MARKER_VERSION = 2
 export const PRESENTATION_READY_TIMEOUT_MS = 5_000
+/** How long the reader waits for the editor to list the tab of an output terminal that is ready, before it takes the terminal for one that opened outside its column. */
+export const OUTPUT_TERMINAL_TAB_PUBLICATION_TIMEOUT_MS = 500
+/** How long before a terminal's close report its tab's removal may have been reported and still count as the same close: the editors send the two in either order. */
+export const OUTPUT_TERMINAL_TAB_CLOSED_FIRST_MS = 500
 /** How often an entry looks whether the editor registered its Application ({@link StudyWorkspace}): the lock of a window's only group is off until then, so the wait ends soon after the pane's tab came. */
 export const APPLICATION_REGISTRATION_POLL_MS = 10
 /** Bounds the wait for the Application's tab to stop being a preview after Keep Open ({@link StudyWorkspace}): the editor reports the kept tab within milliseconds, and a tab still a preview after this bound is accepted as it is, so a host where Keep Open leaves a webview tab a preview must not stall every run start by {@link PRESENTATION_READY_TIMEOUT_MS}. */

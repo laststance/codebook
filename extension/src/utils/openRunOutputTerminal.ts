@@ -8,6 +8,7 @@ import {
   RUN_OUTPUT_RETRY_DELAY_MS,
 } from '../constants'
 import {
+  OutputTerminalFocusLostError,
   RunOutputTerminal,
   type NodeTestOutputTerminal,
   type OutputTerminalEditor,
@@ -358,6 +359,7 @@ export async function openBestEffortOutputTerminal(
     placement = await input.preparePlace(input.signal)
     input.signal?.throwIfAborted()
     const activePlacement = placement
+    activePlacement.noteTerminalName?.(input.name)
     terminal = new RunOutputTerminal({
       name: input.name,
       editor: input.editor,
@@ -610,13 +612,16 @@ export class ProcessOutputTerminalSlot {
   }
 }
 
-/** Creates a {@link NodeTestOutputTerminal} and disposes it immediately if `ready` fails or aborts. */
+/** Creates a {@link NodeTestOutputTerminal}, names it to its reserved `placement`, and disposes it immediately if `ready` fails or aborts. */
 async function createReadyNodeTestTerminal(
   input: OpenNodeTestOutputTerminalInput,
   location: vscode.TerminalEditorLocationOptions | undefined,
-  onPlacementTerminalClosed?: () => void,
+  placement?: OutputTerminalPlacement,
 ): Promise<NodeTestOutputTerminal> {
-  const terminal = input.createTerminal(location, onPlacementTerminalClosed)
+  const terminal = input.createTerminal(location, () =>
+    placement?.noteTerminalClosed?.(),
+  )
+  placement?.noteTerminalName?.(terminal.terminal.name)
   try {
     await terminal.ready(input.signal)
     return terminal
@@ -627,13 +632,44 @@ async function createReadyNodeTestTerminal(
 }
 
 /**
+ * Completes the reserved column of a test's ready terminal; the last step of {@link openNodeTestOutputTerminal} before the test starts.
+ * A window that lost the focus since the terminal opened is no reason to refuse the test: its output is shown, only the column has no lock, so the editor may open a stop's file there too.
+ * @param input - The caller's cancellation, and where the missing lock is told.
+ * @param placement - The reserved column.
+ * @param terminalName - The terminal that must stand in it.
+ * @throws Every other failure of the placement, such as a terminal that closed or opened elsewhere, and the cancellation.
+ * @example await finalizeNodeTestPlacement(input, placement, terminal.terminal.name)
+ */
+async function finalizeNodeTestPlacement(
+  input: OpenNodeTestOutputTerminalInput,
+  placement: OutputTerminalPlacement,
+  terminalName: string,
+): Promise<void> {
+  try {
+    await placement.finalizeAfterOpen(input.signal, terminalName)
+  } catch (error) {
+    if (!(error instanceof OutputTerminalFocusLostError)) throw error
+    input.signal.throwIfAborted()
+    input.onPlacementFallback(error)
+  }
+  input.signal.throwIfAborted()
+}
+
+/**
  * Opens the strict output terminal for {@link OwnedNodeTestRun} in a reserved left editor column when presentation is injected.
  * Falls back to `location: { viewColumn: fallbackViewColumn, preserveFocus: true }` (never opening the bottom panel) if reservation itself throws while presentation is injected, and omits `location` only when no presentation hook is provided (plain-Node tests).
- * @param input - Run id, editor API, abort signal, close callback, optional presentation reservation hook, and fallback column.
+ * @param input - Abort signal, terminal factory, optional presentation reservation hook, fallback column, release bound, and where a missing column or lock is told.
  * @returns The opened {@link NodeTestOutputTerminal}, an idempotent release function for any owned empty terminal group, and what leaves the terminal to the window at the run's end ({@link leaveOutputToWindow}).
- * @throws When terminal creation, readiness, or post-open finalization fails after reservation (releasing the reserved empty group first).
+ * @throws When terminal creation, readiness, or post-open finalization fails after reservation (releasing the reserved empty group first), except a finalization that only missed the window's focus ({@link finalizeNodeTestPlacement}).
  * @example
- * const { terminal, release } = await openNodeTestOutputTerminal({ runId, editor: vscode, signal, onUnexpectedClose, preparePlace, fallbackViewColumn: vscode.ViewColumn.One, onPlacementFallback })
+ * const { terminal, release } = await openNodeTestOutputTerminal({
+ *   signal,
+ *   createTerminal: (location, onPlacementTerminalClosed) =>
+ *     new NodeTestOutputTerminal(runId, vscode, onPlacementTerminalClosed, location),
+ *   preparePlace,
+ *   fallbackViewColumn: vscode.ViewColumn.One,
+ *   onPlacementFallback: (error) => record('node-test.output-surface-placement-fallback', { error }),
+ * })
  */
 export async function openNodeTestOutputTerminal(
   input: OpenNodeTestOutputTerminalInput,
@@ -690,13 +726,13 @@ export async function openNodeTestOutputTerminal(
         viewColumn: activePlacement.viewColumn,
         preserveFocus: true,
       },
-      () => activePlacement.noteTerminalClosed?.(),
+      activePlacement,
     )
-    await activePlacement.finalizeAfterOpen(
-      input.signal,
+    await finalizeNodeTestPlacement(
+      input,
+      activePlacement,
       terminal.terminal.name,
     )
-    input.signal.throwIfAborted()
   } catch (error) {
     safeDisposeTerminal(terminal)
     await awaitOptionalBound(

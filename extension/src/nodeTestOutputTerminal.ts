@@ -27,6 +27,8 @@ export interface OutputTerminalPlacement {
     expectedTerminalName?: string,
   ): Promise<void>
   release(): Promise<void>
+  /** Takes the terminal's name as soon as the terminal was asked for, so that a {@link release} before {@link finalizeAfterOpen} (the terminal was never ready) waits for the tab the editor still shows. */
+  noteTerminalName?(name: string): void
   /** Optional notification that the user manually dismissed the run's terminal tab before `release()` ran so ownership tracking drops that label immediately. */
   noteTerminalClosed?(): void
   /**
@@ -46,6 +48,20 @@ export type PrepareOutputTerminalPlace = (
   signal?: AbortSignal,
   isBesideTabs?: boolean,
 ) => Promise<OutputTerminalPlacement>
+
+/**
+ * The refusal of {@link OutputTerminalPlacement.finalizeAfterOpen} while another window has the focus: the terminal stands and can be used, only its column got no lock.
+ * Thrown by {@link StudyWorkspace}; {@link openNodeTestOutputTerminal} lets the test start all the same.
+ * @example throw new OutputTerminalFocusLostError()
+ */
+export class OutputTerminalFocusLostError extends Error {
+  override readonly name = 'OutputTerminalFocusLostError'
+  constructor() {
+    super(
+      'Focus this Codebook window before locking its output terminal group.',
+    )
+  }
+}
 
 /** Configuration for {@link RunOutputTerminal}. */
 interface RunOutputTerminalOptions {
