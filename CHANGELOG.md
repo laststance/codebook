@@ -32,6 +32,7 @@ Cycles 0195 and 0197 ([Issue #495](https://github.com/laststance/codebook/issues
 
 - **Your columns keep their widths.** When Codebook adds or closes a column, the others share the width again; a width you gave stays, also when you choose a study while the bottom panel is maximized. No empty column of Codebook stays after an editor restart.
 - **A preview tab no longer stops a replay or a run.** Codebook keeps it open where it stands.
+- **The bottom panel that a replay opened goes with the replay,** also the first time in a window, and its controls show at once. A panel you opened yourself stays and shows no ended replay.
 - **No file opens for the pause before a server's first statement.** The first file you see is the first stop's.
 - **An agent's open replay leads you to its summary.** In Devin Desktop and VS Code the notice offers **Show Learning Summary**; in Devin Desktop it also names the way back to the chat.
 - **A run's output takes neither the keyboard nor your column.** It waits for a column of its own; only after the editor refused one twice it opens as one more tab beside your file.
@@ -48,9 +49,9 @@ On macOS 26.5.2 with Bash 3.2 (VS Code 1.151.1, Cursor 3.36.4, Devin Desktop 3.1
 - **Copilot Chat (MAI Code 2, High):** a script that refuses a short commit id, explained at its stop and saved by the chat; the same script walked through with Step Over, Step Into and Step Out; its replay opened from the Learning Library, another replay deleted, the window reloaded without an empty column. A page of [`solidjs/solid`](https://github.com/solidjs/solid) (`examples/todos`) with its replay; the chat needed five runs for it, because Codebook ends a run over a value it cannot read or a control drawn with `opacity: 0`. The next version changes that.
 - **Claude Code extension (Sonnet 5.6, Low):** two stops inside a `$( … )`, from the question to the answer in a minute and a half; Stop at such a pause left no process.
 - **Cursor (Grok 4.6 High):** four stops of a script and its replay; after quitting and opening Cursor again no empty column stayed.
-- **Devin Desktop (SWE-2 Max):** Stop while a script ran: its own cleanup removed its folder and was recorded, and the chat told what it had seen and what it had not.
+- **Devin Desktop (SWE-2 Max):** Stop while a script ran: its own cleanup removed its folder and was recorded, and the chat told what it had seen and what it had not. A replay that the chat opened: the notice, **Show Learning Summary** and the way back to Devin Local. In a project without Codebook's setup the chat said that it had observed nothing and named **Codebook: Set Up AI Chat**.
 
-These ran on builds shortly before this version; the run log in [Issue #498](https://github.com/laststance/codebook/issues/498) names each. Not run: Windows, Linux, Antigravity, and the notice after an agent's replay open.
+These ran on builds shortly before this version; the run log in [Issue #498](https://github.com/laststance/codebook/issues/498) names each. Not run in an editor: Windows, Linux and Antigravity; the tests of the Bash debugger also pass on Ubuntu 24.04 (Bash 5.2).
 
 ## [0.2.194.0] - 2026-12-25 (development candidate)
 
