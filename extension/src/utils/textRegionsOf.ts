@@ -7,6 +7,7 @@ import {
   skipTemplateLiteral,
   type RegexFailureCache,
 } from './componentScriptLines'
+import { shellRegionsOf } from './shellRegionsOf'
 
 /** A comment, a text in quotes or a regular expression of a source: from its first character to the one after its last. */
 export type TextRegion = {
@@ -28,8 +29,9 @@ const SWIFT_REGIONS =
 /** Those of Python, Ruby and TOML; a `#` inside a word begins no comment. */
 const HASH_REGIONS =
   /(?<![^\s;])#[^\n]*|"""[^]*?(?:"""|$)|'''[^]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
-/** Those of shell code, whose texts run over lines and whose single quotes know no escape. */
-const SHELL_REGIONS = /(?<![^\s;])#[^\n]*|"(?:\\[^]|[^"\\])*"|'[^']*'/g
+/** Those of a script {@link shellRegionsOf} cannot read to its end. A sign behind a backslash is passed over, so `\\"` outside a text opens none. */
+const SHELL_REGIONS =
+  /\\[^]|(?<![^\s;])#[^\n]*|"(?:\\[^]|[^"\\])*"|\$'(?:\\[^]|[^'\\])*'|'[^']*'/g
 
 /** The pattern of comments and texts by a file's extension; every other language is read as C is. */
 const REGIONS_BY_EXTENSION: Readonly<Record<string, RegExp>> = {
@@ -39,8 +41,13 @@ const REGIONS_BY_EXTENSION: Readonly<Record<string, RegExp>> = {
   '.rb': HASH_REGIONS,
   '.toml': HASH_REGIONS,
   '.sh': SHELL_REGIONS,
+  '.bash': SHELL_REGIONS,
+  '.zsh': SHELL_REGIONS,
   '': SHELL_REGIONS,
 }
+
+/** The extensions of scripts; one without an extension is read as a script. */
+const SHELL_EXTENSION = /^(?:|\.(?:sh|bash|zsh))$/
 
 /** Finds the end of a comment, a text or a regular expression that begins at a place of JavaScript. Called by {@link javaScriptRegionsOf}. @returns The end and what stands there; `undefined` when none begins there. @example regionAt("run('a')", 4, cache) // => { end: 7, kind: 'text' } */
 function regionAt(
@@ -98,8 +105,16 @@ function javaScriptRegionsOf(text: string): TextRegion[] {
  */
 export function textRegionsOf(text: string, path: string): TextRegion[] {
   if (JAVASCRIPT_PATH.test(path)) return javaScriptRegionsOf(text)
-  const pattern = REGIONS_BY_EXTENSION[extname(path).toLowerCase()] ?? C_REGIONS
-  return Array.from(text.matchAll(pattern), (match) => ({
+  const extension = extname(path).toLowerCase()
+  const script = SHELL_EXTENSION.test(extension)
+    ? shellRegionsOf(text)
+    : undefined
+  if (script) return script
+  const pattern = REGIONS_BY_EXTENSION[extension] ?? C_REGIONS
+  const found = Array.from(text.matchAll(pattern)).filter(
+    ([region]) => !region.startsWith('\\'),
+  )
+  return found.map((match) => ({
     start: match.index,
     end: match.index + match[0].length,
     kind: /^(?:\/[/*]|#(?!["#]))/.test(match[0]) ? 'comment' : 'text',

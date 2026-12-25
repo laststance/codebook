@@ -63,7 +63,7 @@ export function describeWikiReading(
     ...(names.length ? [`No definition read for: ${listOf(names)}.`] : []),
     ...(withheldNames.length
       ? [
-          `Value not sent, because the name says it is a secret: ${listOf(withheldNames)}.`,
+          `Not sent, because the line names a secret: the values on the line of ${listOf(withheldNames)}. A value on another line than its name can still be sent.`,
         ]
       : []),
     ...(changedPaths.length
