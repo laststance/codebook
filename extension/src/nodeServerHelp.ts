@@ -18,6 +18,10 @@ import {
   NODE_SERVER_REQUEST_BODY_LIMIT_BYTES,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
+  NODE_SERVER_REQUEST_HEADER_LIMIT,
+  NODE_SERVER_REQUEST_LIMIT,
+  NODE_SERVER_RESPONSE_SETTLE_MS,
+  SERVER_REQUESTS_API,
   START_OPTIONS_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
@@ -25,6 +29,7 @@ import { nodeOptionsHelp } from './nodeOptionsHelp'
 import { nodeServerConfigSchema } from './nodeServerConfigSchemas'
 import { nodeServerSaveHelp } from './nodeServerSaveHelp'
 import { BUN_LOOKUP_DESCRIPTION } from './utils/resolveBunRuntime'
+import { SHOWN_RESPONSE_HEADERS } from './utils/shownResponseHeadersOf'
 
 /**
  * Builds the start every Node profile sample shares: values that come from another answer are written as placeholders naming that answer, and a test replaces them before it parses each sample with the profile's live schema.
@@ -82,7 +87,7 @@ const NODE_SERVER_BUN_HELP = {
     "Bun reports a function's own scopes as closures, in the same kind of scope as an enclosing function's and the module's; the native debugger shows them live as Closure scopes. A declared inspection reads a name as the stopped code sees it, as on a Node run. A saved replay of a Bun stop keeps the call stack and the declared inspections (listed under Recorded inspections in the replay's native debugger) and saves no automatic copy of the stop's scopes, because Codebook cannot tell the stopped function's own closures from an enclosing function's with certainty. Declare an inspection for every value the explanation relies on.",
 } as const
 
-/** The four declarations the help shows: a minimal GET, a POST with a JSON body, a request behind sign-in and a server in a monorepo package. None names a repository's own code; each is a shape to adapt. */
+/** The declarations the help shows: a minimal GET, a POST with a JSON body, a request behind sign-in, a server in a monorepo package and two requests to a full server. None names a repository's own code; each is a shape to adapt. */
 const NODE_SERVER_HELP_SAMPLES = {
   minimalGet: sampleStart({
     entry: 'src/server.ts',
@@ -144,7 +149,43 @@ const NODE_SERVER_HELP_SAMPLES = {
     },
     inspections: [{ path: 'status', mode: 'value', required: true }],
   }),
+  secondRequestWhileOpen: sampleStart({
+    entry: 'server.js',
+    port: 4100,
+    env: { MAX_CLIENTS: '1' },
+    request: {
+      method: 'GET',
+      path: '/events',
+      headers: { accept: 'text/event-stream' },
+    },
+    additionalRequests: [{ method: 'GET', path: '/events' }],
+    source: { ...SAMPLE_SOURCE, path: 'src/events.js' },
+    inspections: [{ path: 'clientCount', mode: 'value', required: true }],
+    additionalStops: [
+      {
+        ...SAMPLE_SOURCE,
+        path: 'src/events.js',
+        line: 31,
+        anchorIndex: 0,
+        afterRequest: 2,
+        inspections: [{ path: 'clientCount', mode: 'value', required: true }],
+      },
+    ],
+  }),
 } as const
+
+/** The `requests` section of `codebook://help/node-server` (API 1.70): headers, variables, several requests and a response that stays open, each with its rule, and what the learner hears before a send. */
+const NODE_SERVER_REQUESTS_HELP = {
+  minimumApi: SERVER_REQUESTS_API,
+  headers: `request.headers: 1 to ${NODE_SERVER_REQUEST_HEADER_LIMIT} plain headers the question turns on, as written on the wire: { "accept-language": "xx, yy" } for a language the server does not have, if-none-match for a 304, origin or sec-fetch-site for a cross-site check, idempotency-key, user-agent for a bot, x-… for the app's own. A credential (authorization, cookie, an API key, a token) is refused by name and by shape: declare signIn for a session, else send the request without it and explain the 401 or 403. nodeServer.response.headers shows a fixed list and nothing else: ${SHOWN_RESPONSE_HEADERS.join(', ')}; a value in another header (x-…, a cookie) is read at a stop.`,
+  env: "env: plain variables for the server's process, for a state the question needs (a limit of 1, NODE_ENV production). Read in the source which name the server reads. Refused: a secret by name or shape, one that loads code (NODE_OPTIONS), one Codebook keeps itself (PATH, HOME, HOST), and a PORT other than the declared port.",
+  several: `additionalRequests: up to ${NODE_SERVER_REQUEST_LIMIT - 1} more requests, for a question one request cannot show: a full server while the first stream is open, the same key twice, a message that reaches another client. Each is sent by its own codebook_action with a new key, in this order and once; nodeServer.nextRequest says what goes out next, nextActions lists http-request while one can go out, and nodeServer.requests lists every one with its state (not-sent; prepared: its connection is checked; written: no answer yet; headers: its response is still open; ended; broken) and, for all but the one sent last, its answer. nodeServer.state, request and response speak of the request sent last. The next one may go out while an earlier one is still open or after it failed, not while the server stands at a stop: continue the stop first (RUN_NOT_READY says that nothing was sent; send it again with a new key). When the first request waits for the second (a long poll, a lock), send the second as soon as nextActions lists it: a request without headers fails after ${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of running time. Not beside signIn.`,
+  afterRequest:
+    'afterRequest on a stop: the number of the request it belongs to, from 1. Work of another request passes it and is listed in stopsHitByOtherRequests. Without it the stop pauses for every request, so the same line can be compared: pause.requestNumber names the request.',
+  stillOpen: `A response that has not ended ${NODE_SERVER_RESPONSE_SETTLE_MS / MILLISECONDS_PER_SECOND} s of running time after its headers reads responded with response.stillOpen: its status, headers and what has arrived so far, without an end that may still become a secret (… at least n more bytes). Report it as open, never as complete; read the run again for what arrived since. Its connection stays open until codebook_stop, so stop the run only when nothing more is to be shown. A declared stop may still pause after it.`,
+  tellTheLearner:
+    'Before each send say what goes out: the method, the path, the headers, and which variables the server runs with. The output terminal of the server says it too, right before the first byte.',
+}
 
 /** The pause-hold bound in the whole seconds the help names. */
 const PAUSE_HOLD_SECONDS =
@@ -174,12 +215,13 @@ const NODE_SERVER_SIGN_IN_HELP = {
 
 /** The `attribution` section of `codebook://help/node-server` (Issue 388): which request's handling a declared stop belongs to, read from that request's own async context in the server process, the work that context does not reach and the work it also covers (callbacks of a connection the request opened), and when the request window's timing still decides. */
 const NODE_SERVER_ATTRIBUTION_HELP = [
-  "Each request Codebook sends carries x-codebook-request (<runId>/sign-in or <runId>/declared). Codebook's preload in the server process keeps that value for the promises, timers and I/O that the request's handling starts: through node:http on node and tsx, and through Bun.serve on Bun (its fetch, its routes and static route tables and a default export with fetch, also after server.reload; a Bun.serve error handler runs outside the request's context, so a stop there reads as no request). At a declared stop that arrives while a request of the run is out, Codebook reads that value on the paused frame.",
+  "Each request Codebook sends carries x-codebook-request (<runId>/sign-in or <runId>/declared). The requests of additionalRequests carry <runId>/declared-2 and so on. Codebook's preload in the server process keeps that value for the promises, timers and I/O that the request's handling starts: through node:http on node and tsx, and through Bun.serve on Bun (its fetch, its routes and static route tables and a default export with fetch, also after server.reload; a Bun.serve error handler runs outside the request's context, so a stop there reads as no request). At a declared stop that arrives while a request of the run is out, Codebook reads that value on the paused frame.",
   "The value follows only work started inside the request's handling. Callbacks and listeners that a connection, pool or emitter calls from its own I/O run in the context of whoever created that connection, pool or emitter (the server's start, the sign-in, or the declared request), not in the context of the work that uses it: a callback-style database pool that the sign-in used first reads as the sign-in, one warmed at boot reads as no request, and one that the declared request opened reads as the declared request, also in the callback of a background job that uses it while the request is out. A request the handler sends to the same server over HTTP (an internal call) carries no Codebook value unless it copies the incoming headers, so a stop in that inner route reads as no request. Such a stop is classified by that context, not by the work that reached it: it is resumed and listed in stopsHitDuringSignIn, held as unattributed, or captured with attribution request.",
   "nodeServer.pause.attribution request: the stop ran in the declared request's async context (its own promises, timers and I/O, including callbacks of connections it opened); explain its values as the request's. A stop in a callback of a connection the request opened may be other work that used that connection: say so when you explain its values.",
   'A stop that work the sign-in started reaches (a timer its handler set, for example) is resumed and listed in stopsHitDuringSignIn, and a stop that work no request of the run started reaches (a timer or a background job the server started at boot) is held as unattributed and reported as outside the request; both hold also while the declared request is out, and neither is captured.',
   "nodeServer.pause.attribution timing: the request's context could not decide, so the stop counts as the request's because it arrived while the declared request was out. That happens when the server's requests do not pass node:http or Bun.serve (another HTTP stack, or a node:http server run on Bun), when the runtime does not answer the read, and, in a run without signIn, for a stop after the request's first byte but before the server read its headers. Such a stop may come from work another origin started: say so when you explain its values.",
-  'A declared line reached while no request of the run is out is never captured, whatever started its work: before the server is ready it is continued and listed in stopsHitAtStart; after that (before the request is written, between the sign-in response and the declared request, or after the response) it is held as unattributed.',
+  'In a run with several requests pause.requestNumber names the request, also for work it left behind after its answer. With attribution timing and two or more requests out nobody can tell whose work the stop is: pause.openRequests lists them and requestNumber is absent. Say so; never choose one.',
+  'A declared line reached while no request of the run is out is never captured (between two requests, only when its context names none of them), whatever started its work: before the server is ready it is continued and listed in stopsHitAtStart; after that (before the request is written, between the sign-in response and the declared request, or after the response) it is held as unattributed.',
 ]
 
 /** The codes a node-server run can answer with their own anchor in this help, and when each arises; the recovery of each is {@link ERROR_RECOVERY}'s, so the table cannot drift from `codebook://help/errors`. */
@@ -202,11 +244,11 @@ const NODE_SERVER_CODES: readonly { code: ErrorCode; when: string }[] = [
   },
   {
     code: 'RUN_NOT_READY',
-    when: 'codebook_action: the run is not ready yet, or has ended without sending',
+    when: 'codebook_action: the run is not ready yet, stands at a declared stop before a further request, or has ended without sending',
   },
   {
     code: 'REQUEST_ALREADY_SENT',
-    when: 'codebook_action: the run already sent its one request',
+    when: 'codebook_action: the run already sent every request it declares',
   },
   {
     code: 'REQUEST_NOT_CONFIRMED',
@@ -238,7 +280,7 @@ const NODE_SERVER_CODES: readonly { code: ErrorCode; when: string }[] = [
   },
   {
     code: 'REQUEST_TIMEOUT',
-    when: `run: no response within ${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of running time; the run reads request-failed and the server keeps running`,
+    when: `run: no response headers within ${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of running time; the run reads request-failed and the server keeps running`,
   },
   {
     code: 'PAUSE_HOLD_EXPIRED',
@@ -258,7 +300,7 @@ export function nodeServerHelp() {
     profile: NODE_SERVER_PROFILE,
     entry:
       API_SERVER_PAGE_ROUTE_RULE +
-      " Use codebook_start with profile node-server and one stable key to run the repository's own Node HTTP server, send one declared request, and stop in the route-handler source. Select the exact retained book revision/node that cites every stop, the server's entry file and the port its own code listens on. Codebook starts only `node --require <Codebook's baseline switch> [declared Node flags and --conditions] --import <Codebook's request-context preload> [--import <the repository's tsx>] [--import <declared module>] <entry>` in packageRoot, or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` when the configuration declares loader bun (API 1.46 or later; see bun): no command, environment or port assignment can be declared, and of Node's own options only those of nodeOptions (see nodeOptions).",
+      " Use codebook_start with profile node-server and one stable key to run the repository's own Node HTTP server, send one declared request, and stop in the route-handler source. Select the exact retained book revision/node that cites every stop, the server's entry file and the port its own code listens on. Codebook starts only `node --require <Codebook's baseline switch> [declared Node flags and --conditions] --import <Codebook's request-context preload> [--import <the repository's tsx>] [--import <declared module>] <entry>` in packageRoot, or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` when the configuration declares loader bun (API 1.46 or later; see bun). No command or port assignment can be declared; plain variables, request headers and further requests can (see requests), and of Node's own options those of nodeOptions (see nodeOptions).",
     configurationSchema: z.toJSONSchema(nodeServerConfigSchema, {
       io: 'input',
     }),
@@ -272,34 +314,36 @@ export function nodeServerHelp() {
       `codebook_action with action ${NODE_SERVER_ACTION} and a new key (copy instanceId and runId from the receipt). A POST, PUT, PATCH or DELETE waits for the learner to confirm it in the editor's dialog, which the chat cannot answer; a GET is sent at once, except with signIn, where the modal always asks and the masked password box follows (see the signIn section). Reuse the same key if the response is lost; read the run, never send again.`,
       'Read the run until its state is paused, responded, request-failed, learner-paused or unattributed. At a pause read nodeServer.pause (the stop, path, line, source hash, the captured facts and its attribution, see attribution), tell the learner to inspect it in the native debugger, and explain it in the chat. codebook_explain and codebook_reveal take only a repository-browser snapshot.',
       'codebook_continue with the current participants.server.continueArguments copied exactly (they carry answer "next"): the answer names the next state, which is the next pause, the response, a request failure, a pause of the learner or the end of the run.',
-      'Report the response as observed only from nodeServer.response (status, content type and body) after the run reads responded; a failure or a learner pause is reported as it is.',
+      'Report the response as observed only from nodeServer.response (status, content type and body) after the run reads responded, as still open when it says stillOpen; a failure or a learner pause is reported as it is.',
       'codebook_stop releases the server and its debugger; read the run until it reads stopped. A stopped run frees the port.',
     ],
     save: nodeServerSaveHelp(),
     bun: NODE_SERVER_BUN_HELP,
     nodeOptions: nodeOptionsHelp('entry'),
     signIn: NODE_SERVER_SIGN_IN_HELP,
+    requests: NODE_SERVER_REQUESTS_HELP,
     attribution: NODE_SERVER_ATTRIBUTION_HELP,
     samples: NODE_SERVER_HELP_SAMPLES,
     supportedShape: [
       `The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by \`node\`, optionally through the repository's own tsx (loader tsx for TypeScript, the default for a TypeScript entry; node for JavaScript), or on Bun when the declaration says loader bun (read bun below). Since API ${START_OPTIONS_API} loader "node" also runs a TypeScript entry: by Node 24's own type stripping, which takes erasable syntax only and no extensionless relative import, or through a loader module of the project that nodeOptions.imports names.`,
-      "The server's environment is its own .env file plus Codebook's allowlist (PATH, HOME, locale and certificate variables); NODE_ENV is unset, so the server's own default applies. Codebook never reads or writes a .env file and never sets PORT.",
+      "The server's environment is its own .env file plus Codebook's allowlist (PATH, HOME, locale and certificate variables); NODE_ENV is unset, so the server's own default applies. Codebook never reads or writes a .env file and never sets PORT by itself; env declares plain variables beside them (see requests).",
       'No watch mode and no process manager: the process Codebook starts is the one that must listen. A listener in a forked or cluster child, or in a foreign process, is refused as LISTENER_NOT_OWNED.',
       'A server bound to 0.0.0.0 or :: is accepted; Codebook sends its request to loopback (127.0.0.1, then ::1) only.',
     ],
-    request: `One request per run: method GET, POST, PUT, PATCH or DELETE, a path from the server root (a query string allowed), and for POST, PUT or PATCH an optional body of at most ${NODE_SERVER_REQUEST_BODY_LIMIT_BYTES} bytes with its content type. Redirects are not followed; HTTP 4xx and 5xx are observed responses. A state-changing request changes the repository's own configured database, so it is sent only after the learner confirms it in a modal naming the method, the path, the run, the content type and the body size (never the body).`,
+    request: `One request per run, or up to ${NODE_SERVER_REQUEST_LIMIT} with additionalRequests (see requests): method GET, POST, PUT, PATCH or DELETE, a path from the server root (a query string allowed), and for POST, PUT or PATCH an optional body of at most ${NODE_SERVER_REQUEST_BODY_LIMIT_BYTES} bytes with its content type. Redirects are not followed; HTTP 4xx and 5xx are observed responses. A state-changing request changes the repository's own configured database, so it is sent only after the learner confirms it in a modal naming the method, the path, the run, the content type and the body size (never the body), and its headers.`,
     indexBases:
       'declaredStopIndex is zero-based (0 is the configuration source, then additionalStops in order); stopNumber is one-based; stopsReached and stopsHitAtStart list declaredStopIndex values in hit order; pauseGeneration grows with every pause and is part of the continuation arguments.',
     states: [
       'preparing → ready → request-in-flight → paused (at a declared stop) or learner-paused or unattributed → responded or request-failed; stopping and stopped end the run.',
+      'responded also stands for a response that is still open (response.stillOpen). In a run with additionalRequests the state is that of the request sent last, and http-request stays a next action until none is left.',
       'responded and request-failed end the request, not the server: the server keeps running until codebook_stop, the run deadline or a failure of the server itself.',
       'learner-paused and unattributed pauses belong to the learner and are never resumed by Codebook.',
     ],
     limits: [
-      'One client: the run sends exactly one request, from Codebook; the server must not be used by anything else during the run.',
+      'One client: the run sends each declared request once, from Codebook; the server must not be used by anything else during the run.',
       "The inspector listens on 127.0.0.1 for the run only; readiness probes (connections to the declared port before the first request) appear in the server's logs.",
-      `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s (it caps the request); a pause longer than ${REPOSITORY_PAUSE_HOLD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ends the run (PAUSE_HOLD_EXPIRED); a continuation answer waits at most about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without a next word, which you read again.`,
-      `At most ${CONFIGURED_OBSERVATION_LIMIT} stops and ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} captured pauses per request; port ${NODE_SERVER_PORT_MIN} to ${NODE_SERVER_PORT_MAX}.`,
+      `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s (it caps every request together); a pause longer than ${REPOSITORY_PAUSE_HOLD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ends the run (PAUSE_HOLD_EXPIRED); a continuation answer waits at most about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without a next word, which you read again.`,
+      `At most ${CONFIGURED_OBSERVATION_LIMIT} stops and ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} captured pauses per run; port ${NODE_SERVER_PORT_MIN} to ${NODE_SERVER_PORT_MAX}.`,
       `The target's own clocks (its request deadlines and timeouts) keep running while the server is paused, but Codebook's REQUEST_TIMEOUT counts running time only (${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s, paused time excluded): a long pause can change the application's answer, a timeout or a 500 for example, which is not the normal path. A run whose request still waits at the run deadline ends with RUNTIME_FAILED.`,
       "Use a local or test database: a state-changing request really changes what the repository's server is configured to use.",
       "A server run is saved as a Server replay (the learner's Save learning replay, or codebook_explain_node_history): see the save section. A run whose history is unavailable keeps its explanation in the chat only.",

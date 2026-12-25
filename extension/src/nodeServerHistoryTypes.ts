@@ -33,6 +33,10 @@ export type NodeServerHistorySummary = {
   requestLine: string
   /** The recorded response status, absent before a response. */
   responseStatus?: number
+  /** Present when the recorded response had not ended (a stream). */
+  responseStillOpen?: true
+  /** Every declared request of a history of several, with its answer in words (`200, still open`, `503`, `REQUEST_TIMEOUT`, `not sent`). */
+  requests?: { requestLine: string; answer: string }[]
   /** The code of a recorded request failure. */
   requestFailureCode?: string
   /** The recorded sign-in in words (`Signed in at /login (HTTP 200)`), absent when the run declared no `signIn`. */

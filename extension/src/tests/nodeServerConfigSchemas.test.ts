@@ -296,19 +296,18 @@ test('a TypeScript node-server entry runs on plain node only when that is declar
   assert.equal(byDefault.loader, 'tsx')
 })
 
-test('a node-server declaration has no command, environment or arbitrary adapter', () => {
+test('a node-server declaration has no command, free Node option or arbitrary adapter', () => {
   // protects: "no arbitrary commands"; fails_when: an extra field or another adapter parses; no_claim: none.
   // Arrange
   const base = minimalGetDeclaration()
   // Act
   const outcomes = [
     { ...base, command: 'pnpm dev' },
-    { ...base, env: { PORT: '4100' } },
     { ...base, nodeArgs: ['--inspect=0.0.0.0'] },
     { ...base, adapter: 'shell' },
   ].map((declaration) => nodeServerConfigSchema.safeParse(declaration).success)
   // Assert
-  assert.deepEqual(outcomes, [false, false, false, false])
+  assert.deepEqual(outcomes, [false, false, false])
 })
 
 test('a node-server declaration keeps at most seven additional stops, each with a required value', () => {

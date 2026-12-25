@@ -16,6 +16,7 @@ import type {
   nodeRunStopEntrySchema,
 } from './nodeServerHistorySchemas'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import type { NodeServerStopCause } from './runtime'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { dehydrateServerStopSnapshot } from './utils/dehydrateServerStopSnapshot'
 import { sourceLimitBytesOf } from './utils/isShellSource'
@@ -30,6 +31,8 @@ export type NodeRunWriterStop = {
   frameName: string
   facts: z.infer<typeof nodeRunStopEntrySchema>['facts']
   unavailable: Array<{ path: string; reason: string }>
+  /** Which declared request the hit belongs to; only for a server history that names requests. */
+  cause?: NodeServerStopCause
   /** The redacted snapshot, its top frame still carrying the executed source text. */
   snapshot: ReplayDebugSnapshot
 }
@@ -194,6 +197,7 @@ export async function appendStopEvidence(
       declaredStopIndex: capture.declaredStopIndex,
       hit: capture.hit,
       generation: capture.generation,
+      ...capture.cause,
       source,
       frame: { name: capture.frameName },
       facts: capture.facts,

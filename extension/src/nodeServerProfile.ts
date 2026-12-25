@@ -35,7 +35,7 @@ export function describeNodeServerProfile(prerequisites: {
     id: NODE_SERVER_PROFILE,
     title: 'Repository Node HTTP server request',
     description:
-      "Run the repository's own Node HTTP server, send one declared request, and stop in the route-handler source with ordered native Node source stops.",
+      "Run the repository's own Node HTTP server, send one declared request (or several), and stop in the route-handler source with ordered native Node source stops.",
     requiresConfiguration: true,
     configurationVersions: [1],
     minimumExtensionVersion: NODE_SERVER_MINIMUM_EXTENSION_VERSION,

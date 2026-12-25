@@ -46,7 +46,7 @@ function filled(value: unknown, key = ''): unknown {
   return value
 }
 
-// protects=the four samples of the help (a minimal GET, a POST with a JSON body, a request behind signIn, a monorepo packageRoot) are complete starts that parse once their placeholders are replaced, and every placeholder names the answer it comes from; fails_when=a sample stops parsing, a placeholder names no answer, or a sample no longer shows its shape; no_claim=that the samples' lines run in any repository
+// protects=the five samples of the help (a minimal GET, a POST with a JSON body, a request behind signIn, a monorepo packageRoot, a second request while the first is open) are complete starts that parse once their placeholders are replaced, and every placeholder names the answer it comes from; fails_when=a sample stops parsing, a placeholder names no answer, or a sample no longer shows its shape; no_claim=that the samples' lines run in any repository
 test('the node-server help samples parse as starts once their placeholders are replaced', async () => {
   // Arrange
   const { body } = await servedHelp()
@@ -66,6 +66,7 @@ test('the node-server help samples parse as starts once their placeholders are r
     'postWithJsonBody',
     'signInThenPost',
     'monorepoPackageRoot',
+    'secondRequestWhileOpen',
   ])
   for (const outcome of outcomes) {
     assert.equal(
@@ -623,4 +624,40 @@ test('the README names the limits of the request context and when a stop of the 
     !bullet.includes('stays its capture even when the response comes first'),
   )
   assert.ok(!bullet.includes("the declared request's own work reached counts"))
+})
+
+// protects=a chat that has a question about a header, a full server or a stream finds the fields and what it owes the learner: the first page points to the section, and the section says what is refused, how the next request is sent, how a stop names its request and that an open response is not complete; fails_when=the pointer or one of these rules is missing; no_claim=that a chat follows them
+test('the node-server help leads a question about headers, variables or a second request to its rules', async () => {
+  // Arrange
+  const harness = await createHarness()
+  try {
+    // Act
+    const page = await readResource(
+      harness.service,
+      'codebook://help/node-server',
+    )
+    const section = await readResource(
+      harness.service,
+      'codebook://help/node-server/requests',
+    )
+    assert.ok('text' in page && 'text' in section)
+    // Assert
+    assert.ok(Buffer.byteLength(page.text) <= 8_192)
+    for (const phrase of [
+      'declare request.headers, env or additionalRequests (API 1.70)',
+      'read codebook://help/node-server/requests first',
+    ])
+      assert.ok(page.text.includes(phrase), phrase)
+    for (const phrase of [
+      'A credential (authorization, cookie, an API key, a token) is refused',
+      'nodeServer.nextRequest says what goes out next',
+      'not while the server stands at a stop: continue the stop first',
+      'pause.requestNumber names the request',
+      'Report it as open, never as complete',
+      'Before each send say what goes out',
+    ])
+      assert.ok(section.text.includes(phrase), phrase)
+  } finally {
+    await harness.close()
+  }
 })

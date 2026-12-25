@@ -257,6 +257,41 @@ test('the run deadline fails a node-server run whose request is still unfinished
   )
 })
 
+// protects=the deadline looks at every request that is out, not at the last one alone; fails_when=a run whose first request never got an answer ends without an error because the second did; no_claim=a stream, whose headers are its answer
+test('the run deadline fails a node-server run whose first request is unanswered although the last one was answered', async (context) => {
+  // Arrange
+  const clock = createManualClock()
+  const harness = await createHarness({ now: clock.now })
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeNodeServerRun(harness)
+  const requests = (first: 'written' | 'headers') => [
+    { number: 1, method: 'GET', path: '/a', state: first },
+    { number: 2, method: 'GET', path: '/b', state: 'ended' as const },
+  ]
+  const second = await startFakeNodeServerRun(
+    await createHarness({ now: clock.now }).then((other) => {
+      context.after(() => other.close())
+      return other
+    }),
+  )
+  await run.enter('responded')
+  run.change({ requests: requests('written') })
+  await second.run.enter('responded')
+  second.run.change({ requests: requests('headers') })
+  // Act
+  clock.advance(600_001)
+  service.maintain()
+  second.service.maintain()
+  await record.stopPromise
+  await second.record.stopPromise
+  // Assert
+  assert.equal(
+    record.error?.message,
+    'Study wall deadline expired; history only.',
+  )
+  assert.equal(second.record.error, undefined)
+})
+
 // protects=a released server run does not read pending-teardown forever: finalOutcome reads pending-teardown while it lives and not-demonstrated once it is stopped (nothing of it is saved); fails_when=a stopped clean run still reads pending-teardown; no_claim=the wording of a saved study (server runs are not saved)
 test('a stopped node-server run no longer reads finalOutcome pending-teardown', async (context) => {
   // Arrange

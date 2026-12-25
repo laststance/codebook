@@ -674,3 +674,104 @@ test('continue before the server run exists is NO_PAUSE', async (context) => {
   assert.ok(refusal instanceof StudyError)
   assert.equal(refusal.code, 'NO_PAUSE')
 })
+
+// protects=the sends of a run with two requests: each key sends one, a repeat answers its receipt, a call while the server stands at a stop sends nothing and keeps its key; fails_when=the second request needs a new run, a repeat sends it again, or the paused call reaches the run; no_claim=the bytes on the wire (the real-server tests)
+test('the second declared request goes out with its own key once the server runs on, and each key sends once', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeNodeServerRun(harness, {
+    extras: { additionalRequests: [{ method: 'GET', path: '/again' }] },
+  })
+  const next = {
+    number: 2,
+    of: 2,
+    method: 'GET',
+    path: '/again',
+    bodyBytes: 0,
+  }
+  const send = (key: string) =>
+    service.performAction({
+      ...identityOf(service, record),
+      key,
+      action: 'http-request',
+    })
+  // Act
+  run.change({ nextRequest: { ...next, number: 1 } })
+  const first = await send('send-1')
+  run.change({ nextRequest: next, requests: [] })
+  run.pauseAt(0)
+  const whilePaused = await refusalOf(() => send('send-2'))
+  const actionsWhilePaused = service.state(record).nextActions
+  run.change({ state: 'request-in-flight', pause: undefined })
+  const actionsWhileOpen = service.state(record).nextActions
+  const second = await send('send-2')
+  const repeated = await send('send-2')
+  const third = await refusalOf(() => send('send-3'))
+  // Assert
+  assert.equal('requestNumber' in first && first.requestNumber, 1)
+  assert.equal('requestNumber' in second && second.requestNumber, 2)
+  assert.deepEqual(repeated, second)
+  assert.ok(whilePaused instanceof StudyError)
+  assert.equal(whilePaused.code, 'RUN_NOT_READY')
+  assert.match(whilePaused.message, /stands at a declared stop/)
+  assert.equal(actionsWhilePaused.includes('http-request'), false)
+  assert.equal(actionsWhileOpen.includes('http-request'), true)
+  assert.ok(third instanceof StudyError)
+  assert.equal(third.code, 'REQUEST_ALREADY_SENT')
+  assert.deepEqual(run.calls, [
+    'prepare',
+    'sendRequest:send-1',
+    'sendRequest:send-2',
+  ])
+})
+
+// protects=the learner is asked about the request that goes out, not the first one; fails_when=the confirmation of the second request names the first, or a GET before it asks; no_claim=the modal's words (its own test)
+test('the confirmation of a second request asks about that request', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const asked: StateChangingRequestQuestion[] = []
+  const { service, record, run } = await startFakeNodeServerRun(harness, {
+    extras: {
+      env: { STREAM_LIMIT: '1' },
+      additionalRequests: [
+        {
+          method: 'POST',
+          path: '/message',
+          headers: {
+            'content-type': 'application/merge-patch+json',
+            'x-tenant': 'b',
+          },
+          body: '{}',
+        },
+      ],
+    },
+    confirm: async (question) => {
+      asked.push(question)
+      return true
+    },
+  })
+  run.change({
+    state: 'responded',
+    nextRequest: {
+      number: 2,
+      of: 2,
+      method: 'POST',
+      path: '/message',
+      bodyBytes: 2,
+    },
+  })
+  // Act
+  await service.performAction({
+    ...identityOf(service, record),
+    key: 'send-2',
+    action: 'http-request',
+  })
+  // Assert
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0]?.path, '/message')
+  assert.equal(asked[0]?.contentType, 'application/merge-patch+json')
+  assert.deepEqual(asked[0]?.place, { number: 2, count: 2 })
+  assert.deepEqual(asked[0]?.env, { STREAM_LIMIT: '1' })
+})

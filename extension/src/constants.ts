@@ -11,6 +11,7 @@ import {
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.70 is additive: a node-server configuration accepts `request.headers`, `env`, `additionalRequests` (up to seven, each its own `http-request`, the next one also while an earlier one is open) and `afterRequest` on a stop; the run resource gains `nodeServer.requests` (each with the state of its attempt: `not-sent`, `prepared`, `written`, `headers`, `ended` or `broken`), `nodeServer.nextRequest`, `nodeServer.stopsHitByOtherRequests`, `pause.requestNumber` or `pause.openRequests`, and the receipt of such a run's action `requestNumber`. A response reads `headers` (a fixed list, `SHOWN_RESPONSE_HEADERS`) and, while the server has not ended it, `stillOpen` with what has arrived: the run reads `responded` 2 s of running time after its headers, where 1.69 answered `REQUEST_TIMEOUT` after 30 s. A history of a run with one of the new fields has header format 8 (9 with `signIn`), whose events name their request; `SERVER_HISTORY_REQUEST_NOT_SENT` is a new partial reason.
  * 1.69 is additive: a `text` operation of configuration version 3 may declare `typing: { everyMs }` (30 to 1,000), and its text is then typed key by key at that pace (key down, `keypress`, `beforeinput`, `input`, key up) instead of inserted at once: up to 40 characters and 10 s, never a secret, no line break. A pause holds the typing. At a stop of such an operation the observation holds `typedCharacters` (how many characters the page had received) and `typedSoFar` says it in words; `operations[i].typedCharacters` counts on. A field that reads something else once everything was typed reads `valueCheck` `failed` and the run goes on. Such a study is saved as study format 32.
  * 1.68 is additive: a `repository-browser` run goes on without what it declared and did not get, as long as nothing it says becomes untrue. A required value that cannot be read leaves its stop paused, with the reason in `unavailableValues`; an operation before the last whose own `after` does not hold in time is `done` with `afterNotMet`, and the run is `ready` for the next one; a stop an acknowledged operation (configuration version 3) does not reach while nothing is paused is listed in `stopsNotReached` (`declaredIndex`, `afterOperation`, `stop`, `reason`, and for a server render, route handler or API stop the facts of `serverRender`), and the run checks the operation's `after` and its result. `unmetDeclarations` holds one sentence for each, and the outcome is then at most `partial`; `terminalReference` and `save-learning-summary` are offered all the same once the result was observed. A value a proxy reports for its own property is captured and named by its index in `reportedByProxy`. A stop the debugger cannot place during an earlier pause is given up the same way, in a `repository-browser` and in a `node-test` run (`nodeTest.stopsNotReached`: `declaredIndex`, `stop`, `reason`), and the run goes on to the stop after it or to its end. A declared result that is not seen after the last operation ends the run as `completed` with `finalOutcome` `not-demonstrated`, the last picture and `afterNotMet` on that operation, instead of `failed` with `OPERATION_AFTER_NOT_MET`. The first or the last picture of the page that comes too late, and a picture the Application pane does not show in time, cost that picture alone (`captures[].error`; `terminalReference` needs the last one). An operation refused for its target before anything was sent leaves the run `ready` with `operationRefused` (`operationIndex`, `code`, `reason`, `path`, `message`, `sent`, `next`), and `codebook_action` takes `correctedSelector` for it; a run with the saved session and an ask-learner operation end as before. A control with `opacity: 0` is operated, and counts as visible, when a click at its middle meets it or its label. Such a study is saved as study format 31, such a test history with header 7. `SERVER_STOP_NOT_REACHED` stays for the entry render, a program that stood paused elsewhere and a Pages stop whose resumed hits reached the limit.
  * 1.67 is additive: a server stop (`participant: "server"`, configuration version 3, `afterOperation` 1 or more) of a `vite-dev` run without `apiServer` pauses server code the Vite dev server runs in its own process (a server function, a form action, a load function, an API route, a module they call). Its pause carries `apiRequest`: attributed with `basis: "server-request"` when the code serves a request the page sent after the operation, known by a one-time header, else unattributed with `basis: "timing"`; its study is saved as format 30. An app whose server code runs elsewhere (Nitro's worker thread, workerd) is refused with `VITE_UNSUPPORTED` and `details.reason: "server-code-outside-vite"`; 1.66 and older refuse every such stop.
@@ -3236,6 +3237,18 @@ export const NODE_SERVER_PORT_MAX = TCP_PORT_MAX
 export const NODE_SERVER_REQUEST_PATH_LIMIT_CHARS = 2_048
 /** The largest request body, in UTF-8 bytes, a node-server declaration may send. */
 export const NODE_SERVER_REQUEST_BODY_LIMIT_BYTES = 16_384
+/** The API that first accepts `request.headers`, `env`, `additionalRequests` and `afterRequest` in a node-server declaration, and reports a response that is still open instead of a timeout (Cycle 0205). */
+export const SERVER_REQUESTS_API = '1.70'
+/** The most requests one node-server run sends: `request` and its `additionalRequests`. The server's request context names each one (`REQUEST_VALUE` in `runtimeSupport/requestContextHolder.ts`, which cannot import this file). */
+export const NODE_SERVER_REQUEST_LIMIT = 8
+/** The most headers one declared request may name. */
+export const NODE_SERVER_REQUEST_HEADER_LIMIT = 16
+/** The longest name of a declared request header. */
+export const NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS = 64
+/** The longest value of a declared request header, and of a response header the run shows. */
+export const NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS = 1_024
+/** How long, in running time, a response whose headers arrived may take to end before the run reports it as still open. An ordinary answer ends within milliseconds of its headers, and a page whose late parts take a second still arrives whole; a stream is reported after this instead of at {@link NODE_SERVER_REQUEST_TIMEOUT_MS}. */
+export const NODE_SERVER_RESPONSE_SETTLE_MS = 2_000
 /** The most non-secret fields a node-server `signIn` declaration may send beside its one secret field. */
 export const NODE_SERVER_SIGN_IN_FIELDS_MAX = 8
 /** The longest key, and the longest value, of one non-secret `signIn` field. */
@@ -3408,6 +3421,10 @@ export const NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION = 5
 export const NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION = 6
 /** Header {@link NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
 export const NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION = 7
+/** The `formatVersion` of a node-server history header whose configuration declares request headers, `env`, `additionalRequests` or `afterRequest` (API 1.70), whatever its loader. Its journal names the request of every request, answer and stop entry. An older version lists such a history as saved by a newer one and keeps it. */
+export const NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION = 8
+/** Header {@link NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
+export const NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION = 9
 /** The most entries one node-server history holds, `source` and `end` included. */
 export const NODE_SERVER_HISTORY_MAX_ENTRIES = 10_000
 /** The largest journal of a node-server history. */
@@ -4289,9 +4306,9 @@ export const OWNED_APPLICATION_LOOPBACK_HOSTS = [
   '127.0.0.1',
   '[::1]',
 ] as const
-/** The most environment variables a `devServer` declaration may set. */
+/** The most environment variables a `devServer` or a `node-server` declaration may set. */
 export const DEV_SERVER_ENV_LIMIT = 16
-/** The longest value of one `devServer.env` variable. */
+/** The longest value of one declared environment variable. */
 export const DEV_SERVER_ENV_VALUE_LIMIT_CHARS = 1_024
 /** The longest `devServer.command`. */
 export const DEV_SERVER_COMMAND_LIMIT_CHARS = 512
@@ -4911,6 +4928,7 @@ export const NODE_SERVER_HISTORY_REASON_CODES = {
   noResponseStopped: 'SERVER_HISTORY_NO_RESPONSE_STOPPED',
   noResponseExited: 'SERVER_HISTORY_NO_RESPONSE_EXITED',
   noResponseRunFailed: 'SERVER_HISTORY_NO_RESPONSE_RUN_FAILED',
+  requestNotSent: 'SERVER_HISTORY_REQUEST_NOT_SENT',
   stopNotReached: 'SERVER_HISTORY_STOP_NOT_REACHED',
   snapshotMissing: 'SERVER_HISTORY_SNAPSHOT_MISSING',
   sourceUnavailable: 'SERVER_HISTORY_SOURCE_UNAVAILABLE',

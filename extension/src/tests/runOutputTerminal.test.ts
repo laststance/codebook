@@ -2471,3 +2471,46 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
     },
   )
 })
+
+// protects=the learner reads what a run sends before each send: its variables at the start, then each request with its headers, never a secret of its path; fails_when=a line is missing, comes after the bytes, or prints the token; no_claim=a run with one plain request, which prints nothing of its own
+test("the server's output terminal says which variables the server starts with and what each request sends", async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  const harness = createHarness({
+    env: { STREAM_LIMIT: '1' },
+    request: {
+      method: 'GET',
+      path: '/stream?token=abc',
+      headers: { 'accept-language': 'xx' },
+    },
+    additionalRequests: [
+      {
+        method: 'POST',
+        path: '/message',
+        contentType: 'text/plain',
+        body: 'hi',
+      },
+    ],
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async () => undefined,
+    }),
+    outputTerminalEditor: editor,
+  })
+  // Act
+  await harness.run.prepare()
+  await harness.run.sendRequest('first')
+  await harness.run.sendRequest('second')
+  const lines = created[0]!.chunks.join('').split('\r\n')
+  await harness.run.stop()
+  // Assert
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith('Codebook')),
+    [
+      'Codebook starts the server with STREAM_LIMIT=1.',
+      'Codebook sends request 1 of 2: GET /stream?token=[masked] with accept-language: xx.',
+      'Codebook sends request 2 of 2: POST /message with a body of 2 bytes.',
+    ],
+  )
+})

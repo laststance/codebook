@@ -5,11 +5,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 /** The one name the request context adds to the server process: a global symbol, read by the evaluate on a declared stop's paused frame (`NODE_SERVER_REQUEST_CONTEXT_EXPRESSION` in `constants.ts`, which this file cannot import). */
 const HOLDER_KEY = Symbol.for('codebook.request')
 
-/** The header each request of a node-server run carries: `<run id>/sign-in` or `<run id>/declared` (`codebookRequestHeaderValue` in `utils/`). */
+/** The header each request of a node-server run carries: `<run id>/sign-in`, `<run id>/declared`, or `<run id>/declared-2` to `-8` for the requests declared after it (`codebookRequestHeaderValue` in `utils/`). */
 export const CODEBOOK_REQUEST_HEADER = 'x-codebook-request'
 
 /** A header value Codebook sends: a run id of letters, digits, dots, underscores and hyphens, then the request's role. */
-const REQUEST_VALUE = /^[\w.-]{1,128}\/(?:sign-in|declared)$/
+const REQUEST_VALUE = /^[\w.-]{1,128}\/(?:sign-in|declared(?:-[2-8])?)$/
 
 /** The most values `seen` keeps; a value past it is not recorded, so a stop of a run it would name is judged by the request window instead. */
 const SEEN_LIMIT_COUNT = 16

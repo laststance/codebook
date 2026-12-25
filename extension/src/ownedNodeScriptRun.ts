@@ -645,12 +645,13 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         onStopAdmitted: () => this.cancelTimers(),
         onProcessOutput: (event) => this.onScriptOutput(event),
         ...historyHooks,
-        onStopCaptured: (elapsedMs, pause, generation, read) => {
+        onStopCaptured: (elapsedMs, pause, generation, read, cause) => {
           historyHooks.onStopCaptured?.(
             elapsedMs,
             pause,
             generation,
             this.maskStopCapture(read),
+            cause,
           )
           // The stop's verdict is in the stop ledger: the script's next stop is Codebook's again only after the run itself continues, so a learner's own Continue hands the keyboard back.
           this.setRequestWindow(false)

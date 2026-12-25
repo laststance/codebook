@@ -92,6 +92,7 @@ test('a real fixture server run writes a sealed complete history under 2 MiB', a
     withdrawRequest: (...input) => sink.withdrawRequest(...input),
     markRequestSent: (...input) => sink.markRequestSent(...input),
     output: (...input) => sink.output(...input),
+    startResponse: (...input) => sink.startResponse(...input),
     response: (...input) => sink.response(...input),
     failRequest: (...input) => sink.failRequest(...input),
     markCaptureBudgetExhausted: () => sink.markCaptureBudgetExhausted(),

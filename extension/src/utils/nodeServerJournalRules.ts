@@ -26,7 +26,17 @@ import type {
   SwiftTestHistoryHeader,
 } from '../swiftTestHistorySchemas'
 
-import { headerFormatHasSignIn } from './nodeServerHistoryHeaderFormat'
+import {
+  headerFormatHasSignIn,
+  headerFormatNamesRequests,
+} from './nodeServerHistoryHeaderFormat'
+import { canBecome, type RequestAttemptState } from './requestAttemptState'
+
+/** One request of a journal that names them: the state of its latest attempt, and whether its answer or failure is recorded. An answer that was still open is recorded and leaves the state at `headers`. */
+type NamedRequestProgress = Readonly<{
+  state: RequestAttemptState
+  hasOutcome: boolean
+}>
 
 /** What the node-server journal's ordering rules have accepted so far; the writer, the incremental scan and the full read each hold one and call {@link acceptNodeServerEntry}, so all three accept the same journals. */
 export type NodeServerJournalProgress = {
@@ -40,8 +50,10 @@ export type NodeServerJournalProgress = {
   openAttemptSent: boolean
   /** Whether the journal holds its one `sign-in` entry (only a format 3 history may, before any request). */
   hasSignIn: boolean
-  /** Whether a `response` or `request-failed` entry closed the run's request for good. */
+  /** Whether a `response` or `request-failed` entry closed the run's request for good; in a journal that names requests, whether every opened one is closed. */
   hasTerminal: boolean
+  /** Where each declared request of a journal that names them stands, by its number; a withdrawn attempt leaves its request as if it had not been opened. */
+  requests: Map<number, NamedRequestProgress>
   stopCount: number
   /** How many hits each declared stop index has so far. */
   hitsByStop: Map<number, number>
@@ -72,6 +84,7 @@ export function newNodeServerJournalProgress(): NodeServerJournalProgress {
     openAttemptSent: false,
     hasSignIn: false,
     hasTerminal: false,
+    requests: new Map<number, NamedRequestProgress>(),
     stopCount: 0,
     hitsByStop: new Map<number, number>(),
     sources: new Set<string>(),
@@ -95,6 +108,7 @@ export function cloneNodeServerJournalProgress(
 ): NodeServerJournalProgress {
   return {
     ...progress,
+    requests: new Map(progress.requests),
     hitsByStop: new Map(progress.hitsByStop),
     sources: new Set(progress.sources),
   }
@@ -112,7 +126,7 @@ export function nodeServerSourceKey(path: string, hash: string): string {
 }
 
 /**
- * Applies the node-server journal's ordering rules to the next entry: consecutive sequences, time that never goes back, at most one open request attempt, stops only while an attempt is open and after their `source` exists, at most 16 stops, one terminal entry that closes the request, and `end` last. Called for each entry by the node-server writer before it writes, by {@link advanceRecordingScan} while another window records, and by the store's full read.
+ * Applies the node-server journal's ordering rules to the next entry: consecutive sequences, time that never goes back, at most one open request attempt, stops only while an attempt is open and after their `source` exists, at most 16 stops, one terminal entry that closes the request, and `end` last. A journal whose header format names requests ({@link headerFormatNamesRequests}) holds up to eight of them: each is opened after the one before it was sent, closed once by its own terminal entry, and named by every stop. Called for each entry by the node-server writer before it writes, by {@link advanceRecordingScan} while another window records, and by the store's full read.
  * @param progress - What the entries before this one established; updated only when the entry is accepted.
  * @param entry - The next parsed entry.
  * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
@@ -283,6 +297,8 @@ type EntryOfType<Type extends NodeServerHistoryEntry['type']> = Extract<
 type RuleHeader = Pick<NodeServerHistoryHeader, 'declaredStops'> & {
   formatVersion?: number
   library?: NodeScriptHistoryLibrary
+  /** The declaration of a server history, whose requests a journal that names them may open. */
+  configuration?: { additionalRequests?: readonly unknown[] }
 }
 
 /** The rule of an `output` entry: nothing follows an output cut. */
@@ -368,6 +384,9 @@ const ENTRY_RULES: {
       throw new Error('Node server history stops outside an open request.')
     acceptCountedStop(progress, entry, header, SERVER_SUBJECT)
   },
+  'response-started': () => {
+    throw new Error('Node server history starts an answer it cannot name.')
+  },
   response: (progress) => {
     if (progress.openAttempt === undefined || !progress.openAttemptSent)
       throw new Error('Node server history answers a request never sent.')
@@ -383,14 +402,159 @@ const ENTRY_RULES: {
   },
 }
 
+/** The rules of a journal that names requests, in place of {@link ENTRY_RULES} for the entries that belong to one. */
+const NAMED_ENTRY_RULES: typeof ENTRY_RULES = {
+  ...ENTRY_RULES,
+  request: (progress, entry, header) => {
+    if (headerFormatHasSignIn(header.formatVersion) && !progress.hasSignIn)
+      throw new Error('Node server history opens a request before its sign-in.')
+    const { requestNumber = 0 } = entry
+    if (
+      !isNextRequest(progress, requestNumber, header) ||
+      isClosedBySignIn(progress)
+    )
+      throw new Error('Node server history opens a request out of its order.')
+    if (entry.attempt !== progress.lastAttempt + 1)
+      throw new Error('Node server history request attempts are not counted.')
+    progress.lastAttempt = entry.attempt
+    progress.openAttempt = entry.attempt
+    progress.openAttemptSent = false
+    progress.requests.set(requestNumber, {
+      state: 'prepared',
+      hasOutcome: false,
+    })
+    progress.hasTerminal = false
+  },
+  'request-withdrawn': (progress, entry) => {
+    const opened = openedRequestOf(progress, entry.attempt)
+    if (opened === undefined)
+      throw new Error('Node server history withdraws no open, unsent request.')
+    progress.openAttempt = undefined
+    progress.requests.delete(opened)
+    progress.hasTerminal = areAllClosed(progress)
+  },
+  'request-sent': (progress, entry) => {
+    const opened = openedRequestOf(progress, entry.attempt)
+    if (opened === undefined)
+      throw new Error('Node server history marks no open request as sent.')
+    progress.openAttemptSent = true
+    moveNamedRequest(progress, opened, 'written')
+  },
+  stop: (progress, entry, header) => {
+    // A hit names its request, or the requests that were out; work of an answered request may still reach a stop.
+    const named =
+      entry.requestNumber === undefined
+        ? (entry.openRequests ?? [])
+        : [entry.requestNumber]
+    if (
+      entry.attribution === undefined ||
+      named.length === 0 ||
+      named.some((requestNumber) => !progress.requests.has(requestNumber))
+    )
+      throw new Error('Node server history stops outside its requests.')
+    acceptCountedStop(progress, entry, header, SERVER_SUBJECT)
+  },
+  'response-started': (progress, { requestNumber }) =>
+    moveNamedRequest(progress, requestNumber, 'headers'),
+  response: (progress, { requestNumber = 0, stillOpen }) => {
+    const known = progress.requests.get(requestNumber)
+    // An answer that is still open is the last word on its request, but the request is not over.
+    if (stillOpen && known?.state === 'headers' && !known.hasOutcome)
+      progress.requests.set(requestNumber, { ...known, hasOutcome: true })
+    else if (stillOpen)
+      throw new Error('Node server history keeps an answer open that is none.')
+    else moveNamedRequest(progress, requestNumber, 'ended')
+    progress.hasTerminal = areAllClosed(progress)
+  },
+  'request-failed': (progress, { requestNumber = 0 }) => {
+    moveNamedRequest(progress, requestNumber, 'broken')
+    progress.hasTerminal = areAllClosed(progress)
+  },
+}
+
+/**
+ * Moves a named request to the state an entry tells, by the table the live run follows ({@link canBecome}).
+ * Called by {@link NAMED_ENTRY_RULES}.
+ * @throws When the request was never opened, has its outcome, or cannot go there from where it stands.
+ */
+function moveNamedRequest(
+  progress: NodeServerJournalProgress,
+  requestNumber: number,
+  state: RequestAttemptState,
+): void {
+  const known = progress.requests.get(requestNumber)
+  if (!known || known.hasOutcome || !canBecome(known.state, state))
+    throw new Error(
+      `Node server history says ${state} of a request that is ${known?.state ?? 'not opened'}.`,
+    )
+  progress.requests.set(requestNumber, {
+    state,
+    hasOutcome: state === 'ended' || state === 'broken',
+  })
+}
+
+/** Says whether a declared request may open now: one after the other, each once the one before it left or failed, whether or not that one was answered. */
+function isNextRequest(
+  progress: NodeServerJournalProgress,
+  requestNumber: number,
+  header: RuleHeader,
+): boolean {
+  const declaredCount =
+    1 + (header.configuration?.additionalRequests?.length ?? 0)
+  return (
+    requestNumber === progress.requests.size + 1 &&
+    requestNumber <= declaredCount &&
+    [...progress.requests.values()].every(({ state }) => state !== 'prepared')
+  )
+}
+
+/** Says whether a failed sign-in closed the story before any request. */
+function isClosedBySignIn(progress: NodeServerJournalProgress): boolean {
+  return progress.hasTerminal && progress.requests.size === 0
+}
+
+/** The number of the request whose window is open and whose bytes have not left, when `attempt` is that window's. */
+function openedRequestOf(
+  progress: NodeServerJournalProgress,
+  attempt: number,
+): number | undefined {
+  if (progress.openAttempt !== attempt) return undefined
+  return [...progress.requests].find(
+    ([, { state }]) => state === 'prepared',
+  )?.[0]
+}
+
+/** Says whether at least one request was opened and each has its answer or failure. */
+function areAllClosed(progress: NodeServerJournalProgress): boolean {
+  const states = [...progress.requests.values()]
+  return states.length > 0 && states.every(({ hasOutcome }) => hasOutcome)
+}
+
+/** Refuses an entry that names a request in a journal whose format names none, so an older format never carries a field an older version refuses. */
+function refuseNamedRequest(entry: NodeServerHistoryEntry): void {
+  if (
+    'requestNumber' in entry ||
+    'openRequests' in entry ||
+    'headers' in entry ||
+    'stillOpen' in entry ||
+    'attribution' in entry
+  )
+    throw new Error(
+      'Node server history names a request without a format 8 header.',
+    )
+}
+
 /** Checks the rule of one entry type and records what it establishes; the per-type half of {@link acceptNodeServerEntry}. */
 function applyEntryRule(
   progress: NodeServerJournalProgress,
   entry: NodeServerHistoryEntry,
   header: RuleHeader,
 ): void {
+  const namesRequests = headerFormatNamesRequests(header.formatVersion)
+  if (!namesRequests) refuseNamedRequest(entry)
+  const rules = namesRequests ? NAMED_ENTRY_RULES : ENTRY_RULES
   // The table is keyed by type, so each entry meets exactly its own rule; the lookup is the one place the union is narrowed.
-  const rule = ENTRY_RULES[entry.type] as (
+  const rule = rules[entry.type] as (
     progress: NodeServerJournalProgress,
     entry: NodeServerHistoryEntry,
     header: RuleHeader,

@@ -381,3 +381,30 @@ test('a declared hit is announced before its request context is read, and a hit 
   assert.deepEqual(heard, ['arrival:2', 'resume:2', 'arrival:3', 'pause:3'])
   await debug.release()
 })
+
+// protects=who gets the keyboard at a stop between two requests of a run: a stop whose context names an earlier request is Codebook's, one nobody can place is the learner's, as the run holds it; fails_when=the open window alone makes it Codebook's, so the run and the editor disagree; no_claim=js-debug's own answer
+test('between two requests a declared hit is Codebook’s only when its context names a request', async () => {
+  // Arrange
+  const answers = [
+    `'{"context":"run-9/declared","seen":["run-9/declared"]}'`,
+    "'no-store'",
+  ]
+  const verdicts: boolean[] = []
+  for (const result of answers) {
+    const editor = await editorHarness({
+      evaluateAnswer: () => ({ result, variablesReference: 0 }),
+    })
+    const { debug, heard } = await releasedDebugger(editor)
+    debug.setRequestWindow(true, { signIn: false, betweenRequests: true })
+    // Act
+    editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+      file: STOP_FILE,
+      line: 14,
+    })
+    const pause = await heard.nextPause()
+    verdicts.push(codebookStopLedger.isCodebookCausedStop(pause.sessionId))
+    await debug.release()
+  }
+  // Assert
+  assert.deepEqual(verdicts, [true, false])
+})
