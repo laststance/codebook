@@ -3,7 +3,10 @@ import { test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { articleRecordingLayoutHarness } from './studyWorkspaceHarness'
+import {
+  articleRecordingLayoutHarness,
+  recordedReaderHarness,
+} from './studyWorkspaceHarness'
 
 /** How long a test waits for the held native document open of a visit it has started; the open comes within milliseconds, so a longer wait only delays the failure of a visit that never reaches it. */
 const HELD_SOURCE_TIMEOUT_MS = 5_000
@@ -158,6 +161,55 @@ test('a Wiki recording visit beside a pinned recorded source does not recreate t
     )
   } finally {
     releaseSource()
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner's Open replay of the study they are reading after they pinned the recorded source's tab: the replay is ready at the same moment, the pinned tab stays and shows its source; fails_when=the open replaces or closes the pinned tab, opens a second copy of it, or ends in a refusal; no_claim=a move to another recorded moment, which asks the learner to unpin the tab (studyWorkspaceReplaySourceLayout.test.ts), and VS Code's own pin command (the tab's isPinned flag stands in for it)
+test('Open replay in the learning library plays the replay again and keeps the recorded source the learner pinned', async () => {
+  // Arrange: a saved replay is read and the learner pins the tab of its recorded source.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    const pinnedUri = harness.reader.inspect().sourceUri
+    const pinnedTab = harness.groups
+      .flatMap((group) => group.tabs)
+      .find(
+        (tab) => 'uri' in tab.input && tab.input.uri.toString() === pinnedUri,
+      )
+    assert.ok(pinnedTab)
+    pinnedTab.isPinned = true
+
+    // Act
+    await harness.reader.openLearningReplay(harness.studyId)
+    await harness.controller.settle()
+
+    // Assert
+    const sourceUri = harness.reader.inspect().sourceUri
+    assert.deepEqual(
+      {
+        readiness: harness.controller.state().readiness,
+        errors: [...harness.reader.inspect().view!.errors],
+        sourceVisible: harness.editor.window.visibleTextEditors.some(
+          (editor) => editor.document.uri.toString() === sourceUri,
+        ),
+        pinnedStillPinned: pinnedTab.isPinned,
+        pinnedStillOpen: harness.groups.some((group) =>
+          group.tabs.includes(pinnedTab),
+        ),
+        sourceIsPinnedCopy: sourceUri === pinnedUri,
+      },
+      {
+        readiness: 'ready',
+        errors: [],
+        sourceVisible: true,
+        pinnedStillPinned: true,
+        pinnedStillOpen: true,
+        sourceIsPinnedCopy: true,
+      },
+    )
+  } finally {
     await harness.close()
   }
 })
