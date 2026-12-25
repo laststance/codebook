@@ -540,7 +540,7 @@ For isolated evaluation, use the same `--user-data-dir /absolute/profile` and `-
 
 ## Build and verify a package
 
-Package builds require a POSIX host (macOS or Linux); Windows builds are rejected before launching tools because the cleanup contract uses owned process groups. Maintainers use **Node 24.23.0** and the integrity-pinned **pnpm 12.30.1** in `package.json`. Installed-editor support remains the separately validated macOS matrix above. From the repository root:
+Package builds require a POSIX host (macOS or Linux); Windows builds are rejected before launching tools because the cleanup contract uses owned process groups. Maintainers use **Node 24.24.0** and the integrity-pinned **pnpm 12.30.1** in `package.json`. Installed-editor support remains the separately validated macOS matrix above. From the repository root:
 
 ```sh
 pnpm --dir extension install --frozen-lockfile
