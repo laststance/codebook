@@ -124,6 +124,14 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
   'deepwiki.md',
   'explainer-patterns.md',
 ].map((name) => `references/${name}`)
+/** The files the Wiki publisher loads when it runs, by their path inside the installation: its own modules, the page shell it prints into, and the extension's reading of source files. A test holds the list equal to what the publisher's modules import. Without one of them every Wiki update fails, so setup and reconnect refuse such an installation as they refuse one without the publisher ({@link assertPublisherIsWhole}). */
+const WIKI_PUBLISHER_PART_RELATIVE_PATHS = [
+  'skills/codebook/render-wiki.mjs',
+  'skills/codebook/render-wiki-diagrams.mjs',
+  'skills/codebook/explainer-patterns.mjs',
+  'skills/codebook/reader-shell.html',
+  'dist/wikiFigureSource.js',
+]
 /** The most bytes one reference file of the skill may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read, so a larger reference would be read only in part. The package check refuses the same size (`SKILL_REFERENCE_MAX_BYTES` in `scripts/utils/packageConstants.mjs`); the extension cannot import that file, which the VSIX does not ship, so a test holds the two equal. */
 export const SKILL_REFERENCE_MAX_BYTES = 46_080
 /** What a reconnect answers for a skill it will not touch; {@link verifyManagedCursorSkill} decides it under the storage lock. */
@@ -2164,6 +2172,27 @@ async function readBundledEntryAndFiles(
 }
 
 /**
+ * Refuses an installation that lacks the Wiki publisher or a file the publisher loads ({@link WIKI_PUBLISHER_PART_RELATIVE_PATHS}), for {@link readVerifiedSkillReferences}: the publisher would end with an error of Node.js that names no way out, also for a Wiki without a figure.
+ * @param extensionPath - Installed VSIX root.
+ * @throws With the first missing file's path and the step to install the VSIX again; with {@link UNREAD_INSTALLED_FILE_SENTENCES} for a link or an entry that is no file.
+ * @example await assertPublisherIsWhole('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing a file its Wiki publisher needs: …/skills/codebook/render-wiki.mjs. …"
+ */
+async function assertPublisherIsWhole(extensionPath: string): Promise<void> {
+  const { publisherPath } = installationFilesOf(extensionPath)
+  if (!(await regularFile(publisherPath, UNREAD_INSTALLED_FILE_SENTENCES)))
+    throw new Error(
+      `This Codebook installation is missing its Wiki publisher: ${publisherPath}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
+    )
+  for (const part of WIKI_PUBLISHER_PART_RELATIVE_PATHS) {
+    const partPath = join(extensionPath, ...part.split('/'))
+    if (!(await regularFile(partPath, UNREAD_INSTALLED_FILE_SENTENCES)))
+      throw new Error(
+        `This Codebook installation is missing a file its Wiki publisher needs: ${partPath}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
+      )
+  }
+}
+
+/**
  * Refuses an installation that lacks a file the skill's entry sends its chat to, and returns the verified reference bytes and digests read inside the folder TOCTOU check.
  * @param extensionPath - Installed VSIX root.
  * @returns Verified packaged reference buffers and SHA-256 digests in list order.
@@ -2173,11 +2202,8 @@ async function readBundledEntryAndFiles(
 async function readVerifiedSkillReferences(
   extensionPath: string,
 ): Promise<{ path: string; bytes: Buffer; sha256: string }[]> {
-  const { publisherPath, referencePaths } = installationFilesOf(extensionPath)
-  if (!(await regularFile(publisherPath, UNREAD_INSTALLED_FILE_SENTENCES)))
-    throw new Error(
-      `This Codebook installation is missing its Wiki publisher: ${publisherPath}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
-    )
+  await assertPublisherIsWhole(extensionPath)
+  const { referencePaths } = installationFilesOf(extensionPath)
   const verified: { path: string; bytes: Buffer; sha256: string }[] = []
   for (let index = 0; index < referencePaths.length; index += 1) {
     const absolutePath = referencePaths[index]!
