@@ -164,6 +164,9 @@ function inputHarness() {
     contains() {
       return false
     }
+    closest(): null {
+      return null
+    }
     focus(): void {
       active = this
     }
@@ -173,6 +176,8 @@ function inputHarness() {
     replacement = new Input()
   selected = original
   const environment = {
+    innerWidth: 1280,
+    innerHeight: 720,
     HTMLInputElement: Input,
     HTMLTextAreaElement: class {},
     location: {

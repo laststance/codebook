@@ -5,7 +5,6 @@ import { test } from 'node:test'
 
 import { ACTIVE_TIMEOUT_MS } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import { describeServerRenderFailureDetails } from '../utils/describeServerRenderFailureDetails'
 
 import {
   APP_ORIGIN,
@@ -278,7 +277,7 @@ test("a page pause at the waiting server stop's breakpoint is held until the pag
 })
 
 // Protects from: a run that waits without end, or one that blames the learner's app, when the click never reached the declared line.
-test('a server stop that only a request from before the click reached ends the run after the wait and says why its hit was resumed', async (context) => {
+test('a server stop that only a request from before the click reached is named after the wait with why its hit was resumed, and the run goes on to its result', async (context) => {
   // Arrange
   const harness = await viteServerRunHarness(context)
   harness.serves(await sendPageRequest(harness, '5', 'GET', '/api/notes'))
@@ -288,33 +287,24 @@ test('a server stop that only a request from before the click reached ends the r
   // Act
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().status === 'completed',
+    'the result of the run',
   )
   // Assert
-  const failure = JSON.parse(
-    JSON.stringify(harness.run.view().operationFailure),
-  )
+  const view = harness.run.view()
+  const [missed] = JSON.parse(JSON.stringify(view.stopsNotReached))
+  assert.deepEqual([...view.failures], [])
   assert.deepEqual(
+    { stop: missed.stop, viteServer: missed.serverRender.viteServer },
     {
-      code: failure.code,
-      stop: failure.serverRender.stop,
-      viteServer: failure.serverRender.viteServer,
-      details: describeServerRenderFailureDetails(failure).resumedHits,
-      sent: failure.sent,
-    },
-    {
-      code: 'SERVER_STOP_NOT_REACHED',
       stop: 'src/server/notes.ts:1',
       viteServer: {
         resumedHits: [{ reason: 'before-operation', count: 1 }],
       },
-      details: [{ reason: 'before-operation', count: 1 }],
-      sent: 'sent',
     },
   )
   assert.match(
-    harness.run.view().failures[0]!,
+    missed.reason,
     /For a stop in the Vite dev server's own process these are possibilities, never the established cause/,
   )
 })

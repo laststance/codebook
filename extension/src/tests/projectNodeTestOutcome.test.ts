@@ -215,6 +215,7 @@ function everyCombination(): NodeTestOutcomeInput[] {
                   hasError,
                   stopped,
                   stopsUnattributed,
+                  hasStopsNotReached: false,
                 })
   return combinations
 }
@@ -281,4 +282,26 @@ test('only a passing test whose history sealed complete reads demonstrated as a 
     assert.ok(input.entryCount > 0)
     assert.ok(ranAndPassed(input), JSON.stringify(input))
   }
+})
+
+// Protects from: a passing test that ran on without a declared stop reading as if it had shown everything the question asked for.
+test('a passing test that ran on without a declared stop reads partial, before its seal, after a partial one and after a failed one', () => {
+  // Arrange
+  const passed: Omit<NodeTestOutcomeInput, 'history'> = {
+    entryCount: 3,
+    completed: true,
+    result: { exitCode: 0, signal: null },
+    hasError: false,
+    stopped: true,
+    stopsUnattributed: false,
+    hasStopsNotReached: true,
+  }
+
+  // Act
+  const outcomes = (['recording', 'partial', 'failed'] as const).map(
+    (history) => projectNodeTestOutcome({ ...passed, history }).finalOutcome,
+  )
+
+  // Assert
+  assert.deepEqual(outcomes, ['partial', 'partial', 'partial'])
 })

@@ -1212,6 +1212,159 @@ test('a Node test run that went on without a required fact seals its history par
   }
 })
 
+// Protects from: a test run whose learner is asked for a new run because the debugger could not place one of its stops, or whose replay hides that a stop is missing.
+test('a Node test run goes on to the stop after the one that could not be placed, runs to its result without the last one, and seals partial naming both', async () => {
+  // Arrange: four stops are declared; the debugger can place the first and the third.
+  const harness = await createHarness(),
+    { service } = harness
+  service.nodeHistoryStore = new NodeTestHistoryStore(
+    join(harness.directory, '.learning'),
+    '0'.repeat(64),
+  )
+  service.environment.build.sourceHash = 'f'.repeat(64)
+  const base = harness.configuration
+  const declaredStop = {
+    ...base.source,
+    anchorIndex: 0,
+    inspections: base.inspections.slice(0, 1),
+  }
+  const configuration: NodeTestConfiguration = {
+    version: 1,
+    adapter: 'vitest-node',
+    book: base.book,
+    testFile: 'src/theme.test.ts',
+    testTitles: ['theme', 'selects the dark theme'],
+    testHash: 'a'.repeat(64),
+    source: base.source,
+    inspections: base.inspections.slice(0, 1),
+    additionalStops: [declaredStop, declaredStop, declaredStop],
+  }
+  const stopAt = (index: number): NodeTestSourceStop =>
+    ({
+      index,
+      runId: 'node-run',
+      sessionId: 'owned-session',
+      threadId: 7,
+      elapsedMs: 10 + index,
+      worker: {},
+      source: configuration.source,
+      frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+      variables: [{ name: 'nextTheme', value: 'dark' }],
+      facts: [
+        { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
+      ],
+      debuggerSnapshot: {
+        version: 1,
+        frames: [
+          {
+            name: 'notifyManager',
+            line: 1,
+            column: 1,
+            scopes: [{ name: 'Local', variables: [0] }],
+          },
+        ],
+        variables: [{ name: 'nextTheme', value: 'dark', children: [] }],
+        limitations: [],
+      },
+    }) as unknown as NodeTestSourceStop
+  const leftOut = (declaredIndex: number) => ({
+    declaredIndex,
+    stop: 'src/theme.ts:1',
+    reason: `The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at ${declaredIndex + 8}:3; this stop is captured on its declared line, so declare ${declaredIndex + 8}:3 or another statement.`,
+  })
+  const stopsNotReached: ReturnType<typeof leftOut>[] = []
+  const runtime: NodeTestRuntime = {
+    id: 'node-run',
+    stopsNotReached,
+    async prepare() {
+      return stopAt(0)
+    },
+    hasNextStop() {
+      return stopsNotReached.length < 2
+    },
+    async advance() {
+      // The first continuation passes over the second stop, the next one over the last.
+      const missing = leftOut(stopsNotReached.length === 0 ? 1 : 3)
+      stopsNotReached.push(missing)
+      return missing.declaredIndex === 1
+        ? { ...stopAt(2), stopsNotReached: [missing] }
+        : undefined
+    },
+    async complete() {
+      return {
+        exitCode: 0,
+        signal: null,
+        output: 'Tests 1 passed',
+        elapsedMs: 40,
+        stopsNotReached: [leftOut(3)],
+      }
+    },
+    async stop() {},
+  }
+  service.environment.createNodeTestRun = async () => runtime
+  // The start's idempotency key, named by what this run is for (the pre-gate's secrets scan reads a key literal as a credential).
+  const startKey = 'node-stop-not-placed'
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: NODE_TEST_PROFILE,
+    key: startKey,
+    configuration,
+  })
+  const record = service.record(receipt)
+  try {
+    await record.preparation
+    const atFirstStop = service.state(record)
+
+    // Act: two continuations, as a chat sends them.
+    await service.continue(atFirstStop.participants.server!.continueArguments!)
+    const atThirdStop = service.state(record)
+    const thirdStop = await readResource(
+      service,
+      atThirdStop.nodeTest!.stops[1]!.snapshotUri,
+    )
+    const missingStop = await readResource(
+      service,
+      atThirdStop.nodeTest!.stops[1]!.snapshotUri.replace(/2$/, '1'),
+    ).then(
+      () => 'read',
+      (error: unknown) => (error instanceof StudyError ? error.code : error),
+    )
+    await service.continue(atThirdStop.participants.server!.continueArguments!)
+    const atResult = service.state(record)
+    service.maintain()
+    await waitUntil(() => record.stopped, 'Node profile cleanup', 1_000)
+    const sealed = service.state(record)
+
+    // Assert
+    assert.deepEqual(
+      atThirdStop.nodeTest?.stops.map(({ index }) => index),
+      [0, 2],
+    )
+    assert.deepEqual(atThirdStop.nodeTest?.stopsNotReached, [leftOut(1)])
+    assert.ok('text' in thirdStop && thirdStop.text.includes('stop 3 of 4'))
+    assert.equal(missingStop, 'NOT_FOUND')
+    assert.equal(atResult.nodeTest?.testResult, 'passed')
+    assert.equal(atResult.finalOutcome, 'partial')
+    assert.deepEqual(
+      {
+        historyStatus: sealed.nodeTest?.historyStatus,
+        stopsNotReached: sealed.nodeTest?.stopsNotReached,
+        reason: sealed.recording.reason,
+        studyOutcome: sealed.studyOutcome,
+      },
+      {
+        historyStatus: 'partial',
+        stopsNotReached: [leftOut(1), leftOut(3)],
+        reason:
+          'The test passed, but the run has no pause at src/theme.ts:1, src/theme.ts:1. The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 9:3; this stop is captured on its declared line, so declare 9:3 or another statement. The debugger could not … [cut]',
+        studyOutcome: 'partial',
+      },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a stop that lacks two required facts is refused with one EVIDENCE_UNAVAILABLE naming both, comma-separated, in the plural wording, the run stays paused and continues on, the stop is journaled with its other facts, the run stays paused there without an error, and the next codebook_continue goes on to the result; fails_when=the refusal names only the first fact, joins them without a comma, or keeps the singular wording; why_new=the existing test pins one missing fact only; seam=environment.createNodeTestRun, whose advance returns a stop that lacks its required fact; no_claim=the native debugger's reading of the facts
 test('a Node test continuation that reaches a stop without two required facts is refused naming both while the run stays paused there and continues on', async () => {
   // Arrange

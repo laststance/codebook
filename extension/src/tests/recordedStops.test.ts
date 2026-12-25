@@ -333,22 +333,24 @@ test('a late continue naming a recorded stop is refused as stale and the later h
   await harness.run.continue('browser', held.pause)
 })
 
-// Value: protects=a recorded stop whose required inspection is unavailable ends the run as a held stop's failure does and sends no resume; fails_when=the run resumes the program or reports the stop as recorded; no_claim=a real debugger
-test('a recorded stop whose inspection fails ends the run and sends no resume', async (context) => {
+// Value: protects=a recorded stop whose required value could not be read being recorded and resumed like any other, with the value named; fails_when=the run ends at it, holds it for the chat, or keeps no word about the missing value; no_claim=a real debugger
+test('a recorded stop whose required value cannot be read is recorded, resumed and names the value', async (context) => {
   // Arrange
   const harness = await openRun(context, ['record'])
   harness.requireUnavailableValue()
   // Act
   harness.run.action('op-1', OPERATION_ACTION)
-  await waitUntil(
-    () => harness.run.view().status === 'failed',
-    'the failed inspection',
-  )
-  // Assert
-  assert.equal(continueCount(harness), 0)
-  assert.deepEqual(plain(harness.run.view().recordedStops), [])
-  assert.equal(harness.run.view().snapshots.length, 1)
+  await waitUntil(() => harness.run.view().status === 'completed', 'the result')
   await harness.run.stop()
+  // Assert
+  const view = harness.run.view()
+  assert.equal(continueCount(harness), 1)
+  assert.deepEqual(plain(view.recordedStops), [0])
+  assert.match(
+    view.unmetDeclarations?.[0] ?? '',
+    /^At src\/theme\.ts:1: Required inspection value:nextTheme could not be read/,
+  )
+  assert.equal(view.finalOutcome, 'partial')
 })
 
 // Value: protects=a recorded stop whose next stop cannot be armed ends the run with the not-armed reason, sends no resume and keeps the committed observation; fails_when=the program is resumed anyway, the reason differs or the observation is lost; no_claim=a real debugger: the arming failure is injected

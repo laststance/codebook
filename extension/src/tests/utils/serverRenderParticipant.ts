@@ -1051,6 +1051,9 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   /** The requested source lines whose registration the adapter verifies in its answer; every other registration stays pending. */
   let verifiedRegistrationLines: number[] = []
 
+  /** The line the adapter answers for a registration requested on another one, by the requested line: it moves such a breakpoint. */
+  const movedRegistrationLines = new Map<number, number>()
+
   /** A hit the adapter sends right after it answers a registration while an earlier declared stop is registered already ({@link api.hitWhileStopsArm}); none until a test sets one. */
   let hitWhileArming: ServerHit | undefined
 
@@ -1092,6 +1095,14 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       body: {
         breakpoints: selected.map((breakpoint) => {
           const line = breakpoint.location.range.start.line + 1
+          const movedLine = movedRegistrationLines.get(line)
+          if (movedLine !== undefined)
+            return {
+              id: adapterId(breakpoint),
+              verified: true,
+              line: movedLine,
+              column: 1,
+            }
           // A registration on a line the test chose is verified at once; every other one stays pending until its pause.
           return verifiedLines.includes(line)
             ? {
@@ -1292,6 +1303,13 @@ export function createServerParticipant(parts: ServerParticipantParts) {
      */
     verifyRegistrationsOnLines(lines: number[]): void {
       verifiedRegistrationLines = lines
+    },
+    /**
+     * Makes the adapter answer a registration requested on one source line as verified on another line.
+     * @example harness.server.moveRegistration(2, 9)
+     */
+    moveRegistration(requestedLine: number, answeredLine: number): void {
+      movedRegistrationLines.set(requestedLine, answeredLine)
     },
     /**
      * Scripts the locals the debugger shows at the next hits: the members of the local scope, an object or array expanding into its own members, as js-debug answers `variables` (a string value is quoted).

@@ -22,6 +22,8 @@ export type NodeTestOutcomeInput = {
   stopped: boolean
   /** Whether the run attributes its stops to no test (a Bun run whose report refused the cited test, or that withdrew its stops at run time and no report ended that): its test may still pass, but no stop shows the declared behavior. */
   stopsUnattributed: boolean
+  /** Whether the test ran on without a declared stop the debugger could not place (`stopsNotReached`): its test may still pass, but the declared behavior was not wholly shown. */
+  hasStopsNotReached: boolean
 }
 
 /** One of the run's four outcomes. */
@@ -64,15 +66,15 @@ function row(
 
 /**
  * Projects a test run's outcomes from its run and history facts, as the browser run reads them (D2): the runtime evidence decides `finalOutcome`, and a durable sealed history is what lets the study outcomes reach `demonstrated`; called by {@link StudyService.state} for every `node-test` record, each time the run resource is read.
- * The rows are Design 1's table of plan version 7 and every input combination lands on exactly one of them. A failing run (an error of its own, a non-zero exit or a signal) is `not-demonstrated`; a passing run is `demonstrated` once its test completed, unless its stops are attributed to no test, which reads `partial` until a complete seal says otherwise (Cycle 0156 /gstack-ship pass 3); a sealed history needs at least one entry to be opened as a test replay; only a passing run whose history sealed `complete` reads `demonstrated` as a study.
+ * The rows are Design 1's table of plan version 7 and every input combination lands on exactly one of them. A failing run (an error of its own, a non-zero exit or a signal) is `not-demonstrated`; a passing run is `demonstrated` once its test completed, unless its stops are attributed to no test, which reads `partial` until a complete seal says otherwise (Cycle 0156 /gstack-ship pass 3), or it ran on without a declared stop, which reads `partial`; a sealed history needs at least one entry to be opened as a test replay; only a passing run whose history sealed `complete` reads `demonstrated` as a study.
  * @param input - The run's facts ({@link NodeTestOutcomeInput}).
  * @returns The four outcomes and whether the replay is available.
  * @example
- * projectNodeTestOutcome({ history: 'complete', entryCount: 4, completed: true, result: { exitCode: 0, signal: null }, hasError: false, stopped: true, stopsUnattributed: false })
+ * projectNodeTestOutcome({ history: 'complete', entryCount: 4, completed: true, result: { exitCode: 0, signal: null }, hasError: false, stopped: true, stopsUnattributed: false, hasStopsNotReached: false })
  * // => { finalOutcome: 'demonstrated', recordingStatus: 'finalized', studyOutcome: 'demonstrated', recordedStudyOutcome: 'demonstrated', replayAvailable: true }
- * projectNodeTestOutcome({ history: 'partial', entryCount: 4, completed: true, result: { exitCode: 0, signal: null }, hasError: false, stopped: true, stopsUnattributed: true })
+ * projectNodeTestOutcome({ history: 'partial', entryCount: 4, completed: true, result: { exitCode: 0, signal: null }, hasError: false, stopped: true, stopsUnattributed: true, hasStopsNotReached: false })
  * // => { finalOutcome: 'partial', recordingStatus: 'partial', studyOutcome: 'partial', recordedStudyOutcome: 'partial', replayAvailable: true }
- * projectNodeTestOutcome({ history: 'none', entryCount: 0, completed: false, result: undefined, hasError: true, stopped: true, stopsUnattributed: false })
+ * projectNodeTestOutcome({ history: 'none', entryCount: 0, completed: false, result: undefined, hasError: true, stopped: true, stopsUnattributed: false, hasStopsNotReached: false })
  * // => { finalOutcome: 'not-demonstrated', recordingStatus: 'unavailable', studyOutcome: 'not-demonstrated', recordedStudyOutcome: 'not-demonstrated', replayAvailable: false }
  */
 export function projectNodeTestOutcome(
@@ -82,8 +84,9 @@ export function projectNodeTestOutcome(
   const failed =
     input.hasError || resultKind === 'failed' || resultKind === 'signal'
   const passed = !failed && input.completed && resultKind === 'passed'
-  // A passing test whose stops no test owns shows no declared behavior: its runtime evidence is partial.
-  const demonstrated = passed && !input.stopsUnattributed
+  // A passing test whose stops no test owns, or that ran on without a declared stop, does not show the declared behavior: its runtime evidence is partial.
+  const demonstrated =
+    passed && !input.stopsUnattributed && !input.hasStopsNotReached
   switch (input.history) {
     case 'none':
       // Refused at preparation, failed or stopped before its history existed: nothing was recorded.

@@ -2,8 +2,8 @@ import type { OperationKind } from '../constants'
 import type { RecordingContext } from '../recordingSchemas'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 
-/** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run). */
-type ReplayOperationState = 'done' | 'failed' | 'pending'
+/** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run, or sent without what its `after` declares). */
+type ReplayOperationState = 'done' | 'failed' | 'pending' | 'unseen'
 
 /** One mark of the replay's operation row, with the moment a seek to it selects. */
 type ReplayOperationMark = {
@@ -51,13 +51,23 @@ export function projectReplayOperations(
       record.atMs === undefined
         ? undefined
         : Math.min(range.endMs, Math.max(range.startMs, record.atMs)),
-    state:
-      record.state === 'done'
-        ? 'done'
-        : record.state === 'failed'
-          ? 'failed'
-          : 'pending',
+    state: replayStateOf(record),
   }))
+}
+
+/**
+ * Says how the replay marks one saved operation, for {@link projectReplayOperations}.
+ * @param record - The saved record.
+ * @returns `unseen` for an operation that was sent and whose declared effect or result was not seen (`afterNotMet`), so the row never shows it like a proven one; else the record's own end, or `pending`.
+ * @example replayStateOf({ ...record, state: 'done', afterNotMet: '…' }) // => 'unseen'
+ */
+function replayStateOf(record: {
+  state: string
+  afterNotMet?: string
+}): ReplayOperationState {
+  if (record.state === 'failed') return 'failed'
+  if (record.state !== 'done') return 'pending'
+  return record.afterNotMet === undefined ? 'done' : 'unseen'
 }
 
 /**

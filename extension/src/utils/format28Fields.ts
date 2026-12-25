@@ -10,6 +10,7 @@ import {
   REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_INSPECTION_LIMIT,
+  UNMET_DECLARATION_STUDY_VERSION,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import type { RecordingContext } from '../recordingSchemas'
@@ -49,17 +50,18 @@ export function canonicalInspectionKey(
 }
 
 /**
- * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`) and 30 (a stop in the Vite dev server's process), which keep every field of the format the study takes without their rank.
+ * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`), 30 (a stop in the Vite dev server's process) and 31 (an unmet declaration), which keep every field of the format the study takes without their rank.
  * Called wherever a reader or the writer asks whether indexed citations, withheld methods and hash-withheld captures are allowed.
  * @param studyVersion - The study's saved format.
- * @returns `true` for 28 to 30.
+ * @returns `true` for 28 to 31.
  * @example mayHoldFormat28Fields(29) // => true
  */
 export function mayHoldFormat28Fields(studyVersion: number): boolean {
   return (
     studyVersion === REDACTED_CITATION_STUDY_VERSION ||
     studyVersion === DEV_SERVER_STUDY_VERSION ||
-    studyVersion === VITE_SERVER_STUDY_VERSION
+    studyVersion === VITE_SERVER_STUDY_VERSION ||
+    studyVersion === UNMET_DECLARATION_STUDY_VERSION
   )
 }
 
@@ -178,7 +180,7 @@ export function assertArchiveFormat28Fields(study: ConfiguredStudy): void {
       'Only an absent capture with the hash-withheld reason may carry hashRedacted.',
     )
   const holdsFormat28 = hasFormat28Fields(study, study.captures)
-  // Formats 29 and 30 may hold the fields or none.
+  // Formats 29 to 31 may hold the fields or none.
   if (
     study.version !== REDACTED_CITATION_STUDY_VERSION &&
     mayHoldFormat28Fields(study.version)

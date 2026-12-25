@@ -695,7 +695,8 @@ test('DOM configuration compares literal text and attributes and refuses duplica
     document: {
       querySelectorAll: (input: string) =>
         input === selector ? (duplicates ? [element, element] : [element]) : [],
-      elementFromPoint: () => (obscured ? {} : element),
+      // What covers the target is no label of it.
+      elementFromPoint: () => (obscured ? { closest: () => null } : element),
     },
     getComputedStyle: () => ({
       display: 'block',

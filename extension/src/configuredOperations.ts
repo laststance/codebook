@@ -23,6 +23,10 @@ import {
   describePressRefusal,
   type PressElementIdentity,
 } from './utils/describePressRefusal'
+import {
+  type pointerAtMiddleOf,
+  withPointerAtMiddle,
+} from './utils/pointerAtMiddleOf'
 import { writeTextInput } from './utils/prepareRepositoryInputs'
 import { parsePressKey, type PressKeyEvent } from './utils/pressKey'
 import { thrownMessage } from './utils/thrownMessage'
@@ -138,6 +142,7 @@ const descriptionSchema = z.object({
   multiple: z.boolean().optional(),
   isContentEditable: z.boolean().optional(),
   isFocused: z.boolean().optional(),
+  isTransparent: z.boolean().optional(),
 })
 const applySchema = z.object({
   applied: z.boolean(),
@@ -184,12 +189,14 @@ const UNSUPPORTED_ADVICE: Readonly<Record<string, string>> = {
  * Describes the control an operation names, inside the owned page; serialized with `toString()`, so everything it calls is declared inside it.
  * It reads attributes only and never the control's value, so a secret never leaves the page through it. Sent by {@link describeControl}; exported so a Node test runs it against a fake page.
  * @param input - The operation's selector and the loopback origins the page may be at.
- * @returns `ready: false` with a reason when the page is at another origin or the selector does not name this one connected control; otherwise the control's tag, type, name, id, autocomplete, whether it is a multiple select or editable content, and `ready` only when it is visible and enabled.
- * @example describeOperationControl.call(element, { selector: '#amount', origins: ['http://localhost:3000'] }) // => { ready: true, tagName: 'input', type: 'number', … }
+ * @param pointerAt - {@link pointerAtMiddleOf}, as the page has it; {@link describeControl} sends both.
+ * @returns `ready: false` with a reason when the page is at another origin or the selector does not name this one connected control; otherwise the control's tag, type, name, id, autocomplete, whether it is a multiple select or editable content, `isTransparent` for one with opacity 0, and `ready` only when it has a shown box, is enabled and, when transparent, takes a pointer at its middle.
+ * @example describeOperationControl.call(element, { selector: '#amount', origins: ['http://localhost:3000'] }, pointerAtMiddleOf) // => { ready: true, tagName: 'input', type: 'number', … }
  */
 export function describeOperationControl(
   this: Element,
   input: { selector: string; origins: readonly string[] },
+  pointerAt: typeof pointerAtMiddleOf,
 ) {
   if (!input.origins.includes(location.origin))
     return { ready: false, reason: 'wrong-origin' }
@@ -213,11 +220,13 @@ export function describeOperationControl(
       rect.height <= 0,
       style.display === 'none',
       style.visibility !== 'visible',
-      style.opacity === '0',
     ].some(Boolean),
+    isTransparent = style.opacity === '0',
     // The first thing that stops the control from taking a value; a read-only input takes no typed or set value, as the text path's last look refuses it.
     blocker = [
       [isHidden, 'control-not-visible'],
+      // A transparent control (a native select over its drawing) is the learner's when a pointer at its middle operates it.
+      [isTransparent && pointerAt(this).meets === 'other', 'control-obscured'],
       // `:disabled` covers a control inside `<fieldset disabled>`, whose own `disabled` stays false.
       [formControl?.matches(':disabled') === true, 'control-disabled'],
       [
@@ -238,6 +247,7 @@ export function describeOperationControl(
     multiple: this instanceof HTMLSelectElement && this.multiple,
     isContentEditable: this instanceof HTMLElement && this.isContentEditable,
     isFocused: focused === this,
+    isTransparent,
   }
 }
 
@@ -837,6 +847,13 @@ function assertTextMaySendSecret(
       `${label} was not sent: ${operation.selector} reads as a secret control (${secretReason}). A secret never comes from the chat; declare secret: "ask-learner" instead of text, and the learner types it in the editor.`,
       { operationIndex: index, path: configPath('text') },
     )
+  // What a transparent field receives is drawn by the app in elements Codebook cannot tell from other text, so no secret goes there.
+  if (isAskLearner && description.isTransparent)
+    throw new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `${label} was not sent: the control at ${operation.selector} has opacity 0, and Codebook sends no secret to a control the page does not draw itself.`,
+      { operationIndex: index, path: configPath('selector') },
+    )
   // The learner's secret must go into a control the browser draws as dots.
   if (isAskLearner && description.type !== 'password')
     throw new OperationRefusal(
@@ -864,7 +881,7 @@ async function describeControl(
 ): Promise<ControlDescription> {
   const result = await cdp.request('Runtime.callFunctionOn', {
     objectId,
-    functionDeclaration: describeOperationControl.toString(),
+    functionDeclaration: withPointerAtMiddle(describeOperationControl),
     arguments: [{ value: { selector, origins: port.origins() } }],
     returnByValue: true,
   })

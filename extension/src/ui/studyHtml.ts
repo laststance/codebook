@@ -101,6 +101,8 @@ export interface StudyViewMessage {
     libraryLine?: string
     historyOutcome: string
     studyOutcome: string
+    /** Whether the run went to its end without its declared result ({@link isDeclaredResultNotSeen}). */
+    isResultNotSeen?: boolean
     recordingSave?: Pick<
       LiveStudy['recording'],
       'status' | 'contextStatus' | 'reason' | 'contextReason'
@@ -132,6 +134,8 @@ export interface StudyViewMessage {
     apiRequestSentence?: string
     /** The sentence of the page requests a format 26 study saved for this moment, or the sentence that they were not recorded here; absent in a study of any other format. */
     pageRequestsSentence?: string
+    /** What the run declared and did not get at this moment ({@link unmetNoteOf}). */
+    unmetSentence?: string
     at: string
     elapsedMs?: number
   }[]
@@ -822,7 +826,9 @@ function studyClient(
       `Operation ${mark.index} of ${mark.total}, ${kindPhrase}, ${mark.title}, ${momentPhrase}, ${stateWord}`,
     )
     const number = document.createElement('span')
-    number.textContent = `${mark.index}${mark.state === 'failed' ? ' ✕' : mark.state === 'pending' ? ' ?' : ''}`
+    // The number alone means done.
+    const sign = { done: '', failed: ' ✕', pending: ' ?', unseen: ' ?' }
+    number.textContent = `${mark.index}${sign[mark.state]}`
     control.append(number)
     if (mark.state === 'failed') {
       const label = document.createElement('span')
@@ -1180,16 +1186,27 @@ function studyClient(
       : `\n${options.pageRequests.label}${sentence}`
   }
   /**
-   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the page request line; the element keeps line breaks for that second line, so a line break saved in a quoted word must not start a row.
+   * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
+   * @param message - The Study message.
+   * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
+   * @example selectedUnmetLine(message) // => "\\nLimits: Declared stop src/todo-item.tsx:8 was not reached …"
+   */
+  const selectedUnmetLine = (message: StudyViewMessage): string => {
+    const sentence = selectedMoment(message)?.unmetSentence
+    return sentence ? `\nLimits: ${oneLine(sentence)}` : ''
+  }
+  /**
+   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the page request line and the line of the run's limits there; the element keeps line breaks for that second line, so a line break saved in a quoted word must not start a row.
    * @param message - The Study message.
    * @param momentLine - The line that names the moment, with the saved words it quotes (the pause name, the API request note).
-   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line when the moment has one.
+   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line and the limits line when the moment has them.
    * @example selectedObservationText(message, '… sent after operation 4 "Add\ninvoice" …') // => '… sent after operation 4 "Add invoice" …\nPage requests: …'
    */
   const selectedObservationText = (
     message: StudyViewMessage,
     momentLine: string,
-  ): string => `${oneLine(momentLine)}${selectedPageRequestsLine(message)}`
+  ): string =>
+    `${oneLine(momentLine)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
   /**
    * Builds the pieces of a pause name as spans the stylesheet shrinks by priority when the pane is narrow: the state and the attribution never shrink, the name shrinks late, the path first, cut in the middle so the file and line stay.
    * @param name - The pause's name pieces.
@@ -5464,7 +5481,9 @@ function studyClient(
         : outcome === 'partial'
           ? 'Partial evidence'
           : outcome === 'not-demonstrated'
-            ? 'Evidence not demonstrated'
+            ? message.study?.isResultNotSeen
+              ? 'Completed, declared result not seen'
+              : 'Evidence not demonstrated'
             : 'Evidence checks pending'
     const endedProgress =
       message.study?.terminal && !replayFamily

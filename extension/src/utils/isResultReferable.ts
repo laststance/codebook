@@ -1,0 +1,19 @@
+import type { ConfiguredStudy } from '../configuredStudySchemas'
+import { UNMET_DECLARATION_STUDY_VERSION } from '../constants'
+
+/**
+ * Says whether a learning step may point at a saved run's result: a complete run, or a run that went to its verified result without something it had declared (format 31).
+ * Why it exists: the result was observed either way; what is missing is named beside it. Called by {@link validateConfiguredStudyEvidence}, which also asks for the verified operation result.
+ * @param study - The saved study's format and outcome.
+ * @returns `true` for a `demonstrated` study and for a `partial` one of format 31.
+ * @example isResultReferable({ version: 31, finalOutcome: 'partial' }) // => true
+ */
+export function isResultReferable(
+  study: Pick<ConfiguredStudy, 'version' | 'finalOutcome'>,
+): boolean {
+  return (
+    study.finalOutcome === 'demonstrated' ||
+    (study.version === UNMET_DECLARATION_STUDY_VERSION &&
+      study.finalOutcome === 'partial')
+  )
+}

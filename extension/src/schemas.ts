@@ -35,6 +35,7 @@ import { explainersInputSchema } from './replayFigures/explainerRecords'
 import {
   inspectionPathSchema,
   liveRepositoryConfigSchema,
+  selectorSchema,
 } from './repositoryConfigSchemas'
 import { rustBinConfigSchema } from './rustBinConfigSchemas'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
@@ -189,6 +190,11 @@ export const actionSchema = z.strictObject({
     NODE_SERVER_ACTION,
     EXTENSION_CLICK_ACTION,
   ]),
+  correctedSelector: selectorSchema
+    .optional()
+    .describe(
+      'Only for repository-operation, and only while the run resource shows operationRefused: the CSS selector to use for that operation in place of the declared one. Everything else of the operation stays as declared.',
+    ),
 })
 export const continueSchema = z.strictObject({
   ...runShape,
@@ -200,7 +206,7 @@ export const continueSchema = z.strictObject({
     .literal('next')
     .optional()
     .describe(
-      'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, observed its result or ended, and returns the run\'s state beside accepted; next names which. Without it the call answers as soon as the continuation is acknowledged.',
+      'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, observed its result or ended, and returns the run\'s state beside accepted; next names which (result-not-seen: the run ended and its declared result was not seen, so never claim it). Without it the call answers as soon as the continuation is acknowledged.',
     ),
 })
 export const revealSchema = z.strictObject({

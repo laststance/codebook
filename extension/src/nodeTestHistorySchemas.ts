@@ -11,6 +11,7 @@ import {
   NODE_TEST_HISTORY_MAX_ENTRIES,
   NODE_TEST_HISTORY_HEADER_VERSION,
   NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION,
+  NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
   NODE_TEST_HISTORY_VERSION,
   NODE_TEST_LEARNING_DECISION_VERSION,
   NODE_TEST_LEARNING_MATERIAL_VERSION,
@@ -53,9 +54,21 @@ const fact = z.strictObject({
   type: z.string().max(NODE_TEST_FACT_TYPE_LIMIT_CHARS).optional(),
 })
 
+// The declared stops, by index, between the captured stop before this entry and the entry itself, which the run went on without because the debugger could not place them (API 1.68); only a history whose header was raised to 7 holds it, and a gap in the stop indexes is valid only where it names every missing one.
+const stopsNotReached = z
+  .array(
+    z.strictObject({
+      declaredIndex: z.number().int().positive().max(7),
+      reason: z.string().min(1).max(1_024),
+    }),
+  )
+  .min(1)
+  .max(7)
+  .optional()
+
 /**
  * The header of a node-test history: the run's identity, the configuration it ran, its book descriptor and the extension build that wrote it.
- * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run, and 4 a `node-native` (`node --test`) run, 5 one that declares `nodeOptions` ({@link nodeTestHistoryHeaderVersionOf}), raised to 6 before the first entry that holds a fact older builds do not know ({@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION}); older Codebook builds skip unknown newer versions and keep their files on disk.
+ * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run, and 4 a `node-native` (`node --test`) run, 5 one that declares `nodeOptions` ({@link nodeTestHistoryHeaderVersionOf}), raised to 6 before the first entry that holds a fact older builds do not know ({@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION}), and to 7 before the first entry that names a declared stop the run went on without ({@link NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION}); older Codebook builds skip unknown newer versions and keep their files on disk.
  * @example nodeTestHistoryHeaderSchema.parse({ version: 4, profile: 'node-test', configuration: { adapter: 'node-native', … }, … })
  */
 export const nodeTestHistoryHeaderSchema = z
@@ -67,6 +80,7 @@ export const nodeTestHistoryHeaderSchema = z
       z.literal(NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION),
       z.literal(NODE_TEST_HISTORY_NODE_OPTIONS_HEADER_VERSION),
       z.literal(NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION),
+      z.literal(NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION),
     ]),
     profile: z.literal(NODE_TEST_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -93,9 +107,10 @@ export const nodeTestHistoryHeaderSchema = z
       value.version === nodeTestHistoryHeaderVersionOf(value.configuration) ||
       (value.version === NODE_TEST_HISTORY_VERSION &&
         value.configuration.adapter === 'vitest-node') ||
-      // Raised for a fact older builds do not know, whichever runner's header it was.
-      value.version === NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION,
-    'Node test history header 4 belongs to adapter node-native, header 5 to adapter node-native with nodeOptions, header 3 to adapter bun-test, headers 1 and 2 to adapter vitest-node, and header 6 to any of them.',
+      // Raised for a fact older builds do not know, or for a stop the run went on without, whichever runner's header it was.
+      value.version === NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION ||
+      value.version === NODE_TEST_HISTORY_STOPS_NOT_REACHED_HEADER_VERSION,
+    'Node test history header 4 belongs to adapter node-native, header 5 to adapter node-native with nodeOptions, header 3 to adapter bun-test, headers 1 and 2 to adapter vitest-node, and headers 6 and 7 to any of them.',
   )
 
 export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
@@ -130,6 +145,7 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     attribution: z.literal('timing').optional(),
     // Only a test with a timeout of its own holds it, in a history with a raised header.
     ownTimeout: ownTimeoutFactSchema.optional(),
+    stopsNotReached,
   }),
   z.strictObject({
     type: z.literal('result'),
@@ -139,6 +155,7 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     outputTail: z.string().max(32_768),
     // Only a Bun or node-native test history holds it: the runner's report showed the cited test failed although the process exited with code 0, so the result reads failed beside that exit code.
     reportStatus: z.literal('failed').optional(),
+    stopsNotReached,
   }),
   // Only a Bun or node-native test history holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not confirm, a second / non-matching test the runner entered, or a runner report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
   z.strictObject({

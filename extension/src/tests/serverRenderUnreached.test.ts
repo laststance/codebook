@@ -75,34 +75,43 @@ function failureOf(
   return JSON.parse(JSON.stringify(harness.run.view().operationFailure))
 }
 
-// Value: protects=AC 5 and X1/X9: a render stop that the entry route never reaches after its operation fails the run with SERVER_STOP_NOT_REACHED, phase after-operation, naming the stop, the paused and not-reached stops and that inputs were sent, and its sentence offers the run-once causes as possibilities ("may"); fails_when=the failure keeps the generic operation sentence, loses its fields, states a run-once cause as established, or the bound is not 20 s; no_claim=the learner-facing wording of the service answer (service tests)
-test('a render stop not reached after its operation fails with SERVER_STOP_NOT_REACHED and the run-once causes as possibilities', async (context) => {
+// Value: protects=AC 5 and X1/X9: a render stop that the entry route never reaches after its operation is named as not reached, phase after-operation, naming the stop, the paused and not-reached stops and its sentence offers the run-once causes as possibilities ("may"); fails_when=the failure keeps the generic operation sentence, loses its fields, states a run-once cause as established, or the bound is not 20 s; no_claim=the learner-facing wording of the service answer (service tests)
+test('the stops of a render not reached after its operation are named with the run-once causes as possibilities, and the run goes on', async (context) => {
   // Arrange
   const harness = await renderSetAfterOperation(context)
   // Act: no hit within the active bound after the operation
   harness.advance(ACTIVE_TIMEOUT_MS)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
   assert.match(
-    harness.run.view().failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: Declared stop src\/theme\.ts:1 was not reached within 20 s after operation 1\. It may have run only while Codebook prepared the page/,
+    harness.run.view().stopsNotReached?.[0]?.reason ?? '',
+    /^Declared stop src\/theme\.ts:1 was not reached within 20 s after operation 1\. It may have run only while Codebook prepared the page/,
   )
-  assert.deepEqual(failureOf(harness), {
-    code: 'SERVER_STOP_NOT_REACHED',
-    operationIndex: 1,
-    sent: 'sent',
-    sideEffects: 'unknown',
-    logId: 'service-run-71#1',
-    serverRender: {
-      phase: 'after-operation',
-      stop: 'src/theme.ts:1',
-      pausedStops: [],
-      notReachedStops: ['src/theme.ts:1', 'src/theme.ts:3'],
-    },
-  })
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        harness.run
+          .view()
+          .stopsNotReached?.map(({ declaredIndex, serverRender }) => ({
+            declaredIndex,
+            notReachedStops: serverRender?.notReachedStops,
+          })),
+      ),
+    ),
+    [
+      {
+        declaredIndex: 0,
+        notReachedStops: ['src/theme.ts:1', 'src/theme.ts:3'],
+      },
+      {
+        declaredIndex: 1,
+        notReachedStops: ['src/theme.ts:1', 'src/theme.ts:3'],
+      },
+    ],
+  )
 })
 
 // Value: protects=AC 6 and D15: a pause held longer than 20 s fails nothing, and the next stop of the set is measured from the continue (20 s); the not-reached failure then names the stop that paused and the one that did not; fails_when=the held pause consumes the bound of the next stop, or the bound is measured from the arming; no_claim=real time (the harness clock stands for it)
@@ -124,14 +133,16 @@ test('the next stop of a set is measured from the continue, not from the arming'
   assert.equal(harness.run.view().failures.length, 0)
   harness.advance(1)
   await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
+    () => harness.run.view().stopsNotReached !== undefined,
+    'the stop named as not reached',
   )
   // Assert
-  assert.equal(failureOf(harness).serverRender.stop, 'src/theme.ts:3')
-  assert.deepEqual(failureOf(harness).serverRender.pausedStops, [
-    'src/theme.ts:1',
-  ])
+  const [unreached] = harness.run.view().stopsNotReached ?? []
+  assert.equal(unreached?.stop, 'src/theme.ts:3')
+  assert.deepEqual(
+    [...(unreached?.serverRender?.pausedStops ?? [])],
+    ['src/theme.ts:1'],
+  )
 })
 
 // Value: protects=AC 6 and X12: a server-render pause held past the pause hold fails with today's hold reason and no deadline is extended for it; fails_when=the hold is longer or shorter, or the reason differs from the server-action pause's; no_claim=the whole-run deadline (its own test)

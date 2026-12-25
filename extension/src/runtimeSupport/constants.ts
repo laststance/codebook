@@ -6,6 +6,8 @@ export const ACTIVE_TIMEOUT_MS = 20_000
 export const KEYBOARD_OWNER_ANSWER_TIMEOUT_MS = 2_000
 export const RUN_TIMEOUT_MS = 120_000
 export const CAPTURE_TIMEOUT_MS = 3_000
+/** How long the page may take to answer the first and the last picture of a browser run ({@link ConfiguredBrowserRun}): it is not paused then, so on a busy computer it answers late, not never, unlike a paused page, which gets {@link CAPTURE_TIMEOUT_MS}. */
+export const RUNNING_PAGE_CAPTURE_TIMEOUT_MS = 10_000
 export const VIEWPORT_ACK_TIMEOUT_REASON =
   'Viewport frame acknowledgement timed out'
 export const POLL_INTERVAL_MS = 50

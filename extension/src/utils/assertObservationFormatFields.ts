@@ -13,6 +13,7 @@ import {
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
+  UNMET_DECLARATION_STUDY_VERSION,
 } from '../constants'
 
 import { afterOperationOf } from './afterOperationOf'
@@ -508,8 +509,14 @@ export function assertObservationFormatFields(
   assertPageRequestsFormat(study)
   assertPageDrawnFormat(study)
   if (!usesServerRenderEvidence(study)) {
+    // Format 31 names the stop of every observation (assertUnmetDeclarations asks for it).
+    const mayNameStops = study.version === UNMET_DECLARATION_STUDY_VERSION
     const hasNewField =
       study.firstExecutionObserved !== undefined ||
+      (!mayNameStops &&
+        study.observations.some(
+          ({ declaredIndex }) => declaredIndex !== undefined,
+        )) ||
       study.observations.some(
         (observation) =>
           observation.scope !== undefined ||
@@ -519,7 +526,6 @@ export function assertObservationFormatFields(
           observation.execution !== undefined ||
           observation.attribution !== undefined ||
           observation.operationIndex !== undefined ||
-          observation.declaredIndex !== undefined ||
           observation.executionIndex !== undefined,
       )
     if (hasNewField)

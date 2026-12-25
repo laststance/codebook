@@ -34,6 +34,12 @@ export function projectSavedOperations(
       ack: operation.ack,
       valueCheck: operation.valueCheck,
       effect: operation.effect,
+      ...(operation.afterNotMet === undefined
+        ? {}
+        : { afterNotMet: operation.afterNotMet }),
+      ...(operation.correctedSelector === undefined
+        ? {}
+        : { correctedSelector: operation.correctedSelector }),
     }
   })
 }

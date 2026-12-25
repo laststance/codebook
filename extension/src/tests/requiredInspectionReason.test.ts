@@ -6,7 +6,7 @@ import type { Protocol } from 'devtools-protocol'
 
 import {
   inspectConfiguredValues,
-  requiredInspectionFailureMessage,
+  requiredInspectionReason,
 } from '../utils/inspectConfiguredValues'
 
 /**
@@ -54,12 +54,12 @@ function pausedFrame(
 }
 
 /**
- * Words the failure a run gives when one required value inspection is unavailable at a paused frame, as {@link ConfiguredBrowserRun} does: the inspection is read on the frame, then the failure is worded from the lists the read gave, with no self-declared-binding hint.
+ * Words the reason a stop gives when one required value could not be read at a paused frame, as {@link ConfiguredBrowserRun} does: the inspection is read on the frame, then the reason is worded from the lists the read gave, with no self-declared-binding hint.
  * @param frame - The bindings the paused frame holds.
  * @param path - The required value inspection's path.
- * @returns The failure message.
+ * @returns The reason.
  */
-async function requiredValueFailureAt(
+async function missingValueReasonAt(
   frame: Record<string, unknown>,
   path: string,
 ): Promise<string> {
@@ -70,7 +70,7 @@ async function requiredValueFailureAt(
     [{ mode: 'value', path, required: true }],
     () => {},
   )
-  return requiredInspectionFailureMessage(
+  return requiredInspectionReason(
     missing,
     facts.sideEffectRefused ?? [],
     '',
@@ -79,17 +79,17 @@ async function requiredValueFailureAt(
 }
 
 // Value: protects=a chat whose required value is a name the paused frame does not define (V8's `ReferenceError: revenue is not defined`), as at a stop inside a callback whose code does not use that outer name, learning why the run failed and what to require instead (Issue 429, criterion 2 and review-round finding of ocr1; Devin Local run 6f290e55 required value:revenue.length inside the revenue.map callback); fails_when=the failure for an undefined name ends after "readable." or words the callback sentence differently from the inspection rule; no_claim=that the stop is inside a callback (the sentence follows V8's answer, not a callback detection) and V8's real scope pruning: the scripted frame holds only the callback's month, and the native check observes the real frame
-test('a required value whose name the paused frame does not define fails saying what a stop inside a callback reads and what to require instead', async () => {
+test('a required value whose name the paused frame does not define says what a stop inside a callback reads and what to require instead', async () => {
   // Arrange: the frame holds the callback's month and no revenue, so reading revenue.length throws V8's undeclared-name error.
   const frame = { month: { revenue: 2_000 } }
 
   // Act
-  const message = await requiredValueFailureAt(frame, 'revenue.length')
+  const message = await missingValueReasonAt(frame, 'revenue.length')
 
   // Assert
   assert.equal(
     message,
-    "Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+    "Required inspection value:revenue.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
 })
 
@@ -99,12 +99,12 @@ test('a required value that is in scope but not a bounded primitive keeps the pl
   const frame = { amount: Number.NaN }
 
   // Act
-  const message = await requiredValueFailureAt(frame, 'amount')
+  const message = await missingValueReasonAt(frame, 'amount')
 
   // Assert
   assert.equal(
     message,
-    'Required inspection value:amount is unavailable; captured facts remain readable.',
+    'Required inspection value:amount could not be read at this stop.',
   )
 })
 
@@ -114,12 +114,12 @@ test('a required member read that throws a TypeError on a name the frame holds k
   const frame = { user: null }
 
   // Act
-  const message = await requiredValueFailureAt(frame, 'user.email')
+  const message = await missingValueReasonAt(frame, 'user.email')
 
   // Assert
   assert.equal(
     message,
-    'Required inspection value:user.email is unavailable; captured facts remain readable.',
+    'Required inspection value:user.email could not be read at this stop.',
   )
 })
 
@@ -133,12 +133,12 @@ test('a required value read before its declaration ran keeps the plain unavailab
   }
 
   // Act
-  const message = await requiredValueFailureAt(frame, 'total')
+  const message = await missingValueReasonAt(frame, 'total')
 
   // Assert
   assert.equal(
     message,
-    'Required inspection value:total is unavailable; captured facts remain readable.',
+    'Required inspection value:total could not be read at this stop.',
   )
 })
 
@@ -148,7 +148,7 @@ test('a required getter the debugger refused as a possible side effect keeps the
   const missing = { mode: 'value', path: 'response.status' }
 
   // Act
-  const message = requiredInspectionFailureMessage(
+  const message = requiredInspectionReason(
     missing,
     ['value:response.status'],
     '',
@@ -158,7 +158,7 @@ test('a required getter the debugger refused as a possible side effect keeps the
   // Assert
   assert.equal(
     message,
-    "Required inspection value:response.status is unavailable: Codebook reads values without side effects, and reading it runs a getter (an accessor property, such as a fetch Response's status or a Map's size), which the debugger refused. Declare it as an optional inspection (required: false) or choose a value the code holds in a variable or a plain property, then start one new run; the getter's value can be read in the native debugger state of this observation. Captured facts remain readable.",
+    "Required inspection value:response.status could not be read: reading it runs code of the app (a getter, such as a fetch Response's status or a Map's size, or a proxy, such as a reactive store), which Codebook never runs. The native debugger state of this stop shows the object it belongs to.",
   )
 })
 
@@ -171,8 +171,8 @@ test('a required value the stop’s own line declares keeps the self-declared-bi
     ' Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.'
 
   // Act
-  const message = requiredInspectionFailureMessage(missing, [], hint, [])
-  const messageWithNameNotDefined = requiredInspectionFailureMessage(
+  const message = requiredInspectionReason(missing, [], hint, [])
+  const messageWithNameNotDefined = requiredInspectionReason(
     missing,
     [],
     hint,
@@ -182,10 +182,10 @@ test('a required value the stop’s own line declares keeps the self-declared-bi
   // Assert
   assert.equal(
     message,
-    'Required inspection value:nextTheme is unavailable; captured facts remain readable. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
+    'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
   assert.equal(
     messageWithNameNotDefined,
-    'Required inspection value:nextTheme is unavailable; captured facts remain readable. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
+    'Required inspection value:nextTheme could not be read at this stop. Line 1 declares nextTheme, so it has no value yet when the debugger pauses before that line runs; a stop that requires nextTheme must be on a line after line 1, so declare it on a later line within a citation that covers that line, or require a value that already exists before line 1.',
   )
 })

@@ -61,7 +61,7 @@ export function describePressFocus(input: {
       return undefined
     }
   }
-  /** Says whether the element takes no visible space: no size, not displayed, not visible or fully transparent. */
+  /** Says whether the element takes no space on the page: no size, not displayed or not visible. Its own opacity says nothing about whether it takes a key: a design system lays the real check box, transparent, over its drawing. */
   const isHiddenElement = (element: Element): boolean => {
     const rect = element.getBoundingClientRect()
     const style = getComputedStyle(element)
@@ -69,8 +69,7 @@ export function describePressFocus(input: {
       rect.width <= 0 ||
       rect.height <= 0 ||
       style.display === 'none' ||
-      style.visibility !== 'visible' ||
-      style.opacity === '0'
+      style.visibility !== 'visible'
     )
   }
   /** The first reason the named target cannot take the key, or the target itself. */

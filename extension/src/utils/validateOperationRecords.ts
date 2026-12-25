@@ -82,7 +82,7 @@ function assertSentTimes(records: readonly ConfiguredOperationRecord[]): void {
 }
 
 /**
- * Says whether every stop declared up to an operation was reached and its pause continued.
+ * Says whether every stop declared up to an operation was reached and its pause continued, or is one the run says was not reached (format 31).
  * Format 7 reads it by position (the stops pause in declared order); format 8 by `declaredIndex`, because a set of server renders pauses in the order the page runs.
  * @param study - The saved study.
  * @param stops - The declared stops.
@@ -103,7 +103,11 @@ function areStopsContinuedUpTo(
   const required = stops.flatMap((stop, declared) =>
     (afterOperationOf(stop) ?? 1) <= operationIndex ? [declared] : [],
   )
+  const notReached = new Set(
+    study.stopsNotReached?.map(({ declaredIndex }) => declaredIndex),
+  )
   return required.every((declared) => {
+    if (notReached.has(declared)) return true
     const position = study.observations.findIndex(
       (observation, index) => (observation.declaredIndex ?? index) === declared,
     )

@@ -96,9 +96,7 @@ import {
   PAGE_PAINT_ENTRIES_EXPRESSION,
   PAGE_PAINT_READ_TIMEOUT_MS,
   PAGE_PAINT_WORLD_NAME,
-  SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
-  STOP_IMAGE_UNAVAILABLE_TEXT,
   REPOSITORY_SETUP_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   VITE_PAGE_GENERATION_LIMIT,
@@ -208,8 +206,10 @@ import type {
   ConfiguredRuntimeView,
   OperationFailure,
   OperationRecord,
+  OperationRefused,
   PagesNotReachedFacts,
   RuntimeAction,
+  StopNotReached,
   RuntimeControl,
   RuntimeSource,
   RuntimeSnapshot,
@@ -243,6 +243,7 @@ import { describeWithheldImage } from './runtimeSupport/utils/describeWithheldIm
 import { isStopCausedByCodebook } from './runtimeSupport/utils/isStopCausedByCodebook'
 import { settleCleanup } from './runtimeSupport/utils/settleCleanup'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { UnpaintedApplicationError } from './runtimeSupport/utils/unpaintedApplicationError'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitTimeoutText } from './runtimeSupport/utils/waitTimeoutText'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -386,15 +387,17 @@ import { findUnmappedDeclaredStop } from './utils/findUnmappedDeclaredStop'
 import { formatMaskedBoundedText } from './utils/formatMaskedBoundedText'
 import { formatRefusalFailure } from './utils/formatRefusalFailure'
 import { frameDocumentOf } from './utils/frameDocumentOf'
+import { freshOperationRecord } from './utils/freshOperationRecord'
 import {
-  handlerKindWords,
   notReachedHandlerFacts,
+  handlerKindWords,
   notReachedPossibilities,
 } from './utils/handlerNotReachedWords'
 import { holdsNextPagesRendererPatterns } from './utils/holdsNextPagesRendererPatterns'
+import { imageTimeoutMs } from './utils/imageTimeoutMs'
 import {
   inspectConfiguredValues,
-  requiredInspectionFailureMessage,
+  requiredInspectionReason,
 } from './utils/inspectConfiguredValues'
 import { isAnnouncedScriptOf } from './utils/isAnnouncedScriptOf'
 import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
@@ -437,7 +440,10 @@ import {
   appLibraryPathConflictOf,
   libraryMapOverridesFor,
 } from './utils/libraryMapOverrides'
-import { liveConditionNote } from './utils/liveConditionNote'
+import {
+  liveConditionNote,
+  transparentConditionNote,
+} from './utils/liveConditionNote'
 import { maskInspections } from './utils/maskInspections'
 import { maskEnvValues } from './utils/maskKnownValues'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -458,8 +464,8 @@ import { nextPathnameOf } from './utils/nextPathnameOf'
 import { nextServerOnlyFileReasonOfStop } from './utils/nextServerOnlyFileReason'
 import { nextServerOnlyStopMessage } from './utils/nextServerOnlyStopMessage'
 import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
-import { operationHasValueCheck } from './utils/operationHasValueCheck'
 import { operationRefusalText } from './utils/operationRefusalText'
+import { operationRefusedOf } from './utils/operationRefusedOf'
 import { OutstandingPageRequests } from './utils/outstandingPageRequests'
 import {
   browserOriginOf,
@@ -547,6 +553,7 @@ import {
   rootVitePackage,
   type ResolvedVitePackage,
 } from './utils/resolveVitePackage'
+import { ResultNotSeenError } from './utils/resultNotSeenError'
 import {
   type RouteHandlerResumeReason,
   routeHandlerHitVerdictOf,
@@ -609,6 +616,10 @@ import {
   type Ipv6LoopbackForwarder,
 } from './utils/startIpv6LoopbackForwarder'
 import {
+  StopNotPlacedError,
+  stopNotPlacedReason,
+} from './utils/stopNotPlacedError'
+import {
   armsInsideDeclarationUnasked,
   boundAt,
   boundColumnIn,
@@ -644,15 +655,17 @@ import {
   translateLibraryFrame,
 } from './utils/stopPlacementRules'
 import {
+  isStopDueBy,
+  isRenderStopAfterOperation,
+  isEntryBrowserStop,
+  documentAtPauseOf,
   assertBrowserStopOutsideApi,
   clickPoint,
-  documentAtPauseOf,
-  isEntryBrowserStop,
-  isRenderStopAfterOperation,
-  isStopDueBy,
 } from './utils/stopTurnRules'
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
+import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
+import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
 import { viteServerHitVerdictOf } from './utils/viteServerHitVerdictOf'
@@ -661,6 +674,7 @@ import { viteServerScriptPathOf } from './utils/viteServerScriptPathOf'
 import { webpackImportPathOf } from './utils/webpackImportPathOf'
 import { withFinalPeriod } from './utils/withFinalPeriod'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
+import { withoutRefusalCode } from './utils/withoutRefusalCode'
 import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import {
   withUnannouncedPauses,
@@ -751,6 +765,18 @@ interface ConfiguredBrowserOptions {
   reverseProxy?: Partial<ReverseProxyDependencies>
   /** The learner's confirmation and the build seams of a `vite-dev` run that declares `library`; a run with `library` and none of this is refused. */
   viteLibrary?: ViteLibraryRouteDependencies
+}
+
+/** A declared stop the run can go on without once its wait is over ({@link StopNotReached}), with what releases it. */
+interface UnreachedStop {
+  declaredIndex: number
+  participant: Participant
+  /** `<path>:<line>` as declared. */
+  place: string
+  /** The stop's own breakpoint; absent for a later stop of the operation that was never armed. */
+  breakpoint: OwnedRepositoryBreakpoint | undefined
+  reason: string
+  serverRender?: StopNotReached['serverRender']
 }
 
 /** Owns one configured browser operation and its exact source/pause receipts through the shared Study lifecycle. @example await new ConfiguredBrowserRun(options).prepare() */
@@ -927,6 +953,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private mainFrameUrl?: string
   /** The entry route's URL pattern, read once ({@link entryRoutePattern}). */
   private entryPattern?: string
+  /** What the run declared and did not get, one sentence each in the order it was found (API 1.68): a required value, an operation's own `after`, a stop its operation did not reach. The run goes on without it, and its outcome is at most `partial`. */
+  private readonly unmetDeclarations: string[] = []
+  /** The declared stops their operation did not reach in time ({@link releaseUnreachedStops}). */
+  private readonly stopsNotReached: StopNotReached[] = []
+  /** The release of stops their operation did not reach, while it runs; it never rejects, and a hit that arrives meanwhile waits for it before it retires its own breakpoint. */
+  private stopRelease?: Promise<void>
   /** Set when the hit being published was attributed `unconfirmed`. */
   private unconfirmedHit = false
   /** The continuation receipt of the last entry-render pause, shown while no operation exists to hold it. */
@@ -1164,6 +1196,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The stops whose breakpoint was requested: a version 3 stop is armed in its operation's turn, never earlier. */
   private readonly armedStops = new Set<PreparedStop>()
   private operationFailure?: OperationFailure
+  /** The next operation while the run refused it unsent and takes it again with another selector ({@link reopenRefusedOperation}). */
+  private operationRefused?: OperationRefused
   /** Which profile a version 3 run opened, once admitted ({@link admitSession}): the learner's saved session or a fresh one. */
   private session?: 'saved' | 'fresh'
   /** The hold on the saved-session folder, from admission until the browser's exit was confirmed ({@link releaseSessionLease}). */
@@ -1284,17 +1318,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       for (const [index, operation] of declaredOperationsOf(
         configuration,
       ).entries())
-        this.operationRecords.push({
-          index: index + 1,
-          kind: operation.kind,
-          title: operation.title,
-          state: 'not-run',
-          ack: 'pending',
-          valueCheck: operationHasValueCheck(operation.kind)
-            ? 'pending'
-            : 'n/a',
-          effect: 'pending',
-        })
+        this.operationRecords.push(freshOperationRecord(index + 1, operation))
     }
     this.evidence = new Evidence(join(options.directory, this.id), {
       maxEvents: MAX_EVENTS,
@@ -4969,9 +4993,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       finishing: false,
       loaderId: undefined,
       startedAtMs: performance.now(),
-      pausedStops: this.stops
-        .slice(0, this.stopIndex)
-        .map((stop) => this.declaredAt(stop)),
+      pausedStops: this.stopsPausedSoFar().map((stop) => this.declaredAt(stop)),
     }
     this.entryLoad = entry
     // Every stop of the entry render is armed and acknowledged before the page is asked to load (X14).
@@ -5182,7 +5204,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private renderMessageView(): { renderMessage?: string } {
     const held = this.status === 'paused-server' ? this.snapshot : undefined
     const next = this.stops[this.stopIndex],
-      previous = this.stops[this.stopIndex - 1]
+      previous = this.stopsPausedSoFar().at(-1)
     const isSetInProgress =
       this.status === 'acting' &&
       next?.participant === 'server' &&
@@ -5192,7 +5214,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ? this.stops.filter(
           (stop) =>
             stop.participant === 'server' &&
-            afterOperationOf(stop) === afterOperationOf(next),
+            afterOperationOf(stop) === afterOperationOf(next) &&
+            !this.wentOnWithout(stop),
         )
       : []
     const renderMessage = describeRenderRunMessage({
@@ -5372,7 +5395,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       !this.rendersServerStops() ||
       participant.unannouncedPause ||
       !(
-        this.isRepeatOfPausedStop(event, this.stops.slice(0, this.stopIndex)) ||
+        this.isRepeatOfPausedStop(event, this.stopsPausedSoFar()) ||
         this.isBrowserLibraryCopy(event) ||
         this.libraryCopyPauseOf(event) !== undefined ||
         // A layer read still pending cannot yet say whether this pause is an (ssr) copy; it is held, and the `stopped` judges it after the read ({@link libraryCopyVerdictOf}).
@@ -6544,8 +6567,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       serverRender: {
         phase: 'after-operation',
         stop: place,
-        pausedStops: this.stops
-          .slice(0, this.stopIndex)
+        pausedStops: this.stopsPausedSoFar()
           .filter(isOfGroup)
           .map((other) => this.declaredAt(other)),
         notReachedStops: this.stops
@@ -9562,6 +9584,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : this.bindingFailure(
           stop,
           `${message}. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (${this.declaredField(stop)})`,
+          // A run that goes on gives no advice to start again, and leaves the tracker's own record of the answer out.
+          message.replace(/: \{.*\}$/s, ''),
         )
   }
 
@@ -10535,13 +10559,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * It appends the frozen map's positions in that stop's citation so the agent can choose another line; they are hints, never bindings.
    * @param stop - The declared stop the failure is about.
    * @param message - What happened, without a trailing period; it already names the stop.
+   * @param placement - What a run that goes on without the stop says instead of the message.
    * @returns The error to throw; without hints when the sealed map cannot be scanned.
    * @example
    * ```ts
    * throw this.bindingFailure(stop, this.refusedBindingText(stop, { line: 24, column: 5 }))
    * ```
    */
-  private bindingFailure(stop: PreparedStop, message: string): Error {
+  private bindingFailure(
+    stop: PreparedStop,
+    message: string,
+    placement = message,
+  ): Error {
     const position = stop.source,
       anchor = this.citationOf(stop)
     try {
@@ -10585,11 +10614,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         returnedLineCount: sampled.length,
         complete: mapped.complete,
       })
-      return new Error(
-        `${message}. Frozen source map positions in the selected citation${qualifier}: ${locations || 'none'}. These are mapped source positions, not verified debugger bindings or proof that the requested action reaches them.`,
-      )
+      const hints = `. Frozen source map positions in the selected citation${qualifier}: ${locations || 'none'}. These are mapped source positions, not verified debugger bindings or proof that the requested action reaches them.`
+      return new StopNotPlacedError(message + hints, placement + hints)
     } catch {
-      return new Error(message)
+      return new StopNotPlacedError(message, placement)
     }
   }
 
@@ -12197,7 +12225,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the run resource's view of the API: the port, the pid, each preparation step with the milliseconds it took and `cleanup: "failed"` when its group could not be confirmed gone, and `outputTail` (masked, without Node's inspector banner) only when the run or an operation failed.
+   * Gives the run resource's view of the API: the port, the pid, each preparation step with the milliseconds it took and `cleanup: "failed"` when its group could not be confirmed gone, and `outputTail` (masked, without Node's inspector banner) only when the run or an operation failed or an API stop was not reached.
    * Called by {@link view}.
    * @returns `{ apiServer }`, or an empty object for a run that did not launch one.
    * @example this.apiServerView() // { apiServer: { port: 4100, pid: 4242, steps: [{ step: 'api-server-launch', elapsedMs: 12 }] } }
@@ -12205,9 +12233,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private apiServerView(): Pick<ConfiguredRuntimeView, 'apiServer'> {
     const api = this.apiServer
     if (!api) return {}
-    // The tail is data for a failure only: a healthy run's view never carries it (D33).
+    // The tail is data for a failure only, or for an API stop that was not reached, whose cause it may show: a healthy run's view never carries it (D33).
     const outputTail =
-      this.failures.length > 0 || this.operationFailure !== undefined
+      this.failures.length > 0 ||
+      this.operationFailure !== undefined ||
+      this.stopsNotReached.some(({ serverRender }) => serverRender?.apiProcess)
         ? this.apiFailureOutputTail()
         : ''
     return {
@@ -13897,16 +13927,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Reserves one declared input synchronously; its protocol ACK never blocks state or continuation.
    * A version 3 run reserves its next declared operation ({@link reserveOperation}); versions 1 and 2 reserve their one click.
-   * @param options - `learnerSecret`: the value the learner typed for an ask-learner operation (version 3 only).
+   * @param options - Version 3 only: `learnerSecret`, the value the learner typed for an ask-learner operation, and `correctedSelector`, the selector to use in place of the declared one for the operation {@link operationRefused} names.
    * @example run.action('click-once', 'repository-click')
    */
   action(
     key: string,
     action: RuntimeAction,
-    options?: { learnerSecret?: string },
+    options?: { learnerSecret?: string; correctedSelector?: string },
   ): { id: string; operationIndex?: number } {
     if (this.operationsConfiguration)
-      return this.reserveOperation(key, action, options?.learnerSecret)
+      return this.reserveOperation(key, action, options ?? {})
     if (this.operation?.key === key && action === REPOSITORY_BROWSER_ACTION)
       return { id: this.operation.id }
     if (
@@ -13951,7 +13981,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Why: the receipt returns at once and never waits on the page's acknowledgement or the value check; the operation's progress lives in {@link view}'s `operations`.
    * @param key - The action's key; a repeat of a reserved key finds its operation again.
    * @param action - Must be `repository-operation`.
-   * @param learnerSecret - The value the learner typed for an ask-learner operation; required for one, kept in memory only.
+   * @param options - `learnerSecret`: the value the learner typed for an ask-learner operation; required for one, kept in memory only. `correctedSelector`: the selector to send a refused operation to in place of its declared one.
    * @returns The operation's id and its 1-based index.
    * @throws `conflict:` when the action is another one, the run is not `ready`, or every operation was reserved; an ask-learner operation without its secret.
    * @example run.action('op-1', 'repository-operation') // => { id: '…', operationIndex: 1 }
@@ -13959,8 +13989,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private reserveOperation(
     key: string,
     action: RuntimeAction,
-    learnerSecret: string | undefined,
+    options: { learnerSecret?: string; correctedSelector?: string },
   ): { id: string; operationIndex: number } {
+    const { learnerSecret, correctedSelector } = options
     const configuration = this.operationsConfiguration!
     const known = this.operationIndexByKey.get(key)
     if (known !== undefined && action === REPOSITORY_OPERATION_ACTION)
@@ -13978,6 +14009,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const isAskLearner = operation.kind === 'text' && operation.secret
     if (isAskLearner && learnerSecret === undefined)
       throw new Error('conflict: the learner secret was not supplied')
+    const sentOperation = this.takeCorrection(
+      index,
+      operation,
+      correctedSelector,
+    )
     // The secret is known to the run from this moment, so every sink that masks exact occurrences covers it.
     if (learnerSecret !== undefined && isAskLearner)
       this.learnerSecretValues.add(learnerSecret)
@@ -14012,8 +14048,32 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       operationIndex: index,
     })
     this.logOperation(index, 'info', `accepted (${operation.kind})`)
-    this.track(this.dispatchOperation(index, learnerSecret))
+    this.track(this.dispatchOperation(index, sentOperation, learnerSecret))
     return { id, operationIndex: index }
+  }
+
+  /**
+   * Gives the operation to send, with the selector the chat corrected after a refusal, called by {@link reserveOperation} before anything is reserved; the record then says where the operation goes, and the refusal is settled.
+   * @param index - The operation (1-based).
+   * @param operation - Its declaration.
+   * @param correctedSelector - The selector the chat sent; `undefined` for an operation sent as declared.
+   * @returns The declaration, with the corrected selector when there is one.
+   * @throws `conflict:` for a correction of an operation the run did not refuse.
+   * @example this.takeCorrection(2, press, '.new-todo').selector // => '.new-todo'
+   */
+  private takeCorrection(
+    index: number,
+    operation: RepositoryOperation,
+    correctedSelector: string | undefined,
+  ): RepositoryOperation {
+    const refused = this.operationRefused
+    if (correctedSelector !== undefined && !refused)
+      throw new Error('conflict: no refused operation waits for a correction')
+    this.operationRefused = undefined
+    if (correctedSelector === undefined) return operation
+    this.operationRecords[index - 1]!.correctedSelector =
+      this.maskRunText(correctedSelector)
+    return { ...operation, selector: correctedSelector }
   }
 
   /**
@@ -14065,8 +14125,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       serverRender: {
         phase: 'after-operation',
         stop: place,
-        pausedStops: this.stops
-          .slice(0, this.stopIndex)
+        pausedStops: this.stopsPausedSoFar()
           .filter((other) => afterOperationOf(other) === entry.operationIndex)
           .map((other) => this.declaredAt(other)),
         notReachedStops: [place],
@@ -14121,17 +14180,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Sends one operation of a version 3 run: verifies the sources, arms the stops that follow it, waits for the page to settle, resolves its control, then sends its input once.
    * Why: a reserved operation is sent in the background so its receipt never waits on the page; called by {@link reserveOperation} through {@link track}, so a failure fails the run with its code.
    * @param index - The reserved operation (1-based).
+   * @param operation - Its declaration, with the corrected selector when the chat sent one.
    * @param learnerSecret - The ask-learner value, when the operation declares one.
-   * @throws {@link OperationRefusal} for a refusal that sent nothing or a failure of the input; the run's own errors (a changed source, a registration) as they are.
-   * @example this.track(this.dispatchOperation(1, undefined))
+   * @returns Once the input was sent and its completion was started, or once a refused operation waits for its correction ({@link reopenRefusedOperation}).
+   * @throws {@link OperationRefusal} for a refusal that no other selector settles or a failure of the input; the run's own errors (a changed source, a registration) as they are.
+   * @example this.track(this.dispatchOperation(1, operation, undefined))
    */
   private async dispatchOperation(
     index: number,
+    operation: RepositoryOperation,
     learnerSecret: string | undefined,
   ): Promise<void> {
     const configuration = this.operationsConfiguration!
     const total = declaredOperationsOf(configuration).length
-    const operation = declaredOperationsOf(configuration)[index - 1]!
     const record = this.operationRecords[index - 1]!
     this.moveForward(record, { state: 'sending' })
     // Register any supplied ask-learner secret through SecretWriteGate before async page/debugger awaits so epoch advances immediately.
@@ -14182,9 +14243,62 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         },
       })
     } catch (error) {
+      if (await this.reopenRefusedOperation(index, operation, error)) return
       throw this.refusalOfOperationFailure(index, error, hookFailure)
     }
     this.settleOperation(index)
+  }
+
+  /**
+   * Keeps the run after it refused an operation unsent for its target, so the chat can send it again with another selector; called by {@link dispatchOperation}.
+   * The run is `ready` for the same operation again: its reservation is given back, its armed stops stay armed, and `operationRefused` says what was refused and what to do. A run with the learner's saved session ends as before, because the learner agreed to the declared controls.
+   * @param index - The operation (1-based).
+   * @param operation - The operation as it was to be sent.
+   * @param error - What the dispatch threw.
+   * @returns `true` when the run waits for the corrected operation; `false` when it ends.
+   * @example if (await this.reopenRefusedOperation(2, operation, error)) return
+   */
+  private async reopenRefusedOperation(
+    index: number,
+    operation: RepositoryOperation,
+    error: unknown,
+  ): Promise<boolean> {
+    const refused = operationRefusedOf(error, operation)
+    if (
+      !refused ||
+      this.operationsDispatched >= index ||
+      this.session === 'saved' ||
+      this.status !== 'acting' ||
+      !this.isNothingPaused()
+    )
+      return false
+    this.alive()
+    this.operationIndexByKey.delete(this.operationKeys.pop() ?? '')
+    this.operationIds.pop()
+    this.operationsAccepted = index - 1
+    this.operationRecords[index - 1] = freshOperationRecord(index, operation)
+    this.operationRefused = refused
+    // No input is expected until the chat sends one: what stops now is not caused by the run.
+    const sessionIds = Object.values(this.participants).flatMap(
+      ({ selected }) => (selected ? [selected.id] : []),
+    )
+    codebookStopLedger.closeWindow(sessionIds)
+    clearTimeout(this.progressTimer)
+    // A cancelled deadline leaves no bound for {@link restoreActiveBound} to re-arm.
+    this.activeBound = undefined
+    this.status = 'ready'
+    this.evidence.record('operation.refused-unsent', {
+      operationIndex: index,
+      code: refused.code,
+      ...(refused.reason ? { reason: refused.reason } : {}),
+    })
+    this.logOperation(
+      index,
+      'info',
+      `refused ${refused.code}, nothing sent; the run waits for a corrected selector`,
+    )
+    await this.persist()
+    return true
   }
 
   /** Arms the secret frame gate (and ensures `learnerSecret` is registered) before typing into a secret text control. */
@@ -14303,7 +14417,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.alive()
         if (!target.ready)
           throw new Error(
-            `${selector} is not a unique visible enabled target (${target.failure?.reason ?? 'unavailable'})`,
+            `${selector} is not a unique visible enabled target (${target.failure?.reason ?? 'unavailable'}).${target.failure ? configuredConditionHint('before', undefined, target.failure) : ''}`,
           )
         return clickPoint(target, scrolled)
       },
@@ -14428,11 +14542,34 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async armStopsOfOperation(index: number): Promise<void> {
     await this.armRouteHandlerStops(index)
-    const stop = this.stops[this.stopIndex]
-    if (!stop || afterOperationOf(stop) !== index || this.armedStops.has(stop))
-      return
-    // Armed before the operation is sent: a library module the operation itself would load is refused, never waited for.
-    await this.armStopSet(this.stopIndex, true)
+    /** Gives the stop the run expects next while it follows this operation. */
+    const stopOfOperation = (): PreparedStop | undefined => {
+      const stop = this.stops[this.stopIndex]
+      return stop && afterOperationOf(stop) === index ? stop : undefined
+    }
+    const firstStop = stopOfOperation()
+    if (!firstStop || this.armedStops.has(firstStop)) return
+    const expectOperation = (milliseconds: number): void =>
+      this.progressDeadline(milliseconds, () =>
+        this.unreachedOperationReason(index),
+      )
+    // Each turn arms what is left of the stop set, or gives up the one stop of it that cannot be placed.
+    while (stopOfOperation()) {
+      // The wait for a binding ends by itself after the active bound; the operation's own deadline must not pass before it, or the run ends instead of the stop.
+      expectOperation(2 * ACTIVE_TIMEOUT_MS)
+      try {
+        // Armed before the operation is sent: a library module the operation itself would load is refused, never waited for.
+        await this.armStopSet(this.stopIndex, true)
+        break
+      } catch (error) {
+        // The operations before this one were sent: a stop that cannot be placed does not cost them.
+        if (!(await this.giveUpUnplacedStop(this.stopIndex, error))) throw error
+        // The input now leads to another stop, maybe of the other participant, or to none of its own.
+        if (stopOfOperation()) this.openCausalWindowOfStop(this.stopIndex)
+      }
+    }
+    // The input has its whole time again.
+    expectOperation(ACTIVE_TIMEOUT_MS)
   }
 
   /**
@@ -14603,7 +14740,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Finishes one operation after its input and stops: checks its own `after` conditions, then offers the next operation (`ready`) or, after the last, observes the run-level `after` conditions.
    * @param index - The operation (1-based).
-   * @throws {@link OperationRefusal} `OPERATION_AFTER_NOT_MET` when the operation's `after` conditions do not hold in time.
+   * @throws {@link OperationRefusal} `OPERATION_AFTER_NOT_MET` when a condition does not hold in time while something is still paused.
    * @example this.track(this.completeOperation(2))
    */
   private async completeOperation(index: number): Promise<void> {
@@ -14628,9 +14765,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // The operation's own conditions prove its effect; the last operation without any takes the run's, observed below.
       waiting = operation.after ? 'after' : 'run-after'
       if (operation.after) {
-        await this.waitForConditions(operation.after)
-        this.alive()
-        this.moveForward(record, { effect: 'after-verified' })
+        // The browser answered the input; what its after would have shown is told as missing, and the run goes on without it. Its own wait must then end before the run's deadline does.
+        this.progressDeadline(ACTIVE_TIMEOUT_MS * 2, () =>
+          this.operationDeadlineText(index, waiting),
+        )
+        const isEffectShown = await this.holdsOperationAfter(index, operation)
+        this.moveForward(record, {
+          effect: isEffectShown ? 'after-verified' : 'dispatched',
+        })
       } else if (!isLast) this.moveForward(record, { effect: 'dispatched' })
     } catch (error) {
       this.alive()
@@ -14638,9 +14780,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     if (isLast) {
       this.status = 'resuming'
-      // The operation's own conditions held; from here the run-level conditions are what the progress deadline interrupts.
+      // From here the run-level conditions are what the progress deadline interrupts.
       waiting = 'run-after'
-      await this.observeAfter(undefined)
+      // An unmet after of the last operation is an unmet result: the run-level conditions could prove nothing about this input.
+      await (record.afterNotMet === undefined
+        ? this.observeAfter(undefined)
+        : this.endWithoutResult(undefined))
       return
     }
     this.moveForward(record, { state: 'done' })
@@ -14650,6 +14795,36 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.activeBound = undefined
     this.status = 'ready'
     await this.persist()
+  }
+
+  /**
+   * Waits for an operation's own `after` conditions, called by {@link completeOperation}; an operation that was sent and acknowledged keeps the run when they do not hold in time.
+   * Why it exists: the wrong condition is a wrong guess about the page, not a wrong operation (Cycle 0204). The run stays `ready` before the next operation, which is never sent by itself, or ends without a verified result after the last one ({@link endWithoutResult}); the operation is never sent again, and its effect is not claimed: the chat reads `afterNotMet`.
+   * @param index - The operation (1-based).
+   * @param operation - Its declaration, which has an `after`.
+   * @returns `true` once the conditions held; `false` when they did not and the run goes on.
+   * @throws Every other failure of the read.
+   * @example await this.holdsOperationAfter(1, operation) // false when the chat's condition named the wrong element
+   */
+  private async holdsOperationAfter(
+    index: number,
+    operation: RepositoryOperation,
+  ): Promise<boolean> {
+    try {
+      await this.waitForConditions(operation.after ?? [])
+      this.alive()
+      return true
+    } catch (error) {
+      if (!(error instanceof OperationAfterTimeoutError)) throw error
+      this.alive()
+      // A key has no value to read back: the page can have ignored it.
+      const isIgnoredPossible = operation.kind === 'press'
+      const reason = `Operation ${index} (${operation.title}) was sent and ${isIgnoredPossible ? 'acknowledged by the browser' : 'confirmed'}, but its own after did not hold${isIgnoredPossible ? ', so the page may have ignored the key' : ''}: ${thrownMessage(error)}`
+      this.operationRecords[index - 1]!.afterNotMet = this.maskRunText(reason)
+      this.unmetDeclarations.push(`${reason}.`)
+      this.evidence.record('operation.after-not-met', { operationIndex: index })
+      return false
+    }
   }
 
   /**
@@ -16993,7 +17168,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * When the observation is committed it publishes, in one synchronous step, the snapshot, the status `paused-<participant>` and the ready snapshot that offers the continuation; until then the run's status is the one before the stop, so a read of the run never finds a paused state without its observation.
    * @param pause - The identity the pause gate gave the accepted stop.
    * @param stoppedEvent - The adapter's `stopped` event of the pause. Its first receipt ({@link firstReceiptOf}) and the first receipt of the inspector's pause the stop is bound to give the pause's own receipt, the earlier of the two in the order the run received them ({@link pauseReceiptOf}), whose wall time cuts off the pause's `pageRequests` fact; a server stop's paint read is bound to the main frame's document noted then ({@link documentAtPauseOf}).
-   * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image or required inspection is thrown after the snapshot was committed, so its facts stay readable. A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with {@link STOP_IMAGE_UNAVAILABLE_TEXT} (a server stop's with {@link SERVER_STOP_IMAGE_UNAVAILABLE_TEXT}), and the run goes on ({@link screenshotOrUnavailable}).
+   * @throws The failure that ends the run when the pause changed, its binding or frame is refused, or the evidence cannot be saved; a failed image is thrown after the snapshot was committed, so its facts stay readable. A required inspection that could not be read is not thrown: the stop commits, names why in `unavailableValues`, and the run goes on ({@link withRequiredReasons}). A stop's image the page drew nothing for in time is not thrown: the stop commits and stays paused, its capture reads `failed` with the sentence of {@link unavailableImageReasonOf}, and the run goes on ({@link screenshotOrUnavailable}).
    * @example
    * ```ts
    * this.track(this.inspect(pause, event))
@@ -17094,11 +17269,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
     }
     const captureSecrets = this.windowLearnerSecrets()
-    // The refused-getter and not-defined lists only word a failure message; the snapshot (and the study it saves into) keeps values and unavailability alone.
+    // The refused-getter and not-defined lists only word why a required value is missing; the snapshot (and the study it saves into) keeps the values, the unavailable ones and which of them a proxy reported.
     const {
       sideEffectRefused = [],
       notDefinedInFrame = [],
-      ...facts
+      ...inspected
     } = await inspectConfiguredValues(
       (parameters) =>
         participant.cdp!.request('Debugger.evaluateOnCallFrame', parameters),
@@ -17159,31 +17334,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const pauseReceipt = this.pauseReceiptOf(stoppedEvent, stopped.event)
     const pageRequests = await this.pageRequestsAt(pauseReceipt.wallMs)
     current()
+    // A required value that could not be read does not end the run: the pause stands with its other values, and this one says why it is missing.
+    const facts = {
+      ...inspected,
+      unavailableValues: this.withRequiredReasons(
+        stop,
+        frame.line,
+        inspected.unavailableValues,
+        sideEffectRefused,
+        notDefinedInFrame,
+      ),
+    }
     let inspectionFailure: Error | undefined
     try {
-      const missing = stop.inspections.find(
-        (inspection) =>
-          inspection.required &&
-          facts.unavailableValues.some(
-            (value) => value.path === `${inspection.mode}:${inspection.path}`,
-          ),
-      )
-      if (missing)
-        throw new Error(
-          requiredInspectionFailureMessage(
-            missing,
-            sideEffectRefused,
-            selfDeclaredInspectionHint(
-              stop.bundle.source,
-              frame.line,
-              missing.path,
-              this.citationOf(stop).endLine,
-              stop.source.line,
-              stop.sfcRegion,
-            ),
-            notDefinedInFrame,
-          ),
-        )
       await this.capture(
         phase,
         current,
@@ -17196,10 +17359,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
       await this.judgeHeldBrowserStopsOf(stop)
       this.rememberServerCopyId(stop)
+      // The run was giving the stop up when it was hit after all: that release retires the same breakpoint.
+      await this.stopRelease
       await stop.breakpoint!.retire(participant.selected!, this.abort.signal)
       current()
     } catch (error) {
-      // A still-owned verified stop retains its facts even when its image or required inspection is incomplete.
+      // A still-owned verified stop retains its facts even when its image is incomplete.
       current()
       inspectionFailure =
         error instanceof Error ? error : new Error(String(error))
@@ -17307,11 +17472,60 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     current()
     this.snapshot = snapshot
     this.snapshots.push(snapshot)
+    // Told in the same step as the observation, so no read sees the one without the other.
+    this.unmetDeclarations.push(
+      ...unreadRequiredInspections(snapshot, stop.inspections).map(
+        ({ reason }) => `At ${this.declaredAt(stop)}: ${reason}`,
+      ),
+    )
     if (inspectionFailure) {
       participant.gate.invalidate(true)
       throw inspectionFailure
     }
     await this.publishCommittedStop(stop, phase, pause)
+  }
+
+  /**
+   * Gives each unavailable required value of a stop the reason it is missing, called by {@link inspect} before it builds the observation; an optional one keeps the plain reason.
+   * @param stop - The paused stop.
+   * @param pausedLine - The line the debugger paused on.
+   * @param unavailableValues - The stop's unavailable inspections, from {@link inspectConfiguredValues}.
+   * @param sideEffectRefused - The inspections V8 refused as a possible side effect.
+   * @param notDefinedInFrame - The inspections whose first name the paused frame does not define.
+   * @returns The same entries, the required ones with {@link requiredInspectionReason}'s sentence.
+   * @example this.withRequiredReasons(stop, 90, [{ path: 'value:todos.length', reason: '…' }], ['value:todos.length'], [])[0]?.reason // 'Required inspection value:todos.length could not be read: …'
+   */
+  private withRequiredReasons(
+    stop: PreparedStop,
+    pausedLine: number,
+    unavailableValues: ConfiguredRuntimeSnapshot['unavailableValues'],
+    sideEffectRefused: readonly string[],
+    notDefinedInFrame: readonly string[],
+  ): ConfiguredRuntimeSnapshot['unavailableValues'] {
+    return unavailableValues.map((entry) => {
+      const missing = stop.inspections.find(
+        ({ mode, path, required }) =>
+          required && entry.path === `${mode}:${path}`,
+      )
+      if (!missing) return entry
+      const hint = selfDeclaredInspectionHint(
+        stop.bundle.source,
+        pausedLine,
+        missing.path,
+        this.citationOf(stop).endLine,
+        stop.source.line,
+        stop.sfcRegion,
+      )
+      return {
+        path: entry.path,
+        reason: requiredInspectionReason(
+          missing,
+          sideEffectRefused,
+          hint,
+          notDefinedInFrame,
+        ),
+      }
+    })
   }
 
   /**
@@ -17487,18 +17701,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         participant.gate.current?.generation !== pause.generation
       )
         throw new Error('conflict: pause changed before continue')
-      const nextStop = this.stopArmedAfter(stop)
+      const nextStop = await this.armNextStop(stop)
       if (nextStop) {
-        try {
-          await this.armStopSet(this.stopIndex + 1)
-        } catch (error) {
-          // Nothing has been resumed yet, so the record says exactly that instead of an uncertain continuation.
-          this.fail(
-            `Next declared stop was not armed and no resume was sent: ${thrownMessage(error)}`,
-          )
-          throw error
-        }
-        this.alive()
         // The other participant keeps running while its stop is armed: a pause it made before this point is read before the continuation exists, so it is never taken for that stop.
         if (nextStop.participant !== name) {
           await this.deliverEarlierPauses(nextStop.participant)
@@ -17540,6 +17744,96 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.fail(`Continue uncertain: ${String(error)}`)
       throw error
     }
+  }
+  /**
+   * Arms the stop that follows the one being continued, going on to the one after it when the debugger cannot place it ({@link giveUpUnplacedStop}); called by {@link continue} before anything is resumed.
+   * @param continuedStop - The stop being continued.
+   * @returns The armed next stop; `undefined` when none follows for the same operation.
+   * @throws Every other arming failure, after the run was failed with a sentence that says that no resume was sent.
+   * @example await this.armNextStop(stop) // the third stop when the second could not be placed
+   */
+  private async armNextStop(
+    continuedStop: PreparedStop,
+  ): Promise<PreparedStop | undefined> {
+    for (;;) {
+      const nextStop = this.stopArmedAfter(continuedStop)
+      if (!nextStop) return undefined
+      try {
+        await this.armStopSet(this.stopIndex + 1)
+        this.alive()
+        return nextStop
+      } catch (error) {
+        if (await this.giveUpUnplacedStop(this.stopIndex + 1, error)) continue
+        // Nothing has been resumed yet, so the record says exactly that instead of an uncertain continuation.
+        this.fail(
+          `Next declared stop was not armed and no resume was sent: ${thrownMessage(error)}`,
+        )
+        throw error
+      }
+    }
+  }
+  /**
+   * Lists the stops the run paused at so far, in the order it went past them; a stop it went on without ({@link stopsNotReached}) lies behind its position too and is left out.
+   * Called where the run says which stops paused: the facts of a server stop that was not reached, the words of a render in progress, and the look for a repeated hit.
+   * @returns The prepared stops.
+   * @example this.stopsPausedSoFar().at(-1)?.source.line // 22, the stop continued last
+   */
+  private stopsPausedSoFar(): PreparedStop[] {
+    return this.stops
+      .slice(0, this.stopIndex)
+      .filter((stop) => !this.wentOnWithout(stop))
+  }
+  /** Says whether the run went on without a declared stop ({@link stopsNotReached}). @example this.wentOnWithout({ declaredIndex: 3 }) // => true once stop 4 could not be placed */
+  private wentOnWithout(stop: { declaredIndex: number }): boolean {
+    return this.stopsNotReached.some(
+      ({ declaredIndex }) => declaredIndex === stop.declaredIndex,
+    )
+  }
+  /**
+   * Gives up a stop of a version 3 operation that the debugger could not place, so a run that already stands at a pause, or between two operations, goes on without it: its breakpoint is retired, and the stop is listed as not reached with what the placement said, the positions that would work included.
+   * Called by {@link armNextStop} during a continuation and by {@link armStopsOfOperation} before an operation's input. A stop of the entry load, and one of a version 1 or 2 run, still ends the run.
+   * @param startIndex - The index in {@link stops} from which the failed arming took its set.
+   * @param error - What ended the arming.
+   * @returns `true` when the stop was given up; `false` when the run has to end: another failure, or a breakpoint whose removal was not confirmed.
+   * @example await this.giveUpUnplacedStop(this.stopIndex + 1, error) // true for a stop bound outside its citation
+   */
+  private async giveUpUnplacedStop(
+    startIndex: number,
+    error: unknown,
+  ): Promise<boolean> {
+    // The set is armed in order, so its first member without a confirmed breakpoint is the one that failed.
+    const stop = this.stopSetFrom(startIndex).find(
+        (member) => !this.armedStops.has(member),
+      ),
+      operationIndex = stop && afterOperationOf(stop)
+    if (!(error instanceof StopNotPlacedError) || !operationIndex) return false
+    try {
+      await stop.breakpoint?.retire(
+        this.participants[stop.participant].selected!,
+        this.abort.signal,
+      )
+      this.alive()
+    } catch {
+      return false
+    }
+    const place = this.declaredAt(stop),
+      reason = stopNotPlacedReason(error)
+    this.stopsNotReached.push({
+      declaredIndex: stop.declaredIndex,
+      afterOperation: operationIndex,
+      stop: place,
+      reason,
+    })
+    this.unmetDeclarations.push(reason)
+    this.evidence.record('stop.not-placed', {
+      declaredIndex: stop.declaredIndex,
+      operationIndex,
+    })
+    // The stop moves behind the run's position, so the one at that position stays the current one.
+    this.stops.splice(this.stops.indexOf(stop), 1)
+    this.stops.splice(this.stopIndex, 0, stop)
+    this.stopIndex++
+    return true
   }
   /**
    * Revalidates the cited sources and the editor's documents of them as the first step of {@link continue}, before anything is armed or resumed, so that a refusal there is recorded as what it is.
@@ -17671,11 +17965,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () => this.afterDeadlineReason())
     this.track(this.observeAfter(continuation))
   }
-  /** Confirms input, declared DOM conditions and renderer ACK while no additional pause has invalidated the original completion, waits until no participant is still paused at a pause the adapter made for itself, and reads the conditions once more after the after image, failing the run when they no longer hold; the run completes with the save of its final events and run record, and fails when that save fails. @example await this.observeAfter(continuation) */
-  private async observeAfter(
-    continuation: Continuation | undefined,
-  ): Promise<void> {
-    const current = (): void => {
+  /**
+   * Gives the check that a run's end is still the one being observed, for {@link observeAfter} and {@link endWithoutResult} after each of their waits.
+   * @param continuation - The last stop's continuation, which owns the completion; `undefined` when the last operation had none to continue.
+   * @returns A function that throws once the run ended, another continuation began or a participant paused.
+   * @example const current = this.completionGuard(continuation)
+   */
+  private completionGuard(continuation: Continuation | undefined): () => void {
+    return (): void => {
       this.alive()
       if (
         this.continuation !== continuation ||
@@ -17688,6 +17985,95 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
         throw new Error('Original continuation no longer owns completion')
     }
+  }
+  /**
+   * Observes a run's result and ends the run: `completed` with its verified result, or, when every input was sent and only the declared result was not seen, `completed` without one ({@link endWithoutResult}).
+   * @param continuation - The last stop's continuation, which owns the completion.
+   * @throws {@link OperationRefusal} `OPERATION_AFTER_NOT_MET` when the result did not show while something is still paused or an input is not acknowledged; in a run of versions 1 and 2 the wait's own failure.
+   * @example await this.observeAfter(continuation)
+   */
+  private async observeAfter(
+    continuation: Continuation | undefined,
+  ): Promise<void> {
+    const current = this.completionGuard(continuation)
+    const lastRecord = this.operationRecords.at(-1)
+    // The wait for the result must end before the run's deadline does, so the run can still say what the page shows instead.
+    if (lastRecord)
+      this.progressDeadline(ACTIVE_TIMEOUT_MS * 2, () =>
+        this.operationDeadlineText(lastRecord.index, 'run-after'),
+      )
+    try {
+      if (!(await this.verifyResult(current))) return
+    } catch (error) {
+      if (!lastRecord || !(error instanceof ResultNotSeenError)) throw error
+      await this.endWithoutResult(continuation, error.message)
+      return
+    }
+    this.operation!.afterVerified = true
+    // The last operation takes the run-level after conditions as its own result (CEO-S33).
+    if (lastRecord) {
+      this.moveForward(lastRecord, { effect: 'after-verified' })
+      this.moveForward(lastRecord, { state: 'done' })
+      this.logOperation(lastRecord.index, 'info', 'done (after-verified)')
+    }
+    await this.completeRun('screen.observed', {
+      // A run whose stops were all left unreached has no snapshot to name.
+      snapshotId: this.snapshot?.id,
+      pause: continuation?.pause ?? this.operation!.continuedPause,
+      actionId: REPOSITORY_BROWSER_ACTION,
+    })
+  }
+  /**
+   * Ends a version 3 run whose every input was sent and whose declared result was not seen in time: takes the last picture, names what did not hold, and completes without a verified result.
+   * Why it exists: the stops were paused and explained, and a result that did not come is an answer too (an app that refuses the save, a wrong guess of the condition); ending the run as failed made the chat start the whole flow again (Solid's todos, whose example API fails one save in three). The outcome stays `not-demonstrated`: nothing claims the result. Called by {@link observeAfter} for the run-level conditions and by {@link completeOperation} for the last operation's own `after`, which is noted already.
+   * @param continuation - The last stop's continuation, which owns the completion.
+   * @param failureText - What did not hold; `undefined` when the operation's record says it already.
+   * @throws {@link OperationRefusal} when the run cannot say what the page shows: something is paused, the input is not acknowledged, or the page asks for sign-in.
+   * @example await this.endWithoutResult(undefined, 'Timed out waiting for configured after conditions: condition 1 (visible) selector-missing.')
+   */
+  private async endWithoutResult(
+    continuation: Continuation | undefined,
+    failureText?: string,
+  ): Promise<void> {
+    const current = this.completionGuard(continuation)
+    const record = this.operationRecords.at(-1)!
+    if (
+      record.ack !== 'yes' ||
+      this.signInLandingAfterLast !== undefined ||
+      !this.isNothingPaused(continuation)
+    )
+      throw this.afterNotMet(
+        record.index,
+        failureText ?? this.operationAfterTimeoutText(),
+        failureText === undefined ? 'operation' : 'run',
+      )
+    current()
+    if (failureText !== undefined) {
+      const reason = `Operation ${record.index} (${record.title}) was sent, but the declared result was not seen: ${withFinalPeriod(failureText)}`
+      record.afterNotMet = this.maskRunText(reason)
+      this.unmetDeclarations.push(reason)
+    }
+    // A result that held and then changed has its picture already.
+    if (!this.captures.after) {
+      this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
+        this.operationDeadlineText(record.index, 'run-after'),
+      )
+      await this.capture('after', current)
+      current()
+    }
+    this.moveForward(record, { effect: 'dispatched' })
+    this.moveForward(record, { state: 'done' })
+    this.logOperation(record.index, 'info', 'done (declared result not seen)')
+    await this.completeRun('result.not-seen', { operationIndex: record.index })
+  }
+  /**
+   * Reads the declared result: waits for the conditions and the last input's acknowledgement while nothing is paused, takes the last picture, and reads the conditions once more, so a result that no longer holds is not certified. Called by {@link observeAfter}.
+   * @param current - Throws once another pause or continuation took the completion over.
+   * @returns `true` for a verified result; `false` when a run without operation records was ended as failed.
+   * @throws {@link ResultNotSeenError} when the conditions did not hold in time, or not any more after the picture; every other failure of a wait or a read.
+   * @example await this.verifyResult(this.completionGuard(continuation))
+   */
+  private async verifyResult(current: () => void): Promise<boolean> {
     current()
     await this.waitForDom('after')
     current()
@@ -17715,6 +18101,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await this.waitForDom('after')
       current()
     } while (!this.adapterPausesRetired())
+    // The result is read: from here the run waits for its last image and the reads after it, not for the conditions.
+    this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
+      this.operationsConfiguration
+        ? this.operationDeadlineText(this.operationRecords.length, 'run-after')
+        : this.afterDeadlineReason(),
+    )
     await this.capture('after', current)
     current()
     // The page can change while the image is captured (a participant paused during the capture runs on at its resume): the conditions are read once more with nothing paused, and a result that no longer holds is not certified.
@@ -17730,26 +18122,26 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       afterCapture = await this.readDom('after')
       current()
     } while (!this.adapterPausesRetired())
-    if (!afterCapture.ready) {
-      if (this.operationsConfiguration)
-        this.failOperation(
-          this.afterNotMet(
-            declaredOperationsOf(this.operationsConfiguration).length,
-            this.changedAfterCaptureReason(afterCapture.failure),
-            'run',
-          ),
-        )
-      else this.fail(this.changedAfterCaptureReason(afterCapture.failure))
-      return
-    }
-    this.operation!.afterVerified = true
-    // The last operation takes the run-level after conditions as its own result (CEO-S33).
-    const lastRecord = this.operationRecords.at(-1)
-    if (lastRecord) {
-      this.moveForward(lastRecord, { effect: 'after-verified' })
-      this.moveForward(lastRecord, { state: 'done' })
-      this.logOperation(lastRecord.index, 'info', 'done (after-verified)')
-    }
+    if (afterCapture.ready) return true
+    const changed = this.changedAfterCaptureReason(afterCapture.failure)
+    if (this.operationRecords.length > 0) throw new ResultNotSeenError(changed)
+    // A run without operations has no input whose effect it could tell apart from the result: it ends as failed.
+    if (this.operationsConfiguration)
+      this.failOperation(this.afterNotMet(0, changed, 'run'))
+    else this.fail(changed)
+    return false
+  }
+  /**
+   * Completes a run whose end was observed, with the save of its final events and run record; called by {@link observeAfter} and {@link endWithoutResult}.
+   * @param type - The journal's last event of the run.
+   * @param detail - What that event names.
+   * @returns Once the save settled; a failed save fails the run.
+   * @example await this.completeRun('result.not-seen', { operationIndex: 3 })
+   */
+  private async completeRun(
+    type: 'screen.observed' | 'result.not-seen',
+    detail: Record<string, unknown>,
+  ): Promise<void> {
     this.status = 'completed'
     // The completion is the result only once its final save settled ({@link isSavingCompletion}).
     this.savingCompletion = true
@@ -17758,11 +18150,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // A cancelled deadline leaves no bound for {@link restoreActiveBound} to re-arm.
     this.activeBound = undefined
     clearTimeout(this.runTimer)
-    this.evidence.record('screen.observed', {
-      snapshotId: this.snapshot!.id,
-      pause: continuation?.pause ?? this.operation!.continuedPause,
-      actionId: REPOSITORY_BROWSER_ACTION,
-    })
+    this.evidence.record(type, detail)
     try {
       await this.persist()
     } catch (error) {
@@ -17855,6 +18243,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const answer = domResultSchema.parse(response.result.value)
     for (const index of answer.liveConditions ?? [])
       this.conditionNotes.add(liveConditionNote(conditions[index]!.selector))
+    for (const index of answer.transparentConditions ?? [])
+      this.conditionNotes.add(
+        transparentConditionNote(conditions[index]!.selector),
+      )
     return answer
   }
   /**
@@ -17937,6 +18329,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     failure: ConfiguredDomFailure,
   ): string {
     return `${waitTimeoutText(this.conditionsWaitDescription(phase))}: ${this.failedConditionText(phase, failure)}`
+  }
+  /** Builds the failure of a phase's DOM conditions for {@link waitForDom}; the result's has a type of its own, by which {@link observeAfter} knows it. @example throw this.conditionTimeoutError('after', { conditionIndex: 0, reason: 'not-visible' }) */
+  private conditionTimeoutError(
+    phase: 'before' | 'after',
+    failure: ConfiguredDomFailure,
+  ): Error {
+    const text = this.conditionTimeoutText(phase, failure)
+    return phase === 'after' ? new ResultNotSeenError(text) : new Error(text)
   }
   /** Names the wait for a phase's declared DOM conditions, so the wait {@link waitForDom} starts and the text {@link conditionTimeoutText} composes name the same thing. @example this.conditionsWaitDescription('after') // 'configured after conditions' */
   private conditionsWaitDescription(phase: 'before' | 'after'): string {
@@ -18129,7 +18529,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         await this.refusePagesPathLeftAfterWait()
       // Only the wait's own timeout is completed with the condition the page named last; the type says so, whatever the wait's sentence is.
       if (!lastResult?.failure) throw error
-      throw new Error(this.conditionTimeoutText(phase, lastResult.failure))
+      throw this.conditionTimeoutError(phase, lastResult.failure)
     }
     this.journalTextReadings(phase, lastResult?.textReadings)
   }
@@ -18233,19 +18633,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           return
         }
         current()
-        // The page drew no image of the stop in time: the stop keeps its source and values, the recording keeps a gap, and the run goes on and ends partial.
-        this.captures[phase] = {
-          status: 'failed',
-          error:
-            phase === 'paused-server'
-              ? SERVER_STOP_IMAGE_UNAVAILABLE_TEXT
-              : STOP_IMAGE_UNAVAILABLE_TEXT,
-        }
-        this.evidence.record('capture.unavailable', {
-          phase,
-          pause,
-          timeoutMs: CAPTURE_TIMEOUT_MS,
-        })
+        // The page drew no image in time: a stop keeps its source and values, the recording keeps a gap, and the run goes on and ends partial.
+        this.noteMissedImage(phase, pause, undefined)
         return
       }
       const bytes = Buffer.from(data, 'base64'),
@@ -18277,8 +18666,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // Native debugger focus can hide the leased panel; reacquire renderer readiness without closing the learner's source tab.
       await this.browser.reveal(this.abort.signal)
       current()
-      const renderer = await this.browser.presentCapture(data, phase)
+      const renderer = await this.shownCapture(data, phase)
       current()
+      if (renderer === 'not-shown') {
+        this.noteMissedImage(
+          phase,
+          pause,
+          CAPTURE_UNAVAILABLE_REASON.paneNotPainted,
+        )
+        return
+      }
       if (!renderer || renderer.hash !== hash)
         throw new Error('Renderer did not acknowledge exact phase bytes')
       this.captures[phase] = { status: 'captured', file, renderer }
@@ -18294,10 +18691,51 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
   }
   /**
-   * Requests the page's image for a capture, and tells a stop's image the page did not deliver in time apart from every other failure.
+   * Notes an image the run goes on without, called by {@link capture}: the page did not deliver it in time, or the Application pane did not show it. The capture says so, the journal keeps when, and for the first and the last image, which belong to no stop, the run's own account names it.
+   * @param phase - The capture phase.
+   * @param pause - The stop's pause; `undefined` for the first and the last image.
+   * @param reason - The journal's code; `undefined` for an image the page did not deliver in time.
+   * @example this.noteMissedImage('before', undefined, undefined) // captures.before is failed with 'The page drew no picture before the first operation …'
+   */
+  private noteMissedImage(
+    phase: (typeof CONFIGURED_CAPTURE_PHASES)[number] | 'paused-server',
+    pause: PauseIdentity | undefined,
+    reason: typeof CAPTURE_UNAVAILABLE_REASON.paneNotPainted | undefined,
+  ): void {
+    const error = unavailableImageReasonOf(phase, reason, undefined)
+    this.captures[phase] = { status: 'failed', error }
+    if (!pause) this.unmetDeclarations.push(error)
+    this.evidence.record('capture.unavailable', {
+      phase,
+      pause,
+      timeoutMs: reason ? CAPTURE_TIMEOUT_MS : imageTimeoutMs(phase),
+      ...(reason ? { reason } : {}),
+    })
+  }
+  /**
+   * Shows a taken image in the Application pane, for {@link capture}, and tells a pane that painted nothing in time from every other failure.
+   * @param data - The image's base64 data.
+   * @param phase - The capture phase.
+   * @returns The renderer's receipt, or `not-shown`.
+   * @throws Every other failure of the pane, unchanged.
+   * @example await this.shownCapture(data, 'before') // => 'not-shown' while the editor window is minimized
+   */
+  private async shownCapture(
+    data: string,
+    phase: string,
+  ): Promise<Awaited<ReturnType<HostBrowser['presentCapture']>> | 'not-shown'> {
+    try {
+      return await this.browser.presentCapture(data, phase)
+    } catch (error) {
+      if (error instanceof UnpaintedApplicationError) return 'not-shown'
+      throw error
+    }
+  }
+  /**
+   * Requests the page's image for a capture, and tells an image the page did not deliver in time apart from every other failure.
    * Why it exists: a browser stop that pauses right after the previous stop's continue, in the same task (`QueryCache.build`, then `Query.fetch`, in one render in native C79-2), can leave the paused page unable to answer `Page.captureScreenshot` within {@link CAPTURE_TIMEOUT_MS}, while the stop's source and values were already read; and Cursor's page has been seen to draw nothing while the server is paused at a server stop (Cycle 0095, C94-L3). Such a stop image becomes unavailable and the run goes on (decision D3). Any other failure still fails the run, and so does a timeout of an image that belongs to no stop (`before`, `after`). Called by {@link capture}.
    * @param phase - The capture phase the image is for.
-   * @returns The screenshot's base64 PNG data, or `undefined` for a stop's image the page did not deliver within the bound.
+   * @returns The screenshot's base64 PNG data, or `undefined` for an image the page did not deliver within its bound ({@link imageTimeoutMs}).
    * @throws Every other failure of the request, unchanged.
    * @example await this.screenshotOrUnavailable('paused-server') // => undefined when the page drew nothing within 3 s while the server was paused
    */
@@ -18308,16 +18746,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const result = await this.requireCdp().request(
         'Page.captureScreenshot',
         { format: 'png' },
-        CAPTURE_TIMEOUT_MS,
+        imageTimeoutMs(phase),
       )
       return result.data
     } catch (error) {
-      // Only a stop's image may be missing: its source and values were read before it, so a page that drew nothing in time costs the image, not the stop.
-      if (
-        (phase === 'paused-browser' || phase === 'paused-server') &&
-        error instanceof CdpRequestTimeoutError
-      )
-        return undefined
+      // No fact of the run rests on an image: a stop's source and values and the result's conditions are read apart from it, so a page that drew nothing in time costs the image alone.
+      if (error instanceof CdpRequestTimeoutError) return undefined
       throw error
     }
   }
@@ -18530,6 +18964,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
   }
   /**
+   * Lists the capture phases the run owes an image of: before the first input, the pauses of each participant with a stop, and after the last operation.
+   * A participant whose every declared stop the run went on without ({@link stopsNotReached}) never paused, so no image of a pause is missing. Called by {@link view}.
+   * @returns The phase names.
+   * @example this.owedCapturePhases() // ['before', 'paused-browser', 'after'] when the run's only API stop was not reached
+   */
+  private owedCapturePhases(): string[] {
+    const pausedPhases = configuredStops(this.definition.configuration)
+      .filter((_, declaredIndex) => !this.wentOnWithout({ declaredIndex }))
+      .map(({ participant }) => `paused-${participant}`)
+    return ['before', ...new Set(pausedPhases), 'after']
+  }
+  /**
    * Says whether every image the run owes was captured: each phase's, and each committed stop's.
    * An earlier stop's image counts too, so a withheld one is never hidden by a later captured stop of the same phase.
    * @param phases - The capture phases the run's stops declare.
@@ -18634,22 +19080,59 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : {}
   }
 
+  /**
+   * Gives the run resource's account of what the run declared and did not get; called by {@link view}.
+   * @returns `stopsNotReached` and `unmetDeclarations`, each left out while it is empty.
+   * @example this.unmetView() // { stopsNotReached: [{ declaredIndex: 3, afterOperation: 3, stop: 'src/todo-item.tsx:8', reason: '…' }], unmetDeclarations: ['…'] }
+   */
+  private unmetView(): Pick<
+    ConfiguredRuntimeView,
+    'stopsNotReached' | 'unmetDeclarations'
+  > {
+    return {
+      ...(this.stopsNotReached.length
+        ? {
+            stopsNotReached: this.stopsNotReached
+              .map((stop) => ({
+                ...stop,
+                reason: this.maskRunText(stop.reason),
+              }))
+              .toSorted(
+                (left, right) => left.declaredIndex - right.declaredIndex,
+              ),
+          }
+        : {}),
+      ...(this.unmetDeclarations.length
+        ? { unmetDeclarations: this.unmetDeclarations.map(this.maskRunText) }
+        : {}),
+    }
+  }
+
+  /**
+   * Gives the run's outcome from its evidence, for {@link view}: a run that lacks something it declared went to its result, but does not show everything it promised.
+   * @param runtimeOutcome - Whether the result conditions held in a run without a failure.
+   * @param captureOutcome - Whether every owed image was kept.
+   * @returns `pending-teardown` until the run is cleaned up, `not-demonstrated` without a verified result, `partial` when an image or anything declared is missing, else `demonstrated`.
+   * @example this.finalOutcomeOf('demonstrated', 'complete') // 'partial' for a run that did not reach its last stop
+   */
+  private finalOutcomeOf(
+    runtimeOutcome: ConfiguredRuntimeView['runtimeOutcome'],
+    captureOutcome: ConfiguredRuntimeView['captureOutcome'],
+  ): ConfiguredRuntimeView['finalOutcome'] {
+    if (!this.cleaned) return 'pending-teardown'
+    if (runtimeOutcome !== 'demonstrated') return 'not-demonstrated'
+    return captureOutcome === 'complete' && !this.unmetDeclarations.length
+      ? 'demonstrated'
+      : 'partial'
+  }
+
   /** Exposes bounded descriptors and immutable references; service signatures never serialize full modules or maps. @example run.view().participants.browser.pause */
   view(): ConfiguredRuntimeView {
     const runtimeOutcome =
       this.operation?.afterVerified && !this.failures.length
         ? 'demonstrated'
         : 'not-demonstrated'
-    const phases = [
-      'before',
-      ...new Set(
-        configuredStops(this.definition.configuration).map(
-          (stop) => `paused-${stop.participant}`,
-        ),
-      ),
-      'after',
-    ]
-    const captureOutcome = this.captureOutcomeOf(phases)
+    const captureOutcome = this.captureOutcomeOf(this.owedCapturePhases())
     return {
       runId: this.id,
       profile: REPOSITORY_BROWSER_PROFILE,
@@ -18685,13 +19168,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...this.apiServerView(),
       runtimeOutcome,
       captureOutcome,
-      finalOutcome: !this.cleaned
-        ? 'pending-teardown'
-        : runtimeOutcome === 'demonstrated'
-          ? captureOutcome === 'complete'
-            ? 'demonstrated'
-            : 'partial'
-          : 'not-demonstrated',
+      finalOutcome: this.finalOutcomeOf(runtimeOutcome, captureOutcome),
       participants: {
         browser: this.participantView('browser'),
         ...(this.participants.server.selected
@@ -18701,6 +19178,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       snapshots: [...this.snapshots],
       operation: this.operation,
       ...this.recordedStopsView(),
+      ...this.unmetView(),
+      ...(this.operationRefused
+        ? {
+            operationRefused: {
+              ...this.operationRefused,
+              message: this.maskRunText(this.operationRefused.message),
+            },
+          }
+        : {}),
       // Only a version 3 run lists its operations and, after a refusal or failure, the fields that decide a retry.
       ...(this.operationsConfiguration
         ? {
@@ -19217,9 +19703,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     milliseconds: number,
   ): void {
     this.isApiProcessReadWanted = false
+    // What an earlier deadline measured says nothing about the API process now: each deadline that names an API stop reads it again.
+    this.apiProcessAtExpiry = undefined
+    // Read before the text is composed: composing it records the failure's fields.
+    const unreached = this.stopsToGiveUp()
     const text = this.expiredDeadlineText(reason, milliseconds)
     if (!this.isApiProcessReadWanted) {
-      this.fail(text)
+      this.endExpiredWait(text, unreached)
       return
     }
     this.isApiProcessReadWanted = false
@@ -19242,8 +19732,252 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       }
       this.apiProcessAtExpiry = state
       // The text is composed again with the state, which an API stop's failure then carries.
-      this.fail(this.expiredDeadlineText(reason, milliseconds))
+      const stillUnreached = this.stopsToGiveUp()
+      this.endExpiredWait(
+        this.expiredDeadlineText(reason, milliseconds),
+        stillUnreached,
+      )
     })
+  }
+  /**
+   * Ends a wait whose deadline expired, called by {@link expireProgressDeadline}: an operation that is done but for its declared stops goes on without them, every other wait ends the run.
+   * @param text - The failure's text, as composed for the deadline.
+   * @param unreached - The stops the run can go on without ({@link stopsToGiveUp}), read before the text was composed.
+   * @example this.endExpiredWait('Operation 3 reached no verified pause: …', [stop]) // the run checks operation 3's after instead of failing
+   */
+  private endExpiredWait(
+    text: string,
+    unreached: readonly UnreachedStop[],
+  ): void {
+    if (!unreached.length) {
+      this.fail(text)
+      return
+    }
+    // The text's fields describe a failure that happens only when the release cannot be confirmed.
+    const failure = this.takeOperationFailure()
+    const failureText = (): string => {
+      this.operationFailure ??= failure
+      return text
+    }
+    this.stopRelease = this.releaseUnreachedStops(
+      unreached,
+      failureText,
+    ).finally(() => {
+      this.stopRelease = undefined
+    })
+    this.track(this.stopRelease)
+  }
+  /**
+   * Lists the declared stops of the operation under way that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
+   * Why it exists: a line that did not run is an answer to the learner's question, not a failure of the run (Cycle 0204); while anything is paused the page did not go on, so nothing can be said and the run ends as before. Called by {@link expireProgressDeadline}.
+   * @returns The stops of that operation not reached yet, each with what the run knows about it; empty when the wait was for something else, or in a run of version 1 or 2.
+   * @example this.stopsToGiveUp() // [{ declaredIndex: 3, reason: 'Declared stop src/todo-item.tsx:8 was not reached …', … }]
+   */
+  private stopsToGiveUp(): UnreachedStop[] {
+    const index = this.operationsAccepted,
+      record = this.operationRecords[index - 1]
+    if (
+      !record ||
+      this.status !== 'acting' ||
+      this.stopRelease ||
+      record.ack !== 'yes' ||
+      record.valueCheck === 'pending' ||
+      this.operationsSettling.has(index) ||
+      !this.isNothingPaused()
+    )
+      return []
+    const stops = this.stops
+      .slice(this.stopIndex)
+      .filter((stop) => afterOperationOf(stop) === index)
+      .map((stop, position) => ({
+        declaredIndex: stop.declaredIndex,
+        participant: stop.participant,
+        place: this.declaredAt(stop),
+        breakpoint: this.armedStops.has(stop) ? stop.breakpoint : undefined,
+        ...this.withServerFacts(() =>
+          this.notReachedReason(stop, index, position),
+        ),
+      }))
+    const handlers = this.routeHandlerStops
+      .filter(
+        (entry) =>
+          entry.operationIndex === index && entry.breakpoint && !entry.prepared,
+      )
+      .map((entry) => ({
+        declaredIndex: entry.index,
+        participant: 'server' as const,
+        place: `${entry.stop.source.path}:${entry.stop.source.line}`,
+        breakpoint: entry.breakpoint,
+        ...this.withServerFacts(() =>
+          withoutRefusalCode(this.routeHandlerNotReachedText(entry)),
+        ),
+      }))
+    return [...stops, ...handlers]
+  }
+  /**
+   * Composes a stop's reason and takes the server facts its text records, for {@link stopsToGiveUp}: the texts of server stops write them as the fields of a failure, and no failure happened.
+   * @param compose - Composes the text.
+   * @returns The reason, and the facts of a server stop that has any.
+   * @example this.withServerFacts(() => withoutRefusalCode(this.routeHandlerNotReachedText(entry))) // { reason: 'Declared stop …', serverRender: { phase: 'after-operation', … } }
+   */
+  private withServerFacts(
+    compose: () => string,
+  ): Pick<UnreachedStop, 'reason' | 'serverRender'> {
+    const reason = compose()
+    const serverRender = this.takeOperationFailure()?.serverRender
+    return { reason, ...(serverRender ? { serverRender } : {}) }
+  }
+  /** Gives the recorded operation failure and clears it, for a text that was composed and is no failure. @example this.takeOperationFailure()?.serverRender */
+  private takeOperationFailure(): OperationFailure | undefined {
+    const failure = this.operationFailure
+    this.operationFailure = undefined
+    return failure
+  }
+  /**
+   * Says whether neither participant is paused, about to be, or being resumed, for every step that goes on without something.
+   * @param completing - The last continuation while the run's end is observed under it; every other one counts as a resume under way.
+   * @returns `false` while the page or the server stands at any pause, also one of the debug adapter's own.
+   * @example this.isNothingPaused() // false while the page stands at the adapter's own pause
+   */
+  private isNothingPaused(completing?: Continuation): boolean {
+    // A pause or a resume the run is still settling, each by its own field.
+    const underWay = [
+      this.continuation !== completing,
+      this.acceptedStop,
+      this.judgingRouteHandler,
+      this.pendingCdpStop,
+      this.pendingDapStop,
+      this.openPageResume(),
+    ]
+    return (
+      !underWay.some(Boolean) &&
+      this.heldBrowserStops.size === 0 &&
+      this.adapterPausesRetired() &&
+      this.apiProcessAtExpiry?.state !== 'paused' &&
+      Object.values(this.participants).every(
+        (participant) => !participant.stopped && !participant.gate.current,
+      )
+    )
+  }
+  /**
+   * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}; it claims only the time waited, never that the line cannot run.
+   * @param stop - The stop.
+   * @param index - The operation (1-based) the stop was declared after.
+   * @param position - The stop's place among those not reached: a later one that was never armed was not watched at all.
+   * @returns One or two sentences.
+   * @example this.notReachedReason(stop, 3, 0) // 'Declared stop src/todo-item.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
+   */
+  private notReachedReason(
+    stop: PreparedStop,
+    index: number,
+    position: number,
+  ): string {
+    const place = this.declaredAt(stop)
+    if (position > 0 && !this.armedStops.has(stop))
+      return `Declared stop ${place} was not watched: Codebook sets its breakpoint only once the stop declared before it was reached.`
+    // The text of a server render names what it may have run in, and a Pages stop's the hits the run resumed.
+    if (isRenderStopAfterOperation(stop))
+      return withoutRefusalCode(this.afterOperationNotReachedText(stop))
+    const previous = this.stopsPausedSoFar().at(-1),
+      isAfterStop =
+        previous !== undefined && afterOperationOf(previous) === index,
+      seconds = ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
+      since = isAfterStop
+        ? 'after the stop before it was continued'
+        : `after operation ${index} was accepted`,
+      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.`,
+      moved = this.movedPlace(stop)
+    if (moved)
+      return `${opening} Its breakpoint stood at ${moved.line}:${moved.column}.`
+    const registration = this.unboundServerRegistration(stop)
+    // Without a verified breakpoint the missing pause says nothing about the line.
+    return !registration || registration.status === 'bound'
+      ? opening
+      : `${opening} The debugger had not verified its breakpoint (${registration.status}), so this does not show whether the line ran.`
+  }
+  /**
+   * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
+   * A stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
+   * @param unreached - The stops, from {@link stopsToGiveUp}.
+   * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
+   * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
+   */
+  private async releaseUnreachedStops(
+    unreached: readonly UnreachedStop[],
+    failureText: () => string,
+  ): Promise<void> {
+    const index = this.operationsAccepted
+    this.progressDeadline(ACTIVE_TIMEOUT_MS, failureText)
+    const armed = unreached.filter(({ breakpoint }) => breakpoint)
+    try {
+      await this.disarmUnreachedStops(armed)
+    } catch {
+      // Without the confirmed release a late hit could still pause the page: the run ends as the deadline said.
+      if (!this.cleaning) this.fail(failureText())
+      return
+    }
+    if (!this.isNothingPaused()) {
+      if (armed.length > 1) this.fail(failureText())
+      return
+    }
+    const givenUp = new Set(unreached.map(({ declaredIndex }) => declaredIndex))
+    for (const { declaredIndex, place, reason, serverRender } of unreached) {
+      this.stopsNotReached.push({
+        declaredIndex,
+        afterOperation: index,
+        stop: place,
+        reason,
+        ...(serverRender ? { serverRender } : {}),
+      })
+      this.unmetDeclarations.push(reason)
+      this.evidence.record('stop.not-reached', {
+        declaredIndex,
+        operationIndex: index,
+      })
+    }
+    this.stopIndex += this.stops
+      .slice(this.stopIndex)
+      .filter((stop) => afterOperationOf(stop) === index).length
+    this.routeHandlerStops = this.routeHandlerStops.filter(
+      (entry) => !givenUp.has(entry.index) || entry.prepared,
+    )
+    this.logOperation(
+      index,
+      'info',
+      `goes on without ${unreached.length} declared stop${unreached.length === 1 ? '' : 's'} not reached`,
+    )
+    this.settleOperation(index)
+  }
+  /**
+   * Retires the breakpoints of stops the run gives up, and returns once every pause made before that has arrived; called by {@link releaseUnreachedStops}.
+   * @param armed - The stops that have a breakpoint.
+   * @throws When a retirement is not confirmed, a participant does not answer, or the run ended.
+   * @example await this.disarmUnreachedStops(armed)
+   */
+  private async disarmUnreachedStops(
+    armed: readonly UnreachedStop[],
+  ): Promise<void> {
+    for (const { breakpoint, participant } of armed)
+      await breakpoint!.retire(
+        this.participants[participant].selected!,
+        this.abort.signal,
+      )
+    // Events of one connection keep their order: a pause made before the retirement has arrived once the participant answered.
+    for (const name of new Set(armed.map(({ participant }) => participant))) {
+      const cdp = this.participants[name].cdp!
+      await (name === 'browser'
+        ? cdp.requestQuietly(
+            'Performance.getMetrics',
+            undefined,
+            PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+          )
+        : cdp.requestQuietly(
+            'Runtime.evaluate',
+            { expression: '0' },
+            PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+          ))
+    }
+    this.alive()
   }
   /**
    * Reads whether the API process is paused, within {@link API_PROCESS_PROBE_MS}, for {@link expireProgressDeadline}; an answer after the bound is ignored.
