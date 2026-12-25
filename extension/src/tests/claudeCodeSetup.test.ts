@@ -919,6 +919,31 @@ test(
   },
 )
 
+// Value: protects=a removal that is refused in both pieces (the learner edited the skill, and Claude Code's configuration file cannot be read): the sentence tells both refusals, the skill's first, so the learner fixes both before running the removal again; fails_when=only the skill's refusal is shown, so the learner meets the entry's only at the next run; no_claim=the wording of either refusal alone (the tests of each)
+test(
+  'Claude Code removal refused for an edited skill and for an unreadable configuration file tells both refusals',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    await appendFile(paths.skillPath, '\nmy note\n')
+    await writeFile(paths.state, '{"mcpServers": ')
+    // Act
+    const message = await removeClaudeCodeSetup(paths.input).then(
+      () => 'removed',
+      (error: Error) => error.message,
+    )
+    // Assert
+    assert.equal(
+      message,
+      `The Claude Code skill was edited after setup: ${paths.skillPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Managed Claude Code Setup again. Codebook could not tell whether Claude Code has a server named codebook: its configuration file ${paths.state} is not JSON. Do not move it: Claude Code keeps your other servers, your sign-in and its per-project state in that file, and a moved file signs you out. Fix it where it stands, or restore it from a backup to the same path, then run Codebook: Remove Managed Claude Code Setup again.`,
+    )
+    assert.match(await readFile(paths.skillPath, 'utf8'), /my note/)
+    assert.ok(await exists(claudeEntryReceiptPath(paths.storageRoot)))
+  },
+)
+
 // Value: protects=removal after the Claude Code extension went: the removal runs no claude command, so it needs no program; the skill is removed, the record, the entry and the launcher stay, and the learner reads the command that removes the server; fails_when=the removal says it could not find a program, the record is deleted for an entry that stands, the launcher goes while the entry stands, or the sentence misses the command
 test(
   'Claude Code removal needs no claude program: it removes the skill, keeps the launcher and names the command for the server',

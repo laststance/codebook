@@ -301,7 +301,7 @@ type ClaudeCodeRemoval = ClaudeMcpEntryRemoval & {
  * Called by the removal command after the learner confirmed. The two steps run under one lock across windows. The skill and the entry are independent: both are tried, and a refusal of one is thrown after the other was attempted, saying so. The entry is only read (as data, with no `claude` command and so with no program lookup): while the entry Codebook added stands, it and its record stay and the learner reads the command that removes it ({@link claudeRemovalMessage}); the next removal finds it gone and clears the record. The launcher stays in Codebook's own storage: it starts nothing by itself, and an entry in another configuration, or one an earlier release added, may still point to it; the next setup rewrites it.
  * @param input - See {@link ClaudeCodeSetupInput}.
  * @returns The state of the entry and of the skill after removal.
- * @throws The first refusal (an edited skill, a server Codebook does not own, a file that gives no answer, the busy sentence), after the other piece was attempted.
+ * @throws The refusal (an edited skill, a server Codebook does not own, a file that gives no answer, the busy sentence), after the other piece was attempted; when both pieces refuse, one error with both refusals, the skill's first.
  * @example await removeClaudeCodeSetup(input) // => { entry: 'manual-removal-needed', place: { configPath: '/home/me/.claude.json', configFolder: undefined }, skill: 'removed' }
  */
 export function removeClaudeCodeSetup(
@@ -330,22 +330,30 @@ async function removeUnderLock(
     entryFailure = error
     return { entry: 'not-installed' }
   })
-  const failure = skillFailure ?? entryFailure
-  if (failure) {
-    // The refusal says what happened to the other piece.
-    const otherPiece =
-      skillFailure && !entryFailure && removal.entry === 'removed'
-        ? ' The MCP server was removed.'
-        : skillFailure &&
-            !entryFailure &&
-            removal.entry === 'manual-removal-needed'
-          ? ` ${removeByHandSentence(removal.place)}`
-          : entryFailure && !skillFailure && skill === 'removed'
-            ? ' The skill was removed.'
-            : ''
-    throw new Error(`${failure.message}${otherPiece}`)
-  }
+  // Both pieces were refused: the learner reads both refusals, the skill's first, so the second is not met only at the next run.
+  if (skillFailure && entryFailure)
+    throw new Error(`${skillFailure.message} ${entryFailure.message}`)
+  // A single refusal says what happened to the other piece.
+  if (skillFailure)
+    throw new Error(`${skillFailure.message}${otherPieceSentence(removal)}`)
+  if (entryFailure)
+    throw new Error(
+      `${entryFailure.message}${skill === 'removed' ? ' The skill was removed.' : ''}`,
+    )
   return { ...removal, skill }
+}
+
+/**
+ * Words what became of the MCP entry behind a refusal of the skill, for {@link removeUnderLock}.
+ * @param removal - How the entry's step ended.
+ * @returns The sentence with a leading space; empty when the entry's step has nothing to tell.
+ * @example otherPieceSentence({ entry: 'removed' }) // => ' The MCP server was removed.'
+ */
+function otherPieceSentence(removal: ClaudeMcpEntryRemoval): string {
+  if (removal.entry === 'removed') return ' The MCP server was removed.'
+  return removal.entry === 'manual-removal-needed'
+    ? ` ${removeByHandSentence(removal.place)}`
+    : ''
 }
 
 /** What the learner reads about the MCP entry when the removal left nothing to take away by hand: the entry is gone and the record was cleared (`removed`), a record of an earlier release was cleared without showing a removal (`record-cleared`: it names no file, so the sentence claims no more than the file in effect holds), the entry Codebook added was edited or replaced and the record was cleared while the learner's server stays (`record-cleared-entry-kept`: nothing was removed), or there was nothing to clear (`not-installed`, no sentence). */
