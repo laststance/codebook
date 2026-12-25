@@ -140,7 +140,7 @@ export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
 export const BASH_SCRIPT_API = '1.64'
 
 /** The first extension version that offers the `bash-script` profile, for `codebook_status`. */
-export const BASH_SCRIPT_MINIMUM_EXTENSION_VERSION = '0.2.194'
+export const BASH_SCRIPT_MINIMUM_EXTENSION_VERSION = '0.2.195'
 
 /** The API that first serves the `swift-test` profile (`adapter: "swiftc-command"`, Cycle 0194): live run, saving and replay. */
 export const SWIFT_TEST_API = '1.62'
@@ -557,7 +557,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.194'
+export const EXTENSION_VERSION = '0.2.195'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'

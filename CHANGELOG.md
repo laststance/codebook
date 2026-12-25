@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.2.195.0] - 2026-12-26 (development candidate)
+
+Cycles 0195 and 0197 ([Issue #495](https://github.com/laststance/codebook/issues/495), [Issue #498](https://github.com/laststance/codebook/issues/498)), feature cycles. **The chat explains a Bash script while it runs, your saved replays have a list of their own, and the window arranges itself: output or application on the left, source on the right. MCP API is `1.64` (additive). Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Run a Bash script (`bash-script`, macOS).** Codebook asks you first, then runs one script of your repository with its arguments, on the Bash its first line names (3.2 or later). It pauses in the script and in the files it sources, also inside `$( … )`, pipelines and background jobs. Nothing has to be installed, and output and exit code stay as they are without the debugger. You can walk through the script yourself with Step Over, Step Into and Step Out; such a pause is yours, and the chat waits until you continue. Stop ends the script as `kill` does: its own traps decide what is cleaned up, and what is left after five seconds is killed.
+- **Its values in Run and Debug.** Locals, arguments, `$?` and the call stack belong to the paused function. **Shell** also shows `$0`, `BASH_SOURCE` and `LINENO` as the script itself reads them, so you see how a script started through a link finds its own place. A variable with a secret name reads `[masked]`.
+- **Only text that ran.** Codebook pauses only when it is certain that the command is that line's and that the file holds the text Bash read. Else the run goes on and names the reason.
+- **Bash script replay.** The output, each stop's executed source, stack and values, and the exit code are saved. Opening the replay never runs the script.
+- **Live explanations cite Bash files** of up to 1 MiB, by the extension `.sh` or `.bash` or by the first line.
+- **Learning Library.** Codebook's icon in the Activity Bar opens a list of the project's saved replays, newest first; the hover text holds the question, the result and what you marked as understood. One click opens a replay at its saved position. **Codebook: Open Saved Replay…** also finds words of your question.
+- **Library code that runs when a connection closes counts in a `node:test` test.** Node does not say what called such code, so the stop, the saved history and the replay say that it ran while the test was running.
+- **Deleted replays still on disk.** When the Trash did not take a deleted replay, Saved studies lists its folder, also after an editor restart. Codebook deletes none of them.
+
+### Changed
+
+- **A pause does not end a test.** While Codebook runs a test, the test's own timeout is off on Vitest, Bun and Node's test runner, and every stop says so: a pass there does not mean that the test is fast enough. Where Codebook cannot switch it off, the run says that pauses count.
+- **A replay gets its explanation.** At the end of a run the chat is told to save what it told you before it answers, and the saved history names what a step cites, so the chat reads the output only when it wants to cite it.
+- **You are asked once.** While a dialog of the editor waits for you, the chat waits with it and does not ask you again.
+- **The start of a run arranges the window by itself.** It leaves an open replay, whose position stays saved, and shows the Application or the output on the left and the source on the right.
+- **What a run printed stays readable** after it, until you close the tab or the next run or a replay takes the column.
+- **A replay's summary starts with its title and explanation,** and a browser replay opens at its first stop, the one you watched last at its saved position.
+- **For newer replays only:** a test history that holds one of the new sentences, and a Bash script replay, are not listed by an older Codebook; it keeps the files.
+- **Bundled skill `1.1.12`** sends a question about a Bash script to a run of it.
+- **The product goal is version 20.** The Learning summary and the LLM Wiki are to explain with fifty [Explainer Patterns](https://ryota-murakami.github.io/explainer/), and final acceptance covers all five standard chats, three systems and five languages. This version draws flow and sequence diagrams only.
+- **Maintainers use Node 24.24.0.**
+
+### Fixed
+
+- **Your columns keep their widths.** When Codebook adds or closes a column, the others share the width again; a width you gave stays, also when you choose a study while the bottom panel is maximized. No empty column of Codebook stays after an editor restart.
+- **A preview tab no longer stops a replay or a run.** Codebook keeps it open where it stands.
+- **No file opens for the pause before a server's first statement.** The first file you see is the first stop's.
+- **An agent's open replay leads you to its summary.** In Devin Desktop and VS Code the notice offers **Show Learning Summary** and names the way back to the chat.
+- **A run's output takes neither the keyboard nor your column:** not when only Settings is open, not when the window loses the focus while it opens, and not a column that holds your own file.
+- **A replay is called deleted only when it is.** The run reads "moved to the Trash" once the Trash took the folder; a folder that cannot be read for a moment is no deleted replay; and an empty recording that removes itself is no archive removed by hand.
+- **A script or server stop whose file was saved again during the run** says so under **Recording limitations**.
+- **Setting up the skill through a dotfiles link is safer.** A profile, or a folder such as `~/.config`, that changes while a setup, removal or recovery runs is refused, and no folder is created in the other profile. When **Codebook: Remove Managed Claude Code Setup** is refused for both the skill and the MCP entry, the message tells both.
+- **`claude` in a terminal** is told that Codebook works with the Claude Code extension of VS Code, instead of being sent to a window and a setup that are fine.
+- **The README** says how to repair studies after you copied the learning storage, what a locked macOS keychain does to a saved session, and that Restore Managed Cursor Skill keeps an edited skill.
+
+### Verified in the editors
+
+On macOS 26.5.2 with Bash 3.2 (VS Code 1.151.1, Cursor 3.36.4, Devin Desktop 3.18.2), on scripts of [`desktop-walkthrough`](https://github.com/ryota-murakami/desktop-walkthrough), each with a question of its own:
+
+- **Copilot Chat (MAI Code 2, High):** a script that refuses a short commit id, explained at its stop and saved by the chat; the same script walked through with Step Over, Step Into and Step Out; its replay opened from the Learning Library, another replay deleted, the window reloaded without an empty column. A page of [`solidjs/solid`](https://github.com/solidjs/solid) (`examples/todos`) with its replay; the chat needed five runs for it, because Codebook ends a run over a value it cannot read or a control drawn with `opacity: 0`. The next version changes that.
+- **Claude Code extension (Sonnet 5.6, Low):** two stops inside a `$( … )`, from the question to the answer in a minute and a half; Stop at such a pause left no process.
+- **Cursor (Grok 4.6 High):** four stops of a script and its replay; after quitting and opening Cursor again no empty column stayed.
+- **Devin Desktop (SWE-2 Max):** Stop while a script ran: its own cleanup removed its folder and was recorded, and the chat told what it had seen and what it had not.
+
+These ran on builds shortly before this version; the run log in [Issue #498](https://github.com/laststance/codebook/issues/498) names each. Not run: Windows, Linux, Antigravity, and the notice after an agent's replay open.
+
 ## [0.2.194.0] - 2026-12-25 (development candidate)
 
 Cycle 0196 ([Issue #496](https://github.com/laststance/codebook/issues/496)), a feature cycle. **An explanation starts sooner, a project starts the way its own scripts start it, and a question on an LLM Wiki page becomes a conversation. MCP API is `1.63`. Every earlier saved study, history and Wiki stays readable.**
