@@ -14,8 +14,6 @@ const BUSY_STATES: ReadonlySet<string> = new Set([
   'advancing',
   'stopping',
 ])
-/** The state, or the phase of a library's build, in which the editor asks the learner whether the run may go on. */
-const ASKING = 'confirming'
 /** What a run offers a chat that can only look again: an action of a Chrome extension run is under way. */
 const LOOK_AGAIN_ACTION = 'read-run'
 /** The address of a run itself, without anything below it. */
@@ -25,12 +23,13 @@ const RUN_ADDRESS = /^codebook:\/\/([0-9a-f-]+)\/runs\/([0-9a-f-]+)$/
 type RunView = {
   state: string
   nextActions?: readonly string[]
-  libraryPhase?: string
+  /** There while the editor asks the learner something. */
+  whileAsking?: string
   /** A stop that did not end everything: it goes on only when somebody asks for the stop again. */
   cleanupError?: unknown
 }
 
-/** For each chat's connection, the runs whose open question a waiting read already told it about. */
+/** For each chat's connection, the runs whose open question a read already told it about. */
 const toldQuestions = new WeakMap<object, WeakSet<object>>()
 
 /** The runs whose open question this connection knows of. */
@@ -38,11 +37,6 @@ function questionsToldTo(reader: object): WeakSet<object> {
   const told = toldQuestions.get(reader) ?? new WeakSet()
   toldQuestions.set(reader, told)
   return told
-}
-
-/** Whether the editor asks the learner something. */
-function isAsking({ state, libraryPhase }: RunView): boolean {
-  return state === ASKING || libraryPhase === ASKING
 }
 
 /** Whether the run goes on by itself, and the chat has nothing to do. */
@@ -58,11 +52,11 @@ function isBusy({ state, nextActions, cleanupError }: RunView): boolean {
  * Waits until a run has something for the chat: a pause, its end, a page that is ready, a stop that failed, or a question the editor asks the learner.
  *
  * Why it exists: a chat waits with a `sleep` command of a length it guesses. The run then stands at a pause nobody explains, or, when the chat sends the command and its next read together, the read answers what was so before the wait and the chat ends its turn although the run goes on (Claude Code, 2026-12-24).
- * Called by `codebook_read_resource` with `waitSeconds`, before the run is read. A build that begins or a program that starts is no news. A question is news once for each chat: its next read waits until it is answered and something came of it.
+ * Called by `codebook_read_resource` before the run is read. A build that begins or a program that starts is no news. A question is news once for each chat, whether it heard of it from a waiting read or from one that did not wait: its next read waits until it is answered and something came of it. A chat that was sent back at once asked the learner a second time, in the chat.
  *
  * @param service - Knows the run.
  * @param uri - The resource the chat reads; anything but a run is not waited for.
- * @param options.waitSeconds - The longest wait.
+ * @param options.waitSeconds - The longest wait; 0 for a read that answers at once and only tells of an open question.
  * @param options.signal - Ends the wait when the chat takes its request back.
  * @param options.reader - The chat's connection: two chats that wait on one run are both told about its question.
  * @returns Once there is news or the time is over; at once when the run is not busy.
@@ -87,7 +81,7 @@ export async function waitForRunNews(
     const view: RunView = service.state(record)
     // Nobody hears the answer to a request that was taken back, so it tells nothing.
     if (signal.aborted) return
-    const isAsked = isAsking(view)
+    const isAsked = view.whileAsking !== undefined
     const isNews = isAsked ? !told.has(record) : !isBusy(view)
     if (isAsked) told.add(record)
     else told.delete(record)

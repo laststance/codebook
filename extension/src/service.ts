@@ -89,6 +89,7 @@ import {
   BASH_SCRIPT_PROFILE,
   BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   SWIFT_TEST_PROFILE,
+  WHILE_EDITOR_ASKS,
 } from './constants'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
@@ -482,6 +483,8 @@ interface NodeServerRecordState {
     signature: string
     result: Promise<NonNullable<StudyRecord['action']>['receipt']>
   }
+  /** Whether the editor asks the learner to confirm the request, or for the sign-in password. */
+  isAsking?: boolean
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The failures already written to the Output channel (by code), so one failure is written once. */
@@ -5584,6 +5587,25 @@ export class StudyService {
     )
   }
 
+  /**
+   * Says that the editor waits for the learner's answer, and how the chat waits for it.
+   * Called by {@link StudyService.state}; {@link waitForRunNews} takes the sentence for the sign of an open question.
+   * @param record - The run.
+   * @param shown - Its state, and the phase of a library's build: both read `confirming` while a start waits for the learner.
+   * @returns `whileAsking`, or nothing.
+   * @example this.openQuestionOf(record, { state: 'confirming' }).whileAsking // => 'The editor asks the learner now. …'
+   */
+  private openQuestionOf(
+    record: StudyRecord,
+    { state, libraryPhase }: { state: string; libraryPhase?: string },
+  ): { whileAsking?: string } {
+    const isAsking =
+      [state, libraryPhase].includes('confirming') ||
+      record.operationAsk !== undefined ||
+      record.nodeServer?.isAsking === true
+    return isAsking ? { whileAsking: WHILE_EDITOR_ASKS } : {}
+  }
+
   /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
   state(record: StudyRecord) {
     const { runtime, runtimeOutcome } = this.shownRuntimeOf(record)
@@ -6254,6 +6276,7 @@ export class StudyService {
         : material.terminalReference
     return {
       ...material,
+      ...this.openQuestionOf(record, material),
       // Project colliding terminal `captureHash` ONLY on the returned state view so `materialSignature` stays invariant across later secret registrations.
       terminalReference: projectedTerminalReference,
       // Present while the run lacks a learning summary: the step to save one while explain still accepts a new key, the spent budget once it does not; gone once an explanation with a learning summary is saved.
@@ -8971,6 +8994,7 @@ export class StudyService {
       let secret: string | undefined
       // The view reads awaiting-learner while the editor asks.
       if (signIn) run.setSignInAwaiting?.(true)
+      record.nodeServer.isAsking = true
       try {
         await this.confirmNodeServerRequest(record, declaration, signIn?.path)
         // The run can have stopped, failed or been paused while the learner read the modal.
@@ -8980,6 +9004,7 @@ export class StudyService {
           this.assertNodeServerRequestable(record, input.action)
         }
       } finally {
+        record.nodeServer.isAsking = false
         if (signIn) run.setSignInAwaiting?.(false)
       }
       if (signIn) await run.sendRequest(input.key, { secret })

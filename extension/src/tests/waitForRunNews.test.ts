@@ -11,9 +11,15 @@ const RUN =
 type RunView = {
   state: string
   nextActions?: string[]
-  libraryPhase?: string
+  whileAsking?: string
   cleanupError?: { code: string }
 }
+
+/** A run in one state; while it is `confirming`, the editor asks the learner. */
+const viewOf = (state: string): RunView =>
+  state === 'confirming'
+    ? { state, whileAsking: 'The editor asks the learner now.' }
+    : { state }
 
 /** A service whose run looks like the next of these each time it is looked at, and stays like the last. */
 function runThrough(...views: Array<string | RunView>) {
@@ -23,7 +29,7 @@ function runThrough(...views: Array<string | RunView>) {
     record: () => run,
     state: () => {
       const next = views[Math.min(seen.length, views.length - 1)] ?? ''
-      const view = typeof next === 'string' ? { state: next } : next
+      const view = typeof next === 'string' ? viewOf(next) : next
       seen.push(view)
       return view
     },
@@ -68,7 +74,7 @@ test('a waiting read ends when the editor asks the learner, and the next one whe
   )
   const library = runThrough('preparing', {
     state: 'preparing',
-    libraryPhase: 'confirming',
+    whileAsking: 'The editor asks the learner now.',
   })
 
   // Act
@@ -81,6 +87,31 @@ test('a waiting read ends when the editor asks the learner, and the next one whe
   assert.equal(looksUntilAsked, 1)
   assert.equal(swift.lastState(), 'failed')
   assert.equal(library.seen.length, 2)
+})
+
+// Protects from: a chat that asks the learner in the chat whether they chose Run once, because its second read came back at once with the open dialog it had just seen (Copilot Chat with MAI Code 2, 2026-12-25).
+test('a waiting read after one that did not wait and showed the open question answers once the learner decided', async () => {
+  // Arrange
+  const { service, seen, lastState } = runThrough(
+    'confirming',
+    'confirming',
+    'confirming',
+    'running',
+    'paused',
+  )
+
+  // Act
+  await waitForRunNews(service, RUN, {
+    ...wait,
+    waitSeconds: 0,
+    reader: service,
+  })
+  const looksOfTheFirstRead = seen.length
+  await waitForRunNews(service, RUN, { ...wait, reader: service })
+
+  // Assert
+  assert.equal(looksOfTheFirstRead, 1)
+  assert.equal(lastState(), 'paused')
 })
 
 // Protects from: a chat that never hears of the dialog because another chat, or its own request that was taken back, heard of it first.

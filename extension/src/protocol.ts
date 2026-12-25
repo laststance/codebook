@@ -326,14 +326,14 @@ function buildTextResourceToolResult(
  * Lets tool-only editor chats read the same guarded Codebook resources when they cannot call MCP resources directly; the handler of `codebook_read_resource`.
  * @param service - The service whose resources are read.
  * @param uri - A Codebook URI an earlier answer returned.
- * @param wait - How long the read of a run may wait for news, and for whom ({@link waitForRunNews}); without it the read answers at once.
+ * @param wait - How long the read of a run may wait for news, and for whom ({@link waitForRunNews}).
  * @returns
  * - An image: one image content, and the URI and type as structured content
  * - Text: the answer of {@link textResourceToolResult}
  * - A refused read: the domain error, marked as an error
  * @example
  * ```ts
- * await resourceToolResult(service, 'codebook://help/studies', undefined)
+ * await resourceToolResult(service, 'codebook://help/studies', { waitSeconds: 0, signal, reader: server })
  * ```
  */
 /** Matches a hash-pinned continuation page URI (`/pages/<64-hex-hash>/<offset>`). */
@@ -372,10 +372,10 @@ function assertFreshMaskedResource(
 async function resourceToolResult(
   service: StudyService,
   uri: string,
-  wait: Parameters<typeof waitForRunNews>[2] | undefined,
+  wait: Parameters<typeof waitForRunNews>[2],
 ): Promise<CallToolResult> {
   try {
-    if (wait) await waitForRunNews(service, uri, wait)
+    await waitForRunNews(service, uri, wait)
     let resource = await readResource(service, uri)
     if (isStaleMaskedResource(resource, service)) {
       if (PINNED_CONTINUATION_PAGE_URI.test(uri))
@@ -512,19 +512,17 @@ export function createProtocol(service: StudyService): McpServer {
           .max(RUN_NEWS_MAX_WAIT_SECONDS)
           .optional()
           .describe(
-            'Only for a runUri: answer once the run pauses, ends, is ready or asks the learner something, at the latest after this many seconds. A run that already does answers at once.',
+            'Only for a runUri: answer once the run pauses, ends, is ready or asks the learner something, at the latest after this many seconds. A run that already does answers at once; a question that your last read showed is waited for.',
           ),
       }),
       annotations: readOnly,
     },
-    ({ uri, waitSeconds }, extra) =>
-      resourceToolResult(
-        service,
-        uri,
-        waitSeconds === undefined
-          ? undefined
-          : { waitSeconds, signal: extra.signal, reader: server },
-      ),
+    ({ uri, waitSeconds = 0 }, extra) =>
+      resourceToolResult(service, uri, {
+        waitSeconds,
+        signal: extra.signal,
+        reader: server,
+      }),
   )
   server.registerTool(
     'codebook_presentation',
