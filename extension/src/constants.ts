@@ -1191,6 +1191,15 @@ export const SHOW_LEARNING_SUMMARY_COMMAND = 'codebook.showLearningSummary'
 export const LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE =
   'Open a replay from the Learning Library before showing its summary.'
 /**
+ * What the reader tells the learner when a run starts and the editor keeps tabs of the replay that made way for it.
+ * @param tabs - The tabs' titles in quotes.
+ * @example replayTabsKeptMessage(['"Captured-theme.ts"'])
+ */
+export const replayTabsKeptMessage = (tabs: readonly string[]): string =>
+  tabs.length === 1
+    ? `The editor kept a tab of the replay open: ${tabs[0]}. It does not belong to the new run; close it yourself.`
+    : `The editor kept tabs of the replay open: ${tabs.join(', ')}. They do not belong to the new run; close them yourself.`
+/**
  * What the reader tells the learner, once in an editor session, when it placed the Application pane in a new editor group of the only editor part without focusing any editor group, and nothing proved where the keyboard was: `workbench.action.newGroupAbove` gives the new group the keyboard only when the editor area or the page body had it (VS Code 1.140.0 `workbench.desktop.main.js` 990:31741, Cursor 17388:33629), and a chat view, the terminal or another view keeps it. The extension API reads the same for a file of the first group that had the keyboard without a fresh sign of the learner's hand ({@link LEARNER_SIGN_FRESH_MS}) and for a chat view beside it, and no command focuses a group or a pane only when the editor area has the keyboard short of adding or removing a group, so the sentence names both cases (Cycle 0046 row 614).
  * @example void showPlainNotice(vscode.window, 'information', APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE)
  */

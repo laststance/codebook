@@ -37,6 +37,31 @@ async function windowWithReplays() {
   }
 }
 
+/**
+ * Holds the reader at the progress it reads first while it opens, before it counts as open.
+ * @returns `entered` once the reader waits there, and what lets it go on.
+ */
+function holdNextProgressRead(harness: Harness): {
+  entered: Promise<void>
+  release(): void
+} {
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>((resolve) => {
+      enter = resolve
+    }),
+    held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+  const refreshProgress = harness.reader['refreshProgress'].bind(harness.reader)
+  harness.reader['refreshProgress'] = async (...args): Promise<void> => {
+    harness.reader['refreshProgress'] = refreshProgress
+    enter()
+    await held
+    return refreshProgress(...args)
+  }
+  return { entered, release }
+}
+
 /** Opens a replay from the Learning Library and moves the test replay to its second stop. */
 async function openReplay(harness: Harness, key: string): Promise<void> {
   await harness.reader.savedReplays.open(key)
@@ -88,6 +113,78 @@ for (const kind of ['browser replay', 'test replay'] as const)
       await harness.close()
     }
   })
+
+for (const kind of ['browser replay', 'test replay'] as const)
+  for (const run of ['a run without a page', 'a browser run'] as const)
+    // protects=a replay the learner opened a moment before the question goes on opening: its panes and its debug session then stand over the live run; fails_when=the start only looks at a reader that is open already
+    test(`${run} that starts while a ${kind} is still opening ends that opening`, async () => {
+      // Arrange
+      const { harness, keys } = await windowWithReplays()
+      try {
+        harness.letStartsOpenStudy()
+        const entry = holdNextProgressRead(harness)
+        const opening = harness.reader.savedReplays.open(keys[kind])
+        await entry.entered
+        const stateAtStart = harness.reader.presentationState().state
+
+        // Act
+        const start = harness.reader.makeWayForRun(run === 'a browser run')
+        entry.release()
+        await Promise.all([opening, start])
+        await harness.controller.settle()
+
+        // Assert
+        assert.equal(stateAtStart, 'closed')
+        const { state, reader } = harness.reader.presentationState()
+        assert.equal(harness.reader['showsReplay'](), false)
+        assert.deepEqual(
+          harness.historicalDebuggers.filter(({ available }) => available),
+          [],
+        )
+        if (run === 'a browser run') {
+          assert.equal(state, 'open')
+          assert.equal(reader.contentTab, 'live')
+        } else {
+          assert.equal(state, 'closed')
+          assert.deepEqual(columns(harness), [LEARNERS_TABS])
+        }
+      } finally {
+        await harness.close()
+      }
+    })
+
+// protects=a run starts over a replay that is only half closed, because the editor kept one of its tabs: the reader went on showing the replay beside the live output; fails_when=the refused tab ends the Close before the reader lets go of its panes, or nobody tells the learner of the tab
+test('a run ends the replay also when the editor keeps the tab of its recorded source, and says so', async () => {
+  // Arrange
+  const { harness, keys } = await windowWithReplays()
+  try {
+    await openReplay(harness, keys['test replay'])
+    const allowClose = harness.refuseCloseOfTabsShowing('Captured-')
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+    const columnsDuringRun = columns(harness)
+    allowClose()
+
+    // Assert
+    assert.equal(harness.reader.presentationState().state, 'closed')
+    assert.deepEqual(columnsDuringRun, [
+      [...LEARNERS_TABS, 'Captured-theme.ts'],
+    ])
+    assert.deepEqual(
+      harness.historicalDebuggers.map(({ available }) => available),
+      [false],
+    )
+    assert.deepEqual(
+      harness.warningDialogs.map(({ title }) => title),
+      [
+        'The editor kept a tab of the replay open: "Captured-theme.ts". It does not belong to the new run; close it yourself.',
+      ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
 
 // protects=the run that starts stops itself, because closing the Study stops the current run.
 test('closing a replay for a run leaves the current run alone', async () => {

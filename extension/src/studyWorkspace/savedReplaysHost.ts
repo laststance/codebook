@@ -20,6 +20,9 @@ export interface SavedReplaysHost {
   readonly unstoppedStudyId: StudyWorkspace['unstoppedStudyId']
   readonly describeFailure: StudyWorkspace['describeFailure']
   readonly publish: StudyWorkspace['publish']
+  /** The number of the latest replay entry; a choice that holds another one was overtaken. */
+  readonly replayEntryRequest: StudyWorkspace['replayEntryRequest']
+  readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
   readonly openLearningReplay: StudyWorkspace['openLearningReplay']
   readonly openNodeHistoryFromHost: StudyWorkspace['openNodeHistoryFromHost']
   readonly removeSavedStudy: StudyWorkspace['removeSavedStudy']
@@ -56,6 +59,10 @@ export function createSavedReplaysHost(
     get studyRemoval() {
       return workspace['studyRemoval']
     },
+    get replayEntryRequest() {
+      return workspace['replayEntryRequest']
+    },
+    supersedeReplayEntries: () => workspace['supersedeReplayEntries'](),
     initialize: (): Promise<void> => workspace['initialize'](),
     listNodeHistoryCatalog: (...args) =>
       workspace['listNodeHistoryCatalog'](...args),

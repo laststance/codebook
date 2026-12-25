@@ -40,6 +40,7 @@ export interface ReplayOpeningHost {
   readonly executeEditorCommand: StudyWorkspace['executeEditorCommand']
   readonly nodeHistoryCatalog: StudyWorkspace['nodeHistoryCatalog']
   readonly nodeServerHistoryCatalog: StudyWorkspace['nodeServerHistoryCatalog']
+  readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
   readonly nodeScriptHistoryCatalog: StudyWorkspace['nodeScriptHistoryCatalog']
   readonly nodeRustTestHistoryCatalog: StudyWorkspace['nodeRustTestHistoryCatalog']
   readonly nodeRustBinHistoryCatalog: StudyWorkspace['nodeRustBinHistoryCatalog']
@@ -47,10 +48,10 @@ export interface ReplayOpeningHost {
   readonly nodeBashScriptHistoryCatalog: StudyWorkspace['nodeBashScriptHistoryCatalog']
   readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
   readonly recordOfStudy: StudyWorkspace['recordOfStudy']
-  readonly supersedeNodeHistoryEntries: StudyWorkspace['supersedeNodeHistoryEntries']
-  readonly nodeHistoryEntryCancellation: StudyWorkspace['nodeHistoryEntryCancellation']
+  readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
+  readonly replayEntryCancellation: StudyWorkspace['replayEntryCancellation']
   readonly controlRefusals: StudyWorkspace['controlRefusals']
-  readonly nodeHistoryEntryRequest: StudyWorkspace['nodeHistoryEntryRequest']
+  readonly replayEntryRequest: StudyWorkspace['replayEntryRequest']
   readonly leaveEmptySummaryComposition: StudyWorkspace['leaveEmptySummaryComposition']
   readonly openNodeHistory: StudyWorkspace['openNodeHistory']
   readonly revision: StudyWorkspace['revision']
@@ -282,16 +283,16 @@ export function createReplayOpeningHost(
       return workspace['nodeExtensionHistoryCatalog']
     },
     recordOfStudy: (...args) => workspace['recordOfStudy'](...args),
-    supersedeNodeHistoryEntries: (...args) =>
-      workspace['supersedeNodeHistoryEntries'](...args),
-    get nodeHistoryEntryCancellation() {
-      return workspace['nodeHistoryEntryCancellation']
+    supersedeReplayEntries: (...args) =>
+      workspace['supersedeReplayEntries'](...args),
+    get replayEntryCancellation() {
+      return workspace['replayEntryCancellation']
     },
     get controlRefusals() {
       return workspace['controlRefusals']
     },
-    get nodeHistoryEntryRequest() {
-      return workspace['nodeHistoryEntryRequest']
+    get replayEntryRequest() {
+      return workspace['replayEntryRequest']
     },
     leaveEmptySummaryComposition: (...args): Promise<void> =>
       workspace['leaveEmptySummaryComposition'](...args),
@@ -335,6 +336,8 @@ export function createReplayOpeningHost(
       workspace['enterSummaryCompositionForReplay'](...args),
     returnCurrentSelection: (...args): Promise<void> =>
       workspace['returnCurrentSelection'](...args),
+    nodeHistoryCatalogFor: (...args) =>
+      workspace['nodeHistoryCatalogFor'](...args),
     replayOpenDiagnosticIdentity: (...args) =>
       workspace['replayOpenDiagnosticIdentity'](...args),
     get summaryComposition() {

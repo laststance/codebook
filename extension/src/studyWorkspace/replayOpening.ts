@@ -22,9 +22,11 @@ import {
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
-import type {
-  NodeHistoryProfile,
-  ResolvedNodeHistory,
+import {
+  isNodeHistoryProfile,
+  NODE_HISTORY_PROFILES,
+  type NodeHistoryProfile,
+  type ResolvedNodeHistory,
 } from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
@@ -152,43 +154,44 @@ const REPLAY_OPEN_IDENTITIES = [
   {
     surface: 'open:server-replay',
     profile: NODE_SERVER_PROFILE,
-    catalog: 'nodeServerHistoryCatalog',
   },
   {
     surface: 'open:script-replay',
     profile: NODE_SCRIPT_PROFILE,
-    catalog: 'nodeScriptHistoryCatalog',
   },
   {
     surface: 'open:rust-test-replay',
     profile: RUST_TEST_PROFILE,
-    catalog: 'nodeRustTestHistoryCatalog',
   },
   {
     surface: 'open:rust-bin-replay',
     profile: RUST_BIN_PROFILE,
-    catalog: 'nodeRustBinHistoryCatalog',
   },
   {
     surface: 'open:swift-test-replay',
     profile: SWIFT_TEST_PROFILE,
-    catalog: 'nodeSwiftTestHistoryCatalog',
   },
   {
     surface: 'open:bash-script-replay',
     profile: BASH_SCRIPT_PROFILE,
-    catalog: 'nodeBashScriptHistoryCatalog',
   },
   {
     surface: 'open:extension-replay',
     profile: CHROME_EXTENSION_PROFILE,
-    catalog: 'nodeExtensionHistoryCatalog',
   },
 ] as const satisfies readonly {
   surface: string
   profile: string
-  catalog: keyof ReplayOpeningHost
 }[]
+
+/** The same for a test replay, and for a replay nothing here knows. */
+const TEST_REPLAY_OPEN_IDENTITY = {
+  surface: 'open:test-replay',
+  profile: NODE_TEST_PROFILE,
+} as const
+
+/** Which of the saved studies that may share an id is meant: a browser study, or the history of one profile. */
+export type SavedStudyProfile = 'browser' | NodeHistoryProfile
 
 /**
  * The surface and profile of the Output › Codebook entry a failed replay open writes.
@@ -197,7 +200,7 @@ const REPLAY_OPEN_IDENTITIES = [
  */
 export type ReplayOpenDiagnosticIdentity =
   | Pick<(typeof REPLAY_OPEN_IDENTITIES)[number], 'surface' | 'profile'>
-  | { surface: 'open:test-replay'; profile: typeof NODE_TEST_PROFILE }
+  | typeof TEST_REPLAY_OPEN_IDENTITY
 
 /** Who asked for the open that a recording load serves, by its study: the Wiki's evidence open (`repository`), an agent's open (`forAgent`) or the learner's own (`study`, not for an agent); {@link ReplayOpening.loadPlayback} keeps it for the loads that restart that open. */
 interface LoadOrigin {
@@ -231,6 +234,8 @@ export class ReplayOpening {
   /** Settles when the test replay entry in front has entered its composition: entries take turns there, so two entries never run {@link open} at once (one would be refused as busy and leave no replay shown). */
   private nodeHistoryEntryTurn: Promise<void> = Promise.resolve()
 
+  /** How many of the learner's browser replay entries ({@link openLearningReplay}) have not ended yet; {@link isEntryUnderWay} reads it. */
+  private browserEntriesInProgress = 0
   /** How many test replay entries ({@link openNodeHistoryFromHost}) have not ended yet, from the turn they wait for to their open's end; the held-back replay is released when the last one ends. */
   private nodeHistoryEntriesInProgress = 0
 
@@ -626,7 +631,10 @@ export class ReplayOpening {
    *
    * A run's Application lease that took the pane while the load still ran in the closed Study cancels the load: the live run wins the one pane ({@link REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE}, Cycle 0162 ship review pass 3, decision D5), and that is told as a refused open is.
    *
+   * The entry takes its number before its first wait ({@link StudyWorkspace.supersedeReplayEntries}): a newer entry, a Return, a Close or a run that starts ends it quietly, and a load that shows nothing yet is cancelled with it.
+   *
    * @param studyId - The saved study whose recording the entry names, or a test replay's study id.
+   * @param profile - Which of the saved studies that share the id is meant; {@link profileOfStudy} finds it for the entries that name only a run of this window.
    * @returns
    * - `'yielded-to-live-run'` once a run's Application lease cancelled the load and the notification was shown
    * - `undefined` once the recording is presented and its study's selection written to the ledger, its load failed and the notification was shown, another recording took its place, or the bound passed (a ledger write still pending then goes on in the background); for a test replay, once it is shown, the learner declined to close a browser replay, or its failure was told
@@ -635,23 +643,61 @@ export class ReplayOpening {
    */
   async openLearningReplay(
     studyId: string,
+    profile: SavedStudyProfile | undefined = this.profileOfStudy(studyId),
   ): Promise<'yielded-to-live-run' | undefined> {
     // A test replay opens in its summary composition through its own entry, not through the browser replay's controller (Cycle 0051, DS-A).
-    if (this.isTestReplayStudy(studyId)) {
-      await this.host.openNodeHistoryFromHost(studyId)
+    if (profile && profile !== 'browser') {
+      await this.host.openNodeHistoryFromHost(studyId, undefined, profile)
       return undefined
     }
+    const entry = this.host.supersedeReplayEntries(),
+      overtaken = this.host.replayEntryCancellation.signal
+    /** Ends a load that shows nothing yet; a recording that is shown already is left as a newer entry finds it. */
+    const cancelLoad = (): void => {
+      const playback = this.host.playback
+      if (
+        !this.host.recordingActive &&
+        playback?.state().studyId === studyId &&
+        playback.state().readiness === 'loading'
+      )
+        playback.leave()
+    }
+    overtaken.addEventListener('abort', cancelLoad, { once: true })
+    this.browserEntriesInProgress++
+    try {
+      return await this.openBrowserReplay(studyId, entry, overtaken)
+    } finally {
+      this.browserEntriesInProgress--
+      overtaken.removeEventListener('abort', cancelLoad)
+    }
+  }
+
+  /**
+   * Opens a browser replay for one entry and tells its failure; the rest of {@link openLearningReplay}.
+   * @param studyId - The saved study.
+   * @param entry - The entry's number ({@link StudyWorkspace.replayEntryRequest}).
+   * @param overtaken - Aborts once the entry is overtaken.
+   * @returns What {@link openLearningReplay} answers.
+   * @throws Whatever {@link openRecording} throws before the load is admitted.
+   * @example return await this.openBrowserReplay(studyId, entry, overtaken)
+   */
+  private async openBrowserReplay(
+    studyId: string,
+    entry: number,
+    overtaken: AbortSignal,
+  ): Promise<'yielded-to-live-run' | undefined> {
     this.standingSummaryRefusal = undefined
     // One deadline for the whole command, decided here: the wait for a standing load inside the open and the check of its result below both get what is left of it, so a load that outlasts the first wait is not waited for again.
     const resultWaitEndsAtMs = performance.now() + OPEN_REPLAY_RESULT_WAIT_MS
     try {
       await this.host.openRecording(
         studyId,
-        undefined,
+        overtaken,
         'study',
         resultWaitEndsAtMs,
       )
     } catch (error) {
+      if (entry !== this.host.replayEntryRequest) return undefined
       // The replay is shown already; only its summary waited in vain for the work window, which the learner is told as a refused load is (the README's Open replay promise). Every other refusal reaches the command as before.
       if (error !== this.standingSummaryRefusal) throw error
       this.standingSummaryRefusal = undefined
@@ -688,7 +734,8 @@ export class ReplayOpening {
       return undefined
     // A learner's preview tab that blocks the open is answered with a choice and a retry, not a toast (F158).
     const answer = await this.resolveForeignPreviewRefusal(state.reason)
-    if (answer === 'retry') return this.host.openLearningReplay(studyId)
+    if (answer === 'retry')
+      return this.host.openLearningReplay(studyId, 'browser')
     this.tellRefusedOpen(studyId, state.reason, answer === 'told')
     return undefined
   }
@@ -817,48 +864,31 @@ export class ReplayOpening {
   }
 
   /**
-   * Says whether a study id names a test replay: a test history the last refresh listed, or a node-test run of this window's service; read by {@link openLearningReplay}.
-   * @param studyId - The study id the status item or a command names.
-   * @returns `true` for a test replay.
-   * @example this.isTestReplayStudy(studyId) // => true for a sealed test history
+   * Finds which saved study an id names for an entry that carries no profile: the status item and a Save's notice name a run of this window, whose profile tells it, also before the catalog lists the run.
+   * @param studyId - The study id.
+   * @returns The run's profile, else the one whose catalog lists the id; `undefined` for an id nothing here knows, which opens as a browser replay.
+   * @example this.profileOfStudy(studyId) // => 'rust-test'
    */
-  private isTestReplayStudy(studyId: string): boolean {
+  private profileOfStudy(studyId: string): SavedStudyProfile | undefined {
+    const profile = this.host.recordOfStudy(studyId)?.profile
+    if (profile !== undefined)
+      return isNodeHistoryProfile(profile) ? profile : 'browser'
+    return NODE_HISTORY_PROFILES.find((candidate) =>
+      this.host
+        .nodeHistoryCatalogFor(candidate)
+        .some((history) => history.studyId === studyId),
+    )
+  }
+
+  /**
+   * Says whether a replay is still opening for the learner's click or an agent's request; asked when a run starts, which ends it ({@link StudyWorkspace.makeWayForRun}).
+   * @example this.isEntryUnderWay() // => true while the reader of a replay still arranges its panes
+   */
+  isEntryUnderWay(): boolean {
     return (
-      this.host.nodeHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeServerHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeScriptHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeRustTestHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeRustBinHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeSwiftTestHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeBashScriptHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.nodeExtensionHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      // A node-server, script, Rust test, Rust binary or extension run just saved is a replay before the catalog lists it, never an ordinary recording.
-      [
-        NODE_TEST_PROFILE,
-        NODE_SERVER_PROFILE,
-        NODE_SCRIPT_PROFILE,
-        RUST_TEST_PROFILE,
-        RUST_BIN_PROFILE,
-        SWIFT_TEST_PROFILE,
-        BASH_SCRIPT_PROFILE,
-        CHROME_EXTENSION_PROFILE,
-      ].some((profile) => this.host.recordOfStudy(studyId)?.profile === profile)
+      this.nodeHistoryEntriesInProgress > 0 ||
+      this.browserEntriesInProgress > 0 ||
+      this.host.playback?.state().readiness === 'loading'
     )
   }
 
@@ -867,16 +897,17 @@ export class ReplayOpening {
    * During a browser replay the learner is told that one replay shows at a time and may close it first (DS10). A failed open raises the load-failure notification with Show details and writes one Output › Codebook entry; a reader the open left in the summary composition with no replay shown goes back to the Study composition, so the Study pane stands open on Saved studies (X4, DS-G).
    * @param studyId - The test replay's study id.
    * @param revision - The reader revision a Saved studies choice belongs to, which a newer revision supersedes; omitted for the status item, whose open takes the revision current after the summary composition was entered (and a browser replay closed).
+   * @param profile - The profile of the replay, which every step and the failure's words keep: another replay may share the id. Omitted, {@link profileOfStudy} finds it.
    * @returns Once the replay is shown, the learner declined to close a browser replay, or the failure was told.
-   * @example await workspace.openNodeHistoryFromHost(studyId)
+   * @example await workspace.openNodeHistoryFromHost(studyId, undefined, 'rust-test')
    */
   async openNodeHistoryFromHost(
     studyId: string,
     revision?: number,
-    profile?: NodeHistoryProfile,
+    profile = this.profileOfHistory(studyId),
   ): Promise<void> {
-    const entry = this.host.supersedeNodeHistoryEntries(),
-      overtaken = this.host.nodeHistoryEntryCancellation.signal
+    const entry = this.host.supersedeReplayEntries(),
+      overtaken = this.host.replayEntryCancellation.signal
     this.nodeHistoryEntriesInProgress++
     // A control refused while this open is under way is newer than the open and keeps its line.
     const refusalsBefore = this.host.controlRefusals
@@ -891,7 +922,12 @@ export class ReplayOpening {
       let entered = false
       try {
         await previousTurn
-        entered = await this.enterCompositionForEntry(studyId, entry, overtaken)
+        entered = await this.enterCompositionForEntry(
+          studyId,
+          profile,
+          entry,
+          overtaken,
+        )
       } finally {
         this.nodeHistoryEntriesUnderWay--
         releaseTurn()
@@ -899,13 +935,13 @@ export class ReplayOpening {
       if (!entered) {
         // The last superseded entry to end leaves the summary composition an earlier one built, when no entry is under way to fill it: a Return or a Close superseded them all (Cycle 0052 task 12).
         if (
-          entry !== this.host.nodeHistoryEntryRequest &&
+          entry !== this.host.replayEntryRequest &&
           this.nodeHistoryEntriesUnderWay === 0
         )
           await this.host.leaveEmptySummaryComposition()
         return
       }
-      if (entry !== this.host.nodeHistoryEntryRequest) return
+      if (entry !== this.host.replayEntryRequest) return
       const outcome = await this.host.openNodeHistory(
         studyId,
         revision ?? this.host.revision,
@@ -929,8 +965,11 @@ export class ReplayOpening {
         return
       }
       if (
-        (await this.answerFailedTestReplayOpen(studyId, outcome.error)) ===
-        'retry'
+        (await this.answerFailedTestReplayOpen(
+          studyId,
+          profile,
+          outcome.error,
+        )) === 'retry'
       )
         return this.host.openNodeHistoryFromHost(studyId, undefined, profile)
     } finally {
@@ -961,25 +1000,27 @@ export class ReplayOpening {
   /**
    * Brings a test replay entry into the summary composition in its turn: a browser replay is closed first when the learner agrees, and a refused entry is told like a failed open (F382, F384); called by {@link openNodeHistoryFromHost} while the entry holds its turn.
    * @param studyId - The test replay's study id.
-   * @param entry - The entry's ticket ({@link nodeHistoryEntryRequest}).
-   * @param overtaken - Aborts when a newer entry, a Return or a Close supersedes the ticket ({@link nodeHistoryEntryCancellation}).
+   * @param profile - Its profile.
+   * @param entry - The entry's ticket ({@link replayEntryRequest}).
+   * @param overtaken - Aborts when a newer entry, a Return or a Close supersedes the ticket ({@link replayEntryCancellation}).
    * @returns `true` when the entry stands in the composition and is still the latest; `false` when a newer entry took over, the browser replay stays open, or the failure was told.
-   * @example if (!(await this.enterCompositionForEntry(studyId, entry, overtaken))) return
+   * @example if (!(await this.enterCompositionForEntry(studyId, profile, entry, overtaken))) return
    */
   private async enterCompositionForEntry(
     studyId: string,
+    profile: NodeHistoryProfile | undefined,
     entry: number,
     overtaken: AbortSignal,
   ): Promise<boolean> {
-    if (entry !== this.host.nodeHistoryEntryRequest) return false
+    if (entry !== this.host.replayEntryRequest) return false
     // The learner's test replay supersedes a saved study that waits for the hidden editor area: the slot tabs that waited with it close now, before its own slot shows, so its tab is never closed as an earlier one's and a failed open leaves none behind (Cycle 0052 task 15).
     this.host.studyAwaitingEditorArea = undefined
     await this.host.closeSlotTabsAwaitingArea()
     // A Close, a Return or a newer entry during the slot close owns the reader now: this entry asks nothing more (Cycle 0052 task 35).
-    if (entry !== this.host.nodeHistoryEntryRequest) return false
+    if (entry !== this.host.replayEntryRequest) return false
     if (!(await this.closeBrowserReplayForTestReplay(entry, overtaken)))
       return false
-    if (entry !== this.host.nodeHistoryEntryRequest) return false
+    if (entry !== this.host.replayEntryRequest) return false
     try {
       await this.host.enterSummaryCompositionForReplay(
         studyId,
@@ -988,7 +1029,7 @@ export class ReplayOpening {
       )
     } catch (error) {
       // A newer entry answers for the learner now; an entry whose focus wait its supersession aborted ends here quietly too.
-      if (entry !== this.host.nodeHistoryEntryRequest) return false
+      if (entry !== this.host.replayEntryRequest) return false
       // A refused entry is told like a failed replay open: one Output › Codebook entry and the notification, never a bare command failure (F382, F384).
       // A refusal for a main editor that reported no keyboard focus is not followed by a reopen: the reopen would meet the same guard, wait five seconds again and log the same entry a second time (Cycle 0060, N60). The composition is dropped without a measurement instead.
       if (error instanceof UnreportedEditorFocusError)
@@ -996,20 +1037,21 @@ export class ReplayOpening {
       else await this.host.leaveEmptySummaryComposition()
       this.tellTestReplayOpenFailure(
         studyId,
+        profile,
         error,
         sanitizeCause(error, this.host.privateRoots()),
       )
       return false
     }
-    return entry === this.host.nodeHistoryEntryRequest
+    return entry === this.host.replayEntryRequest
   }
 
   /**
    * Answers a test replay entry made during a browser replay: one replay shows at a time, so the learner is told so and may close the browser replay first (DS10); called by {@link enterCompositionForEntry}.
    * The notice is not modal: the browser replay it names is closed only while it is still the one shown and the entry is still the latest, so an answer never closes a replay opened after the notice.
    * The entry stops waiting for the answer once a newer entry, a Return or a Close overtakes it, so an unanswered notice never holds the next entry's turn; the notice stays on screen, and its later answer closes nothing (Cycle 0052 task 11).
-   * @param entry - The entry's ticket ({@link nodeHistoryEntryRequest}).
-   * @param overtaken - Aborts when the ticket is superseded ({@link nodeHistoryEntryCancellation}).
+   * @param entry - The entry's ticket ({@link replayEntryRequest}).
+   * @param overtaken - Aborts when the ticket is superseded ({@link replayEntryCancellation}).
    * @returns `true` when no browser replay is open, or the learner closed the one named; `false` when it stays open or another replay or entry took over.
    * @example if (!(await this.closeBrowserReplayForTestReplay(entry, overtaken))) return false
    */
@@ -1038,7 +1080,7 @@ export class ReplayOpening {
     })
     if (
       action !== NODE_LEARNING_SAVE_ACTION.closeBrowserReplay ||
-      entry !== this.host.nodeHistoryEntryRequest ||
+      entry !== this.host.replayEntryRequest ||
       !this.host.browserReplayShown() ||
       this.host.selection.studyId !== studyId ||
       this.host.playback?.state().revision !== revision
@@ -1051,12 +1093,14 @@ export class ReplayOpening {
   /**
    * Answers a test replay open that failed: a learner's preview tab that blocked it gets its choice and a retry (F158), in the composition the open met it in; otherwise the empty summary composition is left and the failure is told once (DS-G), or only recorded when Keep Tab Open has told it already (F407). Called by {@link openNodeHistoryFromHost}.
    * @param studyId - The test replay's study id.
+   * @param profile - Its profile.
    * @param error - What the open threw.
    * @returns `retry` when the learner chose a way out of a blocking preview; `told` once the failure is answered.
-   * @example if ((await this.answerFailedTestReplayOpen(studyId, outcome.error)) === 'retry') return this.openNodeHistoryFromHost(studyId)
+   * @example if ((await this.answerFailedTestReplayOpen(studyId, profile, outcome.error)) === 'retry') return this.openNodeHistoryFromHost(studyId, undefined, profile)
    */
   private async answerFailedTestReplayOpen(
     studyId: string,
+    profile: NodeHistoryProfile | undefined,
     error: unknown,
   ): Promise<'retry' | 'told'> {
     const cause = sanitizeCause(error, this.host.privateRoots())
@@ -1068,11 +1112,11 @@ export class ReplayOpening {
     // The keep-open refusal has told the learner already, so no second notification follows; the refusal is still recorded once in Output › Codebook, where other open refusals are, so a later take can tell why the replay did not open (F407).
     if (answer === 'told')
       this.host.diagnostics?.log({
-        ...this.host.replayOpenDiagnosticIdentity(studyId),
+        ...this.host.replayOpenDiagnosticIdentity(studyId, profile),
         studyId,
         cause,
       })
-    else this.tellTestReplayOpenFailure(studyId, error, cause)
+    else this.tellTestReplayOpenFailure(studyId, profile, error, cause)
     return 'told'
   }
 
@@ -1082,7 +1126,7 @@ export class ReplayOpening {
    * A closed reader keeps the replay it showed for the next Open Study Workspace ({@link close}); an entry for another replay holds that selection back ({@link heldBackReplay}) before {@link open} publishes, so the Learning summary never draws the closed reader's replay (its title, result and stop) while the chosen one opens, and a refused entry leaves it selected for the next Open Study Workspace (Cycle 0056 task 32). An entry for the same replay keeps it and shows it at once.
    * @throws What {@link open} throws; the caller tells it.
    * @param studyId - The test replay's study id.
-   * @param entry - The entry's ticket ({@link nodeHistoryEntryRequest}); an entry a newer one or a Return overtook while it waited for the work window reveals nothing.
+   * @param entry - The entry's ticket ({@link replayEntryRequest}); an entry a newer one or a Return overtook while it waited for the work window reveals nothing.
    * @param overtaken - Aborts the waits for the work window and for the Learning summary view, in a standing composition and in {@link open}, when a newer entry, a Return or a Close supersedes the ticket, so the next entry's turn is not held for their bounds (Cycle 0052 tasks 40, 44 and 45).
    * @throws The abort's reason when the wait is overtaken; the caller ends quietly for a superseded ticket.
    * @example await this.enterSummaryCompositionForReplay(studyId, entry, overtaken)
@@ -1100,7 +1144,7 @@ export class ReplayOpening {
     ) {
       // The composition stands already, but the learner may have hidden the summary and the bottom panel: the entry shows them again, so Open replay never ends with no visible replay (Cycle 0052 task 14). The reveal waits for the work window as open()'s does, and an entry overtaken meanwhile reveals nothing.
       await this.host.waitForRecordingWindow(overtaken, this.host.lifetime)
-      if (entry !== this.host.nodeHistoryEntryRequest) return
+      if (entry !== this.host.replayEntryRequest) return
       // The reveal's wait for the summary view ends too when the entry is overtaken (Cycle 0052 task 45). It is the learner's own replay entry, so it may give the summary its own tab.
       await this.host.showLearningSummary(overtaken, true, false, false, true)
       return
@@ -1144,76 +1188,65 @@ export class ReplayOpening {
   }
 
   /**
-   * Names the Output › Codebook entry's surface and profile for a replay that did not open, from the catalogs, as the failure notification's wording does; called by {@link tellTestReplayOpenFailure} and {@link answerFailedTestReplayOpen}.
+   * Names the Output › Codebook entry's surface and profile for a replay that did not open; called by {@link tellTestReplayOpenFailure} and {@link answerFailedTestReplayOpen}.
    * @param studyId - The replay's study id.
-   * @returns The first of {@link REPLAY_OPEN_IDENTITIES} whose catalog lists the replay or whose profile is this window's run of it (`open:server-replay` with `node-server`, then the script, Rust test and Extension replays); `open:test-replay` with `node-test` for a listed test replay and otherwise.
-   * @example this.replayOpenDiagnosticIdentity(studyId) // => { surface: 'open:server-replay', profile: 'node-server' }
+   * @param profile - Its profile; omitted, {@link profileOfStudy} finds it.
+   * @returns The one of {@link REPLAY_OPEN_IDENTITIES} with that profile (`open:server-replay` with `node-server`); `open:test-replay` with `node-test` for a test replay and for a replay nothing here knows.
+   * @example this.replayOpenDiagnosticIdentity(studyId, 'node-server') // => { surface: 'open:server-replay', profile: 'node-server' }
    */
-  replayOpenDiagnosticIdentity(studyId: string): ReplayOpenDiagnosticIdentity {
-    const isListedTest = this.host.nodeHistoryCatalog.some(
-      (history) => history.studyId === studyId,
+  replayOpenDiagnosticIdentity(
+    studyId: string,
+    profile: NodeHistoryProfile | undefined = this.profileOfHistory(studyId),
+  ): ReplayOpenDiagnosticIdentity {
+    return (
+      REPLAY_OPEN_IDENTITIES.find((identity) => identity.profile === profile) ??
+      TEST_REPLAY_OPEN_IDENTITY
     )
-    // A listed test replay is one; any other replay, listed or just saved by this window, is logged as its own surface, never as a test replay.
-    const identity = isListedTest
-      ? undefined
-      : REPLAY_OPEN_IDENTITIES.find(
-          ({ profile, catalog }) =>
-            this.host[catalog].some((history) => history.studyId === studyId) ||
-            this.host.recordOfStudy(studyId)?.profile === profile,
-        )
-    return identity
-      ? { surface: identity.surface, profile: identity.profile }
-      : { surface: 'open:test-replay', profile: NODE_TEST_PROFILE }
   }
 
-  /** Whether the study is an Extension replay, listed or just saved by this window; worded as one in an open-failure notice. @example this.isExtensionReplay(studyId) // => true */
-  private isExtensionReplay(studyId: string): boolean {
-    return (
-      this.host.nodeExtensionHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-      this.host.recordOfStudy(studyId)?.profile === CHROME_EXTENSION_PROFILE
-    )
+  /** Gives the history profile {@link profileOfStudy} finds for an id; `undefined` for a browser study and an id nothing here knows. @example this.profileOfHistory(studyId) // => 'bash-script' */
+  private profileOfHistory(studyId: string): NodeHistoryProfile | undefined {
+    const profile = this.profileOfStudy(studyId)
+    return profile === 'browser' ? undefined : profile
   }
 
   /**
    * Names a replay that did not open for the failure notification, as Saved studies names it: a test by its file and titles, any other replay by its saved title or question; the study id when no catalog lists it.
    * @param studyId - The replay's study id.
+   * @param profile - Its profile.
    * @returns The name the notification quotes.
-   * @example this.replayOpenFailureTitle(studyId) // => 'Creating an item'
+   * @example this.replayOpenFailureTitle(studyId, 'node-server') // => 'Creating an item'
    */
-  private replayOpenFailureTitle(studyId: string): string {
-    const test = this.host.nodeHistoryCatalog.find(
-      (history) => history.studyId === studyId,
-    )
-    if (test) return [test.testFile, ...(test.testTitles ?? [])].join(' › ')
-    const titled = [
-      ...this.host.nodeServerHistoryCatalog,
-      ...this.host.nodeScriptHistoryCatalog,
-      ...this.host.nodeRustTestHistoryCatalog,
-      ...this.host.nodeRustBinHistoryCatalog,
-      ...this.host.nodeSwiftTestHistoryCatalog,
-      ...this.host.nodeBashScriptHistoryCatalog,
-      ...this.host.nodeExtensionHistoryCatalog,
-    ].find((history) => history.studyId === studyId)
-    return titled ? (titled.title ?? titled.question) : studyId
+  private replayOpenFailureTitle(
+    studyId: string,
+    profile: NodeHistoryProfile,
+  ): string {
+    const history = this.host
+      .nodeHistoryCatalogFor(profile)
+      .find((candidate) => candidate.studyId === studyId)
+    if (!history) return studyId
+    return history.profile === 'node-test'
+      ? [history.testFile, ...(history.testTitles ?? [])].join(' › ')
+      : (history.title ?? history.question)
   }
 
   /**
    * Tells the learner that a test replay did not open: one Output › Codebook entry, written before this returns, and the load-failure notification, whose Show details button opens the channel; called by {@link openNodeHistoryFromHost} and {@link enterCompositionForEntry}.
    * The notification's answer is never awaited: an error notification stays on screen until the learner answers it, and the entry that raised it holds the next entry's turn, so waiting would leave every later choice with no notice and no Output entry (N55-F4, Cycle 0056 task 17). The answer opens the channel whenever it comes.
    * @param studyId - The test replay's study id.
+   * @param profile - Its profile.
    * @param error - What the open threw.
    * @param cause - The sanitized cause of that error.
-   * @example this.tellTestReplayOpenFailure(studyId, outcome.error, cause)
+   * @example this.tellTestReplayOpenFailure(studyId, profile, outcome.error, cause)
    */
   private tellTestReplayOpenFailure(
     studyId: string,
+    profile: NodeHistoryProfile | undefined,
     error: unknown,
     cause: string,
   ): void {
     const stack = sanitizedStack(error, this.host.privateRoots())
-    const identity = this.host.replayOpenDiagnosticIdentity(studyId)
+    const identity = this.host.replayOpenDiagnosticIdentity(studyId, profile)
     this.host.diagnostics?.log({
       ...identity,
       studyId,
@@ -1223,12 +1256,10 @@ export class ReplayOpening {
     const failure = describeNodeLearningSave({
       kind: 'open-failed',
       // A server, script, Rust test or Extension replay that cannot open is worded as one, never as a test replay, also before Saved studies lists it.
-      ...(identity.profile !== NODE_TEST_PROFILE
-        ? { profile: identity.profile }
-        : this.isExtensionReplay(studyId)
-          ? { profile: CHROME_EXTENSION_PROFILE }
-          : {}),
-      title: this.replayOpenFailureTitle(studyId),
+      ...(identity.profile === NODE_TEST_PROFILE
+        ? {}
+        : { profile: identity.profile }),
+      title: this.replayOpenFailureTitle(studyId, identity.profile),
       cause,
     })
     // The answer is handled whenever it arrives, outside every entry's turn.

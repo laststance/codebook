@@ -643,3 +643,81 @@ test('a browser replay opened for the first time stands at its first stop with i
     await harness.close()
   }
 })
+
+// protects=a replay the learner chose first opens over the one they chose last, because the storage answered the first choice later.
+test('of two replays chosen one after the other the last one opens, also when the storage answers the first choice later', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const store = harness.service.nodeHistoryStore!
+    const first = await saveTwoStopNodeHistory(store, ['first'])
+    const last = await saveTwoStopNodeHistory(store, ['last'])
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    const answers: (() => void)[] = []
+    const listCatalog = harness.reader['listNodeHistoryCatalog'].bind(
+      harness.reader,
+    )
+    harness.reader['listNodeHistoryCatalog'] = async (repository) => {
+      await new Promise<void>((resolve) => answers.push(resolve))
+      return listCatalog(repository)
+    }
+
+    // Act
+    const opening = [first, last].map(({ studyId }) =>
+      harness.reader.savedReplays.open(`node-test:${studyId}`),
+    )
+    await waitUntil(() => answers.length === 2, 'both choices to read')
+    harness.reader['listNodeHistoryCatalog'] = listCatalog
+    answers[1]!()
+    await opening[1]
+    answers[0]!()
+    await opening[0]
+
+    // Assert
+    assert.equal(
+      harness.reader['selectedNodeHistory']?.header.studyId,
+      last.studyId,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a browser replay whose id a test replay shares opens the test replay.
+test('of a browser replay and a test replay with one id each opens from its own row', async () => {
+  // Arrange
+  const harness = await recordedReaderHarness()
+  try {
+    await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+      ['same id'],
+      false,
+      harness.studyId,
+    )
+    harness.acknowledgeContext()
+    await harness.reader.close()
+
+    // Act
+    harness.controller.leave()
+    await harness.reader['returnCurrentSelection']()
+    await harness.reader.savedReplays.open(`node-test:${harness.studyId}`)
+    const afterTestRow = {
+      isBrowserReplay: harness.reader['browserReplayShown'](),
+      testReplay: harness.reader['selectedNodeHistory']?.header.studyId,
+    }
+    await harness.reader.close()
+    await harness.reader.savedReplays.open(`browser:${harness.studyId}`)
+    await harness.controller.settle()
+
+    // Assert
+    assert.deepEqual(afterTestRow, {
+      isBrowserReplay: false,
+      testReplay: harness.studyId,
+    })
+    assert.equal(harness.reader['browserReplayShown'](), true)
+    assert.equal(harness.reader['selectedNodeHistory'], undefined)
+  } finally {
+    await harness.close()
+  }
+})

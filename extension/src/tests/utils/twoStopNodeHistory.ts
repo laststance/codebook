@@ -19,6 +19,7 @@ export function lastView(
  * @param store - The workspace's history store.
  * @param testTitles - The title path the history cites, absent for a history that cites its file alone.
  * @param forged - Whether the recording carries a right-to-left override (U+202E) in its title path, first output and result tail (F131).
+ * @param studyId - The study id, for a history that shares another study's; one of its own by default.
  * @returns The history's header.
  * @example const history = await saveTwoStopNodeHistory(harness.service.nodeHistoryStore!)
  */
@@ -26,8 +27,14 @@ export async function saveTwoStopNodeHistory(
   store: NodeTestHistoryStore,
   testTitles?: string[],
   forged = false,
+  studyId?: string,
 ) {
-  const oneStop = nodeTestHistoryHeader(store.workspaceKey)
+  const header = nodeTestHistoryHeader(store.workspaceKey)
+  const [instanceId, runId] = studyId?.split('_') ?? []
+  const oneStop =
+    studyId && instanceId && runId
+      ? { ...header, studyId, instanceId, runId }
+      : header
   // The second stop is declared at the same line, as a loop's second pass stops there again.
   const configuration = {
     ...oneStop.configuration,

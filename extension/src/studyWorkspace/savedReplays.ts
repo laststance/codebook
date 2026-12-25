@@ -329,13 +329,16 @@ export class SavedReplays {
   /**
    * Opens a saved replay at its saved position: a browser study as the status bar's Open replay does, every other replay as a choice in Saved studies does. Both tell the learner themselves when a load fails.
    * The storage is listed first, so a replay another window saved opens and one it deleted is told as gone.
-   * @param key - The row's key.
-   * @returns Why nothing was opened, for the caller to tell; `undefined` once the route has ended.
+   * The choice takes its number before the listing: a replay chosen later, a Return, a Close or a run that starts meanwhile wins, however long the storage takes for this one.
+   * @param key - The row's key, which names the replay's kind beside its id.
+   * @returns Why nothing was opened, for the caller to tell; `undefined` once the route has ended, and for a choice a newer one overtook.
    * @throws What the browser replay's route throws before its load is admitted.
    * @example await savedReplays.open('rust-test:a_b') // => undefined
    */
   async open(key: string): Promise<string | undefined> {
+    const entry = this.host.supersedeReplayEntries()
     await this.list('disk')
+    if (entry !== this.host.replayEntryRequest) return undefined
     const replay = this.rowOf(key)
     if (!replay) return SAVED_REPLAY_GONE_MESSAGE
     if (replay.state !== 'openable') return replay.reason
@@ -345,7 +348,7 @@ export class SavedReplays {
         undefined,
         replay.profile,
       )
-    else await this.host.openLearningReplay(replay.studyId)
+    else await this.host.openLearningReplay(replay.studyId, 'browser')
     return undefined
   }
 

@@ -42,6 +42,7 @@ import {
   LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
   LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE,
   LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
+  replayTabsKeptMessage,
   SHOW_LEARNING_SUMMARY_ACTION,
   CONTROL_RETIRING_MESSAGE_TYPES,
   CLOSE_BOTTOM_PANEL_COMMAND,
@@ -292,6 +293,7 @@ import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabe
 import {
   ReplayOpening,
   type ReplayOpenDiagnosticIdentity,
+  type SavedStudyProfile,
 } from './studyWorkspace/replayOpening'
 import { createReplayOpeningHost } from './studyWorkspace/replayOpeningHost'
 import { RunStopPreviews } from './studyWorkspace/runStopPreviews'
@@ -1454,9 +1456,9 @@ export class StudyWorkspace {
   private contextPanel?: vscode.WebviewPanel
   private liveComposition = false
   /** Counts the learner's test replay entries ({@link openNodeHistoryFromHost}) in the order they were made, so the latest one wins also while an earlier one still enters the summary composition (EN19, Cycle 0051). */
-  private nodeHistoryEntryRequest = 0
-  /** Aborts when the latest test replay entry's ticket ({@link nodeHistoryEntryRequest}) is superseded by a newer entry, a Return or a Close ({@link supersedeNodeHistoryEntries}), so an entry waiting for the work window's focus ends at once instead of holding the next entry's turn (Cycle 0052 task 40). */
-  private nodeHistoryEntryCancellation = new AbortController()
+  private replayEntryRequest = 0
+  /** Aborts when the latest test replay entry's ticket ({@link replayEntryRequest}) is superseded by a newer entry, a Return or a Close ({@link supersedeReplayEntries}), so an entry waiting for the work window's focus ends at once instead of holding the next entry's turn (Cycle 0052 task 40). */
+  private replayEntryCancellation = new AbortController()
   /** `true` while {@link openNodeHistoryFromHost} enters the summary composition for a test replay that has not begun opening ({@link testReplayHoldsComposition}). */
   private hostOpeningTestReplay = false
   /**
@@ -2023,7 +2025,7 @@ export class StudyWorkspace {
         'The reader content changed. Read current presentation state before returning to live execution.',
       )
     // A Return supersedes every test replay entry still waiting for its turn, also one that finds the reader in Live already (Cycle 0052 task 12).
-    this.supersedeNodeHistoryEntries()
+    this.supersedeReplayEntries()
     // A return can change the selection while native source rendering fails; report that partial state honestly.
     // A failed native source open leaves the selection current, so explicit retry must render it again.
     // A selected Node journal masks the live application even while the selection still follows the run.
@@ -8139,7 +8141,7 @@ export class StudyWorkspace {
     }
     if (action === 'return-current') {
       // The learner's Return supersedes every test replay entry still waiting for its turn (Cycle 0052 task 12).
-      this.supersedeNodeHistoryEntries()
+      this.supersedeReplayEntries()
       await this.returnCurrentSelection()
     }
     if (action === 'source') {
@@ -8816,7 +8818,7 @@ export class StudyWorkspace {
    * When it closed a pane or the captured source in a focused window while a pane, the captured source or the learner's own file was the active editor, the active editor group gets the keyboard ({@link giveActiveGroupKeyboardAfterClose}): the editor rebuilds its grid when the panes' groups close, and the keyboard would be left on the page body. The editor does not say whether the keyboard was in that editor or in the terminal, a view or a side-view chat before the Command Palette opened; for a learner who was typing there this Close moves the keyboard into the editor, which is the price for not leaving a learner in a file with a dead keyboard, and the learner is told once in an editor session with {@link STUDY_CLOSE_KEYBOARD_MESSAGE}. While no text editor and no pane is active, the same is done where the editor has one editor part ({@link namesOnlyMainEditorGroups}: the keyboard is then in a page that is no text editor, in the terminal or in a view); beside another editor part (Cursor's chat as a tab, which may have the keyboard) nothing is focused. A window without the focus is left alone. {@link dispose} closes the reader too, when the extension host ends or the workspace folders changed: beside a learner's own file that close moves no keyboard and tells nothing; when it takes away the active editor (one of the reader's panes or its captured source) the active editor group gets the keyboard and the learner is told, as at a Close ({@link settlesKeyboardAtThisClose}). One exception holds for every close, a disposal's and one in a window without the focus too: a close that ends a Read shows the side bars the Read hid again ({@link endEnlargementAtClose}), and the editor shows a bar only with a command that gives that bar the keyboard. The chat that had the keyboard as a tab of another editor part then gets it back and nothing is told; in every other case the active editor group takes the keyboard once the panes are closed and the learner is told ({@link movesKeyboardAfterClose}).
    * Native owned-tab closes use {@link closeOwnedEditorTabs} before final panel disposal: the host restores an actual editor input only when an owned close ends its group, while terminal/sidebar-chat input stays outside that native focus guard.
    * @returns Once the panes and the captured source's tabs are closed and the reader's state is cleared.
-   * @throws When the editor refused an owned tab close or a rebuilt pane cannot be distinguished from another pane of the same kind. A refused or late close of the Application's emptied group does not end the Close: it is reported on the layout line and the rest of the cleanup runs (Cycle 0046 OCR1-4).
+   * @throws When the editor refused an owned tab close or a rebuilt pane cannot be distinguished from another pane of the same kind; at a run's start such a tab is told instead ({@link tellTabsKeptAtRunStart}), and the rest of the cleanup runs. A refused or late close of the Application's emptied group does not end the Close: it is reported on the layout line and the rest of the cleanup runs (Cycle 0046 OCR1-4).
    * @param isForRun - `true` when a run that starts closes the replay ({@link makeWayForRun}): that run is not stopped, and the learner's keyboard, which is in the chat they asked, is moved nowhere.
    * @example await workspace.close()
    */
@@ -8850,7 +8852,7 @@ export class StudyWorkspace {
     // The reader's close closes its owned tabs, the slot's among them.
     this.nodeSourceSlotTabsAwaitingArea = undefined
     // A test replay entry still waiting for its turn belongs to the closed reader and never opens it again (Cycle 0052 task 12).
-    this.supersedeNodeHistoryEntries()
+    this.supersedeReplayEntries()
     // Closing disposes the native session: a Node stop still loading its values is abandoned, and no Run and Debug hint may survive a reopen.
     this.selectedNodeHistoryRequest++
     // The cut-off selection no longer clears its requested moment (its token is gone), so the bump gives it back.
@@ -8934,7 +8936,11 @@ export class StudyWorkspace {
         this.closesPaneOrSource(tabs.length) &&
         !isForRun &&
         this.settlesKeyboardAtThisClose(closesActiveEditor)
-      await this.closeOwnedEditorTabs()
+      await this.closeOwnedEditorTabs().catch((error: unknown) => {
+        // A learner's Close stops here and can be asked again; a run that starts gets a reader that is closed, whatever tab the editor kept.
+        if (!isForRun) throw error
+        this.tellTabsKeptAtRunStart(error)
+      })
       // The slot of a closed reader holds no moment: a pinned or restored slot tab reads the placeholder, not the last stop (F184).
       await this.retireNodeSourceSlot()
       // A closed reader ends the record of the browser replay's tabs a test replay was to close (F482).
@@ -8997,6 +9003,30 @@ export class StudyWorkspace {
         if (!this.disposed) this.publish()
       }
     }
+  }
+
+  /**
+   * Tells the learner which tabs of a replay the editor kept when a run started; called by {@link close} for that run.
+   * Why the run goes on: a reader that stopped in the middle of its Close went on showing the replay beside the live run, and a refused run would cost the learner their question for a tab they can close with one click.
+   * @param error - What the refused close threw, for Output › Codebook.
+   * @example this.tellTabsKeptAtRunStart(error)
+   */
+  private tellTabsKeptAtRunStart(error: unknown): void {
+    const kept = vscode.window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .filter((tab) => this.ownsCapturedSourceTab(tab))
+      .map((tab) => `"${tab.label}"`)
+    this.diagnostics?.log({
+      surface: 'layout:replay-tab-kept',
+      cause: sanitizeCause(error, this.privateRoots()),
+    })
+    // A pane of Codebook's own is disposed right after, so only a recorded source can stay.
+    if (kept.length)
+      void showPlainNotice(
+        vscode.window,
+        'warning',
+        replayTabsKeptMessage(kept),
+      )
   }
 
   /**
@@ -12042,8 +12072,9 @@ export class StudyWorkspace {
   /** Forwards to {@link ReplayOpening.openLearningReplay}, where this member's body moved (Cycle 0094 task 13). */
   openLearningReplay(
     studyId: string,
+    profile?: SavedStudyProfile,
   ): ReturnType<ReplayOpening['openLearningReplay']> {
-    return this.replayOpening.openLearningReplay(studyId)
+    return this.replayOpening.openLearningReplay(studyId, profile)
   }
 
   /**
@@ -12110,16 +12141,16 @@ export class StudyWorkspace {
   }
 
   /**
-   * Supersedes every test replay entry under way: a newer entry's ticket replaces theirs, and the cancellation their waits listen to aborts, so one waiting for the work window's focus ends at once (Cycle 0052 tasks 12 and 40). Called by {@link openNodeHistoryFromHost} for each new entry, by the learner's and the agent's Return and by {@link close}.
-   * @returns The new ticket, which the caller holds as its entry when it is one.
-   * @example const entry = this.supersedeNodeHistoryEntries()
+   * Supersedes every replay entry under way, of either family: a newer entry's ticket replaces theirs, and the cancellation their waits listen to aborts, so one waiting for the work window's focus ends at once (Cycle 0052 tasks 12 and 40). The one place that cancels them: called before the first wait of each new entry ({@link SavedReplays.open}, {@link openLearningReplay}, {@link openNodeHistoryFromHost}), by the learner's and the agent's Return, by {@link close}, and by a run that starts ({@link makeWayForRun}).
+   * @returns The new ticket, which the caller holds as its entry when it is one, and compares with {@link replayEntryRequest} after each wait.
+   * @example const entry = this.supersedeReplayEntries()
    */
-  private supersedeNodeHistoryEntries(): number {
-    this.nodeHistoryEntryCancellation.abort(
-      new Error('A newer test replay entry, a Return or a Close took over.'),
+  private supersedeReplayEntries(): number {
+    this.replayEntryCancellation.abort(
+      new Error('A newer replay entry, a Return, a Close or a run took over.'),
     )
-    this.nodeHistoryEntryCancellation = new AbortController()
-    return ++this.nodeHistoryEntryRequest
+    this.replayEntryCancellation = new AbortController()
+    return ++this.replayEntryRequest
   }
 
   /** Forwards to {@link ReplayOpening.openNodeHistoryFromHost}, where this member's body moved (Cycle 0094 task 13). */
@@ -12184,8 +12215,9 @@ export class StudyWorkspace {
   /** Forwards to {@link ReplayOpening.replayOpenDiagnosticIdentity}, where this member's body moved (Cycle 0094 task 13). */
   private replayOpenDiagnosticIdentity(
     studyId: string,
+    profile?: NodeHistoryProfile,
   ): ReplayOpenDiagnosticIdentity {
-    return this.replayOpening.replayOpenDiagnosticIdentity(studyId)
+    return this.replayOpening.replayOpenDiagnosticIdentity(studyId, profile)
   }
 
   /** Forwards to {@link ReplayOpening.openNodeHistory}, where this member's body moved (Cycle 0094 task 13). */
@@ -16783,15 +16815,18 @@ export class StudyWorkspace {
    * Makes room for a run that is about to start, whatever the reader shows; {@link StudyService} calls it first in every profile's preparation.
    * Why: a learner who asks the next question is done with the replay, and a start used to be refused until the chat had called codebook_return_current (seen natively). The replay's position is saved, as at a Close.
    * @param needsReader - `true` for a run whose captures the reader shows (a browser run): the reader opens, or leaves what it shows, for the current run ({@link showBrowserRun}). `false` for every other run, which shows itself in the editor: a replay closes with all it opened, and any other place of the reader stays as it is.
-   * @returns Once the reader is ready for the run. A run that needs no reader goes on when the Close was refused; the refusal stands on the layout line.
+   * @returns Once the reader is ready for the run. A run that needs no reader goes on when the editor keeps a tab of the replay, which the learner is told ({@link tellTabsKeptAtRunStart}).
    * @throws What the return to the current run throws, for a run that needs the reader.
    * @example await workspace.makeWayForRun(false) // a Bash script starts: the open replay, its tabs, its debug session and its panel are gone
    */
   async makeWayForRun(needsReader: boolean): Promise<void> {
+    // A replay the learner chose a moment ago is older than this question, also while it opens nothing yet.
+    const wasReplayOpening = this.replayOpening.isEntryUnderWay()
+    this.supersedeReplayEntries()
     await this.closingPromise
     if (needsReader) return this.showBrowserRun()
     try {
-      if (this.standsWithoutRun()) await this.close(true)
+      if (wasReplayOpening || this.standsWithoutRun()) await this.close(true)
       // The learner may have closed the replay's tabs one by one, and left its panel.
       else await this.closeReplayPanel('run')
       if (!this.opened) await this.letClosedStudyGo()
@@ -16824,8 +16859,6 @@ export class StudyWorkspace {
    * @example await this.showBrowserRun()
    */
   private async showBrowserRun(): Promise<void> {
-    // An entry of a replay that still waits for its turn is older than the learner's question.
-    this.supersedeNodeHistoryEntries()
     const isArranged = this.isArrangedForRun()
     if (!isArranged) await this.returnCurrentSelection('agent')
     try {
@@ -33393,7 +33426,10 @@ export class StudyWorkspace {
       surface,
       studyId,
       // A script replay shows its source in the same slot, so the entry names the replay's own profile.
-      profile: this.replayOpenDiagnosticIdentity(studyId).profile,
+      profile: this.replayOpenDiagnosticIdentity(
+        studyId,
+        this.selectedNodeHistoryProfile(),
+      ).profile,
       cause,
       ...(stack ? { stack } : {}),
     })
