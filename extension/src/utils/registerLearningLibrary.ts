@@ -204,9 +204,10 @@ export function registerLearningLibrary(
       register(OPEN_SAVED_REPLAY_COMMAND, () => pickSavedReplay(options)),
       register(REFRESH_LEARNING_LIBRARY_COMMAND, () => view?.refresh()),
       register(LEARNING_LIBRARY_OPEN_COMMAND, onRow(openReplay)),
-      register(LEARNING_LIBRARY_REPAIR_COMMAND, async () => {
+      register(LEARNING_LIBRARY_REPAIR_COMMAND, async (rowId?: string) => {
         const saved: SavedReplays = await options.savedReplays()
-        await saved.repair()
+        const failure = await saved.repair(rowId ?? view?.selectedRow())
+        if (failure) void options.showNotice('warning', failure)
       }),
       register(LEARNING_LIBRARY_DELETE_COMMAND, onRow(deleteStudy)),
     ],

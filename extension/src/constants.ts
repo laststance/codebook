@@ -2234,6 +2234,12 @@ export const SAVED_REPLAY_GONE_MESSAGE =
 /** Why the replay of a run in progress does not open yet. */
 export const SAVED_REPLAY_RECORDING_MESSAGE =
   'This run is still being recorded. Its replay opens here once the run has ended and is saved.'
+/** Why a browser study does not open that has no recording, and where its explanation is read. */
+export const SAVED_REPLAY_WITHOUT_RECORDING_MESSAGE =
+  'This study was saved without a recording, so there is nothing to replay. To read its explanation, run Codebook: Open Study Workspace and choose it in Saved studies.'
+/** What Repair Saved Study tells when the study it was pressed on still does not open. */
+export const SAVED_REPLAY_NOT_REPAIRED_MESSAGE =
+  'Codebook could not repair this study. Its files are unchanged. Output › Codebook names the cause; once it is gone, repair the study again.'
 /** Why a replay does not open whose store gives no reason of its own. */
 export const SAVED_REPLAY_UNREADABLE_MESSAGE =
   'The files of this replay could not be read.'

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -71,6 +71,16 @@ async function saveStudy(
   return study
 }
 
+/** Gives a saved study a recording; its folder alone says so to a list. @example await addRecording(library, study.id) */
+async function addRecording(
+  library: LearningLibrary,
+  studyId: string,
+): Promise<void> {
+  await mkdir(join(library.directory, 'recordings.v2', studyId), {
+    recursive: true,
+  })
+}
+
 /** The names a list shows once every saved file that holds one was read. */
 async function namedRows(harness: Harness) {
   await harness.reader.savedReplays.list('disk')
@@ -134,6 +144,7 @@ test('a study that cannot be opened stays in the list with its reason, and the o
       title: 'Adding an invoice',
       question: 'How is an invoice added?',
     })
+    await addRecording(library, sound.id)
     const damaged = await saveStudy(library, '2026-11-01T00:00:00.000Z')
     const files = await readdir(library.directory)
     const damagedArchive = files.find(
@@ -178,7 +189,7 @@ test('a study that cannot be opened stays in the list with its reason, and the o
     })
     assert.equal(
       answers.early,
-      'Unsupported historical format; original file preserved',
+      'This saved study cannot be opened. It can still be deleted.',
     )
     assert.match(answers.newer ?? '', /saved in format 99 by a newer Codebook/)
     assert.equal(
@@ -202,6 +213,7 @@ test('repairing a study from the library makes it open again', async () => {
       title: 'Adding an invoice',
       question: 'How is an invoice added?',
     })
+    await addRecording(library, study.id)
     const catalogFile = (await readdir(library.directory)).find(
       (name) => name.startsWith(study.id) && name.includes('.study.meta.'),
     )!
@@ -732,6 +744,161 @@ test('of a browser replay and a test replay with one id each opens from its own 
     })
     assert.equal(harness.reader['browserReplayShown'](), true)
     assert.equal(harness.reader['selectedNodeHistory'], undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a click on a study without a recording answers "Select another recording", and nothing says where its explanation can still be read.
+test('a study that was saved without a recording reads as one that cannot be opened and names where its explanation is', async () => {
+  // Arrange
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    const library = await harness.reader.learningStorage()
+    await harness.reader.close()
+    const [withRecording] = (await harness.reader.savedReplays.list('disk'))
+      .replays
+    for (const folder of await readdir(library.directory))
+      if (folder.startsWith('recordings.'))
+        await rm(join(library.directory, folder, harness.studyId), {
+          recursive: true,
+          force: true,
+        })
+
+    // Act
+    const [row] = (await harness.reader.savedReplays.list('disk')).replays
+    const answer = await harness.reader.savedReplays.open(
+      `browser:${harness.studyId}`,
+    )
+
+    // Assert
+    assert.equal(withRecording?.state, 'openable')
+    assert.deepEqual(
+      [row?.state, row?.isRemovable, row?.isRepairable],
+      ['unopenable', true, false],
+    )
+    assert.equal(
+      answer,
+      'This study was saved without a recording, so there is nothing to replay. To read its explanation, run Codebook: Open Study Workspace and choose it in Saved studies.',
+    )
+    assert.equal(harness.reader.inspect().opened, false)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=Repair Saved Study tells nothing while the Study pane, the only place of its error line, is closed.
+test('a repair whose catalog file cannot be written tells the learner and leaves the cause in Output › Codebook', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const library = await harness.reader.learningStorage()
+    const study = await saveStudy(library, '2026-12-01T00:00:00.000Z')
+    const catalogFile = (await readdir(library.directory)).find(
+      (name) => name.startsWith(study.id) && name.includes('.study.meta.'),
+    )!
+    await rm(join(library.directory, catalogFile))
+    await harness.reader.savedReplays.list('disk')
+    const logged: unknown[] = []
+    harness.reader.diagnostics = {
+      log: (entry) => logged.push(entry),
+      show: () => undefined,
+    }
+    library.reconcile = async () => {
+      throw new Error('EACCES: permission denied, open the catalog file')
+    }
+
+    // Act
+    const answer = await harness.reader.savedReplays.repair(
+      `browser:${study.id}`,
+    )
+
+    // Assert
+    assert.equal(
+      answer,
+      'Codebook could not repair this study. Its files are unchanged. Output › Codebook names the cause; once it is gone, repair the study again.',
+    )
+    assert.deepEqual(logged, [
+      {
+        surface: 'library:repair',
+        cause: 'Error: EACCES: permission denied, open the catalog file',
+      },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a learner without a Trash is told to delete the study, which this window cannot do.
+test('in a window without a Trash the reason of a broken study names the removal by hand', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const library = await harness.reader.learningStorage()
+    const study = await saveStudy(library, '2026-12-01T00:00:00.000Z')
+    const catalogFile = (await readdir(library.directory)).find(
+      (name) => name.startsWith(study.id) && name.includes('.study.meta.'),
+    )!
+    await rm(join(library.directory, catalogFile))
+    harness.reader['studyRemovalAvailability'] = () => 'no-trash'
+
+    // Act
+    const answer = await harness.reader.savedReplays.open(`browser:${study.id}`)
+
+    // Assert
+    assert.equal(
+      answer,
+      "This saved study's catalog checkpoint is missing or out of date. Repair it, or remove its files by hand.",
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a click on a broken row ends the replay the learner chose a moment before, without a word.
+test('a click on a row that does not open leaves the replay that is still opening', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const saved = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    const library = await harness.reader.learningStorage()
+    const newerId = `${randomUUID()}_${randomUUID()}`
+    await writeFile(join(library.directory, `${newerId}.study.v99.json`), '{}')
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    await harness.reader.savedReplays.list('disk')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const refreshProgress = harness.reader['refreshProgress'].bind(
+      harness.reader,
+    )
+    let hasEntered = false
+    harness.reader['refreshProgress'] = async (...args): Promise<void> => {
+      harness.reader['refreshProgress'] = refreshProgress
+      hasEntered = true
+      await held
+      return refreshProgress(...args)
+    }
+    const opening = harness.reader.savedReplays.open(
+      `node-test:${saved.studyId}`,
+    )
+    await waitUntil(() => hasEntered, 'the replay to arrange its panes')
+
+    // Act
+    const answer = await harness.reader.savedReplays.open(`browser:${newerId}`)
+    release()
+    await opening
+
+    // Assert
+    assert.match(answer ?? '', /saved in format 99 by a newer Codebook/)
+    assert.equal(
+      harness.reader['selectedNodeHistory']?.header.studyId,
+      saved.studyId,
+    )
   } finally {
     await harness.close()
   }

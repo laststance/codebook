@@ -547,6 +547,17 @@ export class RecordingStore {
   }
 
   /**
+   * Names the studies that have a recording, in any state, without reading one; the Learning Library asks it at every listing from disk ({@link SavedReplays}), so a study without one is not offered as a replay.
+   * @returns Their ids.
+   * @throws When a recording root cannot be read.
+   * @example (await store.recordedStudyIds()).has(studyId) // => false for a run whose recording could not start
+   */
+  async recordedStudyIds(): Promise<ReadonlySet<string>> {
+    await this.initialize()
+    return new Set(await this.identities())
+  }
+
+  /**
    * Gives the catalog entry of one recording, or the entry of its failure; called by {@link list} for every recording, all of them at once.
    * @param studyId - The recording's study id.
    * @param starts - The process starts of the list, shared by the judgements of its writers ({@link ownerState}).

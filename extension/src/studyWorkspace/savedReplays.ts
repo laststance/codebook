@@ -1,7 +1,9 @@
 import {
   SAVED_REPLAY_GONE_MESSAGE,
+  SAVED_REPLAY_NOT_REPAIRED_MESSAGE,
   SAVED_REPLAY_RECORDING_MESSAGE,
   SAVED_REPLAY_UNREADABLE_MESSAGE,
+  SAVED_REPLAY_WITHOUT_RECORDING_MESSAGE,
   SAVED_STUDY_NAMES_WAIT_MS,
 } from '../constants'
 import {
@@ -138,21 +140,24 @@ function isRepairable(entry: StudyCatalogEntry): boolean {
 /**
  * Words the row of a browser study that cannot be opened; {@link SavedReplays} makes the row of it.
  * @param entry - The catalog entry, whose study does not open.
+ * @param trash - Which of the Study pane's notes is true here: a window without a Trash deletes nothing.
  * @returns The label for a study whose archive gives no name, the reason a click tells, and whether the row offers Repair Saved Study.
- * @example brokenStudyWords(newerEntry).label // => 'Saved by a newer Codebook; kept as it is'
+ * @example brokenStudyWords(newerEntry, 'withTrash').label // => 'Saved by a newer Codebook; kept as it is'
  */
 function brokenStudyWords(
   entry: StudyCatalogEntry,
+  trash: 'withTrash' | 'withoutTrash',
 ): Required<Pick<SavedReplay, 'label' | 'reason' | 'isRepairable'>> {
+  const { repairable, unopenable } = STUDY_UI_OPTIONS.studyNotes
   return isRepairable(entry)
     ? {
         label: savedReplayKind(undefined),
-        reason: STUDY_UI_OPTIONS.studyNotes.repairable.withTrash,
+        reason: repairable[trash],
         isRepairable: true,
       }
     : {
         label: entry.outcome,
-        reason: entry.reason ?? entry.outcome,
+        reason: entry.reason ?? unopenable[trash],
         isRepairable: false,
       }
 }
@@ -178,6 +183,8 @@ export class SavedReplays {
   private listFailure: string | undefined
   /** Whether the workspace listed its studies by itself after a listing here missed a part (as Retry storage / refresh does): the next read asks the storage whether the cause is gone. */
   private isFailureStale = false
+  /** The browser studies that had no recording at the last listing from disk; one saved since then is not judged. */
+  private withoutRecording: ReadonlySet<string> = new Set()
   /** Whether the workspace is gone: a list or a name that arrives afterwards has nobody to be told. */
   private isDisposed = false
   /** How many listings of this class run; the workspace's notes of them are its own echo. */
@@ -330,14 +337,18 @@ export class SavedReplays {
   /**
    * Opens a saved replay at its saved position: a browser study as the status bar's Open replay does, every other replay as a choice in Saved studies does. Both tell the learner themselves when a load fails.
    * The storage is listed first, so a replay another window saved opens and one it deleted is told as gone.
-   * The choice takes its number before the listing: a replay chosen later, a Return, a Close or a run that starts meanwhile wins, however long the storage takes for this one.
+   * The choice takes its number before the listing: a replay chosen later, a Return, a Close or a run that starts meanwhile wins, however long the storage takes for this one. A row listed as one that does not open takes none, so a click on it ends no replay that is still opening; once the storage says that it opens now, its route takes one.
    * @param key - The row's key, which names the replay's kind beside its id.
    * @returns Why nothing was opened, for the caller to tell; `undefined` once the route has ended, and for a choice a newer one overtook.
    * @throws What the browser replay's route throws before its load is admitted.
    * @example await savedReplays.open('rust-test:a_b') // => undefined
    */
   async open(key: string): Promise<string | undefined> {
-    const entry = this.host.supersedeReplayEntries()
+    const listed = this.rowOf(key),
+      entry =
+        !listed || listed.state === 'openable'
+          ? this.host.supersedeReplayEntries()
+          : this.host.replayEntryRequest
     await this.list('disk')
     if (entry !== this.host.replayEntryRequest) return undefined
     const replay = this.rowOf(key)
@@ -355,11 +366,21 @@ export class SavedReplays {
 
   /**
    * Writes the missing or stale catalog files of the library again, as Repair saved study in the Study pane does; the library then tells its rows to the view by itself.
+   * That action tells a failure in the Study pane alone, which may be closed: the study the learner pressed is looked at again, and the cause goes to Output › Codebook.
+   * @param key - The row that was pressed.
+   * @returns What to tell the learner when that study still needs the repair; `undefined` once it opens, and without a row.
    * @throws What Retry storage / refresh throws while an understanding choice is still being written.
-   * @example await savedReplays.repair()
+   * @example await savedReplays.repair('browser:a_b') // => undefined
    */
-  async repair(): Promise<void> {
+  async repair(key?: string): Promise<string | undefined> {
     await this.host.action('retry')
+    if (key === undefined || !this.rowOf(key)?.isRepairable) return undefined
+    this.host.logFailure(
+      'library:repair',
+      this.host.storageFailure() ??
+        'The catalog file of the study is still missing or out of date.',
+    )
+    return SAVED_REPLAY_NOT_REPAIRED_MESSAGE
   }
 
   /**
@@ -417,6 +438,7 @@ export class SavedReplays {
     const failures: unknown[] = []
     const { library, nodeHistoryRepository } = this.host
     this.isFailureStale = false
+    this.names.retryUnread()
     this.ownListings++
     try {
       if (library)
@@ -426,6 +448,12 @@ export class SavedReplays {
           },
           (error: unknown) => failures.push(error),
         )
+      this.withoutRecording = await this.studiesWithoutRecording().catch(
+        (error: unknown) => {
+          failures.push(error)
+          return new Set<string>()
+        },
+      )
       if (nodeHistoryRepository)
         failures.push(
           ...(await this.host.listNodeHistoryCatalog(nodeHistoryRepository)),
@@ -441,6 +469,22 @@ export class SavedReplays {
   }
 
   /**
+   * Finds the listed browser studies that have nothing to replay: a run goes on when its recording could not start, and its study is saved all the same. The study of a run that goes on is left out, as its recording may still come.
+   * @returns Their ids; none in a window without recordings.
+   * @throws When the recordings' folder cannot be read.
+   * @example (await this.studiesWithoutRecording()).has(studyId) // => true after the recording's folder was removed by hand
+   */
+  private async studiesWithoutRecording(): Promise<ReadonlySet<string>> {
+    const recorded = await this.host.recordings?.recordedStudyIds()
+    const live = this.host.unstoppedStudyId()
+    return new Set(
+      this.host.catalog
+        .map(({ id }) => id)
+        .filter((id) => recorded && id !== live && !recorded.has(id)),
+    )
+  }
+
+  /**
    * Words why a listing missed a part for the learner, and writes its technical cause to Output › Codebook, once as long as it stays the same: a shown view reads the storage at every focus.
    * @param error - What the listing threw.
    * @returns The words ({@link describeLibraryReadFailure}).
@@ -449,7 +493,8 @@ export class SavedReplays {
   private tellListFailure(error: unknown): string {
     const cause = this.host.describeFailure(error),
       words = describeLibraryReadFailure(error, cause)
-    if (words !== this.listFailure) this.host.logListFailure(cause)
+    if (words !== this.listFailure)
+      this.host.logFailure('library:listing', cause)
     return words
   }
 
@@ -485,7 +530,7 @@ export class SavedReplays {
   /**
    * Makes the row of a browser study.
    * @param entry - The catalog entry.
-   * @returns The row; a study that cannot be opened is labelled with what the catalog says of it while its archive gives no name.
+   * @returns The row; a study that cannot be opened is labelled with what the catalog says of it while its archive gives no name, and one without a recording names where its explanation is read.
    */
   private browserRow(entry: StudyCatalogEntry): SavedReplay {
     const key = keyOf(entry.id),
@@ -500,7 +545,12 @@ export class SavedReplays {
       version: entry.savedAt,
     }
     if (entry.metadata === 'unavailable') {
-      const broken = brokenStudyWords(entry)
+      const broken = brokenStudyWords(
+        entry,
+        this.host.studyRemovalAvailability() === 'no-trash'
+          ? 'withoutTrash'
+          : 'withTrash',
+      )
       return {
         ...row,
         ...broken,
@@ -513,12 +563,31 @@ export class SavedReplays {
       ...row,
       label: label ?? row.kind,
       ...(name?.question ? { question: name.question } : {}),
-      ...(isRecording
-        ? { state: 'recording', reason: SAVED_REPLAY_RECORDING_MESSAGE }
-        : { state: 'openable' }),
+      ...this.replayStateOf(entry.id, isRecording),
       isRepairable: false,
       isRemovable: !isRecording,
     }
+  }
+
+  /**
+   * Says whether a browser study with a valid catalog file opens as a replay; asked by {@link browserRow}.
+   * @param studyId - The study.
+   * @param isRecording - Whether its run goes on in this window.
+   * @returns The state, with the reason when it does not open.
+   * @example this.replayStateOf(studyId, false) // => { state: 'openable' }
+   */
+  private replayStateOf(
+    studyId: string,
+    isRecording: boolean,
+  ): Pick<SavedReplay, 'state' | 'reason'> {
+    if (isRecording)
+      return { state: 'recording', reason: SAVED_REPLAY_RECORDING_MESSAGE }
+    return this.withoutRecording.has(studyId)
+      ? {
+          state: 'unopenable',
+          reason: SAVED_REPLAY_WITHOUT_RECORDING_MESSAGE,
+        }
+      : { state: 'openable' }
   }
 
   /** Makes the row of a history. */

@@ -13,7 +13,7 @@ export type UnnamedStudy = {
 /**
  * Reads the names of saved studies that no catalog holds (a browser study's archive, a test replay's learning material) in the background, so a list shows at once and gets its names after.
  *
- * One study is read at a time and once for each saved version. A study whose files cannot be read keeps the name it had, or none, and never stops the others. {@link SavedReplays} owns one for its Study workspace.
+ * One study is read at a time and once for each saved version. A study whose files cannot be read keeps the name it had, or none, never stops the others, and is asked again after {@link retryUnread}. {@link SavedReplays} owns one for its Study workspace.
  *
  * @example
  * const names = new SavedStudyNames(() => publishList())
@@ -26,6 +26,8 @@ export class SavedStudyNames {
     string,
     SavedStudyName & { version: string }
   >()
+  /** The studies whose files could not be read, each with the version that was tried. */
+  private readonly unread = new Map<string, string>()
   private wanted: readonly UnnamedStudy[] = []
   private reading: Promise<void> | undefined
 
@@ -56,6 +58,11 @@ export class SavedStudyNames {
     this.reading ??= this.readWanted()
   }
 
+  /** Lets {@link want} ask the studies again whose files could not be read; called before each listing from disk, so one bad moment of the disk costs no name for good. @example names.retryUnread() */
+  retryUnread(): void {
+    this.unread.clear()
+  }
+
   /** Resolves once no name is being read; the Quick Pick of saved replays waits for it, within a bound. @example await names.settle() */
   async settle(): Promise<void> {
     await this.reading
@@ -69,13 +76,17 @@ export class SavedStudyNames {
     try {
       for (;;) {
         const study = this.wanted.find(
-          ({ key, version }) => this.known.get(key)?.version !== version,
+          ({ key, version }) =>
+            this.known.get(key)?.version !== version &&
+            this.unread.get(key) !== version,
         )
         if (!study) break
-        // A study that cannot be read keeps its earlier name; it is asked again when it is saved again.
-        const name = await study
-          .read()
-          .catch(() => this.known.get(study.key) ?? {})
+        const name = await study.read().catch(() => undefined)
+        // A study that cannot be read keeps its earlier name.
+        if (!name) {
+          this.unread.set(study.key, study.version)
+          continue
+        }
         // It may have been deleted meanwhile.
         if (!this.wanted.some(({ key }) => key === study.key)) continue
         this.known.set(study.key, { ...name, version: study.version })

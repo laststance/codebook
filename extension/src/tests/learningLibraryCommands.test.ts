@@ -44,7 +44,9 @@ const brokenReplay: SavedReplay = {
 function openLibrary(
   context: TestContext,
   list: SavedReplayList,
-  overrides: Partial<Pick<SavedReplays, 'open' | 'remove' | 'list'>> = {},
+  overrides: Partial<
+    Pick<SavedReplays, 'open' | 'remove' | 'list' | 'repair'>
+  > = {},
 ) {
   const fake = createFakeLearningLibraryEditor()
   const opened: string[] = [],
@@ -52,7 +54,8 @@ function openLibrary(
   const savedReplays: Pick<
     SavedReplays,
     'list' | 'listNamed' | 'details' | 'open' | 'remove'
-  > = {
+  > &
+    Partial<Pick<SavedReplays, 'repair'>> = {
     list: async () => list,
     listNamed: async () => list,
     details: async () => undefined,
@@ -304,4 +307,33 @@ test('Open Saved Replay names a storage failure and reads again when the learner
     },
   ])
   assert.equal(fake.quickPicks.length, 1)
+})
+
+// protects=Repair Saved Study ends without a word when the catalog file cannot be written, and the learner sees the same row as before.
+test('a repair that did not help is told, for the row it was pressed on', async (context) => {
+  // Arrange
+  const pressed: (string | undefined)[] = []
+  const { fake } = openLibrary(
+    context,
+    { replays: [brokenReplay] },
+    {
+      repair: async (key) => {
+        pressed.push(key)
+        return 'Codebook could not repair this study.'
+      },
+    },
+  )
+
+  // Act
+  await fake.run('codebook.learningLibrary.repairStudy', 'browser:broken')
+
+  // Assert
+  assert.deepEqual(pressed, ['browser:broken'])
+  assert.deepEqual(fake.notices, [
+    {
+      severity: 'warning',
+      message: 'Codebook could not repair this study.',
+      actions: [],
+    },
+  ])
 })

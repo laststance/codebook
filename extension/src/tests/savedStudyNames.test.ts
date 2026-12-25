@@ -157,3 +157,33 @@ test('the list is told after eight names and after the last one', async () => {
   // Assert
   assert.equal(told, 2)
 })
+
+// protects=one failed read of the disk leaves a row at "Browser replay" until the window reloads.
+test('a name that could not be read is read again after the next listing from disk, and not before', async () => {
+  // Arrange
+  const names = new SavedStudyNames(() => {})
+  let reads = 0
+  const study: UnnamedStudy = {
+    key: 'browser:a',
+    version: '1',
+    read: async () => {
+      reads += 1
+      if (reads === 1) throw new Error('EIO: i/o error, read')
+      return { label: 'Adding an invoice' }
+    },
+  }
+  names.want([study])
+  await names.settle()
+
+  // Act
+  names.want([study])
+  await names.settle()
+  const readsBeforeListing = reads
+  names.retryUnread()
+  names.want([study])
+  await names.settle()
+
+  // Assert
+  assert.equal(readsBeforeListing, 1)
+  assert.equal(names.nameOf('browser:a')?.label, 'Adding an invoice')
+})

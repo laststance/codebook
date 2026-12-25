@@ -18,9 +18,15 @@ export interface SavedReplaysHost {
   readonly listNodeHistoryCatalog: StudyWorkspace['listNodeHistoryCatalog']
   readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
   readonly unstoppedStudyId: StudyWorkspace['unstoppedStudyId']
+  readonly studyRemovalAvailability: StudyWorkspace['studyRemovalAvailability']
   readonly describeFailure: StudyWorkspace['describeFailure']
-  /** Writes the cause of a listing that missed a part to Output › Codebook. */
-  readonly logListFailure: (cause: string) => void
+  /** Writes the cause of a listing that missed a part, or of a repair that did not help, to Output › Codebook. */
+  readonly logFailure: (
+    surface: 'library:listing' | 'library:repair',
+    cause: string,
+  ) => void
+  /** The line the Study pane shows of a storage step that failed, free of private paths. */
+  readonly storageFailure: () => string | undefined
   readonly publish: StudyWorkspace['publish']
   /** The number of the latest replay entry; a choice that holds another one was overtaken. */
   readonly replayEntryRequest: StudyWorkspace['replayEntryRequest']
@@ -71,9 +77,14 @@ export function createSavedReplaysHost(
     nodeHistoryCatalogFor: (...args) =>
       workspace['nodeHistoryCatalogFor'](...args),
     unstoppedStudyId: () => workspace['unstoppedStudyId'](),
+    studyRemovalAvailability: () => workspace['studyRemovalAvailability'](),
     describeFailure: (...args) => workspace['describeFailure'](...args),
-    logListFailure: (cause): void =>
-      workspace.diagnostics?.log({ surface: 'library:listing', cause }),
+    logFailure: (surface, cause): void =>
+      workspace.diagnostics?.log({ surface, cause }),
+    storageFailure: () => {
+      const line = workspace['errors'].get('archive')
+      return line && workspace['withoutPrivateRoots'](line)
+    },
     publish: (): void => workspace['publish'](),
     openLearningReplay: (...args) => workspace['openLearningReplay'](...args),
     openNodeHistoryFromHost: (...args): Promise<void> =>

@@ -11,7 +11,7 @@ Cycles 0195 and 0197 ([Issue #495](https://github.com/laststance/codebook/issues
 - **Only text that ran.** Codebook pauses only when it is certain that the command is that line's and that the file holds the text Bash read. Else the run goes on and names the reason.
 - **Bash script replay.** The output, each stop's executed source, stack and values, and the exit code are saved. Opening the replay never runs the script.
 - **Live explanations cite Bash files** of up to 1 MiB, by the extension `.sh` or `.bash` or by the first line.
-- **Learning Library.** Codebook's icon in the Activity Bar opens a list of the project's saved replays, newest first; the hover text holds the question, the result and what you marked as understood. One click opens a replay at its saved position. **Codebook: Open Saved Replay…** also finds words of your question.
+- **Learning Library.** Codebook's icon in the Activity Bar opens a list of the project's saved replays, newest first; the hover text holds the question, the result and what you marked as understood. One click opens a replay at its saved position. A study without a recording says on its row that it cannot be opened, and a click names where its explanation is. **Codebook: Open Saved Replay…** also finds words of your question.
 - **Library code that runs when a connection closes counts in a `node:test` test.** Node does not say what called such code, so the stop, the saved history and the replay say that it ran while the test was running.
 - **Deleted replays still on disk.** When the Trash did not take a deleted replay, Saved studies lists its folder, also after an editor restart. Codebook deletes none of them.
 
