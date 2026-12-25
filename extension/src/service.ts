@@ -606,6 +606,7 @@ export type StudyRecord = StudyRecordState &
  * - `refused-at-preparation`: a node-test run whose preparation refused it before its history began (a changed source or test file, a path that is not a file, a missing prerequisite), so nothing was recorded and its slot and start key are free.
  * - `stopped-before-history`: a learner's stop (or a stop of the window) ended a node-test run before its history began, so nothing was recorded; its slot is free, but its start key stays with it, so a repeat under the same key replays the receipt.
  * - `removed-by-learner`: the learner moved the run's saved study to the system Trash with this window's delete.
+ * - `left-saved-studies`: the learner deleted the run's non-browser replay with this window's delete: its folder left Saved studies, and the system Trash has not taken it (its move is under way, or was refused).
  * - `archive-removed`: the run's saved study left the library without a removal of this window, so its archive is gone: its files were removed by hand (a window without a Trash offers nothing else), or another window removed it.
  */
 export type HistoryExclusion =
@@ -614,8 +615,9 @@ export type HistoryExclusion =
   | 'refused-at-preparation'
   | 'stopped-before-history'
   | StudyRemovalExclusion
-/** The two exclusions that say a run's saved study was removed; each has its own sentence for the agent that reads the run, see {@link historyExclusionReason}. */
-export type StudyRemovalExclusion = 'removed-by-learner' | 'archive-removed'
+/** The exclusions that say a run's saved study was removed; each has its own sentence for the agent that reads the run, see {@link historyExclusionReason}. */
+export type StudyRemovalExclusion =
+  'removed-by-learner' | 'left-saved-studies' | 'archive-removed'
 /** Where a version 3 run stands on the saved-session confirmation, plus the bookkeeping of the dialog and its notice. */
 type OperationsConfirmation = {
   state: OperationsConfirmationState
@@ -4852,6 +4854,7 @@ export class StudyService {
    * service.excludeHistory(record)
    * service.beginHistory(record, service.state(record).materialSignature) // => undefined
    * service.excludeHistory(record, 'archive-removed') // the run's reason names the archive, not the Trash
+   * service.excludeHistory(record, 'left-saved-studies') // the run's reason says that the files are not known to be in the Trash
    */
   excludeHistory(
     record: StudyRecord,

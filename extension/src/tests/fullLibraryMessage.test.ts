@@ -67,6 +67,19 @@ test('a run whose study left the library without this window’s delete is told 
   assert.equal(deletedHere, 'The learner moved this saved study to the Trash.')
 })
 
+// Value: protects=an agent that reads the run of a deleted replay never being told of a Trash that has not taken it; fails_when=the sentence claims the move to the Trash or names a storage path; why_new=the run read "moved to the Trash" from the staging rename on, also after the Trash refused the folder; seam=none
+test('a run whose replay left Saved studies before the Trash took its folder is told that the move is not confirmed, in the word of the system', () => {
+  // Arrange / Act / Assert
+  assert.equal(
+    historyExclusionReason('left-saved-studies', 'Trash'),
+    'The learner deleted this replay from Saved studies; its files are not confirmed to be in the Trash.',
+  )
+  assert.equal(
+    historyExclusionReason('left-saved-studies', 'Recycle Bin'),
+    'The learner deleted this replay from Saved studies; its files are not confirmed to be in the Recycle Bin.',
+  )
+})
+
 test('a run that is still awaiting its admission, or is not excluded, has no exclusion reason', () => {
   // Arrange / Act / Assert
   assert.equal(historyExclusionReason('awaiting-admission'), undefined)

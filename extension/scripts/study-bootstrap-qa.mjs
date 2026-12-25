@@ -10446,6 +10446,66 @@ async function check(page, options, collected) {
       ),
   })
 
+  // Arrange: two deleted replays whose folders never reached the Trash, as the host names them after an editor restart.
+  const leftFolders = [
+    '/Users/learner/Library/Application Support/Code/User/globalStorage/laststance.codebook/learning/0123456789abcdef/removed-histories.v1/5f0c1a52-0a54-4c6e-9d43-3f1b2c4d5e6f_0b8f6a11-7c39-4d2e-8a55-9c0d1e2f3a4b.7d9e8f10-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
+    '/Users/learner/Library/Application Support/Code/User/globalStorage/laststance.codebook/learning/0123456789abcdef/removed-histories.v1/5f0c1a52-0a54-4c6e-9d43-3f1b2c4d5e6f_1c9a7b22-8d4a-4e3f-9b66-0d1e2f3a4b5c.8e0f9a21-2b3c-4d4e-9f50-6b7c8d9e0f1a',
+  ]
+  /** Reads the disclosure of the folders deleted replays left on disk, whether the page grew wider than the pane, and where the keyboard focus is. */
+  const removedReplays = () =>
+    page.evaluate(() => {
+      const disclosure = document.getElementById('removed-replays')
+      return {
+        isShown: disclosure.getClientRects().length > 0,
+        isOpen: disclosure.open,
+        summary: disclosure.querySelector('summary').textContent,
+        folders: [...disclosure.querySelectorAll('li')].map(
+          (item) => item.textContent,
+        ),
+        isPageWiderThanPane:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+        focus: document.activeElement?.id ?? '',
+      }
+    })
+  await library([shownStudy], shownStudy.id)
+  const withoutLeftFolders = await removedReplays()
+  // Act: the host names the folders; the learner opens the list by keyboard, and presses Retry storage / refresh after removing them.
+  await library([shownStudy], shownStudy.id, {
+    removedReplayFolders: leftFolders,
+  })
+  const leftFoldersNamed = await removedReplays()
+  await toggleByKeyboard('removed-replays')
+  const leftFoldersOpened = await removedReplays()
+  await page
+    .locator('#saved-studies')
+    .screenshot({ path: `${options.output}/saved-studies-removed-replays.png` })
+  await page.locator('#removed-replays [data-action="retry"]').focus()
+  await page.keyboard.press('Enter')
+  await library([shownStudy], shownStudy.id)
+  const leftFoldersRemoved = await removedReplays()
+  // Assert
+  cases.push({
+    name: 'Saved studies counts the deleted replays still on disk in one closed line, lists their folders inside the pane’s width when opened, and leaves with the last folder, the keyboard focus going to the list of studies',
+    actual: {
+      withoutLeftFolders,
+      leftFoldersNamed,
+      leftFoldersOpened,
+      leftFoldersRemoved,
+    },
+    passed:
+      !withoutLeftFolders.isShown &&
+      leftFoldersNamed.isShown &&
+      !leftFoldersNamed.isOpen &&
+      leftFoldersNamed.summary === 'Deleted replays still on disk (2)' &&
+      leftFoldersOpened.isOpen &&
+      JSON.stringify(leftFoldersOpened.folders) ===
+        JSON.stringify(leftFolders) &&
+      !leftFoldersOpened.isPageWiderThanPane &&
+      !leftFoldersRemoved.isShown &&
+      leftFoldersRemoved.focus === 'studies',
+  })
+
   // Arrange: sealed and unavailable non-browser replays carry their profile and targetKind on delete-study and copy-study-files, never offer browser-only Repair, refuse recording entries via per-profile catalogs without unstoppedStudyId, and preserve exact selection across duplicate studyIds (Cycle 0184 Part 2).
   const readSentProfileMessages = () =>
     page.evaluate(() => ({

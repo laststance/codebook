@@ -1,8 +1,12 @@
+import { lstat, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
 import type {
   ExtensionHistorySummary,
   ExtensionHistoryTypes,
 } from './chromeExtensionHistoryTypes'
 import { chromeExtensionStorageDescriptor } from './chromeExtensionStorageDescriptor'
+import { NODE_HISTORY_REMOVAL_DIRECTORY } from './constants'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import type {
   NodeScriptHistorySummary,
@@ -36,6 +40,10 @@ import type {
 } from './swiftTestHistoryTypes'
 import { swiftTestStorageDescriptor } from './swiftTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
+import { systemErrorCode } from './utils/systemErrorCode'
+
+/** The name a removal gives the folder it renames into {@link NODE_HISTORY_REMOVAL_DIRECTORY}: the study id and a UUID of its own. Any other entry there is nobody's removal. */
+const STAGED_REMOVAL_NAME = /^[0-9a-f-]{36}_[0-9a-f-]{36}\.[0-9a-f-]{36}$/
 
 /** Every non-browser history profile managed by {@link NodeHistoryRepository}. */
 export const NODE_HISTORY_PROFILES = [
@@ -109,7 +117,7 @@ export class NodeHistoryRepository {
    * @param writerJudge - The clock and the judge of another window's writer; a test names its own.
    */
   constructor(
-    learningDirectory: string,
+    private readonly learningDirectory: string,
     workspaceKey: string,
     capacity: () => number,
     savedArtifactCount: () => Promise<number>,
@@ -372,6 +380,37 @@ export class NodeHistoryRepository {
     await Promise.all(
       this.stores.map(({ store }) => store.settleReaderPositionWrites()),
     )
+  }
+
+  /**
+   * Lists the folders of deleted histories that are still in the staging folder: the Trash refused them, the editor ended between the rename and the Trash's answer, or the learner put one back from the Trash.
+   * Why: such a history is in no list and no count, so nothing else names a folder that still holds the learner's data. It only lists; the learner decides what happens to a folder.
+   * Called by the Study workspace with every catalog listing, at its start and at each refresh.
+   * @returns The folders' paths, sorted; a link and any entry a removal did not name are left out, and a staging folder that does not exist holds none.
+   * @throws When the staging folder exists and cannot be read.
+   * @example await repository.stagedRemovals() // => ['<learning>/removed-histories.v1/<studyId>.<uuid>']
+   */
+  async stagedRemovals(): Promise<string[]> {
+    const directory = join(
+      this.learningDirectory,
+      NODE_HISTORY_REMOVAL_DIRECTORY,
+    )
+    try {
+      // A link in the staging folder's place names folders of somebody else.
+      if (!(await lstat(directory)).isDirectory()) return []
+      const entries = await readdir(directory, { withFileTypes: true })
+      return entries
+        .filter(
+          (entry) =>
+            entry.isDirectory() && STAGED_REMOVAL_NAME.test(entry.name),
+        )
+        .map((entry) => join(directory, entry.name))
+        .sort()
+    } catch (error) {
+      // Nothing was ever deleted here, or the folder left while it was read.
+      if (systemErrorCode(error) === 'ENOENT') return []
+      throw error
+    }
   }
 
   /**

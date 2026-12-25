@@ -158,6 +158,20 @@ test('Saved studies offers Repair saved study as the filled button and folds the
   )
 })
 
+// Value: protects=a learner whose deleted replay is still on disk finding its folder and what to do with it behind one line of Saved studies; fails_when=the disclosure is shown without a folder, loses its note or its Retry, or offers a deletion Codebook does not make; why_new=folders an editor exit left in removed-histories.v1 were named nowhere; seam=none
+test('Saved studies holds a hidden disclosure for the folders of deleted replays still on disk, with what to do and Retry storage / refresh', () => {
+  // Act
+  const readerHtml = studyHtml('context')
+
+  // Assert
+  assert.equal(
+    readerHtml.includes(
+      '<details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">These replays left Saved studies and take no place there, but their folders are still on disk. Codebook does not delete them: remove a folder by hand, then press Retry storage / refresh.</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>',
+    ),
+    true,
+  )
+})
+
 // Value: protects=a status region of the Study pane existing before its first text, so a screen reader hears a run's first state, a recording's status and a layout notice as a change; fails_when=the live strip or the replay transport is hidden as a whole again, the strip's status starts with a text, or the presentation status goes back into the "Study view and pane controls" disclosure, which the Recording tab closes; why_new=Cycle 0046 row 74 (the regions entered the page together with their first text); seam=none
 for (const kind of ['context', 'moments'] as const)
   test(`the ${kind} pane holds the live strip and the replay transport without hiding them, their status regions empty, and the presentation status after the pane controls’ disclosure, not inside it`, () => {

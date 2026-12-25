@@ -1181,6 +1181,10 @@ export class StudyWorkspace {
   >()
   /** Every `profile:studyId` key observed in a non-browser catalog listing during this session so hand-removed folders are still recognized on Retry storage even after a 250 ms polling refresh dropped them from the live catalog. */
   private readonly seenNodeHistoryKeys = new Set<string>()
+  /** The folders of deleted non-browser replays still in the staging folder, as the last catalog listing found them ({@link listStagedRemovals}). */
+  private stagedRemovals: string[] = []
+  /** The staged folders this window is moving to the Trash now: the removal's own status line speaks for them, so they are not shown as left behind. */
+  private readonly foldersGoingToTrash = new Set<string>()
   /** The slider's marks of the selected test replay, mapped once per history object ({@link nodeHistoryTimelineMarks}). */
   private nodeHistoryTimeline?: {
     history: NodeTestHistoryIndex
@@ -13111,6 +13115,37 @@ export class StudyWorkspace {
       // A listing that fails keeps both earlier catalogs.
       (error: unknown) => this.report('archive', error),
     )
+    await this.listStagedRemovals(repository)
+  }
+
+  /**
+   * Reads which folders of deleted replays are still on disk, so Saved studies names them also after an editor restart; called by {@link listNodeHistoryCatalog} with every listing. A read that fails keeps the earlier list.
+   * @param repository - The workspace's history repository.
+   * @example await this.listStagedRemovals(repository)
+   */
+  private async listStagedRemovals(
+    repository: NodeHistoryRepository,
+  ): Promise<void> {
+    try {
+      this.stagedRemovals = await repository.stagedRemovals()
+    } catch (error) {
+      this.report('archive', error)
+    }
+  }
+
+  /**
+   * Gives the Study message the folders of deleted replays that are still on disk; read by {@link message}.
+   * @returns The member with the folders, or nothing while there is none beside the ones on their way to the Trash.
+   * @example this.removedReplayFoldersField() // => { removedReplayFolders: ['<learning>/removed-histories.v1/<studyId>.<uuid>'] }
+   */
+  private removedReplayFoldersField(): Pick<
+    StudyViewMessage,
+    'removedReplayFolders'
+  > {
+    const left = this.stagedRemovals.filter(
+      (folder) => !this.foldersGoingToTrash.has(folder),
+    )
+    return left.length ? { removedReplayFolders: left } : {}
   }
 
   /** Joins compact live state with the selected archive; event logs never enter webview messages. @example this.message().model */
@@ -13489,6 +13524,7 @@ export class StudyWorkspace {
       // A closed reader keeps its selection for the next Open Study Workspace, but Saved studies must not name it (task 31).
       ...(this.opened ? {} : { readerClosed: true as const }),
       studyRemoval: this.studyRemoval,
+      ...this.removedReplayFoldersField(),
       ...(this.studyRemovalAvailability() === 'no-trash'
         ? {
             removalWithoutTrash: true as const,
@@ -29522,7 +29558,7 @@ export class StudyWorkspace {
 
   /**
    * Invalidates status-bar Save/Open-replay receipts and service history for a non-browser replay that has left disk.
-   * Called immediately after the atomic rename in {@link moveNonBrowserReplay} (even if Trash later refuses the staged folder).
+   * Called immediately after the atomic rename in {@link moveNonBrowserReplay} (even if Trash later refuses the staged folder), when the run may only say that the replay left Saved studies.
    * @param profile - Exact non-browser profile.
    * @param studyId - Removed replay study id.
    */
@@ -29530,11 +29566,26 @@ export class StudyWorkspace {
     profile: NodeHistoryProfile,
     studyId: string,
   ): void {
-    const record = this.recordOfStudy(studyId)
-    if (record?.profile === profile)
-      this.service?.excludeHistory(record, 'removed-by-learner')
+    this.excludeRemovedReplay(profile, studyId, 'left-saved-studies')
     this.profileSaves.get(profile)?.owner.invalidate(studyId)
     this.publishLearningSave()
+  }
+
+  /**
+   * Tells the retained run of a deleted non-browser replay how far its removal got, so an agent that reads the run hears of the Trash only once the Trash took the folder; called at the staging rename and again when the Trash accepted the folder.
+   * @param profile - Exact non-browser profile; a run of another profile that shares the id keeps its history.
+   * @param studyId - Removed replay study id.
+   * @param exclusion - `left-saved-studies` at the rename, `removed-by-learner` once the Trash accepted the folder.
+   * @example this.excludeRemovedReplay('node-server', studyId, 'removed-by-learner')
+   */
+  private excludeRemovedReplay(
+    profile: NodeHistoryProfile,
+    studyId: string,
+    exclusion: 'left-saved-studies' | 'removed-by-learner',
+  ): void {
+    const record = this.recordOfStudy(studyId)
+    if (record?.profile === profile)
+      this.service?.excludeHistory(record, exclusion)
   }
 
   /**
@@ -29884,11 +29935,17 @@ export class StudyWorkspace {
     guard: NonBrowserRemovalTransitionGuard,
   ): Promise<void> {
     const messages = studyRemovalMessages()
+    this.foldersGoingToTrash.add(stagedDirectory)
     // The replay has left listing atomically: retire its Save/Open-replay receipt immediately even if Trash later fails.
     this.seenNodeHistoryKeys.delete(this.studyFilesKey(studyId, profile))
     this.invalidateNonBrowserSave(profile, studyId)
     const movedToTrash = await this.trashStagedHistory(stagedDirectory)
+    // Only now is the folder in the Trash; a refused move keeps the wording of the staging.
+    if (movedToTrash)
+      this.excludeRemovedReplay(profile, studyId, 'removed-by-learner')
     await this.listNodeHistoryCatalog(repository)
+    // Listed again after the Trash answered: a refused folder is shown as left behind from here on.
+    this.foldersGoingToTrash.delete(stagedDirectory)
     const rawUsage = await this.combinedLibraryUsage()
     const { answeredRun, reportedUsage } =
       await this.evaluateRefusedRunRoom(rawUsage)
