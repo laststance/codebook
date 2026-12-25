@@ -14037,6 +14037,7 @@ export class StudyWorkspace {
   /**
    * Posts a published message to the Learning summary and the bottom panel; called by {@link publish}.
    * The Learning summary draws only a shown replay: a publish while the reader leaves one would draw the Live Study page there (Cycle 0052 task 2, N51-V2). A replay held back for another replay's entry ({@link heldBackReplay}) is drawn by neither view (Cycle 0056 task 32).
+   * A closed reader keeps its replay or saved study for the next Open Study Workspace, but the bottom panel, which can outlive the Close, shows none of it ({@link messageWithoutSelection}).
    * @param compact - The message {@link publish} built.
    * @example this.postToReplayViews(compact)
    */
@@ -14044,7 +14045,51 @@ export class StudyWorkspace {
     const isHeldBack = this.isHeldBackSelection()
     if (this.summaryComposition && compact.replayFamily && !isHeldBack)
       void this.summaryView?.webview.postMessage(compact)
-    if (!isHeldBack) void this.moments?.webview.postMessage(compact)
+    if (isHeldBack || !this.moments) return
+    void this.moments.webview.postMessage(
+      this.keepsClosedSelection()
+        ? this.compactForViews(this.messageWithoutSelection())
+        : compact,
+    )
+  }
+
+  /**
+   * Says whether the reader is closed and keeps a replay or a saved study for its next open; asked by {@link postToReplayViews}.
+   * @returns `false` for an open reader, for one that never selected anything, and for one that follows this window's run, whose moments the bottom panel shows also without a Study.
+   * @example this.keepsClosedSelection() // => true after Close Study Workspace during a replay
+   */
+  private keepsClosedSelection(): boolean {
+    return (
+      !this.opened &&
+      (this.selectedNodeHistory !== undefined || !this.selection.follow)
+    )
+  }
+
+  /**
+   * Builds the message of this reader as if nothing were selected: the present run and the saved studies, and "No study is open"; read by {@link postToReplayViews}.
+   * The message is made by {@link message} on an object that answers for the reader but has no selection, so no field of a replay can be forgotten here, and the reader itself keeps what it selected.
+   * @returns The message.
+   * @example this.messageWithoutSelection().model.noStudySelected // => true
+   */
+  private messageWithoutSelection(): StudyViewMessage {
+    const nothing = { value: undefined, writable: true }
+    const reader: StudyWorkspace = Object.create(this, {
+      selection: { value: { ...NO_STUDY_SELECTION }, writable: true },
+      // A closed reader keeps its browser recording loaded as well.
+      recordingActive: { value: false, writable: true },
+      recordingReloadStudyId: nothing,
+      activeArchive: nothing,
+      selectedArchive: nothing,
+      selectedNodeHistory: nothing,
+      selectedServerReplay: nothing,
+      selectedExtensionReplay: nothing,
+      selectedNodeHistorySequence: nothing,
+      selectedNodeHistoryLearningDecision: nothing,
+      selectedNodeHistoryLearningMaterial: nothing,
+      nodeHistoryPlaybackController: nothing,
+      nodeHistoryOpenToken: nothing,
+    })
+    return reader.message()
   }
 
   /**
@@ -14058,22 +14103,16 @@ export class StudyWorkspace {
       : 'Observed moments'
   }
 
-  /** Publishes a matching projection with stable DOM controls, excluding images from the context channel. @example this.publish() */
-  private publish(): void {
-    this.publishLearningSave()
-    if (!this.baselines) return
-    const message = this.message()
-    // The Application pane follows a test replay's selected moment with every publish, in place (EN3).
-    if (message.nodeHistoryApplication && !this.recordingActive)
-      this.presentNodeHistoryApplication(
-        message,
-        message.nodeHistoryApplication,
-      )
-    // Native readers retain full source; neither duplicate body belongs in the webview signature or message.
-    const observation = message.model.observation
-    const compact = {
+  /**
+   * Leaves out of a Study message what its views do not read: the captured picture and the source texts, which native readers hold, and a test replay's output, which is the Application pane's alone; called by {@link publish} and {@link postToReplayViews}.
+   * @param message - The message.
+   * @returns The message as the views get it, with what they read of the window: whether the bottom panel shows, and which replay family.
+   * @example void this.contextPanel?.webview.postMessage(this.compactForViews(this.message()))
+   */
+  private compactForViews(message: StudyViewMessage): StudyViewMessage {
+    const { observation } = message.model
+    return {
       ...message,
-      // The recorded test output is the Application pane's alone; the Study views never read it.
       nodeHistoryApplication: undefined,
       playbackPanelVisible: Boolean(
         this.summaryComposition && this.moments?.visible,
@@ -14089,6 +14128,20 @@ export class StudyWorkspace {
         },
       },
     }
+  }
+
+  /** Publishes a matching projection with stable DOM controls, excluding images from the context channel. @example this.publish() */
+  private publish(): void {
+    this.publishLearningSave()
+    if (!this.baselines) return
+    const message = this.message()
+    // The Application pane follows a test replay's selected moment with every publish, in place (EN3).
+    if (message.nodeHistoryApplication && !this.recordingActive)
+      this.presentNodeHistoryApplication(
+        message,
+        message.nodeHistoryApplication,
+      )
+    const compact = this.compactForViews(message)
     this.nameBottomView()
     const signature = JSON.stringify(compact)
     if (signature === this.lastPublished) return

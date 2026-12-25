@@ -346,3 +346,57 @@ test('a pane without a page holds the replay’s controls up for no moment', asy
     await harness.close()
   }
 })
+
+for (const kind of ['test replay', 'browser replay'] as const)
+  // protects=the bottom panel goes on showing the title, the question and the summary of a replay the learner closed (seen natively in VS Code), against what the README says.
+  test(`a bottom panel the learner opened reads "No study is open" once they closed a ${kind}, and shows it again when they open the Study`, async () => {
+    // Arrange
+    const harness = await recordedReaderHarness(true, true)
+    try {
+      await harness.reader.close()
+      harness.acknowledgeContext()
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+      harness.focusMutableDraft('dw', 1)
+      await harness.editor.commands.executeCommand(
+        'codebook.observedMoments.focus',
+      )
+      const { studyId } = await saveTwoStopNodeHistory(
+        harness.service.nodeHistoryStore!,
+      )
+      await harness.reader.savedReplays.open(
+        kind === 'test replay'
+          ? `node-test:${studyId}`
+          : `browser:${harness.studyId}`,
+      )
+      await harness.controller.settle()
+      const duringReplay = harness.playbackPanelMessages.at(-1)!
+
+      // Act
+      await harness.reader.close()
+      const afterClose = harness.playbackPanelMessages.at(-1)!
+      await harness.reader.open()
+      const afterOpen = harness.playbackPanelMessages.at(-1)!
+
+      // Assert
+      const shown = (message: typeof afterClose): unknown => ({
+        replay: message.nodeHistory?.header.studyId,
+        study: message.study?.id,
+        isEmpty: Boolean(message.model.noStudySelected),
+      })
+      assert.equal(harness.bottomPanelHeightPx(), 260)
+      assert.ok(duringReplay.nodeHistory ?? duringReplay.recording)
+      assert.deepEqual(shown(afterClose), {
+        replay: undefined,
+        study: undefined,
+        isEmpty: true,
+      })
+      assert.equal(afterClose.recording, undefined)
+      assert.equal(afterClose.nodeHistoryLearningSummary, undefined)
+      assert.equal(afterClose.nodeReplayProfile, undefined)
+      // The closed reader forgot nothing.
+      assert.notDeepEqual(shown(afterOpen), shown(afterClose))
+    } finally {
+      await harness.close()
+    }
+  })
