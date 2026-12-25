@@ -1746,6 +1746,8 @@ export class StudyWorkspace {
   private loneLeftover?: symbol
   /** The output terminals of runs that are over; each stands until the learner closes it, or the next run or a replay takes the left column. */
   private readonly keptOutputs = new KeptRunOutputs()
+  /** How wide the editor area was as the last replay's Learning summary came to the front of its side bar; `undefined` before and where the editor gave no width ({@link hasSideBarClosedSinceSummary}). */
+  private widthBesideSummaryPx?: number
   /** Whether a replay opened the bottom panel for its controls, so the next run may close it. */
   private readonly replayPanel = new ReplayBottomPanel({
     isShown: () => Boolean(this.moments?.visible),
@@ -17056,9 +17058,9 @@ export class StudyWorkspace {
   /**
    * Names what gives the keyboard back to the chat that started a run, after the bottom panel closed; asked by {@link closeReplayPanel}.
    * @returns
-   * - No command when the learner is known to work in the active editor, which gets the keyboard anyway
+   * - No command when the learner is known to work in the active editor, or VS Code's chat is the tab in front there: that group gets the keyboard anyway
    * - The chat's own command in Cursor; elsewhere the focus of the secondary side bar, where the chat stands in front of the replay's Learning summary
-   * - `'unknown'` while the learner uses the panel itself, or the Learning summary is still in front of that bar, so the chat is somewhere else
+   * - `'unknown'` while the learner uses the panel itself, while the Learning summary is still in front of that bar, beside another extension's page in front of the editor (Claude Code can stand there), and once a side bar closed since the summary showed: the command would open that bar again and take the keyboard from the chat
    * @example await this.chatFocusBesidePanel() // => ['workbench.action.focusAuxiliaryBar'] in VS Code after the learner went back to the chat
    */
   private async chatFocusBesidePanel(): Promise<string[] | 'unknown'> {
@@ -17070,21 +17072,67 @@ export class StudyWorkspace {
       const command = await this.chatFocusCommand()
       return command ? [command] : 'unknown'
     }
+    return this.sideBarFocusForChat()
+  }
+
+  /**
+   * Names what gives the keyboard back to a chat outside Cursor; the part of {@link chatFocusBesidePanel} for the editors whose chat has no focus command Codebook could look up.
+   * @returns What {@link chatFocusBesidePanel} answers.
+   * @example await this.sideBarFocusForChat() // => [] while VS Code's chat is the editor tab in front
+   */
+  private async sideBarFocusForChat(): Promise<string[] | 'unknown'> {
+    const inFront = vscode.window.tabGroups.activeTabGroup.activeTab?.input
+    if (isChatEditorTabInput(inFront, Reflect.get(vscode, 'TabInputChat')))
+      return []
     // After a window reload the editor has not asked for the summary yet, which it does as soon as it shows it: something else is in front of that bar.
-    return this.summaryView?.visible
+    return this.summaryView?.visible ||
+      this.isOtherExtensionsPage(inFront) ||
+      (await this.hasSideBarClosedSinceSummary())
       ? 'unknown'
       : [FOCUS_SECONDARY_SIDE_BAR_COMMAND]
   }
 
+  /** Says whether a tab shows a page of another extension; asked by {@link chatFocusBesidePanel}. @param input - The tab's input. @example this.isOtherExtensionsPage(tab.input) // => true for Claude Code opened in a tab */
+  private isOtherExtensionsPage(input: unknown): boolean {
+    return (
+      input instanceof vscode.TabInputWebview &&
+      !this.isCodebookPaneInput(input)
+    )
+  }
+
   /**
-   * Gives the left column to a replay that is being shown, from the output of a run that is over, and asks its pane for the height that will tell who opens the bottom panel; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
+   * Notes how wide the editor area is while a replay's Learning summary stands in front of its side bar; called by {@link showLearningSummary}, for {@link hasSideBarClosedSinceSummary}.
+   * @param isInFront - `false` for a summary that waits behind the chat, which says nothing of the bar.
+   * @example await this.noteWidthBesideSummary(true)
+   */
+  private async noteWidthBesideSummary(isInFront: boolean): Promise<void> {
+    this.widthBesideSummaryPx = isInFront
+      ? await this.readEditorAreaWidthPx()
+      : undefined
+  }
+
+  /**
+   * Says whether a side bar closed since the replay's Learning summary stood in one: no API names the open bars, but the editor area gets as much wider as the bar was ({@link hasSideBarGain}). Asked by {@link chatFocusBesidePanel}.
+   * @returns `false` without a measured width, as after a window reload.
+   * @example await this.hasSideBarClosedSinceSummary() // => true after View: Hide Secondary Side Bar
+   */
+  private async hasSideBarClosedSinceSummary(): Promise<boolean> {
+    return (
+      this.widthBesideSummaryPx !== undefined &&
+      this.hasSideBarGain(
+        await this.readEditorAreaWidthPx(),
+        this.widthBesideSummaryPx,
+      )
+    )
+  }
+
+  /**
+   * Gives the left column to a replay that is being shown, from the output of a run that is over; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
    * @param isReplay - Whether it is a replay that is shown; a live run's or the Study's own panes leave the output alone.
    * @example await this.giveColumnToShownReplay(this.summaryComposition)
    */
   private async giveColumnToShownReplay(isReplay: boolean): Promise<void> {
-    if (!isReplay) return
-    this.replayPanel.prepare()
-    await this.keptOutputs.closeAll()
+    if (isReplay) await this.keptOutputs.closeAll()
   }
 
   /**
@@ -24559,6 +24607,7 @@ export class StudyWorkspace {
       this.publish()
       if (keptBehind) this.tellSummaryKeptBehindChat()
       else this.offerSummaryPlacement('summary-shown')
+      await this.noteWidthBesideSummary(!keptBehind)
     } catch (error) {
       // A newer selection superseded this reveal: its own reveal answers the learner, so this one ends without an error (Cycle 0052 task 16).
       if (

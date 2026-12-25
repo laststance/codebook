@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
-import { REPLAY_PANEL_CLAIM_KEY } from '../constants'
+import {
+  BOTTOM_PANEL_PROOF_ATTEMPTS,
+  BOTTOM_PANEL_PROOF_INTERVAL_MS,
+  REPLAY_PANEL_CLAIM_KEY,
+} from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
+import {
+  readerSeams,
+  recordedReaderHarness,
+  workspaceHarness,
+} from './studyWorkspaceHarness'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
@@ -148,6 +157,111 @@ for (const [sign, act] of [
         harness.commands.includes('workbench.action.closePanel'),
         false,
       )
+    } finally {
+      await harness.close()
+    }
+  })
+
+// protects=the next run closes the panel with the learner's terminal, because the pane's height of an agent's earlier open is compared with the pane above that terminal; fails_when=a height read before the learner opened the panel is taken for the one before the reveal.
+test('a bottom panel the learner opened after an agent’s replay stays during the next run', async () => {
+  // Arrange
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    await harness.reader.close()
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.focusMutableDraft('dw', 1)
+    harness.reader.markAgentRecordingOpen(harness.studyId)
+    harness.controller.command({
+      studyId: harness.studyId,
+      action: 'open',
+      expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+    harness.focusTerminalInBottomPanel()
+    const heightWithTerminal = harness.bottomPanelHeightPx()
+    await harness.reader.openLearningReplay(harness.studyId)
+    // Long enough for every reading of the pane's height that could claim the panel.
+    await delay(
+      BOTTOM_PANEL_PROOF_ATTEMPTS * BOTTOM_PANEL_PROOF_INTERVAL_MS + 200,
+    )
+    goBackToChat(harness)
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(heightWithTerminal, 260)
+    assert.equal(harness.bottomPanelHeightPx(), 260)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the chat's keyboard goes to a side bar, which even opens for it, when the learner keeps the chat as an editor tab.
+test('a run that a chat in an editor tab started closes the replay’s panel and leaves the side bar closed', async () => {
+  // Arrange
+  const { harness, key } = await windowWithReplay()
+  try {
+    harness.modelSideBars({ primary: true, auxiliary: true })
+    await openReplayWithItsPanel(harness, key)
+    harness.hideSummary()
+    harness.modelSideBars({ primary: true, auxiliary: false })
+    harness.focusChatEditorTab(harness.groups.at(-1)!.viewColumn)
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(harness.bottomPanelHeightPx(), 0)
+    assert.deepEqual(harness.sideBars(), {
+      primary: true,
+      auxiliary: false,
+      hasKeyboard: false,
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const [where, leaveReplay] of [
+  [
+    'in the primary side bar while the learner closed the other one',
+    (harness: Harness): void => {
+      harness.hideSummary()
+      harness.modelSideBars({ primary: true, auxiliary: false })
+    },
+  ],
+  [
+    'in another extension’s editor tab',
+    (harness: Harness): void => {
+      harness.hideSummary()
+      harness.addForeignWebviewTab(
+        'claudeVSCodePanel',
+        'Claude Code',
+        harness.editor.window.tabGroups.activeTabGroup.viewColumn,
+      )
+    },
+  ],
+] as const)
+  // protects=a run opens the secondary side bar the learner closed and takes the keyboard from their chat.
+  test(`a run that a chat started ${where} opens no side bar and leaves the replay’s panel`, async () => {
+    // Arrange
+    const { harness, key } = await windowWithReplay()
+    try {
+      harness.modelSideBars({ primary: true, auxiliary: true })
+      await openReplayWithItsPanel(harness, key)
+      leaveReplay(harness)
+      const sideBars = harness.sideBars()
+
+      // Act
+      await harness.reader.makeWayForRun(false)
+
+      // Assert
+      assert.equal(harness.bottomPanelHeightPx(), 260)
+      assert.deepEqual(harness.sideBars(), sideBars)
+      assert.equal(harness.reader.presentationState().state, 'closed')
     } finally {
       await harness.close()
     }

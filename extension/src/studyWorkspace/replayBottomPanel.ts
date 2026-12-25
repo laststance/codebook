@@ -43,18 +43,11 @@ export class ReplayBottomPanel {
   /** Whether {@link reveal} is showing the view now, so its first appearance is this window's replay's. */
   private isRevealing = false
 
-  /** The height before the reveal, asked for as soon as the pane stands ({@link prepare}). */
-  private heightBefore?: Promise<number | undefined>
-
   constructor(private readonly host: ReplayBottomPanelHost) {}
-
-  /** Asks the pane for its height ahead of {@link reveal}, while the rest of the replay is arranged: a new pane's document needs a moment before it answers. */
-  prepare(): void {
-    if (!this.host.isShown()) this.heightBefore ??= this.readFirstHeight()
-  }
 
   /**
    * Shows the replay's controls and notes whether that opened the panel; the proof is read afterwards and holds up nothing.
+   * The height is read right before: one read earlier, as a replay an agent opened was arranged, was compared with a pane the learner had made lower meanwhile with a terminal of their own.
    * @param show - Reveals the view.
    * @throws What `show` throws.
    */
@@ -65,10 +58,8 @@ export class ReplayBottomPanel {
       return
     }
     this.forget()
-    this.prepare()
     const { generation } = this,
-      heightBefore = await this.heightBefore
-    this.heightBefore = undefined
+      heightBefore = await this.readFirstHeight()
     this.isRevealing = true
     try {
       await show()
@@ -126,7 +117,7 @@ export class ReplayBottomPanel {
     return false
   }
 
-  /** Asks a pane until its document answers; ends at once without a pane, and after {@link PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS}. */
+  /** Asks a pane until its document answers, as a new one needs a moment; ends at once without a pane, and after {@link PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS}. */
   private async readFirstHeight(): Promise<number | undefined> {
     const giveUpAtMs = performance.now() + PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS
     while (this.host.hasPane() && performance.now() < giveUpAtMs) {

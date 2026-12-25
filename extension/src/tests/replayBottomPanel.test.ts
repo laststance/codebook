@@ -66,7 +66,6 @@ test('a pane whose document answers only later still proves the replay’s panel
   pane.silentAnswers = 3
 
   // Act
-  panel.prepare()
   await panel.reveal(show(540))
   await waitUntil(() => panel.isStillReplays(), 'the proof')
 
