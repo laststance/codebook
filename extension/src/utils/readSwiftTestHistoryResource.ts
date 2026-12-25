@@ -6,11 +6,10 @@ import type { SwiftTestHistoryTypes } from '../swiftTestHistoryTypes'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
-  leanEndClosedRunEvent,
+  endClosedReading,
   nodeRunVerdicts,
   readNodeRunHistoryResource,
 } from './readNodeRunHistoryResource'
-import { rehydrateMaskedEntries } from './rehydrateServerStopSnapshot'
 
 /**
  * Serves the `codebook://node-history/<studyId>` resources of a `swift-test` history: the overview, its events, one event with its debugger state, and the learning material.
@@ -32,13 +31,7 @@ export function readSwiftTestHistoryResource(
     store,
     studyId,
     suffix,
-    {
-      mask: maskSavedOutputEntries,
-      lean: leanEndClosedRunEvent,
-      rehydrate: (entries) =>
-        rehydrateMaskedEntries(maskSavedOutputEntries(entries)),
-      maskHeader: (header) => header,
-    },
+    endClosedReading<SwiftTestHistoryTypes>(maskSavedOutputEntries),
     (summary, sealed) => nodeRunVerdicts(SWIFT_TEST_PROFILE, summary, sealed),
     service,
   )

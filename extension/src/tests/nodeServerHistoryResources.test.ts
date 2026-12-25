@@ -513,3 +513,46 @@ test('the replay model of a Node server history saved with a callback code holds
   assert.equal(model.header.declaredRequest.path, MASKED_CALLBACK_PATH)
   assert.equal(model.header.configuration.request.path, MASKED_CALLBACK_PATH)
 })
+
+// Protects from: a chat that pages through the server's output to learn the sequences its explanation has to cite.
+test("a server history's own page names the request, every stop hit and the response with their sequences, and counts the output", async (context) => {
+  // Arrange
+  const { service, built } = await serviceWith(context, (repository) =>
+    writeServerHistory(repository, {
+      hits: [
+        [0, 1],
+        [0, 2],
+      ],
+      output: ['order saved\n', 'done\n'],
+    }),
+  )
+
+  // Act
+  const { value } = await wholeJson(
+    service,
+    `codebook://node-history/${built.header.studyId}`,
+  )
+
+  // Assert
+  const { citableEvents, outputEvents, citableEventsNote } = value as {
+    citableEvents: Array<Record<string, unknown>>
+    outputEvents: unknown
+    citableEventsNote?: string
+  }
+  assert.deepEqual(
+    citableEvents.map(({ type, sequence, hit }) => [type, sequence, hit]),
+    [
+      ['request', built.sequences.request, undefined],
+      ['stop', built.sequences.stops[0], 1],
+      ['stop', built.sequences.stops[1], 2],
+      ['response', built.sequences.response, undefined],
+    ],
+  )
+  assert.deepEqual(outputEvents, {
+    count: 2,
+    firstSequence: built.sequences.output[0],
+    lastSequence: built.sequences.output[1],
+  })
+  assert.equal(citableEventsNote, undefined)
+  assert.doesNotMatch(JSON.stringify(value), /order saved/)
+})

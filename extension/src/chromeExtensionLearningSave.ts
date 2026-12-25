@@ -1,3 +1,8 @@
+import type { BashScriptHistoryRecorder } from './bashScriptHistoryRecorder'
+import type {
+  BashScriptHistorySummary,
+  BashScriptHistoryTypes,
+} from './bashScriptHistoryTypes'
 import type { ChromeExtensionHistoryRecorder } from './chromeExtensionHistoryRecorder'
 import type {
   ExtensionHistorySummary,
@@ -54,6 +59,7 @@ type StructuredRunSaveState = {
     | RustTestHistoryRecorder
     | RustBinHistoryRecorder
     | SwiftTestHistoryRecorder
+    | BashScriptHistoryRecorder
   historyUnavailable?: string
 }
 
@@ -98,6 +104,7 @@ export type ChromeExtensionLearningSaveHost =
       | Pick<NodeHistoryStore<RustTestHistoryTypes>, 'summarize'>
       | Pick<NodeHistoryStore<RustBinHistoryTypes>, 'summarize'>
       | Pick<NodeHistoryStore<SwiftTestHistoryTypes>, 'summarize'>
+      | Pick<NodeHistoryStore<BashScriptHistoryTypes>, 'summarize'>
       | undefined
     /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
     summaryReadBoundMs?: number
@@ -235,6 +242,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       | RustTestHistorySummary
       | RustBinHistorySummary
       | SwiftTestHistorySummary
+      | BashScriptHistorySummary
       | undefined,
   ): Promise<
     | {
@@ -244,6 +252,8 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
           | RustTestHistorySummary
           | RustBinHistorySummary
           | SwiftTestHistorySummary
+          | BashScriptHistorySummary
+          | BashScriptHistorySummary
       }
     | { cause: string }
     | { nothing: true }

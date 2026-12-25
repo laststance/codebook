@@ -5,6 +5,7 @@ import {
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import { EXTENSION_FRAME_STYLES, STUDY_STYLES } from '../ui/constants'
 
+import { BASH_SCRIPT_REPLAY_TEXT } from './describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from './describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
@@ -38,6 +39,8 @@ function applicationWordsOf(profile: NodeTestApplicationView['profile']) {
       return RUST_BIN_REPLAY_TEXT
     case 'swift-test':
       return SWIFT_TEST_REPLAY_TEXT
+    case 'bash-script':
+      return BASH_SCRIPT_REPLAY_TEXT
     case 'chrome-extension':
       return NODE_EXTENSION_REPLAY_TEXT
     case undefined:

@@ -63,6 +63,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { checkNodeTestFiles } from './utils/checkNodeTestFiles'
 import { chromeExtensionPrerequisiteGaps } from './utils/chromeExtensionPrerequisiteGaps'
 import { composeAdapterReadiness } from './utils/composeAdapterReadiness'
+import { createBashScriptRunAsker } from './utils/createBashScriptRunAsker'
 import { createBunTestReadinessCheck } from './utils/createBunTestReadinessCheck'
 import { createChromeExecutableLookup } from './utils/createChromeExecutableLookup'
 import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
@@ -250,6 +251,27 @@ function rustTestReadinessOf(
       developerMode: toolchain.developerMode,
     },
   }
+}
+
+/**
+ * Words whether a Bash script can run and be paused on this machine. Which Bash it needs is known only from its first line, so {@link planBashScriptExecution} looks for that one when a run starts.
+ * Called by the environment's `prerequisites` and its `bashScriptStartPrerequisites`.
+ * @param workspaceGaps - What {@link workspaceIdentityGaps} named.
+ * @param platform - The system the extension runs on.
+ * @returns `ready` and `missing`.
+ * @example bashScriptReadinessOf([], 'darwin') // => { ready: true, missing: [] }
+ */
+function bashScriptReadinessOf(
+  workspaceGaps: string[],
+  platform = process.platform,
+): { ready: boolean; missing: string[] } {
+  const missing = [
+    ...workspaceGaps,
+    ...(platform === 'darwin' || platform === 'linux'
+      ? []
+      : ['Bash scripts run on macOS and Linux only in this version.']),
+  ]
+  return { ready: missing.length === 0, missing }
 }
 
 /**
@@ -598,6 +620,21 @@ export async function createEnvironment(
         `Codebook did not build or run the Swift test: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
       ),
   )
+  // One asker for the window's life: a bash-script run asks before the script starts.
+  const confirmBashScriptRun = createBashScriptRunAsker(
+    (message, detail, ...items) =>
+      vscode.window.showWarningMessage(
+        message,
+        { modal: true, detail },
+        ...items,
+      ),
+    (shortRunId) =>
+      void showPlainNotice(
+        vscode.window,
+        'information',
+        `Codebook did not run the Bash script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+      ),
+  )
   // One asker for the window's life: a Vite library run asks before it builds anything.
   const confirmViteLibraryRun = createViteLibraryRunAsker(
     (message, detail, ...items) =>
@@ -838,6 +875,9 @@ export async function createEnvironment(
             workspaceIdentityGaps(workspace),
             swiftToolchain,
           ),
+          'bash-script': bashScriptReadinessOf(
+            workspaceIdentityGaps(workspace),
+          ),
           'chrome-extension': (() => {
             // The editor's gaps (a disabled js-debug, a workspace mismatch) count; the Node executable does not.
             const gaps = chromeExtensionGaps(
@@ -959,6 +999,9 @@ export async function createEnvironment(
         await checkSwiftToolchain(),
       )
       return { ready, missing }
+    },
+    async bashScriptStartPrerequisites() {
+      return bashScriptReadinessOf(workspaceIdentityGaps(workspace))
     },
     async nodeTestStartPrerequisites(adapter) {
       // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps and native Windows (whose attach and cleanup cannot work yet) do.
@@ -1256,6 +1299,31 @@ export async function createEnvironment(
         ...input,
         workspace,
         confirmRun: confirmSwiftTestRun,
+        debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
+        editor: vscode,
+        prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
+        runClock: {
+          now: () => performance.now(),
+          set: REAL_DEADLINE_TIMERS.set,
+        },
+      })
+    },
+    async createBashScriptRun(input) {
+      const [{ OwnedBashScriptRun }, { VscodeRustLldbDebugger }] =
+        await Promise.all([
+          import('./ownedBashScriptRun.js'),
+          import('./vscodeRustLldbDebugger.js'),
+        ])
+      // After the import, so a workspace switch meanwhile never starts a script in the old workspace.
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the Bash script run.',
+        )
+      return new OwnedBashScriptRun({
+        ...input,
+        workspace,
+        confirmRun: confirmBashScriptRun,
         debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
         editor: vscode,
         prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,

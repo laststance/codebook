@@ -53,6 +53,7 @@ import {
   type HostTraceInputKind,
   type ParsedHostTrace,
 } from './utils/hostTraceReplay'
+import { languageOfNewDocument } from './utils/languageOfNewDocument'
 import { loadModule } from './utils/loadModule'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
@@ -4584,6 +4585,34 @@ export async function workspaceHarness(
       displayedImage = undefined
     }
   }
+  /** Gives a document model the face of the editor's TextDocument. @example documentOfModel(uri, model).getText() */
+  const documentOfModel = (
+    uri: Uri,
+    model: { text: string; languageId: string },
+  ) => {
+    /** Moves a position into the document's text, as the editor's TextDocument does. */
+    const validatePosition = (position: Position): Position => {
+      const lines = model.text.split('\n'),
+        line = Math.min(position.line, lines.length - 1)
+      return new Position(
+        line,
+        Math.min(position.character, lines[line]!.length),
+      )
+    }
+    return {
+      uri,
+      getText: () => model.text,
+      get languageId() {
+        return model.languageId
+      },
+      validatePosition,
+      // A Repository Wiki citation moves its cited lines into the document before it selects them (createRepositoryWikiReader).
+      validateRange: (range: Range): Range =>
+        new Range(validatePosition(range.start), validatePosition(range.end)),
+    }
+  }
+  /** The one document object of each open virtual document, as the editor keeps it while the document is open, also when its language changes. */
+  const virtualDocuments = new Map<string, ReturnType<typeof documentOfModel>>()
   /** Resolves displayed URIs through the fake workspace loader so native source tabs keep real document text. @example (await openSourceDocument(Uri.file(path))).getText() */
   const openSourceDocument = async (uri: Uri) => {
     const held =
@@ -4609,29 +4638,14 @@ export async function workspaceHarness(
           : await sourceProvider(uri)
     const model = existing || {
       text: text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
-      languageId: uri.path.endsWith('.tsx') ? 'typescriptreact' : 'typescript',
+      languageId: languageOfNewDocument(uri.path, text),
     }
-    if (uri.scheme !== 'file') virtualSourceDocuments.set(uri.toString(), model)
-    /** Moves a position into the document's text, as the editor's TextDocument does. */
-    const validatePosition = (position: Position): Position => {
-      const lines = model.text.split('\n'),
-        line = Math.min(position.line, lines.length - 1)
-      return new Position(
-        line,
-        Math.min(position.character, lines[line]!.length),
-      )
-    }
-    return {
-      uri,
-      getText: () => model.text,
-      get languageId() {
-        return model.languageId
-      },
-      validatePosition,
-      // A Repository Wiki citation moves its cited lines into the document before it selects them (createRepositoryWikiReader).
-      validateRange: (range: Range): Range =>
-        new Range(validatePosition(range.start), validatePosition(range.end)),
-    }
+    if (uri.scheme === 'file') return documentOfModel(uri, model)
+    virtualSourceDocuments.set(uri.toString(), model)
+    const document =
+      virtualDocuments.get(uri.toString()) ?? documentOfModel(uri, model)
+    virtualDocuments.set(uri.toString(), document)
+    return document
   }
   const summaryListeners = new Set<(message: unknown) => void>()
   const summaryVisibilityListeners = new Set<() => void>()
@@ -9229,6 +9243,8 @@ export async function workspaceHarness(
         })
       activeTextEditorChanged(focusedSourceEditor())
     },
+    /** The document object the editor keeps for an open virtual document, with its language; `undefined` when no such document is open. @example harness.openDocument(slotUri)?.languageId // => 'shellscript' */
+    openDocument: (uri: string) => virtualDocuments.get(uri),
     /** The text an open virtual document holds right now, as the editor's document model keeps it (not what the provider would serve); `undefined` when no such document is open. @example harness.documentTextOf(slotUri) // => 'const nextTheme = "dark";\n' */
     documentTextOf: (uri: string): string | undefined =>
       virtualSourceDocuments.get(uri)?.text,

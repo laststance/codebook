@@ -1,3 +1,4 @@
+import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
@@ -24,7 +25,8 @@ function stripRunSummaryTexts(
     | NodeScriptHistorySummary
     | RustTestHistorySummary
     | RustBinHistorySummary
-    | SwiftTestHistorySummary,
+    | SwiftTestHistorySummary
+    | BashScriptHistorySummary,
 ) {
   return {
     question: stripTerminalControls(summary.question),
@@ -60,6 +62,38 @@ function stripNamedTest(summary: { testFile: string; testName: string }) {
   return {
     testFile: stripTerminalControls(summary.testFile),
     testName: stripTerminalControls(summary.testName),
+  }
+}
+
+/** The recorded words of a Rust binary history (package, binary and folder), a Swift test history (command, test file and name) or a Bash script history (script and folder), beside its question, title and capture reasons. Called by {@link stripNodeHistorySummaryTexts}. */
+function stripCommandSummaryTexts(
+  summary:
+    RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary,
+): RustBinHistorySummary | SwiftTestHistorySummary | BashScriptHistorySummary {
+  if (summary.profile === 'rust-bin')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      ...(summary.packageName
+        ? { packageName: stripTerminalControls(summary.packageName) }
+        : {}),
+      ...(summary.binName
+        ? { binName: stripTerminalControls(summary.binName) }
+        : {}),
+      cwd: stripTerminalControls(summary.cwd),
+    }
+  if (summary.profile === 'swift-test')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      ...stripNamedTest(summary),
+      command: stripTerminalControls(summary.command),
+    }
+  return {
+    ...summary,
+    ...stripRunSummaryTexts(summary),
+    script: stripTerminalControls(summary.script),
+    cwd: stripTerminalControls(summary.cwd),
   }
 }
 
@@ -120,6 +154,9 @@ export function stripNodeHistorySummaryTexts(
   summary: SwiftTestHistorySummary,
 ): SwiftTestHistorySummary
 export function stripNodeHistorySummaryTexts(
+  summary: BashScriptHistorySummary,
+): BashScriptHistorySummary
+export function stripNodeHistorySummaryTexts(
   summary: NodeHistorySummary | { testFile: string; testTitles?: string[] },
 ): unknown {
   if ('profile' in summary && summary.profile === 'node-server')
@@ -133,26 +170,12 @@ export function stripNodeHistorySummaryTexts(
       ...stripRunSummaryTexts(summary),
       ...stripNamedTest(summary),
     }
-  // A Rust binary history's recorded words are its question, saved title, optional package/bin names, cwd and capture reasons.
-  if ('profile' in summary && summary.profile === 'rust-bin')
-    return {
-      ...summary,
-      ...stripRunSummaryTexts(summary),
-      ...(summary.packageName
-        ? { packageName: stripTerminalControls(summary.packageName) }
-        : {}),
-      ...(summary.binName
-        ? { binName: stripTerminalControls(summary.binName) }
-        : {}),
-      cwd: stripTerminalControls(summary.cwd),
-    }
-  // A Swift test history's recorded words are its question, saved title, command, test file, test name and capture reasons.
-  if ('profile' in summary && summary.profile === 'swift-test')
-    return {
-      ...summary,
-      ...stripRunSummaryTexts(summary),
-      ...stripNamedTest(summary),
-      command: stripTerminalControls(summary.command),
-    }
+  if (
+    'profile' in summary &&
+    (summary.profile === 'rust-bin' ||
+      summary.profile === 'swift-test' ||
+      summary.profile === 'bash-script')
+  )
+    return stripCommandSummaryTexts(summary)
   return 'testFile' in summary ? stripTestSummaryTexts(summary) : summary
 }

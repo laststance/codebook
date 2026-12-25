@@ -1,8 +1,13 @@
+import type { BashScriptEndEntry } from '../bashScriptHistorySchemas'
 import type { NodeScriptEndEntry } from '../nodeScriptHistorySchemas'
 import type { RustBinEndEntry } from '../rustBinHistorySchemas'
 import type { RustTestEndEntry } from '../rustTestHistorySchemas'
 import type { SwiftTestEndEntry } from '../swiftTestHistorySchemas'
 
+import {
+  describeBashScriptEndHeadline,
+  describeBashScriptEndRegion,
+} from './describeBashScriptEnd'
 import {
   describeScriptEndHeadline,
   describeScriptEndRegion,
@@ -20,13 +25,22 @@ import {
   describeSwiftTestEndRegion,
 } from './describeSwiftTestEnd'
 
-/** The `end` entry that closes a replay with no request: a script, Rust test, Rust binary or Swift test run's. */
+/** The `end` entry that closes a replay with no request: a script, Rust test, Rust binary, Swift test or Bash script run's. */
 type RunEndEntry =
-  NodeScriptEndEntry | RustTestEndEntry | RustBinEndEntry | SwiftTestEndEntry
+  | NodeScriptEndEntry
+  | RustTestEndEntry
+  | RustBinEndEntry
+  | SwiftTestEndEntry
+  | BashScriptEndEntry
 
-/** Profile hint distinguishing stopped/failed `rust-bin` and `swift-test` ends from `rust-test` ends. */
+/** Profile hint distinguishing stopped/failed `rust-bin`, `swift-test` and `bash-script` ends from `rust-test` ends. */
 type RunEndProfile =
-  'node-server' | 'node-script' | 'rust-test' | 'rust-bin' | 'swift-test'
+  | 'node-server'
+  | 'node-script'
+  | 'rust-test'
+  | 'rust-bin'
+  | 'swift-test'
+  | 'bash-script'
 
 /** Identifies a `rust-bin` end entry either from its profile hint or its unique `exitCode` + `stopsNotReached` shape. */
 function isRustBinEnd(
@@ -34,7 +48,12 @@ function isRustBinEnd(
   profile?: RunEndProfile,
 ): end is RustBinEndEntry {
   if (profile === 'rust-bin') return 'stopsNotReached' in end
-  if (profile === 'rust-test' || profile === 'swift-test') return false
+  if (
+    profile === 'rust-test' ||
+    profile === 'swift-test' ||
+    profile === 'bash-script'
+  )
+    return false
   return 'stopsNotReached' in end && !('verdict' in end) && 'exitCode' in end
 }
 
@@ -46,8 +65,22 @@ function isSwiftTestEnd(
   return profile === 'swift-test' ? 'stopsNotReached' in end : 'result' in end
 }
 
+/** Identifies a `bash-script` end entry from its profile hint, or from the expected exit code only its `result` carries. */
+function isBashScriptEnd(
+  end: RunEndEntry,
+  profile?: RunEndProfile,
+): end is BashScriptEndEntry {
+  if (profile !== undefined)
+    return profile === 'bash-script' && 'stopsNotReached' in end
+  return (
+    'result' in end &&
+    end.result !== undefined &&
+    'expectedExitCode' in end.result
+  )
+}
+
 /**
- * Words how a recorded run ended in one short line, dispatching to the script, Rust test, Rust binary or Swift test wording.
+ * Words how a recorded run ended in one short line, dispatching to the script, Rust test, Rust binary, Swift test or Bash script wording.
  * Called by the server-shaped replay words ({@link describeServerPosition}, {@link describeServerAnswer}, {@link describeServerEventRow}).
  *
  * @param end - The run's `end` entry.
@@ -59,6 +92,7 @@ export function describeRunEndHeadline(
   end: RunEndEntry,
   profile?: RunEndProfile,
 ): string {
+  if (isBashScriptEnd(end, profile)) return describeBashScriptEndHeadline(end)
   if (isSwiftTestEnd(end, profile)) return describeSwiftTestEndHeadline(end)
   if (isRustBinEnd(end, profile)) return describeRustBinEndHeadline(end)
   return 'stopsNotReached' in end
@@ -82,6 +116,7 @@ export function describeRunEndRegion(
   state: string
   note?: string
 } {
+  if (isBashScriptEnd(end, profile)) return describeBashScriptEndRegion(end)
   if (isSwiftTestEnd(end, profile)) return describeSwiftTestEndRegion(end)
   if (isRustBinEnd(end, profile)) return describeRustBinEndRegion(end)
   return 'stopsNotReached' in end

@@ -1,3 +1,4 @@
+import type { BashScriptHistoryEntry } from '../bashScriptHistorySchemas'
 import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
 import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryEntry } from '../nodeTestHistorySchemas'
@@ -15,6 +16,7 @@ type OutputJournalEntry =
   | RustTestHistoryEntry
   | RustBinHistoryEntry
   | SwiftTestHistoryEntry
+  | BashScriptHistoryEntry
 
 /**
  * Masks the chunks of one output stream in order, as the live output redactor masks them, so a Cookie or Authorization line or a printed `rawHeaders` list split over chunks is judged whole.
@@ -61,6 +63,9 @@ export function maskSavedOutputEntries(
 export function maskSavedOutputEntries(
   entries: readonly SwiftTestHistoryEntry[],
 ): SwiftTestHistoryEntry[]
+export function maskSavedOutputEntries(
+  entries: readonly BashScriptHistoryEntry[],
+): BashScriptHistoryEntry[]
 export function maskSavedOutputEntries(
   entries: readonly OutputJournalEntry[],
 ): OutputJournalEntry[] {

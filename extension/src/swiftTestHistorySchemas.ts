@@ -26,6 +26,8 @@ import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import { swiftTestConfigSchema } from './swiftTestConfigSchemas'
 import {
   declaredRustStopIndexListSchema,
+  hasMatchingRunEnd,
+  recordedRunFailureSchema,
   rustHistoryCommonHeaderFields,
   rustToolVersionSchema,
 } from './utils/rustHistoryShared'
@@ -105,22 +107,17 @@ const swiftTestEndEntrySchema = z
     ...nodeRunEntryBase,
     kind: z.enum(SWIFT_TEST_END_KINDS),
     result: swiftTestResultSchema.optional(),
-    /** Known words only, never a message, so no private path can reach the file. */
-    failure: z
-      .strictObject({
-        code: z.enum(SWIFT_TEST_END_FAILURE_CODES).optional(),
-        reason: z.enum(SWIFT_TEST_FAILURE_REASONS).optional(),
-      })
-      .optional(),
+    failure: recordedRunFailureSchema(
+      SWIFT_TEST_END_FAILURE_CODES,
+      SWIFT_TEST_FAILURE_REASONS,
+    ).optional(),
     stopsReached: declaredRustStopIndexListSchema,
     stopsNotReached: declaredRustStopIndexListSchema,
     /** Counted by {@link SwiftTestHistoryWriter} while the program runs, so every end has them, also one no exit made. */
     unattributedHits: swiftUnattributedHitsSchema.optional(),
   })
   .refine(
-    (end) =>
-      (end.kind === 'exited') === (end.result !== undefined) &&
-      (end.kind === 'failed') === (end.failure !== undefined),
+    hasMatchingRunEnd,
     'A Swift test end carries a result exactly when the program exited, and a failure exactly when the run failed.',
   )
 

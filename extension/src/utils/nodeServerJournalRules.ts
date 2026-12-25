@@ -1,3 +1,7 @@
+import type {
+  BashScriptHistoryEntry,
+  BashScriptHistoryHeader,
+} from '../bashScriptHistorySchemas'
 import { NODE_SERVER_HISTORY_MAX_STOPS } from '../constants'
 import {
   nodeScriptHeaderSupportsLibrary,
@@ -224,11 +228,36 @@ export function acceptSwiftTestEntry(
   })
 }
 
+/**
+ * Applies the bash-script journal's ordering rules to the next entry, the same as a rust-test journal's.
+ * Called by {@link BashScriptHistoryWriter}, the incremental scan and the full read.
+ * @param progress - What the entries before this one established; updated only when the entry is accepted.
+ * @param entry - The next parsed entry.
+ * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
+ * @throws When the entry breaks an ordering rule.
+ * @example acceptBashScriptEntry(progress, targetEntry, header) // progress.hasRustTarget => true
+ */
+export function acceptBashScriptEntry(
+  progress: NodeServerJournalProgress,
+  entry: BashScriptHistoryEntry,
+  header: Pick<BashScriptHistoryHeader, 'declaredStops'>,
+): void {
+  acceptOrderedEntry(progress, entry, BASH_SCRIPT_SUBJECT, () => {
+    const rule = BASH_SCRIPT_ENTRY_RULES[entry.type] as (
+      progress: NodeServerJournalProgress,
+      entry: BashScriptHistoryEntry,
+      header: RuleHeader,
+    ) => void
+    rule(progress, entry, header)
+  })
+}
+
 const SERVER_SUBJECT = 'Node server history'
 const SCRIPT_SUBJECT = 'Node script history'
 const RUST_TEST_SUBJECT = 'Rust test history'
 const RUST_BIN_SUBJECT = 'Rust binary history'
 const SWIFT_TEST_SUBJECT = 'Swift test history'
+const BASH_SCRIPT_SUBJECT = 'Bash script history'
 
 /** The checks every profile shares before an entry's own rule: nothing after `end`, consecutive sequences, time that never goes back; then the entry's rule, then the progress moves on. */
 function acceptOrderedEntry(
@@ -488,8 +517,11 @@ function assertConsistentRustEndStops(
   }
 }
 
-/** Shared target + end rules for the journals of runs under `codebook-lldb` (`rust-test`, `rust-bin` and `swift-test`). */
-function rustEndClosedEntryRules(subject: string, runNoun: 'test' | 'binary') {
+/** Shared target + end rules for the journals of runs under a debugger of Codebook's (`rust-test`, `rust-bin`, `swift-test` and `bash-script`). */
+function rustEndClosedEntryRules(
+  subject: string,
+  runNoun: 'test' | 'binary' | 'script',
+) {
   return {
     ...endClosedEvidenceRules(subject),
     target: (progress: NodeServerJournalProgress): void => {
@@ -548,6 +580,15 @@ const SWIFT_TEST_ENTRY_RULES: {
     header: RuleHeader,
   ) => void
 } = rustEndClosedEntryRules(SWIFT_TEST_SUBJECT, 'test')
+
+/** The rules for the bash-script journal: those of a rust-test journal. */
+const BASH_SCRIPT_ENTRY_RULES: {
+  [Type in BashScriptHistoryEntry['type']]: (
+    progress: NodeServerJournalProgress,
+    entry: Extract<BashScriptHistoryEntry, { type: Type }>,
+    header: RuleHeader,
+  ) => void
+} = rustEndClosedEntryRules(BASH_SCRIPT_SUBJECT, 'script')
 
 /** Checks one `stop` entry against the declared stops, the stop limit, the hit count and its `source` entry, and counts it. */
 function acceptCountedStop(

@@ -212,7 +212,7 @@ test('a bad citation and a stale revision are refused with the recovery that fit
   )
   assert.match(
     badCitation.describe().recovery,
-    /Re-read the events .* retry once/,
+    /correct the citation to a sequence its citableEvents list \(for output, its events\), and retry once/,
   )
   assert.ok(stale instanceof StudyError)
   assert.equal(stale.code, 'IDEMPOTENCY_CONFLICT')

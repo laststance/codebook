@@ -3,6 +3,7 @@ import {
   NODE_SERVER_MISSING_LIST_LIMIT,
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
 } from './constants'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** What each partial reason of a server history means for an agent, and what to do about it; keyed by the stable code `captureMissing` lists and the README's troubleshooting table repeats. */
 const NODE_SERVER_SAVE_CODE_HELP: readonly {
@@ -97,7 +98,7 @@ export function nodeServerSaveHelp() {
     route: [
       'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
-      'Read codebook://node-history/<studyId>/events (the study id is runId-bound: nodeServer.historyUri): a lean list of citable events; codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri.',
+      `${citableEventsHelp('nodeServer.historyUri', 'the request, every stop hit, and the response or request failure')} codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri (the study id is runId-bound).`,
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite the request, every stop you explained, the response or request failure, and optionally output.',
       'Read the run resource again: claim a saved replay only when nodeServer.learningCoverage is complete and nodeServer.captureMissing is an empty list.',
     ],
@@ -111,7 +112,7 @@ export function nodeServerSaveHelp() {
       {
         type: 'stop',
         shape:
-          '{ type: "stop", sequence, sourceHash, declaredStopIndex? } (the hash of the executed source the stop entry lists; declaredStopIndex is the 0-based declared stop the events list shows, and when you give it the cited sequence must be a hit of that stop)',
+          '{ type: "stop", sequence, sourceHash, declaredStopIndex? } (the hash of the executed source and the 0-based declaredStopIndex stand with the stop in citableEvents; when you give declaredStopIndex, the cited sequence must be a hit of that stop)',
       },
       {
         type: 'output',

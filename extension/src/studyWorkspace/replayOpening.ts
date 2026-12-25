@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 
+import type { BashScriptHistoryTypes } from '../bashScriptHistoryTypes'
 import type { ExtensionHistoryTypes } from '../chromeExtensionHistoryTypes'
 import {
   CHROME_EXTENSION_PROFILE,
@@ -9,6 +10,7 @@ import {
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
@@ -62,6 +64,10 @@ import {
   restoreServerPlayhead,
 } from '../utils/buildServerReplayModel'
 import { declaredStopOfSnapshot } from '../utils/declaredStopOfSnapshot'
+import {
+  describeBashScriptSummaryFailure,
+  BASH_SCRIPT_REPLAY_TEXT,
+} from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import {
   describeNodeLearningSave,
@@ -98,6 +104,7 @@ import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackContr
 import {
   presentRustBinHistory,
   presentSwiftTestHistory,
+  presentBashScriptHistory,
   presentRustTestHistory,
   presentScriptHistory,
   presentServerHistory,
@@ -165,6 +172,11 @@ const REPLAY_OPEN_IDENTITIES = [
     surface: 'open:swift-test-replay',
     profile: SWIFT_TEST_PROFILE,
     catalog: 'nodeSwiftTestHistoryCatalog',
+  },
+  {
+    surface: 'open:bash-script-replay',
+    profile: BASH_SCRIPT_PROFILE,
+    catalog: 'nodeBashScriptHistoryCatalog',
   },
   {
     surface: 'open:extension-replay',
@@ -829,6 +841,9 @@ export class ReplayOpening {
       this.host.nodeSwiftTestHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
+      this.host.nodeBashScriptHistoryCatalog.some(
+        (history) => history.studyId === studyId,
+      ) ||
       this.host.nodeExtensionHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
@@ -840,6 +855,7 @@ export class ReplayOpening {
         RUST_TEST_PROFILE,
         RUST_BIN_PROFILE,
         SWIFT_TEST_PROFILE,
+        BASH_SCRIPT_PROFILE,
         CHROME_EXTENSION_PROFILE,
       ].some((profile) => this.host.recordOfStudy(studyId)?.profile === profile)
     )
@@ -1176,6 +1192,7 @@ export class ReplayOpening {
       ...this.host.nodeRustTestHistoryCatalog,
       ...this.host.nodeRustBinHistoryCatalog,
       ...this.host.nodeSwiftTestHistoryCatalog,
+      ...this.host.nodeBashScriptHistoryCatalog,
       ...this.host.nodeExtensionHistoryCatalog,
     ].find((history) => history.studyId === studyId)
     return titled ? (titled.title ?? titled.question) : studyId
@@ -1514,6 +1531,18 @@ export class ReplayOpening {
             present: presentSwiftTestHistory,
           },
         )
+      case 'bash-script':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: BASH_SCRIPT_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeBashScriptSummaryFailure,
+            present: presentBashScriptHistory,
+          },
+        )
       default:
         // A test history has no opening path of its own here.
         return undefined
@@ -1537,7 +1566,8 @@ export class ReplayOpening {
       | NodeScriptHistoryTypes
       | RustTestHistoryTypes
       | RustBinHistoryTypes
-      | SwiftTestHistoryTypes,
+      | SwiftTestHistoryTypes
+      | BashScriptHistoryTypes,
   >(
     store: NodeHistoryStore<Types>,
     studyId: string,

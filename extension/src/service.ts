@@ -1,6 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
 
+import {
+  bashScriptConfigSchema,
+  type BashScriptConfiguration,
+} from './bashScriptConfigSchemas'
+import type { BashScriptHistoryRecorder } from './bashScriptHistoryRecorder'
+import { describeBashScriptProfile } from './bashScriptProfile'
+import {
+  BASH_SCRIPT_ENDED_STATES,
+  type BashScriptEnd,
+  type BashScriptRuntime,
+  type BashScriptView,
+} from './bashScriptRuntimeTypes'
 import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchemas'
 import type { ChromeExtensionHistoryRecorder } from './chromeExtensionHistoryRecorder'
 import type { ExtensionHistoryIdentity } from './chromeExtensionHistorySink'
@@ -74,6 +86,8 @@ import {
   NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
+  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   SWIFT_TEST_PROFILE,
 } from './constants'
 import {
@@ -289,6 +303,7 @@ import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { namesLineNumber } from './utils/namesLineNumber'
+import { nextBashScriptState } from './utils/nextBashScriptState'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
 import { nextNodeServerState } from './utils/nextNodeServerState'
 import { nextRustBinState } from './utils/nextRustBinState'
@@ -300,6 +315,7 @@ import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionC
 import { pauseLabelOf } from './utils/pauseLabelOf'
 import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import { pointRootStartToPackages } from './utils/pointRootStartToPackages'
+import { prepareBashScriptStudy } from './utils/prepareBashScriptStudy'
 import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
 import { prepareNodeTestStudy } from './utils/prepareNodeTestStudy'
@@ -307,6 +323,7 @@ import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
 import { prepareRustBinStudy } from './utils/prepareRustBinStudy'
 import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
 import { prepareSwiftTestStudy } from './utils/prepareSwiftTestStudy'
+import { projectBashScriptState } from './utils/projectBashScriptState'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
 import { projectExplanationReceipt } from './utils/projectExplanationReceipt'
@@ -353,6 +370,7 @@ import { settledWithin } from './utils/settledWithin'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
 import { sourceRangeOf } from './utils/sourceRangeOf'
+import { startBashScriptHistory } from './utils/startBashScriptHistory'
 import { startChromeExtensionHistory } from './utils/startChromeExtensionHistory'
 import { startNodeScriptHistory } from './utils/startNodeScriptHistory'
 import { startNodeServerHistory } from './utils/startNodeServerHistory'
@@ -473,7 +491,7 @@ interface NodeServerRecordState {
   /** Why the run has no history (storage unavailable, a full store, a refused or slow start), shown beside the run's state and answered by Save; the live run goes on. */
   historyUnavailable?: string
 }
-/** What the service keeps of a run under `codebook-lldb` (rust-test, rust-bin, swift-test) beside the fields every run has. */
+/** What the service keeps of a run under `codebook-lldb` (rust-test, rust-bin, swift-test) or `codebook-bash` (bash-script) beside the fields every run has. */
 interface LldbRecordState<Run, Configuration, Recorder> {
   run?: Run
   /** The configuration with its hash and the pinned article node, once the preparation pinned the cited sources. */
@@ -507,6 +525,12 @@ type SwiftTestRecordState = LldbRecordState<
   SwiftTestRuntime,
   SwiftTestConfiguration,
   SwiftTestHistoryRecorder
+>
+
+type BashScriptRecordState = LldbRecordState<
+  BashScriptRuntime,
+  BashScriptConfiguration,
+  BashScriptHistoryRecorder
 >
 /** What the service keeps of a node-script run beside the fields every run has. */
 interface NodeScriptRecordState {
@@ -577,6 +601,12 @@ type SwiftTestStudyRecord = StudyRecord & {
   profile: typeof SWIFT_TEST_PROFILE
   swiftTest: SwiftTestRecordState
 }
+
+/** A `bash-script` run's record narrowed with its run state. */
+type BashScriptStudyRecord = StudyRecord & {
+  profile: typeof BASH_SCRIPT_PROFILE
+  bashScript: BashScriptRecordState
+}
 /** A node-server run's record with its server state, as the narrowing {@link isNodeServerRecord} gives. */
 type NodeServerStudyRecord = StudyRecord & {
   profile: typeof NODE_SERVER_PROFILE
@@ -597,6 +627,7 @@ export type StudyRecord = StudyRecordState &
     rustTest?: RustTestRecordState
     rustBin?: RustBinRecordState
     swiftTest?: SwiftTestRecordState
+    bashScript?: BashScriptRecordState
     chromeExtension?: ChromeExtensionRecordState
   }
 /**
@@ -757,6 +788,7 @@ const SUPPORTED_PROFILES: readonly string[] = [
   RUST_TEST_PROFILE,
   RUST_BIN_PROFILE,
   SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
 ]
 
 /** The profiles whose declaration the tool boundary takes as any object, each with the schema {@link StudyService.start} parses it with, so a refusal lists every violation and names the profile's help (D4). */
@@ -766,6 +798,7 @@ const SERVICE_PARSED_DECLARATIONS = {
   [RUST_TEST_PROFILE]: rustTestConfigSchema,
   [RUST_BIN_PROFILE]: rustBinConfigSchema,
   [SWIFT_TEST_PROFILE]: swiftTestConfigSchema,
+  [BASH_SCRIPT_PROFILE]: bashScriptConfigSchema,
 }
 
 /**
@@ -1001,6 +1034,16 @@ function swiftTestRecordFields(profile: string) {
     : {}
 }
 
+/** Gives the fields a new run's record starts with because it is a `bash-script` run. */
+function bashScriptRecordFields(profile: string) {
+  return profile === BASH_SCRIPT_PROFILE
+    ? {
+        nodeEvents: [],
+        bashScript: { loggedFailures: new Set<string>() },
+      }
+    : {}
+}
+
 /** Narrows a run's record to a `rust-bin` run. */
 function isRustBinRecord(record: StudyRecord): record is RustBinStudyRecord {
   return record.profile === RUST_BIN_PROFILE && record.rustBin !== undefined
@@ -1013,7 +1056,16 @@ function isSwiftTestRecord(
   return record.profile === SWIFT_TEST_PROFILE && record.swiftTest !== undefined
 }
 
-/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script, rust-test, rust-bin or swift-test history. */
+/** Narrows a run's record to a `bash-script` run. */
+function isBashScriptRecord(
+  record: StudyRecord,
+): record is BashScriptStudyRecord {
+  return (
+    record.profile === BASH_SCRIPT_PROFILE && record.bashScript !== undefined
+  )
+}
+
+/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script, rust-test, rust-bin, swift-test or bash-script history. */
 type EndClosedHistory = Extract<
   ResolvedNodeHistory,
   {
@@ -1022,6 +1074,7 @@ type EndClosedHistory = Extract<
       | typeof RUST_TEST_PROFILE
       | typeof RUST_BIN_PROFILE
       | typeof SWIFT_TEST_PROFILE
+      | typeof BASH_SCRIPT_PROFILE
   }
 >
 
@@ -1033,6 +1086,7 @@ const END_CLOSED_SUBJECTS: Readonly<
   [RUST_TEST_PROFILE]: 'Rust test',
   [RUST_BIN_PROFILE]: 'Rust binary',
   [SWIFT_TEST_PROFILE]: 'Swift test',
+  [BASH_SCRIPT_PROFILE]: 'Bash script',
 }
 
 /**
@@ -1044,11 +1098,10 @@ const END_CLOSED_SUBJECTS: Readonly<
 function isEndClosedHistory(
   resolved: ResolvedNodeHistory | undefined,
 ): resolved is EndClosedHistory {
+  // The profiles a refusal has a word for are the ones that are saved this way.
   return (
-    resolved?.profile === NODE_SCRIPT_PROFILE ||
-    resolved?.profile === RUST_TEST_PROFILE ||
-    resolved?.profile === RUST_BIN_PROFILE ||
-    resolved?.profile === SWIFT_TEST_PROFILE
+    resolved !== undefined &&
+    Object.hasOwn(END_CLOSED_SUBJECTS, resolved.profile)
   )
 }
 
@@ -1097,7 +1150,7 @@ function lldbSealCause(
 function lldbDeadlineEnd(
   view: Pick<RustTestView, 'stops' | 'stopsReached'>,
   code: LldbRunFailureCode,
-): RustTestEnd & RustBinEnd & SwiftTestEnd {
+): RustTestEnd & RustBinEnd & SwiftTestEnd & BashScriptEnd {
   const declared = view.stops.map((stop) => stop.index)
   return {
     kind: 'failed',
@@ -1121,8 +1174,12 @@ function swiftTestDeadlineEnd(view: SwiftTestView): SwiftTestEnd {
   return lldbDeadlineEnd(view, 'SWIFT_TEST_FAILED')
 }
 
+function bashScriptDeadlineEnd(view: BashScriptView): BashScriptEnd {
+  return lldbDeadlineEnd(view, 'BASH_SCRIPT_FAILED')
+}
+
 /** What sentences call each run under `codebook-lldb`. */
-type LldbRunSubject = 'Rust test' | 'Rust binary' | 'Swift test'
+type LldbRunSubject = 'Rust test' | 'Rust binary' | 'Swift test' | 'Bash script'
 
 function assertRustTestPrerequisitesReady(prerequisites: {
   ready: boolean
@@ -1139,8 +1196,8 @@ function assertRustTestPrerequisitesReady(prerequisites: {
 function buildLldbRunDeadlineError(
   code: LldbRunFailureCode,
   label: LldbRunSubject,
-  targetNoun: 'test' | 'binary' | 'test program',
-  blockName: 'rustTest' | 'rustBin' | 'swiftTest',
+  targetNoun: 'test' | 'binary' | 'test program' | 'script',
+  blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript',
 ): StudyError {
   const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
   return new StudyError(
@@ -1180,11 +1237,20 @@ function swiftTestRunDeadlineError(): StudyError {
   )
 }
 
+function bashScriptRunDeadlineError(): StudyError {
+  return buildLldbRunDeadlineError(
+    'BASH_SCRIPT_FAILED',
+    'Bash script',
+    'script',
+    'bashScript',
+  )
+}
+
 function assertCurrentLldbPause(
   input: ContinueInput,
   pause: LldbRunPause,
   subject: LldbRunSubject,
-  blockName: 'rustTest' | 'rustBin' | 'swiftTest',
+  blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript',
 ): void {
   if (
     input.participant !== 'server' ||
@@ -1223,6 +1289,7 @@ function ownedRunStatesOf(record: StudyRecord): OwnedRunState[] {
     record.rustTest,
     record.rustBin,
     record.swiftTest,
+    record.bashScript,
     record.chromeExtension,
   ].filter((state) => state !== undefined)
 }
@@ -1276,7 +1343,7 @@ const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
 > = new Map([
   [
     NODE_TEST_PROFILE,
-    'Node test stops are saved in their durable history instead: read nodeTest.historyUri and its events, then save learning through codebook_explain_node_history.',
+    'Node test stops are saved in their durable history instead: read the history at nodeTest.historyUri (its citableEvents name what a step cites), then save learning through codebook_explain_node_history.',
   ],
   [
     NODE_SCRIPT_PROFILE,
@@ -1293,6 +1360,10 @@ const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
   [
     SWIFT_TEST_PROFILE,
     'Swift test stops are explained in the chat: read swiftTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with swiftTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Swift test explanation is saved after the run ends through codebook_explain_node_history (codebook://help/swift-test, section save).',
+  ],
+  [
+    BASH_SCRIPT_PROFILE,
+    'Bash script stops are explained in the chat: read bashScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with bashScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Bash script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/bash-script, section save).',
   ],
   [
     NODE_SERVER_PROFILE,
@@ -1505,6 +1576,16 @@ export class StudyService {
     Promise<
       | Awaited<
           ReturnType<NodeHistoryRepository['swiftTestHistories']['summarize']>
+        >
+      | undefined
+    >
+  >()
+  /** Each Bash script history's summary read in flight, by study id. */
+  private readonly bashScriptSummaryReads = new Map<
+    string,
+    Promise<
+      | Awaited<
+          ReturnType<NodeHistoryRepository['bashScriptHistories']['summarize']>
         >
       | undefined
     >
@@ -2153,6 +2234,7 @@ export class StudyService {
         this.rustTestProfileEntry(profilePrerequisites, commonPrerequisites),
         this.rustBinProfileEntry(profilePrerequisites, commonPrerequisites),
         this.swiftTestProfileEntry(profilePrerequisites, commonPrerequisites),
+        this.bashScriptProfileEntry(profilePrerequisites, commonPrerequisites),
       ],
       capabilities: [
         'start',
@@ -2224,6 +2306,7 @@ export class StudyService {
           documentBytes: BOOK_INPUT_LIMIT_BYTES,
           httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
           sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
+          bashSourceBytes: BASH_SCRIPT_SOURCE_LIMIT_BYTES,
           sourcesPerRevision: BOOK_MAX_SOURCES,
           booksPerWorkspace: BOOK_MAX_FILES,
         },
@@ -2375,6 +2458,30 @@ export class StudyService {
     ]
     return describeSwiftTestProfile({
       ...own?.swiftToolchain,
+      ready: ready && missing.length === 0,
+      missing,
+    })
+  }
+
+  /** Describes the `bash-script` profile for `codebook_status` from the check of the system, the run factory and the storage. */
+  private bashScriptProfileEntry(
+    profilePrerequisites: Awaited<
+      ReturnType<StudyEnvironment['prerequisites']>
+    >['profiles'],
+    commonPrerequisites: { ready: boolean; missing: string[] },
+  ) {
+    const own = profilePrerequisites?.[BASH_SCRIPT_PROFILE]
+    const { ready, missing: reported } = own ?? commonPrerequisites
+    const missing = [
+      ...reported,
+      ...(this.environment.createBashScriptRun
+        ? []
+        : ['The owned Bash script adapter is unavailable.']),
+      ...(this.repository
+        ? []
+        : ['Repository source/book storage is unavailable.']),
+    ]
+    return describeBashScriptProfile({
       ready: ready && missing.length === 0,
       missing,
     })
@@ -2888,6 +2995,7 @@ export class StudyService {
       ...rustTestRecordFields(intent.profile),
       ...rustBinRecordFields(intent.profile),
       ...swiftTestRecordFields(intent.profile),
+      ...bashScriptRecordFields(intent.profile),
       ...chromeExtensionRecordFields(intent.profile),
       // A reader refresh can arrive before the admission answers; until then the run is not a checkpoint candidate.
       ...(intent.profile === REPOSITORY_BROWSER_PROFILE && this.recordings
@@ -2963,6 +3071,13 @@ export class StudyService {
     )
     if (askingSwiftTest)
       throw this.busyWhileAsking(askingSwiftTest, 'swift-test-run')
+    const askingBashScript = [...this.records.values()].find(
+      (record) =>
+        !record.stopped &&
+        record.bashScript?.run?.view().state === 'confirming',
+    )
+    if (askingBashScript)
+      throw this.busyWhileAsking(askingBashScript, 'bash-script-run')
   }
 
   /**
@@ -3009,6 +3124,7 @@ export class StudyService {
             record.profile === RUST_TEST_PROFILE ||
             record.profile === RUST_BIN_PROFILE ||
             record.profile === SWIFT_TEST_PROFILE ||
+            record.profile === BASH_SCRIPT_PROFILE ||
             record.profile === CHROME_EXTENSION_PROFILE) &&
           record.stopped,
       )
@@ -3242,11 +3358,6 @@ export class StudyService {
       )
     if (isRustBinRecord(record))
       return this.continueRustBinToNextState(record, input, startedAtMs, signal)
-    if (isSwiftTestRecord(record))
-      return this.continueLldbToNextState(record, input, startedAtMs, signal, {
-        generationBefore: record.swiftTest.run?.view().pauseGeneration ?? 0,
-        step: (generation) => this.nextSwiftTestStep(record, generation),
-      })
     if (isChromeExtensionRecord(record))
       return this.continueChromeExtensionToNextState(
         record,
@@ -3254,6 +3365,31 @@ export class StudyService {
         startedAtMs,
         signal,
       )
+    return this.continueConfirmedRunToNextState(
+      record,
+      input,
+      startedAtMs,
+      signal,
+    )
+  }
+
+  /** Continues a `swift-test` or `bash-script` run by its own step; `undefined` for a run of another profile. */
+  private continueConfirmedRunToNextState(
+    record: StudyRecord,
+    input: ContinueInput,
+    startedAtMs: number,
+    signal?: AbortSignal,
+  ): Promise<ContinueAnswer> | undefined {
+    if (isSwiftTestRecord(record))
+      return this.continueLldbToNextState(record, input, startedAtMs, signal, {
+        generationBefore: record.swiftTest.run?.view().pauseGeneration ?? 0,
+        step: (generation) => this.nextSwiftTestStep(record, generation),
+      })
+    if (isBashScriptRecord(record))
+      return this.continueLldbToNextState(record, input, startedAtMs, signal, {
+        generationBefore: record.bashScript.run?.view().pauseGeneration ?? 0,
+        step: (generation) => this.nextBashScriptStep(record, generation),
+      })
     return undefined
   }
 
@@ -3382,6 +3518,8 @@ export class StudyService {
     if (isRustTestRecord(record)) return this.continueRustTest(record, input)
     if (isRustBinRecord(record)) return this.continueRustBin(record, input)
     if (isSwiftTestRecord(record)) return this.continueSwiftTest(record, input)
+    if (isBashScriptRecord(record))
+      return this.continueBashScript(record, input)
     if (isChromeExtensionRecord(record))
       return this.continueChromeExtension(record, input)
     return undefined
@@ -3635,10 +3773,14 @@ export class StudyService {
     }
   }
 
-  /** Returns failed-seal details for a `rust-bin` or `swift-test` run, or `undefined` when no history started, it sealed cleanly, or the study was removed. */
+  /** Returns failed-seal details for a `rust-bin`, `swift-test` or `bash-script` run, or `undefined` when no history started, it sealed cleanly, or the study was removed. */
   private confirmedLldbSealFailure(
     record: StudyRecord,
-    state: RustBinRecordState | SwiftTestRecordState | undefined,
+    state:
+      | RustBinRecordState
+      | SwiftTestRecordState
+      | BashScriptRecordState
+      | undefined,
   ): { failure: string; reached: number; declared: number } | undefined {
     if (
       state?.history?.status !== 'failed' ||
@@ -3684,6 +3826,8 @@ export class StudyService {
       return this.confirmedLldbSealFailure(record, record.rustBin)
     if (record.profile === SWIFT_TEST_PROFILE)
       return this.confirmedLldbSealFailure(record, record.swiftTest)
+    if (record.profile === BASH_SCRIPT_PROFILE)
+      return this.confirmedLldbSealFailure(record, record.bashScript)
     return this.browserRecordingSealFailure(record)
   }
 
@@ -4157,6 +4301,8 @@ export class StudyService {
         return this.refreshRustBinSummary(studyId)
       case SWIFT_TEST_PROFILE:
         return this.refreshSwiftTestSummary(studyId)
+      case BASH_SCRIPT_PROFILE:
+        return this.refreshBashScriptSummary(studyId)
       case NODE_SCRIPT_PROFILE:
         return this.refreshNodeScriptSummary(studyId)
     }
@@ -4504,10 +4650,14 @@ export class StudyService {
     await this.refreshRustTestSummary(`${this.instanceId}_${record.id}`, true)
   }
 
-  /** Next actions for a `rust-bin` or `swift-test` run resource, adding `save-node-learning` while its sealed verified history is not explained in full. */
+  /** Next actions for a `rust-bin`, `swift-test` or `bash-script` run resource, adding `save-node-learning` while its sealed verified history is not explained in full. */
   private confirmedLldbNextActions(
     record: StudyRecord,
-    history: RustBinHistoryRecorder | SwiftTestHistoryRecorder | undefined,
+    history:
+      | RustBinHistoryRecorder
+      | SwiftTestHistoryRecorder
+      | BashScriptHistoryRecorder
+      | undefined,
     { nextActions }: { nextActions: string[] },
   ): string[] {
     const summary =
@@ -4547,6 +4697,20 @@ export class StudyService {
     )
   }
 
+  /** Refreshes a sealed `bash-script` history summary after material save or run resource read. */
+  private async refreshBashScriptSummary(
+    studyId: string,
+    joinReadInFlight = false,
+  ): Promise<void> {
+    await this.refreshSealedSummary(
+      studyId,
+      this.recordOfStudyId(studyId)?.bashScript?.history?.sealed,
+      this.nodeHistoryRepository?.bashScriptHistories,
+      this.bashScriptSummaryReads,
+      joinReadInFlight,
+    )
+  }
+
   /** Refreshes stored `rust-bin` verdicts before `readResource` serves a run resource. */
   async refreshRustBinVerdicts(record: StudyRecord): Promise<void> {
     if (record.profile !== RUST_BIN_PROFILE) return
@@ -4557,6 +4721,12 @@ export class StudyService {
   async refreshSwiftTestVerdicts(record: StudyRecord): Promise<void> {
     if (record.profile !== SWIFT_TEST_PROFILE) return
     await this.refreshSwiftTestSummary(`${this.instanceId}_${record.id}`, true)
+  }
+
+  /** Refreshes stored `bash-script` verdicts before `readResource` serves a run resource. */
+  async refreshBashScriptVerdicts(record: StudyRecord): Promise<void> {
+    if (record.profile !== BASH_SCRIPT_PROFILE) return
+    await this.refreshBashScriptSummary(`${this.instanceId}_${record.id}`, true)
   }
 
   /**
@@ -4622,7 +4792,7 @@ export class StudyService {
         'INVALID_REFERENCE',
         `${error.message} (history ${uri})`,
         error.causeDetail,
-        `Re-read the events of ${uri}, correct the citation to a sequence they list, and retry once.`,
+        `Re-read ${uri}, correct the citation to a sequence its citableEvents list (for output, its events), and retry once.`,
       )
     return error
   }
@@ -4831,7 +5001,7 @@ export class StudyService {
     return revision
   }
 
-  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
+  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift, Bash or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
   private holdsNoStudyHistory(record: StudyRecord): boolean {
     return (
       record.profile === NODE_TEST_PROFILE ||
@@ -4840,6 +5010,7 @@ export class StudyService {
       record.profile === RUST_TEST_PROFILE ||
       record.profile === RUST_BIN_PROFILE ||
       record.profile === SWIFT_TEST_PROFILE ||
+      record.profile === BASH_SCRIPT_PROFILE ||
       record.profile === CHROME_EXTENSION_PROFILE ||
       historyExclusionState(record.historyExcluded) !== 'kept'
     )
@@ -5431,6 +5602,14 @@ export class StudyService {
           hasError: Boolean(record.error),
         })
       : undefined
+    const bashScript = isBashScriptRecord(record)
+      ? projectBashScriptState({
+          ...viewRun,
+          view: record.bashScript.run?.view(),
+          itemId: record.bashScript.prepared?.descriptor.itemId,
+          hasError: Boolean(record.error),
+        })
+      : undefined
     // An extension run's state, actions, pauses and observation come from its run (SR17).
     const extension = isChromeExtensionRecord(record)
       ? projectChromeExtensionState({
@@ -5596,17 +5775,23 @@ export class StudyService {
                   record.swiftTest?.history,
                   swiftTest,
                 )
-              : server
-                ? [
-                    ...server.nextActions,
-                    // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
-                    ...(this.nodeServerLearningIncomplete(record)
-                      ? ['save-node-learning']
-                      : []),
-                  ]
-                : record.cleanupError && !record.stopped
-                  ? ['stop']
-                  : availableActions
+              : bashScript
+                ? this.confirmedLldbNextActions(
+                    record,
+                    record.bashScript?.history,
+                    bashScript,
+                  )
+                : server
+                  ? [
+                      ...server.nextActions,
+                      // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
+                      ...(this.nodeServerLearningIncomplete(record)
+                        ? ['save-node-learning']
+                        : []),
+                    ]
+                  : record.cleanupError && !record.stopped
+                    ? ['stop']
+                    : availableActions
     // The words of a version 3 run's progress, for the chat as for the status item (DES-5).
     const operationStatus = describeOperationStatus(
       runtime?.operations,
@@ -5881,6 +6066,9 @@ export class StudyService {
         : {}),
       ...(swiftTest && isSwiftTestRecord(record)
         ? this.swiftTestMaterial(record, swiftTest)
+        : {}),
+      ...(bashScript && isBashScriptRecord(record)
+        ? this.bashScriptMaterial(record, bashScript)
         : {}),
       ...(extension && isChromeExtensionRecord(record)
         ? this.chromeExtensionMaterial(record, extension)
@@ -6186,7 +6374,7 @@ export class StudyService {
   }
 
   /**
-   * Projects the run resource fields a `rust-bin` or `swift-test` run replaces: its state, the manifest, the error, and its block with the configuration hash and the history's verdicts.
+   * Projects the run resource fields a `rust-bin`, `swift-test` or `bash-script` run replaces: its state, the manifest, the error, and its block with the configuration hash and the history's verdicts.
    * @param record - The run.
    * @param state - What the service keeps of it.
    * @param projected - The run's state word and its block, absent before the run exists.
@@ -6195,7 +6383,7 @@ export class StudyService {
    */
   private confirmedLldbMaterial<State extends string, Block extends object>(
     record: StudyRecord,
-    state: RustBinRecordState | SwiftTestRecordState,
+    state: RustBinRecordState | SwiftTestRecordState | BashScriptRecordState,
     stateWord: State,
     block: Block | undefined,
   ) {
@@ -6255,6 +6443,19 @@ export class StudyService {
       swiftTest,
     )
     return { ...material.fields, swiftTest: material.block }
+  }
+
+  private bashScriptMaterial(
+    record: BashScriptStudyRecord,
+    { state, bashScript }: ReturnType<typeof projectBashScriptState>,
+  ) {
+    const material = this.confirmedLldbMaterial(
+      record,
+      record.bashScript,
+      state,
+      bashScript,
+    )
+    return { ...material.fields, bashScript: material.block }
   }
 
   /**
@@ -6473,6 +6674,7 @@ export class StudyService {
       this.adoptRustTestEnd(record)
       this.adoptRustBinEnd(record)
       this.adoptSwiftTestEnd(record)
+      this.adoptBashScriptEnd(record)
       this.adoptChromeExtensionEnd(record)
       const evidenceFailure = record.runtime?.evidence.failure
       if (evidenceFailure) {
@@ -6547,10 +6749,7 @@ export class StudyService {
     if (this.hasRunEnded(record)) return
     // A server whose request was answered or failed reaches the deadline as a normal stop: its request was observed, so no error is added.
     if (this.endNodeServerAtDeadline(record)) return
-    // A Rust test run ends at the deadline by its own rule: a test that exited is released without an error, one still on its way gets the run's own deadline error.
-    if (this.endRustTestAtDeadline(record)) return
-    if (this.endRustBinAtDeadline(record)) return
-    if (this.endSwiftTestAtDeadline(record)) return
+    if (this.endLldbRunAtDeadline(record)) return
     // A script run bounds itself by the same deadline and ends as a `run-deadline` limit, not as an error.
     if (record.nodeScript?.run) return
     record.error ??= new StudyError(
@@ -6580,6 +6779,16 @@ export class StudyService {
       this.failByRelease(record, error)
     })
     return true
+  }
+
+  /** Ends a run under a debugger of Codebook's at the deadline by its profile's own rule: a program that exited is released without an error, one still on its way gets the run's own deadline error; `false` for a run of another profile. */
+  private endLldbRunAtDeadline(record: StudyRecord): boolean {
+    return (
+      this.endRustTestAtDeadline(record) ||
+      this.endRustBinAtDeadline(record) ||
+      this.endSwiftTestAtDeadline(record) ||
+      this.endBashScriptAtDeadline(record)
+    )
   }
 
   /**
@@ -6632,13 +6841,31 @@ export class StudyService {
     })
   }
 
+  /** Ends a `bash-script` run when the whole-run deadline passes, as a `rust-bin` run. */
+  private endBashScriptAtDeadline(record: StudyRecord): boolean {
+    const view = record.bashScript?.run?.view()
+    return this.endConfirmedLldbRunAtDeadline(record, record.bashScript, {
+      // Also a run the learner stopped in the debugger is over.
+      hasExited: view !== undefined && BASH_SCRIPT_ENDED_STATES.has(view.state),
+      deadlineError: bashScriptRunDeadlineError,
+      settleEnd: () => {
+        if (view)
+          record.bashScript?.history?.settleEnd(bashScriptDeadlineEnd(view))
+      },
+    })
+  }
+
   /**
    * Releases a run whose program exited, or fails one still on its way, when the whole-run deadline passes; the history's end is settled at once, so a late exit cannot become it.
    * @returns `false` for a run of another profile (no state).
    */
   private endConfirmedLldbRunAtDeadline(
     record: StudyRecord,
-    state: RustBinRecordState | SwiftTestRecordState | undefined,
+    state:
+      | RustBinRecordState
+      | SwiftTestRecordState
+      | BashScriptRecordState
+      | undefined,
     profile: {
       hasExited: boolean
       deadlineError: () => StudyError
@@ -7282,6 +7509,8 @@ export class StudyService {
     if (record.profile === RUST_BIN_PROFILE) return this.prepareRustBin(record)
     if (record.profile === SWIFT_TEST_PROFILE)
       return this.prepareSwiftTest(record)
+    if (record.profile === BASH_SCRIPT_PROFILE)
+      return this.prepareBashScript(record)
     return this.prepareChromeExtension(record)
   }
 
@@ -7570,6 +7799,7 @@ export class StudyService {
       await this.sealRustTestHistory(record)
       await this.sealRustBinHistory(record)
       await this.sealSwiftTestHistory(record)
+      await this.sealBashScriptHistory(record)
       // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
       if (record.unreleasedListings)
         await releaseVitestListings(record.unreleasedListings)
@@ -7944,6 +8174,11 @@ export class StudyService {
         'INVALID_CONFIGURATION',
         'A swift-test run has no actions: the test program starts by itself once the learner confirms the run and Codebook compiled it. Read the run, continue its pauses and stop it.',
       )
+    if (isBashScriptRecord(record))
+      throw new StudyError(
+        'INVALID_CONFIGURATION',
+        'A bash-script run has no actions: the script starts by itself once the learner confirms the run. Read the run, continue its pauses and stop it.',
+      )
     return input.action === REPOSITORY_OPERATION_ACTION
       ? this.sendOperation(record, input)
       : this.action(input)
@@ -8097,13 +8332,15 @@ export class StudyService {
       | 'saved-session-operations'
       | 'script-run'
       | 'rust-bin-run'
-      | 'swift-test-run',
+      | 'swift-test-run'
+      | 'bash-script-run',
   ): StudyError {
     const subjects = {
       secret: 'a secret',
       'script-run': 'to confirm running a script',
       'rust-bin-run': 'to confirm running a Rust binary',
       'swift-test-run': 'to confirm running a Swift test',
+      'bash-script-run': 'to confirm running a Bash script',
       'saved-session-operations': 'to confirm the operations of this run',
     } as const
     const subject = subjects[question]
@@ -9017,7 +9254,8 @@ export class StudyService {
       record.nodeScript ??
       record.rustTest ??
       record.rustBin ??
-      record.swiftTest
+      record.swiftTest ??
+      record.bashScript
     )?.loggedFailures
     const identity = `${failure.code}\u0000${failure.message}`
     if (!logged || logged.has(identity)) return
@@ -10301,7 +10539,7 @@ export class StudyService {
 
   /**
    * Continues the pause of a run under `codebook-lldb` with the arguments the run resource gave, after the refusals of the contract, in its order: `LEARNER_PAUSED` first, then `STALE_PAUSE` for a run that is ending, failed, past its deadline or whose program exited (also one that failed or was stopped before its run existed), `NO_PAUSE` for a run not started yet or not paused, and `STALE_PAUSE` for another pause.
-   * Called by {@link StudyService.continueRustTest}, {@link StudyService.continueRustBin} and {@link StudyService.continueSwiftTest}.
+   * Called by {@link StudyService.continueRustTest}, {@link StudyService.continueRustBin}, {@link StudyService.continueSwiftTest} and {@link StudyService.continueBashScript}.
    * @param record - The run.
    * @param input - The continuation arguments.
    * @param run - The run to continue, once it exists.
@@ -10318,7 +10556,7 @@ export class StudyService {
       view: { heldPause?: unknown; pause?: LldbRunPause } | undefined
       isOver: boolean
       subject: LldbRunSubject
-      blockName: 'rustTest' | 'rustBin' | 'swiftTest'
+      blockName: 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript'
     },
   ) {
     const { view, subject, blockName } = current
@@ -10618,6 +10856,12 @@ export class StudyService {
     await this.prepareNodeRecord(record, () => this.startSwiftTestRun(record))
   }
 
+  /** Prepares a `bash-script` run in the background: the sources are pinned, the tools checked, the learner asked, the program built and started under `codebook-lldb`. */
+  private async prepareBashScript(record: StudyRecord): Promise<void> {
+    if (!isBashScriptRecord(record)) return
+    await this.prepareNodeRecord(record, () => this.startBashScriptRun(record))
+  }
+
   private async startSwiftTestRun(record: SwiftTestStudyRecord): Promise<void> {
     const state = record.swiftTest
     state.prepared = await prepareSwiftTestStudy(
@@ -10632,6 +10876,27 @@ export class StudyService {
     if (!run) return
     state.run = run
     state.subscription = run.onDidChange(() => this.adoptSwiftTestEnd(record))
+    if (this.stopping || record.stopping) return
+    await run.prepare()
+    record.prepared = true
+  }
+
+  private async startBashScriptRun(
+    record: BashScriptStudyRecord,
+  ): Promise<void> {
+    const state = record.bashScript
+    state.prepared = await prepareBashScriptStudy(
+      record.configuration,
+      this.articlesForLldbRun(record),
+      this.preparationControl(record),
+      this.now,
+    )
+    this.environment.assertWorkspace?.()
+    assertRustTestPrerequisitesReady(await this.bashScriptStartPrerequisites())
+    const run = await this.createRecordedBashScriptRun(record, state.prepared)
+    if (!run) return
+    state.run = run
+    state.subscription = run.onDidChange(() => this.adoptBashScriptEnd(record))
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
@@ -10666,6 +10931,35 @@ export class StudyService {
     })
   }
 
+  /** Creates a `bash-script` run that starts its history once the learner confirmed, so a declined run leaves none. */
+  private async createRecordedBashScriptRun(
+    record: BashScriptStudyRecord,
+    prepared: NonNullable<BashScriptRecordState['prepared']>,
+  ): Promise<BashScriptRuntime | undefined> {
+    const { createBashScriptRun } = this.environment
+    if (!createBashScriptRun)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned Bash script adapter is unavailable.',
+      )
+    if (this.stopping || record.stopping) return undefined
+    const runRoots = this.causeRoots
+    return createBashScriptRun({
+      configuration: prepared.configuration,
+      record: this.nodeRunJournal(record, runRoots),
+      citedSources: prepared.descriptor.sources,
+      runId: record.id,
+      privateRoots: runRoots,
+      onConfirmed: () =>
+        this.beginConfirmedHistory(
+          record,
+          runRoots,
+          record.bashScript,
+          startBashScriptHistory,
+        ),
+    })
+  }
+
   private async swiftTestStartPrerequisites() {
     if (this.environment.swiftTestStartPrerequisites)
       return this.environment.swiftTestStartPrerequisites()
@@ -10673,8 +10967,23 @@ export class StudyService {
     return reported.profiles?.[SWIFT_TEST_PROFILE] ?? reported
   }
 
+  private async bashScriptStartPrerequisites() {
+    if (this.environment.bashScriptStartPrerequisites)
+      return this.environment.bashScriptStartPrerequisites()
+    const reported = await this.environment.prerequisites()
+    return reported.profiles?.[BASH_SCRIPT_PROFILE] ?? reported
+  }
+
   private async sealSwiftTestHistory(record: StudyRecord): Promise<void> {
     const state = record.swiftTest
+    await state?.history?.seal(
+      lldbSealCause(state.terminalFailure ?? state.run?.view().runFailure),
+      this.nodeServerHistorySealBoundMs,
+    )
+  }
+
+  private async sealBashScriptHistory(record: StudyRecord): Promise<void> {
+    const state = record.bashScript
     await state?.history?.seal(
       lldbSealCause(state.terminalFailure ?? state.run?.view().runFailure),
       this.nodeServerHistorySealBoundMs,
@@ -10686,6 +10995,14 @@ export class StudyService {
     const view = record.swiftTest?.run?.view()
     if (view && SWIFT_TEST_ENDED_STATES.has(view.state))
       void this.sealSwiftTestHistory(record)
+    this.adoptRustRunFailure(record, view?.runFailure)
+  }
+
+  /** Seals the history of a run whose view reads that it is over, then gives a failed run's error to the record. */
+  private adoptBashScriptEnd(record: StudyRecord): void {
+    const view = record.bashScript?.run?.view()
+    if (view && BASH_SCRIPT_ENDED_STATES.has(view.state))
+      void this.sealBashScriptHistory(record)
     this.adoptRustRunFailure(record, view?.runFailure)
   }
 
@@ -10703,6 +11020,23 @@ export class StudyService {
     })
   }
 
+  private continueBashScript(
+    record: BashScriptStudyRecord,
+    input: ContinueInput,
+  ) {
+    const { run } = record.bashScript
+    const view = run?.view()
+    return this.continueLldbRun(record, input, run, {
+      view,
+      isOver: this.isLldbRunOver(
+        record,
+        view !== undefined && BASH_SCRIPT_ENDED_STATES.has(view.state),
+      ),
+      subject: 'Bash script',
+      blockName: 'bashScript',
+    })
+  }
+
   private nextSwiftTestStep(
     record: SwiftTestStudyRecord,
     generationBefore: number,
@@ -10711,6 +11045,20 @@ export class StudyService {
     this.adoptSwiftTestEnd(record)
     const view = record.swiftTest.run?.view()
     return nextSwiftTestState(
+      view,
+      generationBefore,
+      this.lldbRunEndings(record, view),
+    )
+  }
+
+  private nextBashScriptStep(
+    record: BashScriptStudyRecord,
+    generationBefore: number,
+  ) {
+    this.expireAtDeadline(record)
+    this.adoptBashScriptEnd(record)
+    const view = record.bashScript.run?.view()
+    return nextBashScriptState(
       view,
       generationBefore,
       this.lldbRunEndings(record, view),

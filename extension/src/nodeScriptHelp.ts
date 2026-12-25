@@ -33,6 +33,7 @@ import {
 } from './nodeScriptArgsConstants'
 import { nodeScriptConfigSchema } from './nodeScriptConfigSchemas'
 import { nodeSampleStart } from './nodeServerHelp'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** The whole seconds a millisecond bound is named with in the help. */
 const secondsOf = (milliseconds: number) =>
@@ -170,6 +171,7 @@ function nodeScriptSaveHelp() {
     route: [
       'codebook_continue until the run reads ended, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay) seals the history; a history that is unavailable or failed saves nothing.',
+      citableEventsHelp('nodeScript.historyUri', 'every stop and the end'),
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite every stop you explained, the end, and optionally the output.',
       'Claim a saved replay only on complete coverage: the run resource reports learningCoverage complete and captureMissing an empty list. A partial run (stops never reached, stopped, limit) saves with its missing stops named. A script that ended before its first stop (for example Cannot find module) is kept too: its output and end are the observed result, and its declared stops are named never reached; only a run that never started leaves no history.',
     ],

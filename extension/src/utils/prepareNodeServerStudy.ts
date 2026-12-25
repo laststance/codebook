@@ -27,6 +27,7 @@ const PREPARATION_SUBJECT_NOUN = {
   'Rust test': 'Rust test',
   'Rust binary': 'Rust binary',
   'Swift test': 'Swift test',
+  'Bash script': 'Bash script',
 } as const
 
 export async function prepareNodeServerStudy<
@@ -43,7 +44,8 @@ export async function prepareNodeServerStudy<
     | 'Node script'
     | 'Rust test'
     | 'Rust binary'
-    | 'Swift test' = 'Node server',
+    | 'Swift test'
+    | 'Bash script' = 'Node server',
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {
   const assertActive = (): void => {

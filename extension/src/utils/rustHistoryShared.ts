@@ -227,6 +227,36 @@ type RustCommonCaptureReasonCodes = {
 }
 
 /**
+ * Builds the schema of a failed run's recorded cause: a known code and a known reason word, never a message, so no private path can reach the file.
+ * Called for the `end` entry of a swift-test and a bash-script history.
+ * @param codes - The profile's error codes.
+ * @param reasons - Every `details.reason` word its runs throw.
+ * @returns The schema.
+ * @example recordedRunFailureSchema(BASH_SCRIPT_END_FAILURE_CODES, BASH_SCRIPT_FAILURE_REASONS)
+ */
+export function recordedRunFailureSchema<
+  const Codes extends readonly [string, ...string[]],
+  const Reasons extends readonly [string, ...string[]],
+>(codes: Codes, reasons: Reasons) {
+  return z.strictObject({
+    code: z.enum(codes).optional(),
+    reason: z.enum(reasons).optional(),
+  })
+}
+
+/** Whether an `end` carries a result exactly when the program ended by itself, and a failure exactly when the run failed. Called by the refinements of the swift-test and bash-script `end` entries. */
+export function hasMatchingRunEnd(end: {
+  kind: string
+  result?: unknown
+  failure?: unknown
+}): boolean {
+  return (
+    (end.kind === 'exited') === (end.result !== undefined) &&
+    (end.kind === 'failed') === (end.failure !== undefined)
+  )
+}
+
+/**
  * Builds the shared trailing header schema fields (`configurationHash`, `declaredStops`, `repositoryRevision`, `sourceHashes`) for `rust-test` and `rust-bin` history headers.
  * Called by `rustTestHistorySchemas` and `rustBinHistorySchemas`.
  *

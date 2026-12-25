@@ -13,6 +13,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { rustBinConfigSchema } from './rustBinConfigSchemas'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** Builds the `save` section of `codebook://help/rust-bin`. */
 function rustBinSaveHelp() {
@@ -43,7 +44,8 @@ function rustBinSaveHelp() {
     route: [
       'Explain each stop in chat as it pauses; history seals automatically when the binary exits, fails, or stops.',
       'Read rustBin.history: unavailable or failed saves nothing (a declined or timed-out confirmation creates no history on disk).',
-      'Read events at rustBin.historyUri, then call codebook_explain_node_history with expectedRevision 0 (or the current revision) citing every explained stop (with sourceHash), the end, and any relied-on output (with channel).',
+      citableEventsHelp('rustBin.historyUri', 'every stop and the end'),
+      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) citing every explained stop (with sourceHash), the end, and any relied-on output (with channel).',
       'Claim a saved replay only when rustBin.learningCoverage is complete and rustBin.captureMissing is empty; otherwise name each missing part honestly. Never mark the learner understanding checkbox.',
       "A Rust binary run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustBin.history (sealed) with rustBin.learningCoverage and rustBin.captureMissing, not from those two fields.",
       'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
@@ -138,7 +140,7 @@ export function rustBinHelp() {
       '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and explain the live execution in chat before calling `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',
       '6. When `state` reads `ended`, read `rustBin.outcome.exitCode` (0 or non-zero) and `rustBin.outputTail`. A non-zero CLI exit code is an observed result of the binary, not a Codebook error.',
-      '7. Read `rustBin.history` and `rustBin.historyUri` (`events`), call `codebook_explain_node_history` citing every explained stop (`sourceHash`), the `end`, and any relied-on output (`channel`), and re-read the run to verify `rustBin.learningCoverage` and `rustBin.captureMissing`.',
+      '7. Read `rustBin.history` and the `citableEvents` at `rustBin.historyUri`, call `codebook_explain_node_history` citing every explained stop (`sourceHash`), the `end`, and any relied-on output (`channel`), and re-read the run to verify `rustBin.learningCoverage` and `rustBin.captureMissing`.',
       '8. Tell the learner that **Save learning replay** keeps the replay and that the Learning Library opens it; call `codebook_stop` when done so the output terminal closes cleanly.',
     ],
     save: rustBinSaveHelp(),

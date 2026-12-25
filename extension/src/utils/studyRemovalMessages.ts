@@ -44,6 +44,11 @@ const NON_BROWSER_REPLAY_LABELS: Record<
     inline: 'Swift test replay',
     hasFrames: false,
   },
+  'bash-script': {
+    title: 'Bash script replay',
+    inline: 'Bash script replay',
+    hasFrames: false,
+  },
   'chrome-extension': {
     title: 'Extension replay',
     inline: 'Extension replay',

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 import { STUDY_RESTORE_CONTROL_LABEL } from '../constants'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
@@ -157,16 +158,19 @@ export interface StudyViewMessage {
   nodeRustBinHistoryCatalog?: RustBinHistorySummary[]
   /** The saved Swift test replays, beside {@link nodeHistoryCatalog}. */
   nodeSwiftTestHistoryCatalog?: SwiftTestHistorySummary[]
+  /** The saved Bash script replays, beside {@link nodeHistoryCatalog}. */
+  nodeBashScriptHistoryCatalog?: BashScriptHistorySummary[]
   /** The saved Extension replays, beside {@link nodeHistoryCatalog}. */
   nodeExtensionHistoryCatalog?: ExtensionHistorySummary[]
   nodeHistory?: NodeTestHistoryIndex
-  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test or Extension replay is shown; absent for a test replay. */
+  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test`, `bash-script` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test, Bash script or Extension replay is shown; absent for a test replay. */
   nodeReplayProfile?:
     | 'node-server'
     | 'node-script'
     | 'rust-test'
     | 'rust-bin'
     | 'swift-test'
+    | 'bash-script'
     | 'chrome-extension'
   /** The words of each event of the page `nodeHistory` holds, for a server or a script replay: its heading and body, by journal sequence. */
   nodeServerEvents?: { sequence: number; heading: string; body: string }[]
@@ -2043,6 +2047,7 @@ function studyClient(
       case 'rust-test':
       case 'rust-bin':
       case 'swift-test':
+      case 'bash-script':
         return value
       default:
         return undefined
@@ -2314,6 +2319,7 @@ function studyClient(
       'rust-test': message.nodeRustTestHistoryCatalog,
       'rust-bin': message.nodeRustBinHistoryCatalog,
       'swift-test': message.nodeSwiftTestHistoryCatalog,
+      'bash-script': message.nodeBashScriptHistoryCatalog,
     }
     return (
       Boolean(
@@ -3551,6 +3557,7 @@ function studyClient(
       [message.nodeRustTestHistoryCatalog, 'rust-test'],
       [message.nodeRustBinHistoryCatalog, 'rust-bin'],
       [message.nodeSwiftTestHistoryCatalog, 'swift-test'],
+      [message.nodeBashScriptHistoryCatalog, 'bash-script'],
       [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
     ] as const
   /**
@@ -3571,6 +3578,7 @@ function studyClient(
       'rust-test': options.rustTestReplay,
       'rust-bin': options.rustBinReplay,
       'swift-test': options.swiftTestReplay,
+      'bash-script': options.bashScriptReplay,
       'node-server': options.serverReplay,
     }
     return profile ? byProfile[profile] : options.testReplay
@@ -3649,6 +3657,8 @@ function studyClient(
     'rust-bin': (m, id) => titleFromCatalog(m.nodeRustBinHistoryCatalog, id),
     'swift-test': (m, id) =>
       titleFromCatalog(m.nodeSwiftTestHistoryCatalog, id),
+    'bash-script': (m, id) =>
+      titleFromCatalog(m.nodeBashScriptHistoryCatalog, id),
     'chrome-extension': (m, id) => {
       const e = m.nodeExtensionHistoryCatalog?.find((c) => c.studyId === id)
       return e
@@ -4039,6 +4049,7 @@ function studyClient(
       'rust-test': options.rustTestReplayTimelineTitle,
       'rust-bin': options.rustBinReplayTimelineTitle,
       'swift-test': options.swiftTestReplayTimelineTitle,
+      'bash-script': options.bashScriptReplayTimelineTitle,
       'chrome-extension': options.extensionReplayTimelineTitle,
     }
     playheadInput.title = profile

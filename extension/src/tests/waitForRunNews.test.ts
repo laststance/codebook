@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { BashScriptState } from '../bashScriptRuntimeTypes'
 import type { StudyService } from '../service'
 import { waitForRunNews } from '../utils/waitForRunNews'
 
@@ -150,4 +151,32 @@ test('a waiting read answers at once when the run is ready or is no run, and end
   assert.deepEqual(history.seen, [])
   assert.ok(waitedMs >= 990 && waitedMs < 5_000, String(waitedMs))
   assert.ok(cancelled.seen.length <= 3)
+})
+
+// Protects from: a chat that is sent back at once, again and again, while a Bash script runs, or that sleeps past its pause; a new state of the run has to be sorted here before it compiles.
+test('a waiting read knows for every state of a Bash script run whether the chat has something to do', async () => {
+  // Arrange
+  const answers: Record<BashScriptState | 'stopping', 'waits' | 'answers'> = {
+    preparing: 'waits',
+    confirming: 'answers',
+    running: 'waits',
+    paused: 'answers',
+    'learner-paused': 'answers',
+    stopping: 'waits',
+    ended: 'answers',
+    stopped: 'answers',
+    failed: 'answers',
+  }
+
+  // Act
+  const observed = await Promise.all(
+    Object.keys(answers).map(async (state) => {
+      const { service, seen } = runThrough('preparing', state, 'paused')
+      await waitForRunNews(service, RUN, { ...wait, reader: {} })
+      return [state, seen.length === 2 ? 'answers' : 'waits']
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(Object.fromEntries(observed), answers)
 })

@@ -1,3 +1,4 @@
+import type { BashScriptHistoryRecorder } from '../bashScriptHistoryRecorder'
 import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
@@ -15,6 +16,7 @@ type NodeServerHistoryProjectionInput = {
     | RustTestHistoryRecorder
     | RustBinHistoryRecorder
     | SwiftTestHistoryRecorder
+    | BashScriptHistoryRecorder
     | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined

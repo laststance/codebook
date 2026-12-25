@@ -1,4 +1,5 @@
 import type { ServerReplayModel } from './buildServerReplayModel'
+import { BASH_SCRIPT_REPLAY_TEXT } from './describeBashScriptReplay'
 import { NODE_RECORDED_SOURCE_TEXT } from './describeNodeRecordedSource'
 import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
@@ -7,7 +8,7 @@ import { RUST_TEST_REPLAY_TEXT } from './describeRustTestReplay'
 import { SWIFT_TEST_REPLAY_TEXT } from './describeSwiftTestReplay'
 import type { ReplayKind } from './replayRefusals'
 
-/** The profiles a server-shaped replay model presents: a server, script, Rust test, Rust binary or Swift test run. */
+/** The profiles a server-shaped replay model presents: a server, script, Rust test, Rust binary, Swift test or Bash script run. */
 type NodeRunProfile = ServerReplayModel['header']['profile']
 
 /** What differs between the replays a server-shaped model presents, beside the profile itself. */
@@ -19,17 +20,32 @@ type NodeRunReplayTraits = {
     | typeof RUST_TEST_REPLAY_TEXT
     | typeof RUST_BIN_REPLAY_TEXT
     | typeof SWIFT_TEST_REPLAY_TEXT
+    | typeof BASH_SCRIPT_REPLAY_TEXT
   /** What the Application pane calls the run's output: `Recorded <subject> output`. */
-  subject: 'server' | 'script' | 'Rust test' | 'Rust binary' | 'Swift test'
+  subject:
+    | 'server'
+    | 'script'
+    | 'Rust test'
+    | 'Rust binary'
+    | 'Swift test'
+    | 'Bash script'
   /** Which form of a refusal sentence names the replay. */
   kind: Extract<
     ReplayKind,
-    'server' | 'script' | 'rust-test' | 'rust-bin' | 'swift-test'
+    | 'server'
+    | 'script'
+    | 'rust-test'
+    | 'rust-bin'
+    | 'swift-test'
+    | 'bash-script'
   >
   /** The recorded-source slot's text at a moment that has no recorded stop. */
   placeholder: string
+  /** The language of the recorded source when the editor finds none itself; set where the executed files often have no extension, and so nothing the editor could tell their language by. */
+  sourceLanguage?: 'shellscript'
   /** The field of the debugger thread's message that names a stop of this replay and its hit. */
-  thread: 'server' | 'script' | 'rustTest' | 'rustBin' | 'swiftTest'
+  thread:
+    'server' | 'script' | 'rustTest' | 'rustBin' | 'swiftTest' | 'bashScript'
   /** The end region of a replay closed by an end, before its `end` and at the last event of a history that ended with none; a server replay has a response region instead. */
   end?: { notYet: string; notRecorded: string }
   /** Whether a standard-error line reading like a Node inspector notice is the debugger's own and folds into the muted count ({@link indexNodeTestOutput}); a Rust run runs under no Node inspector, so such a line is its own output. */
@@ -98,6 +114,20 @@ const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
     },
     foldsNodeInspectorLines: false,
   },
+  'bash-script': {
+    text: BASH_SCRIPT_REPLAY_TEXT,
+    subject: 'Bash script',
+    kind: 'bash-script',
+    placeholder: NODE_RECORDED_SOURCE_TEXT.bashScriptPlaceholder,
+    sourceLanguage: 'shellscript',
+    thread: 'bashScript',
+    end: {
+      notYet: BASH_SCRIPT_REPLAY_TEXT.noEndYet,
+      notRecorded:
+        'No end was recorded: the history ended before the script ended.',
+    },
+    foldsNodeInspectorLines: false,
+  },
 }
 
 /**
@@ -114,8 +144,8 @@ export function nodeRunProfileOf(
 }
 
 /**
- * Gives what differs between the replays a model may present: its words, what its output is called, its refusal form, its slot placeholder and its debugger thread's field.
- * Called by {@link projectServerApplication} and by the Study workspace's lookups (`replayKind`, `recordedSourcePlaceholder`, `serverStopThread`).
+ * Gives what differs between the replays a model may present: its words, what its output is called, its refusal form, its slot placeholder, the language of its recorded source and its debugger thread's field.
+ * Called by {@link projectServerApplication} and by the Study workspace's lookups (`replayKind`, `recordedSourcePlaceholder`, `recordedSourceLanguage`, `serverStopThread`).
  * @param model - The replay model, or anything that carries its header.
  * @returns The replay's traits.
  * @example nodeRunReplayTraits(rustModel).kind // => 'rust-test'

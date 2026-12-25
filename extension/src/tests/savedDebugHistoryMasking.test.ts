@@ -750,6 +750,8 @@ test('every reader of saved debugger history is classified and each serving read
   const captureWriters = [
     // A Rust stop's snapshot is built from the stop's own reads: its values go through the display the facts use, and the node run sink masks it again before it is stored.
     'utils/buildRustStopSnapshot.ts',
+    // A Bash stop's snapshot is built the same way, from names and values the paused shell gave, and passes the same sink.
+    'utils/buildBashStopSnapshot.ts',
     'utils/captureReplayDebugSnapshot.ts',
   ]
   /** Parse a saved snapshot to serve or replay it. */

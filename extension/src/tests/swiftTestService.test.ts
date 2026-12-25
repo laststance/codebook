@@ -273,3 +273,21 @@ test('Save learning replay asks before it stops a paused Swift test run and keep
   assert.equal(record.stopped, true)
   assert.match(notified[0] ?? '', /Swift test replay saved as partial/)
 })
+
+// The run resource names the manifest, and reading it answered that the run had not frozen one.
+test('the manifest a Swift test run names holds its declaration', async (context) => {
+  // Arrange
+  const { service, start } = await createSwiftTestHarness(context)
+  const { record } = await start()
+  const run = await readRun(service, record)
+
+  // Act
+  const resource = await readResource(service, run.manifestUri)
+  const text = 'text' in resource ? resource.text : '{}'
+  const manifest = JSON.parse(JSON.parse(text).content)
+
+  // Assert
+  assert.equal(manifest.profile, 'swift-test')
+  assert.equal(manifest.configurationHash, run.manifestHash)
+  assert.equal(manifest.configuration.testName, 'P2')
+})

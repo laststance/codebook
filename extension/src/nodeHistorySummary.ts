@@ -1,3 +1,4 @@
+import type { BashScriptHistorySummary } from './bashScriptHistoryTypes'
 import type { ExtensionHistorySummary } from './chromeExtensionHistoryTypes'
 import type { NodeScriptHistorySummary } from './nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from './nodeServerHistoryTypes'
@@ -7,7 +8,7 @@ import type { RustTestHistorySummary } from './rustTestHistoryTypes'
 import type { SwiftTestHistorySummary } from './swiftTestHistoryTypes'
 
 /**
- * One saved history as Saved studies, the history resources and Save read it, whatever its profile (test, server, chrome-extension, script, rust-test, rust-bin or swift-test), told apart by `profile`.
+ * One saved history as Saved studies, the history resources and Save read it, whatever its profile (test, server, chrome-extension, script, rust-test, rust-bin, swift-test or bash-script), told apart by `profile`.
  * Produced by {@link NodeHistoryRepository.list}; the Study workspace words each row through the profile's UI adapter.
  */
 export type NodeHistorySummary =
@@ -18,3 +19,4 @@ export type NodeHistorySummary =
   | RustTestHistorySummary
   | RustBinHistorySummary
   | SwiftTestHistorySummary
+  | BashScriptHistorySummary

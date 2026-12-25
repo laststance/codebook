@@ -1,7 +1,7 @@
 import { RUST_BIN_PROFILE } from '../constants'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 
+import { hashWithoutArguments } from './hashWithoutArguments'
 import { prepareNodeServerStudy } from './prepareNodeServerStudy'
 
 /**
@@ -14,8 +14,7 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
 export function publicRustBinConfigurationHash(
   configuration: RustBinConfiguration,
 ): string {
-  const { args, ...publicFields } = configuration
-  return sha256(JSON.stringify({ ...publicFields, argCount: args.length }))
+  return hashWithoutArguments(configuration)
 }
 
 /**

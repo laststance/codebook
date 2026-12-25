@@ -7,6 +7,11 @@ import { z } from 'zod'
 
 import type { RecordedStudyGroups } from './applicationGroupMarkerSchemas'
 import type {
+  BashScriptHistorySummary,
+  BashScriptHistoryTypes,
+} from './bashScriptHistoryTypes'
+import { BashScriptLearningSave } from './bashScriptLearningSave'
+import type {
   ExtensionHistorySummary,
   ExtensionHistoryTypes,
 } from './chromeExtensionHistoryTypes'
@@ -49,6 +54,7 @@ import {
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
   NODE_HISTORY_LEAVE_SETTLE_MS,
@@ -77,7 +83,6 @@ import {
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_MIN_EDITOR_GROUP_COUNT,
   REPOSITORY_READER_DEBOUNCE_MS,
-  REPOSITORY_SOURCE_LIMIT_BYTES,
   SAVED_STUDY_LIMIT_SETTING,
   SHOW_NATIVE_VARIABLES_COMMANDS,
   SHOW_NATIVE_VARIABLES_EXPAND_ATTEMPTS,
@@ -331,6 +336,8 @@ import { configuredObservationPosition } from './utils/configuredObservationPosi
 import { configuredStops } from './utils/configuredStops'
 import { coveredSourceObstacle } from './utils/coveredSourceObstacle'
 import { createRecordingObserver } from './utils/createRecordingObserver'
+import { describeBashScriptReplayRow } from './utils/describeBashScriptReplay'
+import { describeBashScriptViewStatus } from './utils/describeBashScriptViewStatus'
 import { describeChromeExtensionViewStatus } from './utils/describeChromeExtensionStatus'
 import {
   describeExtensionEventRow,
@@ -400,6 +407,7 @@ import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
 import { isNoStudySelection } from './utils/isNoStudySelection'
 import { isProportionalEditorLayout } from './utils/isProportionalEditorLayout'
 import { isSameEditorLayoutShape } from './utils/isSameEditorLayoutShape'
+import { sourceLimitBytesOf } from './utils/isShellSource'
 import { isShownRefusal } from './utils/isShownRefusal'
 import { isWikiGroupBesideTextEditor } from './utils/isWikiGroupBesideTextEditor'
 import { isWorkspaceHostSetterFrame } from './utils/isWorkspaceHostSetterFrame'
@@ -1040,6 +1048,13 @@ export class StudyWorkspace {
     ...this.saveHostEditorParts(),
   })
 
+  /** Saves a Bash script run's learning replay from the status item; wired alongside `rustTestLearningSave`. */
+  private readonly bashScriptLearningSave = new BashScriptLearningSave({
+    service: () => this.service,
+    store: () => this.nodeHistoryRepository?.bashScriptHistories,
+    ...this.saveHostEditorParts(),
+  })
+
   /**
    * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
    * A browser run is absent: the workspace saves it and draws its item itself.
@@ -1089,6 +1104,13 @@ export class StudyWorkspace {
         },
       ],
       [
+        BASH_SCRIPT_PROFILE,
+        {
+          owner: this.bashScriptLearningSave,
+          item: (record) => this.bashScriptSaveItem(record),
+        },
+      ],
+      [
         CHROME_EXTENSION_PROFILE,
         {
           owner: this.chromeExtensionLearningSave,
@@ -1114,6 +1136,8 @@ export class StudyWorkspace {
   private nodeRustBinHistoryCatalog: RustBinHistorySummary[] = []
   /** The saved Swift test replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
   private nodeSwiftTestHistoryCatalog: SwiftTestHistorySummary[] = []
+  /** The saved Bash script replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
+  private nodeBashScriptHistoryCatalog: BashScriptHistorySummary[] = []
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
@@ -1211,6 +1235,9 @@ export class StudyWorkspace {
   }
   /** The address and bytes the slot's open tab last showed in full ({@link showNodeSourceSlot}); a moment with the same address and bytes leaves the slot as it is ({@link nodeSourceSlotShows}). Dropped when the slot's text is reset or the slot is retired. */
   private nodeSourceSlotHeld?: { address: string; text: string }
+  /** The recorded-source slot documents that already have their language ({@link openNodeSourceSlotDocument}): each gets it once, so what the learner picks for the tab afterwards stays. The editor keeps one object per open document, also when its language changes. */
+  private readonly nodeSourceSlotDocumentsWithLanguage =
+    new WeakSet<vscode.TextDocument>()
   /** The closes of recorded-source slot tabs that the editor has not answered yet, by the closing tab's address: a show of that address waits for its own close ({@link showNodeSourceSlot}), so a close an older selection issued never closes the tab a newer one shows again (F196). */
   private readonly nodeSourceSlotCloses = new Map<string, Promise<unknown>>()
   /** The newest selection request whose slot show reached its sweep: a slower show of an older request that finds a newer one done closes its own tab itself ({@link settleOvertakenSlotShow}). */
@@ -11595,6 +11622,16 @@ export class StudyWorkspace {
     )
   }
 
+  /** Gives the status item of a Bash script run beside its learning replay state. */
+  private bashScriptSaveItem(record: StudyRecord) {
+    const view = record.bashScript?.run?.view()
+    if (!view) return undefined
+    return this.bashScriptLearningSave.item(
+      record,
+      describeBashScriptViewStatus(view),
+    )
+  }
+
   /**
    * Draws the status item of a run whose profile owns its Save (server, test, script, Rust test, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
    * @param record - The current run, if any.
@@ -12398,7 +12435,7 @@ export class StudyWorkspace {
         ...state,
         status: 'changed',
         currentHash:
-          Buffer.byteLength(text) <= REPOSITORY_SOURCE_LIMIT_BYTES
+          Buffer.byteLength(text) <= sourceLimitBytesOf(state.path)
             ? sha256(text)
             : undefined,
         reason: 'The current editor has unsaved changes.',
@@ -12758,6 +12795,7 @@ export class StudyWorkspace {
     | NodeHistoryStore<RustTestHistoryTypes>
     | NodeHistoryStore<RustBinHistoryTypes>
     | NodeHistoryStore<SwiftTestHistoryTypes>
+    | NodeHistoryStore<BashScriptHistoryTypes>
     | undefined {
     // An unresolved id answers that no history has it; it is not read from the test store.
     if (!this.nodeHistoryRepository) return this.nodeHistoryStore
@@ -12804,6 +12842,18 @@ export class StudyWorkspace {
     if (this.selectedServerReplay)
       return nodeRunReplayTraits(this.selectedServerReplay.model).placeholder
     return NODE_RECORDED_SOURCE_TEXT.placeholder
+  }
+
+  /**
+   * Names the language of the recorded source of the replay that is shown, for a document whose language the editor cannot tell itself; called by {@link openNodeSourceSlot} and {@link focusNodeSourceSlot} for {@link openNodeSourceSlotDocument}.
+   * @returns The editor's language id, or `undefined` for a replay whose files name their language by their extension.
+   * @example this.recordedSourceLanguage() // => 'shellscript' for a Bash script replay
+   */
+  private recordedSourceLanguage(): 'shellscript' | undefined {
+    return (
+      this.selectedServerReplay &&
+      nodeRunReplayTraits(this.selectedServerReplay.model).sourceLanguage
+    )
   }
 
   /**
@@ -13056,6 +13106,7 @@ export class StudyWorkspace {
         rustTests,
         rustBins,
         swiftTests,
+        bashScripts,
         unavailable,
       }) => {
         const failed = new Set(unavailable.map(({ profile }) => profile))
@@ -13107,6 +13158,12 @@ export class StudyWorkspace {
           this.nodeSwiftTestHistoryCatalog,
           () =>
             swiftTests.map((summary) => stripNodeHistorySummaryTexts(summary)),
+        )
+        this.nodeBashScriptHistoryCatalog = catalogOf(
+          'bash-script',
+          this.nodeBashScriptHistoryCatalog,
+          () =>
+            bashScripts.map((summary) => stripNodeHistorySummaryTexts(summary)),
         )
         for (const key of this.listedNodeHistoryKeys())
           this.seenNodeHistoryKeys.add(key)
@@ -13296,6 +13353,7 @@ export class StudyWorkspace {
         ...this.nodeRustTestHistoryCatalog,
         ...this.nodeRustBinHistoryCatalog,
         ...this.nodeSwiftTestHistoryCatalog,
+        ...this.nodeBashScriptHistoryCatalog,
       ].map((history) => ({
         id: history.studyId,
         savedAt: history.createdAt,
@@ -13349,6 +13407,7 @@ export class StudyWorkspace {
       nodeRustTestHistoryCatalog: this.nodeRustTestHistoryCatalog,
       nodeRustBinHistoryCatalog: this.nodeRustBinHistoryCatalog,
       nodeSwiftTestHistoryCatalog: this.nodeSwiftTestHistoryCatalog,
+      nodeBashScriptHistoryCatalog: this.nodeBashScriptHistoryCatalog,
       nodeExtensionHistoryCatalog: this.nodeExtensionHistoryCatalog,
       nodeHistory: selectedNodeHistory && {
         ...this.shownNodeHistory(selectedNodeHistory),
@@ -28769,6 +28828,8 @@ export class StudyWorkspace {
         return this.nodeRustBinHistoryCatalog
       case 'swift-test':
         return this.nodeSwiftTestHistoryCatalog
+      case 'bash-script':
+        return this.nodeBashScriptHistoryCatalog
     }
   }
 
@@ -31799,7 +31860,10 @@ export class StudyWorkspace {
           tab.input.uri.toString() === address,
       ),
     )
-    const document = await vscode.workspace.openTextDocument(slot.uri)
+    const document = await this.openNodeSourceSlotDocument(
+      slot.uri,
+      this.recordedSourceLanguage(),
+    )
     if (!isCurrent()) return
     await this.showTextDocumentNoted(document, {
       viewColumn:
@@ -31978,9 +32042,11 @@ export class StudyWorkspace {
     request: number,
     deadline: SlotDeadline,
   ): Promise<'shown' | 'overtaken'> {
+    // Read before the first wait, after which another replay may be the one shown.
+    const language = this.recordedSourceLanguage()
     // A close of this address that an older selection issued must end first, or it would close the tab shown below (F196).
     await this.nodeSourceSlotCloses.get(uri.toString())?.catch(() => undefined)
-    const document = await vscode.workspace.openTextDocument(uri)
+    const document = await this.openNodeSourceSlotDocument(uri, language)
     if (request !== this.selectedNodeHistoryRequest) return 'overtaken'
     // A renamed slot opens where the earlier one is, before that tab closes: a group the slot alone filled is never emptied, which `workbench.editor.closeEmptyGroups` would remove.
     await this.showTextDocumentNoted(document, {
@@ -31991,6 +32057,31 @@ export class StudyWorkspace {
     if (request !== this.selectedNodeHistoryRequest) return 'overtaken'
     await this.awaitNodeSourceSlotText(document, text, request, deadline.signal)
     return request === this.selectedNodeHistoryRequest ? 'shown' : 'overtaken'
+  }
+
+  /**
+   * Opens a recorded-source slot's document and gives it the replay's language where the editor found none, so an executed Bash file without an extension has its colors in the replay as it had live; called by {@link openNodeSourceSlot} and {@link focusNodeSourceSlot} before they show the tab.
+   * The editor chooses a language once, from the name and the first line the document has when it is created: a file with neither an extension nor a `#!` line, or any script whose slot first held the placeholder, stays Plain Text without this.
+   * @param uri - The slot's address.
+   * @param language - The language of the replay's recorded source ({@link recordedSourceLanguage}), or `undefined` to leave the editor's choice.
+   * @returns The document, also when the editor does not know the language (its Shell Script extension is disabled): the source then shows without colors.
+   * @throws When the editor cannot open the document.
+   * @example await this.openNodeSourceSlotDocument(uri, 'shellscript') // the Captured-sections tab as Shell Script
+   */
+  private async openNodeSourceSlotDocument(
+    uri: vscode.Uri,
+    language: 'shellscript' | undefined,
+  ): Promise<vscode.TextDocument> {
+    const document = await vscode.workspace.openTextDocument(uri)
+    if (!language || this.nodeSourceSlotDocumentsWithLanguage.has(document))
+      return document
+    this.nodeSourceSlotDocumentsWithLanguage.add(document)
+    // A language the editor chose itself stays.
+    if (document.languageId === 'plaintext')
+      await vscode.languages
+        .setTextDocumentLanguage(document, language)
+        .then(undefined, () => undefined)
+    return document
   }
 
   /**
@@ -32517,6 +32608,8 @@ function describeHistoryReplayRow(history: NodeHistorySummary): string {
       return describeRustBinReplayRow(history)
     case 'swift-test':
       return describeSwiftTestReplayRow(history)
+    case 'bash-script':
+      return describeBashScriptReplayRow(history)
     case 'chrome-extension':
       return describeExtensionReplayRow(history)
     case 'node-test':

@@ -20,6 +20,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
+import { BASH_SCRIPT_REPLAY_TEXT } from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from '../utils/describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from '../utils/describeNodeServerReplay'
@@ -74,6 +75,9 @@ const RUST_BIN_PLAYHEAD_SELECTOR =
 /** The shared slider while it shows a Swift test replay: the page marks it with its profile, so a Swift test replay's shortcut entries name a Swift test replay. */
 const SWIFT_TEST_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="swift-test"]'
+/** The shared slider while it shows a Bash script replay: the page marks it with its profile, so a Bash script replay's shortcut entries name a Bash script replay. */
+const BASH_SCRIPT_PLAYHEAD_SELECTOR =
+  '#playhead[data-replay-family="test"][data-replay-profile="bash-script"]'
 /** The shared slider while it shows an Extension replay: the page marks it with its profile, so an Extension replay's shortcut entries name an Extension replay and never a test. */
 const EXTENSION_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="chrome-extension"]'
@@ -127,6 +131,13 @@ const SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
     ...entry,
     context: 'Focused Swift test replay timeline',
     selector: SWIFT_TEST_PLAYHEAD_SELECTOR,
+  }))
+/** The Bash script replay timeline's keys: the test replay's, under the Bash script replay's own name and slider. */
+const BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
+  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
+    ...entry,
+    context: 'Focused Bash script replay timeline',
+    selector: BASH_SCRIPT_PLAYHEAD_SELECTOR,
   }))
 /** The Extension replay timeline's keys: the test replay's, under the Extension replay's own name and slider. */
 const EXTENSION_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
@@ -207,6 +218,7 @@ export const STUDY_SHORTCUTS: ShortcutHelpEntry[] = [
   ...RUST_TEST_REPLAY_TIMELINE_SHORTCUTS,
   ...RUST_BIN_REPLAY_TIMELINE_SHORTCUTS,
   ...SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS,
+  ...BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS,
   ...EXTENSION_REPLAY_TIMELINE_SHORTCUTS,
   {
     action: 'Previous / next content tab',
@@ -254,6 +266,8 @@ export const STUDY_UI_OPTIONS = {
   rustBinReplay: RUST_BIN_REPLAY_TEXT,
   /** A Swift test replay's fixed words, with the same keys; the pane switches to them while a Swift test replay is shown. */
   swiftTestReplay: SWIFT_TEST_REPLAY_TEXT,
+  /** A Bash script replay's fixed words, with the same keys; the pane switches to them while a Bash script replay is shown. */
+  bashScriptReplay: BASH_SCRIPT_REPLAY_TEXT,
   /** An Extension replay's fixed words, with the same keys; the pane switches to them while an Extension replay is shown. */
   extensionReplay: NODE_EXTENSION_REPLAY_TEXT,
   /** The words of both transports' coverage strips. */
@@ -356,6 +370,10 @@ export const STUDY_UI_OPTIONS = {
       withTrash: nodeReplayRecordingRefusal('swift-test', false),
       withoutTrash: nodeReplayRecordingRefusal('swift-test', true),
     },
+    'bash-script': {
+      withTrash: nodeReplayRecordingRefusal('bash-script', false),
+      withoutTrash: nodeReplayRecordingRefusal('bash-script', true),
+    },
   },
   // The note under the Saved studies list for a chosen entry that cannot be opened, and for one whose catalog checkpoint can be repaired: each says what is wrong and what the learner can still do in a window with a Trash and in one without.
   studyNotes: {
@@ -412,6 +430,10 @@ export const STUDY_UI_OPTIONS = {
   ).join('; '),
   // The same tooltip while the slider shows a Swift test replay: its own name for the context.
   swiftTestReplayTimelineTitle: SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS.map(
+    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
+  ).join('; '),
+  // The same tooltip while the slider shows a Bash script replay: its own name for the context.
+  bashScriptReplayTimelineTitle: BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS.map(
     (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
   ).join('; '),
   // The same tooltip while the slider shows an Extension replay: its own name for the context.
