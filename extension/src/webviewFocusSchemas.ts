@@ -8,4 +8,5 @@ export const webviewFocusReceiptSchema = z.strictObject({
   requestId: z.uuid(),
   epoch: z.uuid(),
   focused: z.boolean(),
+  height: z.number().nonnegative(),
 }) satisfies z.ZodType<WebviewFocusReceipt>

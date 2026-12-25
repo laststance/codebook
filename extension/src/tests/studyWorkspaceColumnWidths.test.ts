@@ -106,47 +106,42 @@ test('a replay opened after the learner widened the Application in the Study kee
   }
 })
 
-// protects=a live run from an open Study shows the running page in a strip (16 to 18 %, Cycles 0173 and 0190); fails_when=the Study pane's width goes to the source alone, whichever of the two comes first.
-for (const first of ['the Live entry', 'the run’s view'])
-  test(`a live run started from an open Study gives the Application and the source half of the window each when ${first} comes first`, async () => {
-    // Arrange
-    const harness = await workspaceHarness()
-    const showRun = async (): Promise<unknown> =>
-      harness.reader.presentation.createViewport(
-        'live-from-study',
-        () => {},
-        () => {},
-        'normal',
-      )
-    try {
-      readerSeams(harness).stopOwnTimer()
-      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
-      harness.focusMutableDraft('actions.ts', 1)
-      await harness.reader.open()
-      harness.changeEditorLayout(STUDY_COLUMNS)
-      harness.closeDisposedPanelTabsLater()
-      harness.service.start({
-        instanceId: harness.service.instanceId,
-        profile: 'repository-browser',
-        configuration: harness.configuration,
-        key: randomUUID(),
-      })
-      await [...harness.service.records.values()][0]!.preparation
+// protects=a live run from an open Study shows the running page in a strip (16 to 18 %, Cycles 0173 and 0190); fails_when=the Study pane's width goes to the source alone.
+test('a live run started from an open Study gives the Application and the source half of the window each', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.focusMutableDraft('actions.ts', 1)
+    await harness.reader.open()
+    harness.changeEditorLayout(STUDY_COLUMNS)
+    harness.closeDisposedPanelTabsLater()
 
-      // Act
-      if (first === 'the run’s view') await showRun()
-      const widthsBesideStudy = widths(harness)
-      await harness.reader.open()
-      if (first === 'the Live entry') await showRun()
+    // Act
+    harness.service.start({
+      instanceId: harness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: harness.configuration,
+      key: randomUUID(),
+    })
+    await [...harness.service.records.values()][0]!.preparation
+    const widthsOnceStarted = widths(harness)
+    await harness.reader.presentation.createViewport(
+      'live-from-study',
+      () => {},
+      () => {},
+      'normal',
+    )
 
-      // Assert: the Study keeps its own widths until its pane closes.
-      assert.deepEqual(widthsBesideStudy, [455, 455, 390])
-      assert.deepEqual(widths(harness), [650, 650])
-      assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
-    } finally {
-      await harness.close()
-    }
-  })
+    // Assert
+    assert.deepEqual(widthsOnceStarted, [650, 650])
+    assert.deepEqual(widths(harness), [650, 650])
+    assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
+  } finally {
+    await harness.close()
+  }
+})
 
 // protects=a width the learner chose, and Codebook already took over at the last Open Study Workspace, is taken for Codebook's own at the next run.
 test('a run that closes the Study keeps the width the learner gave the Application before they opened the Study again', async () => {

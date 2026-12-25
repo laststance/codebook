@@ -203,7 +203,7 @@ test('the bundled skill opens no Study presentation for an extension run', async
   )
   assert.match(
     skill,
-    /Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, Bash, script, server and extension runs open their own panes instead/,
+    /Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it\./,
   )
 })
 

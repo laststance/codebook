@@ -1481,6 +1481,17 @@ function reverseProxyFieldsOf(
     : { reverseProxy }
 }
 
+/**
+ * Says whether a run's pauses and result are shown by the Study reader, which then has to stand open and follow the run; asked before a start or a continuation and by every preparation.
+ * A browser run's captures are. Every other run, a Node test's too, has its source, its values and its output in the editor itself, and the reader shows none of them.
+ * @param profile - The run's profile.
+ * @returns `true` for `repository-browser`.
+ * @example needsReader(NODE_TEST_PROFILE) // => false
+ */
+function needsReader(profile: StudyRecord['profile']): boolean {
+  return profile === REPOSITORY_BROWSER_PROFILE
+}
+
 /** Owns MCP intent/history independently of transport sessions; commands construct it once per editor instance. @example service.start({instanceId, profile: REPOSITORY_BROWSER_PROFILE, key: "study-1", configuration}) */
 export class StudyService {
   readonly instanceId = randomUUID()
@@ -1501,6 +1512,7 @@ export class StudyService {
     | 'readPresentationState'
     | 'changePresentation'
     | 'returnToCurrent'
+    | 'makeWayForRun'
     | 'assertPresentationIdle'
     | 'nodeHistoryLearningMaterialSaved'
     | 'replayControlAccepted'
@@ -2322,7 +2334,7 @@ export class StudyService {
         ? {
             ...(await this.presentationState(this.instanceId)),
             instructions:
-              'Before runtime application input, open a closed learner workspace by selecting its reported current mode; preserve its saved preference. Confirm state open and layoutConfirmed true, or follow the reported recovery before proceeding. A read made while the chat has the keyboard focus cannot measure the main editor grid without taking that focus: it answers the confirmation of the last arrangement with layoutMeasured false while no tab or group changed since, and layoutConfirmed false once one did. Study workspace is the only layout that can be selected; the retired Living book and Guided walkthrough layouts stay only where a saved preference still names one. Copy presentationId and presentationControlRevision as expectedRevision for mode changes. Before a new run, if reader.contentTab is not live or reader.followingCurrentRun is false, use codebook_return_current with reader.contentRevision as expectedRevision; verify both live and followingCurrentRun true so captured values and explanations are visible. A run started while an open reader has followingCurrentRun false is not started: it ends before any application input and names this step; start again with a new key after it. It preserves saved history and never sends application input. Selection pauses replay at its confirmed position. Read state after response loss; restore repairs layout, save-preference retries only the current confirmed preference. No runtime or understanding mutation.',
+              'codebook_start arranges the panes of its run by itself; call nothing before it. A browser run (repository-browser) opens the learner workspace or brings an open one to the run. Every other run shows its source, values and output in the editor itself and closes an open replay, whose position stays saved. During a browser run, when state is closed, select the reported current mode to open the workspace again; when reader.contentTab is not live or reader.followingCurrentRun is false, use codebook_return_current with reader.contentRevision as expectedRevision, so captured values and explanations are visible. It preserves saved history and never sends application input. A read made while the chat has the keyboard focus cannot measure the main editor grid without taking that focus: it answers the confirmation of the last arrangement with layoutMeasured false while no tab or group changed since, and layoutConfirmed false once one did. Study workspace is the only layout that can be selected; the retired Living book and Guided walkthrough layouts stay only where a saved preference still names one. Copy presentationId and presentationControlRevision as expectedRevision for mode changes. Selection pauses replay at its confirmed position. Read state after response loss; restore repairs layout, save-preference retries only the current confirmed preference. No runtime or understanding mutation.',
           }
         : undefined,
       repository: {
@@ -2994,7 +3006,7 @@ export class StudyService {
         )
       return this.receipt(previous)
     }
-    this.presentationController?.assertPresentationIdle()
+    this.assertReaderIdleFor(intent.profile)
     this.refuseWhileScriptConfirmationIsOpen()
     if ([...this.records.values()].some((record) => !record.stopped))
       throw new StudyError('BUSY', 'Another run still owns resources.')
@@ -3563,7 +3575,7 @@ export class StudyService {
   async continue(input: ContinueInput) {
     this.assertMutable(input.instanceId)
     const record = this.record(input)
-    this.presentationController?.assertPresentationIdle()
+    this.assertReaderIdleFor(record.profile)
     const owned = this.continueOwnedRun(record, input)
     if (owned) return owned
     if (record.profile === NODE_TEST_PROFILE) {
@@ -7008,24 +7020,41 @@ export class StudyService {
   }
 
   /**
-   * Refuses a run that would start while the open reader shows saved history, before the application, a server, a test process or a history recorder is created; called first by every profile's preparation.
-   * Such a reader displays none of the run's captures, so a browser run would fail at its first one, and a test, server or extension run would draw the replay's frames and values beside the live session. The run has no effect: no study is saved for it and its slot and start key are free.
-   * @param record - The run being prepared; its exclusion is set to `refused-at-admission` when the reader is not following the run.
-   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} worded by {@link readerNotFollowingRunRefusal} when a reader is open and `followingCurrentRun` is false.
-   * @example this.assertReaderFollowsRun(record) // throws while a saved Extension replay is shown
+   * Refuses a step of a run while the reader that shows it is still changing; asked by {@link start} and {@link continue}. A run the reader does not show waits for a pending change of it instead ({@link leaveSavedHistory}).
+   * @param profile - The run's profile.
+   * @throws What the reader names as pending, for a run it shows ({@link needsReader}).
+   * @example this.assertReaderIdleFor(BASH_SCRIPT_PROFILE) // never throws
    */
-  private assertReaderFollowsRun(record: StudyRecord): void {
-    const presentation = this.presentationController?.presentationState()
-    if (
-      presentation?.state === 'open' &&
-      !presentation.reader.followingCurrentRun
-    ) {
+  private assertReaderIdleFor(profile: StudyRecord['profile']): void {
+    if (needsReader(profile))
+      this.presentationController?.assertPresentationIdle()
+  }
+
+  /**
+   * Has the reader leave saved history for the run, before the application, a server, a test process or a history recorder is created; called first by every profile's preparation.
+   * Why: the learner who asks the next question is done with the open replay, and beside it the run's frames and values would be drawn into the replay's.
+   * Only a browser run is shown by the reader ({@link needsReader}), so only that one is refused when the reader does not follow it even then: it would fail at its first capture. Such a run had no effect: no study is saved for it, and its slot and start key are free.
+   * @param record - The run being prepared; its exclusion is set to `refused-at-admission` when it is refused.
+   * @throws What the reader's return to the current run throws, or a `PRESENTATION_UNAVAILABLE` {@link StudyError} worded by {@link readerNotFollowingRunRefusal}, both for a run the reader is to show.
+   * @example await this.leaveSavedHistory(record) // the saved replay is closed, and the Bash script starts
+   */
+  private async leaveSavedHistory(record: StudyRecord): Promise<void> {
+    const controller = this.presentationController
+    if (!controller) return
+    const isShownByReader = needsReader(record.profile)
+    try {
+      await controller.makeWayForRun(isShownByReader)
+      if (!isShownByReader) return
+      const { state, reader } = controller.presentationState()
+      if (state === 'open' && !reader.followingCurrentRun)
+        throw new StudyError(
+          'PRESENTATION_UNAVAILABLE',
+          readerNotFollowingRunRefusal(reader.contentRevision),
+        )
+    } catch (error) {
       // The run had no effect: no study is saved for it, as for a run the library refused.
       record.historyExcluded = 'refused-at-admission'
-      throw new StudyError(
-        'PRESENTATION_UNAVAILABLE',
-        readerNotFollowingRunRefusal(presentation.reader.contentRevision),
-      )
+      throw error
     }
   }
 
@@ -7046,9 +7075,9 @@ export class StudyService {
             'PREREQUISITE_MISSING',
             'Repository source/book storage is unavailable in this editor.',
           )
-        this.assertReaderFollowsRun(record)
-        // The admission precedes every awaited read, so no reader checkpoint captures a run the library will refuse.
+        // The admission precedes every awaited read, so no reader checkpoint captures a run the library will refuse, and the learner keeps what they were reading beside the refusal.
         await this.admitStudy(record)
+        await this.leaveSavedHistory(record)
         if (this.stopping || record.stopping) return
         record.definition = await prepareRepositoryStudy(
           record.configuration,
@@ -7064,8 +7093,7 @@ export class StudyService {
         )
         this.environment.assertWorkspace?.()
       } else {
-        // A replay on screen refuses a test run before any test process or history exists.
-        this.assertReaderFollowsRun(record)
+        await this.leaveSavedHistory(record)
         this.environment.assertWorkspace?.()
         if (!this.repository)
           throw new StudyError(
@@ -9711,8 +9739,7 @@ export class StudyService {
   private async startChromeExtensionRun(
     record: ChromeExtensionStudyRecord,
   ): Promise<void> {
-    // A replay on screen refuses the run before any browser launch or history recorder.
-    this.assertReaderFollowsRun(record)
+    await this.leaveSavedHistory(record)
     this.environment.assertWorkspace?.()
     const state = record.chromeExtension
     const configuration = record.configuration
@@ -9948,8 +9975,7 @@ export class StudyService {
   private async startNodeServerRun(
     record: NodeServerStudyRecord,
   ): Promise<void> {
-    // A replay on screen refuses the run before any server start or history recorder.
-    this.assertReaderFollowsRun(record)
+    await this.leaveSavedHistory(record)
     this.environment.assertWorkspace?.()
     if (!this.repository)
       throw new StudyError(
@@ -10136,8 +10162,7 @@ export class StudyService {
   private async startNodeScriptRun(
     record: NodeScriptStudyRecord,
   ): Promise<void> {
-    // A replay on screen refuses the run before any process or history recorder.
-    this.assertReaderFollowsRun(record)
+    await this.leaveSavedHistory(record)
     this.environment.assertWorkspace?.()
     if (!this.repository)
       throw new StudyError(
@@ -10430,7 +10455,7 @@ export class StudyService {
     const state = record.rustTest
     state.prepared = await prepareRustTestStudy(
       record.configuration,
-      this.articlesForLldbRun(record),
+      await this.articlesForLldbRun(record),
       this.preparationControl(record),
       this.now,
     )
@@ -10790,11 +10815,11 @@ export class StudyService {
     await this.prepareNodeRecord(record, () => this.startRustBinRun(record))
   }
 
-  /** Gives the articles a run under `codebook-lldb` pins its stops to, once the reader follows the run and the workspace is trusted; a replay on screen refuses the run before a compiler or the debugger starts. */
-  private articlesForLldbRun(
+  /** Gives the articles a run under `codebook-lldb` pins its stops to, once the reader left a replay and the workspace is trusted, before a compiler or the debugger starts. */
+  private async articlesForLldbRun(
     record: StudyRecord,
-  ): NonNullable<StudyService['repository']> {
-    this.assertReaderFollowsRun(record)
+  ): Promise<NonNullable<StudyService['repository']>> {
+    await this.leaveSavedHistory(record)
     this.environment.assertWorkspace?.()
     if (!this.repository)
       throw new StudyError(
@@ -10808,7 +10833,7 @@ export class StudyService {
     const state = record.rustBin
     state.prepared = await prepareRustBinStudy(
       record.configuration,
-      this.articlesForLldbRun(record),
+      await this.articlesForLldbRun(record),
       this.preparationControl(record),
       this.now,
     )
@@ -10959,7 +10984,7 @@ export class StudyService {
     const state = record.swiftTest
     state.prepared = await prepareSwiftTestStudy(
       record.configuration,
-      this.articlesForLldbRun(record),
+      await this.articlesForLldbRun(record),
       this.preparationControl(record),
       this.now,
     )
@@ -10980,7 +11005,7 @@ export class StudyService {
     const state = record.bashScript
     state.prepared = await prepareBashScriptStudy(
       record.configuration,
-      this.articlesForLldbRun(record),
+      await this.articlesForLldbRun(record),
       this.preparationControl(record),
       this.now,
     )

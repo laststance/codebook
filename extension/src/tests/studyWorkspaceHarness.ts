@@ -1410,6 +1410,8 @@ export async function workspaceHarness(
   let viewInSecondarySideBar = false
   /** Says that the learner's terminal stands in front of the bottom panel, where the Observed moments' container also stands; see `focusTerminalInBottomPanel`. */
   let terminalInFrontOfPanel = false
+  /** How high the open bottom panel is, whatever view stands in front of it; `0` while it is closed. */
+  let bottomPanelHeightPx = 0
   /** The reader's debug adapter tracker factories; `pauseDebugger` sends each of them the adapter's `stopped` event, as the editor does before it opens the paused file. */
   const debugAdapterTrackerFactories = new Set<{
     createDebugAdapterTracker(session: {
@@ -3599,6 +3601,7 @@ export async function workspaceHarness(
                 requestId: message.requestId,
                 epoch,
                 focused: innerFocusedPanel === kind,
+                height: 800 - bottomPanelHeightPx,
               })
             if (message.phase === 'commit' && message.epoch === epoch) {
               const group = groups.find(
@@ -3622,6 +3625,7 @@ export async function workspaceHarness(
                 requestId: message.requestId,
                 epoch,
                 focused: innerFocusedPanel === kind,
+                height: 800 - bottomPanelHeightPx,
               })
               if (held) {
                 held.entered()
@@ -4940,6 +4944,8 @@ export async function workspaceHarness(
               }
             }
             playbackPanel.visible = true
+            // An open panel keeps its height when another view comes in front of it.
+            bottomPanelHeightPx ||= 260
             if (!playbackPanelResolved) {
               playbackPanelResolved = true
               await playbackPanelProvider.resolveWebviewView(playbackPanel)
@@ -4966,6 +4972,16 @@ export async function workspaceHarness(
             for (const listener of summaryVisibilityListeners) listener()
           }
           commands.push(name)
+          // Hiding the panel gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`).
+          if (name === 'workbench.action.closePanel') {
+            bottomPanelHeightPx = 0
+            terminalInFrontOfPanel = false
+            playbackPanel.visible = false
+            keyboardInView = false
+            keyboardInSideBar = false
+            keyboardOnBody = false
+            for (const listener of playbackPanelVisibilityListeners) listener()
+          }
           // The historical session's frame comes to the front of its group, which becomes the active one, without the keyboard (row 721).
           if (name === NATIVE_DEBUG_FOCUS_SESSION_COMMAND)
             revealHistoricalStopSource()
@@ -6520,6 +6536,8 @@ export async function workspaceHarness(
       else profileState.set(key, toMementoValue(value))
     },
   }
+  /** What the start of a browser run does to the Study here: `always` is the product's way, `open` leaves a closed Study closed, `never` leaves an open one as it is too. */
+  let startsArrangeStudy: 'always' | 'open' | 'never' = 'open'
   /** Makes one more reader over the same fake editor and storage, as the extension does after a change of the workspace's folders; `handedOverArchives` are the study archives the reader before it could not save and released. @example const replacement = harness.createReader(undefined, harness.reader.releaseUnsavedStudies()) */
   const createReader = (
     extensionPath = join(harness.directory, 'extension'),
@@ -6539,6 +6557,15 @@ export async function workspaceHarness(
       handedOverArchives,
       slotTimers,
     )
+    // A learner can close the Study while a run goes on, and most scenarios begin there: they start a run beside a closed Study and open it at a moment of their own.
+    const makeWayForRun = made.makeWayForRun.bind(made)
+    made.makeWayForRun = async (needsReader): Promise<void> => {
+      const leavesStudy =
+        startsArrangeStudy === 'never' ||
+        (startsArrangeStudy === 'open' &&
+          made.presentationState().state === 'closed')
+      if (!needsReader || !leavesStudy) await makeWayForRun(needsReader)
+    }
     currentReader = made
     return made
   }
@@ -6743,6 +6770,14 @@ export async function workspaceHarness(
     createdTerminals,
     reader,
     createReader,
+    /** From now on a browser run opens a closed Study at its start, as it does in the product. @example harness.letStartsOpenStudy(); await start(harness) */
+    letStartsOpenStudy(): void {
+      startsArrangeStudy = 'always'
+    },
+    /** From now on the start of a browser run leaves an open Study as it is, for a scenario whose reader enters the live run at a later moment of its own, as after a look at a saved study during the run. @example harness.letStartsLeaveStudy(); await harness.reader.open() */
+    letStartsLeaveStudy(): void {
+      startsArrangeStudy = 'never'
+    },
     groups,
     controls,
     outline,
@@ -8310,9 +8345,16 @@ export async function workspaceHarness(
       keyboardInView = true
       viewInSecondarySideBar = false
       terminalInFrontOfPanel = true
+      bottomPanelHeightPx ||= 260
       keyboardOnBody = false
       innerFocusedPanel = undefined
       leaveChatForView()
+    },
+    /** How high the bottom panel is now, `0` while it is closed; the panes above it are that much lower than 800 px. @example harness.bottomPanelHeightPx() // => 260 after a replay showed its controls */
+    bottomPanelHeightPx: (): number => bottomPanelHeightPx,
+    /** Drags the border of the open bottom panel, as a learner does. @example harness.resizeBottomPanel(400) */
+    resizeBottomPanel(heightPx: number): void {
+      bottomPanelHeightPx = heightPx
     },
     /** Says whether the learner's terminal still stands in front of the bottom panel; see `focusTerminalInBottomPanel`. @example harness.terminalInFrontOfPanel() // => false after the moments' container replaced it */
     terminalInFrontOfPanel: () => terminalInFrontOfPanel,

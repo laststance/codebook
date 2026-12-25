@@ -1426,6 +1426,10 @@ test('opening a recording while the bottom pane holds keyboard reveals Summary w
     await harness.controller.settle()
     await harness.reader.action('return-current')
     await harness.reader.open()
+    // The replay's panel closed with the replay; the learner opened it again.
+    await harness.editor.commands.executeCommand(
+      'codebook.observedMoments.focus',
+    )
     harness.receivePlaybackPanel({ type: 'pane-focus', focused: true })
     const commandsBefore = harness.viewFocusCommands.length
 

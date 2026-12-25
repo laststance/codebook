@@ -3129,6 +3129,7 @@ test('live entry preserves a learner document sharing the former explanation gro
     await harness.reader.open()
     const draft = harness.focusMutableDraft('my-notes.txt', 3)
     draft.replaceContent('Keep my unsaved notes.')
+    harness.letStartsLeaveStudy()
     harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',

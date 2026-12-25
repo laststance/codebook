@@ -858,6 +858,7 @@ test('a newly displayed capture retains its pending chat return before its sourc
     assert.equal(typeof previousSource, 'string')
     const nextSource = createConfiguredStudy().descriptor?.sources[1]
     assert.ok(nextSource)
+    harness.letStartsLeaveStudy()
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',

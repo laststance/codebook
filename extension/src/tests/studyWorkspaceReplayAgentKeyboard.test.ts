@@ -192,7 +192,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
       action: 'select',
     })
 
-    // Assert: no document was shown with the keyboard, only the moments' view, which the learner's own open had shown already, was focused again (without the keyboard, no container switch), the chat view still has the keyboard, and the two sentences say where the Application group and the replay's controls are.
+    // Assert: no document was shown with the keyboard, the bottom panel that closed with the replay stays closed, the chat view still has the keyboard, and the two sentences say where the Application group and the replay's controls are.
     assert.deepEqual(
       harness
         .textDocumentShows()
@@ -200,9 +200,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
         .filter((shown) => !shown.preserveFocus),
       [],
     )
-    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [
-      { command: 'codebook.observedMoments.focus', preserveFocus: true },
-    ])
+    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
     assert.equal(harness.keyboardInView(), true)
     assert.deepEqual(
       harness.informationMessages

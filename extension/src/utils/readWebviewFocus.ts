@@ -1,10 +1,22 @@
 import { randomUUID } from 'node:crypto'
 
 import type * as vscode from 'vscode'
+import type { z } from 'zod'
 
 import { webviewFocusReceiptSchema } from '../webviewFocusSchemas'
 
 import { settledWithin } from './settledWithin'
+
+/** An editor pane whose document answers an inspection. */
+type InspectablePane = Pick<vscode.WebviewPanel, 'visible' | 'onDidDispose'> & {
+  webview: Pick<vscode.Webview, 'html' | 'onDidReceiveMessage' | 'postMessage'>
+}
+
+/** What a pane's document answers of itself. */
+type PaneObservation = Pick<
+  z.infer<typeof webviewFocusReceiptSchema>,
+  'focused' | 'height'
+>
 
 /**
  * Reads actual owned-document keyboard focus before automatic Application retirement; {@link StudyWorkspace.closeApplicationPaneOfEndedRun} calls it without revealing the pane.
@@ -18,14 +30,31 @@ import { settledWithin } from './settledWithin'
  * await readWebviewFocus(panel, 1_000) // => false while an outside input holds the keyboard
  */
 export async function readWebviewFocus(
-  panel: Pick<vscode.WebviewPanel, 'visible' | 'onDidDispose'> & {
-    webview: Pick<
-      vscode.Webview,
-      'html' | 'onDidReceiveMessage' | 'postMessage'
-    >
-  },
+  panel: InspectablePane,
   timeoutMs: number,
 ): Promise<boolean | undefined> {
+  return (await inspectVisiblePane(panel, timeoutMs))?.focused
+}
+
+/**
+ * Reads how high a pane's document is drawn; {@link StudyWorkspace} asks before and after the bottom panel opens, because no API tells whether that panel was open already.
+ * @param panel - The pane; a document that is still loading answers once it runs.
+ * @param timeoutMs - The maximum wait for the answer.
+ * @returns The height in CSS pixels; `undefined` for a hidden, closed or silent pane.
+ * @example await readWebviewHeight(panel, 500) // => 620
+ */
+export async function readWebviewHeight(
+  panel: InspectablePane,
+  timeoutMs: number,
+): Promise<number | undefined> {
+  return (await inspectVisiblePane(panel, timeoutMs))?.height
+}
+
+/** Asks a visible pane's document what it observes; the shared step of {@link readWebviewFocus} and {@link readWebviewHeight}. */
+async function inspectVisiblePane(
+  panel: InspectablePane,
+  timeoutMs: number,
+): Promise<PaneObservation | undefined> {
   try {
     // A hidden pane supplies no current document observation.
     if (!panel.visible) return undefined
@@ -37,18 +66,18 @@ export async function readWebviewFocus(
 }
 
 /**
- * Owns one scoped receipt and its bounded transport lifetime; {@link readWebviewFocus} calls it for a visible pane.
+ * Owns one scoped receipt and its bounded transport lifetime; {@link inspectVisiblePane} calls it for a visible pane.
  * @param timeoutMs - The shared budget for delivery and document observation.
- * @returns The confirmed keyboard observation, or `undefined` for an unconfirmed lifecycle.
- * @example await inspectFocusDocument(panel, 1_000) // => true for its focused document
+ * @returns The confirmed observation, or `undefined` for an unconfirmed lifecycle.
+ * @example await inspectFocusDocument(panel, 1_000) // => { focused: true, height: 620 } for its focused document
  */
 async function inspectFocusDocument(
-  panel: Parameters<typeof readWebviewFocus>[0],
+  panel: InspectablePane,
   timeoutMs: number,
-): Promise<boolean | undefined> {
+): Promise<PaneObservation | undefined> {
   const requestId = randomUUID(),
     documentHtml = panel.webview.html
-  let focused: boolean | undefined,
+  let observation: PaneObservation | undefined,
     disposed = false,
     delivered = false,
     received = (): void => {}
@@ -64,7 +93,7 @@ async function inspectFocusDocument(
       parsed.data.phase !== 'prepared'
     )
       return
-    focused = parsed.data.focused
+    observation = parsed.data
     received()
   })
   let disposal: vscode.Disposable | undefined
@@ -94,7 +123,7 @@ async function inspectFocusDocument(
       !isCurrentInspectionDocument(panel, documentHtml)
     )
       return undefined
-    return focused
+    return observation
   } finally {
     messages.dispose()
     disposal?.dispose()
@@ -121,7 +150,7 @@ function hasConfirmedInspection(
  * @example isCurrentInspectionDocument(panel, oldHtml) // => false after replacement
  */
 function isCurrentInspectionDocument(
-  panel: Parameters<typeof readWebviewFocus>[0],
+  panel: InspectablePane,
   documentHtml: string,
 ): boolean {
   return panel.visible && panel.webview.html === documentHtml

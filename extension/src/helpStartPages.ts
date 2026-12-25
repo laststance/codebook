@@ -68,9 +68,9 @@ const BROWSER_PLACE_RULES = [
   "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
 ] as const
 
-/** How the Study workspace is opened before a run that needs it. */
-const OPEN_STUDY_STEP =
-  'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision. Start once layoutConfirmed is true. codebook_open_book is no step of a run.'
+/** Who arranges the editor for a run whose panes a chat used to open itself: the Study then stood on Overview as a third column beside the run. */
+const PANES_RULE =
+  'codebook_start arranges the panes of its run by itself: call neither codebook_presentation nor codebook_open_book for it.'
 
 /** What a run on the checked-out library does before the Example starts. */
 const LIBRARY_BUILD_DUTY =
@@ -99,6 +99,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       { from: 'testSelection' },
       TEST_NODE_OPTIONS_LOOK_UP,
+      PANES_RULE,
       NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
@@ -107,7 +108,6 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       'Which test runs, and that it does whatever its code does.',
     ],
     callsToFirstStop: [
-      OPEN_STUDY_STEP,
       { from: 'walkthrough', beginning: 'codebook_sources, then' },
       { from: 'walkthrough', beginning: 'codebook_publish_book:' },
       { from: 'walkthrough', beginning: 'codebook_start with' },
@@ -311,20 +311,21 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     completes: { profile: REPOSITORY_BROWSER_PROFILE },
     rules: [
       ARTICLE_RULE,
+      PANES_RULE,
       DEV_SERVER_LOOK_UP,
       ...BROWSER_PLACE_RULES,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
     tellTheLearnerFirst: BROWSER_DUTIES,
-    callsToFirstStop: [OPEN_STUDY_STEP, { from: 'viteQuickStart.callOrder' }],
+    callsToFirstStop: [{ from: 'viteQuickStart.callOrder' }],
   },
 }
 
 /** What a browser adapter's quick start needs beside it before a first start. */
 export const BROWSER_QUICK_START_RULES = [
-  OPEN_STUDY_STEP,
   ARTICLE_RULE,
+  PANES_RULE,
   ...BROWSER_PLACE_RULES,
   INSPECTION_RULE,
   SOURCE_RANGE_RULE,

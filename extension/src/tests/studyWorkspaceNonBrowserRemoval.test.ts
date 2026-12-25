@@ -675,6 +675,8 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     await nonCapacityHarness.reader.action('retry')
     await nonCapacityHarness.reader.openRecording(nonCapacityHarness.studyId)
     await nonCapacityHarness.controller.settle()
+    // The reader cannot leave the replay for the run, so the run is refused.
+    nonCapacityHarness.reader.makeWayForRun = async (): Promise<void> => {}
     const receipt = nonCapacityHarness.service.start({
       instanceId: nonCapacityHarness.service.instanceId,
       profile: PROFILE_ID,

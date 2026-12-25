@@ -43,7 +43,9 @@ import {
   LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   SHOW_LEARNING_SUMMARY_ACTION,
   CONTROL_RETIRING_MESSAGE_TYPES,
+  CLOSE_BOTTOM_PANEL_COMMAND,
   CURSOR_FOCUS_AGENT_COMMAND,
+  FOCUS_SECONDARY_SIDE_BAR_COMMAND,
   MAIN_THREAD_WEBVIEW_PREFIX,
   MAX_DEFERRED_OPEN_REPLIES,
   MAX_SOURCE_DOCUMENTS,
@@ -58,6 +60,7 @@ import {
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
   NODE_HISTORY_LEAVE_SETTLE_MS,
+  PANE_HEIGHT_READ_TIMEOUT_MS,
   NODE_HISTORY_POSITION_DRAIN_MS,
   NODE_HISTORY_SLOT_DEADLINE_MS,
   NODE_HISTORY_TRANSITION_BOUND_MS,
@@ -276,6 +279,7 @@ import { PresentationGuards } from './studyWorkspace/presentationGuards'
 import { createPresentationGuardsHost } from './studyWorkspace/presentationGuardsHost'
 import { PresentationReceipts } from './studyWorkspace/presentationState'
 import { createPresentationReceiptsHost } from './studyWorkspace/presentationStateHost'
+import { ReplayBottomPanel } from './studyWorkspace/replayBottomPanel'
 import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabel'
 import {
   ReplayOpening,
@@ -480,7 +484,7 @@ import {
   type PaneOpenRequest,
   readOpenRequest,
 } from './utils/readOpenRequest'
-import { readWebviewFocus } from './utils/readWebviewFocus'
+import { readWebviewFocus, readWebviewHeight } from './utils/readWebviewFocus'
 import {
   type RecordedLeftoverGroup,
   recordedLeftoverGroups,
@@ -973,6 +977,20 @@ const UNNOTED_EDITOR_COMMANDS: ReadonlySet<string> = new Set([
   'vscode.getEditorLayout',
   'setContext',
 ])
+
+/**
+ * Names the state of the current run for the panes, whose controls follow it; asked by {@link StudyWorkspace.message}.
+ * @param record - The current run, if any.
+ * @param live - What the service says of it.
+ * @returns The run's state; `'stopped'` for a run that was released, whatever its last state was, because no control of it acts any more.
+ * @example shownLiveState({ stopped: true }, { state: 'ended' }) // => 'stopped': "Runtime — ended" had offered its buttons on
+ */
+function shownLiveState(
+  record: Pick<StudyRecord, 'stopped'> | undefined,
+  live: Pick<ReturnType<StudyService['state']>, 'state'> | undefined,
+): StudyViewMessage['liveState'] {
+  return record?.stopped ? 'stopped' : live?.state
+}
 
 /** Owns the retained learner reader while {@link StudyService} owns execution; activation constructs it before MCP-first runs. @example await workspace.open() */
 export class StudyWorkspace {
@@ -1664,6 +1682,13 @@ export class StudyWorkspace {
   private loneLeftover?: symbol
   /** The output terminals of runs that are over; each stands until the learner closes it, or the next run or a replay takes the left column. */
   private readonly keptOutputs = new KeptRunOutputs()
+  /** Whether a replay opened the bottom panel for its controls, so the next run may close it. */
+  private readonly replayPanel = new ReplayBottomPanel({
+    isShown: () => Boolean(this.moments?.visible),
+    hasPane: () => Boolean(this.app?.visible),
+    readPaneHeight: async () =>
+      this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS),
+  })
   /** Empty right-hand stop-destination groups created by `createOutputTerminalStopDestination` whose main-editor membership transfers to their fresh replacement identity when Cursor replaces wrappers on first file open. */
   private readonly outputTerminalStopDestinationIdentities = new Set<symbol>()
   /** Borrowed Column-2+ text editor focused during main-editor grid measurement beside an owned Column-1 output terminal so `retainForeignTabFocus` recognizes it across column shifts and returns keyboard focus to Cursor Agent chat. */
@@ -8450,6 +8475,11 @@ export class StudyWorkspace {
       // A selected Node journal would otherwise keep masking the live application and debugger after the return.
       await this.retireNodeHistorySelection()
       this.assertLifetime(lifetime)
+      await settledWithin(
+        this.endReplayViews(requester),
+        PRESENTATION_READY_TIMEOUT_MS,
+      )
+      this.assertLifetime(lifetime)
       this.readerSelectionRevision++
       this.selection = { ...this.selection, follow: true, tab: 'live' }
       // An open reader's explicit Live control prepares native chat layout until a run starts or stops; a closed reader only remembers its source selection.
@@ -8756,9 +8786,10 @@ export class StudyWorkspace {
    * Native owned-tab closes use {@link closeOwnedEditorTabs} before final panel disposal: the host restores an actual editor input only when an owned close ends its group, while terminal/sidebar-chat input stays outside that native focus guard.
    * @returns Once the panes and the captured source's tabs are closed and the reader's state is cleared.
    * @throws When the editor refused an owned tab close or a rebuilt pane cannot be distinguished from another pane of the same kind. A refused or late close of the Application's emptied group does not end the Close: it is reported on the layout line and the rest of the cleanup runs (Cycle 0046 OCR1-4).
+   * @param isForRun - `true` when a run that starts closes the replay ({@link makeWayForRun}): that run is not stopped, and the learner's keyboard, which is in the chat they asked, is moved nowhere.
    * @example await workspace.close()
    */
-  async close(): Promise<void> {
+  async close(isForRun = false): Promise<void> {
     if (this.closingPromise) return this.closingPromise
     // A pane, the captured source or the learner's own file is the active editor: closing the panes below can leave the keyboard nowhere, and the editor group that remains then gets it.
     const hadKeyboardInEditors = this.hasKeyboardInEditors()
@@ -8815,7 +8846,7 @@ export class StudyWorkspace {
             performance.now(),
         )
       await this.refreshing
-      const record = this.currentRecord()
+      const record = isForRun ? undefined : this.currentRecord()
       if (record && this.service && !record.stopped) {
         await this.service.stop({
           instanceId: this.service.instanceId,
@@ -8842,9 +8873,7 @@ export class StudyWorkspace {
       this.nodeHistoryPlaybackController?.dispose()
       this.nodeHistoryPlaybackController = undefined
       // A replacement may still be stopping an earlier owner: the reader is closed only once no historical debugger is left.
-      const closingDebugger = this.replayDebuggers.current
-      if (closingDebugger) void this.replayDebuggers.retire(closingDebugger)
-      await this.replayDebuggers.retired()
+      await this.endReplayViews(isForRun ? 'run' : 'learner')
       await this.rendering
       await this.outlineRendering
       await settledWithin(
@@ -8872,6 +8901,7 @@ export class StudyWorkspace {
       const leavesKeyboardNowhere =
         settlesKeyboard &&
         this.closesPaneOrSource(tabs.length) &&
+        !isForRun &&
         this.settlesKeyboardAtThisClose(closesActiveEditor)
       await this.closeOwnedEditorTabs()
       // The slot of a closed reader holds no moment: a pinned or restored slot tab reads the placeholder, not the last stop (F184).
@@ -13700,7 +13730,7 @@ export class StudyWorkspace {
             }
           : playbackRecording,
       },
-      liveState: live?.state,
+      liveState: shownLiveState(record, live),
       deadlineAt: live?.deadlineAt,
       busy: this.busy !== undefined,
       saving: this.saving,
@@ -13895,11 +13925,18 @@ export class StudyWorkspace {
     const isHeldBack = this.isHeldBackSelection()
     if (this.summaryComposition && compact.replayFamily && !isHeldBack)
       void this.summaryView?.webview.postMessage(compact)
-    if (this.moments)
-      this.moments.title = this.summaryComposition
-        ? 'Learning replay'
-        : 'Observed moments'
     if (!isHeldBack) void this.moments?.webview.postMessage(compact)
+  }
+
+  /**
+   * Names the bottom view after what it shows; called by {@link publish} before it drops a message that repeats the last one, since a Return closes the panel before the reader leaves the replay's composition, and the view then kept the replay's name while it was hidden.
+   * @example this.nameBottomView() // 'Learning replay' during a replay
+   */
+  private nameBottomView(): void {
+    if (!this.moments) return
+    this.moments.title = this.summaryComposition
+      ? 'Learning replay'
+      : 'Observed moments'
   }
 
   /** Publishes a matching projection with stable DOM controls, excluding images from the context channel. @example this.publish() */
@@ -13933,6 +13970,7 @@ export class StudyWorkspace {
         },
       },
     }
+    this.nameBottomView()
     const signature = JSON.stringify(compact)
     if (signature === this.lastPublished) return
     this.lastPublished = signature
@@ -16625,12 +16663,142 @@ export class StudyWorkspace {
   }
 
   /**
-   * Gives the left column to a replay that is being shown, from the output of a run that is over; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
+   * Makes room for a run that is about to start, whatever the reader shows; {@link StudyService} calls it first in every profile's preparation.
+   * Why: a learner who asks the next question is done with the replay, and a start used to be refused until the chat had called codebook_return_current (seen natively). The replay's position is saved, as at a Close.
+   * @param needsReader - `true` for a run whose captures the reader shows (a browser run): the reader opens, or leaves what it shows, for the current run ({@link showBrowserRun}). `false` for every other run, which shows itself in the editor: a replay closes with all it opened, and any other place of the reader stays as it is.
+   * @returns Once the reader is ready for the run. A run that needs no reader goes on when the Close was refused; the refusal stands on the layout line.
+   * @throws What the return to the current run throws, for a run that needs the reader.
+   * @example await workspace.makeWayForRun(false) // a Bash script starts: the open replay, its tabs, its debug session and its panel are gone
+   */
+  async makeWayForRun(needsReader: boolean): Promise<void> {
+    await this.closingPromise
+    if (needsReader) return this.showBrowserRun()
+    try {
+      if (this.standsWithoutRun()) await this.close(true)
+      // The learner may have closed the replay's tabs one by one, and left its panel.
+      else await this.closeReplayPanel('run')
+    } catch (error) {
+      this.report('layout', error)
+    }
+  }
+
+  /**
+   * Arranges the reader for a browser run that is about to start: the Application left, the source right, the chat beside them, and nothing of an older study; the half of {@link makeWayForRun} for a run the reader shows.
+   * Why the start does it: a chat that opened the Study first stood it on Overview as a third column, where it stayed through the whole run, and the older study's last picture filled the Application until the new page came (both seen natively).
+   * @returns Once the reader is arranged. A closed reader that cannot be opened stays closed, as the run prepares its own Application pane; the reason stands on the layout line.
+   * @throws What {@link returnCurrentSelection} throws for an open reader that cannot leave what it shows.
+   * @example await this.showBrowserRun()
+   */
+  private async showBrowserRun(): Promise<void> {
+    // An entry of a replay that still waits for its turn is older than the learner's question.
+    this.supersedeNodeHistoryEntries()
+    const isArranged = this.isArrangedForRun()
+    if (!isArranged) await this.returnCurrentSelection('agent')
+    try {
+      if (!this.opened) await this.open(undefined, 'presentation', false, true)
+      // The run has its own study by now, still without a picture.
+      else if (isArranged) await this.refresh()
+    } catch (error) {
+      this.report('layout', error)
+    }
+  }
+
+  /**
+   * Says whether the open reader stands in the live arrangement and follows the current run; asked by {@link showBrowserRun} before it moves any pane.
+   * @returns `false` for a closed reader, a replay, a saved study and the Study pane on any tab.
+   * @example this.isArrangedForRun() // => true for the second run of one question
+   */
+  private isArrangedForRun(): boolean {
+    const { state, reader } = this.presentationState()
+    return (
+      state === 'open' && reader.followingCurrentRun && this.liveComposition
+    )
+  }
+
+  /**
+   * Says whether the reader is open only for something a new run ends: a replay of either family, also one that is still opening, or the live panes that a Return to the current run prepared and no run has used; asked by {@link makeWayForRun}.
+   * @returns `false` for a closed reader, for the Study pane, and for the panes of an earlier page run.
+   * @example this.standsWithoutRun() // => true while a Bash script's replay is shown
+   */
+  private standsWithoutRun(): boolean {
+    if (!this.opened) return false
+    return (
+      this.recordingActive ||
+      this.testReplayHoldsComposition() ||
+      this.browserReplayShown() ||
+      (this.liveComposition && this.liveCompositionRequest !== undefined)
+    )
+  }
+
+  /**
+   * Ends what a replay opened outside the editor's groups when the replay is left: its bottom panel and its debug session, which stood in Call Stack as "Not recorded at this moment" with no replay open (seen natively). The one place every way out of a replay goes through: {@link close}, {@link returnCurrentSelection}, and the Study's own tabs.
+   * @param leaver - Who leaves the replay.
+   * @returns Once no historical debugger is left.
+   * @example await this.endReplayViews('learner')
+   */
+  private async endReplayViews(
+    leaver: PresentationRequester | 'run',
+  ): Promise<void> {
+    await this.closeReplayPanel(leaver)
+    const left = this.replayDebuggers.current
+    if (left) void this.replayDebuggers.retire(left)
+    await this.replayDebuggers.retired()
+  }
+
+  /**
+   * Closes the bottom panel a replay opened for its controls; every other panel stays, as goal version 16 asks.
+   * The editor gives its active group the keyboard when it hides the panel, and a key typed for the chat would then change the learner's file. So a chat gets the keyboard back in the same batch of editor commands, and the panel stays where nothing tells which command that is ({@link chatFocusBesidePanel}). A learner who leaves the replay by a control of their own is in the editor already.
+   * @param leaver - Who leaves the replay.
+   * @returns Once the panel is closed or stays; never rejects, as the replay is left under an open panel too.
+   * @example await this.closeReplayPanel('run')
+   */
+  private async closeReplayPanel(
+    leaver: PresentationRequester | 'run',
+  ): Promise<void> {
+    try {
+      if (this.disposed || !(await this.replayPanel.isStillReplays())) return
+      const chatFocus =
+        leaver === 'learner' ? [] : await this.chatFocusBesidePanel()
+      if (chatFocus === 'unknown') return
+      await this.executeEditorCommand('runCommands', {
+        commands: [CLOSE_BOTTOM_PANEL_COMMAND, ...chatFocus],
+      })
+    } catch (error) {
+      this.report('layout', error)
+    }
+  }
+
+  /**
+   * Names what gives the keyboard back to the chat that started a run, after the bottom panel closed; asked by {@link closeReplayPanel}.
+   * @returns
+   * - No command when the learner is known to work in the active editor, which gets the keyboard anyway
+   * - The chat's own command in Cursor; elsewhere the focus of the secondary side bar, where the chat stands in front of the replay's Learning summary
+   * - `'unknown'` while the learner uses the panel itself, or the Learning summary is still in front of that bar, so the chat is somewhere else
+   * @example await this.chatFocusBesidePanel() // => ['workbench.action.focusAuxiliaryBar'] in VS Code after the learner went back to the chat
+   */
+  private async chatFocusBesidePanel(): Promise<string[] | 'unknown'> {
+    if (this.momentsReportsKeyboard) return 'unknown'
+    // Only the learner's own click or key counts here: the recorded source, which a replay puts in front by itself, goes with the replay ({@link knowsLearnersPlace} would take it for the learner's place).
+    if (vscode.window.activeTextEditor && this.learnerWorksInActiveEditor())
+      return []
+    if (this.isCursorHost()) {
+      const command = await this.chatFocusCommand()
+      return command ? [command] : 'unknown'
+    }
+    return this.summaryView && !this.summaryView.visible
+      ? [FOCUS_SECONDARY_SIDE_BAR_COMMAND]
+      : 'unknown'
+  }
+
+  /**
+   * Gives the left column to a replay that is being shown, from the output of a run that is over, and asks its pane for the height that will tell who opens the bottom panel; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
    * @param isReplay - Whether it is a replay that is shown; a live run's or the Study's own panes leave the output alone.
    * @example await this.giveColumnToShownReplay(this.summaryComposition)
    */
   private async giveColumnToShownReplay(isReplay: boolean): Promise<void> {
-    if (isReplay) await this.keptOutputs.closeAll()
+    if (!isReplay) return
+    this.replayPanel.prepare()
+    await this.keptOutputs.closeAll()
   }
 
   /**
@@ -24026,10 +24194,14 @@ export class StudyWorkspace {
       const focusOptions = preserveFocus ? { preserveFocus: true } : undefined
       // Only explicit replay entry reveals the bottom controls; passive ticks never reopen a closed panel, and an agent's entry switches no panel container.
       if (this.revealsObservedMoments(revealPlayback, keepsViewsInFront)) {
-        await this.executeEditorCommand(
-          'codebook.observedMoments.focus',
-          focusOptions,
-        )
+        await this.replayPanel.reveal(() => {
+          // The panel's proof reads a pane first; the learner may have gone on meanwhile.
+          assertCurrent()
+          return this.executeEditorCommand(
+            'codebook.observedMoments.focus',
+            focusOptions,
+          )
+        })
         assertCurrent()
       }
       const keptBehind = this.keepsSummaryBehindSideBarFront(keepsViewsInFront)
@@ -24903,8 +25075,11 @@ export class StudyWorkspace {
             })
             view.onDidChangeVisibility(() => {
               if (this.moments === view) {
-                // A hidden or replaced bottom view cannot claim a later recording's keyboard.
-                if (!view.visible) this.momentsReportsKeyboard = false
+                // A hidden or replaced bottom view cannot claim a later recording's keyboard, and its panel is the learner's from then on.
+                if (!view.visible) {
+                  this.momentsReportsKeyboard = false
+                  this.replayPanel.forget()
+                }
                 this.lastPublished = undefined
                 this.publish()
               }
@@ -29071,7 +29246,10 @@ export class StudyWorkspace {
         const wasRecording = this.browserReplayShown()
         this.leavePlayback()
         // Leaving Recording retires the line of a finished removal, as choosing another entry does: a refusal that told the learner to leave Recording first is no longer true under a delete button that can be used again.
-        if (wasRecording) this.dismissStudyRemoval()
+        if (wasRecording) {
+          this.dismissStudyRemoval()
+          void this.endReplayViews('learner')
+        }
         if (this.selection.tab !== message.tab || wasRecording)
           this.readerSelectionRevision++
         this.selection = { ...this.selection, tab: message.tab }

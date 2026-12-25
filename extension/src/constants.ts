@@ -1320,6 +1320,21 @@ export const RUN_OUTPUT_BACKLOG_MAX_CHARS = 200_000
 export const GRID_RECORD_SETTLE_MS = 1_500
 /** The most two editor columns may differ in width for the editor to treat them as evenly spaced and space them evenly again when one comes or goes (`areViewsDistributed`, VS Code 1.151.1); read by {@link columnsWithoutFirst}. */
 export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
+/** How long one question for a pane's height waits for the answer. A pane whose document is replaced while it loads loses the question, so it is asked again. */
+export const PANE_HEIGHT_READ_TIMEOUT_MS = 150
+/** How long a new pane may take until its document answers how high it is drawn; the first webview of a window needs the longest. */
+export const PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS = 1_500
+/** The least change of a pane's height that says the bottom panel opened, closed or was resized below it: lower than the lowest panel the editors draw (77 px), more than a tab or status row. */
+export const BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX = 40
+/** How often the pane above the bottom panel is asked for its new height after a replay showed its controls there. */
+export const BOTTOM_PANEL_PROOF_ATTEMPTS = 8
+/** The pause between two of these questions. */
+export const BOTTOM_PANEL_PROOF_INTERVAL_MS = 100
+/** The editor's Hide Panel. It gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`, Cursor alike outside its unified layout). */
+export const CLOSE_BOTTOM_PANEL_COMMAND = 'workbench.action.closePanel'
+/** Gives the view in front of the secondary side bar the keyboard: the chat, in every supported editor but Cursor. */
+export const FOCUS_SECONDARY_SIDE_BAR_COMMAND =
+  'workbench.action.focusAuxiliaryBar'
 /**
  * The tab input classes of editors besides `TabInputText` and `TabInputWebview`, by the names under which both editors' extension hosts export them on `vscode` (a diff, a custom editor, a notebook and its diff, a terminal in the editor area); a host that exports one of them not is asked for it in vain and skips it. A group that holds such a tab belongs to a part with editors, not to a chat part (Cycle 0046 row 689).
  * Each name must be an export of the editor's API types (`@types/vscode`), so a misspelled name fails the type check instead of being skipped as a missing export (Cycle 0046 T7). The import of those types is erased from the emitted module, which is also loaded where the editor's API does not exist.

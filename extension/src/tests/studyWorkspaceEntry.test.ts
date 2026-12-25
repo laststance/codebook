@@ -3744,6 +3744,7 @@ for (const besideChat of [false, true])
       harness.holdDisposedPanelTabCloses()
       // The reader's own refresh would begin a second Live entry while the run prepares (F154); on a loaded machine that entry's final arrangement started after the explicit open below returned, and its start knew no chat keyboard to give back (Cycle 0147 FT3). With its timer stopped, the explicit open is the run's only Live entry.
       readerSeams(harness).stopOwnTimer()
+      harness.letStartsLeaveStudy()
       // Observe actual native effects without changing their arguments, responses or timing, from before the run starts.
       harness.editor.commands.executeCommand = async (...args) => {
         if (args[0] === 'vscode.getEditorLayout') {

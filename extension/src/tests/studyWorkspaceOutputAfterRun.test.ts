@@ -75,6 +75,44 @@ for (const host of ['VS Code', 'Cursor'])
     }
   })
 
+for (const host of ['VS Code', 'Cursor'])
+  // protects=beside an open Study the pane reads "No application observation yet" where a finished test's output stood (seen natively in Cursor); fails_when=the run's end closes its terminal, or brings the Application in front of it.
+  test(`in ${host} the output of a run that is over stays in front of an open Study’s Application`, async () => {
+    // Arrange
+    const harness = await windowWithDw()
+    if (host === 'Cursor') {
+      harness.useHostAppName('Cursor')
+      holdKeyboardInUnlistedChat(harness)
+    }
+    try {
+      const state = harness.reader.presentationState()
+      await harness.reader.changePresentation(
+        {
+          presentationId: state.presentationId,
+          expectedRevision: state.presentationControlRevision,
+          mode: 'study-workspace',
+          action: 'select',
+        },
+        'agent',
+      )
+      await harness.reader.makeWayForRun(false)
+
+      // Act
+      await runThatPrinted(harness)
+      await readerSeams(harness).refresh()
+
+      // Assert
+      const left = harness.groups.find((group) => group.viewColumn === 1)!
+      assert.deepEqual(
+        left.tabs.map(({ label }) => label),
+        ['codebook · Application', FIRST_OUTPUT],
+      )
+      assert.equal(left.activeTab?.label, FIRST_OUTPUT)
+    } finally {
+      await harness.close()
+    }
+  })
+
 // protects=an empty terminal takes half of the window after a run that was stopped before it printed anything.
 test('a run that printed nothing takes its output column with it', async () => {
   // Arrange
