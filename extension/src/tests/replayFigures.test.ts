@@ -1,0 +1,722 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { StudyError } from '../errors'
+import { drawnFigureOf } from '../replayFigures/drawnFigureOf'
+import { recordedStopsOf } from '../replayFigures/recordedStops'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
+import {
+  checkedExplainers,
+  figureOfSavedRecord,
+  type SavedExplainers,
+  type SavedRecord,
+} from '../replayFigures/savedExplainers'
+
+import {
+  citableEventsOf,
+  debuggerStateOf,
+  recordedStopEntry,
+  type RecordedStopEntry,
+} from './utils/recordedStopEntry'
+
+const NO_FIGURES: SavedExplainers = { version: 1, records: [] }
+
+/** Three stops of one function: the first knows no `delay` yet, the third inspected `tries` and holds `delay` as a variable. */
+const POLL_STOPS = [
+  recordedStopEntry(3, { values: { tries: '1' } }),
+  recordedStopEntry(5, { line: 12, values: { tries: '2', delay: '200' } }),
+  recordedStopEntry(8, {
+    line: 12,
+    values: { tries: '3', delay: '400' },
+    scopes: [['Local: poll', { url: { value: "'/feed'", type: 'string' } }]],
+  }),
+]
+const RETRIES: SavedRecord = {
+  id: 'retries',
+  kind: 'trace-table',
+  title: 'How long each try waits',
+  point: 'The wait doubles until the third try ends it.',
+  columns: [
+    { label: 'try', fact: 'tries' },
+    { label: 'wait', fact: 'delay' },
+  ],
+  rows: [
+    { stop: 3, label: 'first failure', gaps: ['delay'] },
+    { stop: 5 },
+    { stop: 8, label: 'gives up' },
+  ],
+}
+
+/** Reads the stops of a history as the store does. */
+const stopsOf = (stops: readonly RecordedStopEntry[]) =>
+  recordedStopsOf(stops, citableEventsOf(stops))
+/** Draws one record from the given stops, as an opened replay does. */
+const drawnFrom = (
+  record: SavedRecord,
+  stops: readonly RecordedStopEntry[] = POLL_STOPS,
+  version = 1,
+): SavedFigure => figureOfSavedRecord(record, version, stopsOf(stops))
+/** Gives the refusal of a save with the given records, or 'saved'. */
+function answerOf(
+  records: readonly SavedRecord[],
+  stops: readonly RecordedStopEntry[] = POLL_STOPS,
+  kept = NO_FIGURES,
+): string {
+  try {
+    checkedExplainers(records, stopsOf(stops), kept)
+    return 'saved'
+  } catch (error) {
+    assert.ok(error instanceof StudyError)
+    return error.message
+  }
+}
+/** Lists the shown texts of a Trace Table, row by row, with `·` for a gap and `*` behind a changed value. */
+const textsOf = (figure: SavedFigure): string[][] =>
+  figure.kind === 'trace-table'
+    ? figure.rows.map(({ cells }) =>
+        cells.map((cell) =>
+          'isGap' in cell ? '·' : `${cell.text}${cell.isChanged ? '*' : ''}`,
+        ),
+      )
+    : []
+
+// Value: protects=the learner who reads how values change over the stops of a replay; fails_when=a value comes from another place than its stop's record, a gap shows a value, or a change is marked where the texts are equal; why_new=Cycle 0199; seam=none
+test('a Trace Table shows each stop’s own recorded values, its gaps and what changed since the row above', () => {
+  // Act
+  const figure = drawnFrom(RETRIES)
+
+  // Assert
+  assert.deepEqual(textsOf(figure), [
+    ['1', '·'],
+    ['2*', '200'],
+    ['3*', '400*'],
+  ])
+  assert.equal(figure.kind, 'trace-table')
+  assert.deepEqual(
+    figure.kind === 'trace-table' &&
+      figure.rows.map(({ moment, wholePlace, label }) => ({
+        moment,
+        wholePlace,
+        label,
+      })),
+    [
+      { moment: 3, wholePlace: 'poll · src/poll.ts:9', label: 'first failure' },
+      { moment: 5, wholePlace: 'poll · src/poll.ts:12', label: undefined },
+      { moment: 8, wholePlace: 'poll · src/poll.ts:12', label: 'gives up' },
+    ],
+  )
+})
+
+// Value: protects=the learner who follows one value through the code; fails_when=a step shows another fact than its own, or loses the recorded type and scope that say which value it is; why_new=Cycle 0199; seam=none
+test('a carry figure shows the value of each step with its recorded type and the scope it stands in', () => {
+  // Act
+  const figure = drawnFrom({
+    id: 'address',
+    kind: 'carry',
+    title: 'Where the address comes from',
+    point: 'The third try still asks for the feed.',
+    steps: [
+      { stop: 5, fact: 'delay', label: 'Wait', note: 'In milliseconds.' },
+      { stop: 8, fact: 'url', label: 'Address' },
+    ],
+  })
+
+  // Assert
+  assert.equal(figure.kind, 'carry')
+  assert.deepEqual(figure.kind === 'carry' && figure.steps, [
+    {
+      stop: 5,
+      moment: 5,
+      place: 'poll.ts:12',
+      wholePlace: 'poll · src/poll.ts:12',
+      label: 'Wait',
+      fact: 'delay',
+      note: 'In milliseconds.',
+      cell: { text: '200', scope: 'inspected' },
+    },
+    {
+      stop: 8,
+      moment: 8,
+      place: 'poll.ts:12',
+      wholePlace: 'poll · src/poll.ts:12',
+      label: 'Address',
+      fact: 'url',
+      cell: { text: "'/feed'", type: 'string', scope: 'Local: poll' },
+    },
+  ])
+})
+
+// Value: protects=the learner from a number the chat made up; fails_when=a record can carry a value of its own, in a row, a column or a step; why_new=Cycle 0199, goal version 20 "Shown value … never from chat's text"; seam=none
+test('a record that brings a value of its own is refused, naming the fields it may have', () => {
+  // Act
+  const answer = answerOf([
+    {
+      ...RETRIES,
+      columns: [{ label: 'try', fact: 'tries', value: '7' }],
+      rows: [
+        { stop: 3, values: ['1'] },
+        { stop: 5, value: '2' },
+      ],
+    },
+  ])
+
+  // Assert
+  assert.equal(
+    answer,
+    [
+      '3 places in the figures (explainers) must be corrected:',
+      '- “retries” columns[0]: has no field “value”; its fields are label, fact.',
+      '- “retries” rows[0]: has no field “values”; its fields are stop, label, gaps.',
+      '- “retries” rows[1]: has no field “value”; its fields are stop, label, gaps.',
+    ].join('\n'),
+  )
+})
+
+// Value: protects=a small model that corrects its record at the second try; fails_when=a refusal stops at the first mistake, names no place, or leaves out what the stop holds; why_new=Cycle 0199; seam=none
+test('one refusal names every wrong place of every record and what each stop holds, once', () => {
+  // Act
+  const answer = answerOf([
+    {
+      ...RETRIES,
+      columns: [
+        { label: 'try', fact: 'attempts' },
+        { label: 'wait', fact: 'delay' },
+      ],
+      rows: [{ stop: 3 }, { stop: 5, gaps: ['delay'] }, { stop: 6 }],
+    },
+    { id: 'retries', kind: 'carry', title: '', steps: [] },
+    { kind: 'quiz' },
+  ])
+
+  // Assert
+  assert.equal(
+    answer,
+    [
+      '10 places in the figures (explainers) must be corrected:',
+      '- “retries” rows[2].stop: 6 is no stop of this recording. Its stops are 3 (src/poll.ts:9), 5 (src/poll.ts:12), 8 (src/poll.ts:12).',
+      '- “retries” rows[0]: stop 3 does not hold “attempts”. Stop 3 holds tries.',
+      '- “retries” rows[0]: stop 3 does not hold “delay”.',
+      '- “retries” rows[1]: stop 5 does not hold “attempts”. Stop 5 holds tries, delay.',
+      '- “retries” rows[1]: “delay” is recorded at stop 5, so it is no gap. Take the gap out.',
+      '- “retries” title: is empty.',
+      '- “retries” point: is missing.',
+      '- “retries” steps: has 0 items; at least 2 are needed.',
+      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry.',
+      '- explainers[1].id: “retries” is the id of two figures.',
+    ].join('\n'),
+  )
+})
+
+// Value: protects=the learner from a figure that hides what is missing, or says that something is missing which was recorded; fails_when=a gap names no column, a whole column is a gap, or a carry figure has nothing that changes; why_new=Cycle 0199; seam=none
+test('a gap that belongs to no column, a column of gaps and a carry figure with one recorded value are refused', () => {
+  // Act
+  const table = answerOf([
+    {
+      ...RETRIES,
+      columns: [
+        { label: 'try', fact: 'tries' },
+        { label: 'cause', fact: 'cause' },
+      ],
+      rows: [
+        { stop: 3, gaps: ['cause', 'wait'] },
+        { stop: 5, gaps: ['cause'] },
+      ],
+    },
+  ])
+  const carry = answerOf([
+    {
+      id: 'wait',
+      kind: 'carry',
+      title: 'The wait',
+      point: 'It grows.',
+      steps: [
+        { stop: 3, fact: 'delay', label: 'Before', gap: true },
+        { stop: 5, fact: 'delay', label: 'After' },
+      ],
+    },
+  ])
+
+  // Assert
+  assert.equal(
+    table,
+    [
+      '2 places in the figures (explainers) must be corrected:',
+      '- “retries” rows[0].gaps[1]: “wait” is the fact of no column; the columns have tries, cause.',
+      '- “retries” columns[1].fact: “cause” is a gap in every row. Take the column out.',
+    ].join('\n'),
+  )
+  assert.equal(
+    carry,
+    '1 place in the figures (explainers) must be corrected:\n- “wait” steps: at least two steps need a recorded value, so that the reader sees it change.',
+  )
+})
+
+// Value: protects=the learner who takes the order of rows for the order of execution; fails_when=a record can put a later stop above an earlier one, or one stop into two rows; why_new=Cycle 0199, conditions of the outside review; seam=none
+test('rows and steps in another order than the recording are refused, and so is a stop with two rows', () => {
+  // Act
+  const table = answerOf([
+    { ...RETRIES, rows: [{ stop: 8 }, { stop: 5 }, { stop: 5 }] },
+  ])
+  const carry = answerOf([
+    {
+      id: 'wait',
+      kind: 'carry',
+      title: 'The wait',
+      point: 'It grows.',
+      steps: [
+        { stop: 8, fact: 'delay', label: 'After' },
+        { stop: 5, fact: 'delay', label: 'Before' },
+      ],
+    },
+  ])
+
+  // Assert
+  assert.equal(
+    table,
+    [
+      '2 places in the figures (explainers) must be corrected:',
+      '- “retries” rows[1].stop: stop 5 comes before stop 8 in the recording. Write the rows in the order of the recording.',
+      '- “retries” rows[2].stop: stop 5 has rows[1] already; a stop has one row.',
+    ].join('\n'),
+  )
+  assert.equal(
+    carry,
+    '1 place in the figures (explainers) must be corrected:\n- “wait” steps[1].stop: stop 5 comes before stop 8 in the recording. Write the steps in the order of the recording.',
+  )
+})
+
+// Value: protects=the learner from the value of another variable with the same name; fails_when=a name that stands in two scopes, or twice in a Swift or Rust function, is read as one of them without a word; why_new=Cycle 0199, conditions of the outside review; seam=none
+test('a name that stands for several values is refused with the names that tell them apart, and those names are read', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [
+        ['Block: poll', { i: '7' }],
+        ['Local: poll', { i: '1', tries: '0' }],
+      ],
+    }),
+    recordedStopEntry(5, {
+      scopes: [
+        [
+          'Locals',
+          {
+            'next @ Rules.swift:151': { value: '4', members: { x: '40' } },
+            'next @ Rules.swift:154': { value: '5', members: { x: '50' } },
+          },
+        ],
+      ],
+    }),
+  ]
+  const record = (block: string, next: string): SavedRecord => ({
+    id: 'names',
+    kind: 'carry',
+    title: 'Which value',
+    point: 'The inner one.',
+    steps: [
+      { stop: 3, fact: block, label: 'JavaScript' },
+      { stop: 5, fact: next, label: 'Swift' },
+    ],
+  })
+
+  // Act
+  const refusal = answerOf([record('i', 'next.x')], stops)
+  const figure = drawnFrom(
+    record('i @ Block: poll', 'next @ Rules.swift:154.x'),
+    stops,
+  )
+
+  // Assert
+  assert.equal(
+    refusal,
+    [
+      '2 places in the figures (explainers) must be corrected:',
+      '- “names” steps[0]: “i” is the name of 2 values at stop 3. Name one of them: i @ Block: poll, i @ Local: poll.',
+      '- “names” steps[1]: “next.x” is the name of 2 values at stop 5. Name one of them: next @ Rules.swift:151, next @ Rules.swift:154.',
+    ].join('\n'),
+  )
+  assert.deepEqual(
+    figure.kind === 'carry' &&
+      figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
+    ['7', '50'],
+  )
+})
+
+// Value: protects=a chat that mistyped one part of a path; fails_when=the refusal lists the frame's names instead of what stands inside the object, or says a limit of the recording was a mistake of the path; why_new=Cycle 0199; seam=none
+test('a path that ends nowhere is answered with the names inside the last object it reaches', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [
+        [
+          'Locals',
+          {
+            card: {
+              value: '{…}',
+              members: { origin: '(900, 400)', size: '(480, 220)' },
+            },
+            bytes: {
+              value: 'size=13',
+              unavailable: 'Not opened during the run.',
+            },
+            times: { value: '[…]', members: { '[0]': '1.5', '[1]': '2.5' } },
+          },
+        ],
+      ],
+    }),
+  ]
+  const record = (...facts: string[]): SavedRecord => ({
+    id: 'paths',
+    kind: 'carry',
+    title: 'Paths',
+    point: 'Paths.',
+    steps: facts.map((fact) => ({ stop: 3, fact, label: 'here' })),
+  })
+
+  // Act
+  const refusal = answerOf([record('card.orign.x', 'bytes[0]')], stops)
+  const figure = drawnFrom(record('times[1]', 'times.[0]'), stops)
+
+  // Assert
+  assert.equal(
+    refusal,
+    [
+      '2 places in the figures (explainers) must be corrected:',
+      '- “paths” steps[0]: stop 3 does not hold “card.orign.x”. “card” holds origin, size.',
+      '- “paths” steps[1]: stop 3 does not hold “bytes[0]”. What is inside “bytes” is not recorded at stop 3 (Not opened during the run).',
+    ].join('\n'),
+  )
+  assert.deepEqual(
+    figure.kind === 'carry' &&
+      figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
+    ['2.5', '1.5'],
+  )
+})
+
+// Value: protects=the learner's credentials in a history saved before the shape rules, in every place a figure reads and in the refusals a chat gets; fails_when=an inspected value or a variable reaches a figure or a refusal unmasked, an inspected value is shown that the variables hide by its name, or a control character hides it from the mask; why_new=Cycle 0199; seam=none
+test('a recorded credential is masked in a figure, wherever it stands, and no refusal repeats a value', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      values: {
+        cookie: "'sid=abc123def; theme=dark'",
+        token: "'tok-1234567890'",
+      },
+      scopes: [
+        [
+          'Local',
+          {
+            password: "'hunter2hunter2'",
+            token: "'tok-1234567890'",
+            next: "'https://shop.test/cb?co\u001b[0mde=abc123def&page=2'",
+          },
+        ],
+      ],
+    }),
+  ]
+  const record: SavedRecord = {
+    id: 'secrets',
+    kind: 'carry',
+    title: 'What the request carries',
+    point: 'A cookie and a password.',
+    steps: [
+      { stop: 3, fact: 'cookie', label: 'Cookie' },
+      { stop: 3, fact: 'password', label: 'Password' },
+      { stop: 3, fact: 'token', label: 'Token' },
+      { stop: 3, fact: 'next', label: 'Address' },
+    ],
+  }
+
+  // Act
+  const figure = drawnFrom(record, stops)
+  const refusal = answerOf(
+    [
+      {
+        ...record,
+        steps: [
+          { stop: 3, fact: 'cookie', label: 'Cookie', gap: true },
+          { stop: 3, fact: 'password.length', label: 'Password' },
+        ],
+      },
+    ],
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(
+    figure.kind === 'carry' &&
+      figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
+    [
+      '[masked]',
+      '[masked]',
+      '[masked]',
+      "'https://shop.test/cb?code=[masked]&page=2'",
+    ],
+  )
+  assert.doesNotMatch(refusal, /abc123def|hunter2|theme=dark|tok-/)
+})
+
+// Value: protects=the learner from a change that never happened, and from one that is not told: the bold value is what the eye looks for; fails_when=two spellings of one value, a preview or two variables of one name in different functions are marked, or a change between an inspected value and a variable is not; why_new=Cycle 0199; seam=none
+test('a change is told where the records of two stops of one function prove it, whichever of them holds the value', () => {
+  // Arrange: some stops inspected `x`, others hold it as a variable; the last two stand in another function.
+  const stops = [
+    recordedStopEntry(2, { scopes: [['Local', { x: "'ada'" }]] }),
+    recordedStopEntry(3, { values: { x: '"ada"' } }),
+    recordedStopEntry(4, { scopes: [['Local', { x: '900' }]] }),
+    recordedStopEntry(5, {
+      values: { x: '412' },
+      scopes: [['Local', { x: '412' }]],
+    }),
+    recordedStopEntry(6, { scopes: [['Local', { x: '{a: 1, …}' }]] }),
+    recordedStopEntry(7, { values: { x: '{"a":1}' } }),
+    recordedStopEntry(8, { functionName: 'log', values: { x: '1' } }),
+    recordedStopEntry(9, { functionName: 'log', values: { x: '2' } }),
+  ]
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'x', fact: 'x' }],
+      rows: stops.map(({ sequence }) => ({ stop: sequence })),
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), [
+    "'ada'",
+    '"ada"',
+    '900*',
+    '412*',
+    '{a: 1, …}*',
+    '{"a":1}',
+    '1',
+    '2*',
+  ])
+})
+
+// Value: protects=the pane and the learner from a value of thousands of characters; fails_when=a long value is shown whole, or its cut is not told; why_new=Cycle 0199; seam=none
+test('a long value is shown in a table by its first 80 characters, in a carry figure by 200, and says that it is cut', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, { values: { body: 'x'.repeat(900) } }),
+    recordedStopEntry(5, { values: { body: 'y' } }),
+  ]
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'body', fact: 'body' }],
+      rows: [{ stop: 3 }, { stop: 5 }],
+    },
+    stops,
+  )
+  const carry = drawnFrom(
+    {
+      id: 'body',
+      kind: 'carry',
+      title: 'The body',
+      point: 'It shrinks.',
+      steps: [
+        { stop: 3, fact: 'body', label: 'Sent' },
+        { stop: 5, fact: 'body', label: 'Kept' },
+      ],
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(figure.kind === 'trace-table' && figure.rows[0]?.cells, [
+    { text: `${'x'.repeat(79)}…`, isCut: true, scope: 'inspected' },
+  ])
+  assert.deepEqual(carry.kind === 'carry' && carry.steps[0]?.cell, {
+    text: `${'x'.repeat(199)}…`,
+    isCut: true,
+    scope: 'inspected',
+  })
+})
+
+// Value: protects=a learner whose replay was saved by a newer Codebook: the other figures and the explanation stay; fails_when=a kind or a field of a newer version is dropped, drawn in part, or takes a known figure with it; why_new=Cycle 0199; seam=none
+test('a record only a newer Codebook draws says so in its place, and a known one beside it is drawn', () => {
+  // Act
+  const kind = drawnFrom(
+    { id: 'hot', kind: 'flame-graph', title: 'Hot code', point: 7 },
+    POLL_STOPS,
+    2,
+  )
+  const field = drawnFrom({ ...RETRIES, unit: 'ms' }, POLL_STOPS, 2)
+  const known = drawnFrom(RETRIES, POLL_STOPS, 2)
+
+  // Assert
+  assert.deepEqual(kind, {
+    kind: 'notice',
+    id: 'hot',
+    title: 'Hot code',
+    notice: 'Flame Graph: this figure needs a newer Codebook.',
+  })
+  assert.deepEqual(field, {
+    kind: 'notice',
+    id: 'retries',
+    title: 'How long each try waits',
+    point: 'The wait doubles until the third try ends it.',
+    notice: 'Trace Table: this figure needs a newer Codebook.',
+  })
+  assert.equal(known.kind, 'trace-table')
+})
+
+// Value: protects=the learner from a figure of a stop the run took back after the save, or of a file changed by hand; fails_when=such a record still shows values, or its failure hides the other figures; why_new=Cycle 0199; seam=none
+test('a saved record that no longer fits its recording shows a notice and no value', () => {
+  // Arrange
+  const citable = citableEventsOf(POLL_STOPS)
+  const withdrawn = new Map(
+    [...citable].map(([sequence, event]) => [
+      sequence,
+      event.type === 'stop'
+        ? { ...event, unattributed: 'Bun entered a second test.' }
+        : event,
+    ]),
+  )
+
+  // Act
+  const figure = figureOfSavedRecord(
+    RETRIES,
+    1,
+    recordedStopsOf(POLL_STOPS, withdrawn),
+  )
+  const changedByHand = drawnFrom({ ...RETRIES, rows: 'none' })
+
+  // Assert
+  assert.equal(
+    figure.kind === 'notice' && figure.notice,
+    'This figure does not fit the recording, so no value of it is shown.',
+  )
+  assert.equal(changedByHand.kind, 'notice')
+  assert.throws(
+    () =>
+      checkedExplainers(
+        [RETRIES],
+        recordedStopsOf(POLL_STOPS, withdrawn),
+        NO_FIGURES,
+      ),
+    /“retries” rows\[0\]\.stop: stop 3 is attributed to no test, so no figure may cite it \(Bun entered a second test\)\./,
+  )
+})
+
+// Value: protects=a figure a newer Codebook wrote, when this one saves the explanation again; fails_when=the record sent back unchanged is refused or loses its version, or a changed one passes unchecked; why_new=Cycle 0199; seam=none
+test('a newer Codebook’s record may come back unchanged and keeps its version, and nothing else unknown passes', () => {
+  // Arrange
+  const newer = { id: 'hot', kind: 'flame-graph', title: 'Hot code' }
+  const kept: SavedExplainers = { version: 2, records: [newer, RETRIES] }
+
+  // Act
+  const saved = checkedExplainers(
+    [structuredClone(newer), RETRIES],
+    stopsOf(POLL_STOPS),
+    kept,
+  )
+  const changed = answerOf(
+    [{ ...newer, title: 'Hotter code' }],
+    POLL_STOPS,
+    kept,
+  )
+  const withoutIt = checkedExplainers([RETRIES], stopsOf(POLL_STOPS), kept)
+
+  // Assert
+  assert.deepEqual(saved, { version: 2, records: [newer, RETRIES] })
+  assert.match(changed, /“hot” kind: “flame-graph” is no figure of a saved/)
+  assert.equal(withoutIt.version, 1)
+})
+
+// Value: protects=the editor's window from a replay with thousands of drawn values; fails_when=the bounds of one record are the only ones; why_new=Cycle 0199, conditions of the outside review; seam=none
+test('the figures of a replay draw at most 600 values together', () => {
+  // Arrange
+  const stops = Array.from({ length: 32 }, (_, index) =>
+    recordedStopEntry(index + 1, { values: { a: '1' } }),
+  )
+  const wide = (id: string): SavedRecord => ({
+    ...RETRIES,
+    id,
+    columns: Array.from({ length: 8 }, () => ({ label: 'a', fact: 'a' })),
+    rows: stops.map(({ sequence }) => ({ stop: sequence })),
+  })
+
+  // Act
+  const two = answerOf([wide('one'), wide('two')], stops)
+  const three = answerOf([wide('one'), wide('two'), wide('three')], stops)
+
+  // Assert
+  assert.equal(two, 'saved')
+  assert.equal(
+    three,
+    '1 place in the figures (explainers) must be corrected:\n- explainers: the figures draw 768 values; at most 600 fit a replay.',
+  )
+})
+
+// Value: protects=the learner of a Chrome extension replay, whose captures can come in another order than the pauses its playhead moves over; fails_when=a row's press selects the capture, which is no moment, or rows are ordered by the capture; why_new=Cycle 0199; seam=none
+test('the stops of a Chrome extension stand at their pauses and in the order of those', () => {
+  // Arrange: the worker paused second and was captured first.
+  const capture = (sequence: number, pauseId: string, page: string) => ({
+    type: 'capture',
+    sequence,
+    elapsedMs: sequence * 10,
+    pauseId,
+    facts: { 'value:page': page },
+    debuggerSnapshot: debuggerStateOf('load', []),
+  })
+  const entries = [
+    { type: 'pause-open', sequence: 1, elapsedMs: 10, pauseId: 'page' },
+    { type: 'pause-open', sequence: 2, elapsedMs: 20, pauseId: 'worker' },
+    capture(3, 'worker', "'feed'"),
+    capture(4, 'page', "'home'"),
+  ]
+  const citable = new Map(
+    [3, 4].map((sequence) => [
+      sequence,
+      {
+        type: 'stop' as const,
+        sourceHash: 'a'.repeat(64),
+        path: 'popup.js',
+        line: 2,
+      },
+    ]),
+  )
+
+  // Act
+  const figure = figureOfSavedRecord(
+    {
+      ...RETRIES,
+      columns: [{ label: 'page', fact: 'page' }],
+      rows: [{ stop: 4 }, { stop: 3 }],
+    },
+    1,
+    recordedStopsOf(entries, citable),
+  )
+
+  // Assert
+  assert.deepEqual(
+    figure.kind === 'trace-table' &&
+      figure.rows.map(({ stop, moment }) => ({ stop, moment })),
+    [
+      { stop: 4, moment: 1 },
+      { stop: 3, moment: 2 },
+    ],
+  )
+  assert.deepEqual(textsOf(figure), [["'home'"], ["'feed'*"]])
+})
+
+// Value: protects=the chat that has to see whether its sentence fits the recorded values; fails_when=the answer leaves out a row, a gap or the value it shows; why_new=Cycle 0199; seam=none
+test('the answer to a save tells in words what each figure shows', () => {
+  // Act
+  const answer = drawnFigureOf(drawnFrom(RETRIES))
+
+  // Assert
+  assert.deepEqual(answer, {
+    id: 'retries',
+    shows: [
+      'stop 3 (first failure): try = 1; wait = Not recorded at this moment',
+      'stop 5: try = 2; wait = 200',
+      'stop 8 (gives up): try = 3; wait = 400',
+    ],
+  })
+})
