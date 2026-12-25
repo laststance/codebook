@@ -15731,6 +15731,7 @@ export class StudyWorkspace {
       }
       // The new column is made beside the first one, where a preview refuses the focus it needs.
       await this.keepPreviewsForPanes(signal)
+      await this.letMovedOutputGoForReplay()
       const preparation = await this.withLayout(
         signal,
         async (lifetime, assertCurrent) =>
@@ -16269,7 +16270,7 @@ export class StudyWorkspace {
     return appTookKeyboard || destinationTookKeyboard
   }
 
-  /** Adopts an active non-page run's Column 1 output-terminal group as the Study Application group instead of inserting a second left column and displacing the output terminal. */
+  /** Adopts an active non-page run's Column 1 output-terminal group as the Study Application group instead of inserting a second left column and displacing the output terminal; a column that moved meanwhile is no refusal, the Application then opens in a column of its own. */
   private async adoptOutputTerminalGroupForApplication(
     terminalGroup: {
       readonly group: vscode.TabGroup
@@ -16302,11 +16303,17 @@ export class StudyWorkspace {
       assertCurrent,
       true,
     )
+    // The output's column moved while it was measured: the Application gets a column of its own, and an ended output's column goes with its terminal.
     if (
       this.editorGroupIdentities.get(grid.groups[0]!) !== terminalGroup.identity
     )
-      throw new Error(
-        'The output terminal group is no longer Column 1 of the main editor.',
+      return this.reserveApplicationGroup(
+        signal,
+        lifetime,
+        assertCurrent,
+        cancelEntryFocusReturn,
+        input.chatReturn,
+        input.placesStopFileDestination,
       )
     const previousAppGroup = this.applicationGroup
     const adoption: {
@@ -16824,6 +16831,16 @@ export class StudyWorkspace {
     if (!isReplay) return
     this.replayPanel.prepare()
     await this.keptOutputs.closeAll()
+  }
+
+  /**
+   * Closes the output of an ended run before a replay's Application gets a column of its own, because that output's column cannot become the Application's: the learner opened a column left of it, moved it or renamed its tab; called by {@link runApplicationPreparation} before the layout queue, which the closing needs itself.
+   * Why first: closed after the new column came, the output's column went while the columns' widths were set, and the editor made an empty one in its place.
+   * @example await this.letMovedOutputGoForReplay() // an output in the first column stays for {@link adoptOutputTerminalGroupForApplication}
+   */
+  private async letMovedOutputGoForReplay(): Promise<void> {
+    if (this.showsReplay() && !this.activeOwnedOutputTerminalGroupForStudy())
+      await this.keptOutputs.closeAll()
   }
 
   /**
@@ -22659,10 +22676,12 @@ export class StudyWorkspace {
       after,
     })
     if (!shared) return after
-    await this.executeEditorCommand('vscode.setEditorLayout', shared).then(
-      undefined,
-      () => undefined,
-    )
+    // A column that closed since the grid was read is not made again: the editor fills a layout with empty groups.
+    if (shared.groups.length <= vscode.window.tabGroups.all.length)
+      await this.executeEditorCommand('vscode.setEditorLayout', shared).then(
+        undefined,
+        () => undefined,
+      )
     assertPlaced()
     const read = await this.executeEditorCommand<unknown>(
       'vscode.getEditorLayout',
@@ -26685,7 +26704,7 @@ export class StudyWorkspace {
     }
     const groups = [...vscode.window.tabGroups.all],
       separateParts = count < groups.length
-    // View columns address the measured main part; API collection order is not a membership or ownership receipt.
+    // View columns address the measured main part; API collection order is not a membership or ownership receipt. Every editor lists its groups in the order they were made, so a column opened at the left comes last.
     const ordered = groups.toSorted(
       (left, right) => left.viewColumn - right.viewColumn,
     )
@@ -26698,9 +26717,10 @@ export class StudyWorkspace {
       throw new Error(
         'The editor did not expose unambiguous primary group columns; existing panes were preserved.',
       )
+    // Without another part every group is the main editor's; Cursor 3.36.6 leaves its chat's part out of the list.
     const mainGroups = separateParts
       ? ordered.filter((group) => group.viewColumn <= count)
-      : groups
+      : ordered
     this.rememberKnownMainEditorGroups(mainGroups)
     const outside = separateParts
       ? ordered.filter((group) => group.viewColumn > count)

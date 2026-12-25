@@ -1376,6 +1376,36 @@ export async function workspaceHarness(
     return next
   }
   /**
+   * Lists the groups as the editor's API does: the main editor's in the order they were made, wherever they stand, then those of a chat part or a floating window; the model behind `listGroupsInCreationOrder`.
+   * @returns The groups of the model, or the model itself while the list follows the columns.
+   * @example listedGroups() // => the source's group first and the output's group, made later at its left, second
+   */
+  function listedGroups(): typeof groups {
+    if (!creationOrder) return groups
+    const order = creationOrder
+    const placed = new Map<(typeof groups)[number], number>()
+    // A rebuilt group keeps the place of the object it replaced.
+    for (const [first, place] of order) {
+      const current = currentGroupOf(first)
+      if (current) placed.set(current, place)
+    }
+    // A group the list does not know yet was made last.
+    for (const group of groups)
+      if (!placed.has(group)) {
+        placed.set(group, order.size)
+        order.set(group, order.size)
+      }
+    const isOutsideMain = (group: (typeof groups)[number]): boolean =>
+      group === separateEditorPart?.group ||
+      Boolean(floatingEditorWindow?.groups.includes(group))
+    return groups.toSorted((left, right) => {
+      const outside = Number(isOutsideMain(left)) - Number(isOutsideMain(right))
+      if (outside) return outside
+      // The groups outside keep the model's own order.
+      return isOutsideMain(left) ? 0 : placed.get(left)! - placed.get(right)!
+    })
+  }
+  /**
    * Follows a group object through the rebuilds since it was taken to the object the fake model holds now; called by late reports that name a group taken before they run.
    * @returns The live object, or `undefined` when the group left the model.
    * @example currentGroupOf(inserted) // => the inserted group's object after two rebuilds
@@ -1518,6 +1548,8 @@ export async function workspaceHarness(
   let closeDisposedPanelTabsDuringLayoutRead = false
   /** The fake editor answers every tab change with new TabGroup objects, as Cursor does; see `replaceGroupObjectsOnTabChanges`. */
   let replacesGroupObjectsOnTabChanges = false
+  /** The place of each group in the editor's own list, by the first object it had; `undefined` while the list follows the columns (`listGroupsInCreationOrder`). */
+  let creationOrder: Map<(typeof groups)[number], number> | undefined
   /** Whether a text tab opened as a preview replaces the preview tab its group already shows, a Codebook pane included; see `replacesPreviewTabOnTextPreview`. */
   let replacesPreviewTabOnTextPreviewFlag = false
   /** The fake editor answers a removed group with new Tab objects, as Cursor does; see `rebuildTabObjectsAtGroupRemoval`. */
@@ -6200,7 +6232,7 @@ export async function workspaceHarness(
               groupsReadFailure = undefined
               throw error
             }
-            return groups
+            return listedGroups()
           },
           get activeTabGroup() {
             return staleNamedGroup ?? activeTabGroup
@@ -7690,6 +7722,14 @@ export async function workspaceHarness(
      */
     replaceGroupObjectsOnTabChanges(): void {
       replacesGroupObjectsOnTabChanges = true
+    },
+    /**
+     * Makes `tabGroups.all` list the groups in the order they were made, as every supported editor does: after a group opened at the left the recorded takes read columns `[2, 1]`, and `[2, 1, 3]` beside a chat part (`cursor-side-by-side-terminal-*`, `vscode-first-presentation-*`, `devin-side-by-side-terminal-*`).
+     * Off by default: the list then follows the columns, as `harness.groups` always does.
+     * @example harness.listGroupsInCreationOrder()
+     */
+    listGroupsInCreationOrder(): void {
+      creationOrder = new Map(groups.map((group, place) => [group, place]))
     },
     /**
      * Makes the fake editor answer every removal of a group with new Tab objects for every tab that remains, as Cursor 3.23.12 does: its editor sends a whole new tab model when a group is removed (`workbench.desktop.main.js` 17269:26248 `onDidRemoveGroup` → `_createTabsModel`), and its extension host builds every tab object anew from it (`$acceptEditorTabModel`), so no tab object survives the removal (Cycle 0046 OCR1-1).
