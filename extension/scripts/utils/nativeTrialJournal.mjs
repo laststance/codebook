@@ -10,7 +10,10 @@ import { link, mkdir, open, readFile, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { readNativeTrialSample } from './nativeTrialSample.mjs'
+import {
+  DEFAULT_QA_SPACE,
+  readNativeTrialSample,
+} from './nativeTrialSample.mjs'
 
 const EVIDENCE_FILE =
   /^(sample-(slot-\d+|\d+-[\da-f-]+)|observation-[\da-f-]+)\.json$/
@@ -19,6 +22,8 @@ const LOST_PROBE = /^lost-[\da-f-]+\.json$/
 const TERMINAL_EVIDENCE = 'terminal-evidence.json'
 const PLAN_AUTHORIZATION = 'plan-stop-authorization.json'
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,71}$/i
+/** The macOS QA Spaces of AGENTS.md's Native QA: `local:codebook-qa`, and `local:codebook-qa-2` and later ones beside it. */
+const QA_SPACE = /^local:codebook-qa(-\d+)?$/
 // Guest inventory and guest measurements each allow up to 12 seconds. Leave time to publish their evidence.
 const PROBE_LEASE_MS = 30_000
 
@@ -37,6 +42,15 @@ function slug(value, label) {
   if (!SLUG.test(value ?? ''))
     throw new Error(
       `Invalid ${label}. Use 1–72 letters, digits, underscores or hyphens.`,
+    )
+  return value
+}
+
+/** Names the QA Space a trial watches; {@link watchTrial} records it, so finish and plan-stop read the same guest. @example qaSpace(undefined) // => 'local:codebook-qa' */
+function qaSpace(value = DEFAULT_QA_SPACE) {
+  if (!QA_SPACE.test(value))
+    throw new Error(
+      'Invalid space. Use local:codebook-qa or a numbered QA Space such as local:codebook-qa-2.',
     )
   return value
 }
@@ -611,7 +625,7 @@ async function closeObserver(dir, fallback, at, deadline, sampleAt) {
 
 /**
  * Create or resume a bounded watch. Private immutable files preserve completed samples and the first terminal outcome.
- * @example await watchTrial(root, { id: 'c151-devin', profile: 'vm-only', cycle: 151, interval: 10, duration: 1200 })
+ * @example await watchTrial(root, { id: 'c151-devin', profile: 'vm-only', cycle: 151, space: 'local:codebook-qa-2', interval: 10, duration: 1200 })
  */
 export async function watchTrial(
   root,
@@ -624,12 +638,13 @@ export async function watchTrial(
     note = () => {},
   } = {},
 ) {
-  const { id, cycle, profile, interval = 10, duration = 1200 } = options
+  const { id, cycle, profile, space, interval = 10, duration = 1200 } = options
   const dir = join(root, slug(id, 'trial id'))
   const declaration = {
     id,
     cycle: integer(cycle, 1, 999999, 'cycle'),
     profile: slug(profile, 'profile'),
+    space: qaSpace(space),
     interval: integer(interval, 1, 600, 'interval'),
     duration: integer(duration, 1, 7200, 'duration'),
   }
@@ -638,12 +653,13 @@ export async function watchTrial(
   const trial = await publish(dir, 'trial.json', {
     ...declaration,
     schema: 1,
-    space: 'local:codebook-qa',
     started: new Date(at).toISOString(),
     deadline: new Date(at + declaration.duration * 1000).toISOString(),
   })
+  // A trial recorded without its Space watched the default one.
+  const recorded = { space: DEFAULT_QA_SPACE, ...trial }
   for (const [key, value] of Object.entries(declaration)) {
-    if (trial[key] !== value)
+    if (recorded[key] !== value)
       throw new Error(
         `Trial ID already records another ${key}. Use its original arguments or a fresh ID.`,
       )
@@ -651,6 +667,7 @@ export async function watchTrial(
   const alreadyEnded = await durableEnd(dir)
   if (alreadyEnded) return alreadyEnded
   const deadline = trialDeadline(dir, trial)
+  const readTrial = () => sample({ guestName: trial.space })
   const started = Date.parse(trial.started)
   const clock = () => new Date(now()).toISOString()
   const recovered = await recoverRecordedStop(dir, deadline)
@@ -666,9 +683,9 @@ export async function watchTrial(
       return closeObserver(dir, 'observer-timeout', clock(), deadline)
     const slot = Math.floor((now() - started) / (declaration.interval * 1000))
     // Retries and overlapping observers share a single durable sample per scheduled interval.
-    const recorded = await readRecord(join(dir, `sample-slot-${slot}.json`))
+    const slotSample = await readRecord(join(dir, `sample-slot-${slot}.json`))
     const row =
-      recorded ?? (await observe(dir, sample, { slot }, deadline, now))
+      slotSample ?? (await observe(dir, readTrial, { slot }, deadline, now))
     if (!row) return closeObserver(dir, 'observer-timeout', clock(), deadline)
     note({
       id,
@@ -710,6 +727,7 @@ export async function controlTrial(
   const dir = join(root, slug(id, 'trial id'))
   const trial = await readRecord(join(dir, 'trial.json'))
   if (!trial) throw new Error('No trial with that ID. Start watch first.')
+  const readTrial = () => sample({ guestName: trial.space })
   const ended = await durableEnd(dir)
   const at = new Date(now()).toISOString()
   const deadline = ended ? NaN : trialDeadline(dir, trial)
@@ -727,7 +745,7 @@ export async function controlTrial(
       // Admission can close between the intent and its observation.
       const row = await observe(
         dir,
-        sample,
+        readTrial,
         { afterPlanAt: intent.at },
         deadline,
         now,
@@ -764,7 +782,7 @@ export async function controlTrial(
   if (recovered) return recovered
   if (Date.parse(at) >= deadline)
     return closeObserver(dir, 'observer-timeout', at, deadline)
-  const row = await observe(dir, sample, {}, deadline, now)
+  const row = await observe(dir, readTrial, {}, deadline, now)
   if (!row) return closeObserver(dir, 'observer-timeout', at, deadline)
   // Finishing must also honor a stop another observer committed while this fresh probe was in flight.
   const stopped = await recoverRecordedStop(dir, deadline)

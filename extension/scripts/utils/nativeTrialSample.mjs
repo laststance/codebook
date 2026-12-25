@@ -12,7 +12,8 @@ const precheckPath = fileURLToPath(
 const workloadKinds = Object.keys(countProcessKinds([], 0))
 const pressureLevels = new Set(['normal', 'warning', 'critical', 'unsupported'])
 const guestPressure = { 1: 'normal', 2: 'warning', 4: 'critical' }
-const guestName = 'local:codebook-qa'
+/** The QA Space of a trial that names none, and of every trial recorded before {@link watchTrial} took `--space`. */
+export const DEFAULT_QA_SPACE = 'local:codebook-qa'
 const guestMarker = 'codebook-qa-sample'
 const guestRead = [
   `printf '%s\\n' '${guestMarker}'`,
@@ -118,9 +119,9 @@ function workloadRss(readings) {
 /**
  * Associate the reported guest state with the interval of this particular provider inventory query.
  * {@link readGuest} uses this for both initial discovery and the confirmation after a failed connection.
- * @example await readInventory(runGuest, () => new Date())
+ * @example await readInventory(runGuest, () => new Date(), 'local:codebook-qa-2')
  */
-async function readInventory(runGuest, now) {
+async function readInventory(runGuest, now, guestName) {
   const from = now().toISOString()
   const result = await runGuest(['sandbox', 'info', guestName, '--json'])
   const to = now().toISOString()
@@ -151,9 +152,9 @@ async function readInventory(runGuest, now) {
 /**
  * Record guest reachability together with a fresh inventory observation after a failed connection.
  * The whole guest read shares the two original command time budgets, including a confirmation query.
- * @example await readGuest(readCommand, () => new Date(), () => performance.now())
+ * @example await readGuest(readCommand, () => new Date(), () => performance.now(), 'local:codebook-qa-2')
  */
-async function readGuest(run, now, elapsed) {
+async function readGuest(run, now, elapsed, guestName) {
   const deadline = elapsed() + 2 * commandTimeoutMs
   const runGuest = async (args) => {
     const timeout = Math.min(commandTimeoutMs, Math.floor(deadline - elapsed()))
@@ -180,7 +181,7 @@ async function readGuest(run, now, elapsed) {
     }
     return result
   }
-  const observation = await readInventory(runGuest, now)
+  const observation = await readInventory(runGuest, now, guestName)
   const unmeasured = {
     reachable: null,
     memoryPressure: 'unknown',
@@ -201,7 +202,7 @@ async function readGuest(run, now, elapsed) {
   const exited = Number.isInteger(result?.code)
   // A start marker in partial stdout proves earlier contact. Recheck the VM if the observer never saw the command exit.
   if (!probeStarted || !exited) {
-    const confirmed = await readInventory(runGuest, now)
+    const confirmed = await readInventory(runGuest, now, guestName)
     return {
       ...unmeasured,
       ...confirmed,
@@ -254,11 +255,12 @@ async function readGuest(run, now, elapsed) {
 /**
  * Takes the trial recorder's read-only sample of the host and the dedicated QA guest.
  * Only the timestamp, known states and numeric measurements enter its journal.
- * @param {object} [options] - Tests inject a command runner returning {code, stdout} and a clock returning a Date.
+ * @param {object} [options] - `guestName` is the QA Space to read; tests inject a command runner returning {code, stdout} and a clock returning a Date.
  * @example
- * const sample = await readNativeTrialSample()
+ * const sample = await readNativeTrialSample({ guestName: 'local:codebook-qa-2' })
  */
 export async function readNativeTrialSample({
+  guestName = DEFAULT_QA_SPACE,
   run = readCommand,
   now = () => new Date(),
   elapsed = () => performance.now(),
@@ -279,7 +281,7 @@ export async function readNativeTrialSample({
     safeRun('/usr/bin/vm_stat', []).then((result) =>
       pageFacts(result.code === 0 ? result.stdout : '', now().toISOString()),
     ),
-    readGuest(safeRun, now, elapsed),
+    readGuest(safeRun, now, elapsed, guestName),
   ])
   const { facts } = precheck
   const used = facts?.swap?.usedMb
