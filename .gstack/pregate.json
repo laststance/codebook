@@ -352,6 +352,40 @@
       ],
       "pattern": "\\.env\\.development\\.local",
       "reason": "react-scripts' development env file name, read in its precedence; a file name, not a hostname"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "extension/src/tests/bashDebugServer.test.ts"
+      ],
+      "pattern": "\\[masked\\]",
+      "reason": "the mask placeholder the Bash masking tests expect; no secret value"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "extension/src/tests/fixtures/bash/values.sh"
+      ],
+      "pattern": "hunter2-global",
+      "reason": "the dummy token a Bash masking test expects to see masked; never a credential"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "extension/src/tests/learningLibrary*.test.ts",
+        "extension/src/tests/savedStudyNames.test.ts"
+      ],
+      "pattern": "(browser|rust-test):[a-z_]+",
+      "reason": "row keys of the Learning Library (kind and study id, the field is called key); no secret value"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "extension/src/tests/utils/bashScriptHarness.ts",
+        "extension/src/tests/utils/sessionThatStoppedInDw.ts"
+      ],
+      "pattern": "tools-article|bash-run",
+      "reason": "an article key and a debug session name of the Bash tests; no secret value"
     }
   ]
 }
