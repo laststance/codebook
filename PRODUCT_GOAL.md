@@ -269,6 +269,8 @@ Definition, use and working example of each: [Explainer Pattern](https://ryota-m
 | Read (コードを読む) | Numbered Callouts, Linked Highlighting, Pseudocode, Details on Demand, Variable Level of Detail, Type Expansion, Faded Worked Example, Railroad Diagram | — | Byte Layout |
 | Measure (量を測る) | Treemap | Flame Graph, Trace Waterfall, Code Heatmap | — |
 
+Flame Graph, Trace Waterfall and Code Heatmap need data that debugger stops do not give. Each is required until recorded experiment shows that no required runtime can record its data; then it leaves this contract, and counts above and in [explainer acceptance](#explainer-acceptance) fall with it (owner, 2026-12-26).
+
 ### Choice and writing
 
 - Every standard chat can produce all fifty. Page or replay uses only patterns that answer its question: count is never target, unused pattern never gap in that page. Flowchart or Sequence Diagram stays right choice where it answers soonest. Replay keeps its required [sequence diagram](#capture-and-saved-learning-artifact).
