@@ -250,7 +250,7 @@ test('the bundled skill 1.0.105 puts every part of a unit under the page about t
   )
   assert.ok(
     skill.includes(
-      'That publish is refused until you check the chapter tree: the refusal shows the tree, the rule of step 5 and a digest. Check every child page against step 5 before anything else. Where a page titled for part of a unit holds another part of that unit, make the page about the whole unit the `parent` of every part, the former holder included; when the unit has no such page, add one and write it like any other page, with its own sources, a diagram and an explanation of how the parts fit together, not a list of its children. Use the folder counts to find a child about code that several units import, such as a shared library, and give it no `parent`: it is a unit of its own beside them. After any change to the pages or their `parent` fields, run the `--render-only` command again, then publish again: a changed tree is refused with its new digest. When every child passes, publish with `--checked-tree <digest>`, the digest the latest refusal named.',
+      'That publish is refused until you check the chapter tree: the refusal shows the tree, the rule of step 5 and a digest. Check every child page against step 5 before anything else. Where a page titled for part of a unit holds another part of that unit, make the page about the whole unit the `parent` of every part, the former holder included; when the unit has no such page, add one and write it like any other page, with its own sources and an explanation of how the parts fit together, not a list of its children. Use the folder counts to find a child about code that several units import, such as a shared library, and give it no `parent`: it is a unit of its own beside them. After any change to the pages or their `parent` fields, run the `--render-only` command again, then publish again: a changed tree is refused with its new digest. When every child passes, publish with `--checked-tree <digest>`, the digest the latest refusal named.',
     ),
   )
 })
@@ -314,8 +314,8 @@ test('the README says a large repository gets a chapter per package, an Examples
   )
 })
 
-// Value: protects=the Wiki route tells the chat AI the depth floors the renderer enforces (child pages, pages per file, a diagram on every page, counted explanation per page and per file with CJK counted twice, and what does not count) and the learner's README says the generator refuses a thin Wiki and what counts as explanation; fails_when=the skill or the README loses the depth sentence and a flat 7-page Wiki with one diagram is published (C113-W3), or a Wiki of templates is written because the chat does not know they do not count (C114-W4); why_new=the renderer gained the depth refusal in Cycle 0113 and counted explanation in Cycle 0115; seam=none; no_claim=how deep a chat model's articles really are
-test('the skill and the README say a Wiki too thin for its code is refused: no child pages, too few diagrams or too little explanation', async () => {
+// Value: protects=the Wiki route tells the chat AI the depth floors the renderer enforces (child pages, pages per file, counted explanation per page and per file with CJK counted twice, and what does not count) and the learner's README says the generator refuses a thin Wiki and what counts as explanation; fails_when=the skill or the README loses the depth sentence and a flat 7-page Wiki with one diagram is published (C113-W3), or a Wiki of templates is written because the chat does not know they do not count (C114-W4); why_new=the renderer gained the depth refusal in Cycle 0113 and counted explanation in Cycle 0115; seam=none; no_claim=how deep a chat model's articles really are
+test('the skill and the README say a Wiki too thin for its code is refused: no child pages, too few pages or too little explanation, and no page needs a number of figures', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
   const readme = await readPackagedReadme()
@@ -323,12 +323,12 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   // Assert
   assert.ok(
     skill.includes(
-      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a diagram on every page and about three diagrams per two pages in total (architecture, flow or sequence, each with source-backed nodes and edges), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself typically gives each page several diagrams and 2,500–7,000 characters, so aim above them.",
+      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself typically gives each page 2,500–7,000 characters, so aim above them. No page needs a number of diagrams or figures.",
     ),
   )
   assert.ok(
     readme.includes(
-      'Once 12 or more included code files need explanation, or fewer such files hold 1,200 or more lines in total (every line counts, blank and comment lines included), it also refuses a Wiki whose chapters are too thin for the code it covers: no child pages, too few pages for its code (one per 8 explained code files, up to 30 pages), a page without a diagram, too few diagrams for its pages, or too little explanation (including a page that is only a stub).',
+      'Once 12 or more included code files need explanation, or fewer such files hold 1,200 or more lines in total (every line counts, blank and comment lines included), it also refuses a Wiki whose chapters are too thin for the code it covers: no child pages, too few pages for its code (one per 8 explained code files, up to 30 pages), or too little explanation (including a page that is only a stub). No page needs a number of diagrams or figures.',
     ),
   )
   assert.ok(
@@ -451,7 +451,6 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
       DEPTH_MIN_CHILD_PAGES: constants.DEPTH_MIN_CHILD_PAGES,
       DEPTH_FILES_PER_PAGE: constants.DEPTH_FILES_PER_PAGE,
       DEPTH_MAX_REQUIRED_PAGES: constants.DEPTH_MAX_REQUIRED_PAGES,
-      DEPTH_DIAGRAMS_PER_PAGE: constants.DEPTH_DIAGRAMS_PER_PAGE,
       DEPTH_MIN_PAGE_TEXT: constants.DEPTH_MIN_PAGE_TEXT,
       DEPTH_TEXT_PER_FILE: constants.DEPTH_TEXT_PER_FILE,
       DEPTH_MAX_REQUIRED_TEXT: constants.DEPTH_MAX_REQUIRED_TEXT,
@@ -466,7 +465,6 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
       DEPTH_MIN_CHILD_PAGES: '2',
       DEPTH_FILES_PER_PAGE: '8',
       DEPTH_MAX_REQUIRED_PAGES: '30',
-      DEPTH_DIAGRAMS_PER_PAGE: '1.5',
       DEPTH_MIN_PAGE_TEXT: '1200',
       DEPTH_TEXT_PER_FILE: '400',
       DEPTH_MAX_REQUIRED_TEXT: '60_000',
