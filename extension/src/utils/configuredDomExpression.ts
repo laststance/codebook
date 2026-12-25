@@ -61,18 +61,18 @@ function matchesLiveValues(
   secretReasonOf: typeof classifySecretControl,
 ) {
   const attributeOf = (name: string) => element.getAttribute(name) ?? ''
-  // The controls whose value the learner edits: their attribute keeps the first value only.
-  const isEditable =
+  // The controls whose value the learner edits: their attribute keeps the first value only. A secret one is told apart before its value is read.
+  const holdsOpenText = () =>
     element.matches(
       'textarea,select,input:not([type=password],[type=hidden],[type=checkbox],[type=radio],[type=file],[type=submit],[type=image],[type=reset],[type=button])',
     ) &&
-    // Asked before the value is read.
     !secretReasonOf({
       type: 'type' in element ? String(element.type) : '',
       name: attributeOf('name'),
       id: attributeOf('id'),
       autocomplete: attributeOf('autocomplete'),
     })
+  const isEditable = holdsOpenText()
   const value =
     isEditable && 'value' in element
       ? String(element.value)
