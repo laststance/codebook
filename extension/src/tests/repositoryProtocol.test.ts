@@ -1057,6 +1057,70 @@ test('a book’s cited source read through codebook_read_resource answers its nu
   }
 })
 
+// protects=the chat's context: an article that cites a long Bash file answered all of it, twice, to a chat that opened the citation; fails_when=codebook_read_resource answers a source that codebook_source gives in ranges only, or an MCP resource read loses the exact text; seam=none
+test('a cited Bash file too long for one answer is refused by codebook_read_resource with the call that reads its lines, and an MCP resource read still answers it whole', async () => {
+  // Arrange: 300,012 bytes in 25,002 lines.
+  const harness = await repositoryProtocolHarness()
+  try {
+    const text = `#!/bin/bash\n${'echo a line\n'.repeat(25_000)}`
+    await trackSource(harness.directory, 'tool', text)
+    const published = await harness.client.callTool({
+      name: 'codebook_publish_book',
+      arguments: {
+        instanceId: harness.service.instanceId,
+        bookId: 'tool',
+        key: 'first',
+        expectedRevision: 0,
+        document: {
+          title: 'Tool',
+          summary: 'What the tool prints.',
+          nodes: [
+            {
+              id: 'lines',
+              title: 'Lines',
+              sections: [{ title: 'Lines', text: 'It prints lines.' }],
+              anchors: [
+                { path: 'tool', hash: sha256(text), startLine: 1, endLine: 3 },
+              ],
+              observations: [],
+            },
+          ],
+        },
+      },
+    })
+    const bookUri = z
+      .object({ data: z.object({ uri: z.string() }) })
+      .parse(published.structuredContent).data.uri
+    const uri = `${bookUri}/sources/0`
+
+    // Act
+    const throughTool = await harness.client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri },
+    })
+    const throughResource = await harness.client.readResource({ uri })
+
+    // Assert
+    const refusal = z
+      .object({ error: z.object({ code: z.string(), message: z.string() }) })
+      .parse(throughTool.structuredContent).error
+    assert.equal(throughTool.isError, true)
+    assert.deepEqual(
+      { code: refusal.code, message: refusal.message },
+      {
+        code: 'LIMIT_EXCEEDED',
+        message:
+          'tool has 300012 bytes in 25002 lines, more than one answer gives. Find the lines you need with your own search, then read them with codebook_source, startLine and endLine (at most 2000 lines).',
+      },
+    )
+    assert.deepEqual(throughResource.contents, [
+      { uri, mimeType: 'text/plain', text },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=an agent that put a member of its document beside document learning where it belongs; fails_when=the refusal only says the key is unrecognized, or names no document.<member>; why_new=Cycle 0045 N14c-F1 (DX-1 c): the VS Code agent's first publish gave edges beside document and was answered "Unrecognized key: \"edges\""; seam=none
 test('a publish that gives a member of the document beside document is refused with a sentence that says it belongs inside document', async () => {
   // Arrange

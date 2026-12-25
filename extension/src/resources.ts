@@ -74,6 +74,7 @@ import {
 } from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
+import type { RepositorySource } from './repositorySchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { rustBinHelp } from './rustBinHelp'
@@ -230,8 +231,8 @@ export type ResourceContent =
       uri: string
       mimeType: string
       text: string
-      /** A cited source's lines, each after its one-based number and a tab; `codebook_read_resource` answers it in place of the exact text, and an MCP resource read answers the exact text alone. */
-      numberedText?: string
+      /** The cited source that {@link text} is the exact text of; `codebook_read_resource` answers its numbered lines in place of the text, or refuses one too long for an answer, and an MCP resource read answers the exact text alone. */
+      citedSource?: Pick<RepositorySource, 'path' | 'text' | 'lineCount'>
       /** Set when the learner's secrets are already handled: a paged JSON resource was masked before it was sliced, the status before its own addresses were written into it, a sealed source is returned as its exact bytes, and a help holds Codebook's own text alone. The protocol layer then masks nothing in it. */
       masked?: true
       /** Monotonic {@link StudyService.secretEpoch} captured before projecting and paging a `masked: true` resource; verified by {@link createProtocol} before response handoff. */

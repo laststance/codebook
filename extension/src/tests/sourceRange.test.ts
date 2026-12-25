@@ -77,7 +77,7 @@ test('a long source is answered in ranges of its lines', () => {
 
   // Assert
   assert.deepEqual(answers, [
-    'LIMIT_EXCEEDED: scripts/tool has 300000 bytes in 5000 lines, more than one answer gives. Find the lines you need with your own search, then read them with startLine and endLine (at most 2000 lines).',
+    'LIMIT_EXCEEDED: scripts/tool has 300000 bytes in 5000 lines, more than one answer gives. Find the lines you need with your own search, then read them with codebook_source, startLine and endLine (at most 2000 lines).',
     { startLine: 40, endLine: 2_039 },
     { startLine: 4_900, endLine: 5_000 },
     { startLine: 10, endLine: 12 },

@@ -6,10 +6,10 @@ import { StudyError } from '../errors'
 import type { RepositorySource } from '../repositorySchemas'
 
 /**
- * Decides which lines of a source one `codebook_source` answer gives.
+ * Decides which lines of a source one answer gives.
  *
  * Why it exists: a Bash tool can be one file of several hundred kilobytes, which a chat cannot take in one answer; its hash and line count still belong to the whole file, so a citation checks as any other.
- * Called by {@link StudyService.source}.
+ * Called by {@link StudyService.source}, and by `codebook_read_resource` for a source that an article cites, without a range.
  *
  * @param source - The source as read.
  * @param asked - The lines the chat asked for.
@@ -27,7 +27,7 @@ export function sourceRangeOf(
     if (bytes <= REPOSITORY_SOURCE_LIMIT_BYTES) return undefined
     throw new StudyError(
       'LIMIT_EXCEEDED',
-      `${path} has ${bytes} bytes in ${lineCount} lines, more than one answer gives. Find the lines you need with your own search, then read them with startLine and endLine (at most ${SOURCE_RANGE_MAX_LINES} lines).`,
+      `${path} has ${bytes} bytes in ${lineCount} lines, more than one answer gives. Find the lines you need with your own search, then read them with codebook_source, startLine and endLine (at most ${SOURCE_RANGE_MAX_LINES} lines).`,
     )
   }
   const startLine = asked.startLine ?? 1

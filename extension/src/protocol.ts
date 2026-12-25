@@ -61,6 +61,8 @@ import {
 } from './schemas'
 import type { StudyService } from './service'
 import { leanStatusOf } from './utils/leanStatusOf'
+import { numberSourceLines } from './utils/numberSourceLines'
+import { sourceRangeOf } from './utils/sourceRangeOf'
 import { waitForRunNews } from './utils/waitForRunNews'
 
 /**
@@ -280,12 +282,13 @@ async function continueToolResult(
  * Answers a text resource for `codebook_read_resource`, called by {@link resourceToolResult} once the read gave text: some editor chats give their model only the content and others only the structured result, so the guarded body is carried in both.
  * @param resource - The text a resource read answered.
  * @returns
- * - A cited source of a book: its numbered copy in place of the exact text, as the one text content and as `numberedText` in the structured content, so each channel holds the lines once
+ * - A cited source of a book: its numbered copy ({@link numberSourceLines}) in place of the exact text, as the one text content and as `numberedText` in the structured content, so each channel holds the lines once
  * - JSON: the text, and the parsed body as `data` in the structured content
  * - Any other text: the text, and the same text in the structured content
+ * @throws `LIMIT_EXCEEDED` for a cited source too long for one answer ({@link sourceRangeOf}).
  * @example
  * ```ts
- * textResourceToolResult({ uri, mimeType: 'text/plain', text: 'a()\n', numberedText: '1\ta()\n2\t' }).content // => [{ type: 'text', text: '1\ta()\n2\t' }]
+ * textResourceToolResult({ uri, mimeType: 'text/plain', text: 'a()\n', citedSource: { path: 'a.ts', text: 'a()\n', lineCount: 2 } }).content // => [{ type: 'text', text: '1\ta()\n2\t' }]
  * ```
  */
 function textResourceToolResult(
@@ -310,11 +313,15 @@ function buildTextResourceToolResult(
   ]
   const identity = { ok: true, uri: resource.uri, mimeType: resource.mimeType }
   // A cited source answers its numbered copy in place of the exact text, so a chat that reads either channel takes lines from Codebook and reads each line once.
-  if (resource.numberedText !== undefined)
+  if (resource.citedSource) {
+    // As codebook_source does: a long file is read in ranges there, never whole.
+    sourceRangeOf(resource.citedSource, {})
+    const numberedText = numberSourceLines(resource.citedSource.text)
     return {
-      content: [{ type: 'text', text: resource.numberedText }],
-      structuredContent: { ...identity, numberedText: resource.numberedText },
+      content: [{ type: 'text', text: numberedText }],
+      structuredContent: { ...identity, numberedText },
     }
+  }
   // JSON is parsed for chats that read only the structured result.
   if (resource.mimeType === 'application/json') {
     const data: unknown = JSON.parse(resource.text)
