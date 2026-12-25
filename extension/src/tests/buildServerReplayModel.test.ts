@@ -18,6 +18,7 @@ import {
 } from './utils/nodeServerHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
 import { writeServerHistory } from './utils/sealedServerHistory'
+import { viewAt } from './utils/serverReplayModelOf'
 
 before(async () => {
   await realProcessStart(process.pid)
@@ -221,10 +222,24 @@ test('an attempt without its send mark is not sent and keeps the code of its wit
   )
 
   // Assert
-  assert.deepEqual(model.attempts, [
-    { attempt: 1, sent: false, withdrawnCode: 'RUN_BUSY' },
-    { attempt: 2, sent: true, sentSequence: 4 },
-  ])
+  assert.deepEqual(
+    model.attempts.map(({ states }) => states),
+    [
+      [
+        { state: 'prepared', from: 1 },
+        { state: 'withdrawn', from: 2 },
+      ],
+      [
+        { state: 'prepared', from: 3 },
+        { state: 'written', from: 4 },
+      ],
+    ],
+  )
+  assert.equal(viewAt(model, 2).request?.claim, 'Request not sent: RUN_BUSY')
+  assert.equal(
+    viewAt(model, 3).request?.claim,
+    'Request opened by Codebook; not sent yet at this moment.',
+  )
   assert.deepEqual(
     model.events.map((event) => event.type),
     ['request', 'request-withdrawn', 'request'],

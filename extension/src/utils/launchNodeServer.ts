@@ -215,7 +215,7 @@ async function endGroupBySignals(input: {
 }
 
 /**
- * Starts a repository's own server entry as `node --inspect-brk=127.0.0.1:0 --require <Codebook's baseline switch> [--import <Codebook's request-context preload>] [--import <the repository's tsx loader>] <entry>`, or for `loader: "bun"` as `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` ({@link launchCommandOf}), in its package root, in a process group of its own, with the restricted environment of {@link buildNodeServerEnvironment}; Codebook never sets the port or any other variable, and never reads the server's `.env`.
+ * Starts a repository's own server entry as `node --inspect-brk=127.0.0.1:0 --require <Codebook's baseline switch> [--import <Codebook's request-context preload>] [--import <the repository's tsx loader>] <entry>`, or for `loader: "bun"` as `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` ({@link launchCommandOf}), in its package root, in a process group of its own, with the restricted environment of {@link buildNodeServerEnvironment} and the plain variables the run declares (`environment`); Codebook sets no other variable, never the port by itself, and never reads the server's `.env`.
  * A node server stays paused before its first line until a debugger releases it; a Bun server waits in the bootstrap until a debugger attaches and lets it run. Readiness and listener ownership are the run's checks.
  * Called by the node-server run after {@link resolveNodeServerLaunch} checked the real paths.
  * @param launch - The checked real paths, the repository root and the external Node ({@link NodeServerLaunchRequest}).
@@ -269,14 +269,17 @@ export async function launchNodeServer(
   const { program, args } = launchCommandOf(launch)
   // Keep the inherited environment list separate from private per-run control variables so `node-server.started` never publishes them.
   const inheritedEnvironment = buildNodeServerEnvironment()
-  const spawnEnvironment =
-    launch.bunScriptHoldToken === undefined
-      ? inheritedEnvironment
+  const spawnEnvironment = {
+    ...inheritedEnvironment,
+    // The declaration was refused if it named an inherited variable that decides where programs and folders lie.
+    ...launch.environment,
+    ...(launch.bunScriptHoldToken === undefined
+      ? {}
       : {
-          ...inheritedEnvironment,
           [BUN_SCRIPT_HOLD_TOKEN_VARIABLE]: launch.bunScriptHoldToken,
           [BUN_SCRIPT_PARENT_PID_VARIABLE]: String(process.pid),
-        }
+        }),
+  }
   const child = spawn(program, args, {
     cwd: launch.packageRoot,
     env: spawnEnvironment,
@@ -313,6 +316,9 @@ export async function launchNodeServer(
     pid: child.pid,
     ...journaledLaunchOf(launch),
     inheritedVariables: Object.keys(inheritedEnvironment).sort(),
+    ...(launch.environment
+      ? { declaredVariables: Object.keys(launch.environment) }
+      : {}),
     secretEnvironmentInherited: false,
   })
   return {

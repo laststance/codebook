@@ -1,5 +1,9 @@
 import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
-import type { NodeServerState, NodeServerView } from '../runtime'
+import type {
+  NodeServerResponse,
+  NodeServerState,
+  NodeServerView,
+} from '../runtime'
 
 import {
   currentNodePause,
@@ -23,6 +27,57 @@ type NodeServerProjectionInput = {
   ending: boolean
   /** Replaces the private roots of a text; applied to the response and held-pause texts, which a server or the debugger wrote. */
   sanitize: (text: string) => string
+}
+
+/** The states of a run in which the next of several declared requests may go out, whatever became of the one before it. */
+const NEXT_REQUEST_STATES: ReadonlySet<NodeServerState> = new Set([
+  'ready',
+  'request-in-flight',
+  'responded',
+  'request-failed',
+])
+
+/**
+ * Says whether the run sends a declared request now: its one request while `ready`, or the next of several.
+ * Called by {@link projectNodeServerState} and by the service before it sends one.
+ * @param view - The run's view.
+ * @param state - The projected state word.
+ * @returns `true` when `http-request` is a next action.
+ * @example canSendRequest({ nextRequest: { number: 2, of: 2 } }, 'responded') // => true
+ */
+export function canSendRequest(
+  view: Pick<NodeServerView, 'nextRequest'> | undefined,
+  state: NodeServerState | undefined,
+): boolean {
+  if (state === 'ready') return true
+  return (
+    view?.nextRequest !== undefined &&
+    state !== undefined &&
+    NEXT_REQUEST_STATES.has(state)
+  )
+}
+
+/** Hides the private roots of a response's texts, which the server wrote. @example hideResponseRoots({ body: '/Users/a/x', … }, sanitize).body // => '<home>/x' */
+function hideResponseRoots(
+  response: NodeServerResponse,
+  sanitize: (text: string) => string,
+): NodeServerResponse {
+  return {
+    ...response,
+    body: sanitize(response.body),
+    ...(response.headers
+      ? {
+          headers: Object.fromEntries(
+            Object.entries(response.headers).map(([name, value]) => [
+              name,
+              sanitize(value),
+            ]),
+          ),
+        }
+      : {}),
+    location:
+      response.location === undefined ? undefined : sanitize(response.location),
+  }
 }
 
 /**
@@ -51,9 +106,9 @@ function nodeServerStateWord(
  * @param input - The service's record of the run ({@link NodeServerProjectionInput}).
  * @returns
  * - `state`: one of the ten {@link NodeServerState} words
- * - `nextActions`: `http-request` while `ready`, `continue-server` while paused at a declared stop, `stop` until the run is released
+ * - `nextActions`: `http-request` while `ready`, and while a run with several requests has one left and does not stand at a stop; `continue-server` while paused at a declared stop, `stop` until the run is released
  * - `participant`: the server participant; `continueArguments` (`answer: 'next'`, session, thread, generation) only while paused at a declared stop and controllable
- * - `nodeServer`: address, stops, stops hit at start and reached, the pause with its capture's facts, a held pause, the request, the response, the request failure, the capture count, whether the capture budget was exhausted and the count of failed stops
+ * - `nodeServer`: address, stops, stops hit at start and reached, the pause with its capture's facts, a held pause, the request, the response, the request failure, every request of a run with several (`requests`) and what the next one sends (`nextRequest`), the capture count, whether the capture budget was exhausted and the count of failed stops
  * @example
  * projectNodeServerState({ ...input, view: pausedView }).participant.continueArguments?.generation // => 3
  */
@@ -66,7 +121,9 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
     input.controllable,
   )
   const nextActions = [
-    input.controllable && state === 'ready' ? 'http-request' : undefined,
+    input.controllable && canSendRequest(view, state)
+      ? 'http-request'
+      : undefined,
     isResumable ? 'continue-server' : undefined,
     !input.stopped ? 'stop' : undefined,
   ].filter((action) => action !== undefined)
@@ -89,6 +146,9 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
             stopsHitDuringSignIn: view.stopsHitDuringSignIn ?? [],
           }
         : {}),
+      ...(view.stopsHitByOtherRequests
+        ? { stopsHitByOtherRequests: view.stopsHitByOtherRequests }
+        : {}),
       stopsReached: view.stopsReached,
       pauseGeneration: view.pauseGeneration,
       pause: projectNodePause(pause, capture),
@@ -98,15 +158,25 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
       },
       ...(isResumable && { beforeContinuing: EXPLAIN_STOP_BEFORE_CONTINUING }),
       request: view.request,
-      response: view.response && {
-        ...view.response,
-        body: input.sanitize(view.response.body),
-        location:
-          view.response.location === undefined
-            ? undefined
-            : input.sanitize(view.response.location),
-      },
+      response:
+        view.response && hideResponseRoots(view.response, input.sanitize),
       requestFailure: view.requestFailure,
+      ...(view.requests
+        ? {
+            requests: view.requests.map((request) => ({
+              ...request,
+              ...(request.response
+                ? {
+                    response: hideResponseRoots(
+                      request.response,
+                      input.sanitize,
+                    ),
+                  }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(view.nextRequest ? { nextRequest: view.nextRequest } : {}),
       captureCount: view.captures.length,
       captureBudgetExhausted: view.captureBudgetExhausted,
       failedStops: view.failedStops,

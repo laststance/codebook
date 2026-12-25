@@ -90,7 +90,7 @@ export const nodeServerPortSchema = z
   .min(NODE_SERVER_PORT_MIN, PORT_EXPECTATION)
   .max(NODE_SERVER_PORT_MAX, PORT_EXPECTATION)
   .describe(
-    "The port the server's own code listens on. Codebook never sets PORT or any variable; it only checks this port.",
+    "The port the server's own code listens on. Codebook never sets PORT by itself; it only checks this port.",
   )
 
 /**

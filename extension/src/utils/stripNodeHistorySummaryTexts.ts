@@ -54,6 +54,14 @@ function stripServerSummaryTexts(
     ...(summary.signInLine
       ? { signInLine: stripTerminalControls(summary.signInLine) }
       : {}),
+    ...(summary.requests
+      ? {
+          requests: summary.requests.map(({ requestLine, answer }) => ({
+            requestLine: stripTerminalControls(requestLine),
+            answer: stripTerminalControls(answer),
+          })),
+        }
+      : {}),
   }
 }
 

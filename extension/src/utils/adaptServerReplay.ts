@@ -54,6 +54,17 @@ function sanitizeServerReplayModel(
   return {
     ...model,
     events,
+    attempts: model.attempts.map((attempt) =>
+      attempt.head?.contentType
+        ? {
+            ...attempt,
+            head: {
+              ...attempt.head,
+              contentType: stripTerminalControls(attempt.head.contentType),
+            },
+          }
+        : attempt,
+    ),
     ...(terminal ? { terminal } : {}),
     // The line names a path the script loaded; the pane prints it, so it loses terminal controls like every recorded text.
     ...(model.libraryLine === undefined

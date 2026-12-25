@@ -19,7 +19,7 @@ export function describeNodeServerFailureLine(
 }
 
 /**
- * Words the request and the response (or failure) of a node-server run as plain Output › Codebook lines, each naming the run, from the events the run's journal whitelisted. Output text and other event types write nothing.
+ * Words the request and the response (ended, still open, or its failure) of a node-server run as plain Output › Codebook lines, each naming the run, from the events the run's journal whitelisted. Output text and other event types write nothing.
  * Called by {@link StudyService} for each whitelisted `node-server.*` event.
  * @param runId - The run's id.
  * @param type - The event type.
@@ -34,15 +34,26 @@ export function describeNodeServerOutputLine(
   type: string,
   detail: Record<string, unknown>,
 ): NodeServerOutputLine | undefined {
+  const which =
+    typeof detail.requestNumber === 'number'
+      ? ` request ${detail.requestNumber}:`
+      : ''
+  const media =
+    typeof detail.contentType === 'string' ? ` ${detail.contentType}` : ''
   if (type === 'node-server.request')
     return {
       level: 'info',
-      text: `Run ${runId}: sent ${String(detail.method)} ${String(detail.path)} to ${String(detail.address)} (${String(detail.bodyBytes)} body bytes).`,
+      text: `Run ${runId}:${which} sent ${String(detail.method)} ${String(detail.path)} to ${String(detail.address)} (${String(detail.bodyBytes)} body bytes).`,
     }
   if (type === 'node-server.response')
     return {
       level: 'info',
-      text: `Run ${runId}: response ${String(detail.status)}${typeof detail.contentType === 'string' ? ` ${detail.contentType}` : ''} after ${String(detail.elapsedMs)} ms (${String(detail.bodyBytes)} body bytes).`,
+      text: `Run ${runId}:${which} response ${String(detail.status)}${media} after ${String(detail.elapsedMs)} ms (${String(detail.bodyBytes)} body bytes${detail.stillOpen === true ? ', still open when the run ended' : ''}).`,
+    }
+  if (type === 'node-server.response-open')
+    return {
+      level: 'info',
+      text: `Run ${runId}:${which} response ${String(detail.status)}${media} after ${String(detail.elapsedMs)} ms; it is still open (${String(detail.bodyBytes)} body bytes so far).`,
     }
   if (type === 'node-server.failure')
     return describeNodeServerFailureLine(

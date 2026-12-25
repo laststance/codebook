@@ -103,6 +103,8 @@ test('the sign-in body holds the typed password and the declared request follows
     'verifyPeer',
     'beforeWrite',
     'signal',
+    'onHead',
+    'settledPart',
     'sanitize',
     'cookie',
     'onSetCookie',
@@ -396,6 +398,31 @@ test('a session cookie rotated by the declared response joins the mask set', asy
     declaredExchange?.sanitize?.('echo rotatedSessionValue9'),
     'echo [masked]',
   )
+})
+
+// protects=the password and the session of a signed-in run in a body that is still arriving; fails_when=the part of an open response shown to the chat, or kept when the run is stopped, ends inside one of them; no_claim=the bytes of a real stream (openResponseBody.test.ts, nodeServerSeveralRequests.test.ts)
+test('an open response of a signed-in run shows no beginning of the password or the session', async () => {
+  // Arrange
+  const harness = await signingIn()
+  answerSignIn(harness)
+  await declaredRequestSent(harness)
+  const declared = harness.sender.exchanges[1]
+  assert.ok(declared?.settledPart)
+  // Act
+  const beforeItsHeaders = declared.settledPart('welcome back\n')
+  declared.onSetCookie?.([])
+  const inThePassword = declared.settledPart(
+    `welcome\nword ${SECRET.slice(0, 7)}`,
+  )
+  const inTheSession = declared.settledPart(
+    `welcome\nsession ${COOKIE_VALUE.slice(0, 9)}`,
+  )
+  const whole = declared.settledPart(`welcome\nword ${SECRET} end\n`)
+  // Assert
+  assert.equal(beforeItsHeaders, '')
+  assert.equal(inThePassword, 'welcome\nword ')
+  assert.equal(inTheSession, 'welcome\nsession ')
+  assert.equal(whole, 'welcome\nword [masked] end\n')
 })
 
 // protects=the real run reads signIn awaiting-learner while the editor's box is open and none again once it closed; fails_when=setSignInAwaiting does not move the real run's signIn state; no_claim=the editor box itself

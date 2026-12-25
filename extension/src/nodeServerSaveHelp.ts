@@ -37,6 +37,12 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
     action: 'Read the run resource error; start a new run after the fix.',
   },
   {
+    code: CODES.requestNotSent,
+    meaning: 'The run ended before one of its declared requests was sent.',
+    action:
+      'Send every declared request before codebook_stop, or declare fewer in a new run.',
+  },
+  {
     code: CODES.stopNotReached,
     meaning: 'A declared stop was never hit by the request.',
     action: 'Declare stops on lines the request runs, in a new run.',
@@ -95,7 +101,7 @@ export function nodeServerSaveHelp() {
       "A node-server run is saved as a Server replay: the learner's Save learning replay, or you through codebook_explain_node_history, keeps the question, summary and sequence beside the recorded request, output, executed source at each stop, debugger values and response. Replaying it never sends the request or starts the server.",
     requires:
       'codebook_status reports API 1.9 or later (compare the number after the dot as a whole number: 1.10 is later than 1.9). On an older API, tell the learner to update Codebook and do not try to save a server explanation.',
-    stopBudget: `At most ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} stop hits are recorded per request; a hit beyond that is not recorded and the history reads partial (${CODES.captureBudgetExhausted}).`,
+    stopBudget: `At most ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} stop hits are recorded per run, however many requests it declares; a hit beyond that is not recorded and the history reads partial (${CODES.captureBudgetExhausted}).`,
     route: [
       'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
@@ -126,9 +132,9 @@ export function nodeServerSaveHelp() {
     verdicts: {
       saved:
         'The history is sealed: the Learning Library lists it and opens it as a Server replay.',
-      captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
+      captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture, and so is one that was still open (stillOpen). captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
       learningComplete:
-        'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure. Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',
+        'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure; for a run with several requests it cites each one at its response, its failure or its request entry (requestNumber names it). Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',
     },
     codes: NODE_SERVER_SAVE_CODE_HELP,
     example: {

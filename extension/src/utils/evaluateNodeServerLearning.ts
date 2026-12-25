@@ -1,5 +1,11 @@
 import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 
+import {
+  attemptStateAt,
+  latestAttemptOf,
+  readRequestAttempts,
+} from './readRequestAttempts'
+
 /** One citation a node run's learning material still owes, and the journal sequences that would satisfy it. */
 export type LearningNeed<Part> = { part: Part; satisfiedBy: number[] }
 
@@ -78,7 +84,40 @@ export type NodeServerLearningPart =
 export type NodeServerLearningCoverage = 'none' | 'partial' | 'complete'
 
 /**
- * Decides the learning-complete verdict of a server history: the material cites the request (or, when no request was made, the sign-in), at least one recorded hit of every reached declared stop and the recorded terminal entry; further hits and output are optional, and `source` and `end` are never required.
+ * Lists one need per request of a history that names them: a step explains a request at its answer or failure, or where it was sent.
+ * Called by {@link evaluateNodeServerLearning}, which uses them for a history of several requests only.
+ * @param entries - The journal's entries.
+ * @returns The needs in the order the requests were sent; a request that never left owes nothing.
+ * @example severalRequestNeeds(entries).map(({ part }) => part.type) // => ['response', 'response']
+ */
+function severalRequestNeeds(
+  entries: readonly NodeServerHistoryEntry[],
+): Array<LearningNeed<NodeServerLearningPart>> {
+  const attempts = readRequestAttempts(entries)
+  return attempts.flatMap((attempt) => {
+    // A request that was refused and sent again is explained at the attempt that left.
+    if (latestAttemptOf(attempts, attempt.requestNumber) !== attempt) return []
+    const state = attemptStateAt(attempt)
+    if (state === 'prepared' || state === 'withdrawn') return []
+    const { outcomeAt } = attempt
+    const { sequence } = attempt.opened
+    const need: LearningNeed<NodeServerLearningPart> =
+      outcomeAt === undefined
+        ? { part: { type: 'request', sequence }, satisfiedBy: [sequence] }
+        : {
+            // The answer comes later than the request and is what the step should show.
+            part: {
+              type: state === 'broken' ? 'request-failed' : 'response',
+              sequence: outcomeAt,
+            },
+            satisfiedBy: [sequence, outcomeAt],
+          }
+    return [need]
+  })
+}
+
+/**
+ * Decides the learning-complete verdict of a server history: the material cites the request (or, when no request was made, the sign-in), at least one recorded hit of every reached declared stop and the recorded terminal entry; further hits and output are optional, and `source` and `end` are never required. A history of several requests owes one citation for each of them instead: its answer or failure, or the request itself.
  * Called by the store when it summarizes a server history, by Save and by the MCP resources; the answers cap `missing` with {@link capMissingList}.
  * @param entries - The journal's entries.
  * @param citedSequences - The sequences the saved material cites; `undefined` before any material was saved.
@@ -89,6 +128,12 @@ export function evaluateNodeServerLearning(
   entries: readonly NodeServerHistoryEntry[],
   citedSequences: ReadonlySet<number> | undefined,
 ): { coverage: NodeServerLearningCoverage; missing: NodeServerLearningPart[] } {
+  const several = severalRequestNeeds(entries)
+  if (several.length > 1)
+    return settleLearningNeeds(
+      [...several, ...stopLearningNeeds(entries)],
+      citedSequences,
+    )
   const needs: Array<LearningNeed<NodeServerLearningPart>> = []
   const request = entries.findLast((entry) => entry.type === 'request')
   if (request)

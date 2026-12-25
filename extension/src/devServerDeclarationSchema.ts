@@ -6,9 +6,18 @@ import {
   DEV_SERVER_ENV_VALUE_LIMIT_CHARS,
   START_OPTIONS_API,
 } from './constants'
+import { addEnvironmentIssues } from './utils/addEnvironmentIssues'
 import { devServerEnvProblem } from './utils/devServerEnvProblem'
 
 const ENV_VALUE_TEXT = `expected text of at most ${DEV_SERVER_ENV_VALUE_LIMIT_CHARS} characters, such as "0".`
+
+/** The names and values of a declared environment, shared with the `env` of a node-server run ({@link nodeServerConfigSchema}); what may stand in it is checked by {@link addEnvironmentIssues}. */
+export const environmentSchema = z.record(
+  z.string(),
+  z
+    .string(ENV_VALUE_TEXT)
+    .max(DEV_SERVER_ENV_VALUE_LIMIT_CHARS, ENV_VALUE_TEXT),
+)
 
 /**
  * The optional `devServer` declaration of a version 3 `vite-dev` or `react-scripts-dev` configuration (MCP API 1.63): what the app's own start script cannot say to Codebook.
@@ -28,13 +37,7 @@ export const devServerDeclarationSchema = z
       .describe(
         'Only when the start script is one Codebook refuses because it wraps the server\'s own start (concurrently …, node ./scripts/dev.mjs): the one command in it that starts the server, read from the script, for example "react-scripts start" or "vite --port 4183". The same forms are accepted as for the script itself, without NAME=value before it (use env). It is never run by a shell, and nothing else of the script runs.',
       ),
-    env: z
-      .record(
-        z.string(),
-        z
-          .string(ENV_VALUE_TEXT)
-          .max(DEV_SERVER_ENV_VALUE_LIMIT_CHARS, ENV_VALUE_TEXT),
-      )
+    env: environmentSchema
       .optional()
       .describe(
         `Environment variables for the dev server, as the learner would write them before the command (HTTPS=0 pnpm dev): 1 to ${DEV_SERVER_ENV_LIMIT} plain names and values. They win over the start script's own assignments and over .env files. No secret (this configuration is saved), and none that Codebook sets itself (HOST, BROWSER, CI) or that loads code (NODE_OPTIONS).`,
@@ -47,25 +50,7 @@ export const devServerDeclarationSchema = z
         message:
           'expected command, env or both; leave devServer out when neither is needed.',
       })
-    const entries = Object.entries(devServer.env ?? {})
-    if (
-      devServer.env !== undefined &&
-      (entries.length < 1 || entries.length > DEV_SERVER_ENV_LIMIT)
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['env'],
-        message: `expected 1 to ${DEV_SERVER_ENV_LIMIT} variables.`,
-      })
-    for (const [name, value] of entries) {
-      const problem = devServerEnvProblem(name, value)
-      if (problem)
-        context.addIssue({
-          code: 'custom',
-          path: ['env', name],
-          message: problem,
-        })
-    }
+    addEnvironmentIssues(devServer.env, devServerEnvProblem, context)
   })
   .describe(
     `Optional (API ${START_OPTIONS_API}, vite-dev and react-scripts-dev, version 3). Declare it only when the app does not start as its own dev (or start) script says: with env for a variable its config reads, or with command for a script that wraps the start.`,

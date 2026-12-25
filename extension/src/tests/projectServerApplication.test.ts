@@ -65,7 +65,12 @@ test('the response region words an empty body, a cut body and a run stopped befo
   })
   const stopped = await modelOf(context, { response: null })
   const cut = await modelOf(context, {
-    response: { status: 200, body: '{"id":7}', bodyBytes: 9000, readCut: true },
+    response: {
+      status: 200,
+      body: '{"id":7}',
+      bodyBytes: 1_048_576,
+      readCut: true,
+    },
   })
   const reason =
     'No response was recorded: the run was stopped before the server answered.'

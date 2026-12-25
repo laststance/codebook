@@ -9,16 +9,32 @@ import { describeCargoOptions } from './describeCargoOptions'
 import {
   describeServerRequestClaim,
   describeServerResponseState,
+  listByRequest,
   NODE_SERVER_REPLAY_TEXT,
 } from './describeNodeServerReplay'
 import { describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { type NodeTestOutputIndex } from './indexNodeTestOutput'
+import { isResponseStillOpen } from './isResponseStillOpen'
 import { nodeRunProfileOf, nodeRunReplayTraits } from './nodeRunReplayWords'
 import {
   leftOutLines,
   type NodeTestApplicationView,
 } from './projectNodeTestApplication'
+import {
+  attemptStateAt,
+  latestAttemptOf,
+  type RecordedAttempt,
+} from './readRequestAttempts'
+import {
+  declaredHeadersOf,
+  declaredRequestsOf,
+  hasSeveralRequests,
+  openRequestsBeside,
+  requestNumbersAt,
+  responseHeadersOf,
+  terminalOfRequest,
+} from './serverReplayRequests'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** What the Application pane shows of a server replay at one moment: the fixed request region, the fixed response region, then the output log. It is the test replay's Application view with its server fields, so one document draws both. Every field is text, rendered as text and never as markup. */
@@ -57,102 +73,169 @@ function endRegion(
 }
 
 /**
- * Finds the request attempt the selected moment belongs to: the latest attempt opened at or before it, else the no-request-yet state while the history holds a request later.
+ * Words the request the selected moment belongs to: its latest attempt opened at or before it, else the no-request-yet state while the history holds a request later.
+ * Called by {@link requestRegion} for the one request of a moment.
  * @param model - The replay model.
  * @param selected - The selected event.
+ * @param requestNumber - The request of the moment; 1 in a replay of one.
  * @returns The attempt's request line and its mark state.
+ */
+function oneRequestRegion(
+  model: ServerReplayModel,
+  selected: ServerReplayEvent,
+  requestNumber: number,
+): NodeServerApplicationView['request'] {
+  const attempt = latestAttemptOf(
+    model.attempts,
+    requestNumber,
+    selected.sequence,
+  )
+  // Before the first request entry the request does not exist yet.
+  if (!attempt)
+    return latestAttemptOf(model.attempts, requestNumber)
+      ? { line: NODE_SERVER_REPLAY_TEXT.noRequestYet, claim: '' }
+      : undefined
+  const line = `${requestLineOf(model, attempt)}${requestPlace(model, requestNumber)}`
+  // The state counts only once the selected moment has reached it: a moment before the send mark or the withdrawal never shows that later outcome.
+  const state = attemptStateAt(attempt, selected.sequence)
+  // The request is opening, neither sent nor refused. Only an attempt that never got further (an interrupted history) reads unknown.
+  if (state === 'prepared' && attempt.states.length > 1)
+    return { line, claim: NODE_SERVER_REPLAY_TEXT.requestOpening }
+  return {
+    line,
+    claim:
+      describeServerRequestClaim({
+        sent: wasWrittenAt(attempt, selected.sequence),
+        ...withdrawalOf(model, attempt, state),
+      }) + requestDetails(model, selected, requestNumber),
+  }
+}
+
+/** Says whether an attempt's bytes had left at a moment, whatever became of it since. */
+function wasWrittenAt(attempt: RecordedAttempt, sequence: number): boolean {
+  return attempt.states.some(
+    ({ state, from }) => state === 'written' && from <= sequence,
+  )
+}
+
+/** Gives the code an attempt was refused or failed with before its first byte, once the moment reached it. */
+function withdrawalOf(
+  model: ServerReplayModel,
+  attempt: RecordedAttempt,
+  state: ReturnType<typeof attemptStateAt>,
+): { withdrawnCode?: string } {
+  if (state !== 'withdrawn' && state !== 'broken') return {}
+  const last = attempt.states.at(-1)?.from
+  const event = model.events.find(({ sequence }) => sequence === last)
+  return event?.type === 'request-withdrawn' || event?.type === 'request-failed'
+    ? { withdrawnCode: event.code }
+    : {}
+}
+
+/** Words the request line of an attempt. @example requestLineOf(model, attempt) // => 'GET /events' */
+function requestLineOf(
+  model: ServerReplayModel,
+  attempt: RecordedAttempt | undefined,
+): string {
+  const request = model.events.find(
+    ({ sequence }) => sequence === attempt?.opened.sequence,
+  )
+  return request?.type === 'request' ? `${request.method} ${request.path}` : ''
+}
+
+/**
+ * Words the request region of the selected moment. For a stop that several requests may have reached it names every one of them, numbers first, so a long path never pushes one out of the region.
+ * Called by {@link momentRegions}.
+ * @param model - The replay model.
+ * @param selected - The selected event.
+ * @param requestNumbers - The requests of the moment ({@link requestNumbersAt}).
+ * @returns The region; `undefined` for a history that opened no request.
+ * @example requestRegion(model, ambiguousStop, [1, 2])?.line // => 'Request 1 or 2: GET /events or POST /messages'
  */
 function requestRegion(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
+  requestNumbers: readonly number[],
 ): NodeServerApplicationView['request'] {
-  const opened = model.events.filter(
-    (event): event is Extract<ServerReplayEvent, { type: 'request' }> =>
-      event.type === 'request',
+  if (requestNumbers.length === 1)
+    return oneRequestRegion(model, selected, requestNumbers[0]!)
+  const lines = requestNumbers.map((requestNumber) =>
+    requestLineOf(
+      model,
+      latestAttemptOf(model.attempts, requestNumber, selected.sequence),
+    ),
   )
-  const request = opened.findLast(
-    (event) => event.sequence <= selected.sequence,
-  )
-  // Before the first request entry the request does not exist yet.
-  if (!request)
-    return opened.length
-      ? { line: NODE_SERVER_REPLAY_TEXT.noRequestYet, claim: '' }
-      : undefined
-  // The marks count only once the selected moment has reached them: a moment before the send mark or the withdrawal never shows that later outcome.
-  const sentMark = model.attempts.find(
-    (candidate) => candidate.attempt === request.attempt,
-  )?.sentSequence
-  const withdrawal = model.events.find(
-    (
-      event,
-    ): event is Extract<ServerReplayEvent, { type: 'request-withdrawn' }> =>
-      event.type === 'request-withdrawn' &&
-      event.attempt === request.attempt &&
-      event.sequence <= selected.sequence,
-  )
-  // The attempt's later withdrawal, wherever it lies: it is a mark the moment may not have reached yet.
-  const laterWithdrawal = model.events.some(
-    (event) =>
-      event.type === 'request-withdrawn' && event.attempt === request.attempt,
-  )
-  // A moment before the attempt's own send mark and before its withdrawal: the request is opening, neither sent nor refused. Only an attempt with neither mark (an interrupted history) reads unknown.
-  if (
-    (sentMark !== undefined || laterWithdrawal) &&
-    !(sentMark !== undefined && sentMark <= selected.sequence) &&
-    !withdrawal
-  )
-    return {
-      line: `${request.method} ${request.path}`,
-      claim: NODE_SERVER_REPLAY_TEXT.requestOpening,
-    }
   return {
-    line: `${request.method} ${request.path}`,
-    claim: describeServerRequestClaim({
-      sent: sentMark !== undefined && sentMark <= selected.sequence,
-      ...(withdrawal ? { withdrawnCode: withdrawal.code } : {}),
-    }),
+    line: `Request ${requestNumbers.join(' or ')}: ${lines.join(' or ')}`,
+    claim: NODE_SERVER_REPLAY_TEXT.oneOfSeveral,
   }
 }
 
+/** Words a request's place among several. @example requestPlace(model, 2) // => ' · request 2 of 2' */
+function requestPlace(model: ServerReplayModel, requestNumber: number): string {
+  return hasSeveralRequests(model)
+    ? ` · request ${requestNumber} of ${declaredRequestsOf(model).length}`
+    : ''
+}
+
 /**
- * Words the response region for the selected moment: before the terminal entry the pre-response line, at or after a response its status, content type and body, for a failed request its code, and for a history that ended with no answer its reason once the replay reaches the end.
+ * Words what a request met and carried beside its line: the other requests still open, and its declared headers.
+ * Called by {@link oneRequestRegion}.
+ * @param model - The replay model.
+ * @param selected - The selected event.
+ * @param requestNumber - The request of the moment.
+ * @returns The details, each behind ` · `; nothing for one plain request.
+ * @example requestDetails(model, selected, 2) // => ' · request 1 still open · accept-language: xx'
+ */
+function requestDetails(
+  model: ServerReplayModel,
+  selected: ServerReplayEvent,
+  requestNumber: number,
+): string {
+  const headers = declaredHeadersOf(model, requestNumber)
+  return `${openRequestsBeside(model, requestNumber, selected)}${headers === undefined ? '' : ` · ${headers}`}`
+}
+
+/**
+ * Words the answer of one request at the selected moment: before its headers the pre-response line, from then on its status, at or after its response also its body, for a failed request its code, and for a history that ended with no answer its reason once the replay reaches the end.
+ * Called by {@link responseRegion}.
  * @param model - The replay model.
  * @param selected - The selected event.
  * @param noResponseReason - The no-response reason of a history that ended with no answer, worded by the capture evaluator.
+ * @param requestNumber - The request of the moment; 1 in a replay of one.
  * @returns The region.
  */
-function responseRegion(
+function oneResponseRegion(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
   noResponseReason: string | undefined,
+  requestNumber: number,
 ): NonNullable<NodeServerApplicationView['response']> {
-  const { terminal } = model
+  const terminal = terminalOfRequest(model, requestNumber)
   // A history with no terminal entry reaches its end at its last event.
   const reached = terminal
     ? selected.sequence >= terminal.sequence
     : selected.sequence === model.events.at(-1)?.sequence
-  if (terminal?.type === 'response' && reached) {
-    const shownBytes = Buffer.byteLength(terminal.body)
-    // Only a read cut or the shown-body bound cuts a body; redaction, control stripping and the binary note shorten it without a cut.
-    const cut =
-      terminal.readCut || shownBytes > NODE_SERVER_RESPONSE_SHOWN_BYTES
-    return {
-      state: describeServerResponseState({ reached, response: terminal }),
-      ...(terminal.bodyBytes === 0
-        ? { note: NODE_SERVER_REPLAY_TEXT.emptyBody }
-        : { body: terminal.body }),
-      ...(cut && terminal.bodyBytes > 0
-        ? { note: `Body shown cut at ${shownBytes} bytes.` }
-        : {}),
-    }
-  }
+  if (terminal?.type === 'response' && reached)
+    return recordedResponseRegion(terminal)
+  const attempt = latestAttemptOf(
+    model.attempts,
+    requestNumber,
+    selected.sequence,
+  )
+  // The status is known from the headers on, long before the event that holds the body of a stream.
+  if (attempt?.head && attemptStateAt(attempt, selected.sequence) === 'headers')
+    return arrivingResponseRegion(attempt.head, terminal?.type === 'response')
   return {
     state: describeServerResponseState({
       reached,
       ...(terminal?.type === 'request-failed'
         ? { failureCode: terminal.code }
         : {}),
-      ...(noResponseReason ? { noResponseReason } : {}),
+      // In a history of several requests the reason may be another one's; the Study section lists every one with its request.
+      ...(noResponseReason && !hasSeveralRequests(model)
+        ? { noResponseReason }
+        : {}),
     }),
   }
 }
@@ -164,6 +247,95 @@ function describeDeclaredProgram(
   return header.declaredExample === undefined
     ? (header.declaredBin ?? header.declaredPackage ?? header.cwd)
     : `example ${header.declaredExample}`
+}
+
+/**
+ * Words a response between its headers and its end.
+ * Called by {@link oneResponseRegion}.
+ * @param head - Its status, type and headers.
+ * @param isBodyRecorded - Whether a later event holds what arrived.
+ * @returns The region.
+ * @example arrivingResponseRegion({ status: 200, contentType: 'text/event-stream' }, true).state // => 'Response 200 · text/event-stream · still open'
+ */
+function arrivingResponseRegion(
+  head: NonNullable<RecordedAttempt['head']>,
+  isBodyRecorded: boolean,
+): NonNullable<NodeServerApplicationView['response']> {
+  const headers = responseHeadersOf(head)
+  const body = isBodyRecorded
+    ? NODE_SERVER_REPLAY_TEXT.bodyStillArriving
+    : NODE_SERVER_REPLAY_TEXT.bodyNeverRecorded
+  return {
+    state: describeServerResponseState({
+      reached: true,
+      response: { ...head, stillOpen: true },
+    }),
+    note: headers === undefined ? body : `${headers} · ${body}`,
+  }
+}
+
+/**
+ * Words the response region of the selected moment. For a stop that several requests may have reached it says where each of them stood, and shows the body of none.
+ * Called by {@link momentRegions}.
+ * @param model - The replay model.
+ * @param selected - The selected event.
+ * @param noResponseReason - The no-response reason of a history that ended with no answer.
+ * @param requestNumbers - The requests of the moment.
+ * @returns The region.
+ * @example responseRegion(model, ambiguousStop, undefined, [1, 2]).state // => 'Request 1: Response 200 · text/event-stream · still open; request 2: No response recorded yet at this moment.'
+ */
+function responseRegion(
+  model: ServerReplayModel,
+  selected: ServerReplayEvent,
+  noResponseReason: string | undefined,
+  requestNumbers: readonly number[],
+): NonNullable<NodeServerApplicationView['response']> {
+  const regionOf = (requestNumber: number) =>
+    oneResponseRegion(model, selected, noResponseReason, requestNumber)
+  return requestNumbers.length === 1
+    ? regionOf(requestNumbers[0]!)
+    : {
+        state: listByRequest(
+          requestNumbers,
+          (requestNumber) => regionOf(requestNumber).state,
+        ),
+      }
+}
+
+/**
+ * Words the response region at or after a recorded response: its status and type, its body, its recorded headers and whether the body is whole.
+ * Called by {@link responseRegion}.
+ * @param terminal - The recorded response.
+ * @returns The region.
+ * @example recordedResponseRegion(stream).state // => 'Response 200 · text/event-stream · still open'
+ */
+function recordedResponseRegion(
+  terminal: Extract<ServerReplayEvent, { type: 'response' }>,
+): NonNullable<NodeServerApplicationView['response']> {
+  const shownBytes = Buffer.byteLength(terminal.body)
+  const stillOpen = isResponseStillOpen(terminal)
+  // Only a read cut or the shown-body bound cuts a body; redaction, control stripping and the binary note shorten it without a cut.
+  const cut = terminal.readCut || shownBytes > NODE_SERVER_RESPONSE_SHOWN_BYTES
+  const notes = [
+    responseHeadersOf(terminal),
+    ...(stillOpen
+      ? [
+          `The response had not ended when the run ended; ${terminal.bodyBytes} bytes had arrived.`,
+        ]
+      : terminal.bodyBytes === 0
+        ? [NODE_SERVER_REPLAY_TEXT.emptyBody]
+        : cut
+          ? [`Body shown cut at ${shownBytes} bytes.`]
+          : []),
+  ].filter((note) => note !== undefined)
+  return {
+    state: describeServerResponseState({
+      reached: true,
+      response: { ...terminal, stillOpen },
+    }),
+    ...(terminal.bodyBytes === 0 ? {} : { body: terminal.body }),
+    ...(notes.length === 0 ? {} : { note: notes.join(' · ') }),
+  }
 }
 
 /**
@@ -184,8 +356,30 @@ function describeDeclaredRun(header: ServerReplayModel['header']): string {
     case 'rust-bin':
       return stripTerminalControls(describeDeclaredProgram(header))
     case 'node-server':
-      return `${header.declaredRequest.method} ${stripTerminalControls(header.declaredRequest.path)}`
+      return describeDeclaredServerRun(header)
   }
+}
+
+/**
+ * Words a server run by its first request, how many more it declares and the variables its server started with.
+ * Called by {@link describeDeclaredRun}.
+ * @param header - The server history's header.
+ * @returns `GET /`, `GET / and 1 more`, `GET / · LIMIT=1`, free of terminal controls.
+ * @example describeDeclaredServerRun(header) // => 'GET /canvas and 1 more · LIMIT=1'
+ */
+function describeDeclaredServerRun(
+  header: Extract<ServerReplayModel['header'], { profile: 'node-server' }>,
+): string {
+  const { additionalRequests, env } = header.configuration
+  const variables = Object.entries(env ?? {}).map(
+    ([name, value]) => `${name}=${value}`,
+  )
+  return stripTerminalControls(
+    [
+      `${header.declaredRequest.method} ${header.declaredRequest.path}${additionalRequests ? ` and ${additionalRequests.length} more` : ''}`,
+      ...(variables.length === 0 ? [] : [variables.join(' ')]),
+    ].join(' · '),
+  )
 }
 
 /**
@@ -232,10 +426,11 @@ function momentRegions(
       response: endRegion(model, selected, endWords),
     }
   }
-  const request = requestRegion(model, selected)
+  const requestNumbers = requestNumbersAt(model, selected)
+  const request = requestRegion(model, selected, requestNumbers)
   return {
     ...(request ? { request } : {}),
-    response: responseRegion(model, selected, noResponseReason),
+    response: responseRegion(model, selected, noResponseReason, requestNumbers),
   }
 }
 

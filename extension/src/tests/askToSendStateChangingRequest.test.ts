@@ -365,3 +365,32 @@ test('the confirmation says unspecified content type for a typeless body and bou
   assert.ok((shown[1]?.detail ?? '').includes(`3 bytes of ${'x'.repeat(256)}.`))
   assert.ok(!(shown[1]?.detail ?? '').includes('x'.repeat(257)))
 })
+
+// protects=the learner confirms what goes out: which of several requests, its headers and the variables the server runs with, never the body; fails_when=one of them is missing, the body is shown, or the answer to one request counts for the next; no_claim=how the editor draws the modal
+test('the confirmation of one of several requests names its place, its headers and the variables of the server', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const ask = createStateChangingRequestAsker(show)
+  const question = {
+    runId: 'run-1',
+    method: 'POST',
+    path: '/orders',
+    contentType: 'application/json',
+    body: '{"card":"4242"}',
+    headers: { 'idempotency-key': 'order-1' },
+    env: { STREAM_LIMIT: '1' },
+  }
+  const { signal } = new AbortController()
+  // Act
+  await Promise.all([
+    ask({ ...question, place: { number: 1, count: 2 } }, signal),
+    ask({ ...question, place: { number: 2, count: 2 } }, signal),
+  ])
+  // Assert
+  assert.equal(shown.length, 2)
+  assert.match(
+    shown[1]?.detail ?? '',
+    /It is request 2 of the 2 this run declares\. It carries these headers: idempotency-key: order-1\. The request body is 15 bytes of application\/json\. The server was started with STREAM_LIMIT=1\./,
+  )
+  assert.equal(shown[1]?.detail.includes('4242'), false)
+})

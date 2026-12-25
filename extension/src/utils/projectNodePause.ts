@@ -26,6 +26,13 @@ export function projectNodePause(
         facts: capture.facts,
         unavailable: capture.unavailable,
         attribution: capture.attribution,
+        // A run with several requests says which one the stop belongs to, or which ones were out when nobody can tell.
+        ...(capture.requestNumber === undefined
+          ? {}
+          : { requestNumber: capture.requestNumber }),
+        ...(capture.openRequests === undefined
+          ? {}
+          : { openRequests: capture.openRequests }),
         capturedAtMs: capture.capturedAtMs,
       }
     : undefined

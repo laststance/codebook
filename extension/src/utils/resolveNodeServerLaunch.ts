@@ -33,6 +33,8 @@ export type ResolvedNodeServerLaunch = {
   libraryArguments?: readonly string[]
   /** A `node-server` run with a node or tsx loader only: the file URL of Codebook's request-context preload ({@link NODE_REQUEST_CONTEXT_PRELOAD}), imported before the tsx loader ({@link resolveNodeServerRunLaunch}). */
   requestContextPreload?: string
+  /** A `node-server` run that declares `env` only: the variables set beside the inherited ones, checked with the declaration ({@link devServerEnvProblem}). */
+  environment?: Readonly<Record<string, string>>
   /** `node-script` only: bounded CLI arguments appended verbatim after the verified entry file (`shell: false`). Never written to disk or the start journal. */
   scriptArgs?: readonly string[]
 }

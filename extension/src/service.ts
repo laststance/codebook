@@ -128,6 +128,7 @@ import {
 import type { NodeServerHistoryRecorder } from './nodeServerHistoryRecorder'
 import { nodeServerLearningMaterialContentSchema } from './nodeServerLearningSchemas'
 import { describeNodeServerProfile } from './nodeServerProfile'
+import type { NodeServerRequestDeclaration } from './nodeServerRequestSchemas'
 import {
   nodeTestConfigSchema,
   type NodeTestConfiguration,
@@ -283,6 +284,7 @@ import {
   describeTestRunGaps,
   reasonAfterGaps,
 } from './utils/describeTestRunGaps'
+import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
 import { boundedText, integerField } from './utils/eventFieldReaders'
 import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
 import {
@@ -320,6 +322,7 @@ import type { LldbRunFailureCode } from './utils/lldbRunWords'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
+import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
 import { namesLineNumber } from './utils/namesLineNumber'
 import { nextBashScriptState } from './utils/nextBashScriptState'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
@@ -327,6 +330,7 @@ import { nextNodeServerState } from './utils/nextNodeServerState'
 import { nextRustBinState } from './utils/nextRustBinState'
 import { nextRustTestState } from './utils/nextRustTestState'
 import { nextSwiftTestState } from './utils/nextSwiftTestState'
+import { nodeServerRequestRefusalOf } from './utils/nodeServerRequestRefusalOf'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
@@ -526,6 +530,12 @@ interface ExplanationReceipt {
   /** What each figure of the saved learning summary now shows, so that the chat checks its words against the recorded values. */
   explainers?: ReturnType<typeof drawnFigureOf>[]
 }
+/** One declared request of a node-server run with its place among the declared ones, from 1. */
+type DeclaredNodeServerRequest = {
+  request: NodeServerRequestDeclaration
+  number: number
+  count: number
+}
 /** What the service keeps of a node-server run beside the fields every run has. */
 interface NodeServerRecordState {
   run?: NodeServerRuntime
@@ -535,7 +545,7 @@ interface NodeServerRecordState {
     configurationHash: string
     descriptor: ConfiguredDescriptor
   }
-  /** The key of the request that went to the server; another key is refused as `REQUEST_ALREADY_SENT`. */
+  /** The key of the request that went to the server last; once no declared request is left, another key is refused as `REQUEST_ALREADY_SENT`. */
   sentKey?: string
   /** The request being confirmed by the learner or handed to the run, so a repeat of its key joins it and another key waits for it. */
   pendingRequest?: {
@@ -7224,14 +7234,21 @@ export class StudyService {
   }
 
   /**
-   * Releases a node-server run whose request ended (`responded` or `request-failed`) when the whole-run deadline passes, without an error; called by {@link StudyService.expireAtDeadline}.
+   * Releases a node-server run whose requests were all answered or failed when the whole-run deadline passes, without an error; an earlier request that still waits for its headers is on its way, whatever the last one reads. Called by {@link StudyService.expireAtDeadline}.
    * @param record - The run whose deadline passed.
    * @returns `true` when the run is such a server run (its release was started); `false` otherwise, so the deadline error applies.
    * @example this.endNodeServerAtDeadline(record) // => true for a responded server run
    */
   private endNodeServerAtDeadline(record: StudyRecord): boolean {
-    const state = record.nodeServer?.run?.view().state
-    if (state !== 'responded' && state !== 'request-failed') return false
+    const view = record.nodeServer?.run?.view()
+    if (view?.state !== 'responded' && view?.state !== 'request-failed')
+      return false
+    if (
+      view.requests?.some(
+        ({ state }) => state === 'prepared' || state === 'written',
+      )
+    )
+      return false
     void this.stopRecord(record).catch((error) => {
       this.failByRelease(record, error)
     })
@@ -9315,8 +9332,8 @@ export class StudyService {
   }
 
   /**
-   * Sends the declared request of a node-server run once: replays the receipt of a repeated key, refuses what the run's state refuses, asks the learner to confirm a POST, PUT, PATCH or DELETE (D6), then hands the key to the run.
-   * The refusals come in this order: the stored receipt of the same key and action (also after a lost response); `LEARNER_PAUSED`; `REQUEST_ALREADY_SENT` (another key once sent); `RUN_NOT_READY`.
+   * Sends the next declared request of a node-server run once: replays the receipt of a repeated key, refuses what the run's state refuses, asks the learner to confirm a POST, PUT, PATCH or DELETE (D6), then hands the key to the run.
+   * The refusals come in this order: the stored receipt of the same key and action (also after a lost response); `LEARNER_PAUSED`; `REQUEST_ALREADY_SENT` (another key once every declared request was sent); `RUN_NOT_READY`.
    * @param record - The node-server run.
    * @param input - The action as the tool received it.
    * @returns The receipt, once the run accepted the request; the original receipt for a repeat.
@@ -9355,41 +9372,25 @@ export class StudyService {
    * Refuses a node-server request the run's state does not admit, in the order the contract names them; called before the confirmation and again after the learner answered it, since the run can have changed meanwhile.
    * @param record - The node-server run.
    * @param action - The action the call named.
-   * @throws `LEARNER_PAUSED` while a pause Codebook does not own holds the server; `REQUEST_ALREADY_SENT` once a request went out; `RUN_NOT_READY` while the run is not `ready`, is ending or is past its deadline; `BUSY` for an action this profile does not offer.
+   * @throws `LEARNER_PAUSED` while a pause Codebook does not own holds the server; `REQUEST_ALREADY_SENT` once every declared request went out; `RUN_NOT_READY` while the run takes no request (not `ready`, or for a later one paused at a stop), is ending or is past its deadline; `BUSY` for an action this profile does not offer.
    * @example this.assertNodeServerRequestable(record, 'http-request')
    */
   private assertNodeServerRequestable(
     record: NodeServerStudyRecord,
     action: string,
   ): void {
-    const view = record.nodeServer.run?.view()
-    if (
-      view?.heldPause ||
-      view?.state === 'learner-paused' ||
-      view?.state === 'unattributed'
-    )
-      throw new StudyError(
-        'LEARNER_PAUSED',
-        'The server is paused by the learner in the native debugger, so no request is sent. Ask the learner to continue it there, then read the run.',
-      )
-    if (record.nodeServer.sentKey !== undefined || view?.request)
-      throw new StudyError(
-        'REQUEST_ALREADY_SENT',
-        'The declared request was already sent in this run. Read the run resource for its pause, response or failure; a new request needs a new run.',
-      )
-    if (
-      !record.prepared ||
-      record.stopping ||
-      record.stopped ||
-      record.error ||
-      record.cleanupError ||
-      this.now() >= record.deadlineAt ||
-      view?.state !== 'ready'
-    )
-      throw new StudyError(
-        'RUN_NOT_READY',
-        'The server run is not ready for its request. Read the run resource until its state is ready.',
-      )
+    const refusal = nodeServerRequestRefusalOf(record.nodeServer.run?.view(), {
+      hasSentKey: record.nodeServer.sentKey !== undefined,
+      acceptsInput: Boolean(
+        record.prepared &&
+        !record.stopping &&
+        !record.stopped &&
+        !record.error &&
+        !record.cleanupError &&
+        this.now() < record.deadlineAt,
+      ),
+    })
+    if (refusal) throw refusal
     if (action !== NODE_SERVER_ACTION)
       throw new StudyError(
         'BUSY',
@@ -9412,25 +9413,18 @@ export class StudyService {
     input: ActionInput,
     signature: string,
   ) {
-    const run = record.nodeServer.run
-    const declaration = record.nodeServer.prepared?.configuration.request
-    const signIn = record.nodeServer.prepared?.configuration.signIn
-    if (!run || !declaration)
-      throw new StudyError(
-        'RUN_NOT_READY',
-        'The server run does not exist yet.',
-      )
+    const { run, declared, signIn } = this.nextNodeServerRequest(record)
     // With signIn the sign-in POST creates a session, so the modal asks also for a GET.
     if (
       signIn ||
-      NODE_SERVER_STATE_CHANGING_METHODS.includes(declaration.method)
+      NODE_SERVER_STATE_CHANGING_METHODS.includes(declared.request.method)
     ) {
       let secret: string | undefined
       // The view reads awaiting-learner while the editor asks.
       if (signIn) run.setSignInAwaiting?.(true)
       record.nodeServer.isAsking = true
       try {
-        await this.confirmNodeServerRequest(record, declaration, signIn?.path)
+        await this.confirmNodeServerRequest(record, declared, signIn?.path)
         // The run can have stopped, failed or been paused while the learner read the modal.
         this.assertNodeServerRequestable(record, input.action)
         if (signIn) {
@@ -9449,6 +9443,8 @@ export class StudyService {
       operationId: randomUUID(),
       key: input.key,
       runUri: this.uri(record.id),
+      // A run with several requests says which one this key sent.
+      ...(declared.count === 1 ? {} : { requestNumber: declared.number }),
     }
     record.action = { signature, receipt }
     record.actions.set(input.key, record.action)
@@ -9456,17 +9452,53 @@ export class StudyService {
   }
 
   /**
+   * Finds the declared request the next `http-request` sends, with the run that sends it.
+   * Called by {@link StudyService.sendNodeServerRequest}.
+   * @param record - The node-server run.
+   * @returns The run, the request with its number and how many the run declares, and the run's sign-in.
+   * @throws `RUN_NOT_READY` before the run exists.
+   * @example this.nextNodeServerRequest(record).declared.number // => 2 after the first request was sent
+   */
+  private nextNodeServerRequest(record: NodeServerStudyRecord): {
+    run: NodeServerRuntime
+    declared: DeclaredNodeServerRequest
+    signIn: NodeServerConfiguration['signIn']
+  } {
+    const { run, prepared } = record.nodeServer
+    const configuration = prepared?.configuration
+    const requests = configuration
+      ? [configuration.request, ...(configuration.additionalRequests ?? [])]
+      : []
+    const number = run?.view().nextRequest?.number ?? 1
+    const request = requests[number - 1]
+    if (!run || !request)
+      throw new StudyError(
+        'RUN_NOT_READY',
+        'The server run does not exist yet.',
+      )
+    return {
+      run,
+      declared: { request, number, count: requests.length },
+      signIn: configuration?.signIn,
+    }
+  }
+
+  /**
    * Asks the learner, in the editor's native modal, whether to send a state-changing request; the chat AI cannot answer it (TD-6, D6).
    * @param record - The node-server run, whose cancellation closes the question and whose id keeps a modal another run left open from answering it.
-   * @param declaration - The declared request, of which the modal names the method and path; the whole declaration identifies the question.
+   * @param declared - The declared request with its place among the run's; the modal names its method, path and headers, and the whole declaration identifies the question.
    * @throws `PREREQUISITE_MISSING` when the editor has no such modal; `REQUEST_NOT_CONFIRMED` when the learner cancelled, dismissed it, or did not answer within {@link StudyService.confirmationTimeoutMs} (the run stays `ready`; asking again needs the same or a new key).
-   * @example await this.confirmNodeServerRequest(record, { method: 'POST', path: '/api/items' })
+   * @example await this.confirmNodeServerRequest(record, { request: { method: 'POST', path: '/api/items' }, number: 1, count: 1 })
    */
   private async confirmNodeServerRequest(
     record: StudyRecord,
-    declaration: NodeServerConfiguration['request'],
+    declared: DeclaredNodeServerRequest,
     signInPath?: string,
   ): Promise<void> {
+    const { request: declaration, number, count } = declared
+    const contentType = effectiveContentTypeOf(declaration)
+    const path = maskSecretQueryValues(declaration.path)
+    const env = record.nodeServer?.prepared?.configuration.env
     const confirm = this.environment.confirmStateChangingRequest
     if (!confirm)
       throw new StudyError(
@@ -9483,6 +9515,9 @@ export class StudyService {
         {
           runId: record.id,
           ...declaration,
+          ...(contentType === undefined ? {} : { contentType }),
+          ...(count === 1 ? {} : { place: { number, count } }),
+          ...(env === undefined ? {} : { env }),
           ...(signInPath === undefined ? {} : { signInPath }),
         },
         signal,
@@ -9492,8 +9527,8 @@ export class StudyService {
       throw new StudyError(
         'REQUEST_NOT_CONFIRMED',
         signInPath === undefined
-          ? `The learner did not confirm the ${declaration.method} ${declaration.path} request, so nothing was sent. The run stays ready.`
-          : `The learner did not confirm the sign-in with POST ${signInPath} and the ${declaration.method} ${declaration.path} request, so nothing was sent. The run stays ready.`,
+          ? `The learner did not confirm the ${declaration.method} ${path} request, so nothing was sent. The run stays ready.`
+          : `The learner did not confirm the sign-in with POST ${signInPath} and the ${declaration.method} ${path} request, so nothing was sent. The run stays ready.`,
         undefined,
         undefined,
         undefined,

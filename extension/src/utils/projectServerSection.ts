@@ -1,7 +1,7 @@
 import type { ServerReplayPresentation } from './adaptServerReplay'
 import type { ServerReplayEvent } from './buildServerReplayModel'
 import {
-  describeServerAnswer,
+  describeServerAnswers,
   describeServerPosition,
   describeServerStepAction,
   describeServerStudyStatus,
@@ -49,7 +49,7 @@ export function projectServerSection(
     ? { sameMomentStepIds: [] as string[] }
     : momentSteps(selected, learning, input.chosenStepId)
   const stops = model.events.filter((event) => event.type === 'stop')
-  const answer = describeServerAnswer(model.terminal, model.header.profile)
+  const answer = describeServerAnswers(model)
   return {
     status: statusLine(input, stops, answer),
     ...captureReasonLine(model.status, replay.captureReasons),

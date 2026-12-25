@@ -3,11 +3,15 @@ import { z } from 'zod'
 import {
   ASK_LEARNER_SECRET,
   CONFIGURED_OBSERVATION_LIMIT,
+  DEV_SERVER_ENV_LIMIT,
+  NODE_SERVER_REQUEST_LIMIT,
   NODE_SERVER_SIGN_IN_FIELD_LIMIT_CHARS,
   NODE_SERVER_SIGN_IN_FIELDS_MAX,
   NODE_SERVER_SIGN_IN_SECRET_FIELD_LIMIT_CHARS,
   REPOSITORY_CONFIG_LIMIT_BYTES,
+  SERVER_REQUESTS_API,
 } from './constants'
+import { environmentSchema } from './devServerDeclarationSchema'
 import {
   addNodeOptionsLoaderIssue,
   nodeEntrySchema,
@@ -17,16 +21,20 @@ import {
   withDefaultNodeLoader,
 } from './nodeLaunchSchemas'
 import { nodeOptionsSchema } from './nodeOptionsSchema'
+import {
+  nodeServerRequestSchema,
+  serverPathSchema,
+} from './nodeServerRequestSchemas'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
   nodeTestStopInspectionsSchema,
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
 } from './repositoryConfigSchemas'
+import { addEnvironmentIssues } from './utils/addEnvironmentIssues'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
-import { describeNodeServerRequestBodyIssues } from './utils/describeNodeServerRequestBodyIssues'
+import { devServerEnvProblem } from './utils/devServerEnvProblem'
 import { isSecretName } from './utils/isSecretName'
-import { nodeServerRequestPathProblem } from './utils/nodeServerRequestPathProblem'
 import { redactSecretText } from './utils/redactSecretText'
 
 /** The extra stops of a Node profile run, capped at the configured observation limit; shared with the node-script configuration. */
@@ -63,22 +71,6 @@ function addNodeRunConfigurationIssues(
       message: `expected a configuration of at most ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes.`,
     })
 }
-
-/** A path on the server, refused with the same words for the declared request and for `signIn`. */
-const serverPathSchema = z.string().superRefine((path, context) => {
-  const problem = nodeServerRequestPathProblem(path)
-  if (problem)
-    context.addIssue({
-      code: 'custom',
-      message: `expected a path on the server starting with "/", ${problem}.`,
-    })
-})
-
-const CONTENT_TYPES = [
-  'application/json',
-  'text/plain',
-  'application/x-www-form-urlencoded',
-] as const
 
 // The launch fields moved to nodeLaunchSchemas (shared with the `apiServer` declaration); the node-script configuration still imports them from here.
 export { nodeEntrySchema, nodePackageRootSchema, withDefaultNodeLoader }
@@ -191,30 +183,119 @@ function addSignInRequestIssue(
     })
 }
 
-const requestSchema = z
-  .strictObject({
-    method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], {
-      error: 'expected GET, POST, PUT, PATCH or DELETE.',
-    }),
-    path: serverPathSchema,
-    contentType: z
-      .enum(CONTENT_TYPES, {
-        error: `expected ${CONTENT_TYPES.join(', ')}.`,
-      })
-      .optional(),
-    body: z.string().optional(),
-  })
-  .superRefine((request, context) => {
-    for (const { field, message } of describeNodeServerRequestBodyIssues(
-      request,
-      CONTENT_TYPES,
-    ))
-      context.addIssue({ code: 'custom', path: [field], message })
-  })
+/** Which request of the run a stop belongs to, on the stop itself; only beside `additionalRequests`. */
+const afterRequestSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(NODE_SERVER_REQUEST_LIMIT)
+  .optional()
+  .describe(
+    `Optional (API ${SERVER_REQUESTS_API}), only beside additionalRequests: the number of the request this stop belongs to, from 1 (request) on. Work of another request passes it without a pause. Without it the stop pauses for every request.`,
+  )
+
+/** The extra stops of a node-server run: a node run's ({@link nodeAdditionalStopsSchema}), each with its optional request. */
+const serverAdditionalStopsSchema = z
+  .array(nodeTestStopSchema.extend({ afterRequest: afterRequestSchema }))
+  .max(
+    CONFIGURED_OBSERVATION_LIMIT - 1,
+    `expected at most ${CONFIGURED_OBSERVATION_LIMIT - 1} additional stops.`,
+  )
+  .optional()
 
 /**
- * Bounds one node-server run before anything is spawned: the repository's own server entry (run by node, optionally through the repository's tsx, or by the learner's Bun when declared), the port the server's own code listens on, one declared HTTP request, and the stops with their inspections.
- * No command, environment, port assignment or free node option can be declared: Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] --import <Codebook's request-context preload> [--import <the repository's tsx>] [--import <declared module>...] <entry>` ({@link nodeOptionsSchema}), or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` for `loader: "bun"`, in `packageRoot` and checks the declared port.
+ * Says why one variable of a node-server run's `env` is refused: the rules of a dev server's ({@link devServerEnvProblem}), and a `PORT` that contradicts the declared port.
+ * Called for each variable by the refinement of {@link nodeServerConfigSchema}.
+ * @param port - The declared port, which Codebook checks and sends to.
+ * @returns A function from the variable to its refusal sentence, or `undefined`.
+ * @example serverEnvProblem(4100)('PORT', '4200') // => 'expected 4100, the declared port: Codebook sends its requests there.'
+ */
+function serverEnvProblem(
+  port: number,
+): (name: string, value: string) => string | undefined {
+  return (name, value) =>
+    name === 'PORT' && value !== String(port)
+      ? `expected ${port}, the declared port: Codebook sends its requests there.`
+      : devServerEnvProblem(name, value, 'keeps')
+}
+
+/** The stops of a declaration, with the request each may name. */
+type StopRequests = {
+  additionalRequests?: readonly unknown[]
+  source: { afterRequest?: number }
+  additionalStops?: readonly { afterRequest?: number }[]
+}
+
+/**
+ * Adds the issue of a run that declares several requests and `signIn`: the session's masking and its held output belong to one declared request.
+ * Called by the refinement of {@link nodeServerConfigSchema}.
+ * @param configuration - The parsed declaration.
+ * @param context - The refinement context that receives the issue at `additionalRequests`.
+ * @example addSignInWithRequestsIssue({ signIn, additionalRequests: [second] }, context) // adds an issue at ['additionalRequests']
+ */
+function addSignInWithRequestsIssue(
+  configuration: { signIn?: unknown; additionalRequests?: readonly unknown[] },
+  context: z.RefinementCtx,
+): void {
+  if (
+    configuration.signIn === undefined ||
+    configuration.additionalRequests === undefined
+  )
+    return
+  context.addIssue({
+    code: 'custom',
+    path: ['additionalRequests'],
+    message:
+      'expected no additionalRequests beside signIn: a run that signs in sends one declared request. Start one run for each request.',
+  })
+}
+
+/**
+ * Adds an issue for each stop that names a request the run does not declare; the stop of a run with one request belongs to that request already.
+ * Called by the refinement of {@link nodeServerConfigSchema}.
+ * @param configuration - The parsed declaration.
+ * @param context - The refinement context that receives the issues at `source.afterRequest` and `additionalStops[n].afterRequest`.
+ * @example addAfterRequestIssues({ source: { afterRequest: 3 }, additionalRequests: [second] }, context) // adds an issue at ['source', 'afterRequest']
+ */
+function addAfterRequestIssues(
+  configuration: StopRequests,
+  context: z.RefinementCtx,
+): void {
+  const requestCount = 1 + (configuration.additionalRequests?.length ?? 0)
+  const message =
+    requestCount === 1
+      ? 'expected afterRequest only beside additionalRequests.'
+      : `expected a request from 1 to ${requestCount}.`
+  for (const { path, afterRequest } of namedRequestsOf(configuration))
+    if (requestCount === 1 || afterRequest > requestCount)
+      context.addIssue({
+        code: 'custom',
+        path: [...path, 'afterRequest'],
+        message,
+      })
+}
+
+/** Lists the stops that name a request, each with its place in the declaration. Called by {@link addAfterRequestIssues}. */
+function namedRequestsOf(
+  configuration: StopRequests,
+): { path: (string | number)[]; afterRequest: number }[] {
+  const stops = [
+    { path: ['source'], stop: configuration.source },
+    ...(configuration.additionalStops ?? []).map((stop, index) => ({
+      path: ['additionalStops', index],
+      stop,
+    })),
+  ]
+  return stops.flatMap(({ path, stop }) =>
+    stop.afterRequest === undefined
+      ? []
+      : [{ path, afterRequest: stop.afterRequest }],
+  )
+}
+
+/**
+ * Bounds one node-server run before anything is spawned: the repository's own server entry (run by node, optionally through the repository's tsx, or by the learner's Bun when declared), the port the server's own code listens on, the declared HTTP requests (one, or up to eight), and the stops with their inspections.
+ * No command, port assignment or free node option can be declared, and of the environment only plain variables (`env`, API 1.70): Codebook starts only `node --require <Codebook's baseline switch> [declared flags and conditions] --import <Codebook's request-context preload> [--import <the repository's tsx>] [--import <declared module>...] <entry>` ({@link nodeOptionsSchema}), or `bun --no-install --preload <Codebook's inspector bootstrap> <entry>` for `loader: "bun"`, in `packageRoot` and checks the declared port.
  * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); a TypeScript entry declared with `node` runs on Node's own type stripping or a declared import, and `bun` is used only when declared.
  * Parsed by the node-server start; its issues are worded by {@link describeNodeServerConfigurationIssues}.
  * @example
@@ -232,20 +313,45 @@ export const nodeServerConfigSchema = z
     ),
     loader: nodeServerLoaderSchema,
     nodeOptions: nodeOptionsSchema.optional(),
+    env: environmentSchema
+      .optional()
+      .describe(
+        `Optional (API ${SERVER_REQUESTS_API}): environment variables for the server, as the learner would write them before its command (LIMIT=1 node server.js): 1 to ${DEV_SERVER_ENV_LIMIT} plain names and values, for a state the question needs. No secret (this configuration is saved), and none that Codebook keeps itself (HOST, PATH, HOME) or that loads code (NODE_OPTIONS). PORT only with the declared port.`,
+      ),
     port: nodeServerPortSchema,
-    request: requestSchema,
+    request: nodeServerRequestSchema,
+    additionalRequests: z
+      .array(nodeServerRequestSchema)
+      .min(1, 'expected at least one more request, or no additionalRequests.')
+      .max(
+        NODE_SERVER_REQUEST_LIMIT - 1,
+        `expected at most ${NODE_SERVER_REQUEST_LIMIT - 1} additional requests.`,
+      )
+      .optional()
+      .describe(
+        `Optional (API ${SERVER_REQUESTS_API}): the requests after request, at most ${NODE_SERVER_REQUEST_LIMIT - 1}, for a question that needs a second one (a full server, a repeated key, a message to an open stream). Each is sent by its own codebook_action, in this order; the next may be sent while an earlier one is still open.`,
+      ),
     signIn: signInSchema
       .optional()
       .describe(
         'Optional (API 1.31): one sign-in request sent before the declared request; its session cookie is kept in memory and sent with the declared request.',
       ),
-    source: repositorySourceStopSchema,
+    source: repositorySourceStopSchema.extend({
+      afterRequest: afterRequestSchema,
+    }),
     inspections: nodeTestStopInspectionsSchema,
-    additionalStops: nodeAdditionalStopsSchema,
+    additionalStops: serverAdditionalStopsSchema,
   })
   .superRefine((configuration, context) => {
     addNodeRunConfigurationIssues(configuration, context)
     addSignInRequestIssue(configuration, context)
+    addEnvironmentIssues(
+      configuration.env,
+      serverEnvProblem(configuration.port),
+      context,
+    )
+    addSignInWithRequestsIssue(configuration, context)
+    addAfterRequestIssues(configuration, context)
   })
   .transform(withDefaultNodeLoader)
 

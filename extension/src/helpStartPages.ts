@@ -2,6 +2,7 @@ import {
   DEV_SERVER_LOOK_UP,
   REPOSITORY_BROWSER_PROFILE,
   RUST_CARGO_OPTIONS_API,
+  SERVER_REQUESTS_API,
   START_OPTIONS_API,
 } from './constants'
 
@@ -58,6 +59,9 @@ const NODE_INSPECTION_RULE =
 function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
   return `When the project's own command gives Node options before the file (--import, --conditions, another flag) or starts a .ts file with plain node, read codebook://help/${profile}/nodeOptions: nodeOptions, and loader "node", say the same here (API ${START_OPTIONS_API}).`
 }
+
+/** Makes a chat look for the fields that let one run show what a plain request cannot; the section holds their rules. */
+const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), on a variable the server reads (a limit), or on a second request while the first is open (a full server, a stream), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}): read codebook://help/node-server/requests first.`
 
 /** The same for a test of Node's own runner, in few words: the first page of the node-test help has little room left. */
 const TEST_NODE_OPTIONS_LOOK_UP =
@@ -125,7 +129,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'node-server': {
     chooseWhen:
-      "One request to this repository's own Node or Bun HTTP server, asked with no screen.",
+      "One request to this repository's own Node or Bun HTTP server, or several, asked with no screen.",
     example: 'samples.minimalGet',
     exampleChanges:
       'This one is for Node. For a server that Bun runs add loader: "bun" (section bun).',
@@ -135,6 +139,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'supportedShape', beginning: 'The entry is a' },
       { from: 'supportedShape', beginning: 'No watch mode' },
       nodeOptionsLookUp('node-server'),
+      SERVER_REQUESTS_LOOK_UP,
       NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
@@ -434,7 +439,9 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   recovery: 'what to do after a failure',
   refusals: 'what refuses a start, and the fix',
   replay: 'what the learner replays',
-  request: 'the one request of a run',
+  request: 'the declared request',
+  requests:
+    'request headers, variables, a second request, a response that stays open',
   resultFields: 'the observed result',
   results: 'passed, failed or stopped by a signal',
   retainedFormats: 'saved studies of older versions',

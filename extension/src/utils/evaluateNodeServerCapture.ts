@@ -13,6 +13,11 @@ import type {
 
 import { cutSealReasonPath } from './cutSealReasonPath'
 import { isPresentableServerStop } from './isPresentableServerStop'
+import {
+  attemptStateAt,
+  latestAttemptOf,
+  readRequestAttempts,
+} from './readRequestAttempts'
 
 /** The codes of the reasons every node run profile shares for stops, snapshots, sources, values, appends, size, capture budget and output; a profile names its own so its history never shows another profile's codes. */
 type NodeRunSharedReasonCodes = Readonly<
@@ -66,6 +71,58 @@ function describeExit(
   return end.exitCode === undefined || end.exitCode === null
     ? 'exit code unknown'
     : `exit code ${end.exitCode}`
+}
+
+/**
+ * The reasons the declared requests of a history lack their answers: for one request the reason of {@link noResponseReason}, for several one reason per request that was not sent or has no response, naming it.
+ * Called by {@link evaluateNodeServerCapture}. A response that was still open is a recorded answer: a stream has no end to wait for.
+ * @param configuration - The history's declaration.
+ * @param entries - The journal's entries.
+ * @param interrupted - Whether the recording stopped without a seal.
+ * @returns The reasons in the order of the declaration.
+ * @example answerReasons(configuration, entries, false)[0]?.text // => 'Request 2 (GET /): No response was recorded: the request failed with REQUEST_TIMEOUT.'
+ */
+function answerReasons(
+  configuration: NodeServerHistoryHeader['configuration'],
+  entries: readonly NodeServerHistoryEntry[],
+  interrupted: boolean,
+): NodeServerSealReason[] {
+  const { request, additionalRequests } = configuration
+  if (additionalRequests === undefined) {
+    const reason = noResponseReason(entries, interrupted)
+    return reason ? [reason] : []
+  }
+  const attempts = readRequestAttempts(entries)
+  return [request, ...additionalRequests].flatMap((declared, index) => {
+    const number = index + 1
+    const name = `Request ${number} (${declared.method} ${declared.path})`
+    // An entry that names another request says nothing about this one.
+    const own = entries.filter(
+      (entry) =>
+        !('requestNumber' in entry) ||
+        entry.requestNumber === undefined ||
+        entry.requestNumber === number,
+    )
+    const state = attemptStateAt(latestAttemptOf(attempts, number))
+    if (state === undefined || state === 'prepared' || state === 'withdrawn')
+      return [
+        {
+          code: CODES.requestNotSent,
+          params: { request: number },
+          text: `${name} was not sent.`,
+        },
+      ]
+    const reason = noResponseReason(own, interrupted)
+    return reason
+      ? [
+          {
+            ...reason,
+            params: { ...reason.params, request: number },
+            text: `${name}: ${reason.text}`,
+          },
+        ]
+      : []
+  })
 }
 
 /** The "No response was recorded" reason of a history with no terminal entry, or the request-failure one. */
@@ -245,11 +302,13 @@ export function evaluateNodeServerCapture(
   facts: NodeServerCaptureFacts = {},
 ): NodeServerSealReason[] {
   const reasons: NodeServerSealReason[] = []
-  const noResponse = noResponseReason(
-    entries,
-    facts.interrupted === true && !facts.appendFailure,
+  reasons.push(
+    ...answerReasons(
+      header.configuration,
+      entries,
+      facts.interrupted === true && !facts.appendFailure,
+    ),
   )
-  if (noResponse) reasons.push(noResponse)
   const stops = entries.filter((entry) => entry.type === 'stop')
   reasons.push(
     ...unreachedStopReasons(header, stops, stopNotReachedReason),

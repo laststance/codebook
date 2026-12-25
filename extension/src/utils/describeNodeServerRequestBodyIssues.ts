@@ -8,19 +8,21 @@ const METHODS_WITHOUT_BODY = ['GET', 'DELETE']
 
 /**
  * Lists what a declared node-server request breaks of the body rules: a body rides only on a method that carries one, always with its content type, within {@link NODE_SERVER_REQUEST_BODY_LIMIT_BYTES} of UTF-8; a content type alone describes nothing.
- * Called by the request schema's refinement in `nodeServerConfigSchemas.ts`, which adds each issue at its field.
+ * Called by the refinement of {@link nodeServerRequestSchema}, which adds each issue at its field.
  * @param request - The declared method, content type and body.
+ * @param sentContentType - The content type the request sends, as `contentType` or as a header ({@link effectiveContentTypeOf}).
  * @param contentTypes - The content types a body may declare, named when the body has none.
  * @returns
  * - The issues in the order the request schema reports them (method, content type, size)
  * - An empty list when the body rules hold
  * @example
- * describeNodeServerRequestBodyIssues({ method: 'GET', body: '{}' }, ['application/json'])
+ * describeNodeServerRequestBodyIssues({ method: 'GET', body: '{}' }, undefined, ['application/json'])
  * // => [{ field: 'body', message: 'expected no body for GET.' }, { field: 'contentType', message: "expected the body's content type: application/json." }]
- * describeNodeServerRequestBodyIssues({ method: 'POST', contentType: 'application/json', body: '{}' }, ['application/json']) // => []
+ * describeNodeServerRequestBodyIssues({ method: 'POST', contentType: 'application/json', body: '{}' }, 'application/json', ['application/json']) // => []
  */
 export function describeNodeServerRequestBodyIssues(
   request: { method: string; contentType?: string; body?: string },
+  sentContentType: string | undefined,
   contentTypes: readonly string[],
 ): RequestBodyIssue[] {
   const { body } = request
@@ -43,7 +45,7 @@ export function describeNodeServerRequestBodyIssues(
       },
     },
     {
-      broken: request.contentType === undefined,
+      broken: sentContentType === undefined,
       issue: {
         field: 'contentType',
         message: `expected the body's content type: ${contentTypes.join(', ')}.`,
