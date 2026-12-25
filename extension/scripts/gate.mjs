@@ -223,17 +223,19 @@ function checkEnvironment() {
 export async function runCommand(command, logPath, silenceMs) {
   const log = createWriteStream(logPath)
   const code = await new Promise((settle) => {
-    const child = spawn(command.file, command.args, {
-      cwd: command.cwd,
-      env: checkEnvironment(),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    let child
     const endTree = () =>
       endProcessTree(child, {
         platform: process.platform,
         environment: process.env,
       })
+    // Registered before the check starts, so a signal right after the start cannot end the gate alone and leave the check running.
     const releaseSignalEnd = endChildrenOnSignal(endTree)
+    child = spawn(command.file, command.args, {
+      cwd: command.cwd,
+      env: checkEnvironment(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let wasSilent = false
     const silence = createResettingTimer(silenceMs, () => {
       wasSilent = true

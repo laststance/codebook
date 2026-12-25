@@ -2524,6 +2524,69 @@ test(
   },
 )
 
+// Value: protects=the machine of whoever ends a pre-gate lane right after its build started, on a busy host that stops the runner between the start of the build and its next line: the runner ends the build's tree and exits with 143; fails_when=the runner takes its signal handlers only after it started the build, so the signal ends the runner alone (signal SIGTERM, no exit code) and the build stays running; why_new=the same failure of the Windows test above under a host load of 50 (Issue 407: `buildGone: false`, `signal: SIGTERM`); seam=runBuildWithLimit in a fresh process whose `spawn` holds the thread after the start until the signal was sent; no_claim=how long a real host stops the runner there
+test(
+  'a runner that gets SIGTERM before it goes on after the start of its build ends the build and exits with 143',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const scriptDirectory = await mkdtemp(
+      join(tmpdir(), 'codebook-signal-at-start-'),
+    )
+    removeAfterProcessEnds(context, scriptDirectory)
+    const buildPidFile = join(scriptDirectory, 'build.pid')
+    const signalledFile = join(scriptDirectory, 'signalled')
+    endProcessesAfter(context, () => readNotedPids(buildPidFile))
+    const scriptPath = join(scriptDirectory, 'runner.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import childProcess from 'node:child_process'",
+        "import { existsSync } from 'node:fs'",
+        "import { syncBuiltinESMExports } from 'node:module'",
+        "import { tmpdir } from 'node:os'",
+        'const { spawn } = childProcess',
+        'childProcess.spawn = (...start) => {',
+        '  childProcess.spawn = spawn',
+        '  syncBuiltinESMExports()',
+        '  const build = spawn(...start)',
+        '  // The thread stands still, as on a busy host, until the test has sent its signal (30 s at most).',
+        '  const nap = new Int32Array(new SharedArrayBuffer(4))',
+        `  for (let naps = 0; naps < 600 && !existsSync(${JSON.stringify(signalledFile)}); naps += 1) Atomics.wait(nap, 0, 0, 50)`,
+        '  return build',
+        '}',
+        'syncBuiltinESMExports()',
+        `const { runBuildWithLimit } = await import(${JSON.stringify(pathToFileURL(join(fileURLToPath(new URL('../', import.meta.url)), 'utils/runBuildWithLimit.mjs')).href)})`,
+        `const build = await runBuildWithLimit({ command: process.execPath, args: ['-e', ${JSON.stringify(SIGTERM_IGNORING_BUILD_SOURCE)}, ${JSON.stringify(buildPidFile)}], cwd: tmpdir(), timeoutMs: 600_000 })`,
+        'process.exit(build.status ?? 1)',
+      ].join('\n'),
+    )
+    const runner = spawn(process.execPath, [scriptPath], { stdio: 'ignore' })
+    context.after(() => runner.kill('SIGKILL'))
+    const ended = new Promise((resolve) =>
+      runner.on('close', (code, signal) => resolve({ code, signal })),
+    )
+    const buildPid = await waitForProcessId(buildPidFile, 20_000)
+    killAfter(context, buildPid)
+
+    // Act
+    runner.kill('SIGTERM')
+    await writeFile(signalledFile, '')
+    const { code, signal } = await ended
+
+    // Assert
+    assert.deepEqual(
+      {
+        buildStarted: buildPid !== undefined,
+        code,
+        signal,
+        buildGone: await waitUntilGone(buildPid, 5_000),
+      },
+      { buildStarted: true, code: 143, signal: null, buildGone: true },
+    )
+  },
+)
+
 // Value: protects=the Windows lane from a build that survives a `taskkill` that fails or hangs: at the limit the build that ignores SIGTERM is killed by the forced step after the grace, and a `taskkill` that hangs is started a second time; fails_when=the forced step is missing or runs before the grace, or a hanging `taskkill` is started once only; why_new=Cycle 0048 task 151 (Testing: the forced step after a `taskkill` that fails or hangs had no test for the build); seam=runBuildWithLimit in the test process with `platform` set to win32, `SystemRoot` set to a folder with a stand-in System32/taskkill.exe that hangs or fails, and a build that ignores SIGTERM; no_claim=the real taskkill.exe and a Windows process tree (no Windows process is started)
 test(
   'on Windows a build that ignores SIGTERM is killed by the forced step at its limit when taskkill fails or hangs',
