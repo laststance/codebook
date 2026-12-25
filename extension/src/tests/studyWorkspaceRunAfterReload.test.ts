@@ -5,6 +5,7 @@ import { REPLAY_PANEL_CLAIM_KEY } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
+import { addNodeTestRun } from './utils/addNodeTestRun'
 import { startRunOutput } from './utils/startRunOutput'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
@@ -141,3 +142,63 @@ for (const when of [
       await harness.close()
     }
   })
+
+// protects=the bottom panel says "Runtime — preparing" with Return to current pause, Continue inspected pause and Stop through the whole run and long after its end (seen natively in Devin Desktop); fails_when=only an open Study is told how the run goes on.
+test('a bottom panel the learner has open follows a run without a page while no Study is open', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    await harness.reader.close()
+    await showPanel(harness)
+    const run = addNodeTestRun(harness.service, 'preparing')
+    const shown: unknown[] = []
+    const readPanel = async (): Promise<void> => {
+      await readerSeams(harness).refresh()
+      const panel = harness.playbackPanelMessages.at(-1)
+      shown.push([panel?.liveState, panel?.liveRunHasNoPage])
+    }
+
+    // Act
+    await readPanel()
+    run.nodePhase = 'paused'
+    await readPanel()
+    run.nodePhase = 'completed'
+    await readPanel()
+    run.stopped = true
+    await readPanel()
+
+    // Assert
+    assert.deepEqual(shown, [
+      ['preparing', true],
+      ['paused', true],
+      ['completed', true],
+      ['stopped', undefined],
+    ])
+    assert.equal(harness.reader.presentationState().state, 'closed')
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the refresh of a closed Study builds its whole message four times a second for a panel nobody sees.
+test('a hidden bottom panel is told nothing of a run', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    await harness.reader.close()
+    await showPanel(harness)
+    await harness.editor.commands.executeCommand('workbench.action.closePanel')
+    const messagesBefore = harness.playbackPanelMessages.length
+
+    // Act
+    addNodeTestRun(harness.service, 'paused')
+    await readerSeams(harness).refresh()
+
+    // Assert
+    assert.equal(harness.playbackPanelMessages.length, messagesBefore)
+  } finally {
+    await harness.close()
+  }
+})

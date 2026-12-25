@@ -1026,6 +1026,20 @@ function shownLiveState(
   return record?.stopped ? 'stopped' : live?.state
 }
 
+/**
+ * Marks a current run that has no page: a test, a script, a server, a program or an extension; read by {@link StudyWorkspace.message}, whose panes offer no pause of it.
+ * @param record - The current run, if any.
+ * @returns The mark until the run is released, else no field.
+ * @example runWithoutPageField({ stopped: false, profile: 'bash-script' }) // => { liveRunHasNoPage: true }
+ */
+function runWithoutPageField(
+  record: Pick<StudyRecord, 'stopped' | 'profile'> | undefined,
+): Pick<StudyViewMessage, 'liveRunHasNoPage'> {
+  return !record?.stopped && isNodeHistoryProfile(record?.profile)
+    ? { liveRunHasNoPage: true }
+    : {}
+}
+
 /** Owns the retained learner reader while {@link StudyService} owns execution; activation constructs it before MCP-first runs. @example await workspace.open() */
 export class StudyWorkspace {
   private service?: StudyService
@@ -11133,18 +11147,31 @@ export class StudyWorkspace {
   /**
    * Says what a refresh does with the reader once its projections are current; read by {@link refresh} at the end of each attempt.
    * A selected test replay owns its source, Application view and debugger, so the refresh only publishes its catalog and status (EN9). Playback owns recorded source presentation and the returned Wiki keeps its place, so background checkpoints render the selection only when neither does. Nothing else draws a test run's Save learning replay item while the reader shows nothing of the run (the Study pane never opened is the usual state of a chat-driven test run), so the refresh draws that item then.
-   * @returns `render` to render the selection, `publish` to publish the selected test replay's catalog and status, `save-item` to draw a test run's status bar item alone, `none` otherwise.
+   * @returns `render` to render the selection, `publish` to publish the selected test replay's catalog and status or a run's state to a bottom panel without a Study, `save-item` to draw a test run's status bar item alone, `none` otherwise.
    * @example this.refreshPresentation() // => 'save-item' during a test run whose Study pane is closed
    */
   private refreshPresentation(): 'render' | 'publish' | 'save-item' | 'none' {
-    const shown =
-      this.opened && !this.closing ? this.openReaderPresentation() : undefined
+    const shown = this.closing
+      ? undefined
+      : this.opened
+        ? this.openReaderPresentation()
+        : this.panelPresentation()
     if (shown) return shown
     const profile = this.currentRecord()?.profile
     // A run whose profile owns its Save keeps its status item current while no Study is shown.
     return profile !== undefined && this.profileSaves.has(profile)
       ? 'save-item'
       : 'none'
+  }
+
+  /**
+   * Says what a refresh does for the bottom panel while no Study is open; read by {@link refreshPresentation}.
+   * The panel can stand open where the learner put it: it is told how the run goes on, or it kept the run's first state and its controls after the end.
+   * @returns `publish` for a visible panel, else `undefined`.
+   * @example this.panelPresentation() // => 'publish' during a Bash script beside an open panel
+   */
+  private panelPresentation(): 'publish' | undefined {
+    return this.moments?.visible ? 'publish' : undefined
   }
 
   /**
@@ -13800,6 +13827,7 @@ export class StudyWorkspace {
           : playbackRecording,
       },
       liveState: shownLiveState(record, live),
+      ...runWithoutPageField(record),
       deadlineAt: live?.deadlineAt,
       busy: this.busy !== undefined,
       saving: this.saving,

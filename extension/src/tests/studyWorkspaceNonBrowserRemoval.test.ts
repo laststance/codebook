@@ -21,6 +21,7 @@ import {
   saveOneStopNodeHistory,
   workspaceHarness,
 } from './studyWorkspaceHarness'
+import { addNodeTestRun } from './utils/addNodeTestRun'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
 import { nodeServerHistoryHeader } from './utils/nodeServerHistoryFixture'
@@ -2151,35 +2152,13 @@ for (const [state, nodePhase, isDeleted] of [
     try {
       const runId = randomUUID(),
         studyId = `${harness.service.instanceId}_${runId}`
-      const header = await saveTwoStopNodeHistory(
+      await saveTwoStopNodeHistory(
         harness.service.nodeHistoryStore!,
         undefined,
         false,
         studyId,
       )
-      const record: Parameters<typeof harness.service.state>[0] = {
-        id: runId,
-        profile: 'node-test',
-        key: 'run',
-        instanceId: harness.service.instanceId,
-        configuration: header.configuration,
-        signature: 'sig',
-        createdAt: 1,
-        deadlineAt: 999_999,
-        cancellation: new AbortController(),
-        prepared: true,
-        preparation: Promise.resolve(),
-        stopping: false,
-        stopped: false,
-        nodePhase,
-        nodeHistoryStatus: 'complete',
-        actions: new Map(),
-        explanations: new Map(),
-        explanationKeys: new Map(),
-        sourceReveals: new Set(),
-        placeGuards: new Map(),
-      }
-      harness.service.records.set(runId, record)
+      const record = addNodeTestRun(harness.service, nodePhase, runId)
       readerSeams(harness).stopOwnTimer()
       harness.answerWarningDialogs(async ([confirm]) => confirm)
 

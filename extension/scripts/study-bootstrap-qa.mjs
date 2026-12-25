@@ -7985,6 +7985,33 @@ async function check(page, options, collected) {
       focusInReplacedPaneWithFocus === 'overview-tab',
   })
 
+  // protects=the bottom panel offers Return to current pause, Continue inspected pause and Stop of a script that is over (seen natively in Devin Desktop), or takes Stop from one that goes on.
+  // Arrange: the bottom panel's pane without a Study's replay, open during a script's run.
+  await openPane('moments', { width: 1200, height: 400 })
+  for (const [liveState, status, shown] of [
+    ['preparing', 'Runtime — preparing', 'stop'],
+    ['paused', 'Runtime — paused', 'stop'],
+    ['ended', 'Runtime — ended', ''],
+    ['failed', 'Runtime — failed', ''],
+    ['stopped', '', ''],
+  ]) {
+    // Act
+    await publish({ ...options.message, liveState, liveRunHasNoPage: true })
+    const strip = await page.evaluate(() => ({
+      status: document.getElementById('runtime').textContent,
+      shown: Array.from(document.querySelectorAll('.live-strip [data-action]'))
+        .filter((control) => control.checkVisibility())
+        .map((control) => control.dataset.action)
+        .join(),
+    }))
+    // Assert
+    cases.push({
+      name: `in the bottom panel, a run without a page that reads ${liveState} ${shown ? 'offers its Stop alone' : 'offers no control'}`,
+      actual: strip,
+      passed: strip.status === status && strip.shown === shown,
+    })
+  }
+
   // Arrange: the bottom panel's pane, which has no content tabs: a focus that loses its control goes to Play while the transport is shown, else to the first control the pane shows.
   await openPane('moments', { width: 1200, height: 400 })
   await publish(options.message)
@@ -11625,11 +11652,18 @@ async function check(page, options, collected) {
           }))
         const run = {
           liveTitle: 'scripts/count',
+          liveRunHasNoPage: true,
           deadlineAt: '2026-12-25T10:00:00.000Z',
         }
-        for (const [family, replayAt] of [
-          ['test', (extra) => regionTwoAt(2, extra)],
-          ['browser', browserReplayAt],
+        // A script has no pause to return to, so Return to current pause stands only where it leaves the replay.
+        for (const [family, replayAt, controlsBeside, words] of [
+          [
+            'test',
+            (extra) => regionTwoAt(2, extra),
+            'return-current,stop',
+            'Return to current pause and Stop',
+          ],
+          ['browser', browserReplayAt, 'stop', 'Stop alone'],
         ]) {
           for (const liveState of ['ended', 'failed', 'completed', 'stopped']) {
             // Act
@@ -11649,12 +11683,12 @@ async function check(page, options, collected) {
           const beside = await liveControls()
           // Assert
           cases.push({
-            name: `a ${family} replay’s summary beside a run that goes on names it and offers Return to current pause and Stop, not Continue`,
+            name: `a ${family} replay’s summary beside a script that goes on names it and offers ${words}, not Continue`,
             actual: beside,
             passed:
               beside.height > 0 &&
               beside.status === 'scripts/count — paused' &&
-              beside.shown.join() === 'return-current,stop',
+              beside.shown.join() === controlsBeside,
           })
         }
         await publish(regionTwoAt(2))

@@ -105,6 +105,8 @@ export interface StudyViewMessage {
     >
   }
   liveState?: string
+  /** Set while this window's run has no page (a test, a script, a server, a program, an extension): no pause of it can be inspected or continued here, and Stop acts only while it goes on. */
+  liveRunHasNoPage?: true
   deadlineAt?: string
   busy: boolean
   saving: boolean
@@ -5020,6 +5022,20 @@ function studyClient(
     !isReplayInBottomPanel(message) &&
     !(replayFamilyOf(message) && isLiveRunOver(message))
   /**
+   * Shows of the live strip's controls those that can act on the run; called on every Study message.
+   * A recorded moment is no pause of the run, so a replay's summary offers Continue only where it acts. A run without a page is explained in the chat and continued there or in the debugger: the strip offers its Stop while it goes on, and Return to current pause only to leave a replay.
+   * @param message - The current Study message.
+   * @example offerLiveControls({ ...message, liveState: 'completed', liveRunHasNoPage: true }) // the strip says the state and offers nothing
+   */
+  const offerLiveControls = (message: StudyViewMessage): void => {
+    const hasNoPage = message.liveRunHasNoPage === true
+    button('continue')!.hidden =
+      (hasNoPage || Boolean(replayFamilyOf(message))) &&
+      !message.model.continueArguments
+    button('return-current')!.hidden = hasNoPage && !message.nodeHistory
+    button('stop')!.hidden = hasNoPage && isLiveRunOver(message)
+  }
+  /**
    * Gives what the live strip's status says; read on every Study message.
    * The strip is never taken from the page: its status is empty while this pane does not show the strip ({@link showsLiveStrip}), and the stylesheet shows nothing of a strip whose status is empty. The first state of a run therefore changes a status region that exists.
    * @param message - The current Study message.
@@ -5488,9 +5504,7 @@ function studyClient(
       savedRecording?.status !== 'partial'
     button('continue')!.disabled =
       applying || message.busy || message.loading || !model.continueArguments
-    // A recorded moment is no pause of the run, so a replay's summary offers Continue only where it acts.
-    button('continue')!.hidden =
-      Boolean(replayFamily) && !model.continueArguments
+    offerLiveControls(message)
     // A selected Node history masks the live application even while following, so leaving it is always available.
     button('return-current')!.disabled =
       !message.nodeHistory &&
