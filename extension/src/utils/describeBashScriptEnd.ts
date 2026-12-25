@@ -8,7 +8,7 @@ import {
 
 /** Why a stop of a Bash script can stay unreached although the script ran to its end; said wherever one did. */
 export const BASH_STOP_NOT_REACHED_NOTE =
-  'The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash.'
+  'The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash. Or the line stands in a background job that still ran when the script ended: Codebook ends such jobs with the script.'
 
 /**
  * Words the exit code of a Bash script beside the one the article expects.

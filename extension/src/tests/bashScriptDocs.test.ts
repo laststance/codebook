@@ -135,6 +135,7 @@ test('the README describes a Bash script run, its replay and its limits', async 
     'After `unset LINENO` or, in a function, `unset FUNCNAME` nobody knows which line runs',
     'Pause and commands in the Debug Console answer with a sentence',
     'A script that another one starts as its own process is not paused',
+    'A background job that still runs when the script ends is ended with it, so its later lines never run; when that happens during a step of yours, the Debug Console says so.',
     'sets a `DEBUG`, `RETURN` or `CHLD` trap, turns on `set -x`, or reads `$-`',
     'Codebook then says that nobody knows how far its `EXIT` trap came',
     'when the script read two files or two versions of one under the same name (`. ./env.sh` in two folders) or may have done so',

@@ -58,6 +58,11 @@ export class BashSteps {
     return [...this.open.values()].flatMap(({ passed }) => passed)
   }
 
+  /** Whether a step has not ended. */
+  get isOneOpen(): boolean {
+    return this.open.size > 0
+  }
+
   /** Ends all of them: the learner, or the chat, continues. */
   cancel(): void {
     this.open.clear()

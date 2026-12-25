@@ -103,6 +103,8 @@ const ENDED_WITHOUT_ANSWER: ReadonlySet<number> = new Set([
   BASH_NO_CONTACT_EXIT_CODE,
   128 + osConstants.signals.SIGPIPE,
 ])
+/** The answer to a request that needs a paused shell when there is none. */
+const NOT_PAUSED = 'The script is not paused.'
 /** The requests that let the paused shell go on. */
 const RESUMES: ReadonlySet<string> = new Set([
   'continue',
@@ -132,6 +134,10 @@ const LET_GO = 'go |/\n'
 /** What the Debug Console says when the script is stopped. */
 const ENDS_AS_KILLED =
   'Codebook sent SIGTERM to the script and to everything it started, as "kill" does, and its debugger lets go of it. How the script cleans up, and whether it goes on, is up to its own traps; what is left after 5 seconds is killed.'
+
+/** What it says at the end when a step was under way and the script left programs running. */
+const ENDS_JOBS_WITH_STEP =
+  'The script ended while programs it had started in the background still ran, and Codebook ended them. A step in one of them ends there.'
 
 /** The end of a run the learner or Codebook stopped while its port was opened. */
 const ENDED_BEFORE_START: BashRunEnd = {
@@ -172,6 +178,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
   /** Give what the output masks still hold. */
   private readonly heldOutputs: Array<() => void> = []
   private readonly steps = new BashSteps()
+  /** The shell the last request to go on was for; it stands on the list until its open question is answered. */
+  private leaving?: PausedBash
   /** The breakpoints declined so far, by place; one that pauses later is taken out. */
   private readonly declined = new Map<string, BashDecline>()
   private lastSeq = 0
@@ -432,10 +440,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
       )
     // The step ran on to the end, and no pause says why.
     this.tellPassed(this.steps.passed())
-    if (end?.leftGroup !== undefined)
-      this.tellConsole(
-        `The script ended, but ${describeBashLeftProgram(end.leftGroup)}.`,
-      )
+    if (end) this.tellLeftPrograms(end)
     if (end && (end.wasAskedToEnd || this.hasRun(end))) {
       this.target.onEnd({ ...end, declined })
       return
@@ -443,6 +448,19 @@ export class BashDebugServer implements SpawnedLldbProcess {
     if (!this.isEnding) this.target.onNoContact()
     // An end before `configurationDone` is the editor's: nothing was to run yet.
     else if (this.isStarting) this.target.onEnd(ENDED_BEFORE_START)
+  }
+
+  /** Says what became of the programs the script left running: that a step in one of them was cut short, and which ones are still there. */
+  private tellLeftPrograms({
+    hasEndedPrograms,
+    leftGroup,
+  }: BashProcessEnd): void {
+    if (hasEndedPrograms && this.steps.isOneOpen)
+      this.tellConsole(ENDS_JOBS_WITH_STEP)
+    if (leftGroup !== undefined)
+      this.tellConsole(
+        `The script ended, but ${describeBashLeftProgram(leftGroup)}.`,
+      )
   }
 
   /** One connection of a shell: its first contact, a command it asks about, a file it read, or a line it stopped on. */
@@ -670,7 +688,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
 
   private requirePause(): PausedBash {
     const { paused } = this
-    if (!paused) throw new Error('The script is not paused.')
+    if (!paused) throw new Error(NOT_PAUSED)
     return paused
   }
 
@@ -693,7 +711,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     args: unknown,
   ): Promise<unknown> {
     this.requirePause()
-    if (!this.variables) throw new Error('The script is not paused.')
+    if (!this.variables) throw new Error(NOT_PAUSED)
     if (command === 'scopes') {
       const { frameId } = args as DebugProtocol.ScopesArguments
       return { scopes: await this.variables.scopesOf(frameId) }
@@ -706,11 +724,17 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private async resume(
     kind?: BashStepKind,
   ): Promise<DebugProtocol.ContinueResponse['body']> {
-    const { shell } = this.requirePause()
+    const paused = this.requirePause()
+    // A key that repeats, or the learner beside the chat: a second request must not let the next shell go, whose pause nobody has seen.
+    if (paused === this.leaving) throw new Error(NOT_PAUSED)
+    this.leaving = paused
     const threadId = this.thread().id
     const lines = this.breakpoints?.lineTable() ?? '|'
-    await this.letGo(shell, lines, kind)
-    this.waitingShells.shift()
+    await this.letGo(paused.shell, lines, kind)
+    const index = this.waitingShells.indexOf(paused)
+    if (index !== -1) this.waitingShells.splice(index, 1)
+    // It died meanwhile, and the editor has heard so.
+    else if (!this.isEnding) throw new Error(NOT_PAUSED)
     if (!kind) await this.releaseSteps(lines)
     this.tellResumed(threadId)
     return { allThreadsContinued: false }

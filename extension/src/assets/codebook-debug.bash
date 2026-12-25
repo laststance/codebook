@@ -404,8 +404,9 @@ done
 # No line is left to stop on.
 [[ $__codebook_lines != "|" || -n ${__codebook_step-} ]] || builtin trap - DEBUG
 case $__codebook_flags in *a*) builtin set -a ;; esac
-# Without its debugger the script does not go on unwatched.
-if [[ -n $__codebook_lost ]]; then
+# Without its debugger the script does not go on unwatched. A job with a process group of its own (set -m) outlives the script and its debugger:
+# with the group of the script gone, it goes on in silence.
+if [[ -n $__codebook_lost ]] && builtin kill -0 -- "-$$" 2>/dev/null; then
   builtin printf "Codebook sent the script SIGTERM at line %s: its debugger did not answer.\n" "$__codebook_line" >&2
   builtin kill -TERM -- "-$$"
 fi'

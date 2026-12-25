@@ -171,7 +171,7 @@ test('the end of a Bash script replay gives the exit code beside the expected on
   // Assert
   assert.deepEqual(exited, {
     state: 'Script ended with exit code 2 (0 expected)',
-    note: 'Stops not reached: 2. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash.',
+    note: 'Stops not reached: 2. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash. Or the line stands in a background job that still ran when the script ended: Codebook ends such jobs with the script.',
   })
   assert.deepEqual(stopped, {
     state: 'Stopped by Codebook before the script ended',
@@ -202,7 +202,7 @@ test('the end of a Bash script replay says of a stop that was not certain why it
   // Assert
   assert.equal(
     note,
-    'Stop 1 could not be shown for certain: the file changed after Codebook read it for this run, so the text in it may differ from what Bash ran. Stops not reached: 3. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash.',
+    'Stop 1 could not be shown for certain: the file changed after Codebook read it for this run, so the text in it may differ from what Bash ran. Stops not reached: 3. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash. Or the line stands in a background job that still ran when the script ended: Codebook ends such jobs with the script.',
   )
   assert.equal(
     allDeclined.note,

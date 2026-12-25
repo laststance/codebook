@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { Server } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -112,6 +112,7 @@ for (const bash of BASHES) {
         wasAskedToEnd: false,
         // The script itself ended; only the program it left was killed.
         wasKilled: false,
+        hasEndedPrograms: true,
         declined: [],
       })
     },
@@ -253,6 +254,92 @@ for (const bash of BASHES) {
       assert.equal(command, String.raw`"echo \"job goes on\""`)
       assert.equal(run.exitCode, 5)
       assert.equal(run.stderr, '')
+    },
+  )
+
+  // The step ran on to the end, and nothing said that Codebook had ended the job in the middle of it.
+  test(
+    `${bash.label}: a step in a background job that ends with the script says so in the Debug Console`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const repository = await folderWith({
+        'run.sh': [
+          '#!/bin/bash',
+          'job() {',
+          '  sleep 20',
+          '  echo two >>job.log',
+          '}',
+          'job &',
+          'echo main',
+          '',
+        ].join('\n'),
+      })
+      context.after(() => repository.dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+        onPause: async () => 'next',
+      })
+
+      // Assert
+      assert.deepEqual(run.stops, ['job run.sh:3 in a subshell'])
+      assert.equal(run.exitCode, 0)
+      assert.equal(existsSync(repository.at('job.log')), false)
+      assert.equal(
+        run.console,
+        'The script ended while programs it had started in the background still ran, and Codebook ended them. A step in one of them ends there.\n',
+      )
+    },
+  )
+
+  // The job wrote into its own output that Codebook had stopped the script, and sent a signal to a process group that was gone.
+  test(
+    `${bash.label}: a job in a process group of its own goes on in silence after the run, also past a breakpoint`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const files = {
+        'run.sh': [
+          '#!/bin/bash',
+          'late() {',
+          '  until [ -e go ]; do sleep 0.05; done',
+          '  echo late',
+          '  echo done; touch over',
+          '}',
+          'set -m',
+          'late >late.log 2>&1 </dev/null &',
+          'echo main',
+          '',
+        ].join('\n'),
+      }
+      const repository = await folderWith(files)
+      context.after(() => repository.dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [4, 5] },
+      })
+      writeFileSync(repository.at('go'), '')
+      await waitUntil(
+        () => existsSync(repository.at('over')),
+        'the end of the job',
+      )
+
+      // Assert
+      assert.equal(run.stdout, 'main\n')
+      assert.equal(run.exitCode, 0)
+      assert.equal(
+        readFileSync(repository.at('late.log'), 'utf8'),
+        'late\ndone\n',
+      )
     },
   )
 

@@ -20,6 +20,8 @@ export type BashProcessEnd = {
   wasAskedToEnd: boolean
   /** Whether `SIGKILL` ended the script; its `EXIT` trap may have begun by then. */
   wasKilled: boolean
+  /** Present when the script ended by itself while programs it had started still ran, which Codebook then ended. */
+  hasEndedPrograms?: true
   /** The script's process group while a program is left in it that outlived `SIGKILL`; absent once the group is gone. */
   leftGroup?: number
 }
@@ -117,6 +119,7 @@ export class BashScriptProcess {
     await this.lastOutput()
     while (this.owner.isPaused() && !this.wasAskedToEnd)
       await delay(EXTENSION_BUILD_TREE_POLL_MS)
+    const hasEndedPrograms = !this.wasAskedToEnd && !this.group.isTreeGone()
     // What the script left running in its group ends with it; one that was asked to end has its time.
     const isGroupGone = this.wasAskedToEnd
       ? await this.isGoneWithin(
@@ -131,6 +134,7 @@ export class BashScriptProcess {
       exitCode,
       wasAskedToEnd,
       wasKilled,
+      ...(hasEndedPrograms ? { hasEndedPrograms } : {}),
       ...(isGroupGone ? {} : { leftGroup: this.pid }),
     })
   }
