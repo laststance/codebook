@@ -5,7 +5,10 @@ import { z } from 'zod'
 import type { ApiSealCode } from '../apiSealRefusals'
 import type { apiServerDeclarationSchema } from '../apiServerDeclarationSchema'
 import type { ApiRequestFact } from '../configuredStudySchemas'
-import { REPOSITORY_PATH_LIMIT_CHARS } from '../constants'
+import {
+  REPOSITORY_CONDITION_LIMIT,
+  REPOSITORY_PATH_LIMIT_CHARS,
+} from '../constants'
 import type { OwnedRepositoryBreakpoint } from '../ownedRepositoryBreakpoint'
 import type { BundleSource } from '../repositoryBundle'
 import {
@@ -323,6 +326,11 @@ export const domResultSchema = z.object({
   y: z.number().finite().optional(),
   failure: configuredDomFailureSchema.optional(),
   textReadings: configuredTextReadingsSchema.optional(),
+  // The conditions compared with what a form field holds now, by index.
+  liveConditions: z
+    .array(z.number().int().nonnegative())
+    .max(REPOSITORY_CONDITION_LIMIT)
+    .optional(),
 })
 export const bindingReceiptSchema = z.object({
   id: z.number().int().optional(),

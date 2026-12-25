@@ -614,6 +614,8 @@ export type ConfiguredRuntimeView = {
   }
   /** How a `vite-dev` or `react-scripts-dev` start differs from the project's own start script (API 1.63): skipped preparation, a declared command, declared variables by name. Absent when it does not. */
   startNotes?: string[]
+  /** One sentence per declared condition that Codebook compared with what a form field holds now, not with its HTML attribute (`[value="…"]`, `[checked]`, `[selected]` in its selector; API 1.63). Absent while no condition was. */
+  conditionNotes?: string[]
   /** The Vite version a `vite-dev` run started, read from the resolved `vite/package.json`. */
   viteVersion?: string
   /** The Expo SDK version an `expo-web-dev` run started, read from the resolved `expo/package.json`. */

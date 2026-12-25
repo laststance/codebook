@@ -5726,6 +5726,9 @@ export class StudyService {
       applicationOrigin: runtime?.applicationOrigin,
       applicationPortSource: runtime?.applicationPortSource,
       ...(runtime?.startNotes ? { startNotes: runtime.startNotes } : {}),
+      ...(runtime?.conditionNotes
+        ? { conditionNotes: runtime.conditionNotes }
+        : {}),
       ...reverseProxyFieldsOf(runtime, runState === 'preparing'),
       viteVersion: runtime?.viteVersion,
       expoVersion: runtime?.expoVersion,

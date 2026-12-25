@@ -6,6 +6,8 @@ export type FakePageElement = {
   visible?: boolean
   /** The element's attributes; an absent name reads `null`, as in a page. */
   attributes?: Record<string, string>
+  /** What a text input holds now; it makes the element an `input` of type `text`. */
+  value?: string
 }
 
 /**
@@ -27,6 +29,9 @@ export function fakePageContext(
             textContent: element.textContent,
             isConnected: true,
             getAttribute: (name: string) => element.attributes?.[name] ?? null,
+            ...(element.value === undefined ? {} : { value: element.value }),
+            // Codebook asks an element only whether it is a field the learner edits.
+            matches: () => element.value !== undefined,
             getBoundingClientRect: () =>
               element.visible === false
                 ? { width: 0, height: 0 }
