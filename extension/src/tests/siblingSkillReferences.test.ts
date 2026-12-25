@@ -62,6 +62,7 @@ const REFERENCE_FILES = [
   'references/browser-and-server-runs.md',
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
+  'references/explainer-patterns.md',
 ] as const
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 
@@ -987,6 +988,69 @@ test('updates only the changed sibling reference on both setup and reconnect whe
     (await lstat(paths.cursorTargetPath, { bigint: true })).ino,
     skillInodeBefore,
   )
+})
+
+// Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the fourth beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycle 0198 adds the first reference since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the fourth out of the folder and of both receipts
+test('an update from a skill with three references adds the fourth on reconnect and on setup, owns it, and the removal takes it away', async (context) => {
+  for (const update of [verifyManagedCursorSkill, deployCursorSkill]) {
+    // Arrange
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const added = 'references/explainer-patterns.md'
+    const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
+    const ownedPath = join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME)
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as {
+      referencePaths: string[]
+    }
+    const owned = JSON.parse(
+      await readFile(ownedPath, 'utf8'),
+    ) as SkillReferencesReceipt
+    await unlink(join(paths.cursorSkillDir, added))
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        ...receipt,
+        referencePaths: receipt.referencePaths.filter((path) => path !== added),
+      }),
+    )
+    await writeFile(
+      ownedPath,
+      JSON.stringify({
+        ...owned,
+        files: owned.files.filter(({ path }) => path !== added),
+      }),
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+
+    // Act
+    const updated = await update(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const reference = await readFile(join(paths.cursorSkillDir, added), 'utf8')
+    const ownedAfter = JSON.parse(
+      await readFile(ownedPath, 'utf8'),
+    ) as SkillReferencesReceipt
+    const removed = await removeManagedCursorSkill(
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+
+    // Assert
+    assert.equal(updated.status, 'updated', update.name)
+    assert.equal(reference, `# ${added}\n`)
+    assert.deepEqual(
+      ownedAfter.files.map(({ path }) => path),
+      [...REFERENCE_FILES],
+    )
+    assert.equal(removed.status, 'removed')
+    await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
+  }
 })
 
 // Value: protects=repeated hard-link refusal (EPERM) during rollback of a multi-file update; fails_when=rollback aborts on the first failed link, deletes pending.json, loses displaced files, or leaves stray stage files; why_new=Cycle 0189 Codex [P2] #3; seam=loadModule refusing hard links on publication and rollback
@@ -2435,6 +2499,11 @@ test('covers pre-commit displaced verification, pre-mutation setup cleanup, over
     await writeFile(
       join(newerSkillDir, 'references', 'deepwiki.md'),
       oversizedBytes,
+    )
+    await writeFile(
+      join(newerSkillDir, 'references', 'explainer-patterns.md'),
+      '# newer patterns\n',
+      'utf8',
     )
     await writeFile(deepwikiLivePath, oversizedBytes)
     const oversizedStat = await lstat(deepwikiLivePath, { bigint: true })

@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** The files of the bundled Codebook skill, by their path inside `skills/codebook`: the entry every chat loads, then the three references it routes to. */
+/** The files of the bundled Codebook skill, by their path inside `skills/codebook`: the entry every chat loads, then the four references it routes to. */
 export const BUNDLED_SKILL_FILES = [
   'SKILL.md',
   'references/browser-and-server-runs.md',
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
+  'references/explainer-patterns.md',
 ] as const
 
 /** One file of the bundled Codebook skill, named by its path inside `skills/codebook`. */

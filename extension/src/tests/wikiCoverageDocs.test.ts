@@ -43,7 +43,7 @@ test('the bundled skill 1.0.105 asks the Wiki generator to cite every included c
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
-      'Every included code file must be cited by a page `sources` list, a diagram node or edge, or an inline editor source link, or be listed under optional `coverageExceptions`',
+      'Every included code file must be cited by a page `sources` list, a diagram node or edge, a figure, or an inline editor source link, or be listed under optional `coverageExceptions`',
     ),
   )
   assert.ok(
@@ -323,7 +323,7 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   // Assert
   assert.ok(
     skill.includes(
-      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself typically gives each page 2,500–7,000 characters, so aim above them. No page needs a number of diagrams or figures.",
+      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself typically gives each page 2,500–7,000 characters, so aim above them. The sentences of a figure count as explanation, its code does not. No page needs a number of diagrams or figures.",
     ),
   )
   assert.ok(

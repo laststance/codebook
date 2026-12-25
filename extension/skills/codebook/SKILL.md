@@ -46,4 +46,4 @@ Every run arranges its own panes when it starts: call neither `codebook_presenta
 
 ## DeepWiki generation and update
 
-Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
+Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates, which answer some questions sooner than a paragraph. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.

@@ -13060,6 +13060,9 @@ function wikiShellPage(shell) {
     SHELL_SCRIPT_HASH: `'sha256-${createHash('sha256')
       .update(/<script>([\s\S]*?)<\/script>/.exec(shell)?.[1] ?? '')
       .digest('base64')}'`,
+    // Both are empty on a page without a figure of an Explainer Pattern.
+    FIGURE_STYLE: '',
+    FIGURE_SCRIPT: '',
   }
   return shell.replace(/\{\{([A-Z_]+)\}\}/g, (field, name) => {
     assert.ok(Object.hasOwn(fields, name), `no text for the field ${field}`)

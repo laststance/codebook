@@ -1868,6 +1868,14 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   // The shell since Cycle 0055 3b: its offline note names Codebook: Open LLM Wiki in Browser.
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
 ]
+/**
+ * The SHA-256 hashes (base64) of the inline script a published page with figures carries after the shell's own (`explainerScript` of `explainer-patterns.mjs`): the Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}.
+ * A changed script adds its hash here and older ones stay, so the figures of Wikis published earlier stay operable. To stop a script found unsafe later, take its hash off this list: the reader then refuses it, its pages show each figure's first state with a sentence that names the newest Codebook, and the next update of the Wiki prints them with the current script.
+ */
+export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
+  // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
+  '7drLAAQ3p+bjXtLJkfq2ilxH0lcdmfhgIAZ/jOiCCW0=',
+]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
 /** Route of the Wiki reader that answers the update run's state; the reader hands it to its page script, so both sides take the name from here. */

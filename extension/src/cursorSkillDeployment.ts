@@ -122,6 +122,7 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
   'browser-and-server-runs.md',
   'test-extension-script-runs.md',
   'deepwiki.md',
+  'explainer-patterns.md',
 ].map((name) => `references/${name}`)
 /** The most bytes one reference file of the skill may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read, so a larger reference would be read only in part. The package check refuses the same size (`SKILL_REFERENCE_MAX_BYTES` in `scripts/utils/packageConstants.mjs`); the extension cannot import that file, which the VSIX does not ship, so a test holds the two equal. */
 export const SKILL_REFERENCE_MAX_BYTES = 46_080
@@ -2198,7 +2199,7 @@ async function readVerifiedSkillReferences(
  * Names the files of an installation that the skill's entry sends its chat to, for setup's checks ({@link assertFilesTheEntryNames}) and for the publisher path the skill copy and the receipt name ({@link packageSkill}).
  * @param extensionPath - Installed VSIX root.
  * @returns The absolute paths of the Wiki publisher and of each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), in list order.
- * @example installationFilesOf('/ext') // => { publisherPath: '/ext/skills/codebook/publish-wiki.mjs', referencePaths: ['/ext/skills/codebook/references/browser-and-server-runs.md', '/ext/skills/codebook/references/test-extension-script-runs.md', '/ext/skills/codebook/references/deepwiki.md'] }
+ * @example installationFilesOf('/ext') // => { publisherPath: '/ext/skills/codebook/publish-wiki.mjs', referencePaths: ['/ext/skills/codebook/references/browser-and-server-runs.md', '/ext/skills/codebook/references/test-extension-script-runs.md', '/ext/skills/codebook/references/deepwiki.md', '/ext/skills/codebook/references/explainer-patterns.md'] }
  */
 function installationFilesOf(extensionPath: string): {
   publisherPath: string

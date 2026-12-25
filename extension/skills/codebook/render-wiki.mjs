@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, explainerSentencesOf, renderWikiExplainers } from './explainer-patterns.mjs';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
@@ -200,8 +201,10 @@ function validatePages(manifest) {
 const shellScriptHashOf = template => {
   const scripts = [...template.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, text]) => text);
   if (scripts.length !== 1 || scripts[0].includes('{{')) throw new Error('The reader shell must hold one inline script without template fields.');
-  return `'sha256-${createHash('sha256').update(scripts[0]).digest('base64')}'`;
+  return scriptHashOf(scripts[0]);
 };
+/** Names an inline script by its hash, as a Content-Security-Policy does. Called by {@link shellScriptHashOf} and, for the script of a page with figures, by {@link renderWikiPages}. @example scriptHashOf('run()') // => "'sha256-…'" */
+const scriptHashOf = script => `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
 
 /** Answers a rendered page the Codebook reader can open, so that a page it would refuse for good is refused here and the agent splits it instead of publishing a page nobody can read; called by {@link renderWikiPages} for each page, before anything is written. The page is counted as it can stand on disk, where the reader looks at its size: its bytes as written (UTF-8) and one byte more for each line end that no CR precedes, as a checkout with CRLF line ends (Git's `core.autocrlf` on Windows) writes each such LF as CRLF, so a committed Wiki cloned there grows by that much. @throws When the page has more than {@link PAGE_FILE_LIMIT_BYTES} bytes so counted. @example requireReadablePage('index.html', '<!doctype html>…') // => '<!doctype html>…' */
 function requireReadablePage(path, pageHtml) {
@@ -418,13 +421,13 @@ async function verifiedInlinePathsOf(manifest, indexedSources, projectRoot, line
   }
   return verified;
 }
-/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources and the paths of verified inline links. Called by {@link requireCodeCoverage}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
+/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources, the lines its figures name and the paths of verified inline links. Called by {@link requireCodeCoverage}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
 function citedPathsOf(manifest, inlinePaths) {
   const references = manifest.pages.flatMap(page => [
     ...page.sources,
     ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources)),
   ]);
-  return new Set([...references.map(reference => reference.path), ...inlinePaths]);
+  return new Set([...references.map(reference => reference.path), ...manifest.pages.flatMap(explainerPathsOf), ...inlinePaths]);
 }
 /** Tells whether a coverage exception covers a file: the exception names it, or names a folder (ending with `/`) that holds it. Called by {@link requireCodeCoverage}. @example isExceptionFor({ path: 'gen/' }, 'gen/api.ts') // => true */
 const isExceptionFor = (entry, path) => entry.path.endsWith('/') ? path.startsWith(entry.path) : path === entry.path;
@@ -494,10 +497,10 @@ function sentenceKindOf(sentence, form, { uses, counted, citedTexts }) {
   if (isTemplate) counted.add(form);
   return 'length';
 }
-/** Measures each page's counted explanation in weighted characters ({@link textWeightOf}): its sentences ({@link articleSentencesOf}) except lists of names, later uses of a sentence form the Wiki repeats {@link DEPTH_REPEATED_SENTENCE_USES} or more times, and text copied from the page's cited sources; those are measured apart. Called by {@link depthShortfallsOf}. @param pages - The manifest's pages. @param citedTextsOf - Answers a page's cited sources as quotable text ({@link quotableSourceTextOf}). @returns One `{ path, length, repeated, listed, copied }` per page, `length` the counted explanation. @example countedTextOf(manifest.pages, () => []) // => [{ path: 'index.html', length: 1500, repeated: 0, listed: 0, copied: 0 }] */
+/** Measures each page's counted explanation in weighted characters ({@link textWeightOf}): its sentences ({@link articleSentencesOf}) and those of its figures ({@link explainerSentencesOf}), except lists of names, later uses of a sentence form the Wiki repeats {@link DEPTH_REPEATED_SENTENCE_USES} or more times, and text copied from the page's cited sources; those are measured apart. Called by {@link depthShortfallsOf}. @param pages - The manifest's pages. @param citedTextsOf - Answers a page's cited sources as quotable text ({@link quotableSourceTextOf}). @returns One `{ path, length, repeated, listed, copied }` per page, `length` the counted explanation. @example countedTextOf(manifest.pages, () => []) // => [{ path: 'index.html', length: 1500, repeated: 0, listed: 0, copied: 0 }] */
 function countedTextOf(pages, citedTextsOf) {
   // Each sentence with its form, read once.
-  const sentencesByPage = pages.map(page => articleSentencesOf(page.contentHtml).map(sentence => ({ sentence, form: sentenceFormOf(sentence) })));
+  const sentencesByPage = pages.map(page => [...articleSentencesOf(page.contentHtml), ...explainerSentencesOf(page)].map(sentence => ({ sentence, form: sentenceFormOf(sentence) })));
   const uses = new Map();
   for (const { form } of sentencesByPage.flat()) uses.set(form, (uses.get(form) ?? 0) + 1);
   const counted = new Set();
@@ -2838,7 +2841,7 @@ async function requireNoCredentialLinks(manifest, projectRoot) {
   const more = links.length > MAX_NAMED_UNCOVERED ? `, and ${links.length - MAX_NAMED_UNCOVERED} more` : '';
   throw new Error(`A page links to ${links.length} file${links.length === 1 ? '' : 's'} that can hold credentials: ${links.slice(0, MAX_NAMED_UNCOVERED).join(', ')}${more}. Remove each link; a Wiki never cites environment files, private keys or password files.`);
 }
-/** Refuses a Wiki that leaves an included code file unexplained: every included source with a code extension ({@link CODE_FILE_EXTENSIONS}) must be cited by a page, a diagram or an inline link, or be covered by an entry of the manifest's `coverageExceptions` (`{ path, reason }`, a file or a folder ending with `/`). Called by {@link renderWikiPages} once every citation has resolved, so a refusal comes before anything is written.
+/** Refuses a Wiki that leaves an included code file unexplained: every included source with a code extension ({@link CODE_FILE_EXTENSIONS}) must be cited by a page, a diagram, a figure or an inline link, or be covered by an entry of the manifest's `coverageExceptions` (`{ path, reason }`, a file or a folder ending with `/`). Called by {@link renderWikiPages} once every citation has resolved, so a refusal comes before anything is written.
  * @throws When an exception is malformed, repeated or matches no included code file, or when code files stay uncited and unlisted; the message names the count and the first paths. @param inlinePaths - The paths of verified inline links ({@link verifiedInlinePathsOf}). @example requireCodeCoverage(manifest, indexedSources, new Set()) */
 function requireCodeCoverage(manifest, indexedSources, inlinePaths) {
   const codeFiles = codeFilePathsOf(indexedSources);
@@ -2872,7 +2875,62 @@ function requireExactQuote(source, reference, endLine, lines) {
 }
 /** The shown location of a citation: the file and its line, or its line range for a quote of several lines. Called by the citation resolver of {@link renderWikiPages}. @example citedLocationOf({ path: 'a.ts' }, { line: 2 }, 4) // => 'a.ts:2–4' */
 const citedLocationOf = (source, reference, endLine) => `${source.path}:${reference.line}${endLine === reference.line ? '' : `–${endLine}`}`;
-/** Renders shared offline pages for {@link publishWiki}; the agent still authors every article and diagram. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
+/** Where the extension keeps the search that hides possible secrets of a source before a Wiki question reads it (`src/utils/maskSecretSourceValues.ts`): the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides exactly what an answer hides, and no second copy of the search can fall behind. */
+const SECRET_SEARCH_FILE = '../../dist/utils/maskSecretSourceValues.js';
+/**
+ * Loads the extension's search for secrets in a source.
+ * Called by {@link createExplainerReader} for a page with figures only, so a Wiki without figures needs no built extension.
+ * @returns `maskSecretSourceValues(lines, path)`, which answers as many lines with possible secrets hidden.
+ * @throws When the file cannot be loaded: a figure is never drawn from a line that was not searched.
+ * @example (await loadSecretSearch())(["const apiKey = 'x1'"], 'src/a.ts') // => ['const apiKey = [masked]']
+ */
+async function loadSecretSearch() {
+  try {
+    const { maskSecretSourceValues } = await import(new URL(SECRET_SEARCH_FILE, import.meta.url));
+    if (typeof maskSecretSourceValues === 'function') return maskSecretSourceValues;
+  } catch { /* Answered below: a search that is missing or broken refuses the figures either way. */ }
+  throw new Error('Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.');
+}
+/**
+ * Reads the files a page's figures cite and answers how to read them: each file's lines as they are, and as they may be shown.
+ * The search for secrets reads the whole file before any line is cut out, because a secret's name can stand on another line than its value.
+ * Called by {@link renderWikiPages} for each page.
+ * @param page - A page of the manifest.
+ * @param sources.linesOf - Reads the lines of an indexed source once, refusing a changed one.
+ * @param sources.addressOf - The editor address of a line.
+ * @returns What `renderWikiExplainers` reads with.
+ * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts') // => { raw: ["const apiKey = 'x1'"], shown: ['const apiKey = [masked]'] }
+ */
+async function createExplainerReader(page, { indexedSources, linesOf, addressOf }) {
+  const paths = [...new Set(explainerPathsOf(page))].filter(path => indexedSources.has(path)), sources = new Map();
+  const withoutSecrets = paths.length ? await loadSecretSearch() : undefined;
+  for (const path of paths) {
+    const lines = await linesOf(indexedSources.get(path));
+    // A file that ends with a line end has no line after it.
+    const raw = lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+    sources.set(path, { raw, shown: withoutSecrets(raw, path) });
+  }
+  return { sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line) };
+}
+/**
+ * The shell's fields that let a page run its scripts: the hashes its policy names and, for a page with figures, their style and the second script that operates them. A page without figures gets empty fields, so it is printed as if there were none.
+ * Called by {@link renderWikiPages} for each page.
+ * @param shellScriptHash - The hash of the shell's own script ({@link shellScriptHashOf}).
+ * @param hasFigures - Whether the page holds a figure of an Explainer Pattern.
+ * @returns The values of `SHELL_SCRIPT_HASH`, `FIGURE_STYLE` and `FIGURE_SCRIPT`.
+ * @example scriptFieldsOf("'sha256-…'", false) // => { SHELL_SCRIPT_HASH: "'sha256-…'", FIGURE_STYLE: '', FIGURE_SCRIPT: '' }
+ */
+function scriptFieldsOf(shellScriptHash, hasFigures) {
+  if (!hasFigures) return { SHELL_SCRIPT_HASH: shellScriptHash, FIGURE_STYLE: '', FIGURE_SCRIPT: '' };
+  const script = explainerScript();
+  return { SHELL_SCRIPT_HASH: `${shellScriptHash} ${scriptHashOf(script)}`, FIGURE_STYLE: `\n<style>\n${EXPLAINER_STYLES}\n</style>`, FIGURE_SCRIPT: `\n<script>${script}</script>` };
+}
+/** Draws a page's figures, naming the page in a refusal. Called by {@link renderWikiPages}. @throws What `renderWikiExplainers` refuses. @example explainersOf({ path: 'index.html', contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false } */
+function explainersOf(page, read) {
+  try { return renderWikiExplainers(page, read); }
+  catch (error) { throw new Error(`Wiki page ${page.path}: ${error.message}`); }
+}
+/** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
 export async function renderWikiPages(manifest, { projectRoot, outputDirectory }) {
   validatePages(manifest);
   requireGeneratedTime(manifest);
@@ -2918,7 +2976,8 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const article = await renderWikiDiagrams({ ...page, contentHtml: withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage)) }, sourceLink);
+    const { contentHtml, hasFigures } = explainersOf({ ...page, contentHtml: withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage)) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
     // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.
     const firstSource = page.sources[0];
     const pageHref = target => escapeHtml(posix.relative(posix.dirname(page.path), target));
@@ -2937,7 +2996,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
       UPDATE: escapeHtml(`vscode://laststance.codebook/update?${new URLSearchParams({ root: projectRoot })}`),
       SETTINGS: escapeHtml(`vscode://laststance.codebook/settings?${new URLSearchParams({ root: projectRoot })}`),
       OPEN_SOURCE: openSourceEntry(indexedSources.get(firstSource.path), firstSource.line),
-      SHELL_SCRIPT_HASH: shellScriptHash,
+      ...scriptFieldsOf(shellScriptHash, hasFigures),
     };
     const pageHtml = template.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) => {
       if (!Object.hasOwn(values, key)) throw new Error(`Unknown reader template field: ${key}`);
@@ -2956,7 +3015,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   };
   // An inline link counts for its page only as the coverage rule counts it (verifiedInlinePathsOf): a line past the end of the file cites nothing.
   const inlinePathsOf = page => inlineSourceLinksOf(page.contentHtml).filter(link => namesIndexedSource(link, indexedSources.get(link.path), projectRoot) && Number(link.line) <= (sourceLines.get(link.path) ?? []).length).map(link => link.path);
-  const citedPathsOfPage = page => new Set([...[...page.sources, ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources))].map(reference => reference.path), ...inlinePathsOf(page)]);
+  const citedPathsOfPage = page => new Set([...explainerPathsOf(page), ...[...page.sources, ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources))].map(reference => reference.path), ...inlinePathsOf(page)]);
   const citedTextsOf = page => [...citedPathsOfPage(page)].map(quotableTextOf);
   const textOf = async path => (await linesOf(indexedSources.get(path))).join('\n');
   await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, citedPathsOf: citedPathsOfPage, textOf, projectRoot });

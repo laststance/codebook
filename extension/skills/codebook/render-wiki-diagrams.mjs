@@ -404,9 +404,9 @@ const isCodebookAddress = read => {
 /** The attributes whose value a browser follows, loads or submits to as an address, SVG's `xlink:href` among them; `srcset` holds a list of them, and `cite` names the source of a quote. */
 const ADDRESS_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'cite']);
 /** The attributes a page's content may give its elements: those an article needs, as the 46 pages real chats wrote on the development host show (they use id, href and data-codebook-diagram alone), with the ones of tables, lists, quotes, times, open details and accessibility (`aria-*`); `src` is allowed on an image alone ({@link isAllowedAttribute}). Every other attribute (`style`, `poster`, `background`, `ping`, `srcset`, `target` …) may carry an address or a script of its own and is refused. */
-const CONTENT_ATTRIBUTES = new Set(['id', 'class', 'href', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'scope', 'headers', 'lang', 'dir', 'role', 'open', 'start', 'reversed', 'datetime', 'cite', 'data-codebook-diagram']);
+const CONTENT_ATTRIBUTES = new Set(['id', 'class', 'href', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan', 'scope', 'headers', 'lang', 'dir', 'role', 'open', 'start', 'reversed', 'datetime', 'cite', 'data-codebook-diagram', 'data-codebook-explainer']);
 /** The attributes {@link CONTENT_ATTRIBUTES} allows, as the refusal of another one names them. */
-const CONTENT_ATTRIBUTE_LIST = 'id, class, href, alt, title, width, height, colspan, rowspan, scope, headers, lang, dir, role, aria-*, open, start, reversed, datetime, cite and data-codebook-diagram, and src on an image';
+const CONTENT_ATTRIBUTE_LIST = 'id, class, href, alt, title, width, height, colspan, rowspan, scope, headers, lang, dir, role, aria-*, open, start, reversed, datetime, cite, data-codebook-diagram and data-codebook-explainer, and src on an image';
 /** Whether a page's content may give an element an attribute: one of {@link CONTENT_ATTRIBUTES}, an `aria-` attribute, or `src` on an image (`<img>`, or `<image>`, which a browser reads as `<img>`). Called by {@link allowlistClauseOf}. @example isAllowedAttribute('img', 'src') // => true; isAllowedAttribute('p', 'style') // => false */
 const isAllowedAttribute = (tag, name) => CONTENT_ATTRIBUTES.has(name) || name.startsWith('aria-') || (name === 'src' && ['img', 'image'].includes(tag));
 /** The clause a refusal of an attribute an article does not need ends with ({@link isAllowedAttribute}); called by {@link tagScriptingClauseOf}. @returns The clause, or undefined for an attribute a page may carry. @example allowlistClauseOf('p', ['style', 'color:red']) // => 'must give its elements only the attributes an article needs (…): its <p> holds style.' */
@@ -537,32 +537,61 @@ export const contentIdsOf = html => {
   withAttributeValues(html, (name, value) => { if (name === 'id') ids.add(value); return value; });
   return ids;
 };
-/** An empty figure slot of a diagram as the agent writes it into a page's content; the second group is the diagram's id. */
-const SLOT = /<figure[\t\n\f\r ]+data-codebook-diagram=(["'])([A-Za-z][\w-]{0,63})\1[\t\n\f\r ]*>[\t\n\f\r ]*<\/figure>/;
-/** A comment, a slot or any other start tag, tried in that order at each `<` of authored HTML: the text of a slot inside a comment or inside another tag's quoted attribute value belongs to that comment or tag and is no slot. */
-const COMMENT_SLOT_OR_START_TAG = new RegExp(`${COMMENT.source}|${SLOT.source}|${START_TAG.source}`, 'g');
-/** Whether a piece of markup is a comment that holds the start of a slot. Called by {@link diagramSlotsOf}. @example isCommentedSlot('<!-- <figure data-codebook-diagram="old"></figure> -->') // => true */
-const isCommentedSlot = markup => markup.startsWith('<!--') && /<figure[\t\n\f\r ]+data-codebook-diagram[\t\n\f\r ]*=/.test(markup);
-/** Reads the diagram slots of a page's content: the ids of the empty figure slots that are elements of the page, and whether a comment holds the start of one. Called by {@link renderWikiDiagrams}. @example diagramSlotsOf('<figure data-codebook-diagram="flow"></figure><!-- <figure data-codebook-diagram="old"></figure> -->') // => { slots: ['flow'], hasCommentedSlot: true } */
-const diagramSlotsOf = contentHtml => {
-  const markup = [...contentHtml.matchAll(COMMENT_SLOT_OR_START_TAG)];
-  // A match that is a slot carries the slot's id as its second group.
-  return { slots: markup.map(([, , id]) => id).filter(id => id !== undefined), hasCommentedSlot: markup.some(([text]) => isCommentedSlot(text)) };
-};
-/** Counts the elements of a page's content that carry the slot attribute with a value, whatever element and whatever value: more of them than slots means a slot that is not an empty figure. A comment that shows such an element and an attribute value that mentions it are not counted. Called by {@link renderWikiDiagrams}. @example slotAttributeCountOf('<figure data-codebook-diagram="flow">Old graph</figure>') // => 1 */
-const slotAttributeCountOf = contentHtml => {
-  let count = 0;
-  withAttributeValues(contentHtml, (name, value) => { if (name === 'data-codebook-diagram') count += 1; return value; });
-  return count;
-};
+/** The attribute of the empty figure an agent writes where a diagram belongs. */
+const DIAGRAM_SLOT = 'data-codebook-diagram';
+/**
+ * Builds the pattern of an empty figure slot whose attribute names a record; its second group is the record's id.
+ * Called by {@link slotMarkupOf} for diagrams and for Explainer Patterns (`explainer-patterns.mjs`), so both read a slot alike.
+ * @param attribute - The slot's attribute, one of {@link CONTENT_ATTRIBUTES}.
+ * @returns The pattern.
+ * @example slotPatternOf('data-codebook-diagram').exec('<figure data-codebook-diagram="flow"></figure>')[2] // => 'flow'
+ */
+const slotPatternOf = attribute => new RegExp(`<figure[\\t\\n\\f\\r ]+${attribute}=(["'])([A-Za-z][\\w-]{0,63})\\1[\\t\\n\\f\\r ]*>[\\t\\n\\f\\r ]*<\\/figure>`);
+/** A comment, a slot or any other start tag, tried in that order at each `<` of authored HTML: the text of a slot inside a comment or inside another tag's quoted attribute value belongs to that comment or tag and is no slot. Called by {@link figureSlotsOf} and {@link withFilledSlots}. @example slotMarkupOf('data-codebook-diagram').global // => true */
+const slotMarkupOf = attribute => new RegExp(`${COMMENT.source}|${slotPatternOf(attribute).source}|${START_TAG.source}`, 'g');
+/**
+ * Reads the figure slots of a page's content from its start tags, never from its text or its comments.
+ * Called by {@link renderWikiDiagrams} and by `renderWikiExplainers` before they draw a figure.
+ * @param contentHtml - The page's authored content.
+ * @param attribute - The slot's attribute.
+ * @returns
+ * - `ids`: the ids of the empty figure slots that are elements of the page, in page order
+ * - `hasCommentedSlot`: whether a comment holds the start of a slot, which would hide its figure from the learner
+ * - `attributeCount`: how many elements carry the attribute, whatever element and value; more of them than `ids` means a slot that is not an empty figure
+ * @example figureSlotsOf('<figure data-codebook-diagram="flow"></figure><!-- <figure data-codebook-diagram="old"></figure> -->', 'data-codebook-diagram') // => { ids: ['flow'], hasCommentedSlot: true, attributeCount: 1 }
+ */
+export function figureSlotsOf(contentHtml, attribute) {
+  const markup = [...contentHtml.matchAll(slotMarkupOf(attribute))];
+  const slotStart = new RegExp(`<figure[\\t\\n\\f\\r ]+${attribute}[\\t\\n\\f\\r ]*=`);
+  let attributeCount = 0;
+  withAttributeValues(contentHtml, (name, value) => { if (name === attribute) attributeCount += 1; return value; });
+  return {
+    // A match that is a slot carries the slot's id as its second group.
+    ids: markup.map(([, , id]) => id).filter(id => id !== undefined),
+    hasCommentedSlot: markup.some(([text]) => text.startsWith('<!--') && slotStart.test(text)),
+    attributeCount,
+  };
+}
+/**
+ * Puts each drawn figure into its slot; every other piece of the content stays as written.
+ * Called by {@link renderWikiDiagrams} and by `renderWikiExplainers` once every slot has its figure.
+ * @param contentHtml - The page's content.
+ * @param attribute - The slot's attribute.
+ * @param figures - The figures' HTML by id.
+ * @returns The content with its figures.
+ * @example withFilledSlots('<figure data-codebook-diagram="flow"></figure>', 'data-codebook-diagram', new Map([['flow', '<figure>…</figure>']])) // => '<figure>…</figure>'
+ */
+export const withFilledSlots = (contentHtml, attribute, figures) => contentHtml.replace(slotMarkupOf(attribute), (markup, _quote, id) => id === undefined ? markup : figures.get(id));
+/** Whether an element of the content carries the id of a generated figure, or one that starts like the ids inside it. Called for each figure by {@link renderWikiDiagrams} and `renderWikiExplainers`. @example isFigureIdTaken(['codebook-diagram-4-flow-title'], 'codebook-diagram-4-flow') // => true */
+export const isFigureIdTaken = (contentIds, figureId) => contentIds.some(id => id === figureId || id.startsWith(`${figureId}-`));
 /** Replaces exact article slots after verifying each graph's cited source through the page resolver. The slots, the elements that carry the slot attribute and the ids of the content are read from the content's start tags, never from its text or its comments. @example await renderWikiDiagrams(page, resolveReference) */
 export async function renderWikiDiagrams(page, resolveReference) {
   const diagrams = page.diagrams ?? [];
   if (!Array.isArray(diagrams) || diagrams.length > LIMITS.diagrams) throw new Error('A Wiki page supports at most 24 diagrams.');
-  const { slots, hasCommentedSlot } = diagramSlotsOf(page.contentHtml);
+  const { ids: slots, hasCommentedSlot, attributeCount } = figureSlotsOf(page.contentHtml, DIAGRAM_SLOT);
   // A commented slot would hide its generated figure from the learner, also in a comment that never ends.
   if (hasCommentedSlot) throw new Error('Diagram figure slots must not be inside HTML comments.');
-  if (slotAttributeCountOf(page.contentHtml) !== slots.length || slots.length !== diagrams.length) throw new Error('Every diagram needs exactly one empty figure slot.');
+  if (attributeCount !== slots.length || slots.length !== diagrams.length) throw new Error('Every diagram needs exactly one empty figure slot.');
   // The ids the elements of the content really carry: an id a code example or a comment only shows collides with nothing.
   const ids = new Set(), rendered = new Map(), contentIds = [...contentIdsOf(page.contentHtml)];
   for (const diagram of diagrams) {
@@ -570,7 +599,7 @@ export async function renderWikiDiagrams(page, resolveReference) {
     if (ids.has(diagram.id) || slots.filter(slot => slot === diagram.id).length !== 1) throw new Error('Diagram IDs and slots must match exactly once.');
     ids.add(diagram.id);
     const prefix = `codebook-diagram-${diagram.id.length}-${diagram.id}`;
-    if (contentIds.some(id => id === prefix || id.startsWith(`${prefix}-`))) throw new Error('Article IDs must not collide with generated diagram IDs.');
+    if (isFigureIdTaken(contentIds, prefix)) throw new Error('Article IDs must not collide with generated diagram IDs.');
     const evidence = [];
     for (const element of [...diagram.nodes, ...diagram.edges]) {
       const links = [];
@@ -582,5 +611,5 @@ export async function renderWikiDiagrams(page, resolveReference) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${graph.width}" height="${graph.height}" viewBox="0 0 ${graph.width} ${graph.height}" role="img" aria-labelledby="${prefix}-title"><title id="${prefix}-title">${escapeHtml(diagram.title)}</title><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--link)"/></marker></defs>${graph.content}</svg>`;
     rendered.set(diagram.id, `<figure class="codebook-diagram" id="${prefix}"><div class="diagram-canvas" tabindex="0" role="region" aria-label="${escapeHtml(diagram.title)}">${svg}</div><figcaption>${escapeHtml(diagram.caption)}</figcaption><details><summary>Diagram relationships and sources</summary><ul>${evidence.join('')}</ul></details></figure>`);
   }
-  return page.contentHtml.replace(COMMENT_SLOT_OR_START_TAG, (markup, _quote, id) => id === undefined ? markup : rendered.get(id));
+  return withFilledSlots(page.contentHtml, DIAGRAM_SLOT, rendered);
 }

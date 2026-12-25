@@ -53,6 +53,49 @@ test('the page guide keeps each page title, the start of its first paragraph and
   ])
 })
 
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or breaks on a figure of a newer Codebook; why_new=Cycle 0198; seam=none (the real function)
+test('the page guide offers the files a page cites only in its figures', () => {
+  // Arrange
+  const pages = [
+    {
+      title: 'Search',
+      contentHtml: '<p>How a search runs.</p>',
+      sources: [{ path: 'src/list.ts', line: 1 }],
+      explainers: {
+        version: 1,
+        records: [
+          {
+            id: 'lines',
+            kind: 'numbered-callouts',
+            code: { path: 'src/search.ts', line: 3, endLine: 9 },
+            callouts: [{ line: 4, has: 'debounce', text: 'Waits.' }],
+          },
+          {
+            id: 'cases',
+            kind: 'decision-table',
+            conditions: [{ id: 'empty', path: 'src/query.ts', line: 2 }],
+            rows: [{ when: { empty: true }, path: 'src/list.ts', line: 5 }],
+          },
+          { id: 'later', kind: 'a-newer-kind', stops: [7, null, 'src/no.ts'] },
+        ],
+      },
+    },
+    { title: 'Broken', sources: [], explainers: { records: 'none' } },
+  ]
+
+  // Act
+  const guide = wikiPageGuideOf(pages)
+
+  // Assert
+  assert.deepEqual(guide, [
+    {
+      title: 'Search',
+      summary: 'How a search runs.',
+      sources: ['src/list.ts', 'src/search.ts', 'src/query.ts'],
+    },
+  ])
+})
+
 // Value: protects=the size of a route request on a Wiki of long articles: a page's summary keeps at most 240 characters of its first paragraph, also when that paragraph never closes; fails_when=the summary keeps more than 240 characters, or the guide fails on a paragraph without a closing tag; why_new=Cycle 0119 (F1 fix: page summaries in the route request); seam=none (the real function); no_claim=that 240 characters are enough for every page
 test('a page summary keeps 240 characters of a first paragraph that never closes', () => {
   // Arrange
