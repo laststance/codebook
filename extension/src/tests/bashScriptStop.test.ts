@@ -148,7 +148,7 @@ const withoutReadEnd = (text: string): string =>
 const TRAPS: ReadonlyArray<{
   what: string
   lines: string[]
-  /** The places that tell a difference; every one without them. */
+  /** The places to compare, where the paused shell itself runs the trap; every one without them. */
   places?: string[]
 }> = [
   { what: 'sets no trap', lines: [] },
@@ -186,6 +186,8 @@ const TRAPS: ReadonlyArray<{
       'exec 211>&1 212>&1 2>&-',
       `trap 'if : >&2; then echo open; else echo closed; fi; echo one >&211; echo two >&212' EXIT`,
     ],
+    // Elsewhere Bash gives the closed number 2 to the pipe of its `$( … )` or pipeline: after a plain `kill`, the trap found it open in 224 of 400 runs of Bash 3.2.
+    places: ['a function'],
   },
   {
     what: 'exports everything and lists its environment in its trap',
