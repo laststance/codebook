@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
 metadata:
-  version: "1.1.11"
+  version: "1.1.12"
 ---
 
 # Codebook
@@ -34,8 +34,9 @@ If a request spans both branches, complete each independently and label its sour
 | A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
 | A Swift test that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
+| What a Bash script of the repository does | `bash-script` | `references/test-extension-script-runs.md` |
 
-Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, script, server and extension runs open their own panes instead.
+Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, Bash, script, server and extension runs open their own panes instead.
 
 **Reading and waiting.** If this chat cannot open a returned MCP resource URI, use `codebook_read_resource` with that exact URI. When the chat saves a long Codebook answer to a file and shows only its start, read that whole file before you act on it. While a run is preparing or active, read its `runUri` (from API 1.62 on with `waitSeconds: 45`, never after a sleep) until it is ready, paused or terminal; keep your turn until then. An unchanged preparing state is normal while the app loads. End a run only with `codebook_stop`: never kill processes or remove build locks. A stop's first answer is enough: explain its facts; read `debuggerSnapshotUri` only for a value missing or cut short there. Without `nextUri` a resource is complete; else follow it, join `content` in order and parse the JSON before claiming you read it all. On a stale page/context error, rediscover it and restart. Continue only with the arguments the **current** run state returns.
 

@@ -107,8 +107,8 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(checked.extension.version, '0.2.194')
-  assert.equal(checked.extension.apiVersion, '1.63')
-  assert.equal(checked.entries, 47)
+  assert.equal(checked.extension.apiVersion, '1.64')
+  assert.equal(checked.entries, 48)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -962,6 +962,7 @@ for (const file of [
   'dist/extension.js',
   'src/assets/book.svg',
   'src/assets/learning.svg',
+  'src/assets/codebook-debug.bash',
   'skills/codebook/SKILL.md',
 ]) {
   test(`a VSIX missing ${file} is rejected before installation`, async () => {

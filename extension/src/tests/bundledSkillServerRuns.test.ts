@@ -139,7 +139,7 @@ test('the bundled skill opens no Study workspace for a server run', async () => 
   )
   assert.match(
     skill,
-    /Rust, Swift, script, server and extension runs open their own panes instead/,
+    /Rust, Swift, Bash, script, server and extension runs open their own panes instead/,
   )
 })
 

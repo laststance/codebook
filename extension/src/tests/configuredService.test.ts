@@ -2901,7 +2901,7 @@ test('configured help names the declared, the requested and the bound place, say
     .parse(JSON.parse(help.text))
   assert.equal(
     contract.entry,
-    'API 1.63, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
+    'API 1.64, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
   )
   assert.equal(
     (contract.sequence[2] ?? '').includes(
@@ -4021,7 +4021,7 @@ test('configured help and the continue tool tell an agent that a continuation se
   const tool = tools.tools.find((tool) => tool.name === 'codebook_continue')
   assert.equal(
     tool?.description,
-    'Continue only the current inspected pause. At a stop of a Swift, Rust, script or server run first write in the chat what it shows: the line, its values, and what they mean for the learner\'s question. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
+    'Continue only the current inspected pause. At a stop of a Swift, Rust, Bash, script or server run first write in the chat what it shows: the line, its values, and what they mean for the learner\'s question. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
   )
   assert.equal(
     z
@@ -4814,7 +4814,7 @@ test('Node test learning material whose observed step has no reference is refuse
   assert.equal(refused.isError, true)
   assert.equal(
     toolText(refused),
-    'MCP error -32602: Input validation error: Invalid arguments for tool codebook_explain_node_history: content.steps[0] (read) is observed and has no reference. Give it the reference of an entry of this history ({type, sequence}, with sourceHash for a stop and channel for an output): node-test cites stops, outputs and the result, node-script, rust-test, rust-bin and swift-test stops, outputs and the end, node-server the request, stops, outputs, the response, the request failure or the sign-in, chrome-extension captured stops (with context), pauses and the result; or label it unknown. at content.steps[0].reference',
+    'MCP error -32602: Input validation error: Invalid arguments for tool codebook_explain_node_history: content.steps[0] (read) is observed and has no reference. Give it the reference of an entry of this history ({type, sequence}, with sourceHash for a stop and channel for an output): node-test cites stops, outputs and the result, node-script, rust-test, rust-bin, swift-test and bash-script stops, outputs and the end, node-server the request, stops, outputs, the response, the request failure or the sign-in, chrome-extension captured stops (with context), pauses and the result; or label it unknown. at content.steps[0].reference',
   )
 })
 
@@ -4855,7 +4855,7 @@ test('the input schemas of codebook_explain and codebook_explain_node_history sa
   )
   assert.equal(
     referenceDescription('codebook_explain_node_history', 'content'),
-    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin and swift-test: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script or service-worker), a pause (with its context) or the result. Omit it only for an unknown step.',
+    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin, swift-test and bash-script: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script or service-worker), a pause (with its context) or the result. Omit it only for an unknown step.',
   )
 })
 
@@ -4999,7 +4999,7 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
     ),
     help = await readResource(service, 'codebook://help/repository-browser/all')
   // Assert
-  assert.equal(status.apiVersion, '1.63')
+  assert.equal(status.apiVersion, '1.64')
   assert.ok(profile && 'requiresConfiguration' in profile)
   assert.equal(profile.requiresConfiguration, true)
   assert.equal(profile.minimumExtensionVersion, '0.2.0')

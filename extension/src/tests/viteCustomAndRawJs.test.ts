@@ -1333,7 +1333,7 @@ test('createCommentPositionChecker and createBundleVerifier reject hires boundar
 })
 
 // ============================================================================
-// 6. Launcher IPC schema validation & API 1.63 / skill 1.1.11 parity (since API 1.59) // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
+// 6. Launcher IPC schema validation & API 1.64 / skill 1.1.12 parity (since API 1.59) // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
 // ============================================================================
 
 test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-transform-evidence messages strictly', () => {
@@ -1383,7 +1383,7 @@ test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-tra
 })
 
 // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
-test('API 1.63, skill 1.1.11, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing (since API 1.59)', async () => {
+test('API 1.64, skill 1.1.12, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing (since API 1.59)', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
@@ -1394,7 +1394,7 @@ test('API 1.63, skill 1.1.11, help, protocol, configuredProfile, and README stay
   )
 
   // Act / Assert
-  assert.equal(API_VERSION, '1.63')
+  assert.equal(API_VERSION, '1.64')
   // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
   assert.equal(VITE_CUSTOM_APP_TYPE_MINIMUM_API, '1.59')
   assert.ok(
@@ -1412,11 +1412,11 @@ test('API 1.63, skill 1.1.11, help, protocol, configuredProfile, and README stay
       line.includes('vite:import-analysis'),
     ),
   )
-  assert.ok(readme.includes('with **MCP API 1.63**'))
+  assert.ok(readme.includes('with **MCP API 1.64**'))
   // pregate-literal: API_VERSION=1.59 historical API 1.59 additive entry in README
   assert.ok(readme.includes('API 1.59 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.11**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
+  assert.ok(readme.includes('updates to **1.1.12**'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(browserRef.includes('appType: "custom"'))
   assert.ok(
     help.viteRefusals.VITE_UNSUPPORTED?.recovery.includes(

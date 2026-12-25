@@ -101,7 +101,7 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
   assert.match(
     skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*read the history's events at `rustTest\.historyUri` and save the question, summary and sequence with steps that cite only what those events list/,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*Otherwise read `rustTest\.historyUri`: its `citableEvents` \(from API 1\.64 on; before it, only its `\/events`\) list every stop and the end\. Read its `\/events` only for output you want to cite\. Save the question, summary and sequence with steps that cite only what those lists hold/,
   )
   assert.match(
     skill,
@@ -190,7 +190,7 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.1.11"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.12"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
