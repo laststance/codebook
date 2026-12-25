@@ -215,7 +215,7 @@ test('confirmed rust-bin run records lazily, omits raw CLI args from manifest/ru
   assert.equal(record.stopped, true)
 })
 
-test('codebook_status reports current API 1.64 and rust-bin profile, help resource names every schema field, and invalid config points to help', async (context) => {
+test('codebook_status reports current API 1.65 and rust-bin profile, help resource names every schema field, and invalid config points to help', async (context) => {
   // Arrange
   const { harness, client } = await connectedRustBinHarness(context)
   harness.service.environment.createRustBinRun = async () =>
