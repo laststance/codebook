@@ -346,6 +346,29 @@ test('a replay that was explained again has its hover text read anew', async (co
   assert.equal(fake.treeChanges(), changesBefore + 1)
 })
 
+// protects=the hover text goes on saying "Not marked as understood yet" after the learner marked the replay in another window.
+test('coming back from another window makes the editor ask again for the hover text it holds, and for no other row', async (context) => {
+  // Arrange
+  const { fake } = openView(context, {
+    list: { replays: [invoiceReplay] },
+  })
+  await untilState(fake, 'listed')
+  await fake.hover('browser:a_b')
+  const changesBefore = fake.treeChanges()
+
+  // Act
+  fake.setFocused(true)
+  await waitUntil(
+    () => fake.treeChanges() > changesBefore,
+    'the tree to be told',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(fake.treeChanges(), changesBefore + 1)
+  assert.deepEqual(fake.lastChangedRows(), ['browser:a_b'])
+})
+
 // Protects: a hover text that still says "not understood" after the learner marked the replay.
 test('an understanding choice makes the editor ask for the hover texts again', async (context) => {
   // Arrange

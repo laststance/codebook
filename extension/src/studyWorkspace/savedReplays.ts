@@ -15,6 +15,7 @@ import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
 import { describeHistoryReplayRow } from '../utils/describeHistoryReplayRow'
+import { describeLibraryReadFailure } from '../utils/describeLibraryReadFailure'
 import {
   describeSavedReplay,
   type SavedReplayFacts,
@@ -242,7 +243,7 @@ export class SavedReplays {
       await this.host.initialize()
       if (source === 'disk' || this.isFailureStale) await this.listFromDisk()
     } catch (error) {
-      this.listFailure = this.host.describeFailure(error)
+      this.listFailure = this.tellListFailure(error)
     }
     this.wantNames()
     return {
@@ -433,10 +434,23 @@ export class SavedReplays {
       this.ownListings--
     }
     this.listFailure = failures.length
-      ? this.host.describeFailure(failures[0])
+      ? this.tellListFailure(failures[0])
       : undefined
     this.host.publish()
     this.host.changed('rows')
+  }
+
+  /**
+   * Words why a listing missed a part for the learner, and writes its technical cause to Output › Codebook, once as long as it stays the same: a shown view reads the storage at every focus.
+   * @param error - What the listing threw.
+   * @returns The words ({@link describeLibraryReadFailure}).
+   * @example this.listFailure = this.tellListFailure(error)
+   */
+  private tellListFailure(error: unknown): string {
+    const cause = this.host.describeFailure(error),
+      words = describeLibraryReadFailure(error, cause)
+    if (words !== this.listFailure) this.host.logListFailure(cause)
+    return words
   }
 
   /** Gives the histories of every profile as the workspace lists them. */

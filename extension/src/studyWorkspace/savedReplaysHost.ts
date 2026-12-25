@@ -19,6 +19,8 @@ export interface SavedReplaysHost {
   readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
   readonly unstoppedStudyId: StudyWorkspace['unstoppedStudyId']
   readonly describeFailure: StudyWorkspace['describeFailure']
+  /** Writes the cause of a listing that missed a part to Output › Codebook. */
+  readonly logListFailure: (cause: string) => void
   readonly publish: StudyWorkspace['publish']
   /** The number of the latest replay entry; a choice that holds another one was overtaken. */
   readonly replayEntryRequest: StudyWorkspace['replayEntryRequest']
@@ -70,6 +72,8 @@ export function createSavedReplaysHost(
       workspace['nodeHistoryCatalogFor'](...args),
     unstoppedStudyId: () => workspace['unstoppedStudyId'](),
     describeFailure: (...args) => workspace['describeFailure'](...args),
+    logListFailure: (cause): void =>
+      workspace.diagnostics?.log({ surface: 'library:listing', cause }),
     publish: (): void => workspace['publish'](),
     openLearningReplay: (...args) => workspace['openLearningReplay'](...args),
     openNodeHistoryFromHost: (...args): Promise<void> =>

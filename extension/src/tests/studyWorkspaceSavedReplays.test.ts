@@ -334,7 +334,10 @@ test('a storage failure is named beside the replays that could be read, and goes
       LearningLibrary.prototype,
       'list',
       async () => {
-        throw new Error('EACCES: permission denied')
+        throw Object.assign(
+          new Error("EACCES: permission denied, scandir '/private/learning'"),
+          { code: 'EACCES' },
+        )
       },
     )
 
@@ -346,7 +349,10 @@ test('a storage failure is named beside the replays that could be read, and goes
     const recovered = await harness.reader.savedReplays.list('memory')
 
     // Assert
-    assert.match(failed.failure ?? '', /EACCES: permission denied/)
+    assert.equal(
+      failed.failure,
+      'This account may not read the folder that holds them. Allow it to read the folder again, then retry. Output › Codebook has the details.',
+    )
     assert.deepEqual(
       failed.replays.map(({ studyId }) => studyId),
       [history.studyId],
@@ -444,6 +450,8 @@ test('marking a test replay as understood reaches its hover text and tells the l
       harness.service.nodeHistoryStore!,
       ['switches to dark'],
     )
+    // The reader's own refresh tells the library of rows, also after the learner's mark.
+    readerSeams(harness).stopOwnTimer()
     await harness.reader.savedReplays.open(`node-test:${history.studyId}`)
     await waitUntil(
       () => lastView(harness)?.nodeHistory?.header.studyId === history.studyId,

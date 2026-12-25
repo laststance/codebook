@@ -51,7 +51,7 @@ export function createFakeLearningLibraryEditor(
 ) {
   let isVisible = fakeOptions.isVisible ?? true
   let folders: { name: string }[] | undefined = [{ name: 'project' }]
-  let treeChanges = 0
+  const treeChanges: (string[] | undefined)[] = []
   let provider:
     | {
         getChildren(element?: string): string[]
@@ -95,8 +95,8 @@ export function createFakeLearningLibraryEditor(
       readonly #listeners: (() => void)[] = []
       readonly event = (listener: () => void) =>
         listenTo(this.#listeners, listener)
-      fire(): void {
-        treeChanges += 1
+      fire(rows?: string[]): void {
+        treeChanges.push(rows)
         for (const listener of [...this.#listeners]) listener()
       }
       dispose(): void {}
@@ -178,7 +178,9 @@ export function createFakeLearningLibraryEditor(
       return item.tooltip ?? (await provider!.resolveTreeItem(item, id)).tooltip
     },
     /** How often the tree was told of a change. */
-    treeChanges: (): number => treeChanges,
+    treeChanges: (): number => treeChanges.length,
+    /** The rows the tree was told of last, whose hover text the editor asks for again; `undefined` for the whole tree. */
+    lastChangedRows: (): string[] | undefined => treeChanges.at(-1),
     contextKeys,
     /** The editor commands the library ran, `setContext` left out. */
     runCommands,

@@ -56,7 +56,7 @@ export type LearningLibraryView = {
  * Why: saved learning had no list of its own; it stood in a select box far down in the Study pane.
  * Trigger: {@link registerLearningLibrary} creates it once per window.
  *
- * It reads only while it is shown: when it comes into view, when the window gets the focus back (another window may have saved or deleted a study) and after a change of this window's Study reader. The tree is told of a change only when a row changed, so a read with nothing new is silent for screen readers and never moves the selection.
+ * It reads only while it is shown: when it comes into view, when the window gets the focus back (another window may have saved or deleted a study) and after a change of this window's Study reader. The tree is told of a change only when a row changed, or of the rows whose hover text may be out of date, so a read with nothing new is silent for screen readers and never moves the selection.
  *
  * @param options - The editor API and the closures that read the saved replays ({@link LearningLibraryViewOptions}).
  * @returns The view's handle ({@link LearningLibraryView}).
@@ -68,7 +68,7 @@ export function createLearningLibraryView(
   options: LearningLibraryViewOptions,
 ): LearningLibraryView {
   const { editor } = options
-  const treeChanges = new editor.EventEmitter<void>()
+  const treeChanges = new editor.EventEmitter<string[] | undefined>()
   let model: LearningLibraryModel = LEARNING_LIBRARY_LOADING_MODEL
   /** The replays read last, which stay listed below the cause when a later read fails as a whole. */
   let lastReplays: readonly SavedReplay[] = []
@@ -76,6 +76,8 @@ export function createLearningLibraryView(
   let wantedSource: 'disk' | 'memory' | undefined
   /** Whether the next model is told to the tree although its rows are the same, so the hover texts are read again. */
   let areHoverTextsStale = false
+  /** The rows whose hover text the editor holds since the tree was told last; it asks for none twice. */
+  const hoveredRows = new Set<string>()
   let reading: Promise<void> | undefined
   let followTimer: NodeJS.Timeout | undefined
   let isDisposed = false
@@ -101,20 +103,32 @@ export function createLearningLibraryView(
         resolveTreeItem: async (item, rowId) => {
           // Without it the editor shows the label, which still names the replay.
           item.tooltip = await options.hoverText(rowId).catch(() => undefined)
+          hoveredRows.add(rowId)
           return item
         },
       },
     },
   )
 
-  const show = (next: LearningLibraryModel): void => {
+  /**
+   * Shows a model. The tree is told of every row when one changed, and after a read of the storage of the rows alone whose hover text the editor holds: another window may have marked their steps as understood, which no row says.
+   * @param next - What the view shows from now on.
+   * @param source - Where its rows come from.
+   */
+  const show = (
+    next: LearningLibraryModel,
+    source: 'disk' | 'memory',
+  ): void => {
     if (isDisposed) return
     if (next.state !== model.state) setStateKey(next.state)
     const isChanged = JSON.stringify(next.rows) !== JSON.stringify(model.rows)
     model = next
-    if (!isChanged && !areHoverTextsStale) return
+    const staleRows = source === 'disk' ? [...hoveredRows] : []
+    if (!isChanged && !areHoverTextsStale && !staleRows.length) return
+    const isWholeTree = isChanged || areHoverTextsStale
     areHoverTextsStale = false
-    treeChanges.fire()
+    hoveredRows.clear()
+    treeChanges.fire(isWholeTree ? undefined : staleRows)
   }
 
   /** Reads the list once from the given source and shows it, or the cause of its failure. */
@@ -122,19 +136,20 @@ export function createLearningLibraryView(
     // Saved learning belongs to a project; the welcome text asks for one.
     if (!editor.workspace.workspaceFolders?.length) {
       lastReplays = []
-      show({ state: 'no-folder', rows: [] })
+      show({ state: 'no-folder', rows: [] }, source)
       return
     }
     try {
       const list = await options.list(source)
       lastReplays = list.replays
-      show(learningLibraryModel(list))
+      show(learningLibraryModel(list), source)
     } catch (cause) {
       show(
         learningLibraryModel({
           replays: lastReplays,
           failure: thrownMessage(cause),
         }),
+        source,
       )
     }
   }
