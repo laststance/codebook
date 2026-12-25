@@ -149,6 +149,29 @@ type PendingBunScriptGate = {
 /** Evaluated on the bound Bun process once its pre-entry hold reports reached, to confirm `process.cwd()` before releasing. */
 const BUN_SCRIPT_WORKING_FOLDER_EXPRESSION = 'process.cwd()'
 
+/**
+ * Says whether a session's first stop is the `--inspect-brk` entry pause rather than a hit or the learner's own Pause.
+ * @param stop - The first stop of a Node session.
+ * @returns `true` for a stop that names no breakpoint and settled no Pause of the learner.
+ * @example isEntryStop(first) // => false for a declared stop hit before any entry pause
+ */
+function isEntryStop(
+  stop: Pick<NativeStop, 'hitBreakpointIds' | 'learnerRequested'>,
+): boolean {
+  return !stop.hitBreakpointIds?.length && !stop.learnerRequested
+}
+
+/**
+ * Tells the editor to open nothing for a pause that Codebook continues by itself.
+ * Why: with a loader of the project (`node --import …`) the entry pause stands in that loader's file, and the learner saw a file nobody asked for before the first stop (seen natively).
+ * The extension host hands an adapter's message to its trackers before it copies it for the editor (VS Code 1.151, Cursor, Devin Desktop and Antigravity alike), so the protocol's own `preserveFocusHint` can be set here. An editor that stops doing so opens the file again; nothing else depends on it.
+ * @param body - The body of the adapter's `stopped` event, changed in place.
+ * @example keepPausedFileClosed(event.body) // the editor lists the pause in Call Stack and opens no file
+ */
+function keepPausedFileClosed(body: DebugProtocol.StoppedEvent['body']): void {
+  body.preserveFocusHint = true
+}
+
 /** A declared stop with the owned breakpoint that arms it. */
 type ArmedStop = {
   target: NodeServerStopTarget
@@ -446,6 +469,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.learnerPauseStops.set(stop.token, stop)
     }
     this.sessionStops.push(stop)
+    if (this.isUnreleasedEntryPause(stop)) keepPausedFileClosed(body)
     this.recordBunScriptGateArrival(stop)
     this.input.record('node-server.dap-stopped', {
       sessionId: session.id,
@@ -459,6 +483,21 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       return
     }
     this.enqueueClassification(stop)
+  }
+
+  /**
+   * Says whether a stop that just arrived is the `--inspect-brk` pause which {@link releaseEntry} continues by itself; asked by {@link onStopped} while the adapter's message can still tell the editor to open nothing for it.
+   * @param stop - The stop, already kept in {@link sessionStops}.
+   * @returns `true` for the first stop of a session of Node, before the release, that names no breakpoint, no exception and no Pause of the learner; `false` for every other stop.
+   * @example if (this.isUnreleasedEntryPause(stop)) keepPausedFileClosed(body)
+   */
+  private isUnreleasedEntryPause(stop: NativeStop): boolean {
+    if (this.runtime !== 'node' || this.entryReleased) return false
+    const isFirstOfSession =
+      this.sessionStops.find(
+        ({ sessionId }) => sessionId === stop.sessionId,
+      ) === stop
+    return isFirstOfSession && stop.reason !== 'exception' && isEntryStop(stop)
   }
 
   /** Records the exact first post-release stop on the bound session for `prepareBunScriptGate`, independent of `sessionStops` splicing. */
@@ -1332,7 +1371,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     // Only a first stop that names no hit ids is the `--inspect-brk` entry break; one naming any id (owned, the learner's or both) is a breakpoint hit, reported as a pause and never continued here.
     // A first stop that settled a learner Pause is the learner's pause, kept paused for them even when it is the entry break.
-    const isEntry = !first.hitBreakpointIds?.length && !first.learnerRequested
+    const isEntry = isEntryStop(first)
     this.entryToken = isEntry ? first.token : undefined
     this.entryReleased = true
     // A node run keeps every stop it saw during the arming, so only a stop that is still its thread's newest pause is handed to the run: one the learner already continued is no pause any more.
