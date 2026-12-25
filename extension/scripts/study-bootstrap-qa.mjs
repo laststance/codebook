@@ -7995,8 +7995,18 @@ async function check(page, options, collected) {
     ['failed', 'Runtime — failed', ''],
     ['stopped', '', ''],
   ]) {
+    // A paused test names the item of its article, and no title of it: the panel read "Live study — paused at undefined" (seen natively in VS Code).
+    const model =
+      liveState === 'paused'
+        ? { ...options.message.model, currentItemId: 'memo-equality' }
+        : options.message.model
     // Act
-    await publish({ ...options.message, liveState, liveRunHasNoPage: true })
+    await publish({
+      ...options.message,
+      model,
+      liveState,
+      liveRunHasNoPage: true,
+    })
     const strip = await page.evaluate(() => ({
       status: document.getElementById('runtime').textContent,
       shown: Array.from(document.querySelectorAll('.live-strip [data-action]'))

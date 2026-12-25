@@ -5042,8 +5042,8 @@ function studyClient(
    * @param profileTitle - The title of the live run's profile, when the message lists that profile.
    * @returns
    * - The pane does not show the strip (no run of this window is live, or the bottom panel shows a replay): an empty text
-   * - The run is paused at an item of the study: its title and that item
-   * - Otherwise: its title and its state
+   * - The run is paused at an item of the study whose title this window knows: its title and that item
+   * - Otherwise, as at a stop of a test or a script: its title and its state
    * @example liveStripStatus(message, 'Repository operation') // => 'Repository operation — paused at Theme'
    */
   const liveStripStatus = (
@@ -5051,8 +5051,9 @@ function studyClient(
     profileTitle: string | undefined,
   ): string => {
     if (!showsLiveStrip(message)) return ''
-    return message.model.currentItemId
-      ? `${liveRunName(message, profileTitle, 'Live study')} — paused at ${message.model.currentItemTitle}`
+    const { currentItemTitle } = message.model
+    return currentItemTitle
+      ? `${liveRunName(message, profileTitle, 'Live study')} — paused at ${currentItemTitle}`
       : `${liveRunName(message, profileTitle, 'Runtime')} — ${message.liveState}`
   }
   /**
