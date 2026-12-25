@@ -328,6 +328,7 @@ import type {
   SwiftTestHistoryTypes,
 } from './swiftTestHistoryTypes'
 import { SwiftTestLearningSave } from './swiftTestLearningSave'
+import { STUDY_UI_OPTIONS } from './ui/constants'
 import {
   studyHtml,
   type StudyFilesCopied,
@@ -30086,10 +30087,59 @@ export class StudyWorkspace {
     return true
   }
 
-  /** Returns this window's live unstopped run, if any. */
+  /**
+   * Finds this window's run that still holds its saved study: one that goes on, or that nobody released and whose history is not sealed.
+   * A run whose program has ended and whose sealed history is listed holds nothing more, although the chat has not called `codebook_stop` yet: the learner sees "Recording finished" and no run to stop, so {@link releaseOverRunOf} releases it when they delete its replay.
+   * @returns The run; `undefined` when every saved study can be removed as far as runs go.
+   * @example this.unstoppedRun() // => undefined once the Bash script has ended and its replay is listed
+   */
   private unstoppedRun(): StudyRecord | undefined {
     if (!this.service) return undefined
-    return [...this.service.records.values()].find((record) => !record.stopped)
+    return [...this.service.records.values()].find(
+      (record) => !record.stopped && !this.isOverWithSealedHistory(record),
+    )
+  }
+
+  /**
+   * Says whether a run without a page is over with a history that is sealed on disk; asked by {@link unstoppedRun}. A browser run seals its recording only as it is released, so it never is.
+   * @param record - A run of this window.
+   * @example this.isOverWithSealedHistory(bashRecord) // => false while the script stands at a stop
+   */
+  private isOverWithSealedHistory(record: StudyRecord): boolean {
+    const { profile } = record,
+      service = this.service
+    if (!service || !isNodeHistoryProfile(profile)) return false
+    const isSealed = this.nodeHistoryCatalogFor(profile).some(
+      (history) =>
+        history.studyId === `${service.instanceId}_${record.id}` &&
+        history.status !== 'recording',
+    )
+    if (!isSealed) return false
+    const { state } = service.state(record)
+    return STUDY_UI_OPTIONS.overRunStates.some((over) => over === state)
+  }
+
+  /**
+   * Releases a run that is over before the learner's delete moves its replay, as `codebook_stop` does; called by {@link moveNonBrowserReplay} after the learner confirmed.
+   * A release that fails is reported and does not stop the delete: the history is sealed, and the run stays for Stop to try again.
+   * @param studyId - The replay's study id.
+   * @param profile - Its profile; a run of another profile that shares the id is left alone.
+   * @example await this.releaseOverRunOf(studyId, 'bash-script')
+   */
+  private async releaseOverRunOf(
+    studyId: string,
+    profile: NodeHistoryProfile,
+  ): Promise<void> {
+    const record = this.recordOfStudy(studyId)
+    if (!this.service || record?.profile !== profile || record.stopped) return
+    try {
+      await this.service.stop({
+        instanceId: this.service.instanceId,
+        runId: record.id,
+      })
+    } catch (error) {
+      this.report('control', error)
+    }
   }
 
   /** Names the saved study of this window's run that has not stopped; that study cannot be removed. @example this.unstoppedStudyId() // => 'instance_run' while a run is live */
@@ -31096,6 +31146,7 @@ export class StudyWorkspace {
       })
       return
     }
+    await this.releaseOverRunOf(studyId, profile)
     const store = repository.storeFor(profile).store
     const guard: NonBrowserRemovalTransitionGuard = {
       lifetime: this.lifetime,

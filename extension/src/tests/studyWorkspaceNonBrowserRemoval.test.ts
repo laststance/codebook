@@ -40,6 +40,7 @@ import {
   HistoryFakeExtensionRuntime,
   recordTwoStops,
 } from './utils/startRecordedExtensionRun'
+import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
 before(async () => {
   await realProcessStart(process.pid)
@@ -2138,3 +2139,66 @@ test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict t
     await edgeHarness.close()
   }
 })
+
+for (const [state, nodePhase, isDeleted] of [
+  ['is over and only waits for the chat to release it', 'completed', true],
+  ['stands at a stop', 'paused', false],
+] as const)
+  // protects=the learner who sees "Recording finished" is told to stop a run that is not running any more, and cannot delete its replay; or a run that still goes on loses its history.
+  test(`the replay of a run that ${state} is ${isDeleted ? 'deleted, and the run released' : 'kept until the run is stopped'}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness()
+    try {
+      const runId = randomUUID(),
+        studyId = `${harness.service.instanceId}_${runId}`
+      const header = await saveTwoStopNodeHistory(
+        harness.service.nodeHistoryStore!,
+        undefined,
+        false,
+        studyId,
+      )
+      const record: Parameters<typeof harness.service.state>[0] = {
+        id: runId,
+        profile: 'node-test',
+        key: 'run',
+        instanceId: harness.service.instanceId,
+        configuration: header.configuration,
+        signature: 'sig',
+        createdAt: 1,
+        deadlineAt: 999_999,
+        cancellation: new AbortController(),
+        prepared: true,
+        preparation: Promise.resolve(),
+        stopping: false,
+        stopped: false,
+        nodePhase,
+        nodeHistoryStatus: 'complete',
+        actions: new Map(),
+        explanations: new Map(),
+        explanationKeys: new Map(),
+        sourceReveals: new Set(),
+        placeGuards: new Map(),
+      }
+      harness.service.records.set(runId, record)
+      readerSeams(harness).stopOwnTimer()
+      harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+      // Act
+      const removal = await harness.reader.savedReplays.remove(
+        `node-test:${studyId}`,
+      )
+
+      // Assert
+      assert.equal(record.stopped, isDeleted)
+      assert.equal(removal?.status, isDeleted ? 'moved' : 'refused')
+      const { replays } = await harness.reader.savedReplays.list('disk')
+      assert.equal(replays.length, isDeleted ? 0 : 1)
+      if (!isDeleted)
+        assert.equal(
+          removal?.text,
+          'Stop the run before deleting its test replay.',
+        )
+    } finally {
+      await harness.close()
+    }
+  })
