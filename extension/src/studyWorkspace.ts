@@ -29537,12 +29537,18 @@ export class StudyWorkspace {
     this.publishLearningSave()
   }
 
-  /** Collects every durable (non-recording) `profile:studyId` key currently listed across all six non-browser history catalogs so zero-entry runs removed at seal are never misclassified as hand-removed. */
+  /**
+   * Collects the `profile:studyId` key of every durable history currently listed across all six non-browser history catalogs, so zero-entry runs removed at seal are never misclassified as hand-removed.
+   * Durable is a history that no window records any more and whose files verify: a listing that falls into the seal's removal of a zero-entry history can find its header without its journal, which reads as unavailable and proves no saved replay.
+   */
   private listedNodeHistoryKeys(): Set<string> {
     const keys = new Set<string>()
     for (const profile of NODE_HISTORY_PROFILES) {
       for (const summary of this.nodeHistoryCatalogFor(profile)) {
-        if (summary.status !== 'recording')
+        if (
+          summary.status !== 'recording' &&
+          summary.verification === 'verified'
+        )
           keys.add(this.studyFilesKey(summary.studyId, profile))
       }
     }
