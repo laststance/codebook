@@ -323,6 +323,15 @@ for (const bash of BASHES) {
         PWD: JSON.stringify(folder),
         BASH_COMMAND: String.raw`"echo \"ok\""`,
         BASH_SUBSHELL: '"0"',
+        $0: '"values.sh"',
+        BASH_SOURCE: {
+          '[0]': '"values.sh"',
+          '[1]': '"values.sh"',
+          '[2]': '"values.sh"',
+        },
+        FUNCNAME: { '[0]': '"inner"', '[1]': '"outer"', '[2]': '"main"' },
+        BASH_LINENO: { '[0]': '"8"', '[1]': '"20"', '[2]': '"0"' },
+        LINENO: '"18"',
       })
       assert.deepEqual(seen['Globals and Callers'], {
         API_TOKEN: '[masked]',

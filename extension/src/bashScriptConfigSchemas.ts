@@ -25,10 +25,10 @@ import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
 /** What a chat reads about the inspections of a Bash stop, in the `codebook://help/bash-script` schema. */
 const BASH_INSPECTIONS_DESCRIPTION =
-  'Every stop needs at least one inspection with mode "value" and required true. A path is a variable\'s name (`usage`), an array element by index or key (`files[0]`, `count[apples]`), an argument of the running function or of the script (`$1`, `$#`), the last command\'s exit code (`$?`), `PIPESTATUS` or `PWD`. It is looked up by name and never evaluated. Values are read when Bash is about to run the stop\'s line, so a variable that this line sets is not set yet: require one set above it, or declare the stop on a later line. Mode "type" reads text, array or reference (a `local -n`).'
+  'Every stop needs at least one inspection with mode "value" and required true. A path is a variable\'s name (`usage`), an array element by index or key (`files[0]`, `count[apples]`), an argument of the running function or of the script (`$1`, `$#`), the last command\'s exit code (`$?`), `PIPESTATUS`, `PWD`, or where the script stands: `$0`, `BASH_SOURCE[0]`, `FUNCNAME[0]`, `BASH_LINENO[0]`, `LINENO` (index 0 is the paused frame). It is looked up by name and never evaluated. Values are read when Bash is about to run the stop\'s line, so a variable that this line sets is not set yet: require one set above it, or declare the stop on a later line. Mode "type" reads text, array or reference (a `local -n`).'
 
 const BASH_INSPECTION_PATH =
-  /^(?:\$[1-9]\d{0,2}|\$[?#]|[A-Za-z_]\w*(?:\[[^\]\p{Cc}]+\])?)$/u
+  /^(?:\$(?:0|[1-9]\d{0,2}|[?#])|[A-Za-z_]\w*(?:\[[^\]\p{Cc}]+\])?)$/u
 
 const bashInspectionPathSchema = z
   .string()
@@ -36,7 +36,7 @@ const bashInspectionPathSchema = z
   .max(REPOSITORY_INSPECTION_PATH_LIMIT_CHARS)
   .regex(
     BASH_INSPECTION_PATH,
-    'Use a variable name such as `usage`, an element such as `files[0]`, or `$1`, `$#`, `$?`.',
+    'Use a variable name such as `usage`, an element such as `files[0]`, or `$0`, `$1`, `$#`, `$?`.',
   )
 
 const bashStopInspectionsSchema = lldbStopInspectionsSchema(

@@ -149,6 +149,11 @@ test('a stop is recorded with its source, the calling lines, the locals, the arg
           ['PWD', JSON.stringify(repository.folder)],
           ['BASH_COMMAND', String.raw`"printf '%s\\n' \"$1\" > \"$part\""`],
           ['BASH_SUBSHELL', '"0"'],
+          ['$0', '"scripts/tool"'],
+          ['BASH_SOURCE', '(2)'],
+          ['FUNCNAME', '(2)'],
+          ['BASH_LINENO', '(2)'],
+          ['LINENO', '"8"'],
         ],
       ],
       ['Declared values', [['state', '"."']]],
@@ -301,9 +306,9 @@ test('a value the article names is recorded also when the script has more variab
   assert.deepEqual(
     scopes.map(({ name, variables }) => [name, variables.length]),
     [
-      ['Script variables', 250],
+      ['Script variables', 245],
       ['Arguments', 1],
-      ['Shell', 5],
+      ['Shell', 10],
     ],
   )
   assert.equal(
@@ -400,7 +405,13 @@ const LINKED_TOOL = {
   },
   links: { 'bin/tool': '../lib/tool.sh' },
   script: 'bin/tool',
-  stops: [{ path: 'lib/tool.sh', line: 2, values: ['$?'] }],
+  stops: [
+    {
+      path: 'lib/tool.sh',
+      line: 2,
+      values: ['$0', 'BASH_SOURCE[0]', 'BASH_LINENO', 'LINENO', 'FUNCNAME[0]'],
+    },
+  ],
 }
 
 // Many commands are links in a `bin` folder. Started by the path of the file behind it, such a script looks for its files in the wrong folder, and the learner sees an error the command never has.
@@ -419,6 +430,17 @@ test('a script declared through a link starts under that name, and its stop in t
 
   // Assert
   assert.equal(paused.pause?.stopIndex, 0)
+  // The question about such a script is how it finds its own place; no function runs here, so Bash sets no FUNCNAME.
+  assert.deepEqual(
+    paused.captures[0]?.facts.map(({ path, display }) => [path, display]),
+    [
+      ['$0', '"bin/tool"'],
+      ['BASH_SOURCE[0]', '"bin/tool"'],
+      ['BASH_LINENO', '([0]="0")'],
+      ['LINENO', '"2"'],
+    ],
+  )
+  assert.deepEqual(paused.captures[0]?.unavailableFacts, ['value:FUNCNAME[0]'])
   assert.equal(ended.result?.exitCode, 0)
   assert.deepEqual(heard.output, ['bin/tool of the project\n'])
 })

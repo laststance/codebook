@@ -90,6 +90,7 @@ export function bashScriptHelp() {
     ],
     values: [
       "Locals of the paused function, `$1` to `$#`, `$?`, `PIPESTATUS` and `PWD` belong to that function. Bash does not keep a calling function's locals apart: the editor lists them under Globals and Callers, and lower frames show their line only.",
+      "`$0`, `BASH_SOURCE`, `FUNCNAME`, `BASH_LINENO` and `LINENO` read as the script itself reads them at the stop's line, index 0 being the paused frame and each name in the form Bash has it (`bin/tool`, `./lib.sh`): inspect `$0` and `BASH_SOURCE[0]` when the question is how a script finds its own place.",
       `Outside a function the editor opens Script variables: the first ${BASH_LISTED_VARIABLES_LIMIT} by name, and it says how many more there are. Ask for one of those by its name.`,
       `Inspect a name (\`files\`), an element (\`files[0]\`, \`count[apples]\`), or \`$1\`, \`$#\`, \`$?\`. A name that is not set reads as unavailable. When a value is there but Codebook cannot read it, \`unavailableReason\` says why: it works out no index such as \`files[i + 1]\` or \`files[-1]\`, and follows no name reference (\`local -n item=files\`), which shows as \`refers to files\`: ask for the name it refers to. A value of more than ${BASH_VALUE_MAX_CHARS} characters shows its length only.`,
       'A variable whose name can hold a secret (`API_TOKEN`, `password`) reads as [masked]; Codebook never asks the shell for its value.',

@@ -49,7 +49,7 @@ __codebook_report() {
     builtin printf '%s\0' "${FUNCNAME[__codebook_n]}" "${BASH_SOURCE[__codebook_n]}" "${BASH_LINENO[__codebook_n - 1]}" >&211
     __codebook_n=__codebook_n+1
   done
-  builtin printf '%s\0' "${PWD+set}" "${PWD-}" >&211
+  builtin printf '%s\0' "$0" "${PWD+set}" "${PWD-}" >&211
   builtin trap -p >&211; builtin printf '\0' >&211
 }
 

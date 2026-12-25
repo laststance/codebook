@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, symlinkSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -68,6 +68,68 @@ async function variablesAt(
 }
 
 for (const bash of BASHES) {
+  // The question "how does the tool find its own place when it is started through a link?" got no value: these variables hold the debugger's own functions at a pause.
+  test(
+    `${bash.label}: $0 and the variables of the call stack show what the paused line itself reads in them`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const line =
+        'echo "$0|${BASH_SOURCE[*]}|${FUNCNAME[*]-}|${BASH_LINENO[*]}|$LINENO"'
+      const repository = await folderWith({
+        'scripts/tool': [
+          '#!/bin/bash',
+          line,
+          'find_place() {',
+          `  ${line}`,
+          '}',
+          'find_place',
+          '. ./lib.sh',
+          `text=$(${line}); echo "$text"`,
+          '',
+        ].join('\n'),
+        'lib.sh': [line, 'from_lib() {', `  ${line}`, '}', 'from_lib', ''].join(
+          '\n',
+        ),
+        'bin/keep': '',
+      })
+      context.after(() => repository.dispose())
+      symlinkSync('../scripts/tool', repository.at('bin/tool'))
+      const shown: string[] = []
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'bin/tool',
+        target: { script: repository.at('scripts/tool') },
+        breakpoints: { 'scripts/tool': [2, 4], 'lib.sh': [1, 3] },
+        async onPause(pause) {
+          const { $0, BASH_SOURCE, FUNCNAME, BASH_LINENO, LINENO } =
+            await pause.scope('Shell')
+          const list = (value: unknown): string =>
+            typeof value === 'object' && value !== null
+              ? Object.values(value).join(' ')
+              : ''
+          shown.push(
+            [$0, list(BASH_SOURCE), list(FUNCNAME), list(BASH_LINENO), LINENO]
+              .join('|')
+              .replaceAll('"', ''),
+          )
+        },
+      })
+
+      // Assert
+      assert.deepEqual(shown, [
+        'bin/tool|bin/tool||0|2',
+        'bin/tool|bin/tool bin/tool|find_place main|6 0|4',
+        'bin/tool|./lib.sh bin/tool||7 0|1',
+        'bin/tool|./lib.sh ./lib.sh bin/tool|from_lib source main|5 7 0|3',
+      ])
+      assert.deepEqual(run.stdout.split('\n').slice(0, 4), shown)
+    },
+  )
+
   // The editor opens the first scope by itself; in a script's main part that was an empty "Locals", and its variables stood folded below.
   test(
     `${bash.label}: outside a function the script's own variables stand open, and there is no Locals`,

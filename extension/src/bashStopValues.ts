@@ -32,15 +32,21 @@ type BashScope = {
 
 /** Variables whose value at a pause is the debugger's own, or changes because it is read. A local of the same name is an ordinary one. */
 const NOT_THE_SCRIPTS =
-  /^(?:BASH_(?:ARGC|ARGV|ARGV0|COMMAND|LINENO|SOURCE|TRAPSIG)|FUNCNAME|LINENO|RANDOM|SRANDOM|SHELLOPTS|_)$/
+  /^(?:BASH_(?:ARGC|ARGV|ARGV0|COMMAND|TRAPSIG)|RANDOM|SRANDOM|SHELLOPTS|_)$/
 
-/** `list[0]`, `map[some key]`, `$1`, `$?`, `usage`: a name with an optional index. A key with a control character is no path. */
-const VALUE_PATH = /^(\$[1-9]\d*|\$[?#]|[A-Za-z_]\w*)(?:\[([^\]\p{Cc}]+)\])?$/u
+/** `list[0]`, `map[some key]`, `$0`, `$1`, `$?`, `usage`: a name with an optional index. A key with a control character is no path. */
+const VALUE_PATH =
+  /^(\$(?:0|[1-9]\d*|[?#])|[A-Za-z_]\w*)(?:\[([^\]\p{Cc}]+)\])?$/u
 
 const NOT_SET: BashInspection = { missing: 'was not set at this stop' }
 const NO_PATH: BashInspection = {
   missing:
-    'could not be read: Codebook reads a name, an element such as files[0] or count[apples], $1, $# and $?',
+    'could not be read: Codebook reads a name, an element such as files[0] or count[apples], $0, $1, $# and $?',
+}
+
+/** What stands for an array: its size, and how many of its elements are shown when not all are. @example arraySizeOf(300, 256) // => '(300, the first 256 shown)' */
+function arraySizeOf(total: number, shown: number): string {
+  return shown === total ? `(${total})` : `(${total}, the first ${shown} shown)`
 }
 
 /** A name the script unset, or declared without a value. */
@@ -98,11 +104,7 @@ export class BashStopValues {
    * @example (await values.scopes()).map(({ name }) => name) // => ['Script variables', 'Arguments', 'Shell', 'Environment']
    */
   async scopes(): Promise<BashScope[]> {
-    const { frames } = this.shell.report
-    // Below the script itself stand only files it reads.
-    const isInFunction = frames
-      .slice(0, -1)
-      .some(({ name }) => name !== 'source')
+    const isInFunction = this.isInFunction()
     const hasLocals = (await this.shell.locals()).length > 0
     const others = (name: string, isFolded: boolean): BashScope => ({
       name,
@@ -151,7 +153,48 @@ export class BashStopValues {
       folder === undefined ? notSet('PWD') : this.shownText('PWD', folder),
       this.shownText('BASH_COMMAND', command),
       this.shownText('BASH_SUBSHELL', String(subshell)),
+      ...this.place(),
     ]
+  }
+
+  /** Where the script says it stands: its own name and the call stack as Bash gives them to the paused line, index 0 being the paused frame. In the shell these variables hold the debugger's own functions at a pause, so they come from the stop's report. */
+  private place(): ShownBashVariable[] {
+    const { scriptName, frames, line } = this.shell.report
+    const callLines = frames.slice(1).map((frame) => String(frame.line))
+    return [
+      this.shownText('$0', scriptName),
+      this.shownList(
+        'BASH_SOURCE',
+        frames.map(({ source }) => source),
+      ),
+      // Bash sets it only while a function runs, not in the commands of a sourced file.
+      this.isInFunction()
+        ? this.shownList(
+            'FUNCNAME',
+            frames.map(({ name }) => name),
+          )
+        : notSet('FUNCNAME'),
+      // Nothing called the script itself.
+      this.shownList('BASH_LINENO', [...callLines, '0']),
+      this.shownText('LINENO', String(line)),
+    ]
+  }
+
+  /** Whether a function runs; below the script itself stand only files it reads. */
+  private isInFunction(): boolean {
+    return this.shell.report.frames
+      .slice(0, -1)
+      .some(({ name }) => name !== 'source')
+  }
+
+  private shownList(name: string, texts: readonly string[]): ShownBashVariable {
+    const shown = texts.slice(0, BASH_LISTED_VARIABLES_LIMIT)
+    return {
+      name,
+      value: arraySizeOf(texts.length, shown.length),
+      type: 'array',
+      children: shown.map((text, index) => this.shownText(`[${index}]`, text)),
+    }
   }
 
   /** Every other variable of the script, up to a bound that it names; a calling function's locals stand among them, because Bash does not keep them apart. */
@@ -197,12 +240,30 @@ export class BashStopValues {
     const match = VALUE_PATH.exec(path)
     if (!match) return NO_PATH
     const [, name = '', key] = match
-    const reported = [...this.arguments(), ...this.state()].find(
-      (variable) => variable.name === name,
-    )
-    if (reported) return withKey(reported, key, path)
-    if (name.startsWith('$')) return this.missingArgument(name)
+    return name.startsWith('$')
+      ? this.parameter(name, key, path)
+      : this.named(name, key, path)
+  }
+
+  /** `$0`, `$1`, `$#` or `$?`, which the stop's report brought. */
+  private parameter(
+    name: string,
+    key: string | undefined,
+    path: string,
+  ): BashInspection {
+    const reported = this.reported(name)
+    return reported ? withKey(reported, key, path) : this.missingArgument(name)
+  }
+
+  private async named(
+    name: string,
+    key: string | undefined,
+    path: string,
+  ): Promise<BashInspection> {
     const isLocal = (await this.shell.locals()).includes(name)
+    // A local hides Bash's own variable of its name.
+    const reported = isLocal ? undefined : this.reported(name)
+    if (reported) return withKey(reported, key, path)
     if (!isLocal && NOT_THE_SCRIPTS.test(name))
       return {
         missing: `could not be read: Bash keeps ${name} itself, and at a pause it holds the debugger's value or changes when it is read`,
@@ -212,6 +273,12 @@ export class BashStopValues {
     return key === undefined
       ? given(await this.readOne(name))
       : this.element(name, key, path)
+  }
+
+  private reported(name: string): ShownBashVariable | undefined {
+    return [...this.arguments(), ...this.state()].find(
+      (variable) => variable.name === name,
+    )
   }
 
   /** An argument behind the first ones the shell sent, or one the function was not given. */
@@ -273,12 +340,9 @@ export class BashStopValues {
       }
     if (value.kind !== 'array') return notSet(name)
     const { total, elements } = value
-    const isWhole = elements.length === total
     return {
       name,
-      value: isWhole
-        ? `(${total})`
-        : `(${total}, the first ${elements.length} shown)`,
+      value: arraySizeOf(total, elements.length),
       type: 'array',
       children: elements.map(({ index, ...text }) => ({
         name: `[${index}]`,

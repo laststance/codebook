@@ -133,6 +133,7 @@ test('the README describes a Bash script run, its replay and its limits', async 
     'when the script read two files or two versions of one under the same name (`. ./env.sh` in two folders) or may have done so',
     'A text that only mentions such a command, as in `echo "use set -x"`, is refused too, and the refusal shows that text.',
     'Outside a function **Script variables** stands open instead of the locals',
+    '**Shell** also shows `$0`, `BASH_SOURCE`, `FUNCNAME`, `BASH_LINENO` and `LINENO` as the script itself reads them at that line',
     'A name reference (`local -n item=files`) shows as `refers to files`; Codebook does not follow it',
     'the chat reads the run with `waitSeconds: 45` and goes on as soon as you answered and the script pauses or ends',
     "Codebook pauses at a line only when two things are certain: the command is that line's command, and the file holds the text Bash read.",

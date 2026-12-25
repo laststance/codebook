@@ -22,6 +22,8 @@ export type BashStopReport = {
   argCount: number
   args: string[]
   frames: BashReportedFrame[]
+  /** `$0`: the name the script was started under. */
+  scriptName: string
   /** `PWD`; `undefined` when the script unset it. */
   folder: string | undefined
   /** The script's trap handlers, as it wrote them. */
@@ -200,6 +202,7 @@ export async function readBashStopReport(
     const source = await fields.next()
     frames.push({ name, source, line: await fields.count() })
   }
+  const scriptName = await fields.next()
   const hasFolder = (await fields.next()) !== ''
   const folder = await fields.next()
   const traps = await fields.next()
@@ -213,6 +216,7 @@ export async function readBashStopReport(
     argCount,
     args,
     frames,
+    scriptName,
     folder: hasFolder ? folder : undefined,
     trapHandlers: trapHandlersOf(traps),
     mayRunHandlers: runsHandlers(handlers, traps),
