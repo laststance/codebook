@@ -5,7 +5,6 @@ import type { StudyViewMessage } from '../ui/studyHtml'
 
 import type { ServerReplayPresentation } from './adaptServerReplay'
 import type { ServerReplayEvent } from './buildServerReplayModel'
-import { describeServerPosition } from './describeNodeServerReplay'
 import { nodeStopSourceMatches } from './nodeStopSourceMatches'
 import {
   projectNodeLearningSummary,
@@ -128,7 +127,7 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
 }
 
 /**
- * Projects the figures of a server, script, Rust, Swift or Bash replay with the replay's own words for each stop; called by {@link projectServerReplayViews}.
+ * Projects the figures of a server, script, Rust, Swift or Bash replay; called by {@link projectServerReplayViews}.
  * @param input - The replay and its saved figures.
  * @param selected - The selected event.
  * @param isPending - Whether the replay is on its way to another event.
@@ -142,10 +141,6 @@ function projectServerFigures(
 ): ReturnType<typeof projectReplayFigures> {
   return projectReplayFigures(figures, {
     events: model.events,
-    wordsOf: (sequence) => {
-      const event = model.events[model.indexBySequence.get(sequence) ?? -1]
-      return event && describeServerPosition(event, model)
-    },
     selected: selected?.sequence,
     shownStop: selected?.type === 'stop' ? selected.sequence : undefined,
     isPending,

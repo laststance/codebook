@@ -21,6 +21,8 @@ export type RecordedStop = {
   sequence: number
   /** The event the shared playhead selects for it: the stop itself, or the pause a Chrome extension's capture belongs to. A replay's order is the order of these. */
   moment: number
+  /** When that event happened, in milliseconds of the run. */
+  elapsedMs: number
   path: string
   line: number
   /** The stopped function, as the debugger named it. */
@@ -36,14 +38,14 @@ export type RecordedStop = {
 const isStopEntry = (entry: HistoryEntryBase): entry is StopEntry =>
   'debuggerSnapshot' in entry && 'facts' in entry
 
-/** Finds the event that opened each pause of a Chrome extension history. @example openingsOf(entries).get('p1') // => 3 */
+/** Finds the event that opened each pause of a Chrome extension history. @example openingsOf(entries).get('p1')?.sequence // => 3 */
 const openingsOf = (
   entries: readonly HistoryEntryBase[],
-): ReadonlyMap<unknown, number> =>
+): ReadonlyMap<unknown, HistoryEntryBase> =>
   new Map(
     entries.flatMap((entry) =>
       entry.type === 'pause-open' && 'pauseId' in entry
-        ? [[entry.pauseId, entry.sequence] as const]
+        ? [[entry.pauseId, entry] as const]
         : [],
     ),
   )
@@ -66,10 +68,12 @@ export function recordedStopsOf(
       const event = citable.get(entry.sequence)
       if (!isStopEntry(entry) || event?.type !== 'stop') return []
       const snapshot = maskSavedDebugSnapshot(entry.debuggerSnapshot)
+      const shownAt = openings.get(entry.pauseId) ?? entry
       return [
         {
           sequence: entry.sequence,
-          moment: openings.get(entry.pauseId) ?? entry.sequence,
+          moment: shownAt.sequence,
+          elapsedMs: shownAt.elapsedMs,
           path: stripTerminalControls(event.path),
           line: event.line,
           functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),

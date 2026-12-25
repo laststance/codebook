@@ -94,15 +94,31 @@ test('a Trace Table shows each stop’s own recorded values, its gaps and what c
   assert.equal(figure.kind, 'trace-table')
   assert.deepEqual(
     figure.kind === 'trace-table' &&
-      figure.rows.map(({ moment, wholePlace, label }) => ({
+      figure.rows.map(({ moment, time, wholePlace, label }) => ({
         moment,
+        time,
         wholePlace,
         label,
       })),
     [
-      { moment: 3, wholePlace: 'poll · src/poll.ts:9', label: 'first failure' },
-      { moment: 5, wholePlace: 'poll · src/poll.ts:12', label: undefined },
-      { moment: 8, wholePlace: 'poll · src/poll.ts:12', label: 'gives up' },
+      {
+        moment: 3,
+        time: '0.03 s',
+        wholePlace: 'poll · src/poll.ts:9',
+        label: 'first failure',
+      },
+      {
+        moment: 5,
+        time: '0.05 s',
+        wholePlace: 'poll · src/poll.ts:12',
+        label: undefined,
+      },
+      {
+        moment: 8,
+        time: '0.08 s',
+        wholePlace: 'poll · src/poll.ts:12',
+        label: 'gives up',
+      },
     ],
   )
 })
@@ -127,6 +143,7 @@ test('a carry figure shows the value of each step with its recorded type and the
     {
       stop: 5,
       moment: 5,
+      time: '0.05 s',
       place: 'poll.ts:12',
       wholePlace: 'poll · src/poll.ts:12',
       label: 'Wait',
@@ -137,6 +154,7 @@ test('a carry figure shows the value of each step with its recorded type and the
     {
       stop: 8,
       moment: 8,
+      time: '0.08 s',
       place: 'poll.ts:12',
       wholePlace: 'poll · src/poll.ts:12',
       label: 'Address',

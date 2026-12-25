@@ -74,27 +74,25 @@ export function installReplayFigures(
       String(sequence === undefined || sequence === selected),
     )
   }
-  /** Lets a path wrap behind a dot, a slash or an underscore, and not inside a name. */
-  const drawPath = (path: string, whole = path): HTMLElement => {
-    const shown = draw('small')
-    shown.title = whole
-    for (const piece of path.split(/(?<=[./_])/))
-      shown.append(piece, draw('wbr'))
-    return shown
-  }
-  /** Draws the button of a row or a step: what happens there, and its moment. */
+  /** Lets a path wrap behind a dot, a slash or an underscore of a name, and not inside a word or a number. */
+  const wrappable = (path: string): (Node | string)[] =>
+    path.split(/(?<=[./_])(?=[^\d])/).flatMap((piece) => [piece, draw('wbr')])
+  /** Draws the button of a row or a step: what happens there, with its time and its line; without words of the chat these two name it. */
   const drawPress = ({
     label,
     when,
+    wholePlace,
     sequence,
   }: {
     label?: string
     when: string
+    wholePlace: string
     sequence?: number
   }): HTMLButtonElement => {
-    const press = drawButton('figure-press', label ?? when)
-    if (label !== undefined) press.append(' ', draw('small', '', when))
-    press.title = `Move the replay to ${when}`
+    const press = drawButton('figure-press')
+    if (label === undefined) press.append(...wrappable(when))
+    else press.append(label, ' ', draw('small', '', ...wrappable(when)))
+    press.title = `Move the replay to ${when} (${wholePlace})`
     aimAt(press, sequence)
     return press
   }
@@ -131,14 +129,13 @@ export function installReplayFigures(
       const head = draw('th', '', label)
       head.scope = 'col'
       // The path names the value in the debugger, so it stands under a label that says it otherwise.
-      if (fact !== label) head.append(drawPath(fact))
+      if (fact !== label) head.append(draw('small', '', ...wrappable(fact)))
       return head
     })
     const corner = draw('th', '', 'Moment')
     corner.scope = 'col'
     const parts = figure.rows.map((row) => {
       const press = drawPress(row)
-      press.append(' ', drawPath(row.place, row.wholePlace))
       const head = draw('th', '', press)
       head.scope = 'row'
       return {
@@ -174,10 +171,7 @@ export function installReplayFigures(
         press,
         drawValue(draw('div', 'figure-value'), step.cell),
         ...(step.note === undefined ? [] : [draw('p', '', step.note)]),
-        drawPath(
-          `${step.fact} · ${step.place}`,
-          `${step.fact} · ${step.wholePlace}`,
-        ),
+        draw('small', '', ...wrappable(step.fact)),
       )
       return { element, press }
     })

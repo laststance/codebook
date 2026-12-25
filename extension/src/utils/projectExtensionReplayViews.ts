@@ -172,10 +172,6 @@ function projectExtensionFigures(
   const moment = position === undefined ? undefined : model.moments[position]
   return projectReplayFigures(figures, {
     events: model.events,
-    wordsOf: (sequence) => {
-      const event = model.events[model.indexBySequence.get(sequence) ?? -1]
-      return event && describeExtensionPosition(event, model)
-    },
     selected: moment?.event.sequence,
     shownStop: moment?.stop?.openSequence,
     isPending,

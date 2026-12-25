@@ -19,9 +19,8 @@ type FigureCellView = {
 type FigureMomentView = {
   /** The event the press selects; absent when the replay's timeline lacks it. */
   sequence?: number
-  /** The moment in the replay's own words, `Stop 2 of 5 · 0.42 s`. */
+  /** The time, as the replay's position line writes it, and the line: `7.76 s · casing.ts:31`. The number of a stop is left out: it counts the declared stops, whose order need not be the recording's. */
   when: string
-  place: string
   wholePlace: string
 }
 /** A figure as the page draws it once; what follows the playhead is its {@link ReplayFigureState}. */
@@ -76,8 +75,6 @@ export type ReplayFiguresView = {
 export type FigureTimeline = {
   /** The replay's events in the order of its playhead. */
   events: readonly { sequence: number }[]
-  /** Words an event as the replay's own position line does. */
-  wordsOf: (sequence: number) => string | undefined
   /** The selected event. */
   selected: number | undefined
   /** The event of the stop whose values the native debugger shows at the selected one; absent in a gap. */
@@ -98,21 +95,18 @@ function cellViewOf(cell: FigureCell): FigureCellView {
       : scope,
   }
 }
-/** Words the moment of a row or a step, and names its event when the timeline has it. @example momentViewOf(row, timeline, positions) // => { sequence: 4, when: 'Stop 2 of 5 · 0.42 s', place: 'a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
+/** Words the moment of a row or a step, and names its event when the timeline has it. @example momentViewOf(row, positions) // => { sequence: 4, when: '0.42 s · a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
 const momentViewOf = (
-  { moment, stop, place, wholePlace }: FigureMoment,
-  { wordsOf }: FigureTimeline,
+  { moment, time, place, wholePlace }: FigureMoment,
   positions: ReadonlyMap<number, number>,
 ): FigureMomentView => ({
   ...(positions.has(moment) ? { sequence: moment } : {}),
-  when: wordsOf(moment) ?? `Stop ${stop}`,
-  place: stripTerminalControls(place),
+  when: `${time} · ${stripTerminalControls(place)}`,
   wholePlace: stripTerminalControls(wholePlace),
 })
-/** Gives a figure its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, timeline, positions).kind // => 'carry' */
+/** Gives a figure its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).kind // => 'carry' */
 function figureViewOf(
   figure: SavedFigure,
-  timeline: FigureTimeline,
   positions: ReadonlyMap<number, number>,
 ): ReplayFigureView {
   const { id } = figure,
@@ -134,7 +128,7 @@ function figureViewOf(
         fact: stripTerminalControls(fact),
       })),
       rows: figure.rows.map((row) => ({
-        ...momentViewOf(row, timeline, positions),
+        ...momentViewOf(row, positions),
         ...(row.label === undefined
           ? {}
           : { label: stripTerminalControls(row.label) }),
@@ -144,7 +138,7 @@ function figureViewOf(
   return {
     ...{ kind: figure.kind, id, title, point },
     steps: figure.steps.map((step) => ({
-      ...momentViewOf(step, timeline, positions),
+      ...momentViewOf(step, positions),
       label: stripTerminalControls(step.label),
       ...(step.note === undefined
         ? {}
@@ -234,7 +228,7 @@ function stateOf(
  * Projects the figures of a saved replay for the Study message: what the page draws once, and where the replay's one playhead stands in each.
  * Called by the Study workspace for each Study message while a replay with figures is shown ({@link projectServerReplayViews}, {@link projectExtensionReplayViews} and the test replay's own projection).
  * @param figures - The figures {@link NodeHistoryStore.readFigures} drew from the history.
- * @param timeline - The replay's events, its words for them and the selected moment.
+ * @param timeline - The replay's events and the selected moment.
  * @returns The part of the message that holds the figures with their states; nothing for a replay without figures.
  * @example projectReplayFigures(figures, timeline).nodeHistoryFigures?.states[0]?.now // => 'At row 2 of 5'
  */
@@ -248,9 +242,7 @@ export function projectReplayFigures(
   )
   return {
     nodeHistoryFigures: {
-      figures: figures.map((figure) =>
-        figureViewOf(figure, timeline, positions),
-      ),
+      figures: figures.map((figure) => figureViewOf(figure, positions)),
       states: figures.map((figure) => stateOf(figure, timeline, positions)),
     },
   }

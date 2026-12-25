@@ -13114,6 +13114,11 @@ async function check(page, options, collected) {
             point: figure.querySelector('figcaption p').textContent,
             notice: document.querySelector('[data-figure=hot-code] .muted')
               .textContent,
+            // One row with words of the chat, one without.
+            rowNames: Array.from(
+              figure.querySelectorAll('.figure-press'),
+              (rowPress) => rowPress.textContent,
+            ),
             moving: Array.from(
               document.querySelectorAll('#node-learning-figures *'),
             ).filter((element) => {
@@ -13175,6 +13180,10 @@ async function check(page, options, collected) {
                 markup: 0,
                 point: 'Twelve rows come back, <img src=x> in none.',
                 notice: 'Flame Graph: this figure needs a newer Codebook.',
+                rowNames: [
+                  'before the query 0.30 s · data.ts:12',
+                  '0.60 s · data.ts:18',
+                ],
                 moving: 0,
               },
             }),
@@ -13418,6 +13427,7 @@ const replayFigures = [
       {
         stop: 2,
         moment: 2,
+        time: '0.30 s',
         place: 'data.ts:12',
         wholePlace: 'fetchRevenue · app/lib/data.ts:12',
         label: 'before the query',
@@ -13431,6 +13441,7 @@ const replayFigures = [
       {
         stop: 4,
         moment: 4,
+        time: '0.60 s',
         place: 'data.ts:18',
         wholePlace: 'fetchRevenue · app/lib/data.ts:18',
         cells: [
@@ -13454,6 +13465,7 @@ const replayFigures = [
       {
         stop: 2,
         moment: 2,
+        time: '0.30 s',
         place: 'data.ts:12',
         wholePlace: 'fetchRevenue · app/lib/data.ts:12',
         label: 'Asked for',
@@ -13467,6 +13479,7 @@ const replayFigures = [
       {
         stop: 4,
         moment: 4,
+        time: '0.60 s',
         place: 'data.ts:18',
         wholePlace: 'fetchRevenue · app/lib/data.ts:18',
         label: 'Read from the database',
@@ -13489,8 +13502,6 @@ const replayFigureViews = Object.fromEntries(
     selected,
     projectReplayFigures(replayFigures, {
       events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
-      wordsOf: (sequence) =>
-        sequence === 2 ? 'Stop 1 of 2 · 0.30 s' : 'Stop 2 of 2 · 0.60 s',
       selected,
       shownStop: [2, 4].includes(selected) ? selected : undefined,
       isPending: false,

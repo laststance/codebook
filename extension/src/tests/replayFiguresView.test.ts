@@ -17,6 +17,7 @@ const RETRIES: SavedFigure = {
   rows: [2, 4, 6].map((stop) => ({
     stop,
     moment: stop,
+    time: `0.0${stop} s`,
     place: 'poll.ts:9',
     wholePlace: 'poll · src/poll.ts:9',
     cells: [{ isGap: true }],
@@ -31,7 +32,6 @@ const stateAt = (
 ) =>
   projectReplayFigures([RETRIES], {
     events: Array.from({ length: 8 }, (_, index) => ({ sequence: index + 1 })),
-    wordsOf: (sequence) => `Stop at ${sequence}`,
     selected,
     shownStop:
       selected !== undefined && STOPS.includes(selected) ? selected : undefined,
@@ -139,6 +139,7 @@ test('two steps of one stop are lit together, and Next leaves both', () => {
   const steps = [2, 4, 4, 6].map((stop) => ({
     stop,
     moment: stop,
+    time: `0.0${stop} s`,
     place: 'poll.ts:9',
     wholePlace: 'poll · src/poll.ts:9',
     label: 'here',
@@ -156,7 +157,6 @@ test('two steps of one stop are lit together, and Next leaves both', () => {
   // Act
   const { nodeHistoryFigures: view } = projectReplayFigures([carry], {
     events: [1, 2, 3, 4, 5, 6].map((sequence) => ({ sequence })),
-    wordsOf: () => undefined,
     selected: 4,
     shownStop: 4,
     isPending: false,
@@ -173,14 +173,13 @@ test('two steps of one stop are lit together, and Next leaves both', () => {
   })
 })
 
-// Value: protects=the learner's page from controls a recording or a chat put into a text, and from a row that leads nowhere; fails_when=a bidirectional control reaches a title or a label, or a row whose moment the timeline lacks can be pressed; why_new=Cycle 0199; seam=none
-test('texts lose bidirectional controls, and a row without a moment in the replay has no event to select', () => {
+// Value: protects=the learner who reads a table from top to bottom, whose rows no number of a declared stop may name out of order; their page from controls a recording or a chat put into a text, and from a row that leads nowhere; fails_when=a row carries another name than its time and line, a bidirectional control reaches a title or a label, or a row whose moment the timeline lacks can be pressed; why_new=Cycle 0199; seam=none
+test('a row is named by its time and its line, texts lose bidirectional controls, and a row without a moment in the replay has no event to select', () => {
   // Act
   const { nodeHistoryFigures: view } = projectReplayFigures(
     [{ ...RETRIES, title: 'How long\u202E each try waits' }],
     {
       events: [{ sequence: 2 }, { sequence: 4 }],
-      wordsOf: (sequence) => (sequence === 2 ? 'Stop 1 · 0.02 s' : undefined),
       selected: 2,
       shownStop: 2,
       isPending: false,
@@ -194,9 +193,9 @@ test('texts lose bidirectional controls, and a row without a moment in the repla
     figure?.kind === 'trace-table' &&
       figure.rows.map(({ sequence, when }) => ({ sequence, when })),
     [
-      { sequence: 2, when: 'Stop 1 · 0.02 s' },
-      { sequence: 4, when: 'Stop 4' },
-      { sequence: undefined, when: 'Stop 6' },
+      { sequence: 2, when: '0.02 s · poll.ts:9' },
+      { sequence: 4, when: '0.04 s · poll.ts:9' },
+      { sequence: undefined, when: '0.06 s · poll.ts:9' },
     ],
   )
 })
@@ -206,7 +205,6 @@ test('a replay without figures has no figures view', () => {
   // Act and assert
   const timeline: FigureTimeline = {
     events: [],
-    wordsOf: () => undefined,
     selected: undefined,
     shownStop: undefined,
     isPending: false,

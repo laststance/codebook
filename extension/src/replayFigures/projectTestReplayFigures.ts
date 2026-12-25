@@ -1,5 +1,4 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
-import { positionLine } from '../utils/projectNodeTestSection'
 
 import { projectReplayFigures } from './projectReplayFigures'
 import type { SavedFigure } from './resolveExplainer'
@@ -22,13 +21,8 @@ export function projectTestReplayFigures(
   selected: ReplayEvent | undefined,
   isPending: boolean,
 ): ReturnType<typeof projectReplayFigures> {
-  const stopCount = events.filter(({ type }) => type === 'stop').length
   return projectReplayFigures(figures, {
     events,
-    wordsOf: (sequence) => {
-      const event = events.find((one) => one.sequence === sequence)
-      return event && positionLine(event, stopCount, false)
-    },
     selected: selected?.sequence,
     shownStop: selected?.type === 'stop' ? selected.sequence : undefined,
     isPending,

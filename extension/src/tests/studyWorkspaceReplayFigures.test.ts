@@ -93,6 +93,7 @@ test('a test replay opens with its figure at the playhead, which leaves the rows
     // Act
     await openServerReplay(harness, studyId)
     const opened = shownFigure(harness)
+    const positionAtFirst = lastView(harness)?.nodeHistorySection?.position
     await selectEvent(harness, studyId, 3)
     const inGap = shownFigure(harness)
     await selectEvent(harness, studyId, 4)
@@ -105,10 +106,12 @@ test('a test replay opens with its figure at the playhead, which leaves the rows
       now: 'At row 1 of 2',
       current: [0],
       rows: [
-        { sequence: 2, when: 'Stop 1 of 2 · 0.20 s', texts: ['dark'] },
-        { sequence: 4, when: 'Stop 2 of 2 · 0.30 s', texts: ['dark'] },
+        { sequence: 2, when: '0.20 s · theme.ts:1', texts: ['dark'] },
+        { sequence: 4, when: '0.30 s · theme.ts:1', texts: ['dark'] },
       ],
     })
+    // The summary's own line and the lit row name the moment by one time.
+    assert.equal(positionAtFirst, 'Stop 1 of 2 · 0.20 s')
     assert.equal(inGap.now, 'Not recorded at this moment · after row 1')
     assert.deepEqual(inGap.current, [])
     assert.deepEqual(atSecond.current, [1])
@@ -162,8 +165,8 @@ test('a figure saved while its server replay is open appears there, and the chat
       now: 'At row 1 of 2',
       current: [0],
       rows: [
-        { sequence: first, when: 'Stop 1 · 0.01 s', texts: ['7'] },
-        { sequence: second, when: 'Stop 2 · 0.02 s', texts: ['7'] },
+        { sequence: first, when: '0.01 s · handler.ts:2', texts: ['7'] },
+        { sequence: second, when: '0.02 s · handler.ts:3', texts: ['7'] },
       ],
     })
     assert.deepEqual('explainers' in answer && answer.explainers, [
@@ -242,8 +245,8 @@ test('a figure of an Extension replay stands at its pauses and stays lit as long
       now: 'At row 1 of 2',
       current: [0],
       rows: [
-        { sequence: 1, when: 'Page stop 1 · 0.10 s', texts: ['"ping"'] },
-        { sequence: 5, when: 'Page stop 1 · 0.30 s', texts: ['"ping"'] },
+        { sequence: 1, when: '0.10 s · popup.js:2', texts: ['"ping"'] },
+        { sequence: 5, when: '0.30 s · popup.js:2', texts: ['"ping"'] },
       ],
     })
     assert.deepEqual(atFrame.current, [0])

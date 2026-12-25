@@ -51,7 +51,7 @@ The examples below are from an invented project. Never copy their stops, paths o
 One row for each stop, one column for each value.
 
 - `columns`: 1 to 8, each `label` (at most 40 characters) and `fact`. Take only values the answer needs; two to four read best.
-- `rows`: 2 to 32, each `stop`, optional `label` (what happens there, at most 40 characters) and optional `gaps`: the `fact` paths of the columns this stop does not hold.
+- `rows`: 2 to 32, each `stop`, optional `label` (what happens there, at most 40 characters; Codebook adds the time and the line) and optional `gaps`: the `fact` paths of the columns this stop does not hold.
 
 ```json
 { "id": "retries", "kind": "trace-table", "title": "How long each try waits",

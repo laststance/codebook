@@ -1,3 +1,5 @@
+import { formatEventSeconds } from '../utils/formatEventSeconds'
+
 import type {
   CarryRecord,
   ExplainerRecord,
@@ -33,6 +35,8 @@ export type FigureMoment = {
   stop: number
   /** The event the shared playhead selects for it. */
   moment: number
+  /** The time of that event, as every surface of the replay writes it: `7.76 s`. */
+  time: string
   /** The file's name with the line, `casing.ts:31`. */
   place: string
   /** The stopped function with the whole path and line, `getColumnCasing · src/casing.ts:31`. */
@@ -83,12 +87,13 @@ type StopsBySequence = ReadonlyMap<number, RecordedStop>
 /** Cuts a text for a figure. @example cutTo('abc', 2) // => 'a…' */
 const cutTo = (text: string, most: number): string =>
   text.length > most ? `${text.slice(0, most - 1)}…` : text
-/** Names where a stop ran. @example momentOf(stop) // => { stop: 3, moment: 3, place: 'casing.ts:31', wholePlace: 'getColumnCasing · src/casing.ts:31' } */
+/** Names where a stop ran. @example momentOf(stop) // => { stop: 3, moment: 3, time: '0.42 s', place: 'casing.ts:31', wholePlace: 'getColumnCasing · src/casing.ts:31' } */
 const momentOf = (stop: RecordedStop): FigureMoment => {
   const place = `${stop.path}:${stop.line}`
   return {
     stop: stop.sequence,
     moment: stop.moment,
+    time: `${formatEventSeconds(stop.elapsedMs)} s`,
     place: place.slice(place.lastIndexOf('/') + 1),
     wholePlace: stop.functionName ? `${stop.functionName} · ${place}` : place,
   }
