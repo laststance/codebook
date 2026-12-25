@@ -64,3 +64,65 @@ test('a report reads each file at most once, and none when no breakpoint can be 
   assert.deepEqual(forAnotherFile, [0, 0])
   assert.deepEqual(forItsOwn, [1, 1])
 })
+
+// Bash 3.2 has no number that tells the shell of a `<( … )` from the script's own. Taken for the script's, its pause would read as the script's place, and Step Over would wait in the wrong shell.
+test('the shell of a process substitution is told from the script’s own by where its command stands', async (context) => {
+  // Arrange
+  const { folder, at, dispose } = await folderWith({
+    'run.sh': [
+      'part() {',
+      '  echo hi',
+      '}',
+      'read -r text < <(part)',
+      'part',
+      'part; cat <(part)',
+    ].join('\n'),
+  })
+  context.after(() => dispose())
+  const breakpoints = new BashBreakpoints({
+    script: at('run.sh'),
+    scriptName: 'run.sh',
+    citedFiles: [],
+  })
+  const calledFrom = (line: number): BashStopReport => ({
+    fileReports: [],
+    subshell: '0',
+    isScriptShell: undefined,
+    status: '0',
+    line: 2,
+    command: 'echo hi',
+    pipeStatus: ['0'],
+    argCount: 0,
+    args: [],
+    frames: [
+      { name: 'part', source: 'run.sh', line: 2 },
+      { name: 'main', source: 'run.sh', line },
+    ],
+    folder,
+    step: 0,
+    isStartedMeanwhile: undefined,
+    scriptName: 'run.sh',
+    trapHandlers: [],
+    exitHandler: undefined,
+    hasTraps: false,
+    isRepeated: false,
+    major: 3,
+    mayRunHandlers: false,
+    hasEvaluated: false,
+  })
+  const reports = [calledFrom(4), calledFrom(5), calledFrom(6)]
+
+  // Act
+  for (const report of reports) breakpoints.settleShell(report)
+
+  // Assert
+  assert.deepEqual(
+    reports.map((report) => [report.isScriptShell, report.isStartedMeanwhile]),
+    [
+      [false, true],
+      [true, false],
+      // The line calls it on both sides of the brackets.
+      [undefined, undefined],
+    ],
+  )
+})
