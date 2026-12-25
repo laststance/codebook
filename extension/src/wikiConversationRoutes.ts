@@ -14,10 +14,8 @@ import type {
   WikiAnswer,
   WikiIncludedSource,
 } from './utils/answerDeepWikiQuestion'
-import {
-  pathsOfWikiTurn as pathsOf,
-  type WikiTurn,
-} from './utils/storedWikiConversation'
+import { hiddenWikiTurns } from './utils/hiddenWikiTurns'
+import { pathsOfWikiTurn } from './utils/storedWikiConversation'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
 import { wikiTurnViewOf, type WikiTurnView } from './utils/wikiTurnView'
@@ -43,14 +41,15 @@ type WikiManifest = {
   pages: unknown[]
 }
 
+/** What a Wiki covers, which decides which turns may be shown and told. */
+type WikiCoverage = Pick<WikiManifest, 'sources' | 'excludedPaths'>
+
 /** What the conversation's routes need of the reader that serves them. */
 type WikiConversationRoutesInput = {
   conversation: WikiConversation
   projectRoot: string
   editorScheme: WikiEditorScheme
   answerQuestion: AnswerQuestion
-  /** Reads the manifest as it is on disk now. */
-  readManifest: () => Promise<WikiManifest>
   /** Reads the manifest by a read of its own: one that joined a read from before a publish would keep the old sources until the next publish. */
   readPresentManifest: () => Promise<WikiManifest>
   /** Tells which manifest is on disk, for little: another text means another manifest. */
@@ -132,46 +131,46 @@ export function createWikiConversationRoutes(
   input: WikiConversationRoutesInput,
 ): WikiConversationRoutes {
   const { conversation, projectRoot, sendJson } = input
-  /** The files of the turns that the present manifest allows, looked up again only for another manifest or other turns. */
-  let allowed: { key: string; paths: Promise<Set<string>> } | undefined
-  /** The turns whose files the Wiki did not allow when they were last shown. */
+  /** What the manifest on disk names, read again only when another one is there. */
+  let present: { stamp: string; manifest: Promise<WikiCoverage> } | undefined
+  /** The turns that were hidden when the pages were last told. */
   let hiddenTurns: ReadonlySet<number> = new Set()
 
-  /** Finds which files of the turns the present manifest allows. @throws When no manifest can be read, as while a publish replaces it; the page then keeps what it shows and asks again. */
-  const allowedPathsNow = async (
-    turns: readonly WikiTurn[],
-  ): Promise<ReadonlySet<string>> => {
-    const paths = [...new Set(turns.flatMap(pathsOf))]
-    const key = JSON.stringify([await input.manifestStamp(), paths])
-    if (allowed?.key !== key)
-      allowed = {
-        key,
-        paths: input
+  /** Gives what the manifest on disk includes and excludes. @throws When no manifest can be read, as while a publish replaces it; the page then keeps what it shows and asks again. */
+  const presentCoverage = async (): Promise<WikiCoverage> => {
+    const stamp = await input.manifestStamp()
+    if (present?.stamp !== stamp)
+      present = {
+        stamp,
+        // The pages of a manifest can be large and are not needed here, so they are not kept.
+        manifest: input
           .readPresentManifest()
-          .then((manifest) => allowedWikiPaths(projectRoot, paths, manifest)),
+          .then(({ sources, excludedPaths }) => ({ sources, excludedPaths })),
       }
     try {
-      return await allowed.paths
+      return await present.manifest
     } catch (error) {
-      allowed = undefined
+      present = undefined
       throw error
     }
   }
-  /** Finds the turns that name a file the Wiki does not allow now, and tells the pages of those that came or went since. */
-  const hiddenTurnsNow = async (): Promise<ReadonlySet<number>> => {
+  /** Finds the turns that are hidden by what the Wiki covers, and tells the pages of those that came or went since. Where each file leads to is looked up every time: a link can be turned without a publish. */
+  const hiddenTurnsBy = async (
+    coverage: () => Promise<WikiCoverage>,
+  ): Promise<ReadonlySet<number>> => {
     const turns = conversation.read().turns.map(({ turn }) => turn)
     // A conversation without turns names no file, so no manifest is read for it.
-    const allowedPaths = turns.length
-      ? await allowedPathsNow(turns)
-      : new Set<string>()
-    const before = hiddenTurns
-    const now = new Set(
-      turns
-        .filter(
-          (turn) => !pathsOf(turn).every((path) => allowedPaths.has(path)),
+    const now = turns.length
+      ? hiddenWikiTurns(
+          turns,
+          await allowedWikiPaths(
+            projectRoot,
+            turns.flatMap(pathsOfWikiTurn),
+            await coverage(),
+          ),
         )
-        .map(({ id }) => id),
-    )
+      : new Set<number>()
+    const before = hiddenTurns
     hiddenTurns = now
     const changed = turns.filter(({ id }) => now.has(id) !== before.has(id))
     if (changed.length) conversation.showAgain(changed.map(({ id }) => id))
@@ -219,37 +218,32 @@ export function createWikiConversationRoutes(
       sendJson(response, 409, { error: WIKI_QUESTION_RUNNING_REFUSAL })
       return
     }
-    // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now.
-    const { sources, pages, excludedPaths } = await input.readManifest()
+    // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now, by a read of its own.
+    const { sources, pages, excludedPaths } = await input.readPresentManifest()
+    const hidden = await hiddenTurnsBy(async () => ({ sources, excludedPaths }))
     // A client that went while the body or the manifest was read is closed already, and no model is asked for it.
     if (response.destroyed) return
-    const turn = conversation.ask(question, async (run) => {
-      const allowed = await withoutExcludedSources(
-        projectRoot,
-        sources,
-        excludedPaths,
-      )
-      const toldPaths = await allowedWikiPaths(
-        projectRoot,
-        run.earlierTurns.flatMap(pathsOf),
-        { sources, excludedPaths },
-      )
-      return turnResultOf(
-        await input.answerQuestion(
-          question,
-          allowed,
-          {
-            ...run,
-            // An answer written from a file the Wiki leaves out by now is not told to the model again.
-            earlierTurns: run.earlierTurns.filter((earlier) =>
-              pathsOf(earlier).every((path) => toldPaths.has(path)),
-            ),
-          },
-          // The guide reads every page's article, so only a question builds it, never a page or asset request.
-          wikiPageGuideOf(pages),
-        ),
-      )
-    })
+    const turn = conversation.ask(
+      question,
+      async (run) => {
+        const allowed = await withoutExcludedSources(
+          projectRoot,
+          sources,
+          excludedPaths,
+        )
+        return turnResultOf(
+          await input.answerQuestion(
+            question,
+            allowed,
+            run,
+            // The guide reads every page's article, so only a question builds it, never a page or asset request.
+            wikiPageGuideOf(pages),
+          ),
+        )
+      },
+      // A hidden answer, and one that can repeat it, is not told to the model again.
+      Math.max(0, ...hidden),
+    )
     // Another page asked while the manifest was read.
     if (turn === undefined)
       sendJson(response, 409, { error: WIKI_QUESTION_RUNNING_REFUSAL })
@@ -270,9 +264,9 @@ export function createWikiConversationRoutes(
     const gone = new AbortController()
     response.on('close', () => gone.abort())
     // Looked at before the wait too: a page must not wait while it shows what the Wiki leaves out.
-    await hiddenTurnsNow()
+    await hiddenTurnsBy(presentCoverage)
     await conversation.waitForChange(after, gone.signal)
-    const hidden = await hiddenTurnsNow()
+    const hidden = await hiddenTurnsBy(presentCoverage)
     if (response.destroyed) return
     const { revision, turns } = conversation.read()
     sendJson(response, 200, {

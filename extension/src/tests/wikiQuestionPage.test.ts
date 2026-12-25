@@ -732,7 +732,7 @@ test('an open tab takes an answer away within fifteen seconds after the Wiki lea
 
   // Assert
   assert.deepEqual(texts(page, '.wiki-turn-state'), [
-    'This answer was written from a file that this Wiki leaves out now, so it is not shown. Ask the question again.',
+    'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.',
   ])
   assert.deepEqual(texts(page, '.wiki-sources'), [''])
 })

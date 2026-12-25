@@ -4,9 +4,14 @@ import {
   type DeclarationSource,
 } from './definitionLinesOf'
 import { escapeRegExp } from './escapeRegExp'
+import { linesAround } from './linesAround'
 
 /** A line of an owner's body with the text of it that stands directly in the body. */
 type BodyLine = { line: number; code: string }
+
+/** The head of a type. */
+const TYPE_HEAD =
+  /\b(?:class|struct|enum|actor|extension|impl|trait|protocol|interface|object|record)\b/
 
 /** Sources whose bodies have no braces. */
 const INDENTED_BODIES = /\.(?:pyi?|rb)$/i
@@ -85,6 +90,27 @@ function goesOnToBody(source: DeclarationSource, line: number): boolean {
   )
 }
 
+/** Lists the lines of one body that declare a member: a declaration, or a field such as `ROWS: 5` or `case low = 1`. Called by {@link memberLinesOf} and {@link ownMemberLinesOf}. */
+function memberLinesAt(
+  source: DeclarationSource,
+  ownerLine: number,
+  name: string,
+): number[] {
+  const field = new RegExp(
+    `(?:^|[,;])\\s*(?:(?:static|readonly|public|private|protected|final|const|case|let|var|val)\\s+)*${escapeRegExp(name)}\\s*[?!]?\\s*(?:[:=,(<]|$)`,
+  )
+  const declared = new Set(declarationLinesOf(source, name))
+  const bodyOf = INDENTED_BODIES.test(source.path)
+    ? indentedBodyOf
+    : directBodyOf
+  return bodyOf(source, ownerLine)
+    .filter(
+      ({ line, code }) =>
+        code.includes(name) && (declared.has(line) || field.test(code)),
+    )
+    .map(({ line }) => line)
+}
+
 /**
  * Lists the lines that declare a member of a type, an enum or an object of constants: a declaration, or a field such as `ROWS: 5` or `case low = 1`, directly in the body of the owner.
  * Called by {@link definitionsOfQuotedNames} for a name written after its owner (`ActingRule.notchMargin`). A line of the same name behind the owner's end, or inside one of its methods, is another name.
@@ -99,19 +125,27 @@ export function memberLinesOf(
   owner: string,
   name: string,
 ): number[] {
-  const field = new RegExp(
-    `(?:^|[,;])\\s*(?:(?:static|readonly|public|private|protected|final|const|case|let|var|val)\\s+)*${escapeRegExp(name)}\\s*[?!]?\\s*(?:[:=,(<]|$)`,
-  )
-  const declared = new Set(declarationLinesOf(source, name))
-  const bodyOf = INDENTED_BODIES.test(source.path)
-    ? indentedBodyOf
-    : directBodyOf
   return declarationLinesOf(source, owner).flatMap((ownerLine) =>
-    bodyOf(source, ownerLine)
-      .filter(
-        ({ line, code }) =>
-          code.includes(name) && (declared.has(line) || field.test(code)),
-      )
-      .map(({ line }) => line),
+    memberLinesAt(source, ownerLine, name),
   )
+}
+
+/**
+ * Lists the lines that declare a member of the type a line stands in, for a name after `this`, `self` or `Self`.
+ * Called by {@link definitionsOfQuotedNames}. A declaration of the same name outside that type is another name.
+ * @param source - The source as {@link declarationSourceOf} reads it.
+ * @param name - The member.
+ * @param useLine - The zero-based line that uses it.
+ * @returns The zero-based lines in the body of the nearest type around the line; an empty list without one.
+ * @example ownMemberLinesOf(source, 'ROWS', 3) // => [1] for `show(this.ROWS)` in a class with `ROWS = 5`
+ */
+export function ownMemberLinesOf(
+  source: DeclarationSource,
+  name: string,
+  useLine: number,
+): number[] {
+  for (const { line, isHead } of linesAround(source, useLine))
+    if (isHead && TYPE_HEAD.test(source.codeLines[line]!))
+      return memberLinesAt(source, line, name)
+  return []
 }

@@ -16,7 +16,7 @@ import {
 import { importedModulePath } from './importedModulePath'
 import { isSecretName } from './isSecretName'
 import { lexicalPlaceOf } from './lexicalPlaceOf'
-import { memberLinesOf } from './memberLinesOf'
+import { memberLinesOf, ownMemberLinesOf } from './memberLinesOf'
 import { moduleBindingsOf, type ModuleBinding } from './moduleBindingsOf'
 import {
   IMPORT_LINE,
@@ -104,7 +104,7 @@ function bindingsIn<Source extends QuotedSource>(
 ): ModuleBinding[] {
   const known = search.bindings.get(source.path)
   if (known) return known
-  const read = moduleBindingsOf(source)
+  const read = source.imports?.bindings ?? moduleBindingsOf(source)
   search.bindings.set(source.path, read)
   return read
 }
@@ -130,14 +130,14 @@ function outerPlaceOf<Source extends QuotedSource>(
   return isOneName ? { source, line } : undefined
 }
 
-/** Finds the declaration of a name in the source that uses it: the one its blocks show, else the one at the outermost level, which may stand below the use. A name after `this.` is a field, which its blocks do not show, so only a single declaration counts. @returns `parameter` when the name is bound in no declaration. */
+/** Finds the declaration of a name in the source that uses it: the one its blocks show, else the one at the outermost level, which may stand below the use. A name after `this.` is a member of the type around it, and of nothing else. @returns `parameter` when the name is bound in no declaration. */
 function ownPlaceOf<Source extends QuotedSource>(
   search: Search<Source>,
   { source, name, owner, line: useLine }: QuotedName<Source>,
 ): Place<Source> | 'parameter' | undefined {
   const read = declarationsIn(search, source)
   if (owner !== undefined) {
-    const lines = declarationLinesOf(read, name)
+    const lines = ownMemberLinesOf(read, name, useLine)
     return lines.length === 1 ? { source, line: lines[0]! } : 'parameter'
   }
   const line = lexicalPlaceOf(read, name, useLine)
@@ -187,6 +187,19 @@ function passedOnPlaceOf<Source extends QuotedSource>(
     .find(Boolean)
 }
 
+/** Finds the name a module exports by default: `export default ROWS`, `export default function show`, `export { ROWS as default }`. Called by {@link throughBinding}. @returns `undefined` for a value without a name, whose definition is reported as not read. */
+function defaultNameOf<Source extends QuotedSource>(
+  search: Search<Source>,
+  module: Source,
+): string | undefined {
+  const code = declarationsIn(search, module).codeLines.join('\n')
+  return (
+    /^\s*export\s+default\s+(?:(?:async\s+)?function\b\s*\*?\s*|(?:abstract\s+)?class\s+)?([A-Za-z_$][\w$]*)/m.exec(
+      code,
+    )?.[1] ?? /\bexport\s*\{[^{}]*?([\w$]+)\s+as\s+default\b/.exec(code)?.[1]
+  )
+}
+
 /** Follows a binding to the module it names and, when that module only passes the name on, one module further. Called by {@link outsidePlacesOf} and {@link memberPlacesOf}. @example throughBinding(search, source, binding, (module, name) => outerPlaceOf(search, module, name)) */
 function throughBinding<Source extends QuotedSource>(
   search: Search<Source>,
@@ -194,13 +207,16 @@ function throughBinding<Source extends QuotedSource>(
   binding: ModuleBinding,
   placeIn: PlaceFinder<Source>,
 ): Place<Source> | undefined {
-  // A default import has no name in its module but the one it is given here.
-  const name = binding.original === 'default' ? binding.local : binding.original
   const [module] = search.importsOf(source, binding.specifier)
-  return (
-    module &&
-    (placeIn(module, name) ?? passedOnPlaceOf(search, module, name, placeIn))
-  )
+  if (!module) return undefined
+  // The name a default import is given here says nothing about its module.
+  const name =
+    binding.original === 'default'
+      ? defaultNameOf(search, module)
+      : binding.original
+  return name === undefined
+    ? undefined
+    : (placeIn(module, name) ?? passedOnPlaceOf(search, module, name, placeIn))
 }
 
 /** Finds the statement that brings a name into a source. @example bindingOf(search, source, 'ROWS')?.specifier // => './constants' */
@@ -356,8 +372,10 @@ function importedPlaceOf<Source extends QuotedSource>(
     return throughBinding(search, source, binding, (module, original) =>
       outerPlaceOf(search, module, original),
     )
+  const isElsewhere = elsewhereTestOf(search, source, name)
   const places = search
     .importsOf(source)
+    .filter((module) => !isElsewhere(module))
     .flatMap((module) => outerPlaceOf(search, module, name) ?? [])
   return places.length === 1 ? places[0] : undefined
 }
@@ -563,9 +581,14 @@ export function definitionsOfQuotedNames<Source extends QuotedSource>(
     additions: 0,
     units: 0,
   }
-  for (const quoted of quotedNamesOf(input.selected, input.words))
-    for (const used of addDefinitionOf(search, quoted))
-      addDefinitionOf(search, used)
+  for (const { otherUses, ...quoted } of quotedNamesOf(
+    input.selected,
+    input.words,
+  ))
+    // The same name can mean another declaration in another function; one that is quoted already costs nothing.
+    for (const use of [{}, ...otherUses])
+      for (const used of addDefinitionOf(search, { ...quoted, ...use }))
+        addDefinitionOf(search, used)
   return {
     selected: [...input.selected, ...search.furtherSources].map((source) => ({
       ...source,

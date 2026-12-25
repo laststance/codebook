@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -10,6 +10,10 @@ import type * as readWikiFileToOpenModule from '../utils/readWikiFileToOpen'
 import { readWikiFileToOpen } from '../utils/readWikiFileToOpen'
 import { createWikiConversation, type WikiTurnRun } from '../wikiConversation'
 
+import {
+  createLinkIfAllowed,
+  LINK_NOT_ALLOWED,
+} from './utils/createLinkIfAllowed'
 import { loadModule } from './utils/loadModule'
 import { textOfBlocks } from './utils/textOfBlocks'
 import { WHOLE_READING } from './utils/wholeReading'
@@ -46,6 +50,7 @@ async function openWiki(
   include(paths: string[]): Promise<void>
   runs: { question: string; run: WikiTurnRun; paths: string[] }[]
   answerNext(answer: Promise<WikiAnswer> | WikiAnswer): void
+  root: string
   hashOf(path: string): string
 }> {
   const { root, sources } = await writeWikiSources(context, SOURCE_FILES)
@@ -94,6 +99,7 @@ async function openWiki(
     include: (paths): Promise<void> => publish([], paths),
     runs,
     answerNext: (answer) => answers.push(answer),
+    root,
     hashOf: (path) => sources.find((source) => source.path === path)!.sha256,
   }
 }
@@ -203,8 +209,8 @@ test('a page of another origin can neither stop nor clear the conversation', asy
 })
 
 // Bug: an answer written before its file was excluded would tell the model, and the page, what the owner took out since.
-test('after a file is excluded, an answer that read it is neither told to the model again nor shown, and the page does not name the file', async (context) => {
-  // Arrange
+test('after a file is excluded, the answer that read it and every later one are neither told to the model again nor shown, and the page does not name the file', async (context) => {
+  // Arrange: the second answer names another file, and the model was told the first one when it wrote it.
   const wiki = await openWiki(context)
   const { url } = await wiki.open()
   const reader = wikiReaderClient(url)
@@ -213,17 +219,21 @@ test('after a file is excluded, an answer that read it is neither told to the mo
   wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
   await reader.ask('Where is the second?')
 
-  // Act
+  // Act: two more questions after the file is gone.
   await wiki.exclude(['src/a.ts'])
-  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
-  await reader.ask('And why?')
+  for (const question of ['And why?', 'And then?']) {
+    wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+    await reader.ask(question)
+  }
   const shown = await reader.read()
 
-  // Assert
+  // Assert: the new questions start anew, and are told of each other.
   assert.deepEqual(wiki.runs[2]!.paths, ['src/b.ts'])
   assert.deepEqual(
-    wiki.runs[2]!.run.earlierTurns.map(({ question }) => question),
-    ['Where is the second?'],
+    wiki.runs.map(({ run }) =>
+      run.earlierTurns.map(({ question }) => question),
+    ),
+    [[], ['Where is the first?'], [], ['And why?']],
   )
   assert.deepEqual(shown.turns[0], {
     id: 1,
@@ -232,14 +242,17 @@ test('after a file is excluded, an answer that read it is neither told to the mo
     blocks: [],
     sources: [],
     notes: [],
-    note: 'This answer was written from a file that this Wiki leaves out now, so it is not shown. Ask the question again.',
+    note: 'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.',
   })
-  assert.equal(textOfBlocks(shown.turns[1]!.blocks), 'It is in src/b.ts.')
+  assert.deepEqual(
+    shown.turns.map(({ blocks }) => textOfBlocks(blocks)),
+    ['', '', 'It is in src/b.ts.', 'It is in src/b.ts.'],
+  )
   assert.doesNotMatch(JSON.stringify(shown), /src\/a\.ts/)
 })
 
 // Bug: a page that was open while the Wiki was published anew kept an answer from a file the Wiki leaves out now, because it asks only for the turns that changed.
-test('an open page gets an answer again, without its text, once the Wiki excludes or no longer includes its file, and back when the file returns', async (context) => {
+test('an open page gets an answer and those after it again, without their text, once the Wiki excludes or no longer includes its file, and back when the file returns', async (context) => {
   // Arrange
   const wiki = await openWiki(context)
   const reader = wikiReaderClient((await wiki.open()).url)
@@ -262,9 +275,13 @@ test('an open page gets an answer again, without its text, once the Wiki exclude
   const withoutChange = await reader.read(afterOmission.revision)
 
   // Assert
-  assert.deepEqual(shownIn(afterExclusion), [['Where is the first?', '']])
+  assert.deepEqual(shownIn(afterExclusion), [
+    ['Where is the first?', ''],
+    ['Where is the second?', ''],
+  ])
   assert.deepEqual(shownIn(afterReturn), [
     ['Where is the first?', 'It is in src/a.ts.'],
+    ['Where is the second?', 'It is in src/b.ts.'],
   ])
   assert.deepEqual(shownIn(afterOmission), [['Where is the second?', '']])
   assert.deepEqual(shownIn(withoutChange), [])
@@ -308,17 +325,44 @@ test('an answer goes with the file a publish takes out, also when a page began t
   const page = fetch(url)
   await isHeld
 
-  // Act
+  // Act: a look and a question while the page's read is still held.
   await wiki.exclude(['src/a.ts'])
-  const looking = reader.read()
   setTimeout(letItGoOn, 100)
-  const { turns } = await looking
+  const { turns } = await reader.read()
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('And why?')
   await (await page).text()
 
   // Assert
   assert.deepEqual(
     turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)]),
     [['Where is a?', '']],
+  )
+  assert.deepEqual(wiki.runs[1]!.paths, ['src/b.ts'])
+  assert.deepEqual(wiki.runs[1]!.run.earlierTurns, [])
+})
+
+// Bug: a link that was turned to a file the Wiki leaves out kept its answer on the page until the next publish.
+test('an answer goes when the file it read is a link that now leads to a file the Wiki leaves out', async (context) => {
+  // Arrange
+  const wiki = await openWiki(context)
+  const reader = wikiReaderClient((await wiki.open()).url)
+  wiki.answerNext(answerFrom('src/b.ts', wiki.hashOf('src/b.ts')))
+  await reader.ask('Where is b?')
+  const { revision } = await reader.read()
+
+  // Act: no publish follows.
+  const link = join(wiki.root, 'src', 'b.ts')
+  await writeFile(join(wiki.root, '.env'), 'five\n')
+  await rm(link)
+  if (!(await createLinkIfAllowed(join(wiki.root, '.env'), link)))
+    return context.skip(LINK_NOT_ALLOWED)
+  const { turns } = await reader.read(revision)
+
+  // Assert
+  assert.deepEqual(
+    turns.map(({ question, blocks }) => [question, textOfBlocks(blocks)]),
+    [['Where is b?', '']],
   )
 })
 

@@ -667,6 +667,39 @@ test('a question whose page was closed while Codebook looked for the chat opens 
   )
 })
 
+// Bug: a question goes on for fifteen seconds after its page went, and in that time it opened a chat of the editor.
+for (const wikiChat of ['copilot', 'claude-code'] as const)
+  test(`a question whose page went a moment ago opens no chat when ${wikiChat} would take it, though the question itself still runs`, async (context) => {
+    // Arrange
+    const window = await openPublishedWikiWithClaude(context, {
+      wikiChat,
+      editorModels: async () => [],
+    })
+
+    // Act
+    const outcome = await window
+      .askReaderQuestion(
+        'Where is the total computed?',
+        undefined,
+        async () => false,
+      )
+      .then(
+        () => 'opened',
+        (error: unknown) => thrownMessage(error),
+      )
+
+    // Assert
+    assert.equal(
+      outcome,
+      'The page of this question was closed, so no chat was opened for it. Ask again on the page.',
+    )
+    assert.deepEqual(window.chatRequests, [])
+    assert.equal(
+      window.executedCommands.includes('workbench.action.chat.open'),
+      false,
+    )
+  })
+
 // Value: protects=a learner whose project asks for the chat in its workspace settings: the answer is kept there, and the choice for every other project stays; fails_when=the answer replaces the user setting, and the workspace asks again at the next press because its own value still wins
 test('an answer to a workspace that asks for the chat is kept in that workspace, so it asks once and other projects keep their chat', async (context) => {
   // Arrange

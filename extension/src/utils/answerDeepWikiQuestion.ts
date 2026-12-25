@@ -42,7 +42,9 @@ import {
 } from './definitionsOfQuotedNames'
 import type { WikiNotSeen, WikiReadSource } from './describeWikiReading'
 import { fittingExcerpts, type WikiExcerpt } from './fittingExcerpts'
+import { hiddenWikiTurns } from './hiddenWikiTurns'
 import { maskSecretSourceValues } from './maskSecretSourceValues'
+import { moduleBindingsOf, type ModuleBinding } from './moduleBindingsOf'
 import { namedPathPlaces } from './namedPathPlaces'
 import { parseStructuredModelObject } from './parseStructuredModelObject'
 import { questionIdentifiersOf } from './questionIdentifiersOf'
@@ -122,6 +124,14 @@ type SourceCandidate = {
   identifiers?: readonly string[]
   /** Why the source is quoted ({@link fittingExcerpts}); what the question asks about when omitted. */
   role?: 'asked' | 'definition' | 'context'
+  /** What a JavaScript source imports, when the masking hid a part of it; else it is read from the lines. */
+  imports?: JsImports
+}
+
+/** The modules a JavaScript source names and the names it takes from them. They pick files and are sent nowhere. */
+type JsImports = {
+  specifiers: ReturnType<typeof extractJsImportSpecifiers>
+  bindings: ModuleBinding[]
 }
 const QUESTION_FILLER_TERMS = new Set([
   'a',
@@ -510,21 +520,13 @@ function jsImportTargetsOf(
 ): SourceCandidate[] {
   const primary: SourceCandidate[] = []
   const secondary: SourceCandidate[] = []
-  const blockTexts = isComponentSourcePath(source.path)
-    ? extractComponentScriptBlocks(source.lines, source.path).map((block) =>
-        block.lines.join('\n'),
-      )
-    : [source.lines.join('\n')]
-  for (const scriptText of blockTexts) {
-    for (const { specifier, sideEffect } of extractJsImportSpecifiers(
-      scriptText,
-    )) {
-      const resolved = resolveLocalJsModulePath(source.path, specifier)
-      if (!resolved) continue
-      const target = resolveLocalJsCandidate(resolved, indexed)
-      if (target)
-        pushPrioritizedJsCandidate(primary, secondary, target, sideEffect)
-    }
+  const { specifiers } = source.imports ?? jsImportsOf(source)
+  for (const { specifier, sideEffect } of specifiers) {
+    const resolved = resolveLocalJsModulePath(source.path, specifier)
+    if (!resolved) continue
+    const target = resolveLocalJsCandidate(resolved, indexed)
+    if (target)
+      pushPrioritizedJsCandidate(primary, secondary, target, sideEffect)
   }
   return [...primary, ...secondary]
 }
@@ -1131,6 +1133,37 @@ function candidateOf(
   }
 }
 
+/** Reads what a JavaScript source imports; of a component only its scripts. Called by {@link jsImportTargetsOf} and {@link withMaskedImports}. @example jsImportsOf({ path: 'a.ts', lines: ["import { db } from './db'"] }).bindings[0]?.specifier // => './db' */
+function jsImportsOf({
+  path,
+  lines,
+}: Pick<SourceCandidate, 'path' | 'lines'>): JsImports {
+  const scripts = isComponentSourcePath(path)
+    ? extractComponentScriptBlocks(lines, path).map((block) => block.lines)
+    : [lines]
+  return {
+    specifiers: scripts.flatMap((script) =>
+      extractJsImportSpecifiers(script.join('\n')),
+    ),
+    bindings: moduleBindingsOf({ path, lines }),
+  }
+}
+
+/** Keeps the imports a source had before it was masked: the path of a module on a line that names a secret (`import { getToken } from './auth'`) is hidden with it, and its definition could not be found. Called by {@link readCandidates}. */
+function withMaskedImports(
+  candidate: SourceCandidate,
+  lines: string[],
+): SourceCandidate {
+  const isAnyHidden = lines.some(
+    (line, index) =>
+      line !== candidate.lines[index] &&
+      /\b(?:from|import|require)\b/.test(line),
+  )
+  return isAnyHidden && !isOtherLanguageCode(candidate.path)
+    ? { ...candidate, imports: jsImportsOf({ path: candidate.path, lines }) }
+    : candidate
+}
+
 /**
  * Reads every source that may be quoted for a question: code or a document by its path, unchanged since the Wiki was made, at its real place, with its secrets masked. No later step opens a file.
  * Called by {@link answerDeepWikiQuestionWithPrompt} first.
@@ -1163,10 +1196,13 @@ async function readCandidates(
     if (!read || read.kind === 'changed') changedPaths.push(source.path)
     if (read?.kind !== 'ok') continue
     candidates.push(
-      candidateOf(
-        source,
-        maskSecretSourceValues(read.lines, source.path),
-        terms,
+      withMaskedImports(
+        candidateOf(
+          source,
+          maskSecretSourceValues(read.lines, source.path),
+          terms,
+        ),
+        read.lines,
       ),
     )
   }
@@ -1421,6 +1457,21 @@ function fittingRequest(
   )
 }
 
+/** Lists the earlier turns the model may be told: an answer from a file that may no longer be quoted, and what follows it, is not told again. Called by {@link answerDeepWikiQuestionWithPrompt}. @example await toldTurnsOf('/repo', sources, { earlierTurns: [] }) // => [] */
+async function toldTurnsOf(
+  projectRoot: string,
+  sources: WikiIncludedSource[],
+  { earlierTurns = [] }: WikiQuestionOptions,
+): Promise<EarlierTurn[]> {
+  const allowedPaths = await allowedWikiPaths(
+    projectRoot,
+    earlierTurns.flatMap(pathsOfWikiTurn),
+    { sources, excludedPaths: [] },
+  )
+  const hidden = hiddenWikiTurns(earlierTurns, allowedPaths)
+  return earlierTurns.filter(({ id }) => !hidden.has(id))
+}
+
 /** Checks included source and citations for any read-only provider when a browser Wiki question arrives. @param requestText - Provider called only with bounded source excerpts. @param projectRoot - Canonical opened repository. @param sources - Published source identities. @param question - Browser reader's question. @param editorScheme - Current editor URI scheme. @param pageGuide - The published Wiki's page guide ({@link WikiPageGuide}), which a routed question lists; empty for a caller that has none. @param options - The conversation the question belongs to and the request's limit. @returns Answer with validated local citations. @example await answerDeepWikiQuestionWithPrompt(async () => 'Yes [[S1:1]].', '/repo', sources, 'Is it enabled?', 'cursor', pageGuide) */
 export async function answerDeepWikiQuestionWithPrompt(
   requestText: RequestModelText,
@@ -1458,15 +1509,7 @@ export async function answerDeepWikiQuestionWithPrompt(
     throw new Error(
       'No unchanged, readable Wiki source is available for this question. Update the Wiki first.',
     )
-  // An answer from a file that may no longer be quoted is not told to the model again.
-  const allowedPaths = await allowedWikiPaths(
-    projectRoot,
-    (options.earlierTurns ?? []).flatMap(pathsOfWikiTurn),
-    { sources, excludedPaths: [] },
-  )
-  const earlierTurns = (options.earlierTurns ?? []).filter((turn) =>
-    pathsOfWikiTurn(turn).every((path) => allowedPaths.has(path)),
-  )
+  const earlierTurns = await toldTurnsOf(projectRoot, sources, options)
   const search: SourceSearch = {
     // The reply that chooses files is for no one to read.
     requestText: (prompt) => requestText(prompt, () => {}),

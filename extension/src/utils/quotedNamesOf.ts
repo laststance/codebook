@@ -4,6 +4,7 @@ import { WIKI_CODE_EXTENSIONS, WIKI_QUOTED_NAME_LIMIT } from '../constants'
 
 import { codeOnlyLines } from './codeOnlyLines'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
+import type { ModuleBinding } from './moduleBindingsOf'
 import { splitNameIntoWords } from './splitNameIntoWords'
 
 /** A source a Wiki question quotes, with the lines it quotes. */
@@ -11,6 +12,8 @@ export type QuotedSource = {
   path: string
   lines: readonly string[]
   selectedLines: readonly number[]
+  /** What it imports, when its lines do not show it ({@link maskSecretSourceValues}). */
+  imports?: { bindings: ModuleBinding[] }
 }
 
 /** A name that a quoted line of code uses. */
@@ -24,6 +27,14 @@ export type QuotedName<Source extends QuotedSource> = {
   /** Whether a line that holds the name also holds a word of the question or a name the model named. */
   isOnMatchingLine: boolean
 }
+
+/** A name with its uses in other functions, where the same name can mean another declaration. */
+type UsedName<Source extends QuotedSource> = QuotedName<Source> & {
+  otherUses: Pick<QuotedName<Source>, 'line' | 'isOnMatchingLine'>[]
+}
+
+/** The most functions one name is looked up in. */
+const USE_LIMIT = 8
 
 /** The words of a question and the names a model named for it, all in lower case. */
 export type QuestionWords = {
@@ -114,13 +125,37 @@ function placeOf(
   return sharesWord ? 1 : 2
 }
 
+/** Finds for each line the outermost statement it stands in, by the last line above it that is not indented. Called by {@link countNames}. @example outerLinesOf(['function a() {', '  b()', '}']) // => [0, 0, 0] */
+function outerLinesOf(codeLines: readonly string[]): number[] {
+  let outer = 0
+  return codeLines.map((line, index) => {
+    // A line that only closes belongs to what it closes.
+    if (/^[^\s)\]}]/.test(line)) outer = index
+    return outer
+  })
+}
+
+/** Notes one more use of a name: in a function it was seen in, or in another one. Called by {@link countNames}. */
+function noteUse<Source extends QuotedSource>(
+  quoted: UsedName<Source>,
+  use: Pick<QuotedName<Source>, 'line' | 'isOnMatchingLine'>,
+  outerLines: readonly number[],
+): void {
+  const known = [quoted, ...quoted.otherUses].find(
+    ({ line }) => outerLines[line] === outerLines[use.line],
+  )
+  if (known) known.isOnMatchingLine ||= use.isOnMatchingLine
+  else if (quoted.otherUses.length < USE_LIMIT) quoted.otherUses.push(use)
+}
+
 /** Collects the names of one source's quoted lines with how often each is used. Called by {@link quotedNamesOf}. */
 function countNames<Source extends QuotedSource>(
   source: Source,
   words: QuestionWords,
-  counted: Map<string, { quoted: QuotedName<Source>; uses: number }>,
+  counted: Map<string, { quoted: UsedName<Source>; uses: number }>,
 ): void {
   const codeLines = codeOnlyLines(source.lines, source.path)
+  const outerLines = outerLinesOf(codeLines)
   const importLines = importLinesOf(codeLines)
   for (const line of source.selectedLines) {
     if (importLines.has(line)) continue
@@ -130,10 +165,17 @@ function countNames<Source extends QuotedSource>(
       const known = counted.get(key)
       if (known) {
         known.uses += 1
-        known.quoted.isOnMatchingLine ||= isOnMatchingLine
+        noteUse(known.quoted, { line, isOnMatchingLine }, outerLines)
       } else
         counted.set(key, {
-          quoted: { name, owner, source, line, isOnMatchingLine },
+          quoted: {
+            name,
+            owner,
+            source,
+            line,
+            isOnMatchingLine,
+            otherUses: [],
+          },
           uses: 1,
         })
     }
@@ -151,16 +193,13 @@ function countNames<Source extends QuotedSource>(
  * @returns At most {@link WIKI_QUOTED_NAME_LIMIT} names: constants beside a word of the question, names that share a word with it, other names of those lines by how often they are used, then the constants of the other quoted lines.
  * @example
  * quotedNamesOf([{ path: 'a.tsx', lines: ['<Text limit={OUTPUT_ROWS} />'], selectedLines: [0] }], { terms: ['rows'], identifiers: [] })
- * // => [{ name: 'OUTPUT_ROWS', source, line: 0, isOnMatchingLine: true }, { name: 'Text', … }]
+ * // => [{ name: 'OUTPUT_ROWS', source, line: 0, isOnMatchingLine: true, otherUses: [] }, { name: 'Text', … }]
  */
 export function quotedNamesOf<Source extends QuotedSource>(
   sources: readonly Source[],
   words: QuestionWords,
-): QuotedName<Source>[] {
-  const counted = new Map<
-    string,
-    { quoted: QuotedName<Source>; uses: number }
-  >()
+): UsedName<Source>[] {
+  const counted = new Map<string, { quoted: UsedName<Source>; uses: number }>()
   for (const source of sources) {
     const extension = extname(source.path).toLowerCase()
     if (extension === '' || CODE_EXTENSIONS.has(extension))
@@ -169,7 +208,10 @@ export function quotedNamesOf<Source extends QuotedSource>(
   const stems = new Set(words.terms.map(stemOf))
   return [...counted.values()]
     .flatMap(({ quoted, uses }) => {
-      const place = placeOf(quoted, stems)
+      const isOnMatchingLine = [quoted, ...quoted.otherUses].some(
+        (use) => use.isOnMatchingLine,
+      )
+      const place = placeOf({ name: quoted.name, isOnMatchingLine }, stems)
       return place === undefined ? [] : [{ quoted, uses, place }]
     })
     .sort(

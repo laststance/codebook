@@ -195,6 +195,46 @@ test('a conversation keeps its newest twenty questions within half a megabyte', 
   )
 })
 
+// Bug: one answer whose excerpt ids stood for long paths took more than the half megabyte a conversation may keep, and pushed all others out.
+test('an answer that alone is over the limit is cut, and its citations go with their marks', async () => {
+  // Arrange
+  const storage = createWorkspaceStorage()
+  const conversation = createWikiConversations(() => storage)('/repo/wiki')
+
+  // Act
+  await askHeld(conversation, 'Where is it saved?').answer(
+    answered(`It is there [[S1:3]].${' src/a.ts'.repeat(80_000)} [[S1:4]]`),
+  )
+
+  // Assert
+  const [turn] = turnsOf(createWikiConversations(() => storage)('/repo/wiki'))
+  assert.ok(Buffer.byteLength(JSON.stringify(turn)) <= 524_288)
+  assert.match(turn!.text, /^It is there \[\[S1:3\]\]\. src\/a\.ts/)
+  assert.deepEqual(Object.keys(turn!.citations), ['S1:3'])
+})
+
+// Bug: a question whose page was closed while the editor listed its models opened a chat nobody waited for.
+test('a question tells whether a page still shows it: at once while one waits, and not a second after it was closed', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const conversation = createWikiConversation()
+  const { run } = askHeld(conversation, 'Where is it?')
+  const page = new AbortController()
+  const { revision } = conversation.read()
+
+  // Act
+  void conversation.waitForChange(revision, page.signal)
+  const whileItWaits = await run.isWatched()
+  page.abort()
+  const afterItClosed = run.isWatched()
+  await new Promise((resolve) => setImmediate(resolve))
+  context.mock.timers.tick(1_000)
+
+  // Assert
+  assert.equal(whileItWaits, true)
+  assert.equal(await afterItClosed, false)
+})
+
 // Bug: Stop that only hid the question left the model answering, and its late answer came back into the page.
 test('Stop ends the request to the model, keeps the text so far, and nothing the model still says changes it', async () => {
   // Arrange

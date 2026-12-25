@@ -253,6 +253,9 @@ test('a stream without a result, with a failed one or with too much text is no a
   assert.throws(readerOf([result('x'.repeat(12_001))]), /empty or oversized/)
   assert.throws(readerOf([chunk('x'.repeat(12_001))]), /response limit/)
   assert.throws(readerOf(['x'.repeat(1_048_577)]), /response limit/)
+  // Counted in bytes, and of a line that is complete as well.
+  assert.throws(readerOf(['五'.repeat(350_000)]), /response limit/)
+  assert.throws(readerOf([`${'x'.repeat(1_048_577)}\n`]), /response limit/)
 })
 
 /** A model of the editor whose chunks a test releases one by one. */

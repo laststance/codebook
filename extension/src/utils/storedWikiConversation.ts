@@ -39,6 +39,8 @@ const turnSchema = z.object({
   }),
   /** Why the question was not answered, or where it waits. */
   note: z.string().optional(),
+  /** The last turn that was hidden when this question was asked; the model was told only turns after it. */
+  toldAfter: z.number().int().optional(),
 })
 
 /** The editor's model a learner picked: two vendors can offer one of the same id. */
@@ -87,8 +89,31 @@ export function storedWikiConversationOf(
   }
 }
 
+/** Cuts a turn that alone is over {@link WIKI_CONVERSATION_LIMIT_BYTES}: its answer first, whose excerpt ids can stand for long paths, then its note. A citation goes with its mark. Called by {@link newestWikiTurns}. @example turnWithinLimit(turn).text.length // => at most what fits */
+function turnWithinLimit(turn: WikiTurn): WikiTurn {
+  const isShort = (candidate: WikiTurn): boolean =>
+    Buffer.byteLength(JSON.stringify(candidate)) <=
+    WIKI_CONVERSATION_LIMIT_BYTES
+  let cut = turn
+  while (!isShort(cut) && cut.text) {
+    const text = cut.text.slice(0, Math.floor(cut.text.length / 2))
+    cut = {
+      ...cut,
+      text,
+      citations: Object.fromEntries(
+        Object.entries(cut.citations).filter(([mark]) =>
+          text.includes(`[[${mark}]]`),
+        ),
+      ),
+    }
+  }
+  while (!isShort(cut) && cut.note)
+    cut = { ...cut, note: cut.note.slice(0, Math.floor(cut.note.length / 2)) }
+  return cut
+}
+
 /**
- * Leaves out the oldest turns until the rest is within {@link WIKI_CONVERSATION_TURN_LIMIT} turns and {@link WIKI_CONVERSATION_LIMIT_BYTES}; the newest stays.
+ * Leaves out the oldest turns until the rest is within {@link WIKI_CONVERSATION_TURN_LIMIT} turns and {@link WIKI_CONVERSATION_LIMIT_BYTES}; the newest stays, cut when it alone is too long.
  * Called by {@link createWikiConversation} whenever a turn is added or ends.
  * @param turns - The turns, oldest first.
  * @returns The turns to keep.
@@ -100,9 +125,12 @@ export function newestWikiTurns(turns: readonly WikiTurn[]): WikiTurn[] {
   for (const turn of turns
     .toReversed()
     .slice(0, WIKI_CONVERSATION_TURN_LIMIT)) {
-    bytes += Buffer.byteLength(JSON.stringify(turn))
+    // A running turn is written on, so it stays the same object; it is cut when it ends.
+    const isNewest = kept.length === 0 && turn.state !== 'running'
+    const bounded = isNewest ? turnWithinLimit(turn) : turn
+    bytes += Buffer.byteLength(JSON.stringify(bounded))
     if (kept.length > 0 && bytes > WIKI_CONVERSATION_LIMIT_BYTES) break
-    kept.push(turn)
+    kept.push(bounded)
   }
   return kept.toReversed()
 }

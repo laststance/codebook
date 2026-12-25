@@ -359,8 +359,12 @@ export async function openWikiUpdateWindow(options: {
   status(): WikiUpdateStatus
   /** Returns the monotonic status sequence exposed to the DeepWiki reader (`wikiUpdateRun.sequence()`). */
   statusSequence(): number
-  /** Invokes the DeepWiki reader's question callback with a grounded repository question and optional abort signal. */
-  askReaderQuestion(question: string, signal?: AbortSignal): Promise<unknown>
+  /** Invokes the DeepWiki reader's question callback with a grounded repository question, an optional abort signal and whether a page still shows the question; one does when omitted. */
+  askReaderQuestion(
+    question: string,
+    signal?: AbortSignal,
+    isWatched?: () => Promise<boolean>,
+  ): Promise<unknown>
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
   setOutputSetting(value: string): void
   /** Changes `codebook.wikiChat` in the user settings from now on, as the learner does in the settings. */
@@ -1456,10 +1460,15 @@ export async function openWikiUpdateWindow(options: {
     async askReaderQuestion(
       question: string,
       signal: AbortSignal = new AbortController().signal,
+      isWatched?: () => Promise<boolean>,
     ): Promise<unknown> {
       if (!answerReaderQuestion)
         throw new Error('The browser reader was not opened in this window.')
-      return answerReaderQuestion(question, [], questionRun(signal))
+      return answerReaderQuestion(
+        question,
+        [],
+        questionRun(signal, [], isWatched),
+      )
     },
     setOutputSetting(value: string): void {
       outputSetting = value

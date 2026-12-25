@@ -171,7 +171,10 @@ export function createCursorStreamReader(
     push(bytes): void {
       const lines = (unfinished + decoder.write(bytes)).split('\n')
       unfinished = lines.pop() ?? ''
-      if (unfinished.length > WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES)
+      const isAnyTooLong = [...lines, unfinished].some(
+        (line) => Buffer.byteLength(line) > WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES,
+      )
+      if (isAnyTooLong)
         throw new Error(
           'Cursor Agent exceeded the Wiki response limit. Ask a narrower question.',
         )

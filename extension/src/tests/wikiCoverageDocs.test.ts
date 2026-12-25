@@ -369,17 +369,15 @@ test('the README says that the values of names of secrets do not leave for the m
   // Assert
   assert.ok(
     readme.includes(
-      'The value of a constant, setting or attribute whose name says it is a secret (`API_KEY`, `password`, `sessionId`, also `maxTokens`) does not leave for the model: it reads `[masked]` there, as private keys and keys of a known form do under any name',
+      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: every text in quotes, template, regular expression and number on it reads `[masked]`, wherever the name and the value stand, also in a comment. In JSON, TOML, shell scripts and Dockerfiles everything behind the name is masked instead',
     ),
   )
   assert.ok(
-    readme.includes(
-      'The whole value is masked, up to the end of its expression, with every branch of a condition and every argument of a call; so are the values given to a list or a loop the name stands in, and what the name is compared with (`password === …`); behind such a name in a comment or a document, the rest of the line is.',
-    ),
+    readme.includes('A value on another line than its name can still be sent.'),
   )
   assert.ok(
     readme.includes(
-      "Codebook keeps the last 20 turns of each Wiki, 512 KB at most, in the editor's workspace storage on this computer, so an editor restart keeps them; the Wiki folder holds none of it. Once the Wiki excludes a file or no longer includes it, an answer written from that file is neither shown, within 20 seconds also on a page that is open, nor told to the model again.",
+      "Codebook keeps the last 20 turns of each Wiki, 512 KB at most, in the editor's workspace storage on this computer, so an editor restart keeps them; the Wiki folder holds none of it. Once the Wiki excludes a file or no longer includes it, an answer written from that file and every answer after it are neither shown, within 20 seconds also on a page that is open, nor told to the model again; your next question starts anew.",
     ),
   )
 })

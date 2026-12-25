@@ -231,7 +231,7 @@ test('the definition of a constant named for a secret and a key of a known shape
   assert.deepEqual(answer.notSeen.withheldNames, ['API_KEY'])
   assert.ok(
     describeWikiReading(answer.readSources, answer.notSeen).includes(
-      'Value not sent, because the name says it is a secret: API_KEY.',
+      'Not sent, because the line names a secret: the values on the line of API_KEY. A value on another line than its name can still be sent.',
     ),
   )
 })
@@ -590,6 +590,81 @@ test('a Rust constant comes from the module its grouped import names, although a
   )
   assert.deepEqual(unseen, [])
   assert.doesNotMatch(request, /91/)
+})
+
+// Bug: a definition came from another declaration of the same name: that of a default import's module, of another imported module, of another function or of the module around a class.
+for (const { what, path, files, own, unseen } of [
+  {
+    what: 'a default import whose module exports a value without a name',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts': 'const ROWS = 91\nexport default 5\n',
+    },
+    own: undefined,
+    unseen: ['ROWS'],
+  },
+  {
+    what: 'a default import whose module exports a named constant',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import ROWS from './limits'\nexport const table = () => show(ROWS)\n",
+      'src/limits.ts': 'const ROWS = 91\nconst MOST = 5\nexport default MOST\n',
+    },
+    own: 'const MOST = 5',
+    unseen: [],
+  },
+  {
+    what: 'a Rust import from a module the Wiki does not hold',
+    path: 'src/table.rs',
+    files: {
+      'src/table.rs':
+        'use crate::legacy::OTHER;\nuse crate::limits::ROWS;\npub fn table() {\n    show(ROWS, OTHER)\n}\n',
+      'src/legacy.rs':
+        'pub const ROWS: usize = 91;\npub const OTHER: usize = 1;\n',
+    },
+    own: undefined,
+    unseen: ['ROWS'],
+  },
+  {
+    what: 'a name that another function above declares for itself',
+    path: 'src/table.ts',
+    files: {
+      'src/table.ts':
+        "import { ROWS } from './limits'\nexport const first = () => {\n  const ROWS = 7\n  return show(ROWS, 'rows')\n}\nexport const second = () => {\n  return show(ROWS, 'rows')\n}\n",
+      'src/limits.ts': 'export const ROWS = 5\n',
+    },
+    own: 'export const ROWS = 5',
+    unseen: [],
+  },
+])
+  test(`the definition of ${what} is its own or none`, async (context) => {
+    // Act
+    const found = await askForRows(context, path, files)
+
+    // Assert
+    const definitions = found.excerpts.slice(1).flatMap(({ lines }) => lines)
+    if (own) assert.ok(definitions.join('\n').includes(own))
+    assert.deepEqual(found.unseen, unseen)
+    assert.doesNotMatch(found.request, /91/)
+  })
+
+// Bug: the file a function is imported from was not found when its name says it is a secret, because the path of the module is masked with the line.
+test('a function named for a secret is followed to its file, though the line of its import is masked', async (context) => {
+  // Act
+  const { request, excerpts } = await askForRows(context, 'src/table.ts', {
+    'src/table.ts':
+      "import { rowsOfSession } from './session'\nimport { readToken } from './auth'\nexport const table = () => show(rowsOfSession, readToken())\n// rows\n",
+    'src/auth.ts': 'export const readToken = () => read()\n',
+  })
+
+  // Assert
+  assert.deepEqual(linesOf(excerpts, 'src/auth.ts'), [
+    '1: export const readToken = () => read()',
+  ])
+  assert.doesNotMatch(request, /'\.\/auth'/)
 })
 
 // Bug: a long Rust file was read again for its imports once for every other file and every name, which held the editor for more than a second.

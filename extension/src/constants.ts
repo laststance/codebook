@@ -1823,6 +1823,8 @@ export const WIKI_CONVERSATION_WAIT_MS = 20_000
 export const WIKI_CONVERSATION_TEXT_GATHER_MS = 150
 /** How long a question runs on while no page waits for it: opening another chapter takes under a second, a closed tab never comes back. */
 export const WIKI_CONVERSATION_ABSENCE_LIMIT_MS = 15_000
+/** How long a page may take to ask for the conversation again after it was answered; one that takes longer has gone, and no chat is opened for its question. */
+export const WIKI_PAGE_RETURN_LIMIT_MS = 1_000
 /** How long one question may take in all: a consent dialog of the editor, the request that chooses files and the answer. */
 export const WIKI_TURN_LIMIT_MS = 600_000
 /** The start of the key a Wiki conversation is stored under in the editor's workspace storage; the Wiki's output folder follows. */
@@ -1865,7 +1867,7 @@ export const WIKI_CONVERSATION_STYLE = [
 export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
 /** What stands in place of an answer that was written from a file the Wiki leaves out by now. */
 export const WIKI_EXCLUDED_TURN_NOTE =
-  'This answer was written from a file that this Wiki leaves out now, so it is not shown. Ask the question again.'
+  'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.'
 /** What a page is told when it asks while another question of the same Wiki runs. */
 export const WIKI_QUESTION_RUNNING_REFUSAL =
   'Another question is being answered. Wait for its answer, or stop it.'

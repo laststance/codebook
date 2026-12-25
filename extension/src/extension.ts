@@ -201,6 +201,7 @@ import {
   answerDeepWikiQuestionWithPrompt,
 } from './utils/answerDeepWikiQuestion'
 import { assertNoLinkOnWikiPath } from './utils/assertNoLinkOnWikiPath'
+import { assertWikiPageThere } from './utils/assertWikiPageThere'
 import { buildWikiGeneratePrompt } from './utils/buildWikiGeneratePrompt'
 import { buildWikiUpdatePrompt } from './utils/buildWikiUpdatePrompt'
 import { causeRootsFor } from './utils/causeRootsFor'
@@ -6286,6 +6287,8 @@ export function activate(
             const verifyStillValid = async (): Promise<void> => {
               signal.throwIfAborted()
               await assertReaderWorkspaceCurrent()
+              // An answer may come to a page that is back in a moment; a chat that opens for a page that went surprises.
+              await assertWikiPageThere(run)
               signal.throwIfAborted()
             }
             /** What a question for a chat with a managed skill needs: that skill, and a look for a removal of it or a closing window right before the question is placed. */

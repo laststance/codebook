@@ -6,7 +6,7 @@ import {
   answerDeepWikiQuestionWithPrompt,
   type WikiQuestionOptions,
 } from '../utils/answerDeepWikiQuestion'
-import { isBareFollowUp } from '../utils/wikiFollowUp'
+import { earlierTurnsText, isBareFollowUp } from '../utils/wikiFollowUp'
 
 import { loadModule } from './utils/loadModule'
 import { writeWikiSources } from './utils/writeWikiSources'
@@ -450,4 +450,19 @@ test('when room is short, every file the last answer cites stays before an older
   assert.deepEqual(quotedPathsOf(whole!).toSorted(), cited.toSorted())
   assert.doesNotMatch(cut!, /What is asked first\?/)
   assert.deepEqual(quotedPathsOf(cut!).toSorted(), cited.toSorted())
+})
+
+// Bug: a long question and answer in Japanese took more bytes than characters, so "And why?" reached the model without the turn it points back at.
+test('the newest turn is always told, cut to its bytes and not left out', () => {
+  // Arrange
+  const long = turnFrom('問'.repeat(1_600), '答'.repeat(1_500), 'a.ts', '')
+
+  // Act
+  const told = earlierTurnsText([long])
+
+  // Assert
+  assert.ok(Buffer.byteLength(told) <= 8_192)
+  const [{ question, answer }] = JSON.parse(told)
+  assert.equal(question, '問'.repeat(1_600))
+  assert.match(answer, /^答{100,}$/)
 })

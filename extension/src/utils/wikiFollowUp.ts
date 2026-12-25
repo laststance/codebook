@@ -110,8 +110,35 @@ function withPlacesFor({ text, citations }: EarlierTurn): string {
   })
 }
 
+/** Writes one earlier turn with at most some characters of its answer, and of its question. Called by {@link earlierTurnsText}. @example earlierTurnEntry(turn, 10) // => '{"question":"Where?","answer":"In src/a.t"}' */
+function earlierTurnEntry(
+  turn: EarlierTurn,
+  answerChars: number,
+  questionChars = turn.question.length,
+): string {
+  const answer = withPlacesFor(turn).slice(0, answerChars)
+  return JSON.stringify({
+    question: turn.question.slice(0, questionChars),
+    ...(answer ? { answer } : {}),
+  })
+}
+
+/** Writes the newest turn within {@link WIKI_EARLIER_TURNS_LIMIT_BYTES}: characters of three bytes and signs JSON escapes take more than they count, so its answer is halved until it fits, then its question. Called by {@link earlierTurnsText}. */
+function newestTurnEntry(turn: EarlierTurn): string {
+  const limit = WIKI_EARLIER_TURNS_LIMIT_BYTES - 3
+  let answerChars = WIKI_EARLIER_ANSWER_LIMIT_CHARS
+  let questionChars = turn.question.length
+  let entry = earlierTurnEntry(turn, answerChars)
+  while (Buffer.byteLength(entry) > limit) {
+    if (answerChars > 1) answerChars = Math.floor(answerChars / 2)
+    else questionChars = Math.floor(questionChars / 2)
+    entry = earlierTurnEntry(turn, answerChars, questionChars)
+  }
+  return entry
+}
+
 /**
- * Writes the earlier turns for the model: the newest {@link WIKI_EARLIER_TURN_LIMIT}, each answer cut to {@link WIKI_EARLIER_ANSWER_LIMIT_CHARS} characters, together at most {@link WIKI_EARLIER_TURNS_LIMIT_BYTES}.
+ * Writes the earlier turns for the model: the newest {@link WIKI_EARLIER_TURN_LIMIT}, each answer cut to {@link WIKI_EARLIER_ANSWER_LIMIT_CHARS} characters, together at most {@link WIKI_EARLIER_TURNS_LIMIT_BYTES}; the newest is always among them.
  * Called by {@link answerDeepWikiQuestionWithPrompt} for the request of the answer.
  * @param turns - The turns whose every file may still be quoted, oldest first.
  * @returns The turns as JSON, oldest first; an empty text when there is none.
@@ -121,17 +148,10 @@ export function earlierTurnsText(turns: readonly EarlierTurn[]): string {
   const written: string[] = []
   let bytes = 2
   for (const turn of turns.slice(-WIKI_EARLIER_TURN_LIMIT).toReversed()) {
-    const entry = JSON.stringify({
-      question: turn.question,
-      ...(turn.text
-        ? {
-            answer: withPlacesFor(turn).slice(
-              0,
-              WIKI_EARLIER_ANSWER_LIMIT_CHARS,
-            ),
-          }
-        : {}),
-    })
+    // The newest turn is what a follow-up points back at, so it is cut and not left out.
+    const entry = written.length
+      ? earlierTurnEntry(turn, WIKI_EARLIER_ANSWER_LIMIT_CHARS)
+      : newestTurnEntry(turn)
     bytes += Buffer.byteLength(entry) + 1
     // The oldest turns are the ones left out.
     if (bytes > WIKI_EARLIER_TURNS_LIMIT_BYTES) break

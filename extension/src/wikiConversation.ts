@@ -5,6 +5,7 @@ import {
   WIKI_CONVERSATION_STATE_KEY_PREFIX,
   WIKI_CONVERSATION_TEXT_GATHER_MS,
   WIKI_CONVERSATION_WAIT_MS,
+  WIKI_PAGE_RETURN_LIMIT_MS,
   WIKI_TURN_LIMIT_MS,
 } from './constants'
 import {
@@ -24,8 +25,10 @@ export type WikiTurnResult =
 export type WikiTurnRun = {
   /** Ends when the learner stops the question, no page waits for it any more, or its time is over. */
   signal: AbortSignal
-  /** The turns before this one, oldest first. */
+  /** The turns before this one the model may be told, oldest first. */
   earlierTurns: readonly WikiTurn[]
+  /** Tells whether a page still shows the question: one waits for its answer, or comes back within {@link WIKI_PAGE_RETURN_LIMIT_MS} from the answer it got. A question goes on for a while after its page went, but no chat of the editor is opened for it. */
+  isWatched(): Promise<boolean>
   /** Says that the files are chosen and the model is asked for the answer, and what it gets to read: a turn that is stopped meanwhile still knows which files its text came from. */
   onReading(reading: Pick<WikiTurn, 'readSources' | 'notSeen'>): void
   /** Takes the whole text so far with its checked citations, each time more of it came. */
@@ -43,10 +46,11 @@ export type WikiConversation = {
   }
   /** Resolves once the conversation is newer than a revision; at once when it is, or when no question runs; after {@link WIKI_CONVERSATION_WAIT_MS}, or when the signal ends, without a change. A page that waits here keeps the running question alive. */
   waitForChange(after: number, signal: AbortSignal): Promise<void>
-  /** Starts a question. @returns The turn's id; `undefined` while another question runs. */
+  /** Starts a question; the model may be told only the turns after `toldAfter`, the last one that is hidden. @returns The turn's id; `undefined` while another question runs. */
   ask(
     question: string,
     answer: (run: WikiTurnRun) => Promise<WikiTurnResult>,
+    toldAfter?: number,
   ): number | undefined
   isRunning(): boolean
   /** Tells the pages that turns are to be shown in another way, though they did not change: a file they name left the Wiki, or came back. */
@@ -104,6 +108,28 @@ export function createWikiConversation(
   /** The waiting requests of pages, each by the function that answers it. */
   const waiting = new Set<() => void>()
 
+  /** When a page was last answered, by the clock of this process; a page that went is not counted. */
+  let answeredAtMs = -Infinity
+  /** Who asks whether a page is there, each by the function that answers it. */
+  const lookingForPage = new Set<() => void>()
+  /** Tells whether a page waits, or was answered a moment ago and is on its way back. */
+  const isPageThere = (): boolean =>
+    waiting.size > 0 ||
+    performance.now() - answeredAtMs < WIKI_PAGE_RETURN_LIMIT_MS
+  /** Waits a moment for a page to come back. @returns Whether one is there. */
+  const isWatched = async (): Promise<boolean> => {
+    if (isPageThere()) return true
+    await new Promise<void>((resolve) => {
+      const end = (): void => {
+        clearTimeout(limit)
+        lookingForPage.delete(end)
+        resolve()
+      }
+      const limit = setTimeout(end, WIKI_PAGE_RETURN_LIMIT_MS)
+      lookingForPage.add(end)
+    })
+    return isPageThere()
+  }
   /** Stores the turns and the picked model for the next editor session. */
   const save = (): void => storage.save({ turns, ...(model ? { model } : {}) })
   /** Raises the revision and answers every waiting page. */
@@ -154,6 +180,7 @@ export function createWikiConversation(
       const result = await answer({
         signal: controller.signal,
         earlierTurns,
+        isWatched,
         onReading(reading): void {
           if (!isRunning()) return
           Object.assign(turn, reading)
@@ -206,21 +233,24 @@ export function createWikiConversation(
           const end = (): void => {
             clearTimeout(limit)
             waiting.delete(end)
+            // Noted in the step that ends the wait: a page that closed is gone at once.
+            answeredAtMs = signal.aborted ? -Infinity : performance.now()
             signal.removeEventListener('abort', end)
             resolve()
           }
           const limit = setTimeout(end, WIKI_CONVERSATION_WAIT_MS)
           limit.unref()
           waiting.add(end)
+          for (const found of [...lookingForPage]) found()
           signal.addEventListener('abort', end, { once: true })
         })
-      }
+      } else if (!signal.aborted) answeredAtMs = performance.now()
       // A page that was answered comes back for the next change; one that went does not.
       watchForAbsence()
     },
-    ask(question, answer): number | undefined {
+    ask(question, answer, toldAfter = 0): number | undefined {
       if (running) return undefined
-      const earlierTurns = [...turns]
+      const earlierTurns = turns.filter(({ id }) => id > toldAfter)
       const turn: WikiTurn = {
         id: nextId++,
         question,
@@ -236,6 +266,7 @@ export function createWikiConversation(
           changedPaths: [],
           droppedMarks: 0,
         },
+        ...(toldAfter ? { toldAfter } : {}),
       }
       turns = newestWikiTurns([...turns, turn])
       const timeLimit = setTimeout(
