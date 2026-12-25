@@ -203,7 +203,7 @@ test('extension/package.json declares codebook.skill.allowHomeDirectorySymlinks 
   assert.match(setting.description ?? '', /macOS and Linux/)
 })
 
-// Value: protects=POSIX component-by-component ancestor symlink verifier accepts safe user-owned in-$HOME symlinks (incl. Linux 0o777 link mode, symlinked homeRoot, relative ../ hops, exact 40-hop limit) and blocks every bypass (subpath /tmp bounce, trailing-slash bypass, lexical .. cancellation, world-writable parent or homeRoot, 41-hop overflow, cycles, win32, wrong UID); fails_when=any exploit path returns true or valid dotfiles setup returns false; why_new=Cycle 0184 Part 1 (#460) + OCR 1/4 hardening; seam=real POSIX filesystem symlinks + lstat
+// Value: protects=POSIX component-by-component ancestor symlink verifier accepts safe user-owned in-$HOME symlinks (incl. Linux 0o777 link mode, symlinked homeRoot, relative ../ hops, the longest link chain the system follows, exact 40-hop limit) and blocks every bypass (subpath /tmp bounce, trailing-slash bypass, lexical .. cancellation, world-writable parent or homeRoot, 41-hop overflow, cycles, win32, wrong UID); fails_when=any exploit path returns true or valid dotfiles setup returns false; why_new=Cycle 0184 Part 1 (#460) + OCR 1/4 hardening; seam=real POSIX filesystem symlinks + lstat
 test(
   'isVerifiedHomeAncestorSymlink enforces component-by-component POSIX containment, ownership, permissions, and exact hop limit',
   POSIX_ONLY,
@@ -332,6 +332,8 @@ test(
       relativeTarget = `hop-${hop}`
     }
     const maxValidHopLink = join(chainDir, 'hop-16')
+    // The longest chain this system still follows: 32 links on macOS, 40 on Linux.
+    let longestFollowedHops = 16
     let overflowHopLink = join(
       chainDir,
       `hop-${HOME_ANCESTOR_SYMLINK_MAX_HOPS + 1}`,
@@ -343,6 +345,7 @@ test(
         overflowHopLink = candidate
         break
       }
+      longestFollowedHops = hop
     }
     const fortyOneHopLink = join(
       chainDir,
@@ -452,6 +455,19 @@ test(
         await lstat(maxValidHopLink, { bigint: true }),
       ),
       true,
+    )
+    assert.ok(
+      longestFollowedHops >= 30 && longestFollowedHops <= 40,
+      `this system follows ${longestFollowedHops} links`,
+    )
+    const longestFollowedLink = join(chainDir, `hop-${longestFollowedHops}`)
+    assert.equal(
+      await resolveVerifiedHomeAncestorSymlink(
+        homeRoot,
+        longestFollowedLink,
+        await lstat(longestFollowedLink, { bigint: true }),
+      ),
+      await realpath(realConfig),
     )
 
     // Act & Assert: every unsafe platform, UID, bypass, parent, loop, and hop-limit overflow fails closed
