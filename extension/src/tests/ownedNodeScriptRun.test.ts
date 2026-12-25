@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { StudyError } from '../errors'
+import { resolveBunScriptRuntime } from '../utils/resolveBunRuntime'
 
 import {
   createScriptHarness,
@@ -170,6 +171,21 @@ test('a TypeScript entry with no repository tsx is refused with reason tsx-missi
 
   // Assert
   assert.equal(failure.details?.reason, 'tsx-missing')
+})
+
+// protects=a learner without Bun is never asked to confirm a run that cannot start: the installed Bun is looked for before the dialog; fails_when=the look at Bun moves behind the dialog, or the refusal loses its reason; no_claim=the real look at an installed Bun
+test('a run on Bun without a Bun is refused with reason bun-missing before the learner is asked', async () => {
+  // Arrange / Act
+  const bunMissing = await resolveBunScriptRuntime(async () => {
+    throw Object.assign(new Error('spawn bun ENOENT'), { code: 'ENOENT' })
+  }, '/home/learner').catch((error: unknown) => error)
+  assert.ok(bunMissing instanceof StudyError)
+  const failure = await refusalOf({ resolveLaunchFails: bunMissing })
+
+  // Assert
+  assert.equal(failure.code, 'NODE_SCRIPT_SOURCE_REFUSED')
+  assert.equal(failure.details?.reason, 'bun-missing')
+  assert.equal(failure.details?.sideEffects, 'none')
 })
 
 // protects=a stop whose file is missing is refused as stop-file; fails_when=the reason is lost; no_claim=real path resolution

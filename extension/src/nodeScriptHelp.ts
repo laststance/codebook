@@ -257,7 +257,7 @@ export function nodeScriptHelp() {
       NODE_SCRIPT_BUN_MINIMUM_API +
       ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command or environment can be declared, and of the options of Node only those of nodeOptions (see nodeOptions). Optional bounded script `args` (since API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
-      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything is spawned.',
+      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything of the repository runs (for loader: "bun", Codebook first asks the installed bun for its version, in an empty folder).',
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
       io: 'input',
     }),
