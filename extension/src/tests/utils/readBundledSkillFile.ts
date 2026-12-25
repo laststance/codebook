@@ -8,6 +8,7 @@ export const BUNDLED_SKILL_FILES = [
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
   'references/explainer-patterns.md',
+  'references/explainer-recorded.md',
 ] as const
 
 /** One file of the bundled Codebook skill, named by its path inside `skills/codebook`. */

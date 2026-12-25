@@ -109,7 +109,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedWikiFigure, true)
   assert.equal(checked.extension.version, '0.2.195')
   assert.equal(checked.extension.apiVersion, '1.64')
-  assert.equal(checked.entries, 51)
+  assert.equal(checked.entries, 52)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -161,6 +161,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     'test-extension-script-runs.md',
     'deepwiki.md',
     'explainer-patterns.md',
+    'explainer-recorded.md',
   ])
     assert.deepEqual(
       original.get(`extension/skills/codebook/references/${reference}`),

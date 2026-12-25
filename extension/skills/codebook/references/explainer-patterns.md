@@ -18,7 +18,7 @@ An Explainer Pattern is a figure that answers one question about code sooner tha
 | Which branch does this function take, and where does it end? | a flowchart: a `flow` diagram of `references/deepwiki.md` |
 | Who asks whom, in which order, without the code? | a sequence diagram: a `sequence` diagram of `references/deepwiki.md` |
 
-These are all patterns this version draws in a Wiki page. A saved replay has none of them yet.
+These are all patterns this version draws in a Wiki page. A figure of recorded values stands only in a saved replay: `references/explainer-recorded.md` has those.
 
 ## Put a figure into a Wiki page
 

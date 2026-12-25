@@ -63,6 +63,7 @@ const REFERENCE_FILES = [
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
   'references/explainer-patterns.md',
+  'references/explainer-recorded.md',
 ] as const
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 
@@ -990,8 +991,8 @@ test('updates only the changed sibling reference on both setup and reconnect whe
   )
 })
 
-// Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the fourth beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycle 0198 adds the first reference since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the fourth out of the folder and of both receipts
-test('an update from a skill with three references adds the fourth on reconnect and on setup, owns it, and the removal takes it away', async (context) => {
+// Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the two about figures beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md or references/explainer-recorded.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycles 0198 and 0199 add the first references since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the later two out of the folder and of both receipts
+test('an update from a skill with three references adds the two about figures on reconnect and on setup, owns them, and the removal takes them away', async (context) => {
   for (const update of [verifyManagedCursorSkill, deployCursorSkill]) {
     // Arrange
     const paths = await createFixture(context)
@@ -1000,7 +1001,10 @@ test('an update from a skill with three references adds the fourth on reconnect 
       paths.storageRoot,
       paths.homeRoot,
     )
-    const added = 'references/explainer-patterns.md'
+    const added = [
+      'references/explainer-patterns.md',
+      'references/explainer-recorded.md',
+    ]
     const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
     const ownedPath = join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME)
     const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as {
@@ -1009,19 +1013,21 @@ test('an update from a skill with three references adds the fourth on reconnect 
     const owned = JSON.parse(
       await readFile(ownedPath, 'utf8'),
     ) as SkillReferencesReceipt
-    await unlink(join(paths.cursorSkillDir, added))
+    for (const path of added) await unlink(join(paths.cursorSkillDir, path))
     await writeFile(
       receiptPath,
       JSON.stringify({
         ...receipt,
-        referencePaths: receipt.referencePaths.filter((path) => path !== added),
+        referencePaths: receipt.referencePaths.filter(
+          (path) => !added.includes(path),
+        ),
       }),
     )
     await writeFile(
       ownedPath,
       JSON.stringify({
         ...owned,
-        files: owned.files.filter(({ path }) => path !== added),
+        files: owned.files.filter(({ path }) => !added.includes(path)),
       }),
     )
     await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
@@ -1032,7 +1038,9 @@ test('an update from a skill with three references adds the fourth on reconnect 
       paths.storageRoot,
       paths.homeRoot,
     )
-    const reference = await readFile(join(paths.cursorSkillDir, added), 'utf8')
+    const references = await Promise.all(
+      added.map((path) => readFile(join(paths.cursorSkillDir, path), 'utf8')),
+    )
     const ownedAfter = JSON.parse(
       await readFile(ownedPath, 'utf8'),
     ) as SkillReferencesReceipt
@@ -1043,7 +1051,10 @@ test('an update from a skill with three references adds the fourth on reconnect 
 
     // Assert
     assert.equal(updated.status, 'updated', update.name)
-    assert.equal(reference, `# ${added}\n`)
+    assert.deepEqual(references, [
+      '# references/explainer-patterns.md\n',
+      '# references/explainer-recorded.md\n',
+    ])
     assert.deepEqual(
       ownedAfter.files.map(({ path }) => path),
       [...REFERENCE_FILES],
@@ -2503,6 +2514,11 @@ test('covers pre-commit displaced verification, pre-mutation setup cleanup, over
     await writeFile(
       join(newerSkillDir, 'references', 'explainer-patterns.md'),
       '# newer patterns\n',
+      'utf8',
+    )
+    await writeFile(
+      join(newerSkillDir, 'references', 'explainer-recorded.md'),
+      '# newer figures of a replay\n',
       'utf8',
     )
     await writeFile(deepwikiLivePath, oversizedBytes)

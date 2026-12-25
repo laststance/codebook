@@ -1,0 +1,79 @@
+# Codebook: figures of a saved replay
+
+Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.
+
+A figure in a saved explanation answers one question with recorded values: how variables change from stop to stop, or what becomes of one value. You write a record that names stops and facts. Codebook reads the values from the recording, draws them and keeps the figure at the replay's playhead: pressing a row moves the application, the source and the debugger there.
+
+**You never write a recorded value.** No field takes one. In `title`, `point`, `label` and `note` say only what the recording shows.
+
+## Choose
+
+1. Write down the question. Without one there is no figure; no replay needs a number of them.
+2. Take the simplest pattern that answers it. When a sentence answers it as soon, write the sentence.
+
+| The question | Pattern |
+| --- | --- |
+| How do some values change from stop to stop, and at which stop do they turn? | `trace-table` |
+| What happens to one value on its way through the code? | `carry` |
+| Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
+
+These are all patterns this version draws in a saved replay. Studies of the profile `repository-browser` have none of them yet.
+
+## Send a figure
+
+Add `"explainers": [ … ]`, a list of records, to the call of `codebook_explain_node_history`, beside `content`. The explanation and its figures are saved together or not at all.
+
+- Leave `explainers` out to keep the figures the replay has; send `[]` to take them away. A list replaces all of them, so send every figure you want to keep. The history's `learning-material` resource gives the saved records.
+- A refusal names every place to correct and what the stop does hold. Correct all of them, then send the whole call again.
+- The answer lists under `explainers` what each figure now shows. Read it: does each row prove what `point`, `label` and `note` say? If not, save again with better words.
+
+## What every record has
+
+| Field | Meaning |
+| --- | --- |
+| `id` | A letter first, then letters, digits, `-` or `_`, at most 48; no other figure of the replay has it |
+| `kind` | `trace-table` or `carry` |
+| `title` | What the figure is about, at most 80 characters |
+| `point` | The answer in one sentence, at most 200 characters |
+
+Text is plain text in the learner's language: no HTML, no Markdown. A field that is not listed here is refused.
+
+**`stop`** is the `sequence` of a recorded stop, from the history's `citableEvents`. Write rows and steps in the order of the recording. An output, a request or the end is no stop.
+
+**`fact`** is the path of a value at that stop, as the history's events name it. Take it from the stop's `facts`, without the `value:` in front: `value:card.origin.x` is `card.origin.x`. The stopped function's own variables count too, with the names the stop's entry lists as `locals`. Copy the name as it stands there: `$1`, `times[0]`, `reading (line 361)`. When one name stands for several values, the refusal lists the names that tell them apart.
+
+**A gap.** A stop often does not hold a value yet, or no longer. Keep the row and write the gap; the figure then reads “Not recorded at this moment”. A missing value that is not marked is refused, and so is a gap for a value that is recorded.
+
+The examples below are from an invented project. Never copy their stops, paths or words.
+
+## trace-table
+
+One row for each stop, one column for each value.
+
+- `columns`: 1 to 8, each `label` (at most 40 characters) and `fact`. Take only values the answer needs; two to four read best.
+- `rows`: 2 to 32, each `stop`, optional `label` (what happens there, at most 40 characters) and optional `gaps`: the `fact` paths of the columns this stop does not hold.
+
+```json
+{ "id": "retries", "kind": "trace-table", "title": "How long each try waits",
+  "point": "The wait doubles until the third try ends it.",
+  "columns": [{ "label": "try", "fact": "tries" }, { "label": "wait", "fact": "delay" }],
+  "rows": [
+    { "stop": 3, "label": "first failure", "gaps": ["delay"] },
+    { "stop": 5, "label": "second failure" },
+    { "stop": 8, "label": "gives up" }] }
+```
+
+## carry
+
+One value on its way through several steps, and its form at each. The path may change: the value gets another name.
+
+- `steps`: 2 to 12, each `stop`, `fact`, `label` (the place or what happens, at most 40 characters), optional `note` (what changed there, at most 200 characters), and `"gap": true` where the stop does not hold the value. At least two steps need a recorded value.
+
+```json
+{ "id": "price", "kind": "carry", "title": "How the typed price becomes cents",
+  "point": "The text turns into a number, then into cents.",
+  "steps": [
+    { "stop": 2, "fact": "form.price", "label": "Typed in the form", "note": "Still a text." },
+    { "stop": 4, "fact": "parsed.price", "label": "Checked" },
+    { "stop": 7, "fact": "cents", "label": "Sent to the database", "note": "Multiplied by 100, so no fraction is stored." }] }
+```

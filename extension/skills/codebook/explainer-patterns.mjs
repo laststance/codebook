@@ -522,6 +522,10 @@ const drawnEnd = () => [element('p', { class: 'xp-still' }, STILL_FIGURE), eleme
 
 // ---- A page's records ----
 
+/** The kinds that show recorded values: a Wiki documents source and has no recording, so a page refuses them ({@link unknownKindOf}). The extension draws them in a saved replay. */
+const RECORDED_KINDS = new Set(['trace-table', 'carry']);
+/** Says why a page draws no figure of a kind. Called by {@link readRecord}. @example unknownKindOf('quiz') // => '“quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.' */
+const unknownKindOf = kind => `${typeof kind === 'string' ? `“${excerptOf(kind)}”` : 'this'} is ${RECORDED_KINDS.has(kind) ? 'drawn from a recording and stands only in a saved replay; a Wiki page' : 'no kind this Codebook draws; it'} draws ${[...KINDS.keys()].join(', ')}.`;
 /** A kind's name as a reader knows it. Called by {@link drawNotice}. @example kindNameOf('trace-table') // => 'Trace Table' */
 const kindNameOf = kind => typeof kind === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(kind) ? kind.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : 'A new kind';
 /** Whether a record that did not pass may come from a newer Codebook: its field has a newer version and it holds a kind or a field this version does not have. At this version's own number the same is a mistake, and the chat is told. Called by {@link readRecord}. @example isFromNewerCodebook(2, report) // => true */
@@ -548,7 +552,7 @@ function drawNotice({ id, kind, title, point }) {
 function readRecord(record, version, read) {
   const report = createReport(), kind = KINDS.get(record.kind);
   if (kind) checkFields(record, { ...COMMON_FIELDS, ...kind.fields }, '', report);
-  else report.addUnknown('kind', `${typeof record.kind === 'string' ? `“${excerptOf(record.kind)}”` : 'this'} is no kind this Codebook draws; it draws ${[...KINDS.keys()].join(', ')}.`);
+  else report.addUnknown('kind', unknownKindOf(record.kind));
   if (isFromNewerCodebook(version, report)) return { figure: drawNotice(record), isNotice: true, problems: [] };
   // What the fields say together is read only once each has its form.
   if (!report.problems.length) kind.check(record, read, report);

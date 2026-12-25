@@ -353,7 +353,8 @@ test('a printed figure has no visible button, no style attribute and no event at
 test('an unknown field and an unknown kind of the current version are refused, naming what fits', async () => {
   // Act
   const field = await outcomeOf([{ ...DOOR_CALLOUTS, colour: 'red' }])
-  const kind = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'trace-table' }])
+  const kind = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'quiz' }])
+  const recorded = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'trace-table' }])
 
   // Assert
   assert.equal(
@@ -362,7 +363,11 @@ test('an unknown field and an unknown kind of the current version are refused, n
   )
   assert.equal(
     kind,
-    '1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “trace-table” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.',
+    '1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.',
+  )
+  assert.equal(
+    recorded,
+    '1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “trace-table” is drawn from a recording and stands only in a saved replay; a Wiki page draws decision-table, code-step-tour, numbered-callouts.',
   )
 })
 
