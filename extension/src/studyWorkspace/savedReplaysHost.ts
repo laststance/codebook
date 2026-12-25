@@ -1,0 +1,75 @@
+import type { StudyWorkspace } from '../studyWorkspace'
+
+/** What changed for the Learning Library: a row (a study came, went or got its name), or only what the learner marked as understood, which a row's hover text says. */
+export type SavedReplaysChange = 'rows' | 'understanding'
+
+/**
+ * What {@link SavedReplays} reads, writes and calls on the workspace whose saved studies it lists.
+ *
+ * Every member forwards to the live {@link StudyWorkspace} member at call time, as {@link ReplayOpeningHost} does. Built by {@link createSavedReplaysHost}.
+ */
+export interface SavedReplaysHost {
+  catalog: StudyWorkspace['catalog']
+  readonly library: StudyWorkspace['library']
+  readonly recordings: StudyWorkspace['recordings']
+  readonly nodeHistoryRepository: StudyWorkspace['nodeHistoryRepository']
+  readonly studyRemoval: StudyWorkspace['studyRemoval']
+  readonly initialize: StudyWorkspace['initialize']
+  readonly listNodeHistoryCatalog: StudyWorkspace['listNodeHistoryCatalog']
+  readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
+  readonly unstoppedStudyId: StudyWorkspace['unstoppedStudyId']
+  readonly describeFailure: StudyWorkspace['describeFailure']
+  readonly publish: StudyWorkspace['publish']
+  readonly openLearningReplay: StudyWorkspace['openLearningReplay']
+  readonly openNodeHistoryFromHost: StudyWorkspace['openNodeHistoryFromHost']
+  readonly removeSavedStudy: StudyWorkspace['removeSavedStudy']
+  readonly action: StudyWorkspace['action']
+  /** Tells the Learning Library view that its rows, or only the marks its hover text names, may have changed. */
+  readonly changed: (change: SavedReplaysChange) => void
+}
+
+/**
+ * Builds the {@link SavedReplaysHost} of one workspace; called once, in the field initialiser that builds its {@link SavedReplays}.
+ * @param workspace - The workspace whose saved studies are listed.
+ * @returns The host.
+ * @example readonly savedReplays = new SavedReplays(createSavedReplaysHost(this))
+ */
+export function createSavedReplaysHost(
+  workspace: StudyWorkspace,
+): SavedReplaysHost {
+  return {
+    get catalog() {
+      return workspace['catalog']
+    },
+    set catalog(entries) {
+      workspace['catalog'] = entries
+    },
+    get library() {
+      return workspace['library']
+    },
+    get recordings() {
+      return workspace['recordings']
+    },
+    get nodeHistoryRepository() {
+      return workspace['nodeHistoryRepository']
+    },
+    get studyRemoval() {
+      return workspace['studyRemoval']
+    },
+    initialize: (): Promise<void> => workspace['initialize'](),
+    listNodeHistoryCatalog: (...args) =>
+      workspace['listNodeHistoryCatalog'](...args),
+    nodeHistoryCatalogFor: (...args) =>
+      workspace['nodeHistoryCatalogFor'](...args),
+    unstoppedStudyId: () => workspace['unstoppedStudyId'](),
+    describeFailure: (...args) => workspace['describeFailure'](...args),
+    publish: (): void => workspace['publish'](),
+    openLearningReplay: (...args) => workspace['openLearningReplay'](...args),
+    openNodeHistoryFromHost: (...args): Promise<void> =>
+      workspace['openNodeHistoryFromHost'](...args),
+    removeSavedStudy: (...args): Promise<void> =>
+      workspace['removeSavedStudy'](...args),
+    action: (...args): Promise<void> => workspace['action'](...args),
+    changed: (change) => workspace['controls'].savedReplaysChanged?.(change),
+  }
+}

@@ -434,7 +434,7 @@ test('a test replay whose history cannot be read raises the load-failure notific
     assert.equal(harness.errorMessages.length, 1)
     assert.match(
       harness.errorMessages[0]!,
-      /^Codebook could not open the test replay "src\/theme\.test\.ts": .*Sealed Node history journal is corrupt.*\. The saved history is unchanged; open it again from Saved studies\.$/,
+      /^Codebook could not open the test replay "src\/theme\.test\.ts": .*Sealed Node history journal is corrupt.*\. The saved history is unchanged; open it again from the Learning Library\.$/,
     )
     assert.deepEqual(
       logged.map((entry) => [entry.surface, entry.studyId, entry.profile]),

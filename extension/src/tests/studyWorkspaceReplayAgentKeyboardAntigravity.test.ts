@@ -180,7 +180,7 @@ test('pressing Show Learning Summary on the notice of an agent’s replay open i
   }
 })
 
-// Value: protects=the learner who presses Show Learning Summary after the replay was closed: the press ends quietly, with nothing thrown, nothing of the closed replay brought to the front, no error notification and no refusal line on the reader; fails_when=the press runs the summary's focus command for a closed reader (the closed replay's placeholder comes to the front), or tells the command's refusal ("Open saved learning before showing its summary.") as an error notification or as a line of the reader's errors; why_new=Cycle 0165 Task 5.1 (a notification outlives the replay it names); seam=as the third test, with the answer held until the reader's close ended, the end of the press awaited with waitUntil on settledExtensionCommands and the reader's errors read; no_claim=a press while the replay is replaced by another (the test below)
+// Value: protects=the learner who presses Show Learning Summary after the replay was closed: the press ends quietly, with nothing thrown, nothing of the closed replay brought to the front, no error notification and no refusal line on the reader; fails_when=the press runs the summary's focus command for a closed reader (the closed replay's placeholder comes to the front), or tells the command's refusal ("Open a replay from the Learning Library before showing its summary.") as an error notification or as a line of the reader's errors; why_new=Cycle 0165 Task 5.1 (a notification outlives the replay it names); seam=as the third test, with the answer held until the reader's close ended, the end of the press awaited with waitUntil on settledExtensionCommands and the reader's errors read; no_claim=a press while the replay is replaced by another (the test below)
 test('pressing Show Learning Summary after the replay was closed shows nothing and throws nothing', async () => {
   // Arrange: as the third test, but the learner presses the button only after the Study workspace was closed.
   const harness = await recordedReaderHarness(true, true)
@@ -498,7 +498,7 @@ test('pressing Show Learning Summary when the summary fails with the no-replay s
 
     // Assert
     assert.deepEqual(harness.errorMessages, [
-      'Open saved learning before showing its summary.',
+      'Open a replay from the Learning Library before showing its summary.',
     ])
     assert.equal(harness.summary.visible, false)
   } finally {

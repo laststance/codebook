@@ -6,7 +6,6 @@ import type {
   CHAT_KEYBOARD_RETURNED_MESSAGES,
 } from '../constants'
 import {
-  LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   MILLISECONDS_PER_SECOND,
   SHOW_LEARNING_SUMMARY_COMMAND,
 } from '../constants'
@@ -16,6 +15,7 @@ import {
 } from '../nodeTestHistorySchemas'
 import { type ExtensionReplayPresentation } from '../utils/adaptExtensionReplay'
 import type { ServerReplayPresentation } from '../utils/adaptServerReplay'
+import { isNoReplayShownRefusal } from '../utils/isNoReplayShownRefusal'
 import { type NodeLearningMaterialOfHistory } from '../utils/projectNodeLearningSummary'
 import { showPlainNotice } from '../utils/showPlainNotice'
 import { thrownMessage } from '../utils/thrownMessage'
@@ -164,15 +164,13 @@ export function tellKeyboardNoticeOnce(
  * @example noReplayShownRefusalSchema.safeParse(new Error('…', { cause: new StudyError('EVIDENCE_UNAVAILABLE', LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE) })).success // => true
  */
 const noReplayShownRefusalSchema = z.object({
-  cause: z.object({
-    code: z.literal('EVIDENCE_UNAVAILABLE'),
-    message: z.literal(LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE),
-  }),
+  cause: z.custom(isNoReplayShownRefusal),
 })
 
 /**
  * Brings the Learning summary of the replay shown now to the front for the button of a keyboard notice, by running the learner's own Show Learning Summary command ({@link SHOW_LEARNING_SUMMARY_COMMAND}); `StudyWorkspace.tellSummaryKeptBehindChat` passes it as its button's step.
  *
+ * In the extension the command itself answers a window without a replay with the saved replays to choose from; the quiet end below is for a handler that lets the refusal through.
  * The command's handler looks the reader up when it runs, so a press reaches the reader the extension holds now: a notice told by a reader that the extension replaced since (a change of the workspace's folders) shows the current reader's summary, not nothing. A window with no replay shown refuses with `EVIDENCE_UNAVAILABLE` and {@link LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE}, which the command's registration keeps as the rejection's `cause` ({@link registerPlainCommand}); a notice that outlived its replay ends the press quietly on that refusal alone ({@link noReplayShownRefusalSchema}), and every other failure rejects, an {@link EvidenceIntegrityError} with the same code included.
  * @throws What the command rejects with, except the refusal of a window with no replay shown; {@link tellKeyboardNoticeOnce} tells it as an error notice.
  * @example await showLearningSummaryFromNotice() // the learner pressed Show Learning Summary on the notice

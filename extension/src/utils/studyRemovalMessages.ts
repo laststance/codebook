@@ -5,8 +5,8 @@ import type { HistoryRemovalRefusal } from '../nodeTestHistoryStore'
 import { systemTrashName, type SystemTrashName } from './systemTrashName'
 import { unconfirmedWriterSentences } from './unconfirmedWriterSentences'
 
-/** Display labels of every non-browser replay profile for removal dialogs, refusals, and status lines. */
-const NON_BROWSER_REPLAY_LABELS: Record<
+/** Display labels of every non-browser replay profile for removal dialogs, refusals, status lines and the Learning Library's rows ({@link savedReplayKind}). */
+export const NON_BROWSER_REPLAY_LABELS: Record<
   NodeHistoryProfile,
   {
     readonly title: string

@@ -276,7 +276,7 @@ test('a reader without an open study says so and names no unavailable source', (
   assert.equal(model.selectedItem.title, 'No study is open')
   assert.equal(
     model.selectedItem.overview,
-    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved studies open from the Codebook view.',
+    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved replays open from the Learning Library in Codebook’s side bar.',
   )
   assert.equal(
     model.source.text,

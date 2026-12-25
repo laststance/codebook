@@ -1,0 +1,661 @@
+import {
+  SAVED_REPLAY_GONE_MESSAGE,
+  SAVED_REPLAY_RECORDING_MESSAGE,
+  SAVED_REPLAY_UNREADABLE_MESSAGE,
+  SAVED_STUDY_NAMES_WAIT_MS,
+} from '../constants'
+import {
+  NODE_HISTORY_PROFILES,
+  type NodeHistoryProfile,
+} from '../nodeHistoryRepository'
+import type { NodeHistorySummary } from '../nodeHistorySummary'
+import type { RecordingCatalogEntry } from '../recordingSchemas'
+import type { RetainedStudy } from '../retainedStudySchemas'
+import type { StudyCatalogEntry } from '../studySchemas'
+import { STUDY_UI_OPTIONS } from '../ui/constants'
+import type { StudyRemovalView } from '../ui/studyHtml'
+import { describeHistoryReplayRow } from '../utils/describeHistoryReplayRow'
+import {
+  describeSavedReplay,
+  type SavedReplayFacts,
+  type UnderstandingMarks,
+} from '../utils/describeSavedReplay'
+import { explainedStopsOf } from '../utils/explainedStopsOf'
+import { savedReplayKind } from '../utils/savedReplayKind'
+import { savedReplayLabel } from '../utils/savedReplayLabel'
+import { hashSteps, stepUnderstandingState } from '../utils/stepUnderstanding'
+
+import type { SavedReplaysHost } from './savedReplaysHost'
+import { SavedStudyNames, type SavedStudyName } from './savedStudyNames'
+import type { StepDecisionStore } from './stepUnderstandingSessions'
+
+/** One saved study as the Learning Library and the Quick Pick of saved replays list it. */
+export type SavedReplay = {
+  /** Names the row across refreshes: the profile (or `browser`) and the study id, so two profiles that share an id stay two rows. */
+  key: string
+  studyId: string
+  /** The history profile; absent for a browser study. */
+  profile?: NodeHistoryProfile
+  /** What the learner recognizes it by ({@link savedReplayLabel}). */
+  label: string
+  /** The learner's whole question, once it is known. */
+  question?: string
+  kind: string
+  savedAt: string
+  /** Changes whenever the study is saved or explained again, so a list reads its hover text anew although the row looks the same. */
+  version: string
+  /** `recording` while its run is still being recorded, `unopenable` when nothing here can open it. */
+  state: 'openable' | 'recording' | 'unopenable'
+  /** Why it does not open; present unless `openable`. */
+  reason?: string
+  /** Whether Retry storage / refresh may repair its catalog file. */
+  isRepairable: boolean
+  /** Whether Codebook may move it to the Trash. */
+  isRemovable: boolean
+}
+
+/** The saved studies of the workspace, the newest first. */
+export type SavedReplayList = {
+  replays: readonly SavedReplay[]
+  /** Why a part of the storage could not be read; the replays are then those that could. */
+  failure?: string
+}
+
+/** The words a recording's status gives the hover text of a browser replay. */
+const RECORDING_STATUS_WORDS: Record<RecordingCatalogEntry['status'], string> =
+  {
+    recording: 'recording',
+    finalized: 'capture complete',
+    partial: 'capture partial',
+    interrupted: 'capture partial',
+    unfinalized: 'capture partial',
+  }
+
+/** Names a row: its profile, or `browser`, and its study id. @example keyOf('a_b', 'rust-test') // => 'rust-test:a_b' */
+function keyOf(studyId: string, profile?: NodeHistoryProfile): string {
+  return `${profile ?? 'browser'}:${studyId}`
+}
+
+/** The newest first, as the Saved studies list has them. */
+function newestFirst(
+  left: { savedAt: string },
+  right: { savedAt: string },
+): number {
+  return right.savedAt.localeCompare(left.savedAt)
+}
+
+/**
+ * Names a browser study by its archive: the title or the question of its learning summary, else its article's title, else the source file it studied; read by {@link SavedReplays.wantNames}.
+ * @param study - The validated archive, of any format that opens.
+ * @returns The label and the question, as far as the archive holds them.
+ * @example nameOfBrowserStudy(study) // => { label: 'Adding an invoice', question: 'How is an invoice added?' }
+ */
+function nameOfBrowserStudy(
+  study: Pick<
+    RetainedStudy,
+    'learningSummary' | 'descriptor' | 'configuration'
+  >,
+): SavedStudyName {
+  const summary = study.learningSummary?.content
+  return {
+    label: savedReplayLabel([
+      summary?.title,
+      summary?.question,
+      study.descriptor?.nodeTitle,
+      study.configuration.source.path,
+    ]),
+    question: summary?.question,
+  }
+}
+
+/**
+ * Names a history by what its summary holds: its title, its question, or for a test replay the test; {@link SavedReplays} puts the name of a test replay's learning material before it.
+ * @param history - The summary as the workspace lists it.
+ * @returns The label; `undefined` for words that hold no visible character.
+ * @example nameOfHistory(testSummary) // => 'job scheduler › runs a delayed job'
+ */
+function nameOfHistory(history: NodeHistorySummary): string | undefined {
+  return history.profile === 'node-test'
+    ? savedReplayLabel([history.testTitles?.join(' › '), history.testFile])
+    : savedReplayLabel([history.title, history.question])
+}
+
+/**
+ * Says whether Retry storage / refresh may repair the catalog file of a browser study that does not open, by the rule the Study pane offers Repair saved study with.
+ * @param entry - The catalog entry.
+ * @returns `true` for a stale or missing catalog file; `false` for a study that opens, one of another format, and what is left of a removed one.
+ * @example isRepairable(staleEntry) // => true
+ */
+function isRepairable(entry: StudyCatalogEntry): boolean {
+  return (
+    entry.metadata === 'unavailable' &&
+    entry.format !== 'newer' &&
+    Boolean(entry.reason)
+  )
+}
+
+/**
+ * Words the row of a browser study that cannot be opened; {@link SavedReplays} makes the row of it.
+ * @param entry - The catalog entry, whose study does not open.
+ * @returns The label for a study whose archive gives no name, the reason a click tells, and whether the row offers Repair Saved Study.
+ * @example brokenStudyWords(newerEntry).label // => 'Saved by a newer Codebook; kept as it is'
+ */
+function brokenStudyWords(
+  entry: StudyCatalogEntry,
+): Required<Pick<SavedReplay, 'label' | 'reason' | 'isRepairable'>> {
+  return isRepairable(entry)
+    ? {
+        label: savedReplayKind(undefined),
+        reason: STUDY_UI_OPTIONS.studyNotes.repairable.withTrash,
+        isRepairable: true,
+      }
+    : {
+        label: entry.outcome,
+        reason: entry.reason ?? entry.outcome,
+        isRepairable: false,
+      }
+}
+
+/**
+ * Lists the saved studies of one Study workspace for the Learning Library, names them, and opens or removes the one the learner chose through the workspace's own routes.
+ *
+ * It keeps no list of its own: the rows are made of the workspace's catalogs at each call. Only the names that no catalog holds are kept here ({@link SavedStudyNames}).
+ *
+ * @example
+ * const { replays, failure } = await workspace.savedReplays.list('disk')
+ * await workspace.savedReplays.open(replays[0].key)
+ */
+export class SavedReplays {
+  private readonly names = new SavedStudyNames(() => {
+    if (this.isDisposed) return
+    this.host.publish()
+    this.host.changed('rows')
+  })
+  /** Whether a view shows the list, so its names are worth reading; a window that never shows one reads no archive for it. */
+  private areNamesWanted = false
+  /** Why the last listing from disk missed a part. */
+  private listFailure: string | undefined
+  /** Whether the workspace listed its studies by itself after a listing here missed a part (as Retry storage / refresh does): the next read asks the storage whether the cause is gone. */
+  private isFailureStale = false
+  /** Whether the workspace is gone: a list or a name that arrives afterwards has nobody to be told. */
+  private isDisposed = false
+  /** How many listings of this class run; the workspace's notes of them are its own echo. */
+  private ownListings = 0
+
+  /** @param host - The workspace's catalogs, stores and routes. */
+  constructor(private readonly host: SavedReplaysHost) {}
+
+  /**
+   * Gives the entries of the Study pane's Saved studies list, with the Learning Library's label where the row's own words do not start with it; called for every Study message.
+   * @returns The browser studies and the histories, the newest first.
+   * @example savedReplays.entries()[0]?.label // => 'Adding an invoice'
+   */
+  entries(): StudyCatalogEntry[] {
+    return [
+      ...this.host.catalog.map((entry) => this.labelled(entry)),
+      ...this.histories().map((history) => this.entryOfHistory(history)),
+    ].sort(newestFirst)
+  }
+
+  /**
+   * Adds the Learning Library's label to a browser study's entry once its name is known; the Saved studies list and the delete dialog show it.
+   * @param entry - The catalog entry.
+   * @returns The entry with its label, or as it was.
+   * @example savedStudyIdentityLine(savedReplays.labelled(entry)) // => 'Adding an invoice · Repository browser study · …'
+   */
+  labelled(entry: StudyCatalogEntry): StudyCatalogEntry {
+    const label = this.names.nameOf(keyOf(entry.id))?.label
+    return label ? { ...entry, label } : entry
+  }
+
+  /**
+   * Makes the Saved studies entry of a history; also the delete dialog names the replay by it.
+   * @param history - The history's summary, free of controls.
+   * @returns The entry. A test replay's has a label; the words of every other kind start with the title or the question already.
+   * @example savedReplays.entryOfHistory(testSummary).label // => 'runs a delayed job'
+   */
+  entryOfHistory(history: NodeHistorySummary): StudyCatalogEntry {
+    const label =
+      history.profile === 'node-test' ? this.labelOfHistory(history) : undefined
+    return {
+      id: history.studyId,
+      savedAt: history.createdAt,
+      profile: history.profile,
+      // Server, script, Rust test and Extension replays share the test replay's row format: all open through the Node history reader, told apart by `profile`.
+      format: 'node-test-history',
+      outcome: describeHistoryReplayRow(history),
+      metadata:
+        history.verification === 'verified' ? 'validated' : 'unavailable',
+      ...(label ? { label } : {}),
+      ...(history.reason ? { reason: history.reason } : {}),
+    }
+  }
+
+  /**
+   * Lists the saved studies; called by the Learning Library view and the Quick Pick.
+   * @param source - `disk` reads the storage again, so a study another window saved or deleted shows; `memory` takes the workspace's lists as they are.
+   * @returns The rows, and why a part is missing. It does not reject for a storage that cannot be read.
+   * @example (await savedReplays.list('disk')).replays[0]?.label // => 'Adding an invoice'
+   */
+  async list(source: 'disk' | 'memory'): Promise<SavedReplayList> {
+    try {
+      await this.host.initialize()
+      if (source === 'disk' || this.isFailureStale) await this.listFromDisk()
+    } catch (error) {
+      this.listFailure = this.host.describeFailure(error)
+    }
+    this.wantNames()
+    return {
+      replays: this.rows(),
+      ...(this.listFailure ? { failure: this.listFailure } : {}),
+    }
+  }
+
+  /**
+   * Lists the saved studies for a list the learner searches by typing, so it waits for the names, but no longer than {@link SAVED_STUDY_NAMES_WAIT_MS}.
+   * @returns The rows as {@link list} gives them.
+   * @example await savedReplays.listNamed()
+   */
+  async listNamed(): Promise<SavedReplayList> {
+    let boundTimer: NodeJS.Timeout | undefined
+    const bound = new Promise<void>((resolve) => {
+      boundTimer = setTimeout(resolve, SAVED_STUDY_NAMES_WAIT_MS)
+    })
+    await Promise.race([this.names.settle(), bound])
+    clearTimeout(boundTimer)
+    return this.list('memory')
+  }
+
+  /** Reads the names that are missing and says that the rows may have changed; the workspace calls it whenever it has listed saved studies again. @example this.savedReplays.noteListed() */
+  noteListed(): void {
+    // {@link listFromDisk} tells its own end once, not each list it sets.
+    if (this.ownListings > 0 || this.isDisposed) return
+    this.isFailureStale = this.listFailure !== undefined
+    if (this.areNamesWanted) this.wantNames()
+    this.host.changed('rows')
+  }
+
+  /** Says that the learner marked something as understood or took the mark back, which only hover texts show. @example this.savedReplays.noteUnderstanding() */
+  noteUnderstanding(): void {
+    this.host.changed('understanding')
+  }
+
+  /**
+   * Starts reading the names no catalog holds, the newest study first; called by {@link list}, by {@link noteListed}, and when the Study pane's page is ready to show the Saved studies list.
+   * @example this.savedReplays.wantNames()
+   */
+  wantNames(): void {
+    if (this.isDisposed) return
+    this.areNamesWanted = true
+    const library = this.host.library
+    const tests = this.host.nodeHistoryRepository?.testHistories
+    this.names.want(
+      [
+        ...this.host.catalog
+          // Of a study of another format, and of what is left of a removed one, there is no archive to read.
+          .filter(
+            (entry) => entry.metadata === 'validated' || isRepairable(entry),
+          )
+          .map(({ id, savedAt }) => ({
+            key: keyOf(id),
+            savedAt,
+            version: savedAt,
+            read: async (): Promise<SavedStudyName> =>
+              library ? nameOfBrowserStudy(await library.readStudy(id)) : {},
+          })),
+        ...this.host
+          .nodeHistoryCatalogFor('node-test')
+          // Before the chat saved an explanation a test replay has no other name than its test.
+          .filter(({ materialRevision }) => materialRevision > 0)
+          .map(({ studyId, createdAt, materialRevision }) => ({
+            key: keyOf(studyId, 'node-test'),
+            savedAt: createdAt,
+            version: String(materialRevision),
+            read: async (): Promise<SavedStudyName> => {
+              const material = await tests?.readLearningMaterial(studyId)
+              return {
+                label: savedReplayLabel([
+                  material?.content.title,
+                  material?.content.question,
+                ]),
+                question: material?.content.question,
+              }
+            },
+          })),
+      ].sort(newestFirst),
+    )
+  }
+
+  /**
+   * Opens a saved replay at its saved position: a browser study as the status bar's Open replay does, every other replay as a choice in Saved studies does. Both tell the learner themselves when a load fails.
+   * The storage is listed first, so a replay another window saved opens and one it deleted is told as gone.
+   * @param key - The row's key.
+   * @returns Why nothing was opened, for the caller to tell; `undefined` once the route has ended.
+   * @throws What the browser replay's route throws before its load is admitted.
+   * @example await savedReplays.open('rust-test:a_b') // => undefined
+   */
+  async open(key: string): Promise<string | undefined> {
+    await this.list('disk')
+    const replay = this.rowOf(key)
+    if (!replay) return SAVED_REPLAY_GONE_MESSAGE
+    if (replay.state !== 'openable') return replay.reason
+    if (replay.profile)
+      await this.host.openNodeHistoryFromHost(
+        replay.studyId,
+        undefined,
+        replay.profile,
+      )
+    else await this.host.openLearningReplay(replay.studyId)
+    return undefined
+  }
+
+  /**
+   * Writes the missing or stale catalog files of the library again, as Repair saved study in the Study pane does; the library then tells its rows to the view by itself.
+   * @throws What Retry storage / refresh throws while an understanding choice is still being written.
+   * @example await savedReplays.repair()
+   */
+  async repair(): Promise<void> {
+    await this.host.action('retry')
+  }
+
+  /**
+   * Removes a saved study with the checks, the dialog and the Trash of the Study pane's Delete saved study….
+   * @param key - The row's key.
+   * @returns The outcome with its sentence; `undefined` when the learner cancelled or another removal is under way.
+   * @example (await savedReplays.remove('browser:a_b'))?.text // => 'Saved study moved to the Trash. …'
+   */
+  async remove(
+    key: string,
+  ): Promise<Pick<StudyRemovalView, 'status' | 'text' | 'files'> | undefined> {
+    await this.list('disk')
+    const replay = this.rowOf(key)
+    if (!replay) return { status: 'refused', text: SAVED_REPLAY_GONE_MESSAGE }
+    await this.host.removeSavedStudy(
+      replay.studyId,
+      undefined,
+      replay.profile,
+      replay.profile ? 'node' : 'browser',
+    )
+    const removal = this.host.studyRemoval
+    return removal?.studyId === replay.studyId ? removal : undefined
+  }
+
+  /**
+   * Writes the hover text of a row that opens; the view asks for it once the pointer rests on the row, so no archive is read for a text nobody looks at.
+   * @param key - The row's key.
+   * @returns The text; `undefined` for a replay that is no longer listed.
+   * @example await savedReplays.details('browser:a_b') // => 'How is an invoice added?\n\nBrowser replay · demonstrated · capture complete\n…'
+   */
+  async details(key: string): Promise<string | undefined> {
+    const replay = this.rowOf(key)
+    if (!replay) return undefined
+    const history = this.histories().find(
+      ({ studyId, profile }) => keyOf(studyId, profile) === key,
+    )
+    const facts = history
+      ? await this.historyFacts(history)
+      : await this.browserFacts(replay)
+    return describeSavedReplay(replay.label, {
+      question: replay.question,
+      savedAt: replay.savedAt,
+      ...facts,
+    })
+  }
+
+  /** Stops reading names; the workspace calls it with its other registrations when it is disposed. */
+  dispose(): void {
+    this.isDisposed = true
+    this.names.want([])
+  }
+
+  /** Reads the storage again into the workspace's lists and shows them in the panes. A part that cannot be read keeps its earlier entries and is named in {@link listFailure}. */
+  private async listFromDisk(): Promise<void> {
+    const failures: unknown[] = []
+    const { library, nodeHistoryRepository } = this.host
+    this.isFailureStale = false
+    this.ownListings++
+    try {
+      if (library)
+        await library.list().then(
+          (catalog) => {
+            this.host.catalog = catalog
+          },
+          (error: unknown) => failures.push(error),
+        )
+      if (nodeHistoryRepository)
+        failures.push(
+          ...(await this.host.listNodeHistoryCatalog(nodeHistoryRepository)),
+        )
+    } finally {
+      this.ownListings--
+    }
+    this.listFailure = failures.length
+      ? this.host.describeFailure(failures[0])
+      : undefined
+    this.host.publish()
+    this.host.changed('rows')
+  }
+
+  /** Gives the histories of every profile as the workspace lists them. */
+  private histories(): NodeHistorySummary[] {
+    return NODE_HISTORY_PROFILES.flatMap((profile) => [
+      ...this.host.nodeHistoryCatalogFor(profile),
+    ])
+  }
+
+  /** Makes the rows of the current lists, the newest first. */
+  private rows(): SavedReplay[] {
+    return [
+      ...this.host.catalog.map((entry) => this.browserRow(entry)),
+      ...this.histories().map((history) => this.historyRow(history)),
+    ].sort(newestFirst)
+  }
+
+  /** Finds a row by its key in the current lists. */
+  private rowOf(key: string): SavedReplay | undefined {
+    return this.rows().find((replay) => replay.key === key)
+  }
+
+  /** Labels a history: the title its chat saved for a test replay, else what its summary names it by, else its kind. */
+  private labelOfHistory(history: NodeHistorySummary): string {
+    return (
+      this.names.nameOf(keyOf(history.studyId, history.profile))?.label ??
+      nameOfHistory(history) ??
+      savedReplayKind(history.profile)
+    )
+  }
+
+  /**
+   * Makes the row of a browser study.
+   * @param entry - The catalog entry.
+   * @returns The row; a study that cannot be opened is labelled with what the catalog says of it while its archive gives no name.
+   */
+  private browserRow(entry: StudyCatalogEntry): SavedReplay {
+    const key = keyOf(entry.id),
+      name = this.names.nameOf(key),
+      label = name?.label
+    const isRecording = this.host.unstoppedStudyId() === entry.id
+    const row = {
+      key,
+      studyId: entry.id,
+      kind: savedReplayKind(undefined),
+      savedAt: entry.savedAt,
+      version: entry.savedAt,
+    }
+    if (entry.metadata === 'unavailable') {
+      const broken = brokenStudyWords(entry)
+      return {
+        ...row,
+        ...broken,
+        label: label ?? broken.label,
+        state: 'unopenable',
+        isRemovable: entry.format !== 'newer' && !isRecording,
+      }
+    }
+    return {
+      ...row,
+      label: label ?? row.kind,
+      ...(name?.question ? { question: name.question } : {}),
+      ...(isRecording
+        ? { state: 'recording', reason: SAVED_REPLAY_RECORDING_MESSAGE }
+        : { state: 'openable' }),
+      isRepairable: false,
+      isRemovable: !isRecording,
+    }
+  }
+
+  /** Makes the row of a history. */
+  private historyRow(history: NodeHistorySummary): SavedReplay {
+    const key = keyOf(history.studyId, history.profile)
+    const question =
+      history.profile === 'node-test'
+        ? this.names.nameOf(key)?.question
+        : history.question
+    const isRecording = history.status === 'recording'
+    const row = {
+      key,
+      studyId: history.studyId,
+      profile: history.profile,
+      label: this.labelOfHistory(history),
+      ...(question ? { question } : {}),
+      kind: savedReplayKind(history.profile),
+      savedAt: history.createdAt,
+      version: `${history.status}:${history.materialRevision}`,
+      isRepairable: false,
+      isRemovable: !isRecording,
+    }
+    if (history.verification === 'unavailable')
+      return {
+        ...row,
+        state: 'unopenable',
+        reason: history.reason ?? SAVED_REPLAY_UNREADABLE_MESSAGE,
+      }
+    return isRecording
+      ? { ...row, state: 'recording', reason: SAVED_REPLAY_RECORDING_MESSAGE }
+      : { ...row, state: 'openable' }
+  }
+
+  /**
+   * Reads what a history's hover text says: its Saved studies words without the label, its explained stops and the learner's marks.
+   * @param history - The summary.
+   * @returns The facts.
+   */
+  private async historyFacts(
+    history: NodeHistorySummary,
+  ): Promise<Omit<SavedReplayFacts, 'savedAt'>> {
+    const words = describeHistoryReplayRow(history)
+    const store = this.host.nodeHistoryRepository?.storeFor(
+      history.profile,
+    ).store
+    const material = await store
+      ?.readLearningMaterial(history.studyId)
+      .catch(() => undefined)
+    return {
+      ...(material ? { question: material.content.question } : {}),
+      ...(history.profile === 'node-test'
+        ? { result: words }
+        : {
+            // The words of these kinds start with the label, which the hover text says apart.
+            result: words.slice(
+              `${history.title ?? history.question} · `.length,
+            ),
+            stops: explainedStopsOf(history),
+          }),
+      understanding: await this.marksOf(
+        store,
+        history.studyId,
+        material?.content.steps,
+        async () => {
+          const decision = await store?.readLearningDecision(history.studyId)
+          return decision?.understood === true
+        },
+      ),
+    }
+  }
+
+  /**
+   * Reads what a browser study's hover text says: its question, its outcome with the state of its recording, its explained stops and the learner's marks.
+   * @param replay - The row.
+   * @returns The facts; what cannot be read is left out or said to be unreadable.
+   */
+  private async browserFacts(
+    replay: SavedReplay,
+  ): Promise<Omit<SavedReplayFacts, 'savedAt'>> {
+    const { library, recordings } = this.host
+    const study = await library
+      ?.readStudy(replay.studyId)
+      .catch(() => undefined)
+    const recording = (await recordings?.list().catch(() => []))?.find(
+      ({ studyId }) => studyId === replay.studyId,
+    )
+    const summary = study?.learningSummary?.content
+    const cited = new Set(
+      summary?.steps.flatMap(({ reference }) =>
+        reference && 'snapshotUri' in reference ? [reference.snapshotUri] : [],
+      ),
+    )
+    return {
+      ...(summary ? { question: summary.question } : {}),
+      result: [
+        replay.kind,
+        ...(study ? [study.finalOutcome] : []),
+        recording ? RECORDING_STATUS_WORDS[recording.status] : 'no recording',
+      ].join(' · '),
+      ...(study
+        ? {
+            stops: {
+              total: study.observations.length,
+              explained: study.observations.filter(
+                ({ snapshotUri, interpretations }) =>
+                  interpretations.length > 0 || cited.has(snapshotUri),
+              ).length,
+            },
+          }
+        : {}),
+      understanding: await this.marksOf(
+        library,
+        replay.studyId,
+        summary?.steps,
+      ),
+    }
+  }
+
+  /**
+   * Reads what the learner marked as understood in one replay.
+   * @param store - The store that holds its step marks.
+   * @param studyId - The study.
+   * @param steps - The saved steps, in their saved form.
+   * @param readReplayMark - Reads the check of the whole replay, for the kinds that have one.
+   * @returns The marks, or `unreadable` when a file that holds them could not be read.
+   */
+  private async marksOf(
+    store: StepDecisionStore | undefined,
+    studyId: string,
+    steps: readonly { id: string; reference?: unknown }[] | undefined,
+    readReplayMark?: () => Promise<boolean>,
+  ): Promise<UnderstandingMarks | 'unreadable'> {
+    try {
+      const isReplayUnderstood = await readReplayMark?.()
+      const file = steps && (await store?.readStepUnderstanding(studyId))
+      // A step that cites no recorded moment has no check in the pane, so it is not counted.
+      const checks = stepUnderstandingState(
+        file,
+        hashSteps(steps ?? []),
+      ).filter((_, index) => steps?.[index]?.reference !== undefined)
+      return {
+        ...(isReplayUnderstood === undefined ? {} : { isReplayUnderstood }),
+        ...(checks.length
+          ? {
+              steps: {
+                total: checks.length,
+                understood: checks.filter(({ understood }) => understood)
+                  .length,
+              },
+            }
+          : {}),
+      }
+    } catch {
+      return 'unreadable'
+    }
+  }
+}

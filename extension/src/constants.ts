@@ -1175,7 +1175,7 @@ export const SHOW_LEARNING_SUMMARY_ACTION = 'Show Learning Summary'
 export const SHOW_LEARNING_SUMMARY_COMMAND = 'codebook.showLearningSummary'
 /** The sentence `StudyWorkspace.showLearningSummary` refuses with, under the code `EVIDENCE_UNAVAILABLE`, when the window shows no replay (the reader was closed, or no saved learning was opened). The button of {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} ends its press quietly on this refusal alone (`showLearningSummaryFromNotice`), told by its code and this sentence together, because an `EvidenceIntegrityError` carries the same code with another sentence. */
 export const LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE =
-  'Open saved learning before showing its summary.'
+  'Open a replay from the Learning Library before showing its summary.'
 /**
  * What the reader tells the learner, once in an editor session, when it placed the Application pane in a new editor group of the only editor part without focusing any editor group, and nothing proved where the keyboard was: `workbench.action.newGroupAbove` gives the new group the keyboard only when the editor area or the page body had it (VS Code 1.140.0 `workbench.desktop.main.js` 990:31741, Cursor 17388:33629), and a chat view, the terminal or another view keeps it. The extension API reads the same for a file of the first group that had the keyboard without a fresh sign of the learner's hand ({@link LEARNER_SIGN_FRESH_MS}) and for a chat view beside it, and no command focuses a group or a pane only when the editor area has the keyboard short of adding or removing a group, so the sentence names both cases (Cycle 0046 row 614).
  * @example void showPlainNotice(vscode.window, 'information', APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE)
@@ -2150,6 +2150,51 @@ export const OPEN_SETTINGS_COMMAND = 'workbench.action.openSettings'
 export const WIKI_OUTPUT_DIRECTORY_SETTING = 'codebook.wikiOutputDirectory'
 /** The settings search that shows the setting naming the Wiki output folder, the argument of {@link OPEN_SETTINGS_COMMAND}. */
 export const WIKI_OUTPUT_SETTINGS_QUERY = `@id:${WIKI_OUTPUT_DIRECTORY_SETTING}`
+/** The id of the Learning Library tree view, the first in Codebook's Activity Bar container; the editor makes `<id>.focus` of it. */
+export const LEARNING_LIBRARY_VIEW_ID = 'codebook.learningLibrary'
+/** The context key that says what the Learning Library shows, so its welcome text shows for an empty library only. */
+export const LEARNING_LIBRARY_STATE_CONTEXT_KEY =
+  'codebook.learningLibrary.state'
+/** How long the Learning Library waits after the first change of this window's Study reader before it reads the rows again: the changes inside this time become one read. */
+export const LEARNING_LIBRARY_REFRESH_DEBOUNCE_MS = 200
+/** The Command Palette's way to the Learning Library view. */
+export const OPEN_LEARNING_LIBRARY_COMMAND = 'codebook.openLearningLibrary'
+/** The command that offers the saved replays in a Quick Pick. */
+export const OPEN_SAVED_REPLAY_COMMAND = 'codebook.openSavedReplay'
+/** The command that reads the saved replays from the storage again; the view's title and its failure row run it. */
+export const REFRESH_LEARNING_LIBRARY_COMMAND =
+  'codebook.refreshLearningLibrary'
+/** The command of a Learning Library row that opens its replay; the click, Enter and the row's Open action run it. */
+export const LEARNING_LIBRARY_OPEN_COMMAND =
+  'codebook.learningLibrary.openReplay'
+/** The command of a Learning Library row whose catalog file is missing or out of date: it writes the file again, as Retry storage / refresh does. */
+export const LEARNING_LIBRARY_REPAIR_COMMAND =
+  'codebook.learningLibrary.repairStudy'
+/** The command of a Learning Library row that deletes its study after the usual confirmation. */
+export const LEARNING_LIBRARY_DELETE_COMMAND =
+  'codebook.learningLibrary.deleteStudy'
+/** The longest label of a saved replay, in characters: more than a wide side bar shows, less than a pasted question can hold. */
+export const SAVED_REPLAY_LABEL_MAX_CHARS = 120
+/** After how many names read from saved files the lists are drawn again. */
+export const SAVED_STUDY_NAMES_PER_UPDATE = 8
+/** How long the Quick Pick of saved replays waits for the names that are still being read; after that it offers the replays with the names it has. */
+export const SAVED_STUDY_NAMES_WAIT_MS = 1_500
+/** What a learner without a saved replay is told by Open Saved Replay… and Show Learning Summary. */
+export const NO_SAVED_REPLAY_MESSAGE =
+  'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.'
+/** Why a row that was pressed opens or deletes nothing: another window deleted its study meanwhile. */
+export const SAVED_REPLAY_GONE_MESSAGE =
+  'This saved replay is no longer in the Learning Library. It was deleted, or its files were moved.'
+/** Why the replay of a run in progress does not open yet. */
+export const SAVED_REPLAY_RECORDING_MESSAGE =
+  'This run is still being recorded. Its replay opens here once the run has ended and is saved.'
+/** Why a replay does not open whose store gives no reason of its own. */
+export const SAVED_REPLAY_UNREADABLE_MESSAGE =
+  'The files of this replay could not be read.'
+/** The button that reads the saved replays again after a storage failure. */
+export const RETRY_ACTION = 'Retry'
+/** The button that copies the paths of a study's files, in a window without a Trash. */
+export const COPY_PATHS_ACTION = 'Copy Paths'
 /** The id of the LLM Wiki tree view in the Activity Bar (Cycle 0055 pt2). */
 export const LLM_WIKI_VIEW_ID = 'codebook.llmWiki'
 /** The context key that says what the LLM Wiki view shows, so its welcome content shows in the empty state only: `loading` until the first read ends, `none` when the folder holds no Wiki and no run, `other` for every row. */
@@ -4447,7 +4492,7 @@ export const SUMMARY_CHOICE_DROPPED_REASON_CLOSING =
 
 /** The reason when the reader had left the summary composition (the Study pane stands again). See {@link SUMMARY_CHOICE_DROPPED_REASON_CLOSED}. */
 export const SUMMARY_CHOICE_DROPPED_REASON_COMPOSITION_LEFT =
-  'the Learning summary is not showing a replay. Open a replay from Saved studies, then make your choice again.'
+  'the Learning summary is not showing a replay. Open a replay from the Learning Library, then make your choice again.'
 
 /** What the learner's notice for a dropped Learning summary choice starts with, before the reason. */
 export const SUMMARY_CHOICE_DROPPED_NOTICE_PREFIX =

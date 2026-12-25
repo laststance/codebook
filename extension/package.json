@@ -144,6 +144,35 @@
         "title": "Codebook: Remove Antigravity Setup"
       },
       {
+        "command": "codebook.openLearningLibrary",
+        "title": "Codebook: Open Learning Library"
+      },
+      {
+        "command": "codebook.openSavedReplay",
+        "title": "Codebook: Open Saved Replay…"
+      },
+      {
+        "command": "codebook.refreshLearningLibrary",
+        "title": "Codebook: Refresh Learning Library",
+        "shortTitle": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codebook.learningLibrary.openReplay",
+        "title": "Open Replay",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codebook.learningLibrary.repairStudy",
+        "title": "Repair Saved Study",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "codebook.learningLibrary.deleteStudy",
+        "title": "Delete Saved Study…",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codebook.openStudyWorkspace",
         "title": "Codebook: Open Study Workspace"
       },
@@ -424,16 +453,24 @@
     "views": {
       "codebook": [
         {
+          "id": "codebook.learningLibrary",
+          "name": "Learning Library",
+          "initialSize": 4
+        },
+        {
           "id": "codebook.repositoryWiki",
-          "name": "Repository Wiki"
+          "name": "Repository Wiki",
+          "visibility": "collapsed"
         },
         {
           "id": "codebook.llmWiki",
-          "name": "LLM Wiki"
+          "name": "LLM Wiki",
+          "initialSize": 1
         },
         {
           "id": "codebook.learningOutline",
-          "name": "Learning outline"
+          "name": "Learning outline",
+          "visibility": "collapsed"
         }
       ],
       "codebookMoments": [
@@ -452,6 +489,21 @@
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == empty && codebook.host != devin",
+        "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+      },
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == empty && codebook.host == devin",
+        "contents": "No learning replay is saved in this project yet.\nAsk Devin Local about your code with /devin:codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+      },
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == no-folder",
+        "contents": "Saved replays belong to a project.\n[Open Folder](command:vscode.openFolder)"
+      },
       {
         "view": "codebook.llmWiki",
         "when": "codebook.llmWiki.state == none && codebook.host == vscode",
@@ -481,11 +533,21 @@
       {
         "command": "codebook.showKeyboardShortcuts",
         "key": "shift+/",
-        "when": "focusedView =~ /^codebook\\.(repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus"
+        "when": "focusedView =~ /^codebook\\.(learningLibrary|repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "codebook.refreshLearningLibrary",
+          "when": "view == codebook.learningLibrary",
+          "group": "navigation"
+        },
+        {
+          "command": "codebook.showKeyboardShortcuts",
+          "when": "view == codebook.learningLibrary",
+          "group": "navigation@99"
+        },
         {
           "command": "codebook.showKeyboardShortcuts",
           "when": "view == codebook.repositoryWiki",
@@ -528,6 +590,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "false"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "false"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "false"
+        },
         {
           "command": "codebook.removeManagedDevinSetup",
           "when": "codebook.isDevinDesktop"
@@ -601,6 +675,36 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[open\\]/",
+          "group": "inline@0"
+        },
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[open\\]/",
+          "group": "learningLibrary@0"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[repair\\]/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[repair\\]/",
+          "group": "learningLibrary@1"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[delete\\]/",
+          "group": "inline@2"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[delete\\]/",
+          "group": "learningLibrary@2"
+        },
         {
           "command": "codebook.updateDeepWiki",
           "when": "view == codebook.llmWiki && viewItem =~ /\\[update\\]/",

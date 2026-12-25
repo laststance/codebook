@@ -176,7 +176,7 @@ test('opening a test replay during a browser replay is refused, and a failed ope
     actions: ['Close browser replay'],
   })
   assert.deepEqual(failed, {
-    text: 'Codebook could not open the test replay "src/scheduler.test.ts › job scheduler › runs a delayed job after its timer": Sealed Node history journal is corrupt. The saved history is unchanged; open it again from Saved studies.',
+    text: 'Codebook could not open the test replay "src/scheduler.test.ts › job scheduler › runs a delayed job after its timer": Sealed Node history journal is corrupt. The saved history is unchanged; open it again from the Learning Library.',
     actions: ['Show details'],
   })
 })
@@ -206,14 +206,14 @@ test('a failed open names an Extension replay, a server replay and a test replay
   // Assert
   assert.equal(
     extension.text,
-    'Codebook could not open the Extension replay "Popup click": Native pane changed. The saved history is unchanged; open it again from Saved studies.',
+    'Codebook could not open the Extension replay "Popup click": Native pane changed. The saved history is unchanged; open it again from the Learning Library.',
   )
   assert.equal(
     server.text,
-    'Codebook could not open the server replay "Popup click": Native pane changed. The saved history is unchanged; open it again from Saved studies.',
+    'Codebook could not open the server replay "Popup click": Native pane changed. The saved history is unchanged; open it again from the Learning Library.',
   )
   assert.equal(
     testReplay.text,
-    'Codebook could not open the test replay "Popup click": Native pane changed. The saved history is unchanged; open it again from Saved studies.',
+    'Codebook could not open the test replay "Popup click": Native pane changed. The saved history is unchanged; open it again from the Learning Library.',
   )
 })

@@ -44,6 +44,8 @@ export const learnerDecisionSchema = z.strictObject({
 export interface StudyCatalogEntry {
   id: string
   savedAt: string
+  /** The Learning Library's label of the study, once it is known; only entries whose `outcome` does not start with it have one, and only {@link SavedReplays} adds it. */
+  label?: string
   profile?:
     | 'repository-browser'
     | 'node-test'

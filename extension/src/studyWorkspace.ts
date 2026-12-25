@@ -282,6 +282,11 @@ import {
 } from './studyWorkspace/replayOpening'
 import { createReplayOpeningHost } from './studyWorkspace/replayOpeningHost'
 import { RunStopPreviews } from './studyWorkspace/runStopPreviews'
+import { SavedReplays } from './studyWorkspace/savedReplays'
+import {
+  createSavedReplaysHost,
+  type SavedReplaysChange,
+} from './studyWorkspace/savedReplaysHost'
 import {
   NO_SOURCE_SHOW_ECHO,
   SourceShowEcho,
@@ -340,34 +345,24 @@ import { configuredObservationPosition } from './utils/configuredObservationPosi
 import { configuredStops } from './utils/configuredStops'
 import { coveredSourceObstacle } from './utils/coveredSourceObstacle'
 import { createRecordingObserver } from './utils/createRecordingObserver'
-import { describeBashScriptReplayRow } from './utils/describeBashScriptReplay'
 import { describeBashScriptViewStatus } from './utils/describeBashScriptViewStatus'
 import { describeChromeExtensionViewStatus } from './utils/describeChromeExtensionStatus'
 import {
   describeExtensionEventRow,
-  describeExtensionReplayRow,
   describeExtensionThread,
 } from './utils/describeExtensionReplay'
 import {
   describeNodeRecordedSource,
   NODE_RECORDED_SOURCE_TEXT,
 } from './utils/describeNodeRecordedSource'
-import { describeScriptReplayRow } from './utils/describeNodeScriptReplay'
 import { describeNodeScriptViewStatus } from './utils/describeNodeScriptViewStatus'
-import {
-  describeServerEventRow,
-  describeServerReplayRow,
-} from './utils/describeNodeServerReplay'
-import { describeNodeTestReplay } from './utils/describeNodeTestReplay'
+import { describeServerEventRow } from './utils/describeNodeServerReplay'
 import { describeOperationStatus } from './utils/describeOperationStatus'
 import { describePaneIdentity } from './utils/describePaneIdentity'
-import { describeRustBinReplayRow } from './utils/describeRustBinReplay'
 import { describeRustBinViewStatus } from './utils/describeRustBinViewStatus'
-import { describeRustTestReplayRow } from './utils/describeRustTestReplay'
 import { describeRustTestViewStatus } from './utils/describeRustTestViewStatus'
 import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
-import { describeSwiftTestReplayRow } from './utils/describeSwiftTestReplay'
 import { describeSwiftTestViewStatus } from './utils/describeSwiftTestViewStatus'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
 import { editorHost } from './utils/editorHost'
@@ -1309,7 +1304,20 @@ export class StudyWorkspace {
   private selection: RetainedStudySelection = { ...NO_STUDY_SELECTION }
   private activeArchive?: RetainedStudy
   private selectedArchive?: RetainedStudy
-  private catalog: StudyCatalogEntry[] = []
+  /** The saved studies as the workspace lists, names, opens and removes them for the Learning Library view and the Quick Pick of saved replays. */
+  readonly savedReplays = new SavedReplays(createSavedReplaysHost(this))
+  private listedStudies: StudyCatalogEntry[] = []
+  /** The browser studies the library listed last; every new listing reaches the Learning Library through this one place. */
+  private get catalog(): StudyCatalogEntry[] {
+    return this.listedStudies
+  }
+  private set catalog(entries: StudyCatalogEntry[]) {
+    this.listedStudies = entries
+    for (const { id } of entries) this.seenStudyIds.add(id)
+    this.savedReplays.noteListed()
+  }
+  /** Every study a listing of this reader showed and that is not forgotten yet ({@link forgetRemovedStudy}), so Retry storage / refresh still finds one whose files were removed by hand after the Learning Library listed the storage again without it; {@link seenNodeHistoryKeys} does so for the other replays. */
+  private readonly seenStudyIds = new Set<string>()
   private readonly archiveSignatures = new Map<string, string>()
   private readonly historyReceipts = new Map<
     string,
@@ -1879,6 +1887,8 @@ export class StudyWorkspace {
       repositoryWikiActive?(): boolean
       /** `true` for the reader the extension's activation makes: it closes the empty groups an earlier window left as it is made ({@link retireLeftoversAtStart}). */
       closesLeftoversAtStart?: boolean
+      /** Tells the Learning Library view that the saved studies, or what the learner marked as understood in them, may have changed. */
+      savedReplaysChanged?(change: SavedReplaysChange): void
     },
     /** The archives the reader this one replaces could not save ({@link releaseUnsavedStudies}); this reader shows "History not saved: …" for those of its library and writes them at Retry storage / refresh. */
     handedOverArchives: readonly UnsavedStudyArchive[] = [],
@@ -1887,6 +1897,9 @@ export class StudyWorkspace {
   ) {
     this.handedOverArchives = [...handedOverArchives]
     this.readPresentationPreference()
+    this.disposables.push({
+      dispose: (): void => this.savedReplays.dispose(),
+    })
     this.installReaders()
     // Activation constructs the reader before this host creates any pane, so every Codebook pane in the window now is an earlier host's.
     this.rememberInheritedPanes()
@@ -12848,6 +12861,7 @@ export class StudyWorkspace {
       node: this.errors.get('node-history-control'),
     }
     await this.stepUnderstanding.save(message, shown, new Date())
+    this.savedReplays.noteUnderstanding()
     // A close or a reopen while the save ran: the press answers nothing of what is shown now.
     if (this.closing || this.lifetime !== lifetime) return
     this.retireShownRefusals(earlier)
@@ -13270,12 +13284,13 @@ export class StudyWorkspace {
   /**
    * Lists the saved test and server replays for Saved studies with their recorded texts already free of controls, so every Study message reuses one stripped catalog instead of stripping it again (F131, F326); called when the reader starts and at each refresh of its library.
    * @param repository - The workspace's history repository.
+   * @returns What kept a profile, or all of them, from being listed; the reader has reported each already.
    * @example await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
    */
   private async listNodeHistoryCatalog(
     repository: NodeHistoryRepository,
-  ): Promise<void> {
-    await repository.listByProfile().then(
+  ): Promise<unknown[]> {
+    const failures = await repository.listByProfile().then(
       ({
         tests,
         servers,
@@ -13346,11 +13361,17 @@ export class StudyWorkspace {
         for (const key of this.listedNodeHistoryKeys())
           this.seenNodeHistoryKeys.add(key)
         for (const { error } of unavailable) this.report('archive', error)
+        this.savedReplays.noteListed()
+        return unavailable.map(({ error }) => error)
       },
       // A listing that fails keeps both earlier catalogs.
-      (error: unknown) => this.report('archive', error),
+      (error: unknown) => {
+        this.report('archive', error)
+        return [error]
+      },
     )
     await this.listStagedRemovals(repository)
+    return failures
   }
 
   /**
@@ -13521,31 +13542,6 @@ export class StudyWorkspace {
               selectedNodeHistoryEvent.sequence,
             )
           : undefined
-    const studyCatalog: StudyCatalogEntry[] = [
-      ...this.catalog,
-      ...[
-        ...this.nodeHistoryCatalog,
-        ...this.nodeServerHistoryCatalog,
-        ...this.nodeExtensionHistoryCatalog,
-        ...this.nodeScriptHistoryCatalog,
-        ...this.nodeRustTestHistoryCatalog,
-        ...this.nodeRustBinHistoryCatalog,
-        ...this.nodeSwiftTestHistoryCatalog,
-        ...this.nodeBashScriptHistoryCatalog,
-      ].map((history) => ({
-        id: history.studyId,
-        savedAt: history.createdAt,
-        profile: history.profile,
-        // Server, script, Rust test and Extension replays share the test replay's row format: all open through the Node history reader, told apart by `profile`.
-        format: 'node-test-history' as const,
-        outcome: describeHistoryReplayRow(history),
-        metadata:
-          history.verification === 'verified'
-            ? ('validated' as const)
-            : ('unavailable' as const),
-        ...(history.reason ? { reason: history.reason } : {}),
-      })),
-    ].sort((left, right) => right.savedAt.localeCompare(left.savedAt))
     // Built once so the Node replay's step checks count the same positions its summary shows.
     const nodeViews = this.nodeHistoryViews(
       selectedNodeHistory,
@@ -13757,7 +13753,7 @@ export class StudyWorkspace {
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),
-      studies: studyCatalog,
+      studies: this.savedReplays.entries(),
       // A closed reader keeps its selection for the next Open Study Workspace, but Saved studies must not name it (task 31).
       ...(this.opened ? {} : { readerClosed: true as const }),
       studyRemoval: this.studyRemoval,
@@ -24588,7 +24584,7 @@ export class StudyWorkspace {
     this.lastRendered = undefined
     if (this.summaryView)
       this.summaryView.webview.html =
-        '<!DOCTYPE html><html><body><p>Open saved learning from Codebook to view its summary.</p></body></html>'
+        '<!DOCTYPE html><html><body><p>Open a replay from the Learning Library to view its summary.</p></body></html>'
   }
 
   /**
@@ -28882,6 +28878,8 @@ export class StudyWorkspace {
       return
     }
     if (message.type === 'ready') {
+      // The page that has just loaded shows the Saved studies list, whose rows start with the names read for the Learning Library.
+      this.savedReplays.wantNames()
       this.lastPublished = undefined
       this.publish()
       return
@@ -29112,6 +29110,7 @@ export class StudyWorkspace {
         message.studyId,
         message.understood,
       )
+      this.savedReplays.noteUnderstanding()
       if (
         this.selectedNodeHistory?.header.studyId === message.studyId &&
         this.selectedNodeHistoryProfile() === selectedProfile &&
@@ -29932,7 +29931,7 @@ export class StudyWorkspace {
    */
   private async forgetStudiesRemovedByHand(): Promise<void> {
     this.forgetListedStudyFiles()
-    const listedBefore = this.catalog.map((entry) => entry.id)
+    const listedBefore = [...this.seenStudyIds]
     const namedByLedger = await this.library!.forgetAbsentStudies()
     this.catalog = await this.library!.list()
     const gone = new Set(
@@ -29941,6 +29940,7 @@ export class StudyWorkspace {
       ),
     )
     for (const studyId of gone) {
+      this.seenStudyIds.delete(studyId)
       // A run of this window whose saved study is gone would otherwise be checkpointed into the library again.
       if (this.recordOfStudy(studyId))
         await this.forgetRemovedStudy(studyId, 'archive-removed')
@@ -30095,19 +30095,17 @@ export class StudyWorkspace {
         profile: before.profile,
         detail: messages.confirmNodeReplayDetail(
           before.profile,
-          savedStudyIdentityLine({
-            id: before.summary.studyId,
-            profile: before.profile,
-            format: 'node-test-history',
-            savedAt: before.summary.createdAt,
-            outcome: describeHistoryReplayRow(before.summary),
-          }),
+          savedStudyIdentityLine(
+            this.savedReplays.entryOfHistory(before.summary),
+          ),
         ),
       }
     if (before.kind === 'browser')
       return {
         kind: 'browser',
-        detail: messages.confirmDetail(savedStudyIdentityLine(before.entry)),
+        detail: messages.confirmDetail(
+          savedStudyIdentityLine(this.savedReplays.labelled(before.entry)),
+        ),
       }
     return undefined
   }
@@ -31237,6 +31235,7 @@ export class StudyWorkspace {
     exclusion: StudyRemovalExclusion,
   ): Promise<void> {
     this.removedStudyIds.add(studyId)
+    this.seenStudyIds.delete(studyId)
     this.excludeRemovedRun(studyId, exclusion)
     // The recording went to the Trash with the study; this window's writer of it is not kept.
     this.recordings?.release(studyId)
@@ -33305,32 +33304,4 @@ type ProfileSaveEntry = {
   item(
     record: StudyRecord,
   ): { text: string; tooltip: string; command?: vscode.Command } | undefined
-}
-
-/**
- * Words one Saved studies row of a saved history by its profile: a server, script, Rust test, Extension or test replay, each in its own row words.
- * Called by {@link StudyWorkspace}'s Study message for every history the catalogs list.
- * @param history - The history's summary, its texts already free of controls.
- * @returns The row's outcome text.
- * @example describeHistoryReplayRow(rustSummary) // => 'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved'
- */
-function describeHistoryReplayRow(history: NodeHistorySummary): string {
-  switch (history.profile) {
-    case 'node-server':
-      return describeServerReplayRow(history)
-    case 'node-script':
-      return describeScriptReplayRow(history)
-    case 'rust-test':
-      return describeRustTestReplayRow(history)
-    case 'rust-bin':
-      return describeRustBinReplayRow(history)
-    case 'swift-test':
-      return describeSwiftTestReplayRow(history)
-    case 'bash-script':
-      return describeBashScriptReplayRow(history)
-    case 'chrome-extension':
-      return describeExtensionReplayRow(history)
-    case 'node-test':
-      return describeNodeTestReplay({ kind: 'saved-row', summary: history })
-  }
 }

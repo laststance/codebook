@@ -161,7 +161,7 @@ test('deleting an open non-browser replay transitions cleanly to the nearest rea
     assert.equal(summaryActiveAfterFirst, true)
     assert.equal(summaryHtmlAfterFirst.includes('id="study-content"'), true)
     assert.equal(
-      summaryHtmlAfterFirst.includes('Open saved learning from Codebook'),
+      summaryHtmlAfterFirst.includes('Open a replay from the Learning Library'),
       false,
     )
     const serverCatalogSummary =

@@ -16,12 +16,17 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { connectionSchema } from '../client'
-import { REPOSITORY_BROWSER_PROFILE as PROFILE_ID } from '../constants'
+import {
+  LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
+  REPOSITORY_BROWSER_PROFILE as PROFILE_ID,
+} from '../constants'
 import * as cursorSkillDeployment from '../cursorSkillDeployment'
+import { StudyError } from '../errors'
 import type * as ExtensionModule from '../extension'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 import type { StudyService } from '../service'
+import type { SavedReplay } from '../studyWorkspace/savedReplays'
 import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
 import {
   captureOwnedCursorMcpCatalogGeneration,
@@ -394,7 +399,7 @@ test('activation asks its Study reader to close the empty columns an earlier win
   }
 })
 
-// Value: protects=? in Codebook's three native views, their title-bar ? control and the Command Palette entry reaching the Keyboard shortcuts list; fails_when=activation no longer registers `codebook.showKeyboardShortcuts`, so all three routes end in "command not found" while the manifest still offers them; why_new=Cycle 0108 hosted review (the native checks proved it, no unit test did); seam=vscode.commands.registerCommand stub
+// Value: protects=? in Codebook's four native views, their title-bar ? control and the Command Palette entry reaching the Keyboard shortcuts list; fails_when=activation no longer registers `codebook.showKeyboardShortcuts`, so all three routes end in "command not found" while the manifest still offers them; why_new=Cycle 0108 hosted review (the native checks proved it, no unit test did); seam=vscode.commands.registerCommand stub
 test('activation registers Keyboard shortcuts, so ? in the views, the title control and the Command Palette entry open the list', async () => {
   // Arrange
   const projectRoot = await realpath(
@@ -3536,6 +3541,10 @@ async function activateOverRecordedReaders(
     beforeStudyReaderIsMade?: (number: number) => void
     disposeRepositoryReader?: (number: number) => Promise<void>
     retireStudyReader?: (reader: RecordedStudyReader) => Promise<void>
+    /** Runs in place of a shown summary, so a test can refuse as a reader without a replay does. */
+    showLearningSummary?: () => Promise<void>
+    /** The saved studies every Study reader lists; none by default. */
+    savedReplays?: readonly SavedReplay[]
   } = {},
 ) {
   const harness = await createHarness(),
@@ -3543,7 +3552,9 @@ async function activateOverRecordedReaders(
     services: StudyService[] = [],
     readers: RecordedStudyReader[] = [],
     events: string[] = [],
-    errors: string[] = []
+    errors: string[] = [],
+    informationMessages: string[] = [],
+    quickPicks: string[][] = []
   let changeWorkspaceFolders: (() => void) | undefined,
     repositoryReaders = 0,
     environments = 0
@@ -3568,7 +3579,15 @@ async function activateOverRecordedReaders(
             errors.push(message)
             return Promise.resolve(undefined)
           },
+          showInformationMessage(message: string) {
+            informationMessages.push(message)
+            return Promise.resolve(undefined)
+          },
+          async showQuickPick(items: Promise<{ label: string }[]>) {
+            quickPicks.push((await items).map(({ label }) => label))
+          },
         },
+        ThemeIcon: class {},
       },
       './repositoryReader': {
         RepositoryReader: class {
@@ -3615,7 +3634,12 @@ async function activateOverRecordedReaders(
             this.commands += 1
           }
           async showLearningSummary(): Promise<void> {
+            await behavior.showLearningSummary?.()
             this.summariesShown += 1
+          }
+          readonly savedReplays = {
+            list: async () => ({ replays: behavior.savedReplays ?? [] }),
+            listNamed: async () => ({ replays: behavior.savedReplays ?? [] }),
           }
           releaseUnsavedStudies(): unknown[] {
             events.push(
@@ -3668,6 +3692,9 @@ async function activateOverRecordedReaders(
     events,
     environments: (): number => environments,
     errors,
+    informationMessages,
+    /** The labels each Quick Pick offered, in order. */
+    quickPicks,
     services,
     runtimes: harness.runtimes,
     configuration: harness.configuration,
@@ -3736,6 +3763,78 @@ test('a server started while a change of the workspace’s folders is handled wa
     assert.deepEqual(editor.errors, [])
   } finally {
     finishDispose()
+    await editor.close()
+  }
+})
+
+// Protects: a learner without an open replay getting the editor's error dialog instead of a way to one.
+test('Show Learning Summary without an open replay offers the saved replays, or says how to save the first one', async () => {
+  // Arrange: no reader shows a replay; one window has a saved replay, the other has none.
+  const refuseWithoutReplay = async (): Promise<void> => {
+    throw new StudyError(
+      'EVIDENCE_UNAVAILABLE',
+      LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
+    )
+  }
+  const withReplay = await activateOverRecordedReaders({
+    showLearningSummary: refuseWithoutReplay,
+    savedReplays: [
+      {
+        key: 'browser:a_b',
+        studyId: 'a_b',
+        label: 'Adding an invoice',
+        kind: 'Browser replay',
+        savedAt: '2026-12-23T05:20:00.000Z',
+        version: '1',
+        state: 'openable',
+        isRepairable: false,
+        isRemovable: true,
+      },
+    ],
+  })
+  const withoutReplay = await activateOverRecordedReaders({
+    showLearningSummary: refuseWithoutReplay,
+  })
+  try {
+    // Act
+    await withReplay.commands.get('codebook.showLearningSummary')!()
+    await withoutReplay.commands.get('codebook.showLearningSummary')!()
+
+    // Assert
+    assert.deepEqual(withReplay.quickPicks, [['Adding an invoice']])
+    assert.deepEqual(withoutReplay.quickPicks, [])
+    assert.deepEqual(withoutReplay.informationMessages, [
+      'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.',
+    ])
+    assert.deepEqual([...withReplay.errors, ...withoutReplay.errors], [])
+  } finally {
+    await withReplay.close()
+    await withoutReplay.close()
+  }
+})
+
+// Protects: a failure of an open replay's summary hidden behind the list of saved replays.
+test('Show Learning Summary tells every other failure instead of offering the saved replays', async () => {
+  // Arrange
+  const editor = await activateOverRecordedReaders({
+    showLearningSummary: async () => {
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        'Focus the Codebook work window before reading the learning summary.',
+      )
+    },
+  })
+  try {
+    // Act
+    const press = editor.commands.get('codebook.showLearningSummary')!()
+
+    // Assert
+    await assert.rejects(press, {
+      message:
+        'Focus the Codebook work window before reading the learning summary.',
+    })
+    assert.deepEqual(editor.quickPicks, [])
+  } finally {
     await editor.close()
   }
 })

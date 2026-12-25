@@ -24,7 +24,7 @@ test('a failure sentence that is its own cause or already quotes the cause stays
   // Arrange
   const ownCause = 'Configured source binding is absent.',
     quoting =
-      'The study library could not be read, so no run was started: disk full. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.'
+      'The study library could not be read, so no run was started: disk full. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.'
 
   // Act
   const unchanged = messageNamingCause(ownCause, ownCause),

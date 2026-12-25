@@ -861,7 +861,7 @@ test('Reload in Learning summary keeps its recovery controls after a read failur
     )
     assert.equal(
       harness.summary.webview.html.includes(
-        'Open saved learning from Codebook to view its summary.',
+        'Open a replay from the Learning Library to view its summary.',
       ),
       false,
     )
@@ -895,7 +895,7 @@ test('Reload in Learning summary keeps its recovery controls after a read failur
     await harness.reader.close()
     assert.equal(
       harness.summary.webview.html.includes(
-        'Open saved learning from Codebook to view its summary.',
+        'Open a replay from the Learning Library to view its summary.',
       ),
       true,
     )

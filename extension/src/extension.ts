@@ -295,6 +295,7 @@ import { hasUnsavedEditsAt } from './utils/hasUnsavedEditsAt'
 import { hasWikiPublishEndedWait } from './utils/hasWikiPublishEndedWait'
 import { inspectDeepWikiFreshness } from './utils/inspectDeepWikiFreshness'
 import type { WikiLeftover } from './utils/isAcknowledgedWikiLeftover'
+import { isNoReplayShownRefusal } from './utils/isNoReplayShownRefusal'
 import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { listWikiCandidates } from './utils/listWikiCandidates'
@@ -332,6 +333,7 @@ import {
   refreshCursorMcpCatalog,
   removeOwnedCursorMcpCatalog,
 } from './utils/refreshCursorMcpCatalog'
+import { registerLearningLibrary } from './utils/registerLearningLibrary'
 import { registerLlmWikiCommands } from './utils/registerLlmWikiCommands'
 import { registerPlainCommand } from './utils/registerPlainCommand'
 import { requestCursorWikiText } from './utils/requestCursorWikiText'
@@ -1053,6 +1055,7 @@ export function activate(
         repositoryWikiOpen: () => Boolean(repositoryReader?.panelOpen()),
         repositoryWikiActive: () => Boolean(repositoryReader?.panelActive()),
         closesLeftoversAtStart: true,
+        savedReplaysChanged: (change) => learningLibrary.follow(change),
       },
       [...unsavedStudies],
     )
@@ -6121,6 +6124,18 @@ export function activate(
     awaitingReview: () => running?.service.awaitingOperationsReview(),
   })
   context.subscriptions.push(...savedSessionInstall.disposables)
+  // The saved replays of the Study reader this window holds; every reader it makes tells the library of its changes.
+  const learningLibrary = registerLearningLibrary({
+    editor: vscode,
+    register: registerCommand,
+    showNotice,
+    savedReplays: async () => {
+      // While a change of the workspace's folders replaces the readers, the one that lives afterwards answers.
+      await replacingReaders
+      return workspace().savedReplays
+    },
+  })
+  context.subscriptions.push(...learningLibrary.disposables)
   context.subscriptions.push(
     registerCommand('codebook.startAgentServer', startOnRequest),
     registerCommand('codebook.stopAgentServer', stopOnRequest),
@@ -6519,7 +6534,13 @@ export function activate(
     registerCommand(SHOW_LEARNING_SUMMARY_COMMAND, async () => {
       // A press while a change of the workspace's folders replaces the readers waits for the reader that lives: the outgoing reader's summary would be closed by that cleanup.
       await replacingReaders
-      return workspace().showLearningSummary()
+      try {
+        await workspace().showLearningSummary()
+      } catch (error) {
+        if (!isNoReplayShownRefusal(error)) throw error
+        // No replay is open: the learner gets the saved ones to choose from.
+        await learningLibrary.pickSavedReplay()
+      }
     }),
     registerCommand('codebook.moveLearningSummary', () =>
       workspace().moveLearningSummary(),

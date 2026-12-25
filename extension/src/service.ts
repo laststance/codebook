@@ -7709,7 +7709,7 @@ export class StudyService {
         // The agent reads the code and message, not the cause, so the unreadable library is named there.
         throw new StudyError(
           'PREREQUISITE_MISSING',
-          `The study library could not be read, so no run was started: ${this.sanitizedCause(thrownMessage(error))}. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.`,
+          `The study library could not be read, so no run was started: ${this.sanitizedCause(thrownMessage(error))}. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.`,
           this.sanitizedCause(error),
         )
       },

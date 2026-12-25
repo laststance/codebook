@@ -3701,7 +3701,10 @@ test('closing replay rejects late summary controls and leaves saved learning unc
     assert.deepEqual(harness.reader.inspect().view, before.view)
     assert.deepEqual(await harness.store.readPreference(), preference)
     assert.deepEqual(await library.readProgress(), progress)
-    assert.match(harness.summary.webview.html, /Open saved learning/)
+    assert.match(
+      harness.summary.webview.html,
+      /Open a replay from the Learning Library/,
+    )
     assert.equal(harness.runtimes[0]!.dispatches, 1)
   } finally {
     await harness.close()

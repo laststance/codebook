@@ -1274,7 +1274,7 @@ test(
           recordingLeftByLease: true,
           endedBeforeBound: false,
           notices: [
-            'Codebook could not open the test replay "src/theme.test.ts": Focus the Codebook work window before reading the learning summary: another window kept the desktop focus for 10 s. Click in this editor window, then choose Open replay again. The saved history is unchanged; open it again from Saved studies.',
+            'Codebook could not open the test replay "src/theme.test.ts": Focus the Codebook work window before reading the learning summary: another window kept the desktop focus for 10 s. Click in this editor window, then choose Open replay again. The saved history is unchanged; open it again from the Learning Library.',
           ],
         },
       )

@@ -729,7 +729,7 @@ test('Return to Live from a test replay gives the Learning summary its placehold
     assert.equal(replayDocumentShown, true)
     assert.equal(
       harness.summary.webview.html.includes(
-        'Open saved learning from Codebook to view its summary.',
+        'Open a replay from the Learning Library to view its summary.',
       ),
       true,
     )
@@ -1055,7 +1055,7 @@ test('a test replay whose history cannot be read leaves the summary composition 
     assert.equal(harness.errorMessages.length, 1)
     assert.match(
       harness.errorMessages[0]!,
-      /The saved history is unchanged; open it again from Saved studies\.$/,
+      /The saved history is unchanged; open it again from the Learning Library\.$/,
     )
   } finally {
     await harness.close()
@@ -1782,7 +1782,7 @@ test('a first Open replay that fails after the summary got its document leaves t
         failed,
         opened: harness.reader.inspect().opened,
         placeholder: harness.summary.webview.html.includes(
-          'Open saved learning from Codebook to view its summary.',
+          'Open a replay from the Learning Library to view its summary.',
         ),
       },
       { failed: true, opened: false, placeholder: true },
@@ -1827,7 +1827,7 @@ test('another open during a same-study Reload keeps the Reload’s Learning summ
     // Assert
     assert.equal(
       summaryDuringReload.includes(
-        'Open saved learning from Codebook to view its summary.',
+        'Open a replay from the Learning Library to view its summary.',
       ),
       false,
     )
@@ -2234,7 +2234,7 @@ test('a test replay open that fails during an agent’s presentation change adds
       },
       {
         toldFailures: [
-          'Codebook could not open the test replay "src/theme.test.ts": The historical debugger did not start. The saved history is unchanged; open it again from Saved studies.',
+          'Codebook could not open the test replay "src/theme.test.ts": The historical debugger did not start. The saved history is unchanged; open it again from the Learning Library.',
         ],
         pendingErrorLines: [],
       },

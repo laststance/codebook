@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 
-import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import {
@@ -12,6 +11,7 @@ import {
 } from './studyWorkspaceHarness'
 import { holdKeyboardInUnlistedChat } from './utils/holdKeyboardInUnlistedChat'
 import { openRunOutputColumn } from './utils/openRunOutputColumn'
+import { sessionThatStoppedInDw } from './utils/sessionThatStoppedInDw'
 
 /** The Study's three columns in a 1,300 px editor area, as the running editors answer them. */
 const STUDY_COLUMNS = {
@@ -309,48 +309,6 @@ test('columns the learner resized during a run stay as they are once its output 
     await harness.close()
   }
 })
-
-/**
- * Makes a debug session stop once in `dw`, which the editor's debugger opens as a preview in column 2, and end; the editor adds that column when the window has one.
- * @param harness - The window.
- * @param run - Whether the learner had the file open there already, whose stop it was, and whether the session is paused still; left out, a run's stop in a file that was open nowhere, and over.
- * @returns The file's tab.
- */
-async function sessionThatStoppedInDw(
-  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
-  run: {
-    openedBefore?: boolean
-    isLearners?: boolean
-    isPausedStill?: boolean
-  } = {},
-) {
-  const open = async () => {
-    // Every column has a lock: the editor opens the file in a new one to the side.
-    if (harness.groups.length === 1)
-      await harness.editor.commands.executeCommand(
-        'workbench.action.newGroupRight',
-      )
-    return harness.openAnnouncedTextTab('dw', 2, {
-      isPreview: true,
-      isDirty: false,
-    })
-  }
-  const learners = run.openedBefore ? await open() : undefined
-  harness.pauseDebugger({
-    session: 'bash-run',
-    pausedFile: 'dw',
-    staysInBackground: true,
-  })
-  const tab = learners ?? (await open())
-  harness.reportStopFrame('bash-run')
-  codebookStopLedger.recordStop('bash-run', !run.isLearners)
-  // The next change of the tabs reads the ledger, as in a run whose stop is over.
-  harness.announceTabChange()
-  if (run.isPausedStill) return tab
-  harness.continueDebugSession('bash-run')
-  harness.endDebugSession('bash-run')
-  return tab
-}
 
 /**
  * Makes a window whose first column is an empty one with a lock that no record names; the recorded source of a replay opens in it, so a stopped file beside it ends in a third column.

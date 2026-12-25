@@ -240,5 +240,5 @@ export function describeExtensionReplayRow(
     summary.verification === 'unavailable'
       ? `unavailable${summary.reason ? `: ${summary.reason}` : ''}`
       : describeExtensionCaptureState(summary)
-  return `${summary.question} · ${NODE_EXTENSION_REPLAY_TEXT.heading} · ${summary.extensionName} ${summary.extensionVersion} · ${summary.surfaceKind} · ${state}`
+  return `${summary.title ?? summary.question} · ${NODE_EXTENSION_REPLAY_TEXT.heading} · ${summary.extensionName} ${summary.extensionVersion} · ${summary.surfaceKind} · ${state}`
 }

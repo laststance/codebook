@@ -30,7 +30,7 @@ test('a server replay that cannot open says server replay and never test replay'
   // Assert
   assert.equal(
     failed.text,
-    'Codebook could not open the server replay "Creating an item": This server replay is still being recorded in another window. It opens once the recording is sealed or interrupted. The saved history is unchanged; open it again from Saved studies.',
+    'Codebook could not open the server replay "Creating an item": This server replay is still being recorded in another window. It opens once the recording is sealed or interrupted. The saved history is unchanged; open it again from the Learning Library.',
   )
 })
 

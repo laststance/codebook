@@ -436,7 +436,7 @@ test('a run whose study library cannot be read ends as a missing prerequisite wh
   assert.equal(started.record.error?.code, 'PREREQUISITE_MISSING')
   assert.equal(
     started.record.error?.message,
-    'The study library could not be read, so no run was started: EACCES: permission denied, scandir. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.',
+    'The study library could not be read, so no run was started: EACCES: permission denied, scandir. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.',
   )
   assert.equal(
     started.record.error?.causeDetail,
@@ -1083,7 +1083,7 @@ test('a run whose study library cannot be read names no private path in its refu
   assert.deepEqual(
     [started.record.error?.message, started.record.error?.causeDetail],
     [
-      "The study library could not be read, so no run was started: EACCES: permission denied, scandir '<storage>/library'. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.",
+      "The study library could not be read, so no run was started: EACCES: permission denied, scandir '<storage>/library'. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.",
       "EACCES: permission denied, scandir '<storage>/library'",
     ],
   )

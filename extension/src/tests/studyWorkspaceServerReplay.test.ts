@@ -924,7 +924,7 @@ test('a just-saved server replay that cannot open before the catalog refreshes i
     // Assert
     assert.equal(
       harness.errorMessages[0],
-      `Codebook could not open the server replay "${studyId}": The arrangement was refused. The saved history is unchanged; open it again from Saved studies.`,
+      `Codebook could not open the server replay "${studyId}": The arrangement was refused. The saved history is unchanged; open it again from the Learning Library.`,
     )
   } finally {
     context.mock.restoreAll()

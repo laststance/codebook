@@ -37,6 +37,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { ViewportAckTimeoutError } from '../runtimeSupport/utils/viewportAckTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type * as StudyWorkspaceModule from '../studyWorkspace'
+import type { SavedReplaysChange } from '../studyWorkspace/savedReplaysHost'
 import type { StudyFilesCopied, StudyViewMessage } from '../ui/studyHtml'
 import { bookObservationHash } from '../utils/bookObservationHash'
 import type { NodeTestOutputUpdate } from '../utils/installNodeTestOutput'
@@ -6433,8 +6434,12 @@ export async function workspaceHarness(
   )
   const articleOpens: RepositorySelection[] = [],
     articleReturns: RepositorySelection[] = []
+  const savedReplaysChanges: SavedReplaysChange[] = []
   const controls = {
     connect: async (): Promise<void> => {},
+    savedReplaysChanged: (change: SavedReplaysChange): void => {
+      savedReplaysChanges.push(change)
+    },
     returnToRepository: async (
       selection: RepositorySelection,
     ): Promise<void> => {
@@ -6745,6 +6750,8 @@ export async function workspaceHarness(
     viewFocusCommands,
     /** The ids of the extension's own commands the fake editor ran to their end, answered or rejected, in order; see `registeredCommands`. @example await waitUntil(() => harness.settledExtensionCommands.includes('codebook.showLearningSummary'), 'the press to end', 5_000) */
     settledExtensionCommands,
+    /** What the reader told the Learning Library, in order. @example harness.savedReplaysChanges.at(-1) // => 'understanding' */
+    savedReplaysChanges,
     articleOpens,
     articleReturns,
     /** Delivers a message as the pane that shows the study's content posts it: the Study pane, or the Learning summary view while a replay holds the summary composition and the Study pane is closed (Cycle 0051, DS-A). @example harness.receiveContext({ type: 'node-history-step', studyId, direction: 'next', unit: 'stop' }) */
