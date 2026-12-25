@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.2.194.0] - 2026-12-25 (development candidate)
+
+Cycle 0196 ([Issue #496](https://github.com/laststance/codebook/issues/496)), a feature cycle. **An explanation starts sooner, a project starts the way its own scripts start it, and a question on an LLM Wiki page becomes a conversation. MCP API is `1.63`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Ask an LLM Wiki page, and go on asking.** Questions and answers form a conversation that stays when you open another chapter, reload the page or restart the editor, and a follow-up such as `and why?` is understood. The answer appears while the model writes it, with links to the lines its sentences rest on. **Stop** ends an answer, **Clear conversation** deletes everything. A Wiki published by an earlier version gets this without an update. Where the editor offers the page no model (Devin Desktop, Antigravity, the Claude Code extension), the question goes to its chat, and the page says so.
+- **A server, a script or a `node --test` run starts with its project's own Node options** (`nodeOptions`): `--import` of a package or a file of the repository, `--conditions`, and two named flags. A server can run its TypeScript entry on plain Node. Other options are refused by name. A script that runs on the checked-out library (`library`) cannot declare them, because Codebook could not say which copy of the library ran.
+- **A dev server that needs more than `vite` or `react-scripts start`** (`devServer`): plain environment variables, or the start command behind a wrapper such as `concurrently`. A name or a value that looks like a secret is refused.
+- **Vitest projects whose names have parentheses**, such as `runtime-runes (1/4)`. A test that belongs to several projects is refused with their names.
+- **A long source is read by line range.** `codebook_source` takes `startLine` and `endLine`; the answer still carries the hash and the line count of the whole file.
+
+### Changed
+
+- **The chat reaches the run sooner.** `codebook_status`, the first page of each kind of run and the first answer of each stop are short enough to be read at once; what they leave out stays readable at the address they name. On a test of Solid the run started after 103 seconds instead of 193, and each stop was explained in about 10 seconds instead of 50 (VS Code, MAI Code 2 High).
+- **What the chat tells you before a start** stands on the first page of each kind of run.
+- **For MCP clients:** a stop's first answer names `debuggerSnapshotUri` instead of holding the whole `debuggerSnapshot`.
+- **New saved formats, only where they are needed.** A run with `devServer`, `nodeOptions` or a TypeScript server on plain Node is saved in a format that an older Codebook cannot open; it keeps the file.
+- **A Vite or Create React App script that prepares something first starts from its last statement**, and the run says what it skipped. A program that Codebook does not know by name is refused, and so is anything that would change the server; `devServer` declares the start for those. `HTTPS=true` in a React app's `.env` can be turned off for a run.
+- **A Wiki answer rests on the code.** A question about a value brings the line that sets it, and the model is told that code decides over a comment. Under the answer the page says which files the model saw only in part, which names it found no definition for, and which files changed since the Wiki was made.
+
+### Fixed
+
+- **A line that names a secret goes to the model without its values** when it answers a Wiki question: every quoted text, template and number on it is masked, also in comments; in settings files and shell scripts, everything behind the name. A value on another line than its name can still be sent.
+- **When a file is left out of the Wiki, the answer that read it and every later one** are no longer shown or told to the model. Your next question starts anew.
+- **A condition on a typed text holds.** `input[value="Buy milk"]` after a text operation asked for the HTML attribute, which typing never changes, and the run ended there. It is compared with what the field holds now, and so are `[checked]` and `[selected]`; the run says so.
+- **Devin Desktop follows Codebook's guidance again.** The bundled skill had grown longer than Devin passes to its chat (about 10,000 characters), so the chat could answer with commands of its own. The skill (`1.1.11`) is half as long now and says that a question is answered from a Codebook run.
+- **A slow Chrome is not a missing Chrome.** On a busy machine the status told you to set `codebook.chromeExecutable` although the path was right. It now says that Chrome did not answer in time, and names a Chrome without the permission to run.
+
+### Verified in the editors
+
+On macOS 26.5.2 (VS Code 1.151.1, Cursor 3.36.4, Devin Desktop 3.18.2), each with a different question about a project that has no part in Codebook:
+
+- **Copilot Chat (MAI Code 2, High):** the `examples/board` and `examples/todos` pages of [`solidjs/solid`](https://github.com/solidjs/solid) (the first with `HTTPS=0`), the server of the template of [`remix-run/remix`](https://github.com/remix-run/remix), a test of [`sveltejs/svelte`](https://github.com/sveltejs/svelte) in the project `runtime-runes (…/4)`, a React page of [`voidzero-dev/void`](https://github.com/voidzero-dev/void) that has no `index.html`.
+- **Claude Code extension (Sonnet 5.6, Low):** two tests of [`vercel/eve`](https://github.com/vercel/eve) that need `--import` (from the question to the answer in under two minutes), a built server of Solid.
+- **Cursor (Grok 4.6 High):** the Nest server of [`middleapi/orpc`](https://github.com/middleapi/orpc) with its own loader, the `demos/spa` page of Remix, tests of `void`, [`fallow-rs/fallow`](https://github.com/fallow-rs/fallow) and [`drizzle-team/drizzle-orm`](https://github.com/drizzle-team/drizzle-orm).
+- **Devin Desktop (SWE-2 Max):** the `demos/i18n` server of Remix with `--import`; a build before it, with the long skill, did not use Codebook for the same question.
+- **LLM Wiki** of [`desktop-walkthrough`](https://github.com/ryota-murakami/desktop-walkthrough) in VS Code and Cursor: a question, a follow-up, **Clear conversation**, and an earlier conversation still there after an update.
+
+Most of these ran on builds shortly before this version; the run log in [Issue #496](https://github.com/laststance/codebook/issues/496) names each. Not run: Windows, Linux, Antigravity, and the hand-over of a Wiki question to a chat without a model.
+
 ## [0.2.193.0] - 2026-12-25 (development candidate)
 
 Cycle 0194 ([Issue #492](https://github.com/laststance/codebook/issues/492)), a feature cycle. **The chat can now explain Swift code while one of its tests runs: real pauses, real values, and a replay you can open again. MCP API is `1.62` (additive). Every earlier saved study, history and Wiki format is unchanged.**
