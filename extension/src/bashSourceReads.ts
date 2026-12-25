@@ -13,7 +13,13 @@ import { sha256 } from './runtimeSupport/utils/sha256'
 export type BashStopDoubt = (typeof BASH_STOP_DOUBTS)[number]
 
 /** The file Bash read under a name, with the text it had right after the read. */
-type ReadFile = { readonly path: string; readonly hash: string }
+type ReadFile = {
+  /** The file itself, by its real path. */
+  readonly readPath: string
+  /** The file whose lines these are: the cited original of a copy, else the file itself. */
+  readonly path: string
+  readonly hash: string
+}
 
 /** What was read under a name, the one Bash gives in `BASH_SOURCE`, as the script wrote it; without a file when it was gone at once or is none. */
 type ReadName = { readonly name: string; readonly file: ReadFile | undefined }
@@ -63,8 +69,11 @@ function doubtBetween(
   const isOther = ({ path, hash }: ReadFile): boolean =>
     path !== first.path || hash !== first.hash
   if (seen.some(isOther)) return 'two-files'
-  if (possible.some(({ path }) => path !== first.path)) return 'which-file'
-  return possible.some(isOther) ? 'text-changed' : undefined
+  const others = possible.filter(isOther)
+  if (others.length === 0) return undefined
+  return others.some(({ readPath }) => readPath !== first.readPath)
+    ? 'which-file'
+    : 'text-changed'
 }
 
 /** The names of files in the shell's list of functions, one `name line file` per row. */
@@ -86,13 +95,13 @@ function filesOfFunctions(table: string): string[] {
  * - An absolute name is that file. A relative name is the file that was seen to be read under it: Bash stood inside it, or its functions were there for the first time.
  * - The text that ran is the one the read was reported with; {@link BashBreakpoints} compares it with the file as it is at the stop.
  * - Once something else was read under the name, or may have been (another file, or another text of this one), no stop in a file of that name counts any more. Nothing chooses between the two.
- * - Nobody sees what a trap handler reads. Once one can have run, a relative name counts only while it still leads to the same file from the shell's folder.
+ * - Nobody sees what a trap handler reads, or in which folder. Once one for a signal or an error is set, no stop in a file of a relative name counts.
  * Used by {@link BashBreakpoints}.
  *
  * @example
  * const reads = new BashSourceReads({ script: '/repo/check', scriptName: 'check', citedFiles: [] })
  * const number = reads.record({ fileReports: [], entered: './lib.sh', folder: '/repo', functions: '' }) // => 1
- * reads.fileOf('./lib.sh', { fileReports: [number], mayRunHandlers: false, folder: '/repo' }) // => { path: '/repo/lib.sh', hash: '…' }
+ * reads.fileOf('./lib.sh', { fileReports: [number], mayRunHandlers: false }) // => { path: '/repo/lib.sh', hash: '…' }
  */
 export class BashSourceReads {
   /** By report number, from 1. */
@@ -116,7 +125,8 @@ export class BashSourceReads {
   /** Keeps a file as it is before the script reads it; called when it gets its first breakpoint. Once a read was reported, only reports say what was read. */
   watch(path: string): void {
     const text = this.reports.length > 0 ? undefined : readBashFile(path)
-    if (text !== undefined) this.watched.set(path, { path, hash: sha256(text) })
+    if (text !== undefined)
+      this.watched.set(path, { readPath: path, path, hash: sha256(text) })
   }
 
   /**
@@ -164,7 +174,7 @@ export class BashSourceReads {
    */
   fileOf(
     name: string,
-    stop: Pick<BashStopReport, 'fileReports' | 'mayRunHandlers' | 'folder'>,
+    stop: Pick<BashStopReport, 'fileReports' | 'mayRunHandlers'>,
   ): BashFrameFile {
     const reports = this.reportsOf(stop.fileReports)
     const reported = reports
@@ -180,24 +190,13 @@ export class BashSourceReads {
     // A read that left no file to compare with may be the one that counts.
     if (!first || files.length < seen.length)
       return { doubt: 'read-unseen', paths }
+    // From another folder, a trap handler reads another file under a relative name.
+    const mayBeOfHandler =
+      stop.mayRunHandlers && !isAbsolute(name) && name !== this.run.scriptName
     const doubt =
       doubtBetween(first, files, possible) ??
-      (this.isStillMeant(name, first, stop) ? undefined : 'read-unseen')
+      (mayBeOfHandler ? 'which-file' : undefined)
     return doubt ? { doubt, paths } : first
-  }
-
-  /** Whether a trap handler cannot have read another file under the name: it is absolute, or it leads to the same file from the shell's folder. */
-  private isStillMeant(
-    name: string,
-    { path }: ReadFile,
-    {
-      mayRunHandlers,
-      folder = '',
-    }: Pick<BashStopReport, 'mayRunHandlers' | 'folder'>,
-  ): boolean {
-    const isCertain =
-      !mayRunHandlers || isAbsolute(name) || name === this.run.scriptName
-    return isCertain || this.pathOf(name, folder) === path
   }
 
   /** What needs no report: the script itself, and, for an absolute name nobody saw being read, the file as it was before the script ran. */
@@ -235,7 +234,11 @@ export class BashSourceReads {
         ? undefined
         : citedFiles.find((cited) => cited.text.startsWith(text))
     return original
-      ? { path: original.realPath, hash: sha256(original.text) }
-      : { path, hash: sha256(text) }
+      ? {
+          readPath: path,
+          path: original.realPath,
+          hash: sha256(original.text),
+        }
+      : { readPath: path, path, hash: sha256(text) }
   }
 }

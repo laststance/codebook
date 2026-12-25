@@ -56,8 +56,22 @@ async function shownPauses(
   return { ...result, shown }
 }
 
+/** A tool long enough that a copy of it without the last line is known as one. */
+const TOOL = [
+  '#!/bin/bash',
+  '# A tool whose functions its check script calls one by one, from a copy without the last line.',
+  '# The copy keeps every line number, so a stop in the tool is a stop in the copy, also when the copy is gone.',
+  'greet() {',
+  '  echo hello',
+  '}',
+  'greet',
+]
+
 const TEXT_CHANGED =
-  'could not be shown for certain: the file changed after Codebook read it for this run, so the text in it is not what Bash ran.\n'
+  'could not be shown for certain: the file changed after Codebook read it for this run, so the text in it may differ from what Bash ran.\n'
+
+const WHICH_FILE =
+  'could not be shown for certain: another file may have been read under the name Bash gives (a relative name means another file in another folder, and nobody sees what a trap handler reads), and Codebook did not see which one Bash read.\n'
 
 /** What Bash tells after a command that may have read a file. */
 const reportOf = (report: Partial<BashFileReport>): BashFileReport => ({
@@ -74,7 +88,6 @@ const stopAfter = (
 ): Parameters<BashSourceReads['fileOf']>[1] => ({
   fileReports,
   mayRunHandlers: false,
-  folder: '/',
 })
 
 // Nobody can read again what a file held that is gone at its own first command, so an earlier file of that name proves nothing any more.
@@ -317,10 +330,7 @@ for (const bash of BASHES) {
       // Assert
       assert.deepEqual(run.shown, [['from_one a.sh:2', '"echo one"']])
       assert.equal(run.stdout, 'one\none\ntwo\n')
-      assert.equal(
-        run.console,
-        'a.sh line 2 could not be shown for certain: several files can be meant by the name Bash gives, and Codebook did not see which of them Bash read.\n',
-      )
+      assert.equal(run.console, `a.sh line 2 ${WHICH_FILE}`)
     },
   )
 
@@ -394,9 +404,9 @@ for (const bash of BASHES) {
       },
     )
 
-  // Most scripts set a handler for an interruption. A relative name must still count while nothing speaks against it.
+  // From the folder of the first file, the pause showed the first file's line with the value of the second one's.
   test(
-    `${bash.label}: after a trap handler a file is shown while its relative name leads to it, and one with an absolute name anywhere`,
+    `${bash.label}: once a handler for a signal is set, a function from a file with a relative name is not shown, and one with an absolute name is`,
     { skip: bash.skip },
     async (context) => {
       // Act
@@ -405,23 +415,132 @@ for (const bash of BASHES) {
         files: {
           'run.sh': [
             '#!/bin/bash',
-            'trap \'count=1\' USR1; . ./near.sh; . "$PWD/far.sh"',
-            'kill -USR1 $$; near; far',
-            'cd /; near; far',
+            '. "$PWD/far.sh"; cd one; . ./lib.sh',
+            "trap 'cd ../two; . ./lib.sh; cd ../one' USR1",
+            'kill -USR1 $$; say; far',
           ],
-          'near.sh': ['near() {', '  echo near', '}'],
-          'far.sh': ['far() {', '  :', '  echo far', '}'],
+          'far.sh': ['far() {', '  echo far', '}'],
+          'one/lib.sh': ['say() {', '  who=one', '  echo "$who"', '}'],
+          'two/lib.sh': ['say() {', '  who=two', '  echo "$who"', '}'],
         },
-        breakpoints: { 'near.sh': [2], 'far.sh': [3] },
+        breakpoints: { 'far.sh': [2], 'one/lib.sh': [3] },
       })
 
       // Assert
-      assert.deepEqual(run.shown, [
-        ['near near.sh:2', '"echo near"'],
-        ['far far.sh:3', '"echo far"'],
-        ['far far.sh:3', '"echo far"'],
-      ])
-      assert.equal(run.stdout, 'near\nfar\nnear\nfar\n')
+      assert.deepEqual(run.shown, [['far far.sh:2', '"echo far"']])
+      assert.equal(run.stdout, 'two\nfar\n')
+      assert.equal(run.console, `lib.sh line 3 ${WHICH_FILE}`)
+    },
+  )
+
+  // The reason named several files, although there was only the one copy.
+  test(
+    `${bash.label}: a copy of a cited file that is written over before a later read says that its text may differ`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            "sed '$d' tool.sh > copy",
+            '. ./copy',
+            'echo "greet() { echo other; }" > copy; . ./more.sh',
+            'greet',
+          ],
+          'more.sh': ['more() {', '  :', '}'],
+          'tool.sh': TOOL,
+        },
+        cites: ['tool.sh'],
+        breakpoints: { 'tool.sh': [5] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [])
+      assert.equal(run.stdout, 'hello\n')
+      assert.equal(run.console, `tool.sh line 5 ${TEXT_CHANGED}`)
+    },
+  )
+
+  // Bash numbers the handler's own function by the handler's text, so an unreachable line of the script seemed to run.
+  test(
+    `${bash.label}: a function that a trap handler defines is not shown as the script's line of that number`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            String.raw`trap $'task() {\n echo handled\n}\ntask' USR1; kill -USR1 $$; exit`,
+            'echo skip',
+            'echo skip',
+            'echo skip',
+          ],
+        },
+        breakpoints: { 'run.sh': [3, 4, 5] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [])
+      assert.equal(run.stdout, 'handled\n')
+    },
+  )
+
+  // Both commands are `echo hi`; only the file they write to tells them apart.
+  test(
+    `${bash.label}: the code of an eval is not shown as a line that writes the same words to another file`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            String.raw`eval $'say() {\n echo hi >other\n}'; say; exit`,
+            'echo hi >target',
+            'echo hi >target',
+          ],
+        },
+        breakpoints: { 'run.sh': [3, 4] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [])
+    },
+  )
+
+  // The caller pointed at `echo unrelated`, which had not run.
+  test(
+    `${bash.label}: a calling function that an eval defined keeps its name and line, but no file, and a call that stands in the script keeps its file`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'inner() {',
+            '  echo inner',
+            '}',
+            String.raw`eval $'outer() {\n inner\n}'`,
+            'echo unrelated',
+            'echo unrelated',
+            'outer',
+          ],
+        },
+        breakpoints: { 'run.sh': [3] },
+      })
+
+      // Assert
+      const [stack = []] = run.stacks
+      assert.equal(stack[0], 'inner run.sh:3')
+      assert.match(stack[1] ?? '', /^outer undefined:\d+$/)
+      assert.equal(stack[2], 'main run.sh:8')
     },
   )
 
@@ -521,10 +640,7 @@ for (const bash of BASHES) {
         // Assert
         assert.deepEqual(run.shown, [])
         assert.equal(run.stdout, 'hello\n')
-        assert.equal(
-          run.console,
-          'lib.sh line 2 could not be shown for certain: several files can be meant by the name Bash gives, and Codebook did not see which of them Bash read.\n',
-        )
+        assert.equal(run.console, `lib.sh line 2 ${WHICH_FILE}`)
       },
     )
 
@@ -621,15 +737,7 @@ for (const bash of BASHES) {
             '. ./copy; rm copy',
             'greet',
           ],
-          'tool.sh': [
-            '#!/bin/bash',
-            '# A tool whose functions its check script calls one by one, from a copy without the last line.',
-            '# The copy keeps every line number, so a stop in the tool is a stop in the copy, also when the copy is gone.',
-            'greet() {',
-            '  echo hello',
-            '}',
-            'greet',
-          ],
+          'tool.sh': TOOL,
         },
         cites: ['tool.sh'],
         breakpoints: { 'tool.sh': [5] },

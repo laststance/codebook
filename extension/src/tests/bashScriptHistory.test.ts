@@ -102,7 +102,7 @@ test('the end of a Bash script replay says of a stop that was not certain why it
   // Assert
   assert.equal(
     note,
-    'Stop 1 could not be shown for certain: the file changed after Codebook read it for this run, so the text in it is not what Bash ran. Stops not reached: 3. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash.',
+    'Stop 1 could not be shown for certain: the file changed after Codebook read it for this run, so the text in it may differ from what Bash ran. Stops not reached: 3. The line did not run, or it ran in another Bash process or as the text of an eval: Codebook pauses the script it starts and the files that script sources, not a script that one starts by its path or with bash.',
   )
   assert.equal(
     allDeclined.note,

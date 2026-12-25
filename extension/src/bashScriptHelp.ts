@@ -71,8 +71,8 @@ export function bashScriptHelp() {
       'The script itself need not be cited: to explain a function of a file, run any script of the repository that sources that file, or a copy of its beginning, and stop in the cited file.',
     ],
     refusedScripts: [
-      'sh, zsh and other shells; `--posix`, `-p`, `-x`, `-v` and `-n` in the first line.',
-      'A script, or a cited file, that sets a DEBUG, RETURN or CHLD trap, turns on set -x, set -v, set -T, extdebug or POSIX mode, turns off builtins (enable -n), names a function builtin, or reads $-. The debugger is a DEBUG trap that functions inherit, so such a script would behave otherwise under it. The refusal names the line. A text that only mentions such a command (`echo "use set -x"`) is refused too, and the refusal shows the text.',
+      'Refused: sh, zsh and other shells, and `--posix`, `-p`, `-x`, `-v` or `-n` in the first line.',
+      'Refused: a script, or a cited file, that sets a DEBUG, RETURN or CHLD trap, turns on set -x, set -v, set -T, extdebug or POSIX mode, turns off builtins (enable -n), names a function builtin, or reads $-. The debugger is a DEBUG trap that functions inherit, so such a script would behave otherwise under it. The refusal names the line. A text that only mentions such a command (`echo "use set -x"`) is refused too, and the refusal shows the text.',
       'A script that reads the keyboard finds an empty standard input: explain it from its source, or run a path of it that asks nothing.',
     ],
     confirmation: [
@@ -85,6 +85,7 @@ export function bashScriptHelp() {
       'Lines inside a `$( … )` that spans several lines hold no stop, because Bash numbers them wrongly. Stop where it begins, or in a function it calls.',
       'Each stop pauses once, the first time its line is reached. The stops pause in the order the script runs: read `bashScript.pause.stopIndex`.',
       BASH_STOP_NOT_REACHED_NOTE,
+      'Once the script has set a trap handler for a signal or an error (`trap … INT`, `trap … ERR`), it is not paused in a file it sources by a relative name (`. ./lib.sh`), because the handler may have read another file under that name. Stop in the script itself, or explain that file from source.',
       "A line is shown only when it is certain that the command is that line's and that the file holds the text Bash read. `bashScript.stopsDeclined` names each stop that may have been reached without that certainty, with the reason in `note`: the file changed before or after Bash read it, the script read two files or two versions of one under the same name, that name can mean several files, no file is proven to be the one that was read, or the code of an eval or of a trap handler may have run under the line's number. Whether its line ran is not known: do not say that it did. Tell the learner the note, and explain that stop from source, as not observed.",
     ],
     values: [
@@ -97,7 +98,7 @@ export function bashScriptHelp() {
     ],
     walkthrough: [
       "1. Read the script and the functions the question is about, and publish an article that cites every stop's lines.",
-      '2. Call `codebook_start` with `profile: "bash-script"` and the configuration below. Tell the learner first what the script does with these arguments.',
+      '2. Call `codebook_start` with `profile: "bash-script"` and a configuration like the example. Tell the learner first what the script does with these arguments.',
       '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the script pauses, or the run ends. At `confirming` ask the learner to answer the dialog and read again the same way; do not end your turn there and do not wait with a sleep command.',
       '4. At each `paused` stop read `bashScript.pause` and explain it in the chat, then call `codebook_continue` with `bashScript.continueArguments` (`answer: "next"`).',
       '5. At `learner-paused` ask the learner to continue in the debugger, then read the run again.',

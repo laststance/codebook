@@ -254,6 +254,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       { from: 'stops', beginning: 'Put a stop on the line' },
       { from: 'stops', beginning: 'Lines inside a' },
+      { from: 'stops', beginning: 'Once the script has set a trap handler' },
       { from: 'values', beginning: 'Inspect a name' },
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,

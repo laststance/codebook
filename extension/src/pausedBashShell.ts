@@ -26,7 +26,7 @@ export type BashStopReport = {
   folder: string | undefined
   /** The script's trap handlers, as it wrote them. */
   trapHandlers: string[]
-  /** Whether a trap handler can have run by now, or runs. Bash may not name its commands, so nobody saw what it read. */
+  /** Whether a trap handler for a signal or an error can have run by now, or runs. Bash may not name its commands, so nobody saw what it read. */
   mayRunHandlers: boolean
   /** Whether the script has run an `eval`, or a command that can have been one: Bash numbers its code by lines of the file. */
   hasEvaluated: boolean
@@ -155,7 +155,7 @@ const EXIT_TRAP =
   /^trap (?:-- )?(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|[\w.:-]+) (?:EXIT|0)$/
 
 /**
- * Says whether a handler can have run: one for a signal or an error at any time, one for `EXIT` once Bash took it off its list to run it.
+ * Says whether a handler for a signal or an error can have run. One for `EXIT` alone runs when everything else is over, so it does not count.
  * @param noted - The `trap` commands the shell saw, one per row; `any` for one that is not for `EXIT` alone.
  * @param list - What `trap -p` prints now.
  */
@@ -168,10 +168,7 @@ function runsHandlers(noted: string, list: string): boolean {
     noted
       .split(/\n(?=trap |any$)/)
       .filter(Boolean)
-      .some(
-        (command) =>
-          !EXIT_TRAP.test(command.trim()) || !signals.includes('EXIT'),
-      )
+      .some((command) => !EXIT_TRAP.test(command.trim()))
   )
 }
 

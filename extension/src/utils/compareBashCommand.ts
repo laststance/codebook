@@ -35,11 +35,11 @@ function isComparable(command: BashCommand): boolean {
  * Why it exists: Bash numbers the code of an `eval`, and of a `$( … )` of several lines, by lines of the script on which other text stands. A pause there would show a line that did not run.
  * Called by {@link BashBreakpoints} for the first command that reaches a breakpoint's line.
  *
- * Whole commands are compared, each read into words: `echo b` is not `echo banana`. What Bash prints its own way (spacing, redirections, kinds of quotes) makes no difference. Measured on Bash 3.2 and 5.3: of 72,000 commands of 358 real scripts, each printed by Bash, 5 and 18 were not found again.
+ * Whole commands are compared, each read into words: `echo b` is not `echo banana`. What Bash prints its own way (spacing, the place of a redirection, kinds of quotes) makes no difference. Measured on Bash 3.2 and 5.3: of 72,000 commands of 358 real scripts, each printed by Bash, 5 and 18 were not found again.
  *
  * @param command - The command as `BASH_COMMAND` holds it.
  * @param rows - The rows of the script the command would stand on.
- * @returns `unknown` also when the forms differ for a condition, a calculation, the head of a loop, a command with a `$( … )` in it, and for rows with a `$'…'` or that do not read as whole commands: the file and the line Bash names count then.
+ * @returns `unknown` also when only the redirections differ, and when the forms differ for a condition, a calculation, the head of a loop, a command with a `$( … )` in it, and for rows with a `$'…'` or that do not read as whole commands: the file and the line Bash names count then.
  * @example compareBashCommand('echo b', ['  echo banana']) // => 'other'
  * @example compareBashCommand('grep x f 2>&1', ['if grep x f 2>&1; then']) // => 'same'
  * @example compareBashCommand('((n+=2))', ['if ((n += 1)); then']) // => 'unknown'
@@ -55,10 +55,16 @@ export function compareBashCommand(
   const isOne = only && others.length === 0 && !printed.isBroken
   if (isOne) {
     const form = bashCommandForm(only)
-    if (
-      written.commands.some((candidate) => bashCommandForm(candidate) === form)
+    const alike = written.commands.filter(
+      (candidate) => bashCommandForm(candidate) === form,
     )
-      return 'same'
+    // `echo hi >other` is not `echo hi >target`; Bash prints some redirections its own way, so other ones prove nothing.
+    if (alike.length > 0)
+      return alike.some(
+        ({ redirections }) => redirections === only.redirections,
+      )
+        ? 'same'
+        : 'unknown'
     // Bash 3.2 does not know every escape newer versions replace in a `$'…'`.
     const isReadAlike = !written.isBroken && !text.includes("$'")
     if (isComparable(only)) return isReadAlike ? 'other' : 'unknown'

@@ -3,11 +3,11 @@ import type { BashStopDoubt } from '../bashSourceReads'
 /** Why a stop is not certain, as the end of a sentence that names it. */
 const DOUBTS: Readonly<Record<BashStopDoubt, string>> = {
   'text-changed':
-    'the file changed after Codebook read it for this run, so the text in it is not what Bash ran',
+    'the file changed after Codebook read it for this run, so the text in it may differ from what Bash ran',
   'two-files':
     'the script read two files, or two versions of one, under the same name, and Bash does not say which of them ran',
   'which-file':
-    'several files can be meant by the name Bash gives, and Codebook did not see which of them Bash read',
+    'another file may have been read under the name Bash gives (a relative name means another file in another folder, and nobody sees what a trap handler reads), and Codebook did not see which one Bash read',
   'read-unseen':
     'Codebook has no file that is proven to be the one Bash read under this name (it may have been gone right after the read), so it cannot say which text ran',
   'other-command':

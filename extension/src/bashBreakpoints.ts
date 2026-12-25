@@ -92,6 +92,17 @@ function mayRepeatLines({
   return hasEvaluated || mayRunHandlers || subshell > 0
 }
 
+/** The start of a function's definition, in either spelling. */
+const FUNCTION_HEADER = /^\s*(?:function\s+([^\s()]+)|([^\s()=$'"]+)\s*\(\s*\))/
+
+/** Whether a text names a function; code in a sourced file runs as `source`, which is written `.` too. */
+function namesFunction(text: string, name: string): boolean {
+  return (
+    text.split(/[^\w.:+-]+/).includes(name) ||
+    (name === 'source' && /(?:^|[\s;&|({])\.\s/.test(text))
+  )
+}
+
 /** The real path of an existing file. */
 function realPathOf(path: string): string | undefined {
   try {
@@ -247,9 +258,16 @@ export class BashBreakpoints {
       ...callers.map((caller, index) => {
         const frame = { name: caller.name, line: caller.line }
         const callerPath = callerPaths[index]
-        return callerPath === undefined || isHandler[index]
-          ? frame
-          : { ...frame, path: callerPath }
+        const isCertain =
+          callerPath !== undefined &&
+          !isHandler[index] &&
+          (!mayRepeatLines(report) ||
+            this.callsOn(
+              callerPath,
+              caller.line,
+              report.frames[index]?.name ?? '',
+            ))
+        return isCertain ? { ...frame, path: callerPath } : frame
       }),
     ]
     return { breakpointId: placed.id, path, line, frames }
@@ -274,8 +292,7 @@ export class BashBreakpoints {
     line: number,
     path: string | undefined,
   ): boolean {
-    const names = (text: string): boolean =>
-      text.split(/[^\w.:+-]+/).includes(name)
+    const names = (text: string): boolean => namesFunction(text, name)
     const row =
       path === undefined ? undefined : this.sourceOf(path)?.rows[line - 1]
     if (row === undefined) return trapHandlers.some(names)
@@ -285,6 +302,38 @@ export class BashBreakpoints {
       (trapHandlers.some(names) ||
         compareBashCommand(command, [row]) === 'same')
     )
+  }
+
+  /** Whether the command a line belongs to names the function it seems to call. Else Bash may have numbered other code by this line: that of an `eval`, of a trap handler, or of a `$( … )` of several lines. */
+  private callsOn(path: string, line: number, name: string): boolean {
+    const source = this.sourceOf(path)
+    const own = source?.lines?.[line - 1]
+    const firstLine = own?.kind === 'inside' ? own.firstLine : line
+    const first = source?.lines?.[firstLine - 1]
+    if (!source || first?.kind !== 'command') return false
+    const rows = source.rows.slice(firstLine - 1, first.lastLine)
+    return namesFunction(rows.join('\n'), name)
+  }
+
+  /** Whether a function stands around a line of the file: the definition nearest above the line is its own, and no trap handler defines another one of that name. */
+  private standsIn(
+    path: string,
+    line: number,
+    name: string,
+    trapHandlers: readonly string[],
+  ): boolean {
+    const nameOf = (row: string): string | undefined => {
+      const header = FUNCTION_HEADER.exec(row)
+      return header?.[1] ?? header?.[2]
+    }
+    const source = this.sourceOf(path)
+    const above = source?.rows
+      .slice(0, line)
+      .filter((_, index) => source.lines?.[index]?.kind !== 'inside')
+    const isOfHandler = trapHandlers.some((handler) =>
+      handler.split(/[\n;]/).some((row) => nameOf(row) === name),
+    )
+    return above?.map(nameOf).findLast(Boolean) === name && !isOfHandler
   }
 
   private placedOn(path: string, line: number): PlacedBreakpoint | undefined {
@@ -317,7 +366,7 @@ export class BashBreakpoints {
 
   /**
    * Whether the command is certainly the one the breakpoint pauses with: the first one that stands on its line, and that one each time after.
-   * In a handler, newer versions of Bash name the command the signal came at; a function's own lines are true all the same, unless an `eval` can have used their numbers.
+   * In a handler, newer versions of Bash name the command the signal came at; the lines of a function that stands in the file are true all the same, unless an `eval` can have used their numbers.
    */
   private isItsCommand(
     placed: PlacedBreakpoint,
@@ -328,7 +377,15 @@ export class BashBreakpoints {
     if (placed.command === undefined && this.standsOn(placed, path, report))
       placed.command = report.command
     return (
-      placed.command === report.command || (isInHandler && !report.hasEvaluated)
+      placed.command === report.command ||
+      (isInHandler &&
+        !report.hasEvaluated &&
+        this.standsIn(
+          path,
+          report.line,
+          report.frames[0]?.name ?? '',
+          report.trapHandlers,
+        ))
     )
   }
 

@@ -13,7 +13,7 @@ export type BashWord = {
 /** One simple command, `[[ … ]]` or `(( … ))`; of a `for` or `case` the part before its first clause. */
 export type BashCommand = {
   words: BashWord[]
-  /** The form of its redirections, for a command that is nothing else. */
+  /** The form of its redirections, a here-document last, as Bash 3.2 prints them. */
   redirections: string
   /** Whether it stands inside a `$( … )`, backticks or `<( … )` of another command. */
   isNested: boolean
@@ -65,6 +65,8 @@ class BashCommandReader {
   private word: BashWord | undefined
   /** The redirections of the command that is read, without the blanks Bash puts between them. */
   private redirections = ''
+  /** Its here-documents, which Bash 3.2 prints behind the other redirections. */
+  private hereRedirections = ''
   /** The forms of the commands and operators read since the current `$( … )` began. */
   private forms: string[] = []
   /** How many `case` are open in the current `$( … )`; the bracket behind a pattern does not end it. */
@@ -247,9 +249,15 @@ class BashCommandReader {
     this.position += operator.length
     while (BLANK.test(this.at())) this.position += 1
     const { text: end, form } = this.readOperand()
-    this.redirections += descriptor + operator + form
-    if (operator === '<<' || operator === '<<-')
+    if (operator === '<<' || operator === '<<-') {
+      this.hereRedirections += descriptor + operator + form
       this.hereDocuments.push({ end, isIndented: operator === '<<-' })
+      return true
+    }
+    // `>&file` is `&>file`, and Bash 3.2 prints it so; `>&2` copies a descriptor.
+    const isForBoth =
+      operator === '>&' && descriptor === '' && !/^(?:\d+|-)$/.test(end)
+    this.redirections += (isForBoth ? '&>' : descriptor + operator) + form
     return true
   }
 
@@ -557,9 +565,11 @@ class BashCommandReader {
 
   /** `$( … )`, backticks and `<( … )` hold commands of their own. */
   private readNested(opening: string, end: ')' | '`'): void {
-    const { words, word, forms, openCases, redirections } = this
+    const { words, word, forms, openCases, redirections, hereRedirections } =
+      this
     this.words = []
     this.redirections = ''
+    this.hereRedirections = ''
     this.word = undefined
     this.forms = []
     this.openCases = 0
@@ -572,6 +582,7 @@ class BashCommandReader {
     this.words = words
     this.word = word
     this.redirections = redirections
+    this.hereRedirections = hereRedirections
     this.forms = forms
     this.openCases = openCases
     // Newer versions of Bash print these commands their own way, so their form counts, not their spelling.
@@ -604,9 +615,11 @@ class BashCommandReader {
 
   private endCommand(): void {
     this.takeWord()
-    const { words, redirections } = this
+    const { words } = this
+    const redirections = this.redirections + this.hereRedirections
     this.words = []
     this.redirections = ''
+    this.hereRedirections = ''
     if (words.length === 0 && redirections === '') return
     this.commands.push({ words, redirections, isNested: this.depth > 0 })
     const own = ownWords(words)
@@ -643,7 +656,7 @@ function formOf(words: readonly BashWord[]): string {
 }
 
 /**
- * Reads the simple commands of a piece of Bash, also those inside `$( … )`, as words without their quotes. Comments, redirections and the text of here-documents are left out.
+ * Reads the simple commands of a piece of Bash, also those inside `$( … )`, as words without their quotes; redirections stand apart. Comments and the text of here-documents are left out.
  *
  * Why it exists: `trap … 'DEBUG'` names the signal as well as `trap … DEBUG` does, `2>/dev/null trap …` is a `trap` too, and `# set -x` or `echo "set -x"` do nothing. Only words tell them apart.
  * Called by {@link findBashDebugConflict}, {@link compareBashCommand} and {@link bashCommandReading}. It knows keywords only where a command's grammar depends on them: `then set` are two words of one command.

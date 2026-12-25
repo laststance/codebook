@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { compareBashCommand } from '../utils/compareBashCommand'
 
-/** Rows of a script with the command both Bash 3.2 and 5.3 print for them. */
+/** Rows of a script with the command Bash prints for them; where 3.2 and 5.3 differ, that of 3.2. */
 const PRINTED: ReadonlyArray<[rows: string[], command: string]> = [
   [['  if ! grep -q x "$f" 2>&1; then'], 'grep -q x "$f" 2>&1'],
   [['for ((i = 0; i < 2; i++)); do'], '((i = 0))'],
@@ -20,6 +20,9 @@ const PRINTED: ReadonlyArray<[rows: string[], command: string]> = [
   [['0</dev/null'], '< /dev/null'],
   [['0<<<"$x" 1>>out.txt'], '<<< "$x" >> out.txt'],
   [['2>/dev/null >>"$log"'], '2> /dev/null >> "$log"'],
+  [['type -t say &>/dev/null'], 'type -t say >&/dev/null'],
+  [['echo refused >&2'], 'echo refused 1>&2'],
+  [['cat <<END >"$page"', 'text', 'END'], 'cat  > "$page" <<END\ntext\nEND\n'],
   [["awk '{ print \\", "  $1 }' file"], "awk '{ print \\\n  $1 }' file"],
   [['case "$a" in x*) echo star ;; esac'], 'case "$a" in '],
   [['text="$(', '  echo inner', ')"'], 'text="$(\n  echo inner\n)"'],
@@ -68,8 +71,10 @@ test('a command without a comparable form is left to the line Bash names', () =>
     compareBashCommand('x=$(date +%s)', ['x=$(date)']),
     compareBashCommand('echo b', ['echo "a']),
     compareBashCommand('echo b; echo c', ['echo b; echo c']),
+    compareBashCommand('echo hi > other', ['echo hi >target']),
+    compareBashCommand('echo hi', ['echo hi >target']),
   ]
 
   // Assert
-  assert.deepEqual(compared, Array(5).fill('unknown'))
+  assert.deepEqual(compared, Array(7).fill('unknown'))
 })
