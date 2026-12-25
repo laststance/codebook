@@ -230,3 +230,39 @@ test('keeping the preview tabs changes no tab in front and moves no focus', asyn
     await harness.close()
   }
 })
+
+// protects=Codebook opens the file the learner just left over the one they opened in its place, because both are called index.ts.
+test('a preview the learner replaces by another file of the same name while the tabs are kept is not opened again', async () => {
+  // Arrange
+  const { harness } = await windowWithPreviews('VS Code')
+  try {
+    const file = (name: string): string => join(harness.directory, name)
+    const left = harness.addTextPreview(file('a/index.ts'), 2, false, true)
+    const show = harness.editor.window.showTextDocument
+    const shown: string[] = []
+    harness.editor.window.showTextDocument = async (...args) => {
+      shown.push(String(args[0]))
+      if (shown.length === 1) {
+        // The learner's next single click, while the first tab is being kept.
+        const { tabs } = harness.groups[1]!
+        tabs.splice(tabs.indexOf(left), 1)
+        harness.addTextPreview(file('b/index.ts'), 2, false, true)
+      }
+      return show.apply(harness.editor.window, args)
+    }
+
+    // Act
+    await harness.reader['keepPreviewTabs'](undefined, 'all')
+
+    // Assert
+    assert.equal(shown.length, 1)
+    assert.match(shown[0]!, /service-worker\.js$/)
+    assert.equal(harness.groups[1]!.activeTab?.label, 'index.ts')
+    assert.match(
+      String(Reflect.get(harness.groups[1]!.activeTab.input, 'uri')),
+      /b\/index\.ts$/,
+    )
+  } finally {
+    await harness.close()
+  }
+})

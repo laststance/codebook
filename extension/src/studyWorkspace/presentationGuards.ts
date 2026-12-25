@@ -1749,7 +1749,7 @@ export class PresentationGuards {
    */
   private noteSessionWentOn(sessionId: string): void {
     this.host.sessionsWentOnAtMs.set(sessionId, performance.now())
-    this.host.confirmStopPreviews()
+    this.host.settleStopPreviews(sessionId)
     this.doubtStopOf(sessionId)
     // A session that goes on ends its stop, so its next stop gets a keyboard hand-over of its own.
     this.host.stopHandOver.disarm(sessionId)
@@ -1763,8 +1763,7 @@ export class PresentationGuards {
    */
   private forgetSession(sessionId: string): void {
     // Asked before the ledger forgets the session.
-    this.host.confirmStopPreviews()
-    this.host.forgetTabsAtStop(sessionId)
+    this.host.settleStopPreviews(sessionId)
     this.host.followedSessions.delete(sessionId)
     this.host.announcedStops.delete(sessionId)
     this.storedStops.forget(sessionId)

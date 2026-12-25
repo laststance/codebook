@@ -9449,16 +9449,16 @@ export class StudyWorkspace {
     )
   }
 
-  /** Lets the noted previews take the stop ledger's verdict while it has one ({@link RunStopPreviews.confirm}); called at every tab change, when a session goes on and when it ends. @example this.confirmStopPreviews() */
-  private confirmStopPreviews(): void {
-    this.runStopPreviews.confirm((sessionId) =>
+  /**
+   * Gives the previews and the column of a session's stop the stop ledger's verdict ({@link RunStopPreviews.settleStop}); called by the stop tracker ({@link PresentationGuards}) when the session goes on and when it ends, before the ledger forgets it.
+   * @param sessionId - The session.
+   * @example this.settleStopPreviews('bash-run')
+   */
+  private settleStopPreviews(sessionId: string): void {
+    this.runStopPreviews.settleStop(
+      sessionId,
       codebookStopLedger.isCodebookCausedStop(sessionId),
     )
-  }
-
-  /** Drops what {@link noteTabsAtStop} kept for a debug session that ended; called by the stop tracker ({@link PresentationGuards}). @param sessionId - The session. @example this.forgetTabsAtStop('bash-run') */
-  private forgetTabsAtStop(sessionId: string): void {
-    this.runStopPreviews.forgetSession(sessionId)
   }
 
   /**
@@ -25085,7 +25085,6 @@ export class StudyWorkspace {
       vscode.window.tabGroups.onDidChangeTabs((event) => {
         this.notePlacementTabEvent(event)
         this.noteClosedOutputTerminalTabs(event)
-        this.confirmStopPreviews()
         this.runStopPreviews.forgetClosed(vscode.window.tabGroups.all)
         // The recorded groups follow the tabs that leave with a tab event only (Cursor 3.30.14's Close All Editors, Cycle 0133 D12).
         this.presentationGuards.noteObservedGroupTabs()
@@ -26113,20 +26112,41 @@ export class StudyWorkspace {
       which === 'all' ? this.keepablePreviews() : this.runStopPreviewsInFront()
     for (const preview of listed) {
       signal?.throwIfAborted()
-      // Cursor builds every group and tab object anew at a tab change, so the tab is found again by its column, its name and its place.
-      const isStanding = this.keepablePreviews().some(
-        ({ group, tab, isFront }) =>
-          group.viewColumn === preview.group.viewColumn &&
-          tab.label === preview.tab.label &&
-          isFront === preview.isFront,
+      // An earlier step was awaited: only the tab that stands there now is kept, never the one that was listed.
+      const standing = this.keepablePreviews().find((candidate) =>
+        this.isSamePreview(candidate, preview),
       )
-      if (!isStanding) continue
+      if (!standing) continue
       try {
-        await this.keepPreviewTab(preview)
+        await this.keepPreviewTab(standing)
       } catch (error) {
         if (signal?.aborted) throw error
       }
     }
+  }
+
+  /**
+   * Says whether a preview is the one {@link keepPreviewTabs} listed before it waited: the same file, or without one the same title, as the same kind of tab, in the same group and as far in front. Cursor builds every group and tab object anew at a tab change, so no object tells it; a name alone does not either, as every folder can hold an index.ts.
+   * @param now - A preview that stands now.
+   * @param listed - The preview as it was listed.
+   * @returns `false` for a file the learner opened in its place.
+   * @example this.isSamePreview(now, listed) // => false for b/index.ts in the place of a/index.ts
+   */
+  private isSamePreview(
+    now: ReturnType<StudyWorkspace['keepablePreviews']>[number],
+    listed: typeof now,
+  ): boolean {
+    const placeOf = ({ group }: typeof now): symbol | vscode.ViewColumn =>
+      this.editorGroupIdentities.get(group) ?? group.viewColumn
+    const nameOf = ({ uri, tab }: typeof now): string =>
+      uri?.toString() ?? tab.label
+    return (
+      placeOf(now) === placeOf(listed) &&
+      now.isFront === listed.isFront &&
+      nameOf(now) === nameOf(listed) &&
+      Reflect.getPrototypeOf(Object(now.tab.input)) ===
+        Reflect.getPrototypeOf(Object(listed.tab.input))
+    )
   }
 
   /**

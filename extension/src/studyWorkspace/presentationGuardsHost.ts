@@ -59,8 +59,7 @@ export interface PresentationGuardsHost {
   readonly sessionsStoppedBehindApplication: StudyWorkspace['sessionsStoppedBehindApplication']
   readonly noteTabsAtStop: StudyWorkspace['noteTabsAtStop']
   readonly noteStopPreview: StudyWorkspace['noteStopPreview']
-  readonly confirmStopPreviews: StudyWorkspace['confirmStopPreviews']
-  readonly forgetTabsAtStop: StudyWorkspace['forgetTabsAtStop']
+  readonly settleStopPreviews: StudyWorkspace['settleStopPreviews']
   readonly applicationGroupChange: StudyWorkspace['applicationGroupChange']
   readonly holdsDebuggersFileOfPause: StudyWorkspace['holdsDebuggersFileOfPause']
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
@@ -281,8 +280,8 @@ export function createPresentationGuardsHost(
     },
     noteTabsAtStop: (...args): void => workspace['noteTabsAtStop'](...args),
     noteStopPreview: (...args): void => workspace['noteStopPreview'](...args),
-    confirmStopPreviews: (): void => workspace['confirmStopPreviews'](),
-    forgetTabsAtStop: (...args): void => workspace['forgetTabsAtStop'](...args),
+    settleStopPreviews: (...args): void =>
+      workspace['settleStopPreviews'](...args),
     get applicationGroupChange() {
       return workspace['applicationGroupChange']
     },

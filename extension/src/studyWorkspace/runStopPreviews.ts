@@ -1,37 +1,32 @@
 import type * as vscode from 'vscode'
 
-/** One preview tab the editor's debugger opened for a stop. */
-interface NotedStopPreview {
-  readonly sessionId: string
-  /** Whether the stop ledger called a stop of that session Codebook's while the note stood. */
-  isCodebooks: boolean
-}
-
-/** What the window showed when a stop was read, before the editor opened the stop's file. */
-interface WindowAtStop {
+/** One stop of a session, and what the window showed when it was read, before the editor opened the stop's file. The previews and columns opened for it point here, so they share its verdict and no other stop's. */
+interface NotedStop {
   readonly documents: ReadonlySet<string>
   readonly columns: ReadonlySet<symbol | undefined>
+  /** Whether the stop is Codebook's; told once, as the session goes on or ends ({@link RunStopPreviews.settleStop}). */
+  isCodebooks: boolean
 }
 
 /**
  * Remembers the preview tabs, and the columns, the editor's debugger opened for the stops of Codebook's runs, so that a replay can take away the column such a file stands in alone beside the recorded source.
  *
- * A tab is a run's only when nothing speaks for the learner: its file was open nowhere when the stop was read, it is the stop's own paused file, the stop ledger calls a stop of that session Codebook's, and it is still a preview nobody edited or pinned. A column is a run's only when it was not there when the stop was read: the debugger also opens files in an empty column of the learner's. Owned by {@link StudyWorkspace}; its stop tracker ({@link PresentationGuards}) tells it each stop and frame, and its tab listener each change.
+ * A tab is a run's only when nothing speaks for the learner: its file was open nowhere when the stop was read, it is the stop's own paused file, the stop ledger calls that very stop Codebook's, and it is still a preview nobody edited or pinned. A column is a run's only when it was not there when such a stop was read: the debugger also opens files in an empty column of the learner's, and a breakpoint of the learner's opens a column too, in the same session. Owned by {@link StudyWorkspace}; its stop tracker ({@link PresentationGuards}) tells it each stop and frame, and its tab listener each change.
  *
  * @example
  * const previews = new RunStopPreviews(textUriOf, identityOf)
  * previews.noteStop('bash-run', vscode.window.tabGroups.all)
  * previews.noteFrame('bash-run', vscode.window.tabGroups.all, (uri) => uri.path.endsWith('/dw'))
- * previews.confirm(() => true)
+ * previews.settleStop('bash-run', true)
  * previews.isRunColumn(dwColumn) // => true
  */
 export class RunStopPreviews {
-  /** The window at each session's latest stop. */
-  private readonly windowAtStop = new Map<string, WindowAtStop>()
+  /** Each session's stop that has no verdict yet. */
+  private readonly openStops = new Map<string, NotedStop>()
   /** The previews opened for a stop, by document. */
-  private readonly noted = new Map<string, NotedStopPreview>()
-  /** The columns the editor added for those previews. */
-  private readonly addedColumns = new Set<symbol>()
+  private readonly noted = new Map<string, NotedStop>()
+  /** The columns the editor added for a stop. */
+  private readonly addedColumns = new Map<symbol, NotedStop>()
 
   /**
    * @param textUriOf - Names a text tab's document, `undefined` for every other tab; the owner passes it, because only the editor's own class tells such an input.
@@ -49,9 +44,12 @@ export class RunStopPreviews {
    * @example previews.noteStop(session.id, vscode.window.tabGroups.all)
    */
   noteStop(sessionId: string, groups: readonly vscode.TabGroup[]): void {
-    this.windowAtStop.set(sessionId, {
+    // A stop whose end was never reported has no verdict: what it opened is the learner's.
+    this.settleStop(sessionId, false)
+    this.openStops.set(sessionId, {
       documents: this.textTabUris(groups),
       columns: new Set(groups.map(this.identityOf)),
+      isCodebooks: false,
     })
   }
 
@@ -67,33 +65,38 @@ export class RunStopPreviews {
     groups: readonly vscode.TabGroup[],
     isPausedFile: (uri: vscode.Uri) => boolean,
   ): void {
-    const before = this.windowAtStop.get(sessionId)
+    const stop = this.openStops.get(sessionId)
     // A session that stopped before this reader followed it says nothing about what was open.
-    if (!before) return
+    if (!stop) return
     for (const group of groups)
       for (const tab of group.tabs) {
         const uri = this.cleanPreviewUri(tab)
-        if (!uri || before.documents.has(uri.toString()) || !isPausedFile(uri))
+        if (!uri || stop.documents.has(uri.toString()) || !isPausedFile(uri))
           continue
-        this.noted.set(uri.toString(), { sessionId, isCodebooks: false })
+        this.noted.set(uri.toString(), stop)
         const column = this.identityOf(group)
-        if (column && !before.columns.has(column)) this.addedColumns.add(column)
+        if (column && !stop.columns.has(column))
+          this.addedColumns.set(column, stop)
       }
   }
 
   /**
-   * Takes the ledger's word for the notes that wait for it: a run records whose stop it was only after it read the stop's values.
-   * @param isCodebooksStop - Whether a session's latest stop is Codebook's.
-   * @example previews.confirm((sessionId) => codebookStopLedger.isCodebookCausedStop(sessionId))
+   * Takes the ledger's word for a session's stop as the session goes on or ends; a run records whose stop it was only after it read the stop's values, and the word given before is that of the stop before.
+   * What a stop of the learner's opened is forgotten, so a later stop of Codebook's in the same file or column does not claim it.
+   * @param sessionId - The session; one without an open stop changes nothing.
+   * @param isCodebooks - Whether the stop is Codebook's.
+   * @example previews.settleStop(session.id, codebookStopLedger.isCodebookCausedStop(session.id))
    */
-  confirm(isCodebooksStop: (sessionId: string) => boolean): void {
-    for (const note of this.noted.values())
-      note.isCodebooks ||= isCodebooksStop(note.sessionId)
-  }
-
-  /** Drops what was kept for a session that ended; its previews stay noted. @example previews.forgetSession(session.id) */
-  forgetSession(sessionId: string): void {
-    this.windowAtStop.delete(sessionId)
+  settleStop(sessionId: string, isCodebooks: boolean): void {
+    const stop = this.openStops.get(sessionId)
+    if (!stop) return
+    this.openStops.delete(sessionId)
+    stop.isCodebooks = isCodebooks
+    if (isCodebooks) return
+    for (const [uri, notedStop] of this.noted)
+      if (notedStop === stop) this.noted.delete(uri)
+    for (const [column, addingStop] of this.addedColumns)
+      if (addingStop === stop) this.addedColumns.delete(column)
   }
 
   /**
@@ -108,12 +111,12 @@ export class RunStopPreviews {
     for (const uri of [...this.noted.keys()])
       if (!open.has(uri)) this.noted.delete(uri)
     const standing = new Set(groups.map(this.identityOf))
-    for (const column of [...this.addedColumns])
+    for (const column of [...this.addedColumns.keys()])
       if (!standing.has(column)) this.addedColumns.delete(column)
   }
 
   /**
-   * Says whether the editor added a column for a run's stops and only such stops' files stand in it.
+   * Says whether the editor added a column for a run's stop and only such stops' files stand in it.
    * @param group - A group of the window.
    * @returns `true` for such a column; `false` for an empty one, one that was there before the stop, and one with any other tab.
    * @example previews.isRunColumn(dwColumn) // => false once notes.ts stands in it too
@@ -122,7 +125,7 @@ export class RunStopPreviews {
     const column = this.identityOf(group)
     return (
       column !== undefined &&
-      this.addedColumns.has(column) &&
+      this.addedColumns.get(column)?.isCodebooks === true &&
       group.tabs.length > 0 &&
       group.tabs.every((tab) => this.isRunPreview(tab))
     )
