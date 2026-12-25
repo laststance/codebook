@@ -4,7 +4,11 @@ import { test } from 'node:test'
 import { REPLAY_PANEL_CLAIM_KEY } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
+import {
+  readerSeams,
+  recordedReaderHarness,
+  workspaceHarness,
+} from './studyWorkspaceHarness'
 import { addNodeTestRun } from './utils/addNodeTestRun'
 import { startRunOutput } from './utils/startRunOutput'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
@@ -198,6 +202,34 @@ test('a hidden bottom panel is told nothing of a run', async () => {
 
     // Assert
     assert.equal(harness.playbackPanelMessages.length, messagesBefore)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the bottom panel of a reloaded window shows the browser study the window before had selected, with Open article and "Recording not verified in this reader", although nothing is open (seen natively in VS Code); or Open Study Workspace has forgotten that study.
+test('a bottom panel that a reload brought back shows no study of the window before, and Open Study Workspace still opens it', async () => {
+  // Arrange
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    const { studyId } = harness
+    const selectedBefore = harness.reader['selection'].studyId
+    await harness.reader.close()
+    await harness.reader.dispose()
+    const reader = harness.createReader()
+
+    // Act
+    await showPanel(harness)
+    await harness.resolveRestoredObservedMoments()
+    const afterReload = harness.playbackPanelMessages.at(-1)!
+    await reader.open()
+
+    // Assert
+    assert.equal(selectedBefore, studyId)
+    assert.equal(afterReload.model.noStudySelected, true)
+    assert.equal(afterReload.study, undefined)
+    assert.equal(reader['selection'].studyId, studyId)
+    assert.equal(harness.playbackPanelMessages.at(-1)!.study?.id, studyId)
   } finally {
     await harness.close()
   }

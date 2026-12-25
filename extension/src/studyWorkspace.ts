@@ -1785,8 +1785,8 @@ export class StudyWorkspace {
   private controlRefusals = 0
   /** Counts the saved studies and Node test histories the learner chose; a removal reads it to tell a choice made meanwhile from other actions that only take a {@link historyRequest} number. */
   private studyChoices = 0
-  /** What {@link studyChoices} counted as the reader closed; `undefined` before its first Close. A study chosen in the bottom panel since then is shown there ({@link keepsClosedSelection}). */
-  private studyChoicesAtClose?: number
+  /** What {@link studyChoices} counted as the reader closed, and at the window's start, when the reader remembers the study of the window before. A study chosen in the bottom panel since then is shown there ({@link keepsClosedSelection}). */
+  private studyChoicesAtClose = 0
   private repositoryNavigation?: number
   /** Keeps {@link message} on the exact validated Wiki observation until a newer learner choice or reader lifetime retires it. */
   private repositoryObservation?: Pick<
@@ -14057,7 +14057,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says whether the learner closed the reader over a replay or a saved study, which it keeps for its next open; asked by {@link postToReplayViews}.
+   * Says whether a closed reader keeps a replay or a saved study for its next open: the one the learner closed it over, or the one the window before a reload had; asked by {@link postToReplayViews}.
    * @returns `false` for an open reader, once the learner chose a study in the bottom panel after the Close, and for a reader that follows this window's run, whose moments that panel shows also without a Study.
    * @example this.keepsClosedSelection() // => true after Close Study Workspace during a replay
    */
@@ -14065,7 +14065,10 @@ export class StudyWorkspace {
     return (
       !this.opened &&
       this.studyChoicesAtClose === this.studyChoices &&
-      (this.selectedNodeHistory !== undefined || !this.selection.follow)
+      (this.selectedNodeHistory !== undefined ||
+        !this.selection.follow ||
+        // Without a run in this window the reader follows nothing: it chose the newest saved study by itself.
+        !this.currentRecord())
     )
   }
 
