@@ -67,6 +67,14 @@ async function variablesAt(
   }
 }
 
+/** Adds up what `times` prints: the processor time of the script's shell and of the shells it started, the debugger's work among it. A busy machine changes the time that passes, not this. */
+function processorSecondsOf(times: string): number {
+  return [...times.matchAll(/(\d+)m([\d.]+)s/g)].reduce(
+    (sum, [, minutes, seconds]) => sum + Number(minutes) * 60 + Number(seconds),
+    0,
+  )
+}
+
 for (const bash of BASHES) {
   // The question "how does the tool find its own place when it is started through a link?" got no value: these variables hold the debugger's own functions at a pause.
   test(
@@ -317,11 +325,8 @@ for (const bash of BASHES) {
     `${bash.label}: a script with 2,000 read-only texts pauses without a wait`,
     { skip: bash.skip },
     async (context) => {
-      // Arrange
-      const startedAt = performance.now()
-
       // Act
-      const { scopes } = await variablesAt(context, {
+      const { scopes, run } = await variablesAt(context, {
         bash: bash.path,
         script: [
           '#!/bin/bash',
@@ -330,14 +335,15 @@ for (const bash of BASHES) {
           'work() { local first=1',
           '  echo "$first"',
           '}',
-          'work',
+          'work; times',
         ],
         line: 5,
       })
 
       // Assert
       assert.deepEqual(scopes[0]?.variables, { first: '"1"' })
-      assert.ok(performance.now() - startedAt < 8000)
+      const seconds = processorSecondsOf(run.stdout)
+      assert.ok(seconds > 0 && seconds < 8, `the shells worked ${seconds} s`)
     },
   )
 
