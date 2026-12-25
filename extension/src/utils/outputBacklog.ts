@@ -23,6 +23,11 @@ export class OutputBacklog {
     this.hasDropped = true
   }
 
+  /** Whether nothing is kept. @example backlog.isEmpty // => false after push('ready\n') */
+  get isEmpty(): boolean {
+    return this.text === ''
+  }
+
   /** Gives the kept output and forgets it. @returns The text, after a line that says so when some was dropped; empty when there is none. @example backlog.take() // => 'ready\n' */
   take(): string {
     const kept = this.hasDropped ? DROPPED_OUTPUT_LINE + this.text : this.text

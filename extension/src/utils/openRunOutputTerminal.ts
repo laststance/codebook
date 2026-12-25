@@ -236,14 +236,14 @@ interface OpenNodeTestOutputTerminalInput {
  * Called at the run's end for both kinds of terminal ({@link createOpenedRunOutputHandle}, {@link openNodeTestOutputTerminal}).
  * @param terminal - The run's terminal.
  * @param placement - Its place, which names who keeps it.
- * @param close - Closes the terminal and gives its column back; called again it does nothing more.
+ * @param close - Closes the terminal and gives its column back; answers `false` when the editor did not give the terminal up, and is then called again.
  * @returns `true` when the window keeps it; `false` when the run is to close it: it shows nothing, the learner closed it, or nobody keeps it.
  * @example if (leaveOutputToWindow(terminal, placement, close)) return
  */
 function leaveOutputToWindow(
   terminal: RunOutputTerminal,
   placement: OutputTerminalPlacement | undefined,
-  close: () => Promise<void>,
+  close: () => Promise<boolean>,
 ): boolean {
   if (!terminal.showsOutput() || !placement?.keepAfterRun?.(close)) return false
   terminal.outliveRun(() => {
@@ -274,7 +274,10 @@ function createOpenedRunOutputHandle(
     writeText: (text: string): void => activeTerminal.writeText(text),
     isDisposed: (): boolean => terminalDisposed,
     leaveToWindow: (): boolean =>
-      leaveOutputToWindow(activeTerminal, activePlacement, () => close()),
+      leaveOutputToWindow(activeTerminal, activePlacement, async () => {
+        await close()
+        return terminalDisposed
+      }),
     close,
   }
 }
@@ -422,7 +425,7 @@ export function openNodeProcessOutputTerminal(input: {
 
 /**
  * Holds a single best-effort {@link OpenedRunOutputTerminal} for {@link OwnedNodeScriptRun} or {@link OwnedNodeServerRun} so concurrent `onStopped`, `stop()`, and failed `prepare()` paths share one close/release promise.
- * A refused column is asked for again while the run goes on ({@link retryOpen}): the window has no focus while the editor's own confirmation, or a dialog of the system, is up, and a run that began then showed its output nowhere (Cycle 0195, VS Code 1.151.1).
+ * A refused column is asked for again while the run goes on ({@link retryOpen}): the window has no focus while the editor's own confirmation, or a dialog of the system, is up, and a run that began then showed its output nowhere (Cycle 0195, VS Code 1.151.1). What such a run printed before it ended is shown after it too ({@link leaveBacklogToWindow}): a short script ends behind the dialog.
  *
  * @example
  * const slot = new ProcessOutputTerminalSlot()
@@ -439,10 +442,16 @@ export class ProcessOutputTerminalSlot {
   private closed = false
   /** The later attempts that run while no terminal shows the output; `undefined` before a refusal and once they ended. */
   private retrying?: Promise<void>
+  /** Reserves the places of {@link retrying}. */
+  private preparePlace?: PrepareOutputTerminalPlace
   /** Ends the wait of {@link retrying}; {@link close} aborts it. */
   private readonly retryEnd = new AbortController()
   /** What the run printed since the refusal. */
   private readonly backlog = new OutputBacklog(RUN_OUTPUT_BACKLOG_MAX_CHARS)
+  /** Whether the run is over and the window waits for its terminal, whose output no terminal showed yet. */
+  private outlivesRun = false
+  /** Whether this slot itself asks for a place now, which makes room by closing what the window keeps: what waits for that place stays. */
+  private isAskingForPlace = false
 
   /** Reports whether this slot is still idle and eligible to start opening a terminal. */
   private canStartOpen(): boolean {
@@ -479,9 +488,12 @@ export class ProcessOutputTerminalSlot {
   private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
-    if (this.closed) return
+    if (this.closed && !this.outlivesRun) return
     const opened = await openNodeProcessOutputTerminal({
       ...input,
+      // The journal of a run that is over is sealed.
+      record: (type, detail) =>
+        this.closed ? undefined : input.record(type, detail),
       onReleaseStarted: (release) => {
         this.pendingRelease = release
         this.pendingReleaseBudgetSpent = false
@@ -497,6 +509,11 @@ export class ProcessOutputTerminalSlot {
       },
     })
     if (!opened) return
+    if (this.outlivesRun) {
+      opened.writeText(this.backlog.take())
+      if (!opened.leaveToWindow?.()) await opened.close()
+      return
+    }
     if (this.closed) {
       // Hand off to `pendingRelease` without blocking `open()` unboundedly so `close(bound)` bounds the wait; retain `surface` if native disposal threw so a later `close()` retries it.
       const release = opened.close()
@@ -522,6 +539,7 @@ export class ProcessOutputTerminalSlot {
       { preparePlace } = input
     if (this.closed || this.surface) return
     if (!preparePlace || !tellsWindowFocus(window)) return
+    this.preparePlace = preparePlace
     // The slot's end, and a failure of the last attempt, leave the output to the history.
     this.retrying = this.retryOpen(input, window, preparePlace)
       .catch(() => undefined)
@@ -533,7 +551,7 @@ export class ProcessOutputTerminalSlot {
   /**
    * Opens the refused output terminal as soon as the window has the focus; the work of {@link startRetrying}.
    * A refusal in a window that has the focus is the editor's own; after {@link RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT} of them the output is shown beside the tabs that are there, in no column of its own, as a Node test's is.
-   * The attempts end with the slot, which every run closes at its end, and not with the signal of {@link open}: a script's or a server's is its preparation's, and is over long before a learner may come back to the window.
+   * The attempts end with the slot, which every run closes at its end, unless output waits for them ({@link leaveBacklogToWindow}), and not with the signal of {@link open}: a script's or a server's is its preparation's, and is over long before a learner may come back to the window.
    * @param input - What {@link open} was given.
    * @param window - The editor's window, which tells its focus.
    * @param preparePlace - Reserves the place of each attempt.
@@ -548,7 +566,7 @@ export class ProcessOutputTerminalSlot {
   ): Promise<void> {
     const { signal } = this.retryEnd
     let focusedRefusals = window.state.focused ? 1 : 0
-    while (!this.surface && (await untilWindowFocus(window, signal))) {
+    while (this.needsTerminal() && (await untilWindowFocus(window, signal))) {
       await delay(RUN_OUTPUT_RETRY_DELAY_MS, undefined, { signal, ref: false })
       // Another dialog took the focus again meanwhile.
       if (!window.state.focused) continue
@@ -556,11 +574,48 @@ export class ProcessOutputTerminalSlot {
       await this.openAndAttach({
         ...input,
         signal,
-        preparePlace: (placeSignal) => preparePlace(placeSignal, isLastResort),
+        preparePlace: (placeSignal) => {
+          this.isAskingForPlace = true
+          try {
+            return preparePlace(placeSignal, isLastResort)
+          } finally {
+            this.isAskingForPlace = false
+          }
+        },
       })
       if (isLastResort) return
       if (window.state.focused) focusedRefusals += 1
     }
+  }
+
+  /** Says whether {@link retryOpen} still has a terminal to open: for the run that goes on, or for the output it left. */
+  private needsTerminal(): boolean {
+    return this.outlivesRun ? !this.backlog.isEmpty : !this.surface
+  }
+
+  /**
+   * Leaves the output no terminal showed yet to the window at the run's end: the attempts go on, and the terminal stands like every other run's that is over; called by {@link closeWhenReady}.
+   * The window keeps it as one of its outputs, so the next run, a page or a replay ends the attempts as it closes such a terminal.
+   * @returns `true` when the window waits for it; `false` without output, and when nobody keeps it.
+   * @example if (await this.leaveBacklogToWindow()) return
+   */
+  private async leaveBacklogToWindow(): Promise<boolean> {
+    if (!this.retrying || this.backlog.isEmpty) return false
+    // Set before the first wait: an attempt that ends meanwhile shows the output instead of closing its terminal.
+    this.outlivesRun = true
+    // The place beside the tabs only names who keeps the output; the terminal gets its own as the attempts find one.
+    const beside = await this.preparePlace?.(undefined, true).catch(
+      () => undefined,
+    )
+    this.outlivesRun = Boolean(
+      beside?.keepAfterRun?.(async () => {
+        if (this.isAskingForPlace) return false
+        this.retryEnd.abort()
+        await this.retrying
+        return true
+      }),
+    )
+    return this.outlivesRun
   }
 
   /** Writes output text to the terminal if open and not dismissed; while the terminal is still asked for, the text waits for it. */
@@ -573,7 +628,9 @@ export class ProcessOutputTerminalSlot {
   private async closeWhenReady(): Promise<void> {
     const inFlight = this.opening
     if (inFlight) await inFlight.catch(() => undefined)
+    if (await this.leaveBacklogToWindow()) return
     // An attempt under way ends first, so that its terminal closes with the slot.
+    this.retryEnd.abort()
     await this.retrying
     const pendingRelease = this.pendingRelease
     if (pendingRelease) {
@@ -602,10 +659,9 @@ export class ProcessOutputTerminalSlot {
     return this.surface !== undefined && this.surface.isDisposed?.() === false
   }
 
-  /** Ends the slot with its run: nothing opens or prints any more, and output the learner can read stays with the window. Any other terminal is disposed, and the release of its owned empty editor group awaited across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
+  /** Ends the slot with its run: nothing prints any more, output the learner can read stays with the window, and output that waits for a place is left to it ({@link leaveBacklogToWindow}). Any other terminal is disposed, and the release of its owned empty editor group awaited across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
   close(bound?: OutputTerminalCloseBound): Promise<void> {
     this.closed = true
-    this.retryEnd.abort()
     this.closing ??= this.closeWhenReady()
     if (bound && this.hasSpentPendingReleaseBudget()) return Promise.resolve()
     return awaitOptionalBound(this.closing, bound)
@@ -712,8 +768,8 @@ export async function openNodeTestOutputTerminal(
       terminal,
       release: async () => undefined,
       leaveToWindow: () =>
-        leaveOutputToWindow(terminal, beside, () =>
-          Promise.resolve(void safeDisposeTerminal(terminal)),
+        leaveOutputToWindow(terminal, beside, async () =>
+          safeDisposeTerminal(terminal),
         ),
     }
   }
@@ -751,8 +807,10 @@ export async function openNodeTestOutputTerminal(
     terminal: opened,
     release,
     leaveToWindow: () =>
-      leaveOutputToWindow(opened, activePlacement, () =>
-        safeDisposeTerminal(opened) ? release() : Promise.resolve(),
-      ),
+      leaveOutputToWindow(opened, activePlacement, async () => {
+        if (!safeDisposeTerminal(opened)) return false
+        await release()
+        return true
+      }),
   }
 }

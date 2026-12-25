@@ -145,8 +145,76 @@ test('the output still opens when the window gets the focus back after the runâ€
   }
 })
 
-// protects=a terminal of a run that is over opens when the learner comes back to the window.
-test('a run that ended behind a dialog opens no output terminal afterwards', async () => {
+for (const end of [
+  'behind the dialog',
+  'within the half second after the dialog',
+] as const)
+  // protects=a short script's output is shown nowhere: it ended before its terminal could open.
+  test(`the output of a script that ended ${end} still opens in the left column`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    try {
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+      harness.focusMutableDraft('dw', 1)
+      harness.changeWindowFocus(false)
+      const { slot, journal } = await startRunOutput(harness)
+      slot.writeText('rules: 12\n')
+
+      // Act
+      if (end !== 'behind the dialog') harness.changeWindowFocus(true)
+      await slot.close()
+      const terminalsAtEnd = harness.createdTerminals.length
+      harness.changeWindowFocus(true)
+      await untilOutputShows(harness)
+
+      // Assert
+      assert.equal(terminalsAtEnd, 0)
+      assert.equal(harness.groups[0]!.activeTab?.label, OUTPUT)
+      assert.deepEqual(harness.createdTerminals[0]!.output, ['rules: 12\r\n'])
+      // The run's journal is sealed by then.
+      assert.deepEqual(journal, ['node-server.output-surface-unavailable'])
+    } finally {
+      await harness.close()
+    }
+  })
+
+// protects=the output of a run that is over opens beside the next run's, and pushes it into a third column.
+test('output that still waits for its place gives way to the next run', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.focusMutableDraft('dw', 1)
+    harness.changeWindowFocus(false)
+    const first = await startRunOutput(harness)
+    first.slot.writeText('first\n')
+    await first.slot.close()
+
+    // Act
+    harness.changeWindowFocus(true)
+    const { slot } = await startRunOutput(
+      harness,
+      undefined,
+      undefined,
+      '19500002-bash-run',
+    )
+    slot.writeText('second\n')
+    await new Promise((resolve) => setTimeout(resolve, 700))
+
+    // Assert
+    assert.deepEqual(
+      harness.createdTerminals.map(({ output }) => output),
+      [['second\r\n']],
+    )
+    assert.equal(harness.groups.length, 2)
+    await slot.close()
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a terminal without a word opens when the learner comes back to the window.
+test('a run that printed nothing and ended behind a dialog opens no output terminal afterwards', async () => {
   // Arrange
   const harness = await workspaceHarness(false)
   try {

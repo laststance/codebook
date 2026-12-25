@@ -786,7 +786,7 @@ test('OwnedNodeScriptRun streams output into its left editor terminal, handles u
 
 /** Makes a reserved place whose window keeps the output of finished runs, and counts what the window was given and what came back. */
 function placeThatKeepsOutput() {
-  const kept: (() => Promise<void>)[] = []
+  const kept: (() => Promise<boolean>)[] = []
   let releases = 0
   return {
     kept,

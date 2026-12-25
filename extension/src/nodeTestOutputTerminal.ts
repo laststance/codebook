@@ -33,10 +33,10 @@ export interface OutputTerminalPlacement {
   noteTerminalClosed?(): void
   /**
    * Takes over the terminal of a run that is over, so the learner can compare the chat's answer with what the program printed; absent where nobody could close it later (plain-Node tests).
-   * @param close - Closes the terminal and gives its column back; it may be called more than once.
+   * @param close - Closes the terminal and gives its column back; answers whether the terminal is gone, and is called again while it is not.
    * @returns `true` when the terminal stands from now on until the next run or a replay takes the column; `false` when the window is going away, and the run closes the terminal.
    */
-  keepAfterRun?(close: () => Promise<void>): boolean
+  keepAfterRun?(close: () => Promise<boolean>): boolean
 }
 
 /**
