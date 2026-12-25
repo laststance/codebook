@@ -2607,9 +2607,7 @@ export const BASH_SCRIPT_SESSION_NAME_PREFIX = 'codebook bash '
 export const BASH_DEBUG_CONNECTION_LIMIT_BYTES = 8 * 1024 * 1024
 /** How long a connection to the Bash debugger may take to name its run's secret. */
 export const BASH_DEBUG_GREETING_TIMEOUT_MS = 5_000
-/** How long a script told to exit at a pause may take for its `EXIT` trap before `SIGTERM` reaches it. */
-export const BASH_EXIT_TRAP_GRACE_MS = 3_000
-/** How long after the learner or Codebook asked a script to end it is killed. */
+/** How long after the learner or Codebook asked a script to end it is killed; its `EXIT` trap has that time. */
 export const BASH_END_DEADLINE_MS = 5_000
 /** How long Codebook waits after the script's end for output that a process it left behind still holds open. */
 export const BASH_OUTPUT_DRAIN_MS = 1_000

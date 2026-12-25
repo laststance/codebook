@@ -82,7 +82,7 @@ export function bashScriptHelp() {
     ],
     stops: [
       'Put a stop on the line where a command begins. An empty line, a comment, a lone fi, done or bracket, the line that only names a function, a case pattern, a later line of a long command and the text of a here-document hold no stop: the refusal names the line to use.',
-      'Lines inside a `$( … )` that spans several lines hold no stop, because Bash numbers them wrongly. Stop where it begins, or in a function it calls.',
+      'Lines inside a `$( … )` or `<( … )` that spans several lines hold no stop, because Bash numbers them wrongly. Stop where it begins, or in a function it calls.',
       'Each stop pauses once, the first time its line is reached. The stops pause in the order the script runs: read `bashScript.pause.stopIndex`.',
       BASH_STOP_NOT_REACHED_NOTE,
       'Once the script has set a trap handler for a signal or an error (`trap … INT`, `trap … ERR`), it is not paused in a file it sources by a relative name (`. ./lib.sh`), because the handler may have read another file under that name. Stop in the script itself, or explain that file from source.',
@@ -107,7 +107,7 @@ export function bashScriptHelp() {
       '7. Save the explanation (section save), then call `codebook_stop` so the output terminal closes.',
     ],
     stopping:
-      '`codebook_stop` at a pause ends the script there with exit code 143, and its EXIT trap runs; what the trap prints is recorded. A running script gets SIGTERM with everything it started; one that does not end is killed after 5 seconds, and `bashScript.exitTrapNote` then says that nobody knows how far its EXIT trap came. When the learner presses Stop in the debugger, the run reads `stopped` with `stoppedBy: "learner"`: the script was interrupted, so its exit code is no result. If the editor goes away while the script is paused, the script ends too. Programs that the script leaves running in the background get SIGTERM, and SIGKILL 2 seconds later, before the run reads `ended`; when `bashScript.cleanupConfirmed` is false, `bashScript.cleanupUnconfirmable` names the process group that is still there: tell the learner to look for it and end it. Codebook does not see a program the script gave a process group of its own (`set -m`, `setsid`): the learner ends that one.',
+      '`codebook_stop` at a pause ends the script there with exit code 143, and its EXIT trap runs; what the trap prints is recorded. In a subshell, a pipeline, a `<( … )` or a background job it ends the whole script too, not only that part, and in a function that the EXIT trap called, that function finishes first. A running script gets SIGTERM with everything it started; one that does not end is killed after 5 seconds, and `bashScript.exitTrapNote` then says that nobody knows how far its EXIT trap came. When the learner presses Stop in the debugger, the run reads `stopped` with `stoppedBy: "learner"`: the script was interrupted, so its exit code is no result. If the editor goes away while the script is paused, the script ends too. Programs that the script leaves running in the background get SIGTERM, and SIGKILL 2 seconds later, before the run reads `ended`; when `bashScript.cleanupConfirmed` is false, `bashScript.cleanupUnconfirmable` names the process group that is still there: tell the learner to look for it and end it. Codebook does not see a program the script gave a process group of its own (`set -m`, `setsid`): the learner ends that one.',
     save: bashScriptSaveHelp(),
     configurationExample: {
       version: 1,

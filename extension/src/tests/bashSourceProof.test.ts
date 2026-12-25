@@ -604,6 +604,36 @@ for (const bash of BASHES) {
     },
   )
 
+  // Bash 3.2 numbers it by the lines behind the bracket and does not say that a subshell runs it: `[[ -n first ]]` was shown as line 8.
+  test(
+    `${bash.label}: the code of a <( … ) of several lines is not shown as a line behind it`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'while read -r name; do',
+            '  echo "$name"',
+            'done < <(',
+            '  [[ -n first ]] && echo ada',
+            '  echo bob',
+            ')',
+            '[[ -z second ]] || echo end',
+          ],
+        },
+        breakpoints: { 'run.sh': [8] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [['main run.sh:8', '"[[ -z second ]]"']])
+      assert.equal(run.stdout, 'ada\nbob\nend\n')
+      assert.equal(run.console, '')
+    },
+  )
+
   // A read the shell half did not see left the function of one/lib.sh as proof, and the stop showed `two` in the source of `one`.
   for (const [how, command] of [
     ['a command in a variable', '$load ./lib.sh'],

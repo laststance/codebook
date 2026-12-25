@@ -143,7 +143,7 @@ test('lines inside a $( … ) of several lines are refused, and the lines below 
   // Assert
   assert.equal(
     describeBashLine(3, lines?.[2]),
-    'line 3 stands inside the $( … ) of several lines that begins with the command on line 1, where Bash gives wrong line numbers. Use line 1, or a line of a function that is called there',
+    'line 3 stands inside the $( … ) or <( … ) of several lines that begins with the command on line 1, where Bash gives wrong line numbers. Use line 1, or a line of a function that is called there',
   )
   assert.deepEqual(
     lines?.slice(4).map(({ kind }) => kind),

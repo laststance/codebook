@@ -24,6 +24,7 @@ test('a report reads each file at most once, and none when no breakpoint can be 
   const report = (line: number): BashStopReport => ({
     fileReports: [],
     subshell: 0,
+    isScriptShell: true,
     status: '0',
     line,
     command: line === 1 ? 'deep' : 'echo',

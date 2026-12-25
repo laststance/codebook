@@ -129,6 +129,8 @@ test('the README describes a Bash script run, its replay and its limits', async 
     'Step Over, Step Into, Step Out and Continue work at every pause.',
     'your steps end with that subshell, and the script runs on to its next breakpoint',
     "the Debug Console why, also when the step runs on to the script's end",
+    'Stop at a pause in a `$( … )`, a `<( … )`, a pipeline or a background job ends the whole script too, not only that part.',
+    'When you stop inside a function that the `EXIT` trap called, that function finishes first',
     'Pause and commands in the Debug Console answer with a sentence',
     'A script that another one starts as its own process is not paused',
     'sets a `DEBUG`, `RETURN` or `CHLD` trap, turns on `set -x`, or reads `$-`',

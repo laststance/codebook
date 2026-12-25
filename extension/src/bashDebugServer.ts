@@ -420,8 +420,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const command = await fields.next()
-    if (!this.endsInstead(socket))
-      socket.end(`${bashCommandReading(command)}/\n`)
+    // No stop follows any more once the run ends, so what the command reads does not matter.
+    socket.end(`${this.isEnding ? 'never' : bashCommandReading(command)}/\n`)
   }
 
   /** The first contact: Bash is there, and nothing of the script runs before it has the lines. */
@@ -430,7 +430,10 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const version = await fields.next()
-    if (this.endsInstead(socket)) return
+    if (this.isEnding) {
+      socket.end('end/\n')
+      return
+    }
     this.hasContact = true
     this.target.onContact(version)
     this.sendEvent('process', {
@@ -446,7 +449,10 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const file = await readBashFileReport(fields)
-    if (this.endsInstead(socket)) return
+    if (this.isEnding) {
+      socket.end('read 0 |/\n')
+      return
+    }
     const breakpoints: BashBreakpoints = this.requireBreakpoints()
     const number = breakpoints.recordFile(file)
     socket.end(`read ${number} ${breakpoints.lineTable()}/\n`)
@@ -458,8 +464,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const report = await readBashStopReport(fields)
-    if (this.endsInstead(socket)) return
     const shell = new PausedBashShell(socket, fields, report)
+    if (this.isEnding) {
+      await this.endLate(shell)
+      return
+    }
     const breakpoints = this.requireBreakpoints()
     const pause =
       this.hitOf(breakpoints, report) ?? this.stepEndOf(breakpoints, report)
@@ -501,12 +510,6 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private requireBreakpoints(): BashBreakpoints {
     if (!this.breakpoints) throw new Error('Nothing was launched.')
     return this.breakpoints
-  }
-
-  /** Ends a shell that reports after the end was asked for; it never goes on. */
-  private endsInstead(socket: Socket): boolean {
-    if (this.isEnding) socket.end('end/\n')
-    return this.isEnding
   }
 
   /** The breakpoint a report stands for, when it is certain; one that is not is kept until the end. */
@@ -581,7 +584,9 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   private thread(): DebugProtocol.Thread {
-    const depth = this.paused?.shell.report.subshell ?? 0
+    const { isScriptShell = true, subshell = 0 } =
+      this.paused?.shell.report ?? {}
+    const depth = isScriptShell ? 0 : Math.max(subshell, 1)
     const name =
       depth === 0
         ? this.target.scriptName
@@ -659,12 +664,23 @@ export class BashDebugServer implements SpawnedLldbProcess {
       return
     }
     this.script.askToEnd(
-      this.waitingShells.some(({ shell }) => shell.report.subshell === 0),
+      this.waitingShells.some(({ shell }) => shell.report.isScriptShell),
     )
-    for (const paused of this.waitingShells.splice(0)) {
-      const waiting: PausedBashShell = paused.shell
-      waiting.end()
-    }
+    for (const { shell } of this.waitingShells.splice(0))
+      void this.endShell(shell)
+  }
+
+  /** Ends a waiting shell with exit code 143. One in a function that the `EXIT` trap called comes back from it first: an exit there would leave the script's cleanup half done. */
+  private async endShell(shell: PausedBashShell): Promise<void> {
+    if (this.breakpoints?.isInExitTrap(shell.report))
+      await shell.stepOn('out', this.steps.begin(), '|')
+    else shell.end()
+  }
+
+  /** Answers a shell that reports after the end was asked for. Once the signal is out, what still runs is the script's own cleanup, which an exit would cut, or ignores the signal until `SIGKILL`. */
+  private async endLate(shell: PausedBashShell): Promise<void> {
+    if (this.script?.hasBeenSignaled()) await shell.goOn('|')
+    else await this.endShell(shell)
   }
 
   /** Writes one sentence of Codebook's own to the Debug Console. */

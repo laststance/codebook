@@ -4,7 +4,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   BASH_END_DEADLINE_MS,
-  BASH_EXIT_TRAP_GRACE_MS,
   BASH_LEFTOVER_KILL_WAIT_MS,
   BASH_LEFTOVER_TERM_WAIT_MS,
   BASH_OUTPUT_DRAIN_MS,
@@ -53,9 +52,10 @@ function exitCodeOf(
  */
 export class BashScriptProcess {
   private readonly group: ReturnType<typeof watchBuildTree>
-  private readonly timers: NodeJS.Timeout[] = []
+  private deadline?: NodeJS.Timeout
   private wasAskedToEnd = false
   private wasKilled = false
+  private wasSignaled = false
   private isSettled = false
 
   constructor(
@@ -76,17 +76,15 @@ export class BashScriptProcess {
 
   /**
    * Asks the script to end, once; a later call changes nothing.
-   * @param isExitingAtPause - Whether its own shell was told to exit at its pause; its `EXIT` trap then runs undisturbed for {@link BASH_EXIT_TRAP_GRACE_MS} before `SIGTERM`.
+   * @param isExitingAtPause - Whether its own shell was told to exit at its pause. It gets no `SIGTERM` then, which would cut its `EXIT` trap; what else runs is ended after it.
    */
   askToEnd(isExitingAtPause: boolean): void {
     if (this.wasAskedToEnd || this.isSettled) return
     // A script that ended by itself is not interrupted by a late request, unless a job of it still waits at a breakpoint.
     if (this.hasExited() && !this.owner.isPaused()) return
     this.wasAskedToEnd = true
-    if (isExitingAtPause)
-      this.later(BASH_EXIT_TRAP_GRACE_MS, () => this.signal('SIGTERM'))
-    else this.signal('SIGTERM')
-    this.later(BASH_END_DEADLINE_MS, () => this.kill())
+    if (!isExitingAtPause) this.signal('SIGTERM')
+    this.deadline = setTimeout(() => this.kill(), BASH_END_DEADLINE_MS)
   }
 
   /** Ends everything of the script at once. */
@@ -105,8 +103,14 @@ export class BashScriptProcess {
     return this.child.exitCode !== null || this.child.signalCode !== null
   }
 
+  /** Whether the group was sent a signal: what still runs is a trap handler of the script's, or ignores `SIGTERM`. */
+  hasBeenSignaled(): boolean {
+    return this.wasSignaled
+  }
+
   /** Signals the group; a group that is gone, or can no longer be told from another one, gets none. */
   signal(signal: 'SIGTERM' | 'SIGKILL'): void {
+    this.wasSignaled = true
     try {
       this.group.signalTree(signal)
     } catch {
@@ -123,7 +127,7 @@ export class BashScriptProcess {
     const isGroupGone =
       (await this.isGoneAfter('SIGTERM', BASH_LEFTOVER_TERM_WAIT_MS)) ||
       (await this.isGoneAfter('SIGKILL', BASH_LEFTOVER_KILL_WAIT_MS))
-    for (const timer of this.timers) clearTimeout(timer)
+    clearTimeout(this.deadline)
     this.isSettled = true
     const { wasAskedToEnd, wasKilled } = this
     this.owner.onEnd({
@@ -157,9 +161,5 @@ export class BashScriptProcess {
       await delay(EXTENSION_BUILD_TREE_POLL_MS)
     }
     return true
-  }
-
-  private later(delayMs: number, act: () => void): void {
-    this.timers.push(setTimeout(act, delayMs))
   }
 }

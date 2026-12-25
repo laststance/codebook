@@ -23,7 +23,7 @@ const INSIDE: Readonly<
   'here-document':
     'is text of the here-document that the command on line {first} reads. Use line {first}',
   substitution:
-    'stands inside the $( … ) of several lines that begins with the command on line {first}, where Bash gives wrong line numbers. Use line {first}, or a line of a function that is called there',
+    'stands inside the $( … ) or <( … ) of several lines that begins with the command on line {first}, where Bash gives wrong line numbers. Use line {first}, or a line of a function that is called there',
 }
 
 /**

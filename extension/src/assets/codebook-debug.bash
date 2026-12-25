@@ -14,8 +14,8 @@ __codebook_lines='' __codebook_files='' __codebook_handlers='' __codebook_evals=
 # A step the learner asked for: how, its number, and the depth, the subshell and the process it began in; empty without one. __codebook_ready
 # is the number of the step that may end at the command about to run, or 0; __codebook_started says that this shell was started meanwhile.
 __codebook_step=() __codebook_ready=0 __codebook_started=0
-# Which process this shell is, and for which shell that was found out.
-__codebook_pid='' __codebook_pid_key=''
+# Which process this shell is, for which shell that was found out, and whether it is the script's own.
+__codebook_pid='' __codebook_pid_key='' __codebook_is_script=0
 # The command texts Codebook was asked about: they never read a file, may always read one, or do so by the value of a variable. What divides
 # them holds a part of the secret, so no text of the script can hold another one as a part of itself. The debugger's own subshells begin with
 # the one command that is known from the start.
@@ -39,7 +39,8 @@ __codebook_ask() {
 __codebook_report() {
   builtin local -i __codebook_n=0
   builtin local __codebook_argument
-  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "$__codebook_ready" "$__codebook_started" "${BASH_SUBSHELL-0}" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
+  __codebook_find_script
+  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "$__codebook_ready" "$__codebook_started" "${BASH_SUBSHELL-0}" "$__codebook_is_script" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
   builtin printf '%s\0' "${#__codebook_pipe[@]}" "${__codebook_pipe[@]}" >&211
   builtin printf '%s\0' "$#" "$(($# < 256 ? $# : 256))" >&211
   # Not "${@:1:256}": Bash 3.2 joins that into one word when IFS holds no space.
@@ -368,6 +369,16 @@ __codebook_find_pid() {
   [[ -n $__codebook_pid ]] || __codebook_pid=$(builtin exec /bin/sh -c 'echo "$PPID"' 2>/dev/null) || builtin :
 }
 
+# Says in __codebook_is_script whether this is the script's own shell, which ends the script when it exits, or one it started. Bash 3.2 leaves
+# BASH_SUBSHELL at 0 in the shell of a <( ... ), but its process is another one. Without an answer it is not the script's: Codebook then ends the
+# script by a signal, which is never too little.
+__codebook_find_script() {
+  __codebook_is_script=0
+  ((${BASH_SUBSHELL-0} == 0)) || builtin return 0
+  __codebook_find_pid
+  [[ $__codebook_pid != "$$" ]] || __codebook_is_script=1
+}
+
 # Says in __codebook_ready whether the step can end at the command about to run: "into" at any one, "over" at none in a function that was
 # called meanwhile, "out" only behind the function or file it began in. The last two stay in their own shell: one that was started meanwhile
 # (a subshell, a part of a pipeline) forgets the step. BASH_SUBSHELL tells such a one apart, but not <( ... ) in Bash 3.2; the process does.
@@ -389,7 +400,13 @@ __codebook_find_step() {
 # It stands outside the connection's redirections, so the EXIT trap writes where the script writes.
 __codebook_stop_script() {
   builtin trap - DEBUG
-  [[ $__codebook_end == asked ]] || builtin printf 'Codebook ended the script at line %s: its debugger did not answer.\n' "$1" >&2
+  if [[ $__codebook_end != asked ]]; then
+    builtin printf 'Codebook ended the script at line %s: its debugger did not answer.\n' "$1" >&2
+    # A subshell that exits ends only itself. The whole process group gets the signal, as at a stop: Bash runs a trap for it only once the
+    # program it waits for is over.
+    __codebook_find_script
+    [[ $__codebook_is_script == 1 ]] || builtin kill -TERM -- "-$$" || builtin :
+  fi
   builtin exit 143
 }
 
@@ -413,7 +430,7 @@ __codebook_at[1]=${__codebook_at[0]} __codebook_at[2]=$__codebook_line __codeboo
 
 # set -a in the script marks what the texts assign; a program the script starts must not see it.
 __codebook_hide() {
-  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_seen __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_ready __codebook_started __codebook_pid __codebook_pid_key __codebook_never __codebook_always __codebook_by_value
+  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_seen __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_ready __codebook_started __codebook_pid __codebook_pid_key __codebook_is_script __codebook_never __codebook_always __codebook_by_value
 }
 
 # What the trap does at a command it stops for. Its first command keeps what every later command changes.

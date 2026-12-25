@@ -374,7 +374,7 @@ for (const bash of BASHES) {
       ])
       assert.equal(
         run.console,
-        "2 commands of this step could not be shown for certain: the command that ran under this line's number may be another one, because Bash numbers the code of an eval, of a trap handler, and of a $( … ) of several lines by other lines of the script.\n",
+        "2 commands of this step could not be shown for certain: the command that ran under this line's number may be another one, because Bash numbers the code of an eval, of a trap handler, and of a $( … ) or <( … ) of several lines by other lines of the script.\n",
       )
       assert.equal(run.stdout, 'a\nb\nc\nd\n')
     },

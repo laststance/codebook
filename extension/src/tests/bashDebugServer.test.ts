@@ -545,6 +545,52 @@ for (const bash of BASHES) {
     },
   )
 
+  // Only the subshell ended, and the script went on with an empty text, unwatched, while the message said that it had ended.
+  test(
+    `${bash.label} ends the whole script when its debugger went away at a pause in a subshell`,
+    {
+      skip: bash.skip,
+    },
+    async (context) => {
+      // Arrange
+      const script = await folderWith({
+        'run.sh': [
+          '#!/bin/bash',
+          'part() {',
+          '  echo row',
+          '}',
+          'text=$(part)',
+          'touch after-the-end',
+          '',
+        ].join('\n'),
+      })
+      context.after(() => script.dispose())
+      context.mock.method(
+        PausedBashShell.prototype,
+        'goOn',
+        async function (this: PausedBashShell) {
+          Reflect.get(this, 'socket').destroy()
+        },
+      )
+
+      // Act
+      const debugged = await runUnderDebugger({
+        bash: bash.path,
+        folder: script.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+      })
+
+      // Assert
+      assert.equal(existsSync(script.at('after-the-end')), false)
+      assert.equal(debugged.exitCode, 143)
+      assert.equal(
+        debugged.stderr,
+        'Codebook ended the script at line 3: its debugger did not answer.\n',
+      )
+    },
+  )
+
   // Without its debugger the script would run to its end with no pause, and with all its effects.
   test(
     `${bash.label} runs nothing of the script when it cannot reach the debugger`,

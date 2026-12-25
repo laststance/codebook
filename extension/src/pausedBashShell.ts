@@ -16,8 +16,10 @@ export type BashStopReport = {
   step: number
   /** Whether that step was asked for in another shell, which started this one meanwhile: a subshell, a part of a pipeline, a background job. */
   isStartedMeanwhile: boolean
-  /** How many subshells deep it runs; 0 is the script's own shell. */
+  /** `BASH_SUBSHELL`: how many subshells deep Bash says it runs. Bash 3.2 does not count the shell of a `<( … )`. */
   subshell: number
+  /** Whether it is the script's own shell, which ends the script when it exits, not one the script started. */
+  isScriptShell: boolean
   /** `$?` before the line. */
   status: string
   /** `LINENO`; 0 when the script unset it. */
@@ -209,6 +211,7 @@ export async function readBashStopReport(
   const step = await fields.count()
   const isStartedMeanwhile = (await fields.count()) === 1
   const subshell = await fields.count()
+  const isScriptShell = (await fields.count()) === 1
   const status = await fields.next()
   const line = await fields.count()
   const command = await fields.next()
@@ -231,6 +234,7 @@ export async function readBashStopReport(
     step,
     isStartedMeanwhile,
     subshell,
+    isScriptShell,
     status,
     line,
     command,

@@ -11,7 +11,7 @@ const DOUBTS: Readonly<Record<BashStopDoubt, string>> = {
   'read-unseen':
     'Codebook has no file that is proven to be the one Bash read under this name (it may have been gone right after the read), so it cannot say which text ran',
   'other-command':
-    "the command that ran under this line's number may be another one, because Bash numbers the code of an eval, of a trap handler, and of a $( … ) of several lines by other lines of the script",
+    "the command that ran under this line's number may be another one, because Bash numbers the code of an eval, of a trap handler, and of a $( … ) or <( … ) of several lines by other lines of the script",
 }
 
 /**

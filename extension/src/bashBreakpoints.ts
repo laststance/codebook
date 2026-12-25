@@ -83,13 +83,13 @@ class FilesNow {
   }
 }
 
-/** Whether Bash can number other code by the lines of a file: that of an `eval`, of a trap handler, and of a `$( … )` of several lines. */
+/** Whether Bash can number other code by the lines of a file: that of an `eval`, of a trap handler, and of a `$( … )` or `<( … )` of several lines. */
 function mayRepeatLines({
   hasEvaluated,
   mayRunHandlers,
-  subshell,
+  isScriptShell,
 }: BashStopReport): boolean {
-  return hasEvaluated || mayRunHandlers || subshell > 0
+  return hasEvaluated || mayRunHandlers || !isScriptShell
 }
 
 /** Whether the `EXIT` trap holds the very command. Bash runs the trap's text under the number of the line the script ended on. */
@@ -292,6 +292,29 @@ export class BashBreakpoints {
     return this.beginsFunction(path, report.line, top.name)
       ? undefined
       : { doubt: 'other-command' }
+  }
+
+  /**
+   * Says whether a shell runs a function that the script's `EXIT` trap has called.
+   * Called by {@link BashDebugServer} for a shell that is to end: the function may be the script's own cleanup.
+   * @param report - What the shell reported.
+   * @returns `false` also for a trap that calls no function: Bash does not tell its commands from the script's.
+   * @example breakpoints.isInExitTrap(report) // => true, in the `clean` of `trap clean EXIT`
+   */
+  isInExitTrap(report: BashStopReport): boolean {
+    const { exitHandler = '', frames } = report
+    return frames.slice(1).some((caller, index) => {
+      const called = frames[index]?.name ?? ''
+      const file = this.fileOf(report, caller)
+      const row =
+        'doubt' in file
+          ? undefined
+          : this.sourceOf(file.path)?.rows[caller.line - 1]
+      // Bash names a line that does not call the function.
+      return (
+        namesFunction(exitHandler, called) && !namesFunction(row ?? '', called)
+      )
+    })
   }
 
   /** Whether the body of a function begins on a line: beside its name, or on the next row with text. */
