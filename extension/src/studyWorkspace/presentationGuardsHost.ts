@@ -107,6 +107,7 @@ export interface PresentationGuardsHost {
   readonly isStopHandOverDue: StudyWorkspace['isStopHandOverDue']
   readonly repositoryLayoutRestored: StudyWorkspace['repositoryLayoutRestored']
   presentationConfirmed: StudyWorkspace['presentationConfirmed']
+  readonly assertPreviewsKept: StudyWorkspace['assertPreviewsKept']
   readonly closeLeftoverTabs: StudyWorkspace['closeLeftoverTabs']
   readonly errors: StudyWorkspace['errors']
   sourceDerivedGroup: StudyWorkspace['sourceDerivedGroup']
@@ -403,6 +404,8 @@ export function createPresentationGuardsHost(
     set presentationConfirmed(value) {
       workspace['presentationConfirmed'] = value
     },
+    assertPreviewsKept: (...args): Promise<void> =>
+      workspace['assertPreviewsKept'](...args),
     closeLeftoverTabs: (...args) => workspace['closeLeftoverTabs'](...args),
     get errors() {
       return workspace['errors']

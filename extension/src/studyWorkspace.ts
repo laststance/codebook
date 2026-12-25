@@ -979,6 +979,19 @@ const UNNOTED_EDITOR_COMMANDS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Names the file an editor tab stands for, to aim an editor command at that tab; asked by {@link StudyWorkspace.keepablePreviews}.
+ * Text files, images and other custom editors, and notebooks carry their file as `uri`; a comparison holds two files, and a page (Welcome, Settings) or another extension's panel none.
+ * @param input - The tab's input as the editor gives it.
+ * @returns The file, or `undefined` for a tab without one of its own.
+ * @example fileOfTabInput(tab.input)?.path // => '/repo/logo.png' for an image opened by one click
+ */
+function fileOfTabInput(input: unknown): vscode.Uri | undefined {
+  if (typeof input !== 'object' || input === null || !('uri' in input))
+    return undefined
+  return input.uri instanceof vscode.Uri ? input.uri : undefined
+}
+
+/**
  * Names the state of the current run for the panes, whose controls follow it; asked by {@link StudyWorkspace.message}.
  * @param record - The current run, if any.
  * @param live - What the service says of it.
@@ -2836,18 +2849,12 @@ export class StudyWorkspace {
   /** Forwards to {@link PresentationGuards.capturePresentationFocus}, where this member's body moved (Cycle 0094 task 13). */
   private capturePresentationFocus(
     activatedByClose: vscode.Tab | undefined,
-    placesPaneInFocusedGroup?: Parameters<
-      PresentationGuards['capturePresentationFocus']
-    >[1],
   ): (
     signal?: AbortSignal,
     assertSourceFocus?: () => void,
     placedSourceStays?: boolean,
   ) => Promise<void> {
-    return this.presentationGuards.capturePresentationFocus(
-      activatedByClose,
-      placesPaneInFocusedGroup,
-    )
+    return this.presentationGuards.capturePresentationFocus(activatedByClose)
   }
 
   /**
@@ -4165,16 +4172,9 @@ export class StudyWorkspace {
         this.untoldPreparationKeyboard = undefined
         const opening = !this.opened
         if (opening) {
-          // Found before the open creates any pane, so the refusal leaves the window as it was.
-          const unkept = this.unkeptPreview()
-          if (unkept)
-            throw new StudyError(
-              'PRESENTATION_UNAVAILABLE',
-              foreignPreviewObstacle(
-                this.editorTabName(unkept.tab),
-                unkept.group.viewColumn,
-              ),
-            )
+          // Decided before the open creates any pane, so a refusal leaves the window as it was.
+          await this.assertPreviewsKept(signal)
+          assertCurrent()
           await this.open(signal, 'presentation', false, requester === 'agent')
         }
         assertCurrent()
@@ -5617,8 +5617,8 @@ export class StudyWorkspace {
   }
 
   /**
-   * Finds the preview tab a presentation change is refused for: a moved pane takes the preview place of its destination group, and Codebook cannot keep this tab open for the learner. Called by {@link performPresentation} before a closed reader is opened, so that the refusal is answered before any pane exists, and by {@link placePresentation} before it moves a pane.
-   * @returns The first preview tab that is neither a Codebook pane nor an unedited text tab (which {@link placePresentation} keeps by pinning it), with its group; `undefined` when there is none.
+   * Finds the preview tab a presentation change is refused for: a moved pane takes the preview place of its destination group, and Codebook cannot keep this tab open for the learner. Called by {@link assertPreviewsKept}.
+   * @returns The first preview tab that {@link keepPreviewTabs} did not keep and {@link placePresentation} cannot pin (neither a Codebook pane nor an unedited text tab), with its group; `undefined` when there is none.
    * @example
    * ```ts
    * const unkept = this.unkeptPreview()
@@ -5638,6 +5638,25 @@ export class StudyWorkspace {
             'codebook.studyContext',
           ) &&
           !(tab.input instanceof vscode.TabInputText && !tab.isDirty),
+      )
+  }
+
+  /**
+   * Keeps the window's preview tabs ({@link keepPreviewTabs}) and refuses a presentation change for one that stays a preview; called before that change closes, opens or moves anything: by the selection that closes an earlier session's leftovers, {@link performPresentation} and {@link placePresentation}.
+   * @param signal - The change's cancellation.
+   * @throws A `PRESENTATION_UNAVAILABLE` {@link StudyError} that names the tab ({@link foreignPreviewObstacle}).
+   * @example await this.assertPreviewsKept(signal)
+   */
+  private async assertPreviewsKept(signal: AbortSignal): Promise<void> {
+    await this.keepPreviewTabs(signal, 'all')
+    const unkept = this.unkeptPreview()
+    if (unkept)
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        foreignPreviewObstacle(
+          this.editorTabName(unkept.tab),
+          unkept.group.viewColumn,
+        ),
       )
   }
 
@@ -5789,22 +5808,15 @@ export class StudyWorkspace {
       )
       const selections = source?.selections,
         restoreReadingPosition = retainEditorReadingPosition(source)
-      // Unedited text previews are kept by pinning them in place; an edited or non-text preview stays learner-owned and refuses the move.
+      // Pinning replaces Cursor's group and tab objects, so every preview is kept before any tab or group reference is kept below.
+      await this.assertPreviewsKept(signal)
+      // A preview the editor did not keep is pinned below when it is unedited text; any other one refused the move.
       const ownedKinds = ['codebook.scopedBrowser', 'codebook.studyContext']
       const isOwnedPreview = (tab: vscode.Tab) =>
         tab.input instanceof vscode.TabInputWebview &&
         isCodebookPaneViewType(tab.input.viewType, ...ownedKinds)
       const isKeptPreview = (tab: vscode.Tab) =>
         tab.input instanceof vscode.TabInputText && !tab.isDirty
-      const unkept = this.unkeptPreview()
-      if (unkept)
-        throw new StudyError(
-          'PRESENTATION_UNAVAILABLE',
-          foreignPreviewObstacle(
-            this.editorTabName(unkept.tab),
-            unkept.group.viewColumn,
-          ),
-        )
       // A moved pane replaces the preview tab of its destination group, so the refusal names that tab, its group and how to clear it: the shared obstacle text, or, for a preview the next attempt pins by itself, only that it was left alone.
       const refusePreview = (
         tab: vscode.Tab,
@@ -5826,8 +5838,6 @@ export class StudyWorkspace {
         this.yieldFocusToLearner()
         throw refusePreview(foreignPreview.tab, foreignPreview.group, true)
       }
-      // Pinning replaces Cursor's group and tab objects, so a run's stop-file preview is pinned before any tab or group reference is kept below.
-      await this.keepRunOwnedPreviews(signal)
       // A debugger stop opens a cited workspace file as a clean preview and a learner's single click opens any file as one; both are kept by pinning instead of refusing the selection.
       const preparedPreviews: {
         uri: vscode.Uri
@@ -7679,8 +7689,7 @@ export class StudyWorkspace {
         (currentRecord && !currentRecord.stopped),
       )
     // A browser recording and a selected or opening test replay share the summary composition (Cycle 0051, DS-A): the Learning summary stands in the chat's place and the Study pane closes.
-    const summaryComposition =
-      this.browserReplayShown() || this.testReplayHoldsComposition()
+    const summaryComposition = this.showsReplay()
     const compositionChanged =
       liveComposition !== this.liveComposition ||
       summaryComposition !== this.summaryComposition
@@ -13890,6 +13899,15 @@ export class StudyWorkspace {
   }
 
   /**
+   * Says whether a replay of either family is shown or opens; asked where only that decides: the composition an open enters, the preview tabs a replay leaves alone, the ended output it takes the place of, and whose the restored bottom panel is.
+   * @returns `true` for a browser replay ({@link browserReplayShown}) and for a selected or opening test replay.
+   * @example this.showsReplay() // => false once the next run left the replay
+   */
+  private showsReplay(): boolean {
+    return this.browserReplayShown() || this.testReplayHoldsComposition()
+  }
+
+  /**
    * Names the replay family the summary composition shows, which the Study views read for their page (Cycle 0051, DS-A); the one place the family is decided, read by {@link publish}.
    * @returns `browser` while a browser recording is active or reloading, `test` for a selected or opening test replay, `undefined` outside the summary composition and while the reader leaves a replay.
    * @example this.shownReplayFamily() // => 'test' while a test replay holds the composition
@@ -15679,6 +15697,8 @@ export class StudyWorkspace {
     // The preparation's own focus return gives the tab a leftover proof took the keyboard from its keyboard back, and so does the caller that owns the final return; any other end gives it back here (row 646).
     let owedChatReturn = cancelEntryFocusReturn ? undefined : chatReturn
     try {
+      // The debugger's file would take the place of a preview beside the Application.
+      if (placesStopFileDestination) await this.keepPreviewsForPanes(signal)
       // A first acquisition cannot register beside an earlier host's leftover pane.
       if (!this.app && this.deadPaneTabs().length)
         await this.retirePreviousApplicationPanes(signal)
@@ -15709,6 +15729,8 @@ export class StudyWorkspace {
         await restoreFocus?.({ proofKeptKeyboard, forAgentRun })
         return existing
       }
+      // The new column is made beside the first one, where a preview refuses the focus it needs.
+      await this.keepPreviewsForPanes(signal)
       const preparation = await this.withLayout(
         signal,
         async (lifetime, assertCurrent) =>
@@ -16471,6 +16493,9 @@ export class StudyWorkspace {
   ): Promise<OutputTerminalPlacement> {
     const { assertCurrent } = queued
     this.assertFocusedForOutputTerminal()
+    // The debugger's file would take the place of a preview beside the output.
+    await this.keepPreviewsForPanes(signal)
+    assertCurrent()
     // Capture focus return before readMainEditorGrid or unlock borrows main-editor focus from Cursor's Agent chat.
     const returnFocus = this.captureApplicationPreparationReturn(
       undefined,
@@ -19612,7 +19637,7 @@ export class StudyWorkspace {
       restoreFocus:
         focusedPanel || cancelEntryFocusReturn || chatReturn
           ? undefined
-          : this.capturePresentationFocus(undefined, false),
+          : this.capturePresentationFocus(undefined),
       knowsLearnersPlace: this.knowsLearnersPlace(focusedPanel),
       // Cursor 3.27.22 names a group of the main editor while its Agent chat input has the keyboard (N62 probe), so no foreign tab is remembered for that chat.
       chatPartHadKeyboard:
@@ -25825,10 +25850,10 @@ export class StudyWorkspace {
   }
 
   /**
-   * Lists the canonical paths of the files of every stop the window's runs declared; read by {@link keepRunOwnedPreviews} and by the paused-file watch of a repository run's lease ({@link presentation}).
+   * Lists the canonical paths of the files of every stop the window's runs declared; read by the paused-file watch of a repository run's lease ({@link presentation}).
    * The set is read anew at each call, because a run declares its stops when its configuration resolves, after its lease exists.
    * @param toPath - How each path is written; canonical by default, `(path) => path` to open the files.
-   * @param runId - Limits the read to the run with this id (a lease's own stops); omitted, every run of the window counts ({@link keepRunOwnedPreviews}).
+   * @param runId - Limits the read to the run with this id (a lease's own stops); omitted, every run of the window counts.
    * @returns The stop files; empty when the window has no single workspace folder or no run declared a stop.
    * @example this.declaredRunStopFiles().has(canonicalFsPath(fsPath)) // => true for src/index.tsx of a run that stops there
    */
@@ -25857,57 +25882,143 @@ export class StudyWorkspace {
   }
 
   /**
-   * Pins the clean source previews that this window's own runs made the native debugger open, so Cursor's main editor can report focus again before a layout read borrows it.
-   *
-   * Why it exists: a debugger stop opens the run's cited file as a preview tab, and Cursor reports no primary focus beside a preview, so the next Study placement ended in a foreign-preview refusal for a tab the learner never opened. Called at the start of {@link readMainEditorGrid} and by {@link placePresentation} before it collects the prepared previews (that call comes first because pinning rebuilds Cursor's group objects, so the collected tabs must be read after it). A preview of any other file is the learner's and stays untouched (it still refuses), and so does an edited one. Only a preview that is already the front tab of its group is pinned: showing a document also makes it the group's active tab, so pinning a run preview that stands behind a learner's tab would bring it in front of what the learner sees; that one is left as it is and the later foreign-preview refusal names it. The pins are awaited one after the other, so right before each one the group (found again by its column) is read anew and the pin is skipped unless that group still shows the same clean preview in front: a learner who switched or closed the tab, or moved it away, meanwhile keeps their choice.
-   * @param signal - The placement's cancellation.
-   * @returns Once every such front preview is a kept tab; a tab the editor cannot pin (its show was refused) or that the learner changed meanwhile stays as it is and the later foreign-preview refusal names a remaining preview.
-   * @throws The signal's reason or the editor's error when the placement was cancelled during a pin; a refused pin is no error.
-   * @example await this.keepRunOwnedPreviews(signal) // login-form.tsx, opened by the run's stop, is no longer a preview
+   * Keeps every preview tab before Codebook brings something beside them that would take their place: a pane, or the file a run's debugger opens at a stop; called by {@link runApplicationPreparation} and {@link reserveOutputTerminalPlace} for a run, and by {@link readMainEditorGrid} before it borrows the main editor's focus.
+   * Beside a run's output nothing is left to keep: the learner's tabs were kept as the output came, and a preview since then is a stop's file, which the next stop replaces.
+   * @param signal - The caller's cancellation.
+   * @throws What {@link keepPreviewTabs} throws.
+   * @example await this.keepPreviewsForPanes(signal) // logo.png, opened by one click, survives the first stop
    */
-  private async keepRunOwnedPreviews(
+  private async keepPreviewsForPanes(
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    // The files of every stop the window's runs declared; a run's debugger opens only these.
-    const runSourceFiles = this.declaredRunStopFiles()
-    if (!runSourceFiles.size) return
-    const ownedPreviews = vscode.window.tabGroups.all
-      .flatMap((group) => group.tabs.map((tab) => ({ group, tab })))
-      .filter(
-        ({ group, tab }) =>
-          // Same read of the groups: a background preview would be brought to the front by showing it.
-          group.activeTab === tab &&
-          tab.isPreview &&
-          !tab.isDirty &&
-          tab.input instanceof vscode.TabInputText &&
-          runSourceFiles.has(canonicalFsPath(tab.input.uri.fsPath)),
-      )
-    for (const { group, tab } of ownedPreviews) {
+    if (!this.activeOwnedOutputTerminalGroupForStudy())
+      await this.keepPreviewTabs(signal, 'all')
+  }
+
+  /**
+   * Keeps the window's preview tabs open where they stand, so no pane replaces one and none is asked about: a file opened by one click, an image, or a file an earlier run's debugger left. Called by {@link assertPreviewsKept} and {@link keepPreviewsForPanes}, and for a run's stop files at the start of {@link readMainEditorGrid}.
+   * Why it exists: Cursor reports no primary focus beside a preview, and a moved pane takes a preview's place, so the Study refused and the chat had to ask the learner to double-click or close an ordinary tab (seen natively).
+   * The tabs are kept one after the other, and each is read again before its turn: a learner who closed it or brought another tab in front of it meanwhile keeps their choice.
+   * @param signal - The caller's cancellation.
+   * @param which - `'run stops'` keeps only the unedited files in front that a run of this window declared as stops, as a measurement that moves nothing leaves the learner's previews as they are.
+   * @returns Once the tabs are kept; one the editor did not keep stays a preview, which the caller's own check names.
+   * @throws The signal's reason or the editor's error when the caller was cancelled meanwhile; a refused step is no error.
+   * @example await this.keepPreviewTabs(signal, 'all') // login-form.tsx, opened by one click, is no longer a preview
+   */
+  private async keepPreviewTabs(
+    signal: AbortSignal | undefined,
+    which: 'all' | 'run stops',
+  ): Promise<void> {
+    const listed =
+      which === 'all' ? this.keepablePreviews() : this.runStopPreviewsInFront()
+    for (const preview of listed) {
       signal?.throwIfAborted()
-      if (!(tab.input instanceof vscode.TabInputText)) continue
-      const uri = tab.input.uri
-      // An earlier pin was awaited: the learner may have changed this group meanwhile, and Cursor builds every group and tab object anew at a tab change, so the group is read again by its column.
-      const standing = vscode.window.tabGroups.all.find(
-        (candidate) => candidate.viewColumn === group.viewColumn,
-      )?.activeTab
-      if (!(
-        standing?.input instanceof vscode.TabInputText &&
-        standing.isPreview &&
-        !standing.isDirty &&
-        standing.input.uri.toString() === uri.toString()
-      ))
-        continue
+      // Cursor builds every group and tab object anew at a tab change, so the tab is found again by its column, its name and its place.
+      const isStanding = this.keepablePreviews().some(
+        ({ group, tab, isFront }) =>
+          group.viewColumn === preview.group.viewColumn &&
+          tab.label === preview.tab.label &&
+          isFront === preview.isFront,
+      )
+      if (!isStanding) continue
       try {
-        await this.showTextDocumentNoted(uri, {
-          viewColumn: group.viewColumn,
-          preserveFocus: true,
-          preview: false,
-        })
+        await this.keepPreviewTab(preview)
       } catch (error) {
-        // A cancelled placement ends here; any other refusal leaves this tab a preview, which the foreign-preview refusal names later.
         if (signal?.aborted) throw error
       }
     }
+  }
+
+  /**
+   * Lists the previews a run's own debugger opened and nobody edited; asked by {@link keepPreviewTabs} for a plain measurement.
+   * @returns Those of {@link keepablePreviews} that stand in front and show a file the window's runs declared as a stop.
+   * @example this.runStopPreviewsInFront().map(({ tab }) => tab.label) // => ['login-form.tsx']
+   */
+  private runStopPreviewsInFront(): ReturnType<
+    StudyWorkspace['keepablePreviews']
+  > {
+    const runSourceFiles = this.declaredRunStopFiles()
+    if (!runSourceFiles.size) return []
+    return this.keepablePreviews().filter(
+      ({ tab, uri, isFront }) =>
+        isFront &&
+        !tab.isDirty &&
+        tab.input instanceof vscode.TabInputText &&
+        uri !== undefined &&
+        runSourceFiles.has(canonicalFsPath(uri.fsPath)),
+    )
+  }
+
+  /**
+   * Keeps one preview tab; the step of {@link keepPreviewTabs}.
+   * An unedited file in front of its group is shown again as a kept tab. Every other tab is kept by the editor's own Keep Editor, which, given a tab's file, acts on that tab in its group, also behind another tab: its title loses the italics, and no focus, order or text changes (read in VS Code 1.151.1, Cursor 3.36.6, Devin Desktop 1.149.1 and Antigravity 2.10.0). Without a file the command acts on the tab in front of the active group.
+   * @param preview - The tab, as {@link keepablePreviews} lists it.
+   * @throws The editor's refusal.
+   * @example await this.keepPreviewTab(preview)
+   */
+  private async keepPreviewTab({
+    group,
+    tab,
+    uri,
+    isFront,
+  }: ReturnType<StudyWorkspace['keepablePreviews']>[number]): Promise<void> {
+    if (
+      uri &&
+      isFront &&
+      !tab.isDirty &&
+      tab.input instanceof vscode.TabInputText
+    ) {
+      await this.showTextDocumentNoted(uri, {
+        viewColumn: group.viewColumn,
+        preserveFocus: true,
+        preview: false,
+      })
+      return
+    }
+    await this.executeEditorCommand(
+      'workbench.action.keepEditor',
+      ...(uri ? [uri] : []),
+    )
+  }
+
+  /**
+   * Lists the preview tabs that {@link keepPreviewTabs} can keep.
+   * @returns Each with its group, its file (`undefined` for a page without one, listed only in front of the active group) and whether it is in front. Not listed: Codebook's own panes and captured sources, and the files of an ended run's stops in a column of their own while a replay opens, which takes that column ({@link closeRunPreviewColumn}).
+   * @example this.keepablePreviews().map(({ tab }) => tab.label) // => ['login-form.tsx']
+   */
+  private keepablePreviews(): {
+    group: vscode.TabGroup
+    tab: vscode.Tab
+    uri: vscode.Uri | undefined
+    isFront: boolean
+  }[] {
+    const opensReplay = this.showsReplay()
+    return vscode.window.tabGroups.all
+      .filter(
+        (group) => !opensReplay || !this.runStopPreviews.isRunColumn(group),
+      )
+      .flatMap((group) =>
+        group.tabs
+          .filter(
+            (tab) =>
+              tab.isPreview &&
+              !this.isCodebookPaneInput(tab.input) &&
+              !this.isCapturedSourceInput(tab.input),
+          )
+          .map((tab) => ({
+            group,
+            tab,
+            uri: fileOfTabInput(tab.input),
+            isFront: group.activeTab === tab,
+          })),
+      )
+      .filter(
+        ({ group, uri, isFront }) =>
+          uri !== undefined ||
+          (isFront &&
+            group.viewColumn ===
+              vscode.window.tabGroups.activeTabGroup.viewColumn),
+      )
   }
 
   /**
@@ -25933,7 +26044,7 @@ export class StudyWorkspace {
       mainGroupCount: number,
     ) => Promise<void> = async () => {}
     // A preview the run's own debugger opened would keep Cursor from reporting main-editor focus; keep it before anything is measured.
-    await this.keepRunOwnedPreviews(signal)
+    await this.keepPreviewTabs(signal, 'run stops')
     const assertInitial = this.retainPresentationPlacement(
       'readMainEditorGrid/assertInitial',
     )
@@ -26006,6 +26117,9 @@ export class StudyWorkspace {
       !retainedMainFocus &&
       !this.isActiveTextEditorInFrontOfGroup(count)
     ) {
+      // Cursor reports no focus of the main editor beside any preview, so the learner's are kept before the focus is borrowed.
+      await this.keepPreviewsForPanes(signal)
+      assertCurrent()
       const panel = this.app?.active
         ? this.app
         : this.contextPanel?.active

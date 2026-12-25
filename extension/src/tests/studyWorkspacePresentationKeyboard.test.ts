@@ -503,7 +503,7 @@ for (const replacesGroupObjects of [false, true])
 
 for (const reader of ['closed', 'open'] as const)
   // Value: protects=the refusal for a preview tab that would be replaced by a placed pane naming that tab and the step that clears it, also when that tab itself has the focus; fails_when=a focused image preview is answered with a refusal that names no tab, or the selection moves panes over it; why_new=Cycle 0045 NF-26: the tab was named only while a text editor had the focus (the refusal read "Focus a Codebook pane or text editor before selecting a presentation; the current foreign editor cannot be restored safely."); seam=addOpaqueTab, focusOpaqueTab
-  test(`a selection refused while an image preview has the focus names that tab and how to clear it, on ${reader === 'closed' ? 'a closed' : 'an open'} reader`, async () => {
+  test(`a selection refused while an image preview the editor does not keep has the focus names that tab and how to clear it, on ${reader === 'closed' ? 'a closed' : 'an open'} reader`, async () => {
     // Arrange: the learner single-clicked an image, which the editor shows as a preview tab in the first column, and it has the focus.
     const harness = await workspaceHarness(false)
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
@@ -512,6 +512,7 @@ for (const reader of ['closed', 'open'] as const)
       else await harness.reader.attach(harness.service)
       const image = harness.addOpaqueTab('logo.png', 1)
       image.isPreview = true
+      harness.rejectsKeepEditor()
       harness.focusOpaqueTab(image)
       const state = harness.reader.presentationState(),
         commands = [...harness.commands],
@@ -536,7 +537,10 @@ for (const reader of ['closed', 'open'] as const)
         harness.groups.flatMap((group) => group.tabs),
         tabsBefore,
       )
-      assert.deepEqual(harness.commands, commands)
+      assert.deepEqual(harness.commands, [
+        ...commands,
+        'workbench.action.keepEditor',
+      ])
       assert.deepEqual(harness.panelReveals(), reveals)
       assert.equal(harness.reader.presentationState().mode, 'study-workspace')
       assert.equal(harness.presentationPreferences.size, 0)

@@ -150,8 +150,8 @@ for (const gesture of ['navigation-command', 'click'] as const)
     }
   })
 
-// protects=OCR-M5 (Cycle 0062 review): a repository run's Application preparation beside a focused preview that is no text editor (an image opened by one click) places the pane in its own group and leaves the preview open as a preview, as an extension run's does (task 1); fails_when=the preparation refuses with the foreign-preview sentence, or the pane replaces the preview; no_claim=the editor's own preview replacement
-test('a repository run’s App preparation beside a focused image preview places the pane in its own group and keeps the preview', async () => {
+// protects=OCR-M5 (Cycle 0062 review): a repository run's Application preparation beside a focused preview that is no text editor (an image opened by one click) places the pane in its own group and keeps the image open, as an extension run's does (task 1); fails_when=the preparation refuses with the foreign-preview sentence, the pane replaces the image, or it stays a preview, whose place the editor gives to the file of the run's first stop
+test('a repository run’s App preparation beside a focused image preview places the pane in its own group and keeps the image open', async () => {
   // Arrange
   const harness = await workspaceHarness(false)
   await harness.reader.attach(harness.service)
@@ -170,7 +170,7 @@ test('a repository run’s App preparation beside a focused image preview places
     )
     // Assert
     assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
-    assert.equal(image.isPreview, true)
+    assert.equal(image.isPreview, false)
     assert.equal(
       harness.groups.find((group) => group.tabs.includes(image))?.viewColumn,
       2,

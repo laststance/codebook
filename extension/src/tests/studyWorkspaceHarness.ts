@@ -376,6 +376,13 @@ export async function workspaceHarness(
     constructor(readonly viewType: string) {}
   }
   class TabInputUnknown {}
+  /** The input of a custom editor's tab, as an image opened by one click has it: its file and the editor that shows it. */
+  class TabInputCustom {
+    constructor(
+      readonly uri: Uri,
+      readonly viewType: string,
+    ) {}
+  }
   /** VS Code's input of a chat editor tab (Chat: Open Chat in Editor): a class without properties, which the extension host exports as `vscode.TabInputChat` while the API's typings do not name it (1.140.0 `extensionHostProcess.js` 173:38462, 163:116170, 295:178349). */
   class TabInputChat {}
   /** The input of a terminal in the editor area (Terminal: Create Terminal in Editor Area), which both editors type as `TabInputTerminal`. */
@@ -1320,8 +1327,8 @@ export async function workspaceHarness(
   let closeEmptyGroupsOnMove = false
   /** Whether the editor's Keep Open command leaves a webview tab a preview, as a host that reports the kept webview late or never; see `keepEditorLeavesWebviewPreviews`. */
   let keepEditorLeavesWebviewPreviewsFlag = false
-  /** Whether the editor's Keep Open command rejects, as a command the editor refuses; see `rejectsKeepEditor`. */
-  let rejectsKeepEditorFlag = false
+  /** How many times the editor's Keep Open command still rejects, as a command the editor refuses; see `rejectsKeepEditor`. */
+  let keepEditorRejections = 0
   /** Whether the group a pane's move left empty goes {@link MOVED_PANE_GROUP_REMOVAL_DELAY_MS} after the move instead of with it; see `removeGroupLeftByPanelMoveLater`. */
   let removesGroupLeftByMoveLater = false
   /** Whether a pane's move is reported as its tab opening in the new group first and closing in the old group after that; see `reportsPaneMoveAsOpenThenClose`. */
@@ -4821,6 +4828,7 @@ export async function workspaceHarness(
       CodeLens,
       Uri,
       TabInputText,
+      TabInputCustom,
       TabInputTextDiff,
       TabInputWebview,
       TabInputChat,
@@ -5097,17 +5105,34 @@ export async function workspaceHarness(
             setGroupLock(activeTabGroup, false)
             return
           }
-          if (name === 'workbench.action.keepEditor' && rejectsKeepEditorFlag)
-            throw new Error('Injected Keep Open failure')
           if (
             name === 'workbench.action.keepEditor' &&
-            activeTabGroup.activeTab &&
-            !(
-              keepEditorLeavesWebviewPreviewsFlag &&
-              activeTabGroup.activeTab.input instanceof TabInputWebview
+            keepEditorRejections > 0
+          ) {
+            keepEditorRejections -= 1
+            throw new Error('Injected Keep Open failure')
+          }
+          if (name === 'workbench.action.keepEditor') {
+            // Given a file, the editor keeps the tab that shows it, in whatever group and also behind another tab; without one, or when no tab shows it, the active tab (VS Code 1.151.1 and Cursor 3.36.6, `resolveCommandsContext`).
+            const file = layout instanceof Uri ? layout.toString() : undefined
+            const kept =
+              groups
+                .flatMap((group) => group.tabs)
+                .find(
+                  ({ input }) =>
+                    file !== undefined &&
+                    'uri' in input &&
+                    input.uri.toString() === file,
+                ) ?? activeTabGroup.activeTab
+            if (
+              kept &&
+              !(
+                keepEditorLeavesWebviewPreviewsFlag &&
+                kept.input instanceof TabInputWebview
+              )
             )
-          )
-            activeTabGroup.activeTab.isPreview = false
+              kept.isPreview = false
+          }
           // The learner's Close Editor closes the tab the focused group shows, as a close request for that tab does.
           if (
             name === 'workbench.action.closeActiveEditor' &&
@@ -7498,11 +7523,12 @@ export async function workspaceHarness(
       keepEditorLeavesWebviewPreviewsFlag = true
     },
     /**
-     * Makes the editor's Keep Open command reject, as an editor that refuses the command for the focused tab.
+     * Makes the editor's Keep Open command reject, as an editor that refuses the command for a tab.
+     * @param times - How many of the next commands reject; left out, all of them.
      * @example harness.rejectsKeepEditor()
      */
-    rejectsKeepEditor(): void {
-      rejectsKeepEditorFlag = true
+    rejectsKeepEditor(times = Number.POSITIVE_INFINITY): void {
+      keepEditorRejections = times
     },
     /**
      * Makes the fake editor remove the group a pane's move left empty after the move, which is reported at once, instead of with the move: while the next layout read is pending, or by itself {@link MOVED_PANE_GROUP_REMOVAL_DELAY_MS} after the move when no read comes, as VS Code 1.140.0 did with the earlier window's leftover after the Application's move into its own group in C58 round 1d (the group events at +571 ms of the Return, during the layout read issued at +564 and answered at +611; Cycle 0046 row 658). Only in the model of `closeEmptyGroupsAfterPanelMove`.
@@ -9592,13 +9618,21 @@ export async function workspaceHarness(
      * Opens a learner's non-text preview tab (an image or a custom editor) in a group, as the tab the group shows; the editor keeps it with its own `workbench.action.keepEditor` while that group has the focus.
      * @param label - The tab's title.
      * @param column - The view column of the group.
-     * @param isFront - Whether the tab is the one the group shows; a preview behind another tab cannot be kept by the command.
+     * @param isFront - Whether the tab is the one the group shows; a preview behind another tab cannot be kept by the command unless it names its file.
+     * @param path - The absolute path of the image, which the editor gives with the tab; left out, a page without a file, as Welcome is.
      * @returns The tab.
      * @example const image = harness.addNonTextPreview('diagram.png', 1)
      */
-    addNonTextPreview(label: string, column: number, isFront = true) {
+    addNonTextPreview(
+      label: string,
+      column: number,
+      isFront = true,
+      path?: string,
+    ) {
       const tab: Tab = {
-        input: new TabInputUnknown(),
+        input: path
+          ? new TabInputCustom(Uri.file(path), 'imagePreview.previewEditor')
+          : new TabInputUnknown(),
         label,
         isPreview: true,
         isDirty: false,

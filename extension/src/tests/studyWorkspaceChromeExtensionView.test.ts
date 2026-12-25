@@ -819,8 +819,8 @@ test('an extension run started from Cursor\u2019s Agent chat with an empty first
   }
 })
 
-// protects=D1 (Cycle 0062 task 1): an extension run started while the learner's focused tab is a preview that is no text editor (an image opened by one click) opens its Application view in its own group and leaves that tab open as a preview; fails_when=the lease refuses with "A destination group contains a foreign preview: …" although the pane goes into a new group and never replaces the tab; no_claim=the native editor's own preview replacement
-test('an extension run started beside a focused image preview opens its Application view and leaves the preview open', async () => {
+// protects=D1 (Cycle 0062 task 1): an extension run started while the learner's focused tab is a preview that is no text editor (an image opened by one click) opens its Application view in its own group and keeps that tab open; fails_when=the lease refuses with "A destination group contains a foreign preview: …" although the pane goes into a new group, or the tab stays a preview, whose place the editor gives to the file of the run's first stop
+test('an extension run started beside a focused image preview opens its Application view and keeps the image open', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -832,7 +832,7 @@ test('an extension run started beside a focused image preview opens its Applicat
     const view = await openView(harness, 'image-preview-run-1')
     // Assert
     assert.ok(harness.reader['app'])
-    assert.equal(image.isPreview, true)
+    assert.equal(image.isPreview, false)
     assert.equal(
       harness.groups.some((group) => group.tabs.includes(image)),
       true,

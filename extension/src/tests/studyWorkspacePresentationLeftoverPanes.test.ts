@@ -1218,13 +1218,14 @@ test('a closed reader opens when closing its focused dead Study pane leaves a no
 })
 
 // Value: protects=a selection refused for the focused tab changes nothing in the window; fails_when=the dead panes and leftover captured-source tabs are closed before the refusal is decided; why_new=Cycle 0044 0037-F5: the refusal test beside a dead pane asserted the refusal and the focused page only (since Cycle 0045 cause 7 the refusal is the one for a focused preview tab; a kept non-text page is admitted); seam=leaveDeadCodebookPane, restoreLeftoverCapturedSource
-test('a selection refused for a focused preview tab that is no text editor closes neither the dead pane nor the leftover captured-source tab of an earlier session', async () => {
+test('a selection refused for a focused preview tab the editor does not keep closes neither the dead pane nor the leftover captured-source tab of an earlier session', async () => {
   // Arrange: the editor's Settings page has focus in column 1 as a preview tab, beside an inactive leftover captured source; the old host's Study pane is the only tab of column 3.
   const harness = await workspaceHarness(false)
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}, {}] })
   try {
     await harness.reader.attach(harness.service)
     harness.useOpaquePrimary('settings')!.isPreview = true
+    harness.rejectsKeepEditor()
     const leftover = harness.restoreLeftoverCapturedSource({ active: false }),
       deadStudy = harness.leaveDeadCodebookPane('codebook.studyContext', 3)
     const state = harness.reader.presentationState(),

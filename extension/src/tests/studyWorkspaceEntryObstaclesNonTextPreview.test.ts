@@ -35,7 +35,12 @@ for (const scenario of [
         groupCount === 1 && preview.isPreview
           ? false
           : hasMainEditorFocus(groupCount)
-      harness.answerWarningDialogs(async () => 'Keep Tab Open')
+      // The editor keeps the tab only at the learner's own choice.
+      harness.rejectsKeepEditor()
+      harness.answerWarningDialogs(async () => {
+        harness.rejectsKeepEditor(0)
+        return 'Keep Tab Open'
+      })
       let openAttempts = 0
       const openRecording = harness.reader.openRecording.bind(harness.reader)
       harness.reader.openRecording = (studyId: string): Promise<void> => {
@@ -207,13 +212,14 @@ test('a test replay Open replay refused for a non-text preview that cannot be ke
   }
 })
 
-test('a presentation selection refused for a learner preview names that tab, its group and how to clear it', async () => {
+test('a presentation selection refused for a preview the editor does not keep names that tab, its group and how to clear it', async () => {
   // Arrange
   const harness = await workspaceHarness(false)
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
   try {
     await harness.reader.open()
-    // An unedited text preview is pinned and the selection goes on (0036-N02); one with unsaved edits cannot be pinned for the learner and still refuses.
+    // Every preview is kept and the selection goes on; only one the editor refuses to keep stops it.
+    harness.rejectsKeepEditor()
     const learnerPreview = harness.addTextPreview(
       join(harness.directory, 'learner-notes.ts'),
       1,
