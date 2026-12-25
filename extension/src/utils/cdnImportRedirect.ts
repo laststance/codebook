@@ -3,6 +3,7 @@ import type { Protocol } from 'devtools-protocol'
 import { STATIC_PAGE_CACHE_CONTROL, STATIC_PAGE_CDN_HOSTS } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
 
+import { HeldPageRequests } from './heldPageRequests'
 import { matchCdnPackageUrl } from './matchCdnPackageUrl'
 import type {
   PackedFileAbsenceCause,
@@ -33,11 +34,18 @@ type CdnImportRedirectOptions = Readonly<{
  * await redirect.disable() // when the run ends, before the browser closes
  */
 export class CdnImportRedirect {
-  private isEnabled = false
+  private readonly held: HeldPageRequests
   private continuedCount = 0
   private fulfilledCount = 0
 
-  constructor(private readonly options: CdnImportRedirectOptions) {}
+  constructor(private readonly options: CdnImportRedirectOptions) {
+    this.held = new HeldPageRequests({
+      cdp: options.cdp,
+      label: 'cdn-redirect',
+      answer: (event) => this.answer(event),
+      record: options.record,
+    })
+  }
 
   /**
    * Starts the interception: subscribes to the paused-request event, then enables `Fetch` for the two CDN forms of the package.
@@ -45,20 +53,13 @@ export class CdnImportRedirect {
    * @example await redirect.enable()
    */
   async enable(): Promise<void> {
-    const { cdp, packageName } = this.options
-    await cdp.subscribe(['Fetch.requestPaused'])
-    cdp.on('Fetch.requestPaused', (event) => {
-      this.answer(event).catch((error: unknown) =>
-        this.options.record('cdn-redirect.failed', { cause: String(error) }),
-      )
-    })
-    this.isEnabled = true
-    await cdp.request('Fetch.enable', {
-      patterns: STATIC_PAGE_CDN_HOSTS.map((host) => ({
+    const { packageName } = this.options
+    await this.held.enable(
+      STATIC_PAGE_CDN_HOSTS.map((host) => ({
         urlPattern: `https://${host.host}${host.prefix}${packageName}@*`,
-        requestStage: 'Request' as const,
+        requestStage: 'Request',
       })),
-    })
+    )
     this.options.record('cdn-redirect.enabled', { package: packageName })
   }
 
@@ -68,16 +69,7 @@ export class CdnImportRedirect {
    * @example await redirect.disable()
    */
   async disable(): Promise<void> {
-    if (!this.isEnabled) return
-    this.isEnabled = false
-    try {
-      await this.options.cdp.request('Fetch.disable', undefined)
-    } catch (error) {
-      // A session that is already gone has no interception left to end.
-      this.options.record('cdn-redirect.disable-failed', {
-        cause: String(error),
-      })
-    }
+    if (!(await this.held.disable())) return
     this.options.record('cdn-redirect.disabled', {
       fulfilled: this.fulfilledCount,
       continued: this.continuedCount,
@@ -94,13 +86,6 @@ export class CdnImportRedirect {
   ): Promise<void> {
     const { cdp, packageName, files, onPathAbsent } = this.options
     const { requestId } = event
-    if (!this.isEnabled) {
-      // A request paused in the gap before Fetch.disable took effect would hang: let it through unchanged, best effort.
-      await cdp
-        .request('Fetch.continueRequest', { requestId })
-        .catch(() => undefined)
-      return
-    }
     const match = matchCdnPackageUrl(event.request.url, packageName)
     if (match === undefined || event.request.method !== 'GET') {
       this.continuedCount++

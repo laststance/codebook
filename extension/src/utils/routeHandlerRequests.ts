@@ -7,16 +7,23 @@ import { operationWindowOf } from './operationWindowOf'
 import { routeHandlerPathMatches } from './routeHandlerPathMatches'
 
 /** One kept request: what the correlation needs and never a header or body. */
-type TrackedRouteHandlerRequest = {
+export type TrackedRouteHandlerRequest = {
   id: string
   method: string
   pathname: string
   /** The pathname plus the query string, as the browser sent it: how an API-route pause names its request (E-2). */
   target: string
+  /** The URL as the browser sent it, for the run's masks; it never leaves the run. */
+  url: URL
   window: number
   startedAtMs: number
   /** Wall time of the request's start in epoch milliseconds: the browser's own `wallTime` when the event carried one, else the wall time Codebook received the event. */
   wallTimeMs: number
+}
+
+/** The id of a later hop of a redirected request, which Chrome reports under the first one's id. @example hopIdOf('7', 'GET', '/a') // => '7 GET /a' */
+function hopIdOf(requestId: string, method: string, target: string): string {
+  return `${requestId} ${method} ${target}`
 }
 
 /**
@@ -90,7 +97,7 @@ export class RouteHandlerRequests {
     // Chrome reports each redirect hop under the request's id: the same method and target (path plus query) is the same hop, another one is a hop of its own.
     if (first?.method === method && first.target === target) return
     const id = first
-      ? `${event.requestId} ${method} ${target}`
+      ? hopIdOf(event.requestId, method, target)
       : event.requestId
     if (this.requests.has(id)) return
     const wallTimeMs =
@@ -102,6 +109,7 @@ export class RouteHandlerRequests {
       method,
       pathname: parsed.pathname,
       target,
+      url: parsed,
       window: operationWindowOf(this.dispatchedAtMs, window, wallTimeMs),
       startedAtMs: nowMs,
       wallTimeMs: wallTimeMs ?? Date.now(),
@@ -111,6 +119,27 @@ export class RouteHandlerRequests {
       const oldest = this.requests.keys().next().value
       if (oldest !== undefined) this.requests.delete(oldest)
     }
+  }
+
+  /**
+   * Finds the kept record of one request the browser names, or of one hop of it.
+   * Called when the page's request is stamped ({@link PageRequestStamps}).
+   * @param event - The request's id, method and URL.
+   * @returns The record; `undefined` for a request that was not kept or was dropped since.
+   * @example tracker.find({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/todos' })?.window // => 2
+   */
+  find(event: {
+    requestId: string
+    method: string
+    url: string
+  }): TrackedRouteHandlerRequest | undefined {
+    const { pathname, search } = new URL(event.url)
+    const method = event.method.toUpperCase()
+    const target = `${pathname}${search}`
+    const first = this.requests.get(event.requestId)
+    return first?.method === method && first.target === target
+      ? first
+      : this.requests.get(hopIdOf(event.requestId, method, target))
   }
 
   /**

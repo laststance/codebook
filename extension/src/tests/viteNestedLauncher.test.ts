@@ -32,7 +32,7 @@ async function put(root: string, path: string, text: string): Promise<void> {
 /**
  * Stages a repository whose Vite is hoisted to its root (the stub package) and an app below it with its own `dev` script, `.env` and stub behavior, then starts the launcher from the app folder as the Vite adapter does for a nested run.
  * @param context - The test, which removes the repository and closes the server.
- * @param options - The app's `dev` script, stub behavior and extra files (app-relative).
+ * @param options - The app's `dev` script, stub behavior and extra files (app-relative); `rootFiles` are further files of the repository root, and `inspectServer` starts a run with a server stop.
  * @returns The folders, the started server and the pieces a test reads.
  */
 async function startNestedVite(
@@ -41,9 +41,13 @@ async function startNestedVite(
     dev: string
     behavior: StubViteBehavior
     files?: Record<string, string>
+    rootFiles?: Record<string, string>
+    inspectServer?: boolean
   },
 ) {
   const repository = await createViteRepository(context)
+  for (const [name, text] of Object.entries(options.rootFiles ?? {}))
+    await put(repository.root, name, text)
   const appFolder = join(repository.root, APP)
   await put(
     appFolder,
@@ -65,7 +69,7 @@ async function startNestedVite(
     vitePackage: await resolveVitePackage(repository.root, APP),
     node: process.execPath,
     record: () => undefined,
-    inspectServer: false,
+    inspectServer: options.inspectServer ?? false,
     signal: controller.signal,
     alive: () => controller.signal.throwIfAborted(),
     assertPortFree: async () => undefined,
@@ -124,6 +128,53 @@ test('a value in the app folders .env is masked in the output of the nested serv
   const output = run.app().outputTail()
   assert.equal(output.includes('appenvsecret1'), false)
   assert.match(output, /connecting with \[masked\] now/)
+})
+
+// Protects from: a password that the server code of a nested app reads from the repository root's `.env` (SvelteKit's `kit.env.dir`, a `dotenv` call) standing in a pause and its replay, because Vite's own env folder is the app's.
+test("a value of the repository root's .env is masked in a nested app's run with a server stop, and a mode name stays readable", async (context) => {
+  // Arrange
+  const port = await freePort()
+  // Act
+  const run = await startNestedVite(context, {
+    dev: 'vite',
+    behavior: { port, logLines: ['connecting with rootenvsecret1 now'] },
+    rootFiles: {
+      '.env': 'DATABASE_PASSWORD=rootenvsecret1\nNODE_ENV=development\n',
+    },
+    inspectServer: true,
+  })
+  // Assert
+  const value = 'rootenvsecret1 in development'
+  assert.deepEqual(
+    [run.started.maskText(value), run.started.maskModuleText(value)],
+    ['[masked] in development', '[masked] in development'],
+  )
+  assert.match(run.app().outputTail(), /connecting with \[masked\] now/)
+})
+
+// Protects from: a password of the root's `.env.staging`, which the server code reads because the script says `--mode staging`, standing in a pause while the one in `.env` is hidden.
+test("the values of the root's env files of the script's own mode are masked too, beside those of development", async (context) => {
+  // Arrange
+  const port = await freePort()
+  // Act
+  const run = await startNestedVite(context, {
+    dev: 'vite --mode staging',
+    behavior: { port },
+    rootFiles: {
+      '.env.staging': 'DATABASE_PASSWORD=stagingsecret1\n',
+      '.env.staging.local':
+        'DATABASE_URL=db://${DATABASE_PASSWORD}/notes\nTOKEN=stagingsecret2\n',
+      '.env.development': 'DATABASE_PASSWORD=developsecret1\n',
+    },
+    inspectServer: true,
+  })
+  // Assert
+  assert.equal(
+    run.started.maskText(
+      'db://stagingsecret1/notes, stagingsecret1, stagingsecret2, developsecret1',
+    ),
+    '[masked], [masked], [masked], [masked]',
+  )
 })
 
 // protects=decision D8: a timestamp file another app wrote into the shared hoisted node_modules/.vite-temp during the run survives the run's end when the app has no node_modules of its own; fails_when=cleanup deletes every new matching file of the nearest node_modules, so another app's temp file is lost; no_claim=Vite's own removal of its temp file after loading a config

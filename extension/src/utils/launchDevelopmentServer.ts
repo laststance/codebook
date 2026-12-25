@@ -46,7 +46,11 @@ import {
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import { signalProcessGroup } from './signalProcessGroup'
 import { verifyCustomHtmlEntry } from './verifyCustomHtmlEntry'
-import { verifyServerInspectorOwnership } from './verifyServerInspectorOwnership'
+import { verifyNodeTestInspectorOwnership } from './verifyNodeTestInspectorOwnership'
+import {
+  readInspectorThreadIdentity,
+  verifyServerInspectorOwnership,
+} from './verifyServerInspectorOwnership'
 
 /** What differs between the development servers one launch serves: the process to run, and how its messages and output are handled. Next uses none of it; the Vite launcher uses all of it. */
 export type DevelopmentLaunchSpec = {
@@ -408,6 +412,22 @@ export function launchDevelopmentServer(
           )
       }
       assertRunning()
+      // A launcher Codebook wrote (Vite's) is the process itself: it carries no worker marker, unlike Next's server.
+      if (spec) {
+        const owner = await verifyNodeTestInspectorOwnership(
+          inspector,
+          target,
+          child.pid!,
+          signal,
+          assertRunning,
+        )
+        const thread = await readInspectorThreadIdentity(
+          inspector,
+          signal,
+          assertRunning,
+        )
+        return { ...owner, ...thread }
+      }
       return verifyServerInspectorOwnership(
         inspector,
         target,

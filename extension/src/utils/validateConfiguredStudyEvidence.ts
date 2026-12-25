@@ -9,6 +9,7 @@ import {
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
+  VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
@@ -18,6 +19,7 @@ import { assertObservationFormatFields } from './assertObservationFormatFields'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
+import { declaresViteServerStop } from './declaresViteServerStop'
 import {
   assertNoFormat28FieldsBelow28,
   mayHoldFormat28Fields,
@@ -167,20 +169,36 @@ function assertObservationFactsAndInterpretations(
   )
 }
 
+/**
+ * Refuses a study whose format and configuration do not belong together: format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
+ * Called by {@link validateConfiguredStudyEvidence}.
+ * @throws When the study holds such a declaration under another format, or the format without the declaration.
+ * @example assertFormatOfDeclaration(study) // throws for a format 29 study with a server stop of a Vite dev server
+ */
+function assertFormatOfDeclaration(
+  study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
+): void {
+  const hasViteServerStop = declaresViteServerStop(study.configuration)
+  if ((study.version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
+    throw new Error(
+      'Only a study of format 30 keeps a server stop of a Vite dev server.',
+    )
+  if (
+    (study.version === DEV_SERVER_STUDY_VERSION) !==
+    (declaresDevServer(study.configuration) && !hasViteServerStop)
+  )
+    throw new Error('Only a study of format 29 keeps a devServer.')
+}
+
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
   workspaceKey: string,
 ): void {
   const configuration = study.configuration
-  // Format 29 is written exactly for a configuration that declares `devServer`, whatever else the study holds.
-  if (
-    (study.version === DEV_SERVER_STUDY_VERSION) !==
-    declaresDevServer(configuration)
-  )
-    throw new Error('Only a study of format 29 keeps a devServer.')
+  assertFormatOfDeclaration(study)
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Formats 28 and 29 are judged by their base format; format 28 holds any configuration version, formats 7 to 27 and 29 hold version 3 only.
+  // Formats 28 to 30 are judged by their base format; format 28 holds any configuration version, formats 7 to 27, 29 and 30 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(

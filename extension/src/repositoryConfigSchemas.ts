@@ -12,6 +12,7 @@ import {
   REPOSITORY_BROWSER_ADAPTERS,
   REPOSITORY_OPERATION_LIMIT,
   VITE_API_SERVER_MINIMUM_API,
+  VITE_SERVER_STOP_MINIMUM_API,
   SIGN_IN_PATH_LIMIT,
   BOOK_MAX_ANCHORS,
   BOOK_TITLE_LIMIT_CHARS,
@@ -647,6 +648,47 @@ function validateApiServerStops(
 }
 
 /**
+ * Refuses the rules of a stop in server code the Vite dev server runs in its own process (API 1.67), which a field schema cannot state: it follows an operation (`afterOperation` 1 or more), lies in a JavaScript or TypeScript file, and is not declared beside `library`.
+ * Called by {@link validateOperations}; does nothing for another adapter, for a run with `apiServer` ({@link validateApiServerStops}) and for a run of browser stops only.
+ * @param configuration - A parsed version 3 configuration.
+ * @param context - The refinement context that receives one issue per violation, each naming its field.
+ * @example validateViteServerStops({ adapter: 'vite-dev', participant: 'server', afterOperation: 0, … }, context) // adds an issue at ['afterOperation']
+ */
+function validateViteServerStops(
+  configuration: z.infer<typeof operationsConfigurationShape>,
+  context: z.RefinementCtx,
+): void {
+  if (configuration.adapter !== 'vite-dev' || configuration.apiServer) return
+  const serverStops = declaredStopLocations(configuration).filter(
+    (stop) => stop.participant === 'server',
+  )
+  if (serverStops.length > 0 && configuration.library !== undefined)
+    context.addIssue({
+      code: 'custom',
+      path: ['library'],
+      message:
+        'A server stop and library cannot be declared on one vite-dev run: the page and the server would run two copies of the library. Declare the library run with browser stops, or the server stop without library.',
+    })
+  for (const stop of serverStops) {
+    if (stop.afterOperation === 0)
+      context.addIssue({
+        code: 'custom',
+        path: stop.afterOperationPath,
+        message: `afterOperation 0 is declared at configuration.${stop.afterOperationPath.join('.')}, but a server stop of a vite-dev run needs an operation: the server render of the entry page is not paused (API ${VITE_SERVER_STOP_MINIMUM_API}). Declare the operation whose request runs the line, for example a click on a link that loads its data from the server, and afterOperation 1 or more.`,
+      })
+    if (!JAVASCRIPT_OR_TYPESCRIPT_FILE.test(stop.file))
+      context.addIssue({
+        code: 'custom',
+        path: stop.sourcePath,
+        message: `A server stop of a vite-dev run lies in a JavaScript or TypeScript file; ${stop.file} is declared at configuration.${stop.sourcePath.join('.')}. Declare participant "browser" for a stop in a component's page code, or stop in the server module it calls.`,
+      })
+  }
+}
+
+/** The files a server stop of a `vite-dev` run can lie in: a component's server render is not paused, and no other file is code the server runs. */
+const JAVASCRIPT_OR_TYPESCRIPT_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i
+
+/**
  * Refuses a press whose `key` is outside the grammar, and a press that is not the last operation and declares no `after`.
  * Called by {@link validateOperations}; the issues sit at `operations[i].key` and `operations[i].after`, and each message stands alone (the path is the issue's `path`).
  * @param configuration - A parsed version 3 configuration.
@@ -791,6 +833,7 @@ function validateOperations(
       path: [],
     })
   else validateApiServer(configuration, context)
+  validateViteServerStops(configuration, context)
   validateReverseProxy(configuration, context)
   validateDevServer(configuration, context)
   const titles = new Set<string>()
@@ -943,7 +986,7 @@ const EXPO_API_ROUTE_FILE = /\+api\.(?:[cm]?[jt]s|[jt]sx)$/
 
 /**
  * Names the API that first accepts `apiServer` under an adapter.
- * Called by {@link apiServerWayOutOf} and {@link validateApiServerStops}.
+ * Called by {@link serverStopWayOutOf} and {@link validateApiServerStops}.
  * @param adapter - `expo-web-dev` or any other adapter that declares `apiServer`.
  * @returns "1.37" for `expo-web-dev`, "1.38" otherwise (`vite-dev`).
  * @example apiServerMinimumApiOf('vite-dev') // => '1.38'
@@ -955,22 +998,24 @@ function apiServerMinimumApiOf(adapter: string): string {
 }
 
 /**
- * Words the way out of a server participant refusal: the adapters that can start the app's own API name `apiServer` and the API that first accepts it.
+ * Words the way out of a server participant refusal: `expo-web-dev` can start the app's own API (`apiServer`), and a `vite-dev` run pauses server code from version 3 on.
  * Called by {@link refuseBrowserOnlyServerParticipants}.
  * @param adapter - The configuration's adapter.
- * @param version - The configuration's version; only version 3 accepts `apiServer`.
- * @returns A sentence starting with a space, or an empty string for an adapter with no API server or a configuration version that refuses `apiServer`.
- * @example apiServerWayOutOf('vite-dev', 3) // => " To pause in the app's own Node API, declare apiServer (API 1.38)."
+ * @param version - The configuration's version; only version 3 accepts either.
+ * @returns A sentence starting with a space, or an empty string for an adapter with no server stop at all, or an Expo configuration of a version that refuses `apiServer`.
+ * @example serverStopWayOutOf('expo-web-dev', 3) // => " To pause in the app's own Node API, declare apiServer (API 1.37)."
  */
-function apiServerWayOutOf(adapter: string, version: number): string {
+function serverStopWayOutOf(adapter: string, version: number): string {
+  if (adapter === 'vite-dev')
+    return ` A version 3 configuration pauses server code the Vite dev server runs (API ${VITE_SERVER_STOP_MINIMUM_API}).`
   // Only a version 3 configuration accepts apiServer; a version 2 one refuses the key, so the sentence would point at a dead end.
-  if (version !== OPERATIONS_CONFIG_VERSION) return ''
-  if (adapter !== 'expo-web-dev' && adapter !== 'vite-dev') return ''
+  if (version !== OPERATIONS_CONFIG_VERSION || adapter !== 'expo-web-dev')
+    return ''
   return ` To pause in the app's own Node API, declare apiServer (API ${apiServerMinimumApiOf(adapter)}).`
 }
 
 /**
- * Refuses a server participant under `adapter: "vite-dev"`, `"react-scripts-dev"` or `"expo-web-dev"`, which seal and debug browser modules only, and a stop in an Expo Router API route (`+api.ts`) under `"expo-web-dev"`, which is server code.
+ * Refuses a server participant under `adapter: "react-scripts-dev"`, `"static-page"` or `"expo-web-dev"` (without `apiServer`), which seal and debug browser modules only, and under `"vite-dev"` before version 3, and a stop in an Expo Router API route (`+api.ts`) under `"expo-web-dev"`, which is server code.
  * Called by {@link validateInspections} for both configuration versions, so the public schema, not a later start, rejects it.
  * @param configuration - A parsed configuration of either version.
  * @param context - The refinement context that receives one issue per server participant.
@@ -995,10 +1040,15 @@ function refuseBrowserOnlyServerParticipants(
       participant: stop.participant,
     })),
   ]
-  // An expo-web-dev (API 1.37) or vite-dev (API 1.38) run that declares apiServer starts the app's own Node API, so a server stop is accepted there.
+  // A version 3 vite-dev run pauses server code the dev server runs in its own process (API 1.67); its rules are validateViteServerStops's.
+  if (
+    configuration.version === OPERATIONS_CONFIG_VERSION &&
+    configuration.adapter === 'vite-dev'
+  )
+    return
+  // An expo-web-dev run that declares apiServer (API 1.37) starts the app's own Node API, so a server stop is accepted there.
   const hasApiServer =
-    (configuration.adapter === 'expo-web-dev' ||
-      configuration.adapter === 'vite-dev') &&
+    configuration.adapter === 'expo-web-dev' &&
     'apiServer' in configuration &&
     configuration.apiServer !== undefined
   for (const { path, participant } of declared)
@@ -1006,7 +1056,7 @@ function refuseBrowserOnlyServerParticipants(
       context.addIssue({
         code: 'custom',
         path,
-        message: `adapter "${configuration.adapter}" supports browser stops only; participant "server" is declared at configuration.${path.join('.')}.${apiServerWayOutOf(
+        message: `adapter "${configuration.adapter}" supports browser stops only; participant "server" is declared at configuration.${path.join('.')}.${serverStopWayOutOf(
           configuration.adapter,
           configuration.version,
         )}`,

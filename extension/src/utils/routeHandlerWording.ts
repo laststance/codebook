@@ -56,6 +56,13 @@ export const API_SERVER_NOT_REACHED_POSSIBILITIES =
   "For a stop in the app's own API these are possibilities, never the established cause: after the operation the page sent no request that reached the line (client-side validation, a cached answer, a request to another handler); the line sits in a branch that did not run; or a request that reached it ended before the line: an authentication or validation check answered it, or the app's own request deadline ran out while an earlier stop held the request (the API's output after the continue may say so)."
 
 /**
+ * The possibilities a `SERVER_STOP_NOT_REACHED` of a stop in the Vite dev server's own process names (API 1.67), always as possibilities and never as the established cause.
+ * Served by the help and in the error text; a hit the run resumed is counted by reason in `details.resumedHits`.
+ */
+export const VITE_SERVER_NOT_REACHED_POSSIBILITIES =
+  "For a stop in the Vite dev server's own process these are possibilities, never the established cause: after the operation the page sent no request that reached the line (client-side validation, a cached answer, code that ran in the page); the line sits in a branch that did not run or in code that runs only while its module loads; the line ran only for a request the page sent before that operation, so its hit was resumed (details.resumedHits); or the app ran this code outside the Vite process."
+
+/**
  * Words what the run measured of the API process when an API stop's not-reached deadline ran out (API 1.44), for the failure text that leads its possibilities with it.
  * Called by the run when it words `SERVER_STOP_NOT_REACHED` for a stop in the app's own API; the sentence states the measured state and names no cause the run did not observe.
  *

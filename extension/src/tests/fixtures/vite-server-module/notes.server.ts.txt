@@ -1,0 +1,19 @@
+import { noteLine } from './shared'
+
+type Note = { id: number; title: string }
+
+const notes: Note[] = [{ id: 1, title: 'First note' }]
+
+export async function listNotes(): Promise<Note[]> {
+  await Promise.resolve()
+  return notes
+}
+
+export async function saveNote(input: { title: string }): Promise<Note> {
+  const title = input.title.trim()
+  const note: Note = { id: notes.length + 1, title }
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  notes.push(note)
+  console.log(noteLine(note.title))
+  return note
+}

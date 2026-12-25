@@ -169,6 +169,7 @@ function projectApiRequest(
           path,
           operation: fact.operation,
           title: operationTitle ?? '',
+          basis: fact.basis,
           ...(fact.proxyPath !== undefined
             ? { proxyPath: fact.proxyPath }
             : {}),

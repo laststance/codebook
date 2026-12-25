@@ -17,6 +17,7 @@ import {
 
 import { afterOperationOf } from './afterOperationOf'
 import type { configuredStops } from './configuredStops'
+import { declaresViteServerStop } from './declaresViteServerStop'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
 import {
   baseStudyFormatOf,
@@ -212,7 +213,7 @@ function assertAttributionFitsGroup(
 }
 
 /**
- * Checks the `apiRequest` fact of a format 19 or 20 study (and its absence everywhere else): every server observation of such a study carries one, whose operation equals its stop's `afterOperation`, and whose source lies inside `apiServer.packageRoot`; a browser observation, and any observation of another format, carries none.
+ * Checks the `apiRequest` fact of a format 19, 20 or 30 study (and its absence everywhere else): every server observation of a format 30 study carries one read inside the server ({@link assertViteServerObservation}); every server observation of a format 19 or 20 study carries one matched by time, whose operation equals its stop's `afterOperation`, and whose source lies inside `apiServer.packageRoot`; a browser observation, and any observation of another format, carries none.
  * Called by {@link assertObservationFormatFields} for the studies that follow the format 8 rules.
  * @param study - The saved study, without its images.
  * @param stops - The declared stops as {@link configuredStops} gives them.
@@ -225,19 +226,89 @@ function assertApiRequestFacts(
 ): void {
   // A format 21 study keeps the apiRequest rules of the format its configuration takes without the press.
   const rulesVersion = studyRulesVersionOf(study)
-  const keepsApiRequest = isApiServerStudyFormat(rulesVersion)
+  const isViteServerStudy = declaresViteServerStop(study.configuration)
+  const keepsApiRequest =
+    isApiServerStudyFormat(rulesVersion) || isViteServerStudy
   const apiServer =
     study.configuration.version === OPERATIONS_CONFIG_VERSION
       ? study.configuration.apiServer
       : undefined
   for (const observation of study.observations) {
     if (!keepsApiRequest && observation.apiRequest !== undefined)
-      throw new Error('Only a study of format 19 or 20 keeps an apiRequest.')
+      throw new Error(
+        'Only a study of format 19, 20 or 30 keeps an apiRequest.',
+      )
+    if (isViteServerStudy) assertViteServerObservation(observation, stops)
     if (rulesVersion === EXPO_WEB_API_SERVER_STUDY_VERSION)
       assertFormat19Observation(observation, stops, apiServer)
     if (rulesVersion === VITE_API_SERVER_STUDY_VERSION)
       assertFormat20Observation(observation, stops, apiServer)
   }
+}
+
+/** The request fact of a server observation. */
+type RequestFact = NonNullable<Observation['apiRequest']>
+
+/** Tells whether a fact names the request the paused code served, sent after the stop's own operation, with no field of an API run. @example isServedRequestOf({ state: 'attributed', basis: 'server-request', operation: 2, … }, 2) // => true */
+function isServedRequestOf(
+  fact: RequestFact,
+  operation: number | undefined,
+): boolean {
+  return (
+    fact.state === 'attributed' &&
+    fact.basis === 'server-request' &&
+    fact.operation === operation &&
+    fact.route === undefined &&
+    fact.proxyPath === undefined
+  )
+}
+
+/** Tells whether a fact says that only the time ties a pause in the Vite dev server's process to its operation. @example isKnownByTimeOnly({ state: 'unattributed', reason: 'none', count: 0, basis: 'timing', … }) // => true */
+function isKnownByTimeOnly(fact: RequestFact): boolean {
+  return (
+    fact.state === 'unattributed' &&
+    fact.basis === 'timing' &&
+    fact.watched === undefined
+  )
+}
+
+/** Refuses a fact of an API run that says more than its match by time. @throws When its `basis` is one of the Vite dev server's process. @example assertMatchedByTime(fact, 19) */
+function assertMatchedByTime(fact: RequestFact, format: number): void {
+  const expected = fact.state === 'attributed' ? 'time-window' : undefined
+  if (fact.basis !== expected)
+    throw new Error(
+      `A format ${format} apiRequest is matched by time, not read in the server.`,
+    )
+}
+
+/**
+ * Checks one observation of a format 30 study: a server observation carries the page request its code served, read inside the Vite dev server (`basis` `server-request`) and sent after the stop's own operation, or says that only the time ties it to that operation (`basis` `timing`), with none of the fields of an API run; a browser observation carries none.
+ * Called by {@link assertApiRequestFacts}.
+ * @param observation - The observation.
+ * @param stops - The declared stops as {@link configuredStops} gives them.
+ * @throws When the fact is missing, misplaced, matched by time, names another operation than its stop's, or carries a field of format 20.
+ * @example assertViteServerObservation(observation, configuredStops(study.configuration))
+ */
+function assertViteServerObservation(
+  observation: Observation,
+  stops: ReturnType<typeof configuredStops>,
+): void {
+  const { apiRequest } = observation
+  if (observation.participant === 'browser') {
+    if (apiRequest !== undefined)
+      throw new Error('A browser observation has no apiRequest.')
+    return
+  }
+  const operation = afterOperationOf(
+    stops[observation.declaredIndex ?? -1] ?? {},
+  )
+  const isTold =
+    apiRequest !== undefined &&
+    (isServedRequestOf(apiRequest, operation) || isKnownByTimeOnly(apiRequest))
+  if (!isTold)
+    throw new Error(
+      "A format 30 server observation needs the page request it served, read in the server after its stop's operation, or says that only the time ties it to that operation.",
+    )
 }
 
 /**
@@ -268,6 +339,7 @@ function assertApiRequestFactShape(
     throw new Error(
       `A format ${format} server observation needs an apiRequest.`,
     )
+  assertMatchedByTime(apiRequest, format)
   // The fact names the operation whose request reached the API, which is the stop's own.
   if (
     apiRequest.state === 'attributed' &&

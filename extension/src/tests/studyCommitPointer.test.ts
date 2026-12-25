@@ -876,26 +876,26 @@ test('same-hash re-commit, canonical recheck, reconcile isolation, newer-format 
   assert.equal(repairedCheckpoint.status, 'saved')
   await unlink(commitPointerPath(directory, corruptOnlyId))
 
-  // Act & Assert 6: unmaterialized newer-format commit pointer (v30) is untouched by recovery and refuses removeStudy + studyFiles with NewerStudyFormatError!
+  // Act & Assert 6: unmaterialized newer-format commit pointer (v31) is untouched by recovery and refuses removeStudy + studyFiles with NewerStudyFormatError!
   const newerId =
     'cccccccc-cccc-4ccc-8ccc-cccccccccccc_dddddddd-dddd-4ddd-8ddd-dddddddddddd'
   const newerStagedArchive = `${newerId}.staged.1.archive.json`
   const newerStagedMeta = `${newerId}.staged.1.meta.json`
-  await writeFile(join(directory, newerStagedArchive), '{"version":30}')
-  await writeFile(join(directory, newerStagedMeta), '{"version":30}')
+  await writeFile(join(directory, newerStagedArchive), '{"version":31}')
+  await writeFile(join(directory, newerStagedMeta), '{"version":31}')
   await writeCommitPointer(directory, {
     version: 1,
     studyId: newerId,
     workspaceKey: studyA.workspaceKey,
     revision: 1,
-    studyVersion: 30,
-    archiveFile: `${newerId}.study.v30.json`,
+    studyVersion: 31,
+    archiveFile: `${newerId}.study.v31.json`,
     stagedArchiveFile: newerStagedArchive,
-    archiveHash: sha256('{"version":30}'),
+    archiveHash: sha256('{"version":31}'),
     archiveByteLength: 14,
-    metadataFile: `${newerId}.study.meta.v30.json`,
+    metadataFile: `${newerId}.study.meta.v31.json`,
     stagedMetadataFile: newerStagedMeta,
-    metadataHash: sha256('{"version":30}'),
+    metadataHash: sha256('{"version":31}'),
   })
   await withStorageLock(directory, () =>
     recoverCommittedPointersUnderLock(directory, studyA.workspaceKey),
@@ -1192,7 +1192,7 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
   )
   await unlink(commitPointerPath(directory, fullStudy.id))
 
-  // Schema-valid version:1 studyVersion:30 pointer on recordings.v3 throws NewerStudyFormatError (not ZodError) in RecordingStore.readContext!
+  // Schema-valid version:1 studyVersion:31 pointer on recordings.v3 throws NewerStudyFormatError (not ZodError) in RecordingStore.readContext!
   const validFutureV1Id =
     'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee_ffffffff-ffff-4fff-8fff-ffffffffffff'
   await writeCommitPointer(directory, {
@@ -1200,14 +1200,14 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
     studyId: validFutureV1Id,
     workspaceKey: fullStudy.workspaceKey,
     revision: 1,
-    studyVersion: 30,
-    archiveFile: `${validFutureV1Id}.study.v30.json`,
+    studyVersion: 31,
+    archiveFile: `${validFutureV1Id}.study.v31.json`,
     stagedArchiveFile: `${validFutureV1Id}.staged.1.archive.json`,
-    archiveHash: sha256('{"version":30}'),
+    archiveHash: sha256('{"version":31}'),
     archiveByteLength: 14,
-    metadataFile: `${validFutureV1Id}.study.meta.v30.json`,
+    metadataFile: `${validFutureV1Id}.study.meta.v31.json`,
     stagedMetadataFile: `${validFutureV1Id}.staged.1.meta.json`,
-    metadataHash: sha256('{"version":30}'),
+    metadataHash: sha256('{"version":31}'),
     recordingDirectory: `recordings.v3/${validFutureV1Id}`,
     contextFile: RECORDING_CONTEXT_FILE,
     stagedContextFile: 'context.staged.1.json',
@@ -1216,11 +1216,11 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
   await assert.rejects(
     () => recordings.readContext(validFutureV1Id),
     (error: unknown) =>
-      error instanceof NewerStudyFormatError && error.savedFormat === 30,
+      error instanceof NewerStudyFormatError && error.savedFormat === 31,
   )
   await unlink(commitPointerPath(directory, validFutureV1Id))
 
-  // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 30 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
+  // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 31 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
   const futureV2Id =
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const extendedV1Id =
@@ -1231,7 +1231,7 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       version: 2,
       studyId: futureV2Id,
       workspaceKey: fullStudy.workspaceKey,
-      studyVersion: 30,
+      studyVersion: 31,
       extraField: true,
     }),
   )
@@ -1242,14 +1242,14 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       studyId: extendedV1Id,
       workspaceKey: fullStudy.workspaceKey,
       revision: 1,
-      studyVersion: 30,
+      studyVersion: 31,
       recordingDirectory: `recordings.v4/${extendedV1Id}`,
-      extraFutureField: 'v30-only',
+      extraFutureField: 'v31-only',
     }),
   )
   for (const [id, expectedVersion] of [
-    [futureV2Id, 30],
-    [extendedV1Id, 30],
+    [futureV2Id, 31],
+    [extendedV1Id, 31],
   ] as const) {
     await assert.rejects(
       () =>

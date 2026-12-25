@@ -124,8 +124,8 @@ function format28HashWithheldStudy(): ConfiguredStudy {
   }
 }
 
-// Value: protects=Cycle 0172 Format 28 storage naming (.study.v28.json + .study.meta.v28.json), catalog listing as v28, READABLE_STUDY_VERSION === 29, and format 30 refusal; fails_when=STUDY_STORAGE_FORMATS omits v28, the file suffix is wrong, or 30 decodes; no_claim=0.2.167.0 binary behavior (simulated below)
-test('a format 28 study is stored as .study.v28.json beside its sidecar, listed as v28, and 30 is saved by a newer Codebook', async (context) => {
+// Value: protects=Cycle 0172 Format 28 storage naming (.study.v28.json + .study.meta.v28.json), catalog listing as v28, READABLE_STUDY_VERSION === 30, and format 31 refusal; fails_when=STUDY_STORAGE_FORMATS omits v28, the file suffix is wrong, or 30 decodes; no_claim=0.2.167.0 binary behavior (simulated below)
+test('a format 28 study is stored as .study.v28.json beside its sidecar, listed as v28, and 31 is saved by a newer Codebook', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-28-'))
   context.after(() => removeTestFolder(directory))
@@ -151,10 +151,10 @@ test('a format 28 study is stored as .study.v28.json beside its sidecar, listed 
     metadataSuffix: '.study.meta.v28.json',
   })
   assert.equal(REDACTED_CITATION_STUDY_VERSION, 28)
-  assert.equal(READABLE_STUDY_VERSION, 29)
+  assert.equal(READABLE_STUDY_VERSION, 30)
   assert.throws(
-    () => assertReadableStudyFormat({ version: 30 }),
-    /saved in format 30 by a newer Codebook; this Codebook reads formats up to 29/,
+    () => assertReadableStudyFormat({ version: 31 }),
+    /saved in format 31 by a newer Codebook; this Codebook reads formats up to 30/,
   )
 })
 
