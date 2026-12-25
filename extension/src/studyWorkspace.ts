@@ -30928,7 +30928,7 @@ export class StudyWorkspace {
     const hadReceipt =
       saveEntry?.item(record)?.command?.command === OPEN_LEARNING_REPLAY_COMMAND
     if (!this.seenNodeHistoryKeys.has(key) && !hadReceipt) return
-    if (repository.storeFor(record.profile).store.holdsHistoryFolder(studyId))
+    if (!repository.storeFor(record.profile).store.isHistoryFolderGone(studyId))
       return
     this.seenNodeHistoryKeys.delete(key)
     service.excludeHistory(record, 'archive-removed')
@@ -30960,9 +30960,9 @@ export class StudyWorkspace {
     const profile = this.selectedNodeHistoryProfile()
     if (!selected || !profile) return
     if (
-      repository
+      !repository
         .storeFor(profile)
-        .store.holdsHistoryFolder(selected.header.studyId)
+        .store.isHistoryFolderGone(selected.header.studyId)
     )
       return
     const { lifetime, studyChoices, historyRequest } = this
@@ -31235,6 +31235,11 @@ export class StudyWorkspace {
     if (movedToTrash)
       this.excludeRemovedReplay(profile, studyId, 'removed-by-learner')
     await this.listNodeHistoryCatalog(repository)
+    // A listing that failed keeps the earlier one, which can still hold the folder the Trash took.
+    if (movedToTrash)
+      this.stagedRemovals = this.stagedRemovals.filter(
+        (folder) => folder !== stagedDirectory,
+      )
     // Listed again after the Trash answered: a refused folder is shown as left behind from here on.
     this.foldersGoingToTrash.delete(stagedDirectory)
     const rawUsage = await this.combinedLibraryUsage()

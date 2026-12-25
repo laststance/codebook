@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
@@ -13,6 +13,7 @@ import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import { realProcessStart } from './utils/realProcessStart'
 import { writeServerHistory } from './utils/sealedServerHistory'
 import {
+  openServerReplay,
   repositoryOf,
   type ServerWorkspaceHarness as Harness,
 } from './utils/serverWorkspaceHarness'
@@ -214,7 +215,71 @@ test('a replay on its way to the Trash is not named as left on disk, and one the
   }
 })
 
-// protects=Codebook names only folders its own removals made; fails_when=a folder the learner put beside them, or anything behind a link in the staging folder's place, is listed as a deleted replay; no_claim=file systems without links
+// protects=a replay that reached the Trash is never named as left on disk; fails_when=a listing made during the move stays the last one, because the listing after it failed, and names the folder that is gone; no_claim=a real failing disk
+test('a replay the Trash took is not named as left on disk when the library cannot be listed after the move', async () => {
+  // Arrange: a refresh lists the folder while the Trash still holds its answer.
+  const harness = await workspaceHarness()
+  try {
+    const replay = await writeServerHistory(repositoryOf(harness), {
+      workspaceKey: harness.service.nodeHistoryStore!.workspaceKey,
+    })
+    await harness.reader.action('retry')
+    const held = harness.holdTrashMove()
+    const deletion = deleteReplay(harness, replay.header.studyId, 'node-server')
+    await held.started
+    await harness.reader['listNodeHistoryCatalog'](repositoryOf(harness))
+    repositoryOf(harness).stagedRemovals = async () => {
+      throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+    }
+
+    // Act
+    held.release()
+    await deletion
+
+    // Assert
+    const view = harness.reader.inspect().view!
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(view.studyRemoval?.status, 'moved')
+    assert.equal(view.removedReplayFolders, undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a saved replay that Codebook cannot reach for now is no deleted replay; fails_when=Retry storage / refresh takes a folder it may not look at for one removed by hand, closes the open replay and tells the agent that its files are gone; no_claim=Windows access lists
+test(
+  'an open replay whose folder may not be read for now stays open and keeps its history through Retry storage / refresh',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (context) => {
+    // Arrange
+    const harness = await workspaceHarness()
+    try {
+      const { record, studyId } = await savedServerRun(harness, context)
+      await openServerReplay(harness, studyId)
+      const profileFolder = dirname(
+        repositoryOf(harness).serverHistories.historyDirectory(studyId),
+      )
+
+      // Act
+      await chmod(profileFolder, 0o000)
+      await harness.reader
+        .action('retry')
+        .finally(() => chmod(profileFolder, 0o700))
+
+      // Assert
+      assert.equal(record.historyExcluded, undefined)
+      assert.equal(
+        harness.reader.inspect().view!.nodeHistory?.header.studyId,
+        studyId,
+      )
+      assert.doesNotThrow(() => harness.service.assertEvidenceReadable(record))
+    } finally {
+      await harness.close()
+    }
+  },
+)
+
+// protects=a learner is never told to remove a folder by hand that is not a deleted replay of this workspace; fails_when=a folder is named by the shape of its name alone, without the header of the history that name states; no_claim=a folder someone forged with a matching header
 test('Saved studies names no folder in removed-histories.v1 that a removal did not make', async () => {
   // Arrange
   const harness = await workspaceHarness()
@@ -229,9 +294,32 @@ test('Saved studies names no folder in removed-histories.v1 that a removal did n
     )
     assert.ok(removal.outcome === 'removed')
     const staging = join(removal.stagedDirectory, '..')
-    await mkdir(join(staging, 'my notes'))
+    const header = await readFile(join(removal.stagedDirectory, 'header.json'))
+    /** Puts a folder with this header, if any, beside the deleted replay. */
+    const putFolder = async (
+      name: string,
+      headerText?: string | Buffer,
+    ): Promise<void> => {
+      await mkdir(join(staging, name))
+      if (headerText !== undefined)
+        await writeFile(join(staging, name, 'header.json'), headerText)
+    }
+    const { studyId } = replay.header
+    await putFolder('my notes')
     // The learner put one back under its study id alone, as its profile folder names it.
-    await mkdir(join(staging, replay.header.studyId))
+    await putFolder(studyId, header)
+    // Shaped like a removal's name, with no header of a history in it.
+    await putFolder(`${'0'.repeat(36)}_${'0'.repeat(36)}.${'0'.repeat(36)}`)
+    await putFolder(`${studyId}.${randomUUID()}`)
+    await putFolder(`${studyId}.${randomUUID()}`, '{"note":"mine"}')
+    // The header of this very history, under an ending no removal gives.
+    await putFolder(`${studyId}.${'0'.repeat(36)}`, header)
+    // The header of another history, and of another workspace.
+    await putFolder(`${randomUUID()}_${randomUUID()}.${randomUUID()}`, header)
+    await putFolder(
+      `${studyId}.${randomUUID()}`,
+      JSON.stringify({ studyId, workspaceKey: 'f'.repeat(64) }),
+    )
 
     // Act
     const named = await repositoryOf(harness).stagedRemovals()

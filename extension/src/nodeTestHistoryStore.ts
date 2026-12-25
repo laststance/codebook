@@ -500,6 +500,24 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
+   * Says whether the folder of a history is confirmed gone from disk; asked by the Study workspace before it takes a saved replay for one removed by hand.
+   * Why beside {@link holdsHistoryFolder}: that check also answers no for a folder it may not look at (a denied parent folder, a disk that fails), which proves no removal.
+   * @param studyId - The history's study id.
+   * @returns `true` only when the system answers that no such entry exists.
+   * @example store.isHistoryFolderGone(studyId) // => false while its profile folder may not be read
+   */
+  // Called through `NodeHistoryRepository.storeFor(profile).store`, a union of profile stores that static member analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  isHistoryFolderGone(studyId: string): boolean {
+    try {
+      lstatSync(this.path(studyId))
+      return false
+    } catch (error) {
+      return systemErrorCode(error) === 'ENOENT'
+    }
+  }
+
+  /**
    * Summarizes one history for Saved studies, the history resource and Save, reading its files only when they changed since its last summary; called by {@link list} for each history, by the `codebook://node-history` resource ({@link readResource}) for one, and by {@link NodeLearningSave} for one.
    * A sealed journal is immutable, so an unchanged journal and seal keep their summary; a changed learning material alone is read and checked against the citable events the summary keeps, without reading the journal again.
    * @param studyId - The history's study id.

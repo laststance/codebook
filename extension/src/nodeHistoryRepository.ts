@@ -1,5 +1,7 @@
 import { lstat, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+
+import { z } from 'zod'
 
 import type {
   BashScriptHistorySummary,
@@ -12,6 +14,10 @@ import type {
 } from './chromeExtensionHistoryTypes'
 import { chromeExtensionStorageDescriptor } from './chromeExtensionStorageDescriptor'
 import { NODE_HISTORY_REMOVAL_DIRECTORY } from './constants'
+import {
+  HISTORY_HEADER_FILE,
+  HISTORY_HEADER_LIMIT_BYTES,
+} from './nodeHistoryJournalWriter'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import type {
   NodeScriptHistorySummary,
@@ -45,10 +51,18 @@ import type {
 } from './swiftTestHistoryTypes'
 import { swiftTestStorageDescriptor } from './swiftTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
+import { readRegularFileWithinLimit } from './utils/readRegularFileWithinLimit'
 import { systemErrorCode } from './utils/systemErrorCode'
 
-/** The name a removal gives the folder it renames into {@link NODE_HISTORY_REMOVAL_DIRECTORY}: the study id and a UUID of its own. Any other entry there is nobody's removal. */
-const STAGED_REMOVAL_NAME = /^[0-9a-f-]{36}_[0-9a-f-]{36}\.[0-9a-f-]{36}$/
+/** The name a removal gives the folder it renames into {@link NODE_HISTORY_REMOVAL_DIRECTORY}: the study id, captured, and a random UUID of its own (version 4). Any other entry there is nobody's removal. */
+const STAGED_REMOVAL_NAME =
+  /^([0-9a-f-]{36}_[0-9a-f-]{36})\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** The two facts by which a stored header of any profile and format, a newer Codebook's included, says whose history its folder holds. */
+const historyOwnerSchema = z.looseObject({
+  studyId: z.string(),
+  workspaceKey: z.string(),
+})
 
 /** Every non-browser history profile managed by {@link NodeHistoryRepository}. */
 export const NODE_HISTORY_PROFILES = [
@@ -121,6 +135,8 @@ export class NodeHistoryRepository {
   readonly rustBinHistories: NodeHistoryStore<RustBinHistoryTypes>
   readonly swiftTestHistories: NodeHistoryStore<SwiftTestHistoryTypes>
   readonly bashScriptHistories: NodeHistoryStore<BashScriptHistoryTypes>
+  /** The staged folders already proven by their header ({@link isStagedRemoval}); each has a UUID of its own, so a refresh does not read a header of some megabytes again. */
+  private readonly provenRemovals = new Set<string>()
   /** Every store with its profile, in the order histories resolve and count; the one list admission, listing and resolving walk. */
   private readonly stores: readonly ResolvedNodeHistory[]
 
@@ -133,7 +149,7 @@ export class NodeHistoryRepository {
    */
   constructor(
     private readonly learningDirectory: string,
-    workspaceKey: string,
+    private readonly workspaceKey: string,
     capacity: () => number,
     savedArtifactCount: () => Promise<number>,
     writerJudge?: NodeHistoryWriterJudge,
@@ -419,7 +435,7 @@ export class NodeHistoryRepository {
    * Lists the folders of deleted histories that are still in the staging folder: the Trash refused them, the editor ended between the rename and the Trash's answer, or the learner put one back from the Trash.
    * Why: such a history is in no list and no count, so nothing else names a folder that still holds the learner's data. It only lists; the learner decides what happens to a folder.
    * Called by the Study workspace with every catalog listing, at its start and at each refresh.
-   * @returns The folders' paths, sorted; a link and any entry a removal did not name are left out, and a staging folder that does not exist holds none.
+   * @returns The folders' paths, sorted; a link and any folder that is not proven to be a removal of this workspace ({@link isStagedRemoval}) are left out, and a staging folder that does not exist holds none.
    * @throws When the staging folder exists and cannot be read.
    * @example await repository.stagedRemovals() // => ['<learning>/removed-histories.v1/<studyId>.<uuid>']
    */
@@ -431,19 +447,47 @@ export class NodeHistoryRepository {
     try {
       // A link in the staging folder's place names folders of somebody else.
       if (!(await lstat(directory)).isDirectory()) return []
-      const entries = await readdir(directory, { withFileTypes: true })
-      return entries
-        .filter(
-          (entry) =>
-            entry.isDirectory() && STAGED_REMOVAL_NAME.test(entry.name),
-        )
-        .map((entry) => join(directory, entry.name))
-        .sort()
+      const removals: string[] = []
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const folder = join(directory, entry.name)
+        if (entry.isDirectory() && (await this.isStagedRemoval(folder)))
+          removals.push(folder)
+      }
+      return removals.sort()
     } catch (error) {
       // Nothing was ever deleted here, or the folder left while it was read.
       if (systemErrorCode(error) === 'ENOENT') return []
       throw error
     }
+  }
+
+  /**
+   * Proves that a folder in the staging folder is a deleted history of this workspace: its name is one a removal gives, and its header names the same study and this workspace.
+   * Why: Saved studies tells the learner to remove such a folder by hand, so the shape of a name alone must not get a folder there. Called by {@link stagedRemovals}.
+   * @param folder - The folder's path.
+   * @returns `true` once proven; `false` for any other folder, also for one whose header cannot be read.
+   * @example await this.isStagedRemoval('<learning>/removed-histories.v1/my notes') // => false
+   */
+  private async isStagedRemoval(folder: string): Promise<boolean> {
+    if (this.provenRemovals.has(folder)) return true
+    const studyId = STAGED_REMOVAL_NAME.exec(basename(folder))?.[1]
+    if (studyId === undefined) return false
+    try {
+      const bytes = await readRegularFileWithinLimit(
+        join(folder, HISTORY_HEADER_FILE),
+        HISTORY_HEADER_LIMIT_BYTES,
+      )
+      const owner = historyOwnerSchema.parse(
+        JSON.parse(bytes?.toString('utf8') ?? ''),
+      )
+      if (owner.studyId !== studyId || owner.workspaceKey !== this.workspaceKey)
+        return false
+    } catch {
+      // No header, no readable one or no header of a history: nothing is proven.
+      return false
+    }
+    this.provenRemovals.add(folder)
+    return true
   }
 
   /**
