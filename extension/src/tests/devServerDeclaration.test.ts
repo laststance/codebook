@@ -187,6 +187,23 @@ test('a statement that changes what the server runs in is refused instead of ski
       ['a command before && that Codebook does not know as a program'],
     ],
     ['node build > &&vite', ['a redirection without a file before &&']],
+    // Each sets PORT in the shell itself, which an exported PORT hands to vite.
+    [
+      'echo "${PORT:=4000}" && vite',
+      ['an expansion that can set a variable before &&'],
+    ],
+    [
+      'echo ${PORT=4000} && vite',
+      ['an expansion that can set a variable before &&'],
+    ],
+    [
+      'echo ${HOST:-${PORT:=4000}} && vite',
+      ['an expansion that can set a variable before &&'],
+    ],
+    [
+      'echo $[PORT=4000] && vite',
+      ['an expansion that can set a variable before &&'],
+    ],
     ['MODE=x && vite', ['an assignment without a command before &&']],
     [
       '(cd web && vite',
@@ -231,6 +248,10 @@ test('programs and harmless shell commands before && are skipped, with their red
     'node a.mjs > out.log 2>&1 && vite',
     'node -e "a; b & c | d" && vite',
     "node -e 'a; b & c | d'&&vite",
+    // These only read a variable, or hold the expansion as text.
+    'echo "$PORT ${PORT} ${PORT:-4000}" && vite',
+    "echo '${PORT:=4000}' && vite",
+    'echo "\\${PORT:=4000}" && vite',
     './scripts/prepare.sh && vite',
     'svelte-kit sync && vite',
     'test -d dist && vite',

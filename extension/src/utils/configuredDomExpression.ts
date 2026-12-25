@@ -89,7 +89,7 @@ function matchesLiveValues(
  * @param selectPlain - {@link selectAsWritten}.
  * @param matches - {@link matchesLiveValues}.
  * @param liveConditions - Gains the index of each condition that was compared with a field's live state.
- * @returns The selection: the elements of every comma-separated part whose live values hold.
+ * @returns The selection: the elements of every comma-separated part whose live values hold; `undefined` for a selector the page refuses as written.
  * @example liveSelection([[{ selector: '#new', values, readsState: false }]], selectAsWritten, matchesLiveValues, [])('#new[value="Buy milk"]', 0)?.length // => 1
  */
 function liveSelection(
@@ -99,8 +99,10 @@ function liveSelection(
   liveConditions: number[],
 ) {
   return (selector: string, conditionIndex = -1) => {
+    // The page judges the selector as written first: one with an empty or unfinished part stays invalid, so no part can widen into every element.
+    const asWritten = selectPlain(selector)
     const branches = liveSelectors[conditionIndex]
-    if (!branches) return selectPlain(selector)
+    if (!branches || !asWritten) return asWritten
     let isLive = branches.some((branch) => branch.readsState)
     const found = branches.map((branch) => {
       const candidates = selectPlain(branch.selector)

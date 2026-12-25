@@ -576,7 +576,7 @@ test('the node-server help says when the request context ties a stop to the requ
   )
   assert.match(
     body.entry,
-    /`node --require <Codebook's baseline switch> \[declared nodeOptions\] --import <Codebook's request-context preload> \[--import <the repository's tsx>\] <entry>`/,
+    /`node --require <Codebook's baseline switch> \[declared Node flags and --conditions\] --import <Codebook's request-context preload> \[--import <the repository's tsx>\] \[--import <declared module>\] <entry>`/,
   )
 })
 

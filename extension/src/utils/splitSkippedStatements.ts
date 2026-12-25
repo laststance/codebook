@@ -104,6 +104,16 @@ const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/
 const SHELL_PIECE =
   /(?<blank>[ \t]+)|(?<lineBreak>[\r\n]+)|(?<redirection>\d*[<>]+&?)|(?<operator>&&|\|\||[;&|])|(?<group>[()`])|'(?<single>[^']*)'|"(?<double>(?:[^"\\`$]|\\[^\r\n]|\$(?!\())*)"|\\(?<escaped>[^\r\n])|(?<plain>[^ \t\r\n;&|()`'"\\<>]+)|(?<unread>[^])/g
 
+/** An expansion that is more than the value of a variable: `${PORT:=4000}` and `$[PORT=4000]` set the variable in the shell itself, which an exported one hands to the server. Allowed are `$NAME`, `${NAME}` and the forms that only read it (`${NAME:-4000}`). */
+const SETTING_EXPANSION = /\$(?:\[|\{(?!\w+(?:\}|:?[-+?]|[%#])))/
+
+/** Says whether a piece the shell expands (plain or in double quotes) can set a variable; an escaped `$` expands nothing. @example canSetVariable('${PORT:=4000}') // => true */
+function canSetVariable(piece: string | undefined): boolean {
+  return (
+    piece !== undefined && SETTING_EXPANSION.test(piece.replace(/\\[^]/g, ''))
+  )
+}
+
 /** One statement of a script and what stands before the operator that ends it. */
 type ShellStatement = {
   /** The statement's words with their quotes removed; the target of a redirection is none of them. */
@@ -145,6 +155,8 @@ class StatementScan {
     )) {
       // A # begins a comment only where a word would begin.
       if (this.word === undefined && groups.plain?.startsWith('#')) return
+      if (canSetVariable(groups.plain ?? groups.double))
+        this.open.unread ??= 'an expansion that can set a variable'
       const literal =
         groups.plain ?? groups.single ?? groups.double ?? groups.escaped
       if (literal !== undefined) this.word = (this.word ?? '') + literal
@@ -237,7 +249,7 @@ function commandWordOf(words: readonly string[]): string | undefined {
  * Splits a start script at its last `&&` when the statement after it starts the server: that statement is what Codebook starts itself, the ones before it are preparation that Codebook skips and counts.
  *
  * Why it exists: Codebook starts the server itself and runs no script, so `node scripts/refresh.mjs && vp dev` can start as `vp dev` when the learner is told that the part before `&&` was skipped. Called by {@link parseViteDevScript} and {@link parseReactScriptsStartScript}.
- * The script is read as `sh` reads it (quotes, escapes, comments, operators with or without blanks around them), never run. Only a program or a harmless shell command can be skipped; any other command (`cd`, `export`, `read`), which may change what the last statement runs in, another operator (`;`, `|`, `||`, `&`), a group or a command substitution before the last `&&` is refused instead of skipped, since the start would then differ from the script's own.
+ * The script is read as `sh` reads it (quotes, escapes, comments, operators with or without blanks around them), never run. Only a program or a harmless shell command can be skipped; any other command (`cd`, `export`, `read`), which may change what the last statement runs in, another operator (`;`, `|`, `||`, `&`), a group, a command substitution or an expansion that sets a variable (`${PORT:=4000}`) before the last `&&` is refused instead of skipped, since the start would then differ from the script's own.
  *
  * @param script - The script's text.
  * @param serverCommands - The command words that start the adapter's server (`vite`, `vp`).

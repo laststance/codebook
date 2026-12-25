@@ -283,7 +283,7 @@ async function readVitePackageReadiness(
     missing: reading.gaps.map((gap) =>
       sanitizeCause(gap.statusMessage ?? gap.message, roots),
     ),
-    ...startableWithOf(reading.gaps.length, reading.devScript?.form),
+    ...startableWithOf(reading.gaps),
     ...viteStartNotesOf(reading.devScript),
   }
 }

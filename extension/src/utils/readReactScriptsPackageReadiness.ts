@@ -170,7 +170,11 @@ export async function readReactScriptsPackageReadiness(
         ? {}
         : { version: installation.version }),
       missing,
-      ...startableWithOf(missing.length, start.readiness.form),
+      ...startableWithOf(
+        missing.map((gap) =>
+          gap === 'start-script' ? { liftedByCommand: true } : {},
+        ),
+      ),
       startScript: start.readiness,
       ...(notes.length > 0 ? { notes } : {}),
     },

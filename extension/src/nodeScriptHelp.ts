@@ -253,7 +253,7 @@ export function nodeScriptHelp() {
     minimumApi: NODE_SCRIPT_MINIMUM_API,
     minimumExtension: NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
     entry:
-      "Use codebook_start with profile node-script and one stable key to run the repository's own Node or Bun script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [declared nodeOptions] [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` (or, with explicit `loader: \"bun\"` since API " +
+      "Use codebook_start with profile node-script and one stable key to run the repository's own Node or Bun script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [declared Node flags and --conditions] [--import <the repository's tsx>] [--import <library hook or declared module>] <entry> [args...]` (or, with explicit `loader: \"bun\"` since API " +
       NODE_SCRIPT_BUN_MINIMUM_API +
       ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command or environment can be declared, and of the options of Node only those of nodeOptions (see nodeOptions). Optional bounded script `args` (since API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +

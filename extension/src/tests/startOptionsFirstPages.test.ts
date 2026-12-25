@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
 import { readResource } from '../resources'
 import { leanStatusOf } from '../utils/leanStatusOf'
+import { readRepositoryAdapterReadiness } from '../utils/readRepositoryAdapterReadiness'
 import { readStatusAdapterReadiness } from '../utils/readStatusAdapterReadiness'
 
 import { createHarness } from './helpers'
+import { createViteRepository } from './utils/createViteRepository'
 
 const executeFile = promisify(execFile)
 
@@ -212,4 +214,76 @@ test('codebook_status counts the apps a declaration starts among those it only c
   )
   assert.equal(short.morePackages, 4)
   assert.equal(short.moreStartableWithDevServer, 2)
+})
+
+// Protects from: a chat sent to declare devServer.command for an app whose package.json cannot be read, which no command lifts.
+test('an app whose package.json cannot be read is not called startable with a declaration', async (context) => {
+  // Arrange
+  const repository = await createViteRepository(context, {
+    dev: 'node ./scripts/dev.mjs',
+  })
+  const readVite = async () =>
+    (
+      await readRepositoryAdapterReadiness(
+        repository.root,
+        process.execPath,
+        new AbortController().signal,
+      )
+    )['vite-dev']
+
+  // Act
+  const wrapped = await readVite()
+  await writeFile(join(repository.root, 'package.json'), '{ "scripts": ')
+  const unreadable = await readVite()
+
+  // Assert
+  assert.equal(wrapped.startableWith, 'devServer.command')
+  assert.equal(unreadable.missing.length, 1)
+  assert.match(unreadable.missing[0]!, /package\.json/)
+  assert.equal(unreadable.startableWith, undefined)
+})
+
+// Protects from: a chat that leaves out a value a test, a server or a script can show, because the page gives the rule of the browser, whose inspection runs no getter.
+test('the first pages say that a stop in Node reads a getter once and a browser stop refuses it', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+
+  for (const profile of ['node-test', 'node-server', 'node-script']) {
+    // Act
+    const { value } = await readPage(
+      harness.service,
+      `codebook://help/${profile}`,
+    )
+    // Assert
+    assert.match(value.rules.join('\n'), /A getter on the path runs once/)
+    assert.doesNotMatch(value.rules.join('\n'), /A getter, a call or a Map/)
+  }
+  const browser = await readPage(
+    harness.service,
+    'codebook://help/repository-browser',
+  )
+  assert.match(browser.value.rules.join('\n'), /A getter, a call or a Map/)
+})
+
+// Protects from: a chat on an older Codebook that starts the project's server or script without the Node options of its command and explains other files than the project loads.
+test('the skill never starts a command without its Node options, and starts a wrapped Create React App app', async () => {
+  // Arrange
+  const reference = (name: string) =>
+    readFile(
+      join(__dirname, `../../skills/codebook/references/${name}.md`),
+      'utf8',
+    )
+
+  // Act
+  const servers = await reference('browser-and-server-runs')
+  const scripts = await reference('test-extension-script-runs')
+
+  // Assert
+  assert.match(servers, /with an older API never start the server without them/)
+  assert.match(scripts, /with an older API never run the script without them/)
+  assert.match(
+    servers,
+    /started only when it is `ready` or reads `startableWith: "devServer\.command"`, with its exact `packageRoot`/,
+  )
 })

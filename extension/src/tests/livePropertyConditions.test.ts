@@ -84,6 +84,41 @@ test('conditions on value, checked and selected are judged by what the field hol
     assert.equal(await holds(condition), expected, JSON.stringify(condition))
 })
 
+// Protects from: a selector with an empty or unfinished part matching every element of the page, so an unrelated "Done" fulfils the condition the chat wrote for a form field.
+test('a selector the browser refuses stays invalid when it names a form field’s value', async (context) => {
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  // Arrange
+  await page.load(`${EDITED_FORM}<p>Done</p>`)
+  const refused = [
+    '#missing[value="done"],',
+    ',#missing[value="done"]',
+    '#missing[value="done"],,#new',
+    '#missing[value="done"], body >',
+  ]
+
+  for (const selector of refused) {
+    // Act
+    const answer = await page.evaluate(
+      configuredDomExpression([{ kind: 'text', selector, equals: 'Done' }]),
+    )
+    // Assert
+    assert.deepEqual(
+      answer,
+      {
+        ready: false,
+        failure: { conditionIndex: 0, reason: 'invalid-selector' },
+      },
+      selector,
+    )
+  }
+  // A part that is only a comparison is valid: every element is asked for that value, form fields for what they hold.
+  const valid = await page.evaluate(
+    configuredDomExpression([{ kind: 'visible', selector: '[value="now"]' }]),
+  )
+  assert.deepEqual(valid, { ready: true, liveConditions: [0] })
+})
+
 // Value: protects=the learner's secret: a chat cannot learn a typed password letter by letter from which condition holds; fails_when=the live value of a password field is compared
 test('a condition cannot read what the learner typed into a password field', async (context) => {
   const page = await launchRealHeadlessPage(context)

@@ -335,7 +335,7 @@ async function readViteReadiness(
     ...(reading.devScript ? { devScript: reading.devScript } : {}),
     yarnPnp: reading.yarnPnp,
     missing,
-    ...startableWithOf(missing.length, reading.devScript?.form),
+    ...startableWithOf(reading.gaps),
     ...viteStartNotesOf(reading.devScript),
   }
 }

@@ -107,9 +107,13 @@ function pageExtentOf(resource: ResourceContent): PageExtent | undefined {
   return 'text' in resource ? JSON.parse(resource.text) : undefined
 }
 
-/** Measures the bytes a value takes on a page, masked and escaped as the pager writes it; one longer than a page counts as longer than any that fits. @example writtenBytesOf(readJsonPage, 'あ"') // => 9 */
-function writtenBytesOf(pageJson: HistoryJsonPager, value: unknown): number {
-  const page = pageExtentOf(pageJson('codebook://measure', value))
+/** Measures the bytes a value takes on a page, masked and escaped as the pager writes it; one longer than a page counts as longer than any that fits. The address is the stop's own, because the pager refuses one that a learner's secret is part of. @example writtenBytesOf(readJsonPage, uri, 'あ"') // => 9 */
+function writtenBytesOf(
+  pageJson: HistoryJsonPager,
+  uri: string,
+  value: unknown,
+): number {
+  const page = pageExtentOf(pageJson(uri, value))
   if (!page) return 0
   const escapes =
     Buffer.byteLength(JSON.stringify(page.content)) -
@@ -120,12 +124,14 @@ function writtenBytesOf(pageJson: HistoryJsonPager, value: unknown): number {
 /**
  * Names every fact as `<mode>:<path>`, the one whose value saves the page the most bytes first, so the answer leaves out as few as it can.
  * @param pageJson - The pager, which says what a fact takes once it is masked and escaped.
+ * @param uri - The address the answer is read at.
  * @param facts - The stop's facts.
  * @returns The names in the order in which the facts are left out.
- * @example factNamesBySaving(readJsonPage, [{ path: 'v', mode: 'value', display: '1' }]) // => ['value:v']
+ * @example factNamesBySaving(readJsonPage, uri, [{ path: 'v', mode: 'value', display: '1' }]) // => ['value:v']
  */
 function factNamesBySaving(
   pageJson: HistoryJsonPager,
+  uri: string,
   facts: StopFacts,
 ): string[] {
   const savings = Array.isArray(facts)
@@ -133,13 +139,14 @@ function factNamesBySaving(
         const name = `${fact.mode}:${fact.path}`
         // The whole entry goes, and its name comes into the answer.
         const saving =
-          writtenBytesOf(pageJson, fact) - writtenBytesOf(pageJson, name)
+          writtenBytesOf(pageJson, uri, fact) -
+          writtenBytesOf(pageJson, uri, name)
         return { name, saving }
       })
     : Object.entries(facts).map(([name, value]) => ({
         name,
         // The name stands in the answer either way, as the value's key or among those left out.
-        saving: writtenBytesOf(pageJson, value),
+        saving: writtenBytesOf(pageJson, uri, value),
       }))
   return savings
     .sort((one, other) => other.saving - one.saving)
@@ -244,6 +251,7 @@ function boundedAnswerOf(
  * @param pageJson - The pager, which says which fact takes the most of a page.
  * @param entry - The stop, masked.
  * @param snapshot - Its debugger snapshot.
+ * @param uri - The address the answer is read at, which the pager is asked with.
  * @param debuggerSnapshotUri - The address of its whole state.
  * @returns The forms, built one at a time as they are asked for.
  */
@@ -251,12 +259,13 @@ function* firstAnswersOf(
   pageJson: HistoryJsonPager,
   entry: DetailedEntry,
   snapshot: ReplayDebugSnapshot,
+  uri: string,
   debuggerSnapshotUri: string,
 ): Generator<object> {
   for (const limits of STOP_ANSWER_LIST_LIMITS)
     yield firstAnswerOf(entry, snapshot, debuggerSnapshotUri, limits, [])
   const shortest = STOP_ANSWER_LIST_LIMITS.at(-1)!
-  const names = factNamesBySaving(pageJson, entry.facts ?? [])
+  const names = factNamesBySaving(pageJson, uri, entry.facts ?? [])
   for (let count = 1; count <= names.length; count++)
     yield firstAnswerOf(
       entry,
@@ -321,6 +330,7 @@ export function readStopDetail<Entry extends DetailedEntry>(
     pageJson,
     entry,
     debuggerSnapshot,
+    uri,
     debuggerSnapshotUri,
   ))
     if (pageExtentOf(pageJson(uri, answer))?.complete !== false) break

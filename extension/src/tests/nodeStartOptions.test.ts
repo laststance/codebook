@@ -412,6 +412,32 @@ mock.module('board-store', { exports: { amount } })
   })
 })
 
+// Protects from: a module that reads its own query starting in another mode, and two exports that differ only in it loading once.
+test('an import whose export carries a query is loaded with that query, once for each', async (context) => {
+  // Arrange
+  const root = await createRepository(context, {
+    'node_modules/kit/package.json': JSON.stringify({
+      name: 'kit',
+      type: 'module',
+      exports: {
+        './dev': './register.mjs?mode=development',
+        './test': './register.mjs?mode=test#setup',
+      },
+    }),
+    'node_modules/kit/register.mjs':
+      'console.log(new URL(import.meta.url).search + new URL(import.meta.url).hash)',
+    'check.cjs': "console.log('entry')",
+  })
+
+  // Act
+  const run = await printedBy(root, 'check.cjs', {
+    imports: ['kit/dev', 'kit/test'],
+  })
+
+  // Assert
+  assert.equal(run.stdout, '?mode=development\n?mode=test#setup\nentry')
+})
+
 // Protects from: code from outside the checkout running before the entry, and from a start that fails inside Node with no word about the option.
 test('an import that leads nowhere, to no file or out of the repository is refused with its name before anything starts', async (context) => {
   // Arrange

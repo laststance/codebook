@@ -107,7 +107,7 @@ async function askNode(
  * @param answer - Node's answer for it.
  * @param workspace - The repository's real root.
  * @param refuse - Words the refusal.
- * @returns The real path and its URL.
+ * @returns The real path and its URL, with the query and fragment that Node resolved.
  * @throws What `refuse` makes for a module that does not resolve, is no file, or lies outside the repository by its real path.
  * @example await ownedImport('./setup.ts', { url: 'file:///repo/setup.ts' }, '/repo', refuse) // => { path: '/repo/setup.ts', url: 'file:///repo/setup.ts' }
  */
@@ -139,8 +139,12 @@ async function ownedImport(
     throw refuse(
       `name the import ${specifier}, which leads outside the opened repository by its real path (as with a pnpm store outside it); Codebook loads only modules inside the repository`,
     )
-  // The launch gets the checked real path, so what loads is what was checked.
-  return { path, url: pathToFileURL(path).href }
+  // The launch gets the checked real path, so what loads is what was checked; a query or fragment of the export stays, since Node loads another module instance for each.
+  const url = pathToFileURL(path)
+  const { search, hash } = new URL(answer.url)
+  url.search = search
+  url.hash = hash
+  return { path, url: url.href }
 }
 
 /**

@@ -690,7 +690,7 @@ test('McpServer instructions reflect API 1.55 node-script bounded CLI args and e
   assert.equal(
     instructions.includes(
       // pregate-literal: API_VERSION=1.56 asserts the historical Bun loader API 1.56 introduction sentence in MCP instructions
-      'with no port, request, environment or runtime option (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55; explicit loader "bun" on Bun 1.5.0+ since API 1.56, incompatible with library)',
+      'with no port, request or environment (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55; the Node options of its own command as nodeOptions since API 1.63, never with library; explicit loader "bun" on Bun 1.5.0+ since API 1.56, incompatible with library)',
     ),
     true,
   )

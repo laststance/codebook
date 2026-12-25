@@ -49,6 +49,10 @@ const CITED_EVENTS_RULE =
 const INSPECTION_RULE =
   'Inspect a variable or a plain property that holds its value before the line runs. A getter, a call or a Map size is no such value: declare it with required: false or choose another.'
 
+/** The same for a server, a script or a test in Node: their stops read a value as the debugger's Variables view does, which runs a getter once ({@link inspectNodeTestVariables}). */
+const NODE_INSPECTION_RULE =
+  'Inspect a variable or a property set before the line runs; no call. A getter on the path runs once, as when you expand it in the debugger: declare one that may fail with required: false.'
+
 /** Makes a chat look for the options of Node that the project's own command gives a server or a script; what may be declared stands in the section. @example nodeOptionsLookUp('node-server') // names codebook://help/node-server/nodeOptions */
 function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
   return `When the project's own command gives Node options before the file (--import, --conditions, another flag) or starts a .ts file with plain node, read codebook://help/${profile}/nodeOptions: nodeOptions, and loader "node", say the same here (API ${START_OPTIONS_API}).`
@@ -95,7 +99,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       { from: 'testSelection' },
       TEST_NODE_OPTIONS_LOOK_UP,
-      INSPECTION_RULE,
+      NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
     ],
@@ -123,7 +127,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'supportedShape', beginning: 'The entry is a' },
       { from: 'supportedShape', beginning: 'No watch mode' },
       nodeOptionsLookUp('node-server'),
-      INSPECTION_RULE,
+      NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
     ],
@@ -151,7 +155,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       nodeOptionsLookUp('node-script'),
       { from: 'entry' },
       ARTICLE_RULE,
-      INSPECTION_RULE,
+      NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
     ],

@@ -491,6 +491,24 @@ test('a stop with ten facts of 1,024 characters answers in one page that names e
   assert.ok(plain.value.facts.length > masked.value.facts.length)
 })
 
+// Protects from: a learner's secret that equals an address nobody reads, with which Codebook once measured the facts, making a stop unreadable.
+test('a stop with long facts stays readable whatever address a learner’s secret looks like', async (context) => {
+  // Arrange
+  const { service, stopUri } = await serviceWithStop(context, {
+    snapshot: plainSnapshot(),
+    facts: Array.from({ length: 10 }, (_, index) => ({
+      path: `field${index}`,
+      mode: 'value',
+      display: 'x'.repeat(1_024),
+    })),
+  })
+  await service.registerLearnerSecrets(['codebook://measure'])
+  // Act
+  const { value } = await readWhole(service, stopUri)
+  // Assert
+  assert.ok(value.factsLeftOut.length > 0)
+})
+
 // protects=as many facts as fit: a fact is left out by the bytes it takes on the page, where a Japanese character takes three; fails_when=facts are ranked by their characters, so two ASCII facts go where the one Japanese fact would do; no_claim=which facts a chat needs
 test('a stop leaves out the one fact that takes the most bytes and keeps four shorter ones with more characters', async (context) => {
   // Arrange

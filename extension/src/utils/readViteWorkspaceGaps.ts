@@ -76,6 +76,8 @@ type ViteWorkspaceGap = {
   message: string
   /** The sentence `codebook_status` reports instead of {@link ViteWorkspaceGap.message}, when the start's wording presumes a choice nobody made at status time. */
   statusMessage?: string
+  /** Set for the `dev` script's own gap: a declared `devServer.command` stands in for that script and lifts it ({@link startableWithOf}). */
+  liftedByCommand?: true
 }
 
 /** At least one gap: a reading with a gap always has a first one to refuse with. */
@@ -376,9 +378,12 @@ function readDevScript(
   if (command === undefined)
     return {
       devScript,
-      ...gapOf(
-        own ? viteScriptMessage(own.refused) : VITE_NO_DEV_SCRIPT_MESSAGE,
-      ),
+      gap: {
+        ...gapOf(
+          own ? viteScriptMessage(own.refused) : VITE_NO_DEV_SCRIPT_MESSAGE,
+        ).gap,
+        liftedByCommand: true,
+      },
     }
   const declared = parseViteDevScript(command, workspace)
   return declared.accepted
