@@ -110,6 +110,16 @@ const withoutFolder = (text: string): string =>
 const withoutNumbers = (text: string): string =>
   text.replaceAll(/\d+/g, 'N').replaceAll(/ +/g, ' ')
 
+/** Bash's report of a program that `SIGTERM` ended: with its number on a Mac, the word alone on Linux. */
+const REPORT_OF_KILLED = /^.*Terminated(?:: \d+)?.*\n(?: *\d+ .*\| .*\n)?/gm
+
+/**
+ * Takes out that report, which any Bash leaves to chance where a shell waits for another one.
+ * Bash 5.2 on Ubuntu 24.04 printed it for 36 of 60 plain `kill`s of one script.
+ */
+const withoutReport = (text: string): string =>
+  text.replaceAll(REPORT_OF_KILLED, '')
+
 /**
  * Takes out what Bash 3.2 leaves to chance where a shell waits for another one: it sees its own signal and the end of that shell in either order.
  * After a plain `kill`, without a debugger, one and the same script therefore ends with or without a report of the killed shell, with 0 or 143 in its trap's `$?`, and with a cleanup that one or two shells ran.
@@ -117,8 +127,7 @@ const withoutNumbers = (text: string): string =>
 const withoutChance = (text: string): string =>
   [
     ...new Set(
-      text
-        .replaceAll(/^.*Terminated: \d+.*\n(?: *\d+ .*\| .*\n)?/gm, '')
+      withoutReport(text)
         .replaceAll(/^rm: scratch: .*\n/gm, '')
         .replaceAll(/\b(?:0|143)\b/g, 'status')
         .split('\n'),
@@ -126,6 +135,15 @@ const withoutChance = (text: string): string =>
   ].join('\n')
 /** The places where the script's own shell waits for the one that is stopped. */
 const LEFT_TO_CHANCE = ['a pipeline', 'a $( … )']
+
+/**
+ * Takes out what is left to chance where the script reads from the shell that is stopped: that read ends before the script's own signal is handled, or behind it.
+ * Bash 5.2 on Ubuntu 24.04 gave a trap the read's exit code (1) in 9 of 100 plain `kill`s, and its empty variable in 12 of 100.
+ */
+const withoutReadEnd = (text: string): string =>
+  text
+    .replaceAll(/^(handled|cleaned) [01] /gm, '$1 status ')
+    .replaceAll(/^text=\n/gm, '')
 
 const TRAPS: ReadonlyArray<{ what: string; lines: string[] }> = [
   { what: 'sets no trap', lines: [] },
@@ -204,10 +222,13 @@ for (const bash of BASHES) {
           const stopped = await endedByStop(context, bash.path, script)
 
           // Assert
-          const comparable = (text: string): string =>
-            bash.path === '/bin/bash' && LEFT_TO_CHANCE.includes(where)
+          const comparable = (text: string): string => {
+            if (where === 'a <( … )') return withoutReadEnd(text)
+            if (!LEFT_TO_CHANCE.includes(where)) return text
+            return bash.path === '/bin/bash'
               ? withoutChance(text)
-              : text
+              : withoutReport(text)
+          }
           assert.equal(
             withoutFolder(comparable(stopped.stdout)),
             withoutFolder(comparable(killed.stdout)),

@@ -302,6 +302,7 @@ test('a study another window saved shows at the next read of the storage, and on
     const after = await namedRows(harness)
     for (const name of await readdir(library.directory))
       if (name.startsWith(study.id))
+        // not cleanup: another window deletes the replay this one still lists
         await rm(join(library.directory, name), { recursive: true })
     const answer = await harness.reader.savedReplays.open(`browser:${study.id}`)
 
@@ -614,6 +615,7 @@ test('a study removed by hand stays removed after the library read the storage a
     for (const name of await readdir(library.directory))
       if (name.startsWith(harness.studyId))
         await rm(join(library.directory, name))
+    // not cleanup: deletes the open replay's recording behind its reader
     await rm(join(library.directory, 'recordings.v2', harness.studyId), {
       recursive: true,
     })
@@ -672,15 +674,20 @@ test('of two replays chosen one after the other the last one opens, also when th
     }
 
     // Act
-    const opening = [first, last].map(({ studyId }) =>
-      harness.reader.savedReplays.open(`node-test:${studyId}`),
+    const openingFirst = harness.reader.savedReplays.open(
+      `node-test:${first.studyId}`,
     )
-    await waitUntil(() => answers.length === 2, 'both choices to read')
+    // Its read waits before the second choice, so that each answer belongs to a known one.
+    await waitUntil(() => answers.length === 1, 'the first choice to read')
+    const openingLast = harness.reader.savedReplays.open(
+      `node-test:${last.studyId}`,
+    )
+    await waitUntil(() => answers.length === 2, 'the second choice to read')
     harness.reader['listNodeHistoryCatalog'] = listCatalog
     answers[1]!()
-    await opening[1]
+    await openingLast
     answers[0]!()
-    await opening[0]
+    await openingFirst
 
     // Assert
     assert.equal(

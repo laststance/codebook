@@ -1459,6 +1459,7 @@ async function stopLegacyRemovalAfterItsMove(paths: {
     skillFolder,
     '.codebook-displaced-00000000-0000-0000-0000-000000000464.tmp',
   )
+  // not cleanup: builds the state of a removal that stopped half way
   await rm(join(skillFolder, 'references'), { recursive: true })
   await rm(join(receiptDirectory, 'references-receipt.json'))
   await writeFile(
