@@ -425,7 +425,7 @@ test('the gate fails when the check that carries the suite exits non-zero althou
   ])
 })
 
-// Value: protects=the gate's import-cycle check fails a new cycle: 07-architecture runs a package script that fails on findings beyond a baseline holding no cycle, and every script the gate runs exists; fails_when=a retake absorbs a cycle into the baseline, the script loses --fail-on-issues or its baseline, or a gate script is missing from package.json; why_new=Cycle 0062 pt2 task 20 (no new cycle may appear); seam=none; no_claim=that Fallow finds every cycle
+// Value: protects=the gate's import-cycle check fails a new cycle: 07-architecture runs a package script that fails on findings beyond a baseline holding no cycle, and every script the gate runs exists; fails_when=a retake absorbs a cycle into the baseline, the script loses --fail-on-findings or its baseline, or a gate script is missing from package.json; why_new=Cycle 0062 pt2 task 20 (no new cycle may appear); seam=none; no_claim=that Fallow finds every cycle
 test('the gate fails a new import cycle: its architecture script fails beyond a baseline that holds no cycle', async () => {
   // Arrange
   const extensionRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -447,16 +447,16 @@ test('the gate fails a new import cycle: its architecture script fails beyond a 
     check.script === undefined ? [] : [check.script],
   ).filter((script) => typeof manifest.scripts[script] !== 'string')
   const recordedCycles = {
-    circular_dependencies: baseline.circular_dependencies,
-    re_export_cycles: baseline.re_export_cycles,
-    package_cycles: baseline.package_cycles,
+    circular_dependencies: baseline.dead_code.circular_dependencies,
+    re_export_cycles: baseline.dead_code.re_export_cycles,
+    package_cycles: baseline.dead_code.package_cycles,
   }
 
   // Assert
   assert.equal(architectureCheck?.script, 'architecture')
   assert.equal(
     manifest.scripts.architecture,
-    'fallow architecture --fail-on-issues --baseline fallow-architecture-baseline.json',
+    'fallow architecture --fail-on-findings --baseline fallow-architecture-baseline.json',
   )
   assert.deepEqual(recordedCycles, {
     circular_dependencies: [],

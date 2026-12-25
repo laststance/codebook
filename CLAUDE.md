@@ -381,7 +381,7 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 **Fallow.**
 
 - **Lower the scores actively**, any cycle. Finding behaviour-neutral refactor can remove = refactored: tests unchanged and green, native path rechecked when natively verified. Fixed findings then dropped from baseline. Prefer hotspots and targets `fallow health --hotspots --targets` ranks, and `fallow fix --dry-run` for dead code.
-- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (Fallow 3.56.0). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
+- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (`dupes` runs `fallow duplication`). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
 - `pnpm --dir extension health` (`scripts/checkHealth.mjs`, 20-min job; header: exit codes, options `--format json` + sharded form below, never writes baseline) scores health with this run's coverage against `fallow-health-measured-baseline.json` (cyclomatic 20, cognitive 15, CRAP 30). Exit 2 = refused/no verdict (e.g. pins differing from `fallow-health-reference.json`, runner option in `NODE_OPTIONS`).
   - Baselines = current codebase at retake, not one fixed old revision: fix findings above committed baseline in source.
   - Changing pinned producer or one of three settings → retake on current code in separate worktree with new pins, record revision and hashes in reference (`health.test.mjs` pins it), state in PR.
@@ -391,13 +391,13 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
   - Run measured health on integrated tree after review-round fixes and before `/gstack-ship`, then again on release head after version change. For concurrent Mac native QA, follow recorded workload experiment in [Native QA](#native-qa).
 - `pnpm --dir extension health:static` (~2 s; in `check` after `lint`, before tests): cyclomatic/cognitive limits of `pnpm health` without coverage, per function (`--baseline-mode identity`), against `fallow-health-baseline.json`. CRAP needs coverage → stays with `pnpm health`.
   - Fixers run it after every change, before full gate.
-  - Fix new findings in source; re-save baseline (`fallow health --complexity --max-crap inf --baseline-mode identity --save-baseline fallow-health-baseline.json`) only to drop fixed findings, never to absorb one.
+  - Fix new findings in source; re-save baseline (`fallow health --complexity --max-crap 1000000000 --baseline-mode identity --save-baseline fallow-health-baseline.json`) only to drop fixed findings, never to absorb one. `--skip-rules high-crap-score` doesn't replace that limit: estimated CRAP then still raises finding's tier, and baselined function may grow unseen.
 - `pnpm --dir extension architecture` (~1 s; own CI job): `fallow-architecture-baseline.json` holds no cycle, so new import cycle fails.
 - **Every free local Fallow analysis runs in CI.**
-  - Today also `audit`, `flags`, `security`, `similar-code`, `mutation` (changed code vs base) and `suppressions`.
+  - Today also `audit`, `flags`, `security`, `mutation` (changed code vs base), `project suppressions` and `audit --decisions`. Not `similar-code`: needs `fallow-similar-code` package and 324 MB model per run, run time unmeasured.
   - Command Fallow update adds gets CI step in that cycle's dependency step.
   - Deterministic pass/fail results gate, against baseline where command has one.
-  - Candidate or discovery output (`security`, `similar-code`, `flags`, `suppressions`) goes to job summary without gating.
+  - Candidate or discovery output (`security --candidates`, `flags`, `project suppressions`, `audit --decisions`) goes to job summary without gating.
   - `mutation` checks tests fail without code they test, which delegated fixer may skip. Runs in own job with `--time-budget 10m` (~10 min limit; 30 too long), gates with `--min-score` once measured run sets level. Surviving mutant raises test that only walks branch into one failing on real bug in real application state; when that state hard to reach, function too complex: simplify (lower scores, above).
   - Prefer `parallel:` steps in one job over new jobs: 20 concurrent jobs on Free plan.
   - Fallow Cloud runtime coverage stays out: paid.

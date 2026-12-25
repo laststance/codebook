@@ -845,10 +845,10 @@
     "format:check": "cd .. && bun fmt --check",
     "health": "node scripts/checkHealth.mjs",
     "gate": "node scripts/gate.mjs",
-    "health:static": "fallow health --complexity --max-crap inf --baseline-mode identity --fail-on-issues --baseline fallow-health-baseline.json",
-    "dupes": "fallow dupes --fail-on-issues --baseline fallow-dupes-baseline.json",
-    "dead-code": "fallow dead-code --fail-on-issues --baseline fallow-dead-code-baseline.json",
-    "architecture": "fallow architecture --fail-on-issues --baseline fallow-architecture-baseline.json",
+    "health:static": "fallow health --complexity --max-crap 1000000000 --baseline-mode identity --fail-on-findings --baseline fallow-health-baseline.json",
+    "dupes": "fallow duplication --fail-on-findings --baseline fallow-dupes-baseline.json",
+    "dead-code": "fallow dead-code --fail-on-findings --baseline fallow-dead-code-baseline.json",
+    "architecture": "fallow architecture --fail-on-findings --baseline fallow-architecture-baseline.json",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm health:static && pnpm test && pnpm test:package && pnpm dupes && pnpm dead-code && pnpm architecture && pnpm health"
   },
   "lint-staged": {
@@ -878,7 +878,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-ts-prefixer": "5.1.0",
-    "fallow": "3.59.1",
+    "fallow": "4.0.0",
     "lint-staged": "17.7.1",
     "typescript": "6.0.3",
     "webpack": "5.114.3",

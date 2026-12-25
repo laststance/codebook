@@ -21,9 +21,35 @@ import { runPackageCommand } from '../utils/runPackageCommand.mjs'
 
 const extension = fileURLToPath(new URL('../../', import.meta.url))
 
-/** A measured baseline with no allowance: the fixture sources start with no finding. */
-const EMPTY_BASELINE =
-  '{\n  "finding_counts": {},\n  "runtime_coverage_findings": [],\n  "target_keys": []\n}\n'
+/** A measured baseline with no allowance: the fixture sources start with no finding. Fallow accepts it only with the limits and the ignored files of the run ({@link FIXTURE_FALLOW_SETTINGS}), and reads `30` and `30.0` as different limits, so the text is Fallow's own. */
+const EMPTY_BASELINE = `{
+  "version": 4,
+  "health": {
+    "settings": {
+      "mode": "identity",
+      "production": false,
+      "type_aware": false,
+      "thresholds": {
+        "max_cyclomatic": 20,
+        "max_cognitive": 15,
+        "max_crap": 30.0,
+        "max_file_lines": 0,
+        "max_unit_size": 60,
+        "cyclomatic_policy": "standard",
+        "threshold_overrides": [],
+        "ignore": [
+          "src/tests/**"
+        ],
+        "crap_coverage": "estimate",
+        "inline_threshold_overrides": true
+      }
+    },
+    "identity_finding_counts": {},
+    "runtime_coverage_findings": [],
+    "target_keys": []
+  }
+}
+`
 
 /** The fixture's compiler settings: the extension's layout (`src` compiled to `dist` with source maps). */
 const FIXTURE_TSCONFIG = JSON.stringify({
@@ -604,39 +630,101 @@ test('names every letter', () => {
   // the executed callback has no coverage record and keeps Fallow's conservative estimate; the unexecuted one scores 0%.
   assert.equal(result.code, 1, result.stderr)
   const findings = JSON.parse(result.stdout).findings.map((finding) => ({
-    name: finding.name,
-    line: finding.line,
-    exceeded: finding.exceeded,
-    crap: finding.crap,
-    source: finding.coverage_source,
-    percent: finding.coverage_pct,
+    rule: finding.rule,
+    name: finding.details.name,
+    line: finding.location.line,
+    crap: finding.details.crap,
+    source: finding.details.coverage_source,
+    percent: finding.details.coverage_pct,
   }))
   assert.deepEqual(findings, [
     {
+      rule: 'high-cyclomatic-complexity',
       name: 'namedLetter',
       line: 1,
-      exceeded: 'both',
       crap: undefined,
       source: undefined,
       percent: undefined,
     },
     {
+      rule: 'high-cognitive-complexity',
+      name: 'namedLetter',
+      line: 1,
+      crap: undefined,
+      source: undefined,
+      percent: undefined,
+    },
+    {
+      rule: 'high-cyclomatic-complexity',
       name: '<arrow>',
       line: 27,
-      exceeded: 'all',
       crap: 506,
       source: 'estimated',
       percent: undefined,
     },
     {
+      rule: 'high-cognitive-complexity',
+      name: '<arrow>',
+      line: 27,
+      crap: 506,
+      source: 'estimated',
+      percent: undefined,
+    },
+    {
+      rule: 'high-crap-score',
+      name: '<arrow>',
+      line: 27,
+      crap: 506,
+      source: 'estimated',
+      percent: undefined,
+    },
+    {
+      rule: 'high-cyclomatic-complexity',
       name: 'unusedLetter',
       line: 53,
-      exceeded: 'all',
+      crap: 506,
+      source: 'istanbul',
+      percent: 0,
+    },
+    {
+      rule: 'high-cognitive-complexity',
+      name: 'unusedLetter',
+      line: 53,
+      crap: 506,
+      source: 'istanbul',
+      percent: 0,
+    },
+    {
+      rule: 'high-crap-score',
+      name: 'unusedLetter',
+      line: 53,
       crap: 506,
       source: 'istanbul',
       percent: 0,
     },
   ])
+})
+
+// Value: protects=a maintainer who reads why `pnpm health` gave no verdict after a retake or a settings change; fails_when=Fallow refuses the baseline (another limit, another ignored file, another format) and the checker reports only an exit code, because Fallow's error document went to the stdout the checker keeps for itself; why_new=the Fallow 4 update, whose baselines carry the settings they were saved with; seam=the fixture's baseline and its reference; no_claim=Fallow's own wording past the settings it names
+test('a baseline saved with other limits refuses health and names the reason', async (context) => {
+  // Arrange
+  const fixture = await createFixture(context, {
+    'extension/fallow-health-measured-baseline.json': EMPTY_BASELINE.replace(
+      '"max_crap": 30.0',
+      '"max_crap": 40.0',
+    ),
+  })
+
+  // Act
+  const result = await runChecker(fixture)
+
+  // Assert
+  assert.equal(result.code, 2)
+  assert.match(
+    lineOf(result.stderr, 'Health refused:'),
+    /^Health refused: Fallow health ended with exit 2: failed to apply health baseline fallow-health-measured-baseline\.json: incompatible baseline settings \(thresholds\)\./,
+  )
+  assert.equal(result.stdout, '')
 })
 
 test('findings beyond the measured baseline fail health and leave the baseline unchanged', async (context) => {
@@ -766,7 +854,7 @@ test('a baseline whose bytes differ from its reference refuses health', async (c
     join(fixture.root, 'fallow-health-measured-baseline.json'),
     EMPTY_BASELINE.replace(
       '{}',
-      '{ "src/amount.ts": { "crap_high": { "count": 1 } } }',
+      '{ "src/amount.ts\\u0000describeAmount": { "crap_high": { "count": 1 } } }',
     ),
   )
 

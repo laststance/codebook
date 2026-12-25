@@ -477,12 +477,12 @@ async function assertCoverageSet(coverage) {
   return measured.size
 }
 
-/** The arguments of one Fallow health run on this run's coverage against the reference's baseline and limits. @example fallowArguments(reference, '/tmp/x/coverage/coverage-final.json', 'json') // => ['/repo/extension/node_modules/fallow/bin/fallow', 'health', '--fail-on-issues', …] */
+/** The arguments of one Fallow health run on this run's coverage against the reference's baseline and limits. @example fallowArguments(reference, '/tmp/x/coverage/coverage-final.json', 'json') // => ['/repo/extension/node_modules/fallow/bin/fallow', 'health', '--fail-on-findings', …] */
 function fallowArguments(reference, coverage, format) {
   return [
     requireFromExtension.resolve('fallow/bin/fallow'),
     'health',
-    '--fail-on-issues',
+    '--fail-on-findings',
     '--quiet',
     // Fallow's incremental cache in the checkout can outlive the source it describes: a reused graph cache once scored functions the tests reach as unreached (Cycle 0056 pt3). Each measured run builds its graph from the current source.
     '--no-cache',
@@ -544,6 +544,16 @@ function assertLimits(summary, limits) {
     )
 }
 
+/** Reads why Fallow refused a run from the JSON error document it prints instead of a report, such as a baseline saved with other limits; called by {@link reportHealth}. @example refusalReason('{"error":true,"message":"failed to apply health baseline …"}') // => 'failed to apply health baseline …' */
+function refusalReason(output) {
+  try {
+    return JSON.parse(output).message
+  } catch {
+    // A crashed run prints no document; its own words are on stderr.
+    return undefined
+  }
+}
+
 /**
  * Runs Fallow health on the run's coverage, checks its JSON report ({@link assertScoredWithCoverage}, {@link assertLimits}), then shows the report in the requested format; the last step of {@link measureHealth}.
  * @param reference - The reference of {@link readReference}.
@@ -563,7 +573,7 @@ async function reportHealth(reference, coverage, files, format) {
   )
   if (checked.code !== 0 && checked.code !== 1)
     throw new Error(
-      `Fallow health ended with ${describeExit(checked.code, checked.signal)}.`,
+      `Fallow health ended with ${describeExit(checked.code, checked.signal)}: ${refusalReason(checked.stdout) ?? 'it named no reason.'}`,
     )
   const { summary } = JSON.parse(checked.stdout)
   assertScoredWithCoverage(summary, files)

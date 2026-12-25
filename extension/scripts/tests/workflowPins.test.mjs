@@ -2014,8 +2014,8 @@ test('the Fallow workflow measures health in three shards and merges them into o
   )
 })
 
-// Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, similar-code, suppressions and decision-surface run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); Cycle 0177 added fallow decision-surface from Fallow 3.58.0; seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, that the similar-code model downloads on the runner, or what each analysis finds (CI shows those)
-test('the Fallow workflow runs audit as a gate and flags, security, similar-code, suppressions and decision-surface as reports, in parallel steps of one job', async () => {
+// Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, suppressions and audit decisions run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); Cycle 0177 added the decisions a change makes; the Fallow 4 update renamed the commands, kept what each step reports and dropped the similar-code step, which only ever reported its missing companion package; seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, or what each analysis finds (CI shows those)
+test('the Fallow workflow runs audit as a gate and flags, security, suppressions and audit decisions as reports, in parallel steps of one job', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/fallow.yml')
   const analysesJob = workflow.slice(workflow.indexOf('\n  analyses:\n'))
@@ -2047,35 +2047,60 @@ test('the Fallow workflow runs audit as a gate and flags, security, similar-code
     'Run fallow audit',
     'Report fallow flags',
     'Report fallow security candidates',
-    'Report fallow similar code',
     'Report fallow suppressions',
-    'Report fallow decision surface',
+    'Report fallow audit decisions',
   ])
   assert.match(
     steps['Run fallow audit'],
-    /fallow audit --dead-code-baseline fallow-dead-code-baseline\.json\s+--dupes-baseline fallow-dupes-baseline\.json --health-baseline fallow-health-baseline\.json/,
+    /fallow audit --dead-code-baseline fallow-dead-code-baseline\.json\s+--duplication-baseline fallow-dupes-baseline\.json --health-baseline fallow-health-baseline\.json/,
   )
   assert.doesNotMatch(steps['Run fallow audit'], /\|\|/)
   // A pipe to tee without pipefail would end with tee's status, so the gate needs the explicit bash shell.
   assert.match(steps['Run fallow audit'], /^ {12}shell: bash$/m)
-  assert.match(steps['Run fallow audit'], /--max-crap inf/)
+  assert.match(steps['Run fallow audit'], /--max-crap 1000000000 /)
   assert.match(steps['Report fallow flags'], /fallow flags[^\n]*\|\|/)
   assert.match(
     steps['Report fallow security candidates'],
-    /fallow security[^\n]*\|\|/,
-  )
-  assert.match(
-    steps['Report fallow similar code'],
-    /fallow similar-code setup --local --yes[\s\S]*fallow similar-code \|\|/,
+    /fallow security --candidates[^\n]*\|\|/,
   )
   assert.match(
     steps['Report fallow suppressions'],
-    /fallow suppressions[^\n]*\|\|/,
+    /fallow project suppressions[^\n]*\|\|/,
   )
   assert.match(
-    steps['Report fallow decision surface'],
-    /fallow decision-surface --base "\$FALLOW_AUDIT_BASE"[^\n]*\|\|/,
+    steps['Report fallow audit decisions'],
+    /fallow audit --decisions --base "\$FALLOW_AUDIT_BASE"[^\n]*\|\|/,
   )
+})
+
+// Value: protects=what fails `fallow audit` in CI: audit gates a finding only at the severity `error`, and Fallow 4 lowered these rules to `warn`, which it reports and passes; fails_when=a rule leaves `.fallowrc.json` or is lowered there, so a change may add an over-limit function, an unused class member, a second export of one name or an unresolved import with a green audit; why_new=the Fallow 4 update; seam=the real settings file; no_claim=what the audit finds (a throwaway violation of each kind showed that at the update)
+test('the Fallow settings keep every rule that fails the audit at error', async () => {
+  // Arrange
+  const settings = await repositoryText('extension/.fallowrc.json')
+
+  // Act
+  const { rules, duplication } = JSON.parse(settings)
+
+  // Assert
+  assert.deepEqual(rules, {
+    'duplicate-export': 'error',
+    'dynamic-segment-name-conflict': 'error',
+    'high-cognitive-complexity': 'error',
+    'high-crap-score': 'error',
+    'high-cyclomatic-complexity': 'error',
+    'misconfigured-dependency-override': 'error',
+    'route-collision': 'error',
+    'unresolved-catalog-reference': 'error',
+    'unresolved-import': 'error',
+    'unused-class-member': 'error',
+    'unused-enum-member': 'error',
+  })
+  // Fallow 4 leaves files it takes for tests and symlinks out of the clone search unless told otherwise.
+  assert.deepEqual(duplication, {
+    ignore: ['src/tests/**', 'scripts/**'],
+    ignoreSymlinks: false,
+    tests: { ignore: false },
+  })
 })
 
 // Value: protects=the Bun server-launch test in every Test shard and in the split-files job: both jobs install Bun from an action pinned to a full commit at the version of .bun-version before any test runs, so `launchNodeServerBun.test.ts` finds a real Bun as a learner's PATH would and never the runner image's Bun or none; fails_when=a job runs the suite without installing Bun, installs it by a tag or a branch, reads the version elsewhere, or installs it only after the tests started; why_new=Cycle 0152 Task 5 (`loader: "bun"`); seam=the text of .github/workflows/test.yml and .bun-version; no_claim=that the action installs a working Bun (the test itself proves that on the runner)

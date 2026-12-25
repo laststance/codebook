@@ -1,749 +1,924 @@
 {
-  "kind": "health",
-  "finding_counts": {
-    "skills/codebook/publish-wiki.mjs": {
-      "complexity_moderate": {
-        "count": 1
+  "version": 4,
+  "health": {
+    "settings": {
+      "mode": "identity",
+      "production": false,
+      "type_aware": false,
+      "thresholds": {
+        "max_cyclomatic": 20,
+        "max_cognitive": 15,
+        "max_crap": 1000000000.0,
+        "max_file_lines": 0,
+        "max_unit_size": 60,
+        "cyclomatic_policy": "standard",
+        "threshold_overrides": [],
+        "ignore": [
+          "src/tests/**",
+          "scripts/**"
+        ],
+        "crap_coverage": "estimate",
+        "inline_threshold_overrides": true
       }
     },
-    "skills/codebook/render-wiki-diagrams.mjs": {
-      "complexity_high": {
-        "count": 2
+    "identity_finding_counts": {
+      "skills/codebook/publish-wiki.mjs\u0000inspectOutput": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "skills/codebook/render-wiki.mjs": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/configuredBrowserRun.ts": {
-      "complexity_critical": {
-        "count": 1
+      "skills/codebook/render-wiki-diagrams.mjs\u0000connectors": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/cursorSkillDeployment.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/deepWikiReader.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/extension.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/nativeRepositoryBootstrap.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/nodeTestHistoryStore.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/ownedRepositoryBreakpoint.ts": {
-      "complexity_critical": {
-        "count": 1
+      "skills/codebook/render-wiki-diagrams.mjs\u0000renderWikiDiagrams": {
+        "complexity_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/playbackController.ts": {
-      "complexity_critical": {
-        "count": 2
-      }
-    },
-    "src/recordingStore.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/replayDebugAdapter.ts": {
-      "complexity_high": {
-        "count": 1
+      "skills/codebook/render-wiki-diagrams.mjs\u0000validateDiagram": {
+        "complexity_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/repositoryReader.ts": {
-      "complexity_high": {
-        "count": 2
-      }
-    },
-    "src/repositorySource.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/resources.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/browserViewport.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/cursorCdpBridge.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/runtimeSupport/hostBrowser.ts": {
-      "complexity_high": {
-        "count": 1
+      "skills/codebook/render-wiki-diagrams.mjs\u0000wrap": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/utils/installWebviewFocus.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/server.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/service.ts": {
-      "complexity_critical": {
-        "count": 3
+      "skills/codebook/render-wiki.mjs\u0000validatePages": {
+        "complexity_high": {
+          "count": 1
+        }
       },
-      "complexity_high": {
-        "count": 2
+      "src/configuredBrowserRun.ts\u0000inspect": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts": {
-      "complexity_critical": {
-        "count": 11
+      "src/configuredBrowserRun.ts\u0000onEvent": {
+        "complexity_critical": {
+          "count": 1
+        }
       },
-      "complexity_high": {
-        "count": 4
+      "src/configuredBrowserRun.ts\u0000prepareOwned": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 6
-      }
-    },
-    "src/studyWorkspace/presentationGuards.ts": {
-      "complexity_high": {
-        "count": 3
-      }
-    },
-    "src/studyWorkspace/presentationState.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/cursorSkillDeployment.ts\u0000readPending": {
+        "complexity_high": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/replayOpening.ts": {
-      "complexity_high": {
-        "count": 1
+      "src/deepWikiReader.ts\u0000readDeepWikiManifest": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/ui/repositoryHtml.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/ui/studyHtml.ts": {
-      "complexity_critical": {
-        "count": 1
+      "src/extension.ts\u0000handleUri": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/assertDevelopmentWorkspace.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/assertStudyCheckpoint.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/captureReplayDebugSnapshot.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/capturedAppHtml.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/configuredDomExpression.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/decodeConfiguredStudy.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/describeViewportDelivery.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/extractDevelopmentModule.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/findWikiUpdateStartBlock.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/inspectNodeTestVariables.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/installWikiUpdateStatus.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/utils/isProportionalEditorLayout.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/listWikiCandidates.ts": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/projectConfiguredStudy.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/projectRecording.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/readDevelopmentBundle.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/readRecordingResource.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/refreshCursorMcpCatalog.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
-    "src/utils/validateConfiguredStudyEvidence.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/validateRecordingContext.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/validateRepositoryBook.ts": {
-      "complexity_critical": {
-        "count": 1
-      }
-    }
-  },
-  "identity_finding_counts": {
-    "skills/codebook/publish-wiki.mjs\u0000inspectOutput": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "skills/codebook/render-wiki-diagrams.mjs\u0000connectors": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "skills/codebook/render-wiki-diagrams.mjs\u0000renderWikiDiagrams": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "skills/codebook/render-wiki-diagrams.mjs\u0000validateDiagram": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "skills/codebook/render-wiki-diagrams.mjs\u0000wrap": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "skills/codebook/render-wiki.mjs\u0000validatePages": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/configuredBrowserRun.ts\u0000inspect": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/configuredBrowserRun.ts\u0000onEvent": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/configuredBrowserRun.ts\u0000prepareOwned": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/cursorSkillDeployment.ts\u0000readPending": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/deepWikiReader.ts\u0000readDeepWikiManifest": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/extension.ts\u0000handleUri": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/extension.ts\u0000start": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/nativeRepositoryBootstrap.ts\u0000run": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/nodeTestHistoryStore.ts\u0000read": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/ownedRepositoryBreakpoint.ts\u0000onResponse": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/playbackController.ts\u0000command": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/playbackController.ts\u0000pending": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/recordingStore.ts\u0000read": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/replayDebugAdapter.ts\u0000handleMessage": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/replayDebugAdapter.ts\u0000select": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/repositoryReader.ts\u0000observe": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/repositoryReader.ts\u0000open": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/repositorySource.ts\u0000acquire": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/resources.ts\u0000readResource": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/browserViewport.ts\u0000<arrow>": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/cursorCdpBridge.ts\u0000relay": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/cursorCdpBridge.ts\u0000upstream.on(\"message\")": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/hostBrowser.ts\u0000closeTabs": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/hostBrowser.ts\u0000launch": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/runtimeSupport/utils/installWebviewFocus.ts\u0000window.addEventListener(\"message\")": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/server.ts\u0000<arrow>": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000<arrow>": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000attempt": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000continue": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000explain": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000prepare": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/service.ts\u0000state": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000<arrow>": {
-      "complexity_critical": {
-        "count": 3
+      "src/extension.ts\u0000start": {
+        "complexity_moderate": {
+          "count": 1
+        }
       },
-      "complexity_high": {
-        "count": 1
+      "src/nativeRepositoryBootstrap.ts\u0000run": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/nodeTestHistoryStore.ts\u0000read": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/ownedRepositoryBreakpoint.ts\u0000onResponse": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/playbackController.ts\u0000command": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/playbackController.ts\u0000pending": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/recordingStore.ts\u0000read": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/replayDebugAdapter.ts\u0000handleMessage": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/replayDebugAdapter.ts\u0000select": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/repositoryReader.ts\u0000observe": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/repositoryReader.ts\u0000open": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/resources.ts\u0000readResource": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/browserViewport.ts\u0000<arrow>": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/cursorCdpBridge.ts\u0000relay": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/cursorCdpBridge.ts\u0000upstream.on(\"message\")": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/hostBrowser.ts\u0000closeTabs": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/hostBrowser.ts\u0000launch": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/utils/installWebviewFocus.ts\u0000window.addEventListener(\"message\")": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/server.ts\u0000<arrow>": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000<arrow>": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000attempt": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000continue": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000explain": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000prepare": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000state": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000<arrow>": {
+        "complexity_critical": {
+          "count": 3
+        },
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000action": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000checkpoint": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000message": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000open": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000openRepositoryEvidence": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000pending": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000performPresentation": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000publishLearningSave": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000readMainEditorGrid": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000readStudyPane": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000ready": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000receive": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000replacePresentationPanels": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000selectNodeHistoryEvent": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000showNativeVariables": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace.ts\u0000understand": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000<arrow>": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000admitPresentation": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000observeEditorGroups": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationState.ts\u0000presentationState": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationState.ts\u0000retained": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000presentPlayback": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/ui/repositoryHtml.ts\u0000window.addEventListener(\"message\")": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000document.addEventListener(\"click\")": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000window.addEventListener(\"message\")": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/assertStudyCheckpoint.ts\u0000assertStudyCheckpoint": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/capturedAppHtml.ts\u0000capturedAppHtml": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/configuredDomExpression.ts\u0000inspectDom": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/decodeConfiguredStudy.ts\u0000decodeConfiguredStudy": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/describeViewportDelivery.ts\u0000describeViewportDelivery": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/extractDevelopmentModule.ts\u0000webpackEvalLiterals": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/findWikiUpdateStartBlock.ts\u0000findWikiUpdateStartBlock": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/inspectNodeTestVariables.ts\u0000inspectNodeTestVariables": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/installWikiUpdateStatus.ts\u0000installWikiUpdateStatus": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/installWikiUpdateStatus.ts\u0000look": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/isProportionalEditorLayout.ts\u0000isProportionalEditorLayout": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/listWikiCandidates.ts\u0000listWikiCandidates": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/projectConfiguredStudy.ts\u0000projectConfiguredStudy": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/utils/projectRecording.ts\u0000projectRecording": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/readDevelopmentBundle.ts\u0000readDevelopmentBundle": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/readRecordingResource.ts\u0000readRecordingResource": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "src/utils/refreshCursorMcpCatalog.ts\u0000<arrow>": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/refreshCursorMcpCatalog.ts\u0000parseReceipt": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/validateConfiguredStudyEvidence.ts\u0000validateConfiguredStudyEvidence": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/utils/validateRecordingContext.ts\u0000validateRecordingContext": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/utils/validateRepositoryBook.ts\u0000validateRepositoryBook": {
+        "complexity_critical": {
+          "count": 1
+        }
       }
     },
-    "src/studyWorkspace.ts\u0000action": {
-      "complexity_critical": {
-        "count": 1
+    "anchors": {
+      "skills/codebook/publish-wiki.mjs\u0000inspectOutput": {
+        "cyclomatic": 18,
+        "cognitive": 17,
+        "lines": 22
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000connectors": {
+        "cyclomatic": 15,
+        "cognitive": 18,
+        "lines": 27
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000renderWikiDiagrams": {
+        "cyclomatic": 16,
+        "cognitive": 26,
+        "lines": 28
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000validateDiagram": {
+        "cyclomatic": 26,
+        "cognitive": 31,
+        "lines": 30
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000wrap": {
+        "cyclomatic": 12,
+        "cognitive": 24,
+        "lines": 22
+      },
+      "skills/codebook/render-wiki.mjs\u0000validatePages": {
+        "cyclomatic": 40,
+        "cognitive": 39,
+        "lines": 46
+      },
+      "src/configuredBrowserRun.ts\u0000inspect": {
+        "cyclomatic": 28,
+        "cognitive": 24,
+        "lines": 312
+      },
+      "src/configuredBrowserRun.ts\u0000onEvent": {
+        "cyclomatic": 82,
+        "cognitive": 68,
+        "lines": 229
+      },
+      "src/configuredBrowserRun.ts\u0000prepareOwned": {
+        "cyclomatic": 28,
+        "cognitive": 24,
+        "lines": 258
+      },
+      "src/cursorSkillDeployment.ts\u0000readPending": {
+        "cyclomatic": 33,
+        "cognitive": 12,
+        "lines": 105
+      },
+      "src/deepWikiReader.ts\u0000readDeepWikiManifest": {
+        "cyclomatic": 24,
+        "cognitive": 11,
+        "lines": 101
+      },
+      "src/extension.ts\u0000handleUri": {
+        "cyclomatic": 17,
+        "cognitive": 20,
+        "lines": 69
+      },
+      "src/extension.ts\u0000start": {
+        "cyclomatic": 18,
+        "cognitive": 18,
+        "lines": 144
+      },
+      "src/nativeRepositoryBootstrap.ts\u0000run": {
+        "cyclomatic": 17,
+        "cognitive": 27,
+        "lines": 193
+      },
+      "src/nodeTestHistoryStore.ts\u0000read": {
+        "cyclomatic": 26,
+        "cognitive": 22,
+        "lines": 77
+      },
+      "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
+        "cyclomatic": 21,
+        "cognitive": 19,
+        "lines": 67
+      },
+      "src/ownedRepositoryBreakpoint.ts\u0000onResponse": {
+        "cyclomatic": 45,
+        "cognitive": 46,
+        "lines": 97
+      },
+      "src/playbackController.ts\u0000command": {
+        "cyclomatic": 44,
+        "cognitive": 42,
+        "lines": 132
+      },
+      "src/playbackController.ts\u0000pending": {
+        "cyclomatic": 55,
+        "cognitive": 62,
+        "lines": 164
+      },
+      "src/recordingStore.ts\u0000read": {
+        "cyclomatic": 40,
+        "cognitive": 40,
+        "lines": 118
+      },
+      "src/replayDebugAdapter.ts\u0000handleMessage": {
+        "cyclomatic": 42,
+        "cognitive": 37,
+        "lines": 188
+      },
+      "src/replayDebugAdapter.ts\u0000select": {
+        "cyclomatic": 15,
+        "cognitive": 24,
+        "lines": 88
+      },
+      "src/repositoryReader.ts\u0000observe": {
+        "cyclomatic": 46,
+        "cognitive": 32,
+        "lines": 96
+      },
+      "src/repositoryReader.ts\u0000open": {
+        "cyclomatic": 47,
+        "cognitive": 34,
+        "lines": 246
+      },
+      "src/resources.ts\u0000readResource": {
+        "cyclomatic": 141,
+        "cognitive": 149,
+        "lines": 687
+      },
+      "src/runtimeSupport/browserViewport.ts\u0000<arrow>": {
+        "cyclomatic": 49,
+        "cognitive": 27,
+        "lines": 97
+      },
+      "src/runtimeSupport/cursorCdpBridge.ts\u0000relay": {
+        "cyclomatic": 25,
+        "cognitive": 14,
+        "lines": 41
+      },
+      "src/runtimeSupport/cursorCdpBridge.ts\u0000upstream.on(\"message\")": {
+        "cyclomatic": 22,
+        "cognitive": 18,
+        "lines": 53
+      },
+      "src/runtimeSupport/hostBrowser.ts\u0000closeTabs": {
+        "cyclomatic": 11,
+        "cognitive": 19,
+        "lines": 60
+      },
+      "src/runtimeSupport/hostBrowser.ts\u0000launch": {
+        "cyclomatic": 28,
+        "cognitive": 37,
+        "lines": 250
+      },
+      "src/runtimeSupport/utils/installWebviewFocus.ts\u0000window.addEventListener(\"message\")": {
+        "cyclomatic": 29,
+        "cognitive": 17,
+        "lines": 60
+      },
+      "src/server.ts\u0000<arrow>": {
+        "cyclomatic": 31,
+        "cognitive": 34,
+        "lines": 181
+      },
+      "src/service.ts\u0000<arrow>": {
+        "cyclomatic": 50,
+        "cognitive": 430,
+        "lines": 250
+      },
+      "src/service.ts\u0000attempt": {
+        "cyclomatic": 36,
+        "cognitive": 34,
+        "lines": 103
+      },
+      "src/service.ts\u0000continue": {
+        "cyclomatic": 28,
+        "cognitive": 13,
+        "lines": 70
+      },
+      "src/service.ts\u0000explain": {
+        "cyclomatic": 45,
+        "cognitive": 36,
+        "lines": 209
+      },
+      "src/service.ts\u0000prepare": {
+        "cyclomatic": 59,
+        "cognitive": 71,
+        "lines": 552
+      },
+      "src/service.ts\u0000state": {
+        "cyclomatic": 290,
+        "cognitive": 260,
+        "lines": 694
+      },
+      "src/studyWorkspace.ts\u0000<arrow>": {
+        "cyclomatic": 119,
+        "cognitive": 107,
+        "lines": 494
+      },
+      "src/studyWorkspace.ts\u0000action": {
+        "cyclomatic": 95,
+        "cognitive": 124,
+        "lines": 323
+      },
+      "src/studyWorkspace.ts\u0000checkpoint": {
+        "cyclomatic": 27,
+        "cognitive": 23,
+        "lines": 90
+      },
+      "src/studyWorkspace.ts\u0000message": {
+        "cyclomatic": 153,
+        "cognitive": 129,
+        "lines": 373
+      },
+      "src/studyWorkspace.ts\u0000open": {
+        "cyclomatic": 175,
+        "cognitive": 133,
+        "lines": 557
+      },
+      "src/studyWorkspace.ts\u0000openRepositoryEvidence": {
+        "cyclomatic": 46,
+        "cognitive": 41,
+        "lines": 208
+      },
+      "src/studyWorkspace.ts\u0000pending": {
+        "cyclomatic": 9,
+        "cognitive": 17,
+        "lines": 58
+      },
+      "src/studyWorkspace.ts\u0000performPresentation": {
+        "cyclomatic": 103,
+        "cognitive": 105,
+        "lines": 467
+      },
+      "src/studyWorkspace.ts\u0000publishLearningSave": {
+        "cyclomatic": 38,
+        "cognitive": 36,
+        "lines": 62
+      },
+      "src/studyWorkspace.ts\u0000readMainEditorGrid": {
+        "cyclomatic": 104,
+        "cognitive": 106,
+        "lines": 718
+      },
+      "src/studyWorkspace.ts\u0000readStudyPane": {
+        "cyclomatic": 34,
+        "cognitive": 35,
+        "lines": 148
+      },
+      "src/studyWorkspace.ts\u0000ready": {
+        "cyclomatic": 52,
+        "cognitive": 23,
+        "lines": 108
+      },
+      "src/studyWorkspace.ts\u0000receive": {
+        "cyclomatic": 144,
+        "cognitive": 153,
+        "lines": 399
+      },
+      "src/studyWorkspace.ts\u0000replacePresentationPanels": {
+        "cyclomatic": 23,
+        "cognitive": 23,
+        "lines": 215
+      },
+      "src/studyWorkspace.ts\u0000selectNodeHistoryEvent": {
+        "cyclomatic": 42,
+        "cognitive": 39,
+        "lines": 142
+      },
+      "src/studyWorkspace.ts\u0000showNativeVariables": {
+        "cyclomatic": 17,
+        "cognitive": 21,
+        "lines": 50
+      },
+      "src/studyWorkspace.ts\u0000understand": {
+        "cyclomatic": 15,
+        "cognitive": 17,
+        "lines": 68
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000<arrow>": {
+        "cyclomatic": 34,
+        "cognitive": 21,
+        "lines": 78
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000admitPresentation": {
+        "cyclomatic": 49,
+        "cognitive": 31,
+        "lines": 227
+      },
+      "src/studyWorkspace/presentationGuards.ts\u0000observeEditorGroups": {
+        "cyclomatic": 49,
+        "cognitive": 34,
+        "lines": 278
+      },
+      "src/studyWorkspace/presentationState.ts\u0000presentationState": {
+        "cyclomatic": 31,
+        "cognitive": 27,
+        "lines": 78
+      },
+      "src/studyWorkspace/presentationState.ts\u0000retained": {
+        "cyclomatic": 22,
+        "cognitive": 4,
+        "lines": 17
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
+        "cyclomatic": 19,
+        "cognitive": 18,
+        "lines": 103
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
+        "cyclomatic": 20,
+        "cognitive": 23,
+        "lines": 87
+      },
+      "src/studyWorkspace/replayOpening.ts\u0000presentPlayback": {
+        "cyclomatic": 28,
+        "cognitive": 39,
+        "lines": 157
+      },
+      "src/ui/repositoryHtml.ts\u0000window.addEventListener(\"message\")": {
+        "cyclomatic": 84,
+        "cognitive": 91,
+        "lines": 373
+      },
+      "src/ui/studyHtml.ts\u0000document.addEventListener(\"click\")": {
+        "cyclomatic": 24,
+        "cognitive": 26,
+        "lines": 54
+      },
+      "src/ui/studyHtml.ts\u0000window.addEventListener(\"message\")": {
+        "cyclomatic": 249,
+        "cognitive": 299,
+        "lines": 705
+      },
+      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
+        "cyclomatic": 15,
+        "cognitive": 17,
+        "lines": 46
+      },
+      "src/utils/assertStudyCheckpoint.ts\u0000assertStudyCheckpoint": {
+        "cyclomatic": 43,
+        "cognitive": 34,
+        "lines": 96
+      },
+      "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
+        "cyclomatic": 20,
+        "cognitive": 22,
+        "lines": 332
+      },
+      "src/utils/capturedAppHtml.ts\u0000capturedAppHtml": {
+        "cyclomatic": 19,
+        "cognitive": 21,
+        "lines": 31
+      },
+      "src/utils/configuredDomExpression.ts\u0000inspectDom": {
+        "cyclomatic": 33,
+        "cognitive": 38,
+        "lines": 149
+      },
+      "src/utils/decodeConfiguredStudy.ts\u0000decodeConfiguredStudy": {
+        "cyclomatic": 34,
+        "cognitive": 39,
+        "lines": 120
+      },
+      "src/utils/describeViewportDelivery.ts\u0000describeViewportDelivery": {
+        "cyclomatic": 19,
+        "cognitive": 24,
+        "lines": 33
+      },
+      "src/utils/extractDevelopmentModule.ts\u0000webpackEvalLiterals": {
+        "cyclomatic": 13,
+        "cognitive": 22,
+        "lines": 36
+      },
+      "src/utils/findWikiUpdateStartBlock.ts\u0000findWikiUpdateStartBlock": {
+        "cyclomatic": 24,
+        "cognitive": 28,
+        "lines": 82
+      },
+      "src/utils/inspectNodeTestVariables.ts\u0000inspectNodeTestVariables": {
+        "cyclomatic": 23,
+        "cognitive": 19,
+        "lines": 96
+      },
+      "src/utils/installWikiUpdateStatus.ts\u0000installWikiUpdateStatus": {
+        "cyclomatic": 18,
+        "cognitive": 19,
+        "lines": 701
+      },
+      "src/utils/installWikiUpdateStatus.ts\u0000look": {
+        "cyclomatic": 18,
+        "cognitive": 19,
+        "lines": 54
+      },
+      "src/utils/isProportionalEditorLayout.ts\u0000isProportionalEditorLayout": {
+        "cyclomatic": 13,
+        "cognitive": 18,
+        "lines": 45
+      },
+      "src/utils/listWikiCandidates.ts\u0000listWikiCandidates": {
+        "cyclomatic": 15,
+        "cognitive": 17,
+        "lines": 48
+      },
+      "src/utils/projectConfiguredStudy.ts\u0000projectConfiguredStudy": {
+        "cyclomatic": 69,
+        "cognitive": 37,
+        "lines": 162
+      },
+      "src/utils/projectRecording.ts\u0000projectRecording": {
+        "cyclomatic": 49,
+        "cognitive": 32,
+        "lines": 148
+      },
+      "src/utils/readDevelopmentBundle.ts\u0000readDevelopmentBundle": {
+        "cyclomatic": 20,
+        "cognitive": 25,
+        "lines": 149
+      },
+      "src/utils/readRecordingResource.ts\u0000readRecordingResource": {
+        "cyclomatic": 34,
+        "cognitive": 31,
+        "lines": 199
+      },
+      "src/utils/refreshCursorMcpCatalog.ts\u0000<arrow>": {
+        "cyclomatic": 12,
+        "cognitive": 19,
+        "lines": 109
+      },
+      "src/utils/refreshCursorMcpCatalog.ts\u0000parseReceipt": {
+        "cyclomatic": 28,
+        "cognitive": 12,
+        "lines": 49
+      },
+      "src/utils/validateConfiguredStudyEvidence.ts\u0000validateConfiguredStudyEvidence": {
+        "cyclomatic": 94,
+        "cognitive": 91,
+        "lines": 263
+      },
+      "src/utils/validateRecordingContext.ts\u0000validateRecordingContext": {
+        "cyclomatic": 47,
+        "cognitive": 51,
+        "lines": 150
+      },
+      "src/utils/validateRepositoryBook.ts\u0000validateRepositoryBook": {
+        "cyclomatic": 37,
+        "cognitive": 60,
+        "lines": 129
       }
     },
-    "src/studyWorkspace.ts\u0000checkpoint": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000message": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000open": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000openRepositoryEvidence": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000pending": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000performPresentation": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000provideSource": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000publishLearningSave": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000readMainEditorGrid": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000readStudyPane": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000ready": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000receive": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000replacePresentationPanels": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000selectNodeHistoryEvent": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000showNativeVariables": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace.ts\u0000understand": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/presentationGuards.ts\u0000<arrow>": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/presentationGuards.ts\u0000admitPresentation": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/presentationGuards.ts\u0000observeEditorGroups": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/presentationState.ts\u0000presentationState": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/presentationState.ts\u0000retained": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/studyWorkspace/replayOpening.ts\u0000presentPlayback": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/ui/repositoryHtml.ts\u0000window.addEventListener(\"message\")": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/ui/studyHtml.ts\u0000document.addEventListener(\"click\")": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/ui/studyHtml.ts\u0000window.addEventListener(\"message\")": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/assertStudyCheckpoint.ts\u0000assertStudyCheckpoint": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/capturedAppHtml.ts\u0000capturedAppHtml": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/configuredDomExpression.ts\u0000inspectDom": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/decodeConfiguredStudy.ts\u0000decodeConfiguredStudy": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/describeViewportDelivery.ts\u0000describeViewportDelivery": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/extractDevelopmentModule.ts\u0000webpackEvalLiterals": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/findWikiUpdateStartBlock.ts\u0000findWikiUpdateStartBlock": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/inspectNodeTestVariables.ts\u0000inspectNodeTestVariables": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/installWikiUpdateStatus.ts\u0000installWikiUpdateStatus": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/installWikiUpdateStatus.ts\u0000look": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/isProportionalEditorLayout.ts\u0000isProportionalEditorLayout": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/listWikiCandidates.ts\u0000listWikiCandidates": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/projectConfiguredStudy.ts\u0000projectConfiguredStudy": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/projectRecording.ts\u0000projectRecording": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/readDevelopmentBundle.ts\u0000readDevelopmentBundle": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/readRecordingResource.ts\u0000readRecordingResource": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
-    "src/utils/refreshCursorMcpCatalog.ts\u0000<arrow>": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/refreshCursorMcpCatalog.ts\u0000parseReceipt": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/validateConfiguredStudyEvidence.ts\u0000validateConfiguredStudyEvidence": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/validateRecordingContext.ts\u0000validateRecordingContext": {
-      "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/validateRepositoryBook.ts\u0000validateRepositoryBook": {
-      "complexity_critical": {
-        "count": 1
-      }
-    }
-  },
-  "runtime_coverage_findings": [],
-  "target_keys": [],
-  "file_lines_categories": true
+    "runtime_coverage_findings": [],
+    "target_keys": []
+  }
 }

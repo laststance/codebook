@@ -19,7 +19,7 @@ const manifest = JSON.parse(
  *
  * @returns The arguments after `fallow`.
  * @example
- * staticHealthArguments() // => ['health', '--complexity', '--max-crap', 'inf', …]
+ * staticHealthArguments() // => ['health', '--complexity', '--max-crap', '1000000000', …]
  */
 function staticHealthArguments() {
   const [command, ...arguments_] = manifest.scripts['health:static'].split(' ')
@@ -70,7 +70,7 @@ async function saveBaseline(root) {
       'health',
       '--complexity',
       '--max-crap',
-      'inf',
+      '1000000000',
       '--baseline-mode',
       'identity',
       '--save-baseline',
@@ -83,20 +83,22 @@ async function saveBaseline(root) {
   const baseline = JSON.parse(
     await readFile(join(root, 'fallow-health-baseline.json'), 'utf8'),
   )
-  assert.equal(baseline.kind, 'health')
+  assert.equal(baseline.version, 4)
+  assert.equal(baseline.health.settings.mode, 'identity')
 }
 
 /**
- * Returns a function whose 22 branches put its cyclomatic complexity above the limit of 20.
+ * Returns a function whose branches put its cyclomatic complexity above the limit of 20.
  *
  * @param name - The function's name.
+ * @param branchCount - How many `if` statements it holds; 22 is a moderate finding, 60 a critical one.
  * @returns TypeScript source.
  * @example
  * branchedFunction('classify') // => 'export function classify(value: number): string {…'
  */
-function branchedFunction(name) {
+function branchedFunction(name, branchCount = 22) {
   const branches = Array.from(
-    { length: 22 },
+    { length: branchCount },
     (_, index) => `  if (value === ${index}) return 'case ${index}'\n`,
   ).join('')
   return `export function ${name}(value: number): string {\n${branches}  return 'other'\n}\n`
@@ -123,6 +125,29 @@ test('the static health check refuses a new function above the complexity limits
     // Assert
     assert.equal(checked.status, 1)
     assert.match(checked.stdout + checked.stderr, /classify/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the baseline's allowance for a function already above a limit: it covers the tier the function was saved at, so one that grows into a higher tier is reported again; fails_when=health:static leaves CRAP out in a way that still raises the tier by an estimated CRAP score (`--skip-rules high-crap-score` in Fallow 4 calls a function with cyclomatic 23 critical at once), so every baselined function may grow without end; why_new=the Fallow 4 update; seam=a one-file fixture project; no_claim=growth inside one tier
+test('the static health check refuses a baselined function that grows into a higher tier', async () => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'codebook-static-health-'))
+  try {
+    await writeProject(root, BASE_SOURCE + branchedFunction('legacy', 22))
+    await saveBaseline(root)
+    await writeProject(root, BASE_SOURCE + branchedFunction('legacy', 60))
+
+    // Act
+    const checked = spawnSync(fallow, staticHealthArguments(), {
+      cwd: root,
+      encoding: 'utf8',
+    })
+
+    // Assert
+    assert.equal(checked.status, 1)
+    assert.match(checked.stdout + checked.stderr, /legacy/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
