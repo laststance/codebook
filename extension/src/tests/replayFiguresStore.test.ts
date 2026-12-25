@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict'
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { before, test, type TestContext } from 'node:test'
+
+import { NODE_TEST_HISTORY_DIRECTORY } from '../constants'
+import {
+  nodeTestLearningMaterialSchema,
+  type NodeTestLearningMaterialContent,
+} from '../nodeTestHistorySchemas'
+import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
+import type { SavedRecord } from '../replayFigures/savedExplainers'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+
+import { realProcessStart } from './utils/realProcessStart'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+// A save takes the storage lock, which names this process's own start; it is read here first, with the tests' own bound.
+before(async () => {
+  await realProcessStart(process.pid)
+})
+
+/** A Trace Table over the two stops of {@link saveTwoStopNodeHistory}, which both hold `nextTheme`. */
+const THEMES: SavedRecord = {
+  id: 'themes',
+  kind: 'trace-table',
+  title: 'The next theme at each stop',
+  point: 'It is dark both times.',
+  columns: [{ label: 'theme', fact: 'nextTheme' }],
+  rows: [{ stop: 2 }, { stop: 4 }],
+}
+const CONTENT: NodeTestLearningMaterialContent = {
+  question: 'Which theme comes next?',
+  title: 'Theme switch',
+  summary: 'The test reads the next theme twice.',
+  participants: [{ id: 'test', label: 'Theme test' }],
+  steps: [
+    {
+      id: 'result',
+      from: 'test',
+      to: 'test',
+      label: 'Finish test',
+      explanation: 'The test passes.',
+      evidence: 'observed',
+      reference: { type: 'result', sequence: 5 },
+    },
+  ],
+}
+
+/** Saves a sealed two-stop test history in a folder of its own and gives its store, its folder and what stands in it. */
+async function savedHistory(context: TestContext) {
+  const learningDirectory = await mkdtemp(join(tmpdir(), 'codebook-figures-'))
+  context.after(() => removeTestFolder(learningDirectory))
+  const workspaceKey = sha256('replay-figures-workspace')
+  const store = new NodeTestHistoryStore(learningDirectory, workspaceKey)
+  const { studyId } = await saveTwoStopNodeHistory(store)
+  const directory = join(
+    learningDirectory,
+    NODE_TEST_HISTORY_DIRECTORY,
+    studyId,
+  )
+  return {
+    store,
+    /** Another window's store, or this one's after a restart. */
+    otherStore: () => new NodeTestHistoryStore(learningDirectory, workspaceKey),
+    studyId,
+    directory,
+    figureFiles: async () =>
+      (await readdir(directory)).filter((name) =>
+        name.startsWith('explainers'),
+      ),
+  }
+}
+/** Lists the ids of the figures a store draws for a study. */
+const idsOf = async (store: NodeTestHistoryStore, studyId: string) =>
+  (await store.readFigures(studyId)).map(({ id }) => id)
+
+// Value: protects=a learner who opens the replay after a restart, and one with an older Codebook, which reads the material alone; fails_when=the figures are gone, stand in the learning material (which an older Codebook then refuses), are readable by others, or name no study, revision or material; why_new=Cycle 0199; seam=real filesystem
+test('figures are saved in a private file of their own that names study, revision and material, and are drawn again after a restart', async (context) => {
+  // Arrange
+  const { store, otherStore, studyId, directory, figureFiles } =
+    await savedHistory(context)
+
+  // Act
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  const figures = await otherStore().readFigures(studyId)
+  const materialBytes = await readFile(
+    join(directory, 'learning-material.json'),
+  )
+  const file = join(directory, 'explainers.r1.json')
+
+  // Assert
+  assert.deepEqual(
+    figures.map((figure) =>
+      figure.kind === 'trace-table'
+        ? figure.rows.map(({ moment, cells }) => ({ moment, cells }))
+        : figure.kind,
+    ),
+    [
+      [
+        {
+          moment: 2,
+          cells: [{ text: 'dark', scope: 'inspected' }],
+        },
+        {
+          moment: 4,
+          cells: [{ text: 'dark', scope: 'inspected' }],
+        },
+      ],
+    ],
+  )
+  assert.deepEqual(await figureFiles(), ['explainers.r1.json'])
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    version: 1,
+    studyId,
+    revision: 1,
+    materialHash: sha256(materialBytes),
+    records: [THEMES],
+  })
+  if (process.platform !== 'win32')
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+  // The strict schema of the material is what an older Codebook reads it with.
+  assert.deepEqual(
+    nodeTestLearningMaterialSchema.parse(
+      JSON.parse(materialBytes.toString('utf8')),
+    ).content,
+    CONTENT,
+  )
+})
+
+// Value: protects=a figure the learner had, when the chat corrects one word of the explanation; fails_when=a save that says nothing of figures drops them, [] keeps them, or the files of old revisions pile up; why_new=Cycle 0199, conditions of the outside review; seam=real filesystem
+test('a save without figures keeps them for the new revision, an empty list takes them away, and only the current revision’s file stays', async (context) => {
+  // Arrange
+  const { store, studyId, figureFiles } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+
+  // Act
+  await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
+  const kept = { ids: await idsOf(store, studyId), files: await figureFiles() }
+  await store.saveLearningMaterial(studyId, 2, CONTENT, [])
+  const taken = { ids: await idsOf(store, studyId), files: await figureFiles() }
+
+  // Assert
+  assert.deepEqual(kept, { ids: ['themes'], files: ['explainers.r2.json'] })
+  assert.deepEqual(taken, { ids: [], files: [] })
+})
+
+// Value: protects=the explanation and figures that stand there, when a chat sends a wrong record; fails_when=the text is saved without its figures, or the earlier figures go; why_new=Cycle 0199; seam=real filesystem
+test('a refused figure saves nothing: explanation, revision and figures stay as they are', async (context) => {
+  // Arrange
+  const { store, studyId, figureFiles } = await savedHistory(context)
+  const saved = await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+
+  // Act
+  const refused = store.saveLearningMaterial(
+    studyId,
+    1,
+    { ...CONTENT, title: 'Another title' },
+    [{ ...THEMES, rows: [{ stop: 2 }, { stop: 5 }] }],
+  )
+
+  // Assert
+  await assert.rejects(refused, {
+    code: 'INVALID_REFERENCE',
+    message:
+      '1 place in the figures (explainers) must be corrected:\n- “themes” rows[1].stop: 5 is no stop of this recording. Its stops are 2 (src/theme.ts:1), 4 (src/theme.ts:1).',
+  })
+  assert.deepEqual(await store.readLearningMaterial(studyId), saved)
+  assert.deepEqual(await idsOf(store, studyId), ['themes'])
+  assert.deepEqual(await figureFiles(), ['explainers.r1.json'])
+})
+
+// Value: protects=a chat that sends two saves without waiting: the second, which says nothing of figures, was checked before the first had any; fails_when=the figures of the first save are lost; why_new=Cycle 0199; seam=real filesystem
+test('a save queued behind one with figures keeps those figures', async (context) => {
+  // Arrange
+  const { store, studyId } = await savedHistory(context)
+
+  // Act
+  const [, second] = await Promise.all([
+    store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES]),
+    store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' }),
+  ])
+
+  // Assert
+  assert.equal(second.revision, 2)
+  assert.deepEqual(await idsOf(store, studyId), ['themes'])
+})
+
+// Value: protects=the learner whose editor ended between the two writes of a save; fails_when=figures of an explanation that was never saved stand beside the current one, or its file outlives the next save; why_new=Cycle 0199, conditions of the outside review; seam=the interrupted save is made by its file and an unfinished one
+test('figures whose explanation was never written are not shown, and the next save clears them away', async (context) => {
+  // Arrange
+  const { store, studyId, directory, figureFiles } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  await writeFile(
+    join(directory, 'explainers.r2.json'),
+    JSON.stringify({
+      version: 1,
+      studyId,
+      revision: 2,
+      materialHash: sha256('never written'),
+      records: [{ ...THEMES, id: 'lost' }],
+    }),
+  )
+  await writeFile(
+    join(
+      directory,
+      'explainers.r2.json.11111111-2222-4333-8444-555555555555.tmp',
+    ),
+    '{',
+  )
+
+  // Act
+  const before = await idsOf(store, studyId)
+  await store.saveLearningMaterial(studyId, 1, CONTENT, [])
+  const after = { ids: await idsOf(store, studyId), files: await figureFiles() }
+
+  // Assert
+  assert.deepEqual(before, ['themes'])
+  assert.deepEqual(after, { ids: [], files: [] })
+})
+
+// Value: protects=the learner from figures of another explanation, as after an older Codebook saved one without knowing of figures; fails_when=a file is read by its name alone; why_new=Cycle 0199; seam=the older Codebook's save is made by writing the material as it does
+test('figures of another explanation are not shown beside the current one', async (context) => {
+  // Arrange
+  const { store, studyId, directory } = await savedHistory(context)
+  const saved = await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  await writeFile(
+    join(directory, 'learning-material.json'),
+    JSON.stringify({
+      ...saved,
+      content: { ...CONTENT, title: 'Same revision, other text' },
+    }),
+  )
+  const sameRevision = await idsOf(store, studyId)
+  await writeFile(
+    join(directory, 'learning-material.json'),
+    JSON.stringify({ ...saved, revision: 2 }),
+  )
+
+  // Act
+  const nextRevision = await idsOf(store, studyId)
+
+  // Assert
+  assert.deepEqual(sameRevision, [])
+  assert.deepEqual(nextRevision, [])
+})
+
+// Value: protects=the figures a newer Codebook saved, when this one saves the explanation again; fails_when=the file of a newer version is refused, or a save that leaves figures out drops or lowers it; why_new=Cycle 0199; seam=the newer file is written by hand
+test('figures of a newer version are kept through a save of this one and say that they need a newer Codebook', async (context) => {
+  // Arrange
+  const { store, studyId, directory } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  const file = join(directory, 'explainers.r1.json')
+  const newer = { id: 'hot', kind: 'flame-graph', title: 'Hot code', depth: 3 }
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...JSON.parse(await readFile(file, 'utf8')),
+      version: 2,
+      palette: 'warm',
+      records: [newer, THEMES],
+    }),
+  )
+
+  // Act
+  await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
+  const figures = await store.readFigures(studyId)
+  const saved = await store.readSavedExplainers(studyId)
+
+  // Assert
+  assert.deepEqual(
+    figures.map((figure) =>
+      figure.kind === 'notice' ? figure.notice : figure.id,
+    ),
+    ['Flame Graph: this figure needs a newer Codebook.', 'themes'],
+  )
+  assert.deepEqual(saved, { version: 2, records: [newer, THEMES] })
+})
+
+// Value: protects=the learner's other files and the editor from a file that is not Codebook's; fails_when=a link in the file's place is followed, or a damaged file ends the save that would replace it; why_new=Cycle 0199; seam=real filesystem
+test('a link or a damaged file in the figures’ place is not read, and a save with figures replaces it', async (context) => {
+  // Arrange
+  const { store, studyId, directory } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  const file = join(directory, 'explainers.r1.json')
+  await writeFile(file, '{ "version": 1')
+
+  // Act
+  const damaged = store.readFigures(studyId)
+  await assert.rejects(damaged)
+  await store.saveLearningMaterial(studyId, 1, CONTENT, [THEMES])
+  const replaced = await idsOf(store, studyId)
+  await rename(join(directory, 'explainers.r2.json'), join(directory, 'moved'))
+  if (process.platform !== 'win32')
+    await symlink(
+      join(directory, 'moved'),
+      join(directory, 'explainers.r2.json'),
+    )
+
+  // Assert
+  assert.deepEqual(replaced, ['themes'])
+  if (process.platform !== 'win32')
+    await assert.rejects(store.readFigures(studyId))
+})

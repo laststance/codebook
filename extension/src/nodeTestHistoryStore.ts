@@ -52,6 +52,20 @@ import {
 } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
 import { nodeTestStorageDescriptor } from './nodeTestStorageDescriptor'
+import { EXPLAINER_RECORDS_VERSION } from './replayFigures/explainerRecords'
+import {
+  readExplainersFile,
+  removeOtherExplainersFiles,
+  writeExplainersFile,
+} from './replayFigures/explainersFile'
+import { recordedStopsOf } from './replayFigures/recordedStops'
+import type { SavedFigure } from './replayFigures/resolveExplainer'
+import {
+  checkedExplainers,
+  figureOfSavedRecord,
+  type SavedExplainers,
+  type SavedRecord,
+} from './replayFigures/savedExplainers'
 export { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
 export type { NodeTestHistorySummary } from './nodeTestHistoryTypes'
 import { sha256 } from './runtimeSupport/utils/sha256'
@@ -126,6 +140,12 @@ export type HistoryRemovalRefusal =
 type HistoryRemoval =
   | { outcome: 'removed'; stagedDirectory: string }
   | { outcome: 'refused'; reason: HistoryRemovalRefusal }
+
+/** What a chat offers in one save: the explanation, and the records of its figures when it sent any. */
+type OfferedMaterial<Types extends HistoryTypes> = {
+  content: Types['MaterialContent']
+  explainers?: readonly SavedRecord[]
+}
 
 /** A history as a summary counts it: its header, entries (a recording keeps only its stops and result), status and reason, with its citable events and, for a recording, the scan to continue from. */
 type LoadedHistory<Types extends HistoryTypes> = {
@@ -1304,6 +1324,21 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   private async readLearningMaterialFile(
     studyId: string,
   ): Promise<Types['Material'] | undefined> {
+    return (await this.readHashedLearningMaterial(studyId))?.material
+  }
+
+  /**
+   * Reads and parses a history's learning material with the hash of its file, by which its figures name it; the read behind {@link readLearningMaterialFile} and {@link readSavedExplainers}.
+   * @param studyId - The history's study id.
+   * @returns The saved material and the SHA-256 of its bytes, or `undefined` before the first save.
+   * @throws What {@link readLearningMaterialFile} throws.
+   * @example await this.readHashedLearningMaterial(studyId) // => { material: { revision: 2, … }, materialHash: 'ab…' }
+   */
+  private async readHashedLearningMaterial(
+    studyId: string,
+  ): Promise<
+    { material: Types['Material']; materialHash: string } | undefined
+  > {
     const bytes = await this.readPrivateFile(
       join(this.path(studyId), LEARNING_MATERIAL_FILE),
       NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES,
@@ -1319,28 +1354,81 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       throw new Error(
         'Saved Node learning material belongs to another history.',
       )
-    return material
+    return { material, materialHash: sha256(bytes) }
+  }
+
+  /**
+   * Reads the records of the figures saved with a history's current explanation, as the chat wrote them; called for the learning-material resource, from which a chat revises an explanation, and by {@link readFigures}.
+   * @param studyId - The history's study id.
+   * @returns The records with their version, or `undefined` when the explanation has no figures.
+   * @throws When the material or the figures cannot be read.
+   * @example await store.readSavedExplainers(studyId) // => { version: 1, records: [{ id: 'card', kind: 'trace-table', … }] }
+   */
+  async readSavedExplainers(
+    studyId: string,
+  ): Promise<SavedExplainers | undefined> {
+    const stored = await this.readHashedLearningMaterial(studyId)
+    return stored && this.readExplainersOf(studyId, stored)
+  }
+
+  /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
+  private readExplainersOf(
+    studyId: string,
+    {
+      material: { revision },
+      materialHash,
+    }: { material: Types['Material']; materialHash: string },
+  ): Promise<SavedExplainers | undefined> {
+    return readExplainersFile(this.path(studyId), {
+      studyId,
+      revision,
+      materialHash,
+    })
+  }
+
+  /**
+   * Draws the figures saved with a history's explanation again from its verified journal: values, order and moments come from the recording at every read, never from the file.
+   * Called when a replay opens and after a save, for the Study pane.
+   * @param studyId - The history's study id.
+   * @returns The figures in the order of their records; none for an explanation without figures. A record that cannot be drawn gives a notice in its place.
+   * @throws When the figures' file or the journal cannot be read.
+   * @example (await store.readFigures(studyId))[0]?.kind // => 'trace-table'
+   */
+  async readFigures(studyId: string): Promise<SavedFigure[]> {
+    const saved = await this.readSavedExplainers(studyId)
+    if (!saved || saved.records.length === 0) return []
+    const history = await this.read(studyId)
+    const stops = recordedStopsOf(
+      history.entries,
+      this.citableEventsOf(history),
+    )
+    return saved.records.map((record) =>
+      figureOfSavedRecord(record, saved.version, stops),
+    )
   }
 
   /** Atomically saves an agent-authored Node explanation at an expected revision without changing learner progress or execution evidence.
    * @param studyId - The exact verified Node history being explained.
    * @param expectedRevision - The current material revision, or zero before the first explanation.
    * @param content - The question, summary and evidence-classified sequence supplied by the editor agent.
+   * @param explainers - The records of the explanation's figures; absent keeps the figures of the current revision, an empty list takes them away.
    * @returns The new immutable revision number and saved material.
-   * @throws When a reference does not match the sealed journal or another writer changed the revision.
+   * @throws When a reference or a figure does not match the sealed journal or another writer changed the revision.
    * @example await store.saveLearningMaterial(studyId, 0, content)
    */
   async saveLearningMaterial(
     studyId: string,
     expectedRevision: number,
     content: Types['MaterialContent'],
+    explainers?: readonly SavedRecord[],
   ): Promise<Types['Material']> {
     if (this.removing.has(studyId))
       throw new Error('No Node history has this study id.')
     const previous =
       this.learningMaterialWrites.get(studyId) ?? Promise.resolve(undefined)
     // The journal is read and the citations checked before the storage lock is taken, so the lock is held only for the revision check and the write; a history whose seal or journal changed since is checked again in its publication turn, right before the write, and once more right after it. A refusal waits for the revision check, which has always come first.
-    const prepared = this.prepareLearningMaterial(studyId, content)
+    const offered = { content, explainers }
+    const prepared = this.prepareLearningMaterial(studyId, offered)
     prepared.catch(() => undefined)
     // This window's saves queue in order; the revision check and the write of each run under the storage lock, so a save of another window never interleaves between them.
     const operation = previous
@@ -1350,7 +1438,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
           this.writeLearningMaterial(
             studyId,
             expectedRevision,
-            content,
+            offered,
             prepared,
           ),
         ),
@@ -1363,36 +1451,78 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads the history's journal, parses the offered content and checks its citations, before the storage lock, and again in the publication turn when the history changed since, right before the write and right after it ({@link publishLearningMaterial}); the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
+   * Reads the history's journal, parses the offered content and checks its citations and its figures, before the storage lock, and again in the publication turn when the history changed since, right before the write and right after it ({@link publishLearningMaterial}); the outcome is what {@link writeLearningMaterial} throws or writes after its revision check.
    * @param studyId - The history the material explains.
-   * @param content - The content an agent offered.
-   * @returns The parsed content, whether the history was sealed and the journal's size in bytes as read before the journal (`undefined` when it could not be read), and the refusal a citation earned, if any.
-   * @example const prepared = await this.prepareLearningMaterial(studyId, content) // => { content, sealed: false, journalBytes: 812, refusal: undefined }
+   * @param offered - The content an agent offered, and the records of its figures, if it sent any.
+   * @returns The parsed content, the figures to write, whether the history was sealed and the journal's size in bytes as read before the journal (`undefined` when it could not be read), and the refusal a citation or a figure earned, if any.
+   * @example const prepared = await this.prepareLearningMaterial(studyId, { content }) // => { content, sealed: false, journalBytes: 812, refusal: undefined }
    */
   private async prepareLearningMaterial(
     studyId: string,
-    content: Types['MaterialContent'],
+    offered: OfferedMaterial<Types>,
   ) {
     const codec = this.descriptor.learningMaterial
     // The size is read before the journal, so any byte appended after it differs from it at the publication's look ({@link historyChangedSince}).
     const journalBytes = this.journalSize(studyId)
     const history = await this.read(studyId)
-    let refusal: unknown, parsedContent: Types['MaterialContent'] | undefined
+    let refusal: unknown,
+      parsedContent: Types['MaterialContent'] | undefined,
+      figures: { explainers?: SavedExplainers; replacedRevision?: number } = {}
     try {
-      parsedContent = codec.parseContent(content)
-      codec.assertCitations(
-        parsedContent,
-        this.citableEventsOf(history),
-        saveStepLead,
+      const citable = this.citableEventsOf(history)
+      parsedContent = codec.parseContent(offered.content)
+      codec.assertCitations(parsedContent, citable, saveStepLead)
+      figures = await this.decideFigures(studyId, offered.explainers, () =>
+        recordedStopsOf(history.entries, citable),
       )
     } catch (error) {
       refusal = error
     }
     return {
       content: parsedContent,
+      ...figures,
       sealed: history.seal !== undefined,
       journalBytes,
       refusal,
+    }
+  }
+
+  /**
+   * Decides which figures the next revision of an explanation has; called by {@link prepareLearningMaterial}.
+   * @param studyId - The history the figures belong to.
+   * @param offered - The records a chat sent; absent keeps the figures of the stored revision.
+   * @param stopsOf - Reads the history's stops, only when there is a record to check.
+   * @returns
+   * - `explainers`: the records to write, absent for none
+   * - `replacedRevision`: the stored revision they were decided against, 0 before the first save; {@link publishLearningMaterial} decides again when another save came between
+   * @throws The refusal of a record that does not fit the recording ({@link checkedExplainers}); a transient file error, so that no figures are lost to a busy file.
+   * @example await this.decideFigures(studyId, undefined, stopsOf) // => { explainers: the stored records, replacedRevision: 2 }
+   */
+  private async decideFigures(
+    studyId: string,
+    offered: readonly SavedRecord[] | undefined,
+    stopsOf: () => ReturnType<typeof recordedStopsOf>,
+  ): Promise<{ explainers?: SavedExplainers; replacedRevision: number }> {
+    const stored = await this.readHashedLearningMaterial(studyId)
+    const replacedRevision = stored?.material.revision ?? 0
+    // An empty list takes the figures away.
+    if (offered?.length === 0) return { replacedRevision }
+    const kept =
+      stored &&
+      (await this.readExplainersOf(studyId, stored).catch((error: unknown) => {
+        // Figures no reader can read are not shown either; after a busy file the next try can read them.
+        if (isTransientFileError(error)) throw error
+        return undefined
+      }))
+    if (offered === undefined)
+      return { ...(kept ? { explainers: kept } : {}), replacedRevision }
+    return {
+      explainers: checkedExplainers(
+        offered,
+        stopsOf(),
+        kept ?? { version: EXPLAINER_RECORDS_VERSION, records: [] },
+      ),
+      replacedRevision,
     }
   }
 
@@ -1439,7 +1569,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * The write takes the history's publication turn, which the seal and every test entry but an output take too, in this window and, by the history's publication lock, in every other ({@link publishLearningMaterial}). The check before the lock is checked again there when the history changed since: a save can wait for the lock while the run goes on, the entries a refused citation names may arrive meanwhile, and the seal of a Bun test run whose report refused the cited test withdraws the stops a step could cite until then (F3). That read runs in the turn, so this window's result and seal never land between its journal and its seal.
    * @param studyId - The history the material explains.
    * @param expectedRevision - The revision the agent read, 0 before the first save.
-   * @param content - The content the agent offered.
+   * @param offered - The content the agent offered, with its figures.
    * @param preparing - The check {@link prepareLearningMaterial} made before the lock.
    * @returns The material as written, at the stored revision plus one.
    * @throws {@link NodeLearningRevisionChangedError} when the stored revision is not `expectedRevision`; then the refusal (`INVALID_REFERENCE`) of the latest check of the citations; {@link StorageLockHeldError} when another window kept the history's publication lock for the whole wait ({@link withHistoryPublicationTurn}); what the write throws. Nothing is written in any of these cases. The refusal of the check right after the write, when another window waited out the lock for a seal or an entry that landed before the rename ({@link publishLearningMaterial}); the revision is written then.
@@ -1448,7 +1578,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   private async writeLearningMaterial(
     studyId: string,
     expectedRevision: number,
-    content: Types['MaterialContent'],
+    offered: OfferedMaterial<Types>,
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
   ): Promise<Types['Material']> {
     const prepared = await preparing
@@ -1470,7 +1600,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         this.publishLearningMaterial(
           studyId,
           currentRevision,
-          content,
+          offered,
           prepared,
         ),
       'refuse',
@@ -1483,7 +1613,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * Another window that waited out the lock for its seal or entry writes it without the lock, so the same look runs once more right after the rename: such a withdrawal refuses the save, and the revision written stays, read as any learning whose stop was withdrawn after its save ({@link readLearningMaterialWithWithdrawals}).
    * @param studyId - The history the material explains.
    * @param currentRevision - The stored revision, which the new one follows.
-   * @param content - The content the agent offered.
+   * @param offered - The content the agent offered, with its figures.
    * @param checked - The latest check of the citations ({@link prepareLearningMaterial}).
    * @returns The material as written, at `currentRevision` plus one.
    * @throws The refusal (`INVALID_REFERENCE`) of the latest check of the citations, also of one made in this turn against a seal or an entry that landed after the check before the lock; what the write throws. Nothing is written in either case. The refusal of the check right after the rename against a seal or an entry another window wrote without the lock; the revision is written then.
@@ -1492,13 +1622,17 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   private async publishLearningMaterial(
     studyId: string,
     currentRevision: number,
-    content: Types['MaterialContent'],
+    offered: OfferedMaterial<Types>,
     checked: Awaited<ReturnType<typeof this.prepareLearningMaterial>>,
   ): Promise<Types['Material']> {
     let prepared = checked
     // A seal or an entry that landed after the latest check, in this window or another, is checked against before the write; none lands from here until the rename, unless another window waited out the lock for it.
-    if (this.historyChangedSince(studyId, prepared))
-      prepared = await this.prepareLearningMaterial(studyId, content)
+    // Figures are decided again when a save this one waited for replaced the revision they were decided against; a refused citation decided none.
+    if (
+      this.historyChangedSince(studyId, prepared) ||
+      (prepared.replacedRevision ?? currentRevision) !== currentRevision
+    )
+      prepared = await this.prepareLearningMaterial(studyId, offered)
     if (prepared.refusal || !prepared.content)
       throw (
         prepared.refusal ?? new Error('The learning material was not parsed.')
@@ -1509,17 +1643,52 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       updatedAt: new Date().toISOString(),
       content: prepared.content,
     })
-    await atomicPrivateWrite(
-      join(this.path(studyId), LEARNING_MATERIAL_FILE),
-      material,
-      NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES,
-    )
+    await this.writeMaterialWithFigures(studyId, material, prepared.explainers)
     // A seal or an entry another window wrote without the lock between the check and the rename refuses the save as the check would have; the revision written reads with that step withdrawn.
     if (this.historyChangedSince(studyId, prepared)) {
-      const afterWrite = await this.prepareLearningMaterial(studyId, content)
+      const afterWrite = await this.prepareLearningMaterial(studyId, offered)
       if (afterWrite.refusal) throw afterWrite.refusal
     }
     return material
+  }
+
+  /**
+   * Writes a revision of the learning material with its figures: the figures' file first, under the revision's own name and with the hash of the material's bytes, then the material, whose rename makes both current at once; the figures of the revision it replaces go with it.
+   * Called by {@link publishLearningMaterial} under the storage lock and in the history's publication turn.
+   * @param studyId - The history's study id.
+   * @param material - The revision to write.
+   * @param explainers - Its figures, if it has any.
+   * @throws What a write throws; the current explanation and its figures then stay as they are.
+   * @example await this.writeMaterialWithFigures(studyId, material, { version: 1, records })
+   */
+  private async writeMaterialWithFigures(
+    studyId: string,
+    material: Types['Material'],
+    explainers: SavedExplainers | undefined,
+  ): Promise<void> {
+    const directory = this.path(studyId)
+    const { revision } = material
+    try {
+      if (explainers)
+        await writeExplainersFile(
+          directory,
+          // The material's file holds exactly this text ({@link atomicPrivateWrite}).
+          { studyId, revision, materialHash: sha256(JSON.stringify(material)) },
+          explainers,
+        )
+      await atomicPrivateWrite(
+        join(directory, LEARNING_MATERIAL_FILE),
+        material,
+        NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES,
+      )
+    } catch (error) {
+      await removeOtherExplainersFiles(directory, revision - 1)
+      throw error
+    }
+    await removeOtherExplainersFiles(
+      directory,
+      explainers ? revision : undefined,
+    )
   }
 
   /** Atomically remembers one selected event without changing the sealed execution journal. Called on every reader selection, including playback steps.

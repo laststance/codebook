@@ -73,6 +73,7 @@ import {
   pageRequestsHelp,
 } from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
+import { withFigureRecords } from './replayFigures/withFigureRecords'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import type { RepositorySource } from './repositorySchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
@@ -458,8 +459,12 @@ export async function readResource(
       nodeHistoryMatch[2]?.startsWith('learning-material/pages/')
     ) {
       // A step whose cited stop the seal withdrew after it was saved is named in withdrawnCitations, not refused: the agent needs this revision as the next save's expectedRevision (F3).
-      const material = await withKnownNodeHistory(store, studyId, () =>
-        store.readLearningMaterialWithWithdrawals(studyId),
+      const material = await withKnownNodeHistory(store, studyId, async () =>
+        withFigureRecords(
+          store,
+          studyId,
+          await store.readLearningMaterialWithWithdrawals(studyId),
+        ),
       )
       const data = material ?? {
         studyId: nodeHistoryMatch[1],
