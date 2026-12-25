@@ -76,7 +76,7 @@ const WIKI_FIGURE_SOURCE = [
   '}',
   '',
 ].join('\n')
-/** Renders one Wiki page with a figure by the packaged publisher, in the package's folder, and prints which line stands beside each number: the value of line 2 must be hidden, which needs the packaged `dist/utils/maskSecretSourceValues.js`. */
+/** Renders one Wiki page with a figure by the packaged publisher, in the package's folder, and prints which line stands beside each number: the value of line 2 must be hidden, which needs the packaged `dist/wikiFigureSource.js`. */
 const WIKI_FIGURE_PROBE = [
   "import { createHash } from 'node:crypto'",
   "import { writeFile } from 'node:fs/promises'",
@@ -128,7 +128,7 @@ function runPackagedNode(nodeArguments, directory, env = {}) {
 }
 
 /**
- * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap, the Bun script ESM bootstrap and the Bun test bootstrap, a page with a figure that the Wiki publisher draws in a fresh Node with the shipped search for secrets, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap, the Bun script ESM bootstrap and the Bun test bootstrap, a page with a figure that the Wiki publisher draws in a fresh Node with the shipped reading of source files, then the extension's bundle and the Wiki page worker, which it runs on one page.
  * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
  * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
  * @returns The receipt's isolated-load fields, each `true`.
@@ -254,7 +254,7 @@ export async function loadBuiltExtension(entries) {
       },
       'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
     )
-    // The Wiki publisher runs in the learner's own Node from the installed folder and hides possible secrets in a figure's lines with the extension's own search, which ships as a bundle of its own.
+    // The Wiki publisher runs in the learner's own Node from the installed folder and hides possible secrets in a figure's lines with the extension's own reading of source files, which ships as a bundle of its own.
     await writeFile(join(directory, 'figure-probe.mjs'), WIKI_FIGURE_PROBE)
     const wikiFigure = await runPackagedNode(
       [join(directory, 'figure-probe.mjs')],

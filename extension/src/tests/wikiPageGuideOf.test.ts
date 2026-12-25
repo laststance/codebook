@@ -53,7 +53,7 @@ test('the page guide keeps each page title, the start of its first paragraph and
   ])
 })
 
-// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or breaks on a figure of a newer Codebook; why_new=Cycle 0198; seam=none (the real function)
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or takes a file from a figure of a newer Codebook, which nobody checked; why_new=Cycle 0198; seam=none (the real function)
 test('the page guide offers the files a page cites only in its figures', () => {
   // Arrange
   const pages = [
@@ -81,6 +81,15 @@ test('the page guide offers the files a page cites only in its figures', () => {
       },
     },
     { title: 'Broken', sources: [], explainers: { records: 'none' } },
+    // A newer field holds figures this version could not check.
+    {
+      title: 'Newer',
+      sources: [{ path: 'src/list.ts', line: 1 }],
+      explainers: {
+        version: 2,
+        records: [{ id: 'later', code: { path: 'src/unchecked.ts' } }],
+      },
+    },
   ]
 
   // Act
@@ -93,6 +102,7 @@ test('the page guide offers the files a page cites only in its figures', () => {
       summary: 'How a search runs.',
       sources: ['src/list.ts', 'src/search.ts', 'src/query.ts'],
     },
+    { title: 'Newer', summary: '', sources: ['src/list.ts'] },
   ])
 })
 

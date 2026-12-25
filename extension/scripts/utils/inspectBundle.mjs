@@ -25,7 +25,7 @@ function mergeCapturedInputs(capturedInputs) {
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const verifiedInputs = mergeCapturedInputs(capturedInputs)
   const outputs = Object.values(metafile.outputs)
-  // Fourteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload, the baseline switch and the search for secrets the Wiki publisher loads.
+  // Fourteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload, the baseline switch and the reading of source files the Wiki publisher loads.
   if (outputs.length < 1 || outputs.length > 14)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
@@ -130,13 +130,13 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Baseline switch preload contains a non-built-in import.')
-  // The search for secrets runs in the learner's Node with the Wiki publisher (`skills/codebook/publish-wiki.mjs`), where neither the editor's module nor the extension's dependencies exist.
+  // The reading of source files for figures runs in the learner's Node with the Wiki publisher (`skills/codebook/publish-wiki.mjs`), where neither the editor's module nor the extension's dependencies exist.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (
-      basename(path) === 'maskSecretSourceValues.js' &&
+      basename(path) === 'wikiFigureSource.js' &&
       output.imports.some((value) => !isBuiltin(value.path))
     )
-      throw new Error('Search for secrets contains a non-built-in import.')
+      throw new Error('Wiki figure source contains a non-built-in import.')
   const root = await realpath(repository),
     packages = new Map(),
     inputs = [],

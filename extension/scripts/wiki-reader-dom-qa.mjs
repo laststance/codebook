@@ -3173,6 +3173,63 @@ async function check(page, options, collected) {
       },
     )
   }
+  const startFiguresBesideABrokenOne = async () => {
+    // Arrange: the served page with the words of a button taken out of the table, which is the first figure of the page, then with a part taken out of the tour.
+    const address = `${options.url}${options.figuresPage}`
+    const breaks = {
+      'decision-table': [
+        '<button type="button" data-condition="0"><span class="sr-only">Page under /dashboard: </span><span>yes</span></button>',
+        '<button type="button" data-condition="0"></button>',
+      ],
+      'code-step-tour': [
+        '<span class="sr-only"> in Search</span>',
+        '<i> in Search</i>',
+      ],
+    }
+    const seen = {}
+    for (const [broken, [whole, part]] of Object.entries(breaks)) {
+      await page.route(address, async (route) => {
+        const response = await route.fetch()
+        const body = await response.text()
+        await route.fulfill({ response, body: body.replace(whole, part) })
+      })
+      // Act
+      await openFigures(1280)
+      seen[broken] = await page.evaluate(() =>
+        Object.fromEntries(
+          [...document.querySelectorAll('figure[data-explainer]')].map(
+            (figure) => [
+              figure.dataset.explainer,
+              {
+                isLive: 'live' in figure.dataset,
+                shownButtons: [...figure.querySelectorAll('button')].filter(
+                  (button) => button.checkVisibility(),
+                ).length,
+              },
+            ],
+          ),
+        ),
+      )
+      await page.unroute(address)
+    }
+    // Assert
+    record(
+      'a figure whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls, and the two figures beside it still start',
+      { seen },
+      {
+        isOnlyTheTableStill:
+          !seen['decision-table']['decision-table'].isLive &&
+          seen['decision-table']['decision-table'].shownButtons === 0 &&
+          seen['decision-table']['code-step-tour'].isLive &&
+          seen['decision-table']['numbered-callouts'].isLive,
+        isOnlyTheTourStill:
+          !seen['code-step-tour']['code-step-tour'].isLive &&
+          seen['code-step-tour']['code-step-tour'].shownButtons === 0 &&
+          seen['code-step-tour']['decision-table'].isLive &&
+          seen['code-step-tour']['numbered-callouts'].isLive,
+      },
+    )
+  }
   const layOutFigures = async () => {
     const measured = {}
     // Act: the widths of the product's desktop baseline and the narrowest reader with three columns, in both themes, each figure in a later state than its first.
@@ -3362,6 +3419,7 @@ async function check(page, options, collected) {
     operateFiguresWithThePointer,
     operateFiguresWithTheKeyboard,
     readFiguresWithoutTheirScript,
+    startFiguresBesideABrokenOne,
     layOutFigures,
     openOlderPagesBesideFigures,
   ])

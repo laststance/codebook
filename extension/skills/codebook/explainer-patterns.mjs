@@ -5,7 +5,7 @@
  *
  * Called by `render-wiki.mjs` for each page of a Wiki that has an `explainers` field.
  */
-import { contentIdsOf, escapeHtml, figureSlotsOf, isFigureIdTaken, withFilledSlots } from './render-wiki-diagrams.mjs';
+import { contentIdsOf, escapeHtml, figureSlotsOf, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
 
 /** The version of the `explainers` field this module knows. A release that adds a kind or a field raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
 const EXPLAINER_VERSION = 1;
@@ -13,8 +13,10 @@ const EXPLAINER_VERSION = 1;
 const EXPLAINER_SLOT = 'data-codebook-explainer';
 /** Bounds of one page: its records, the characters of all of them as JSON, and the elements Codebook draws for them. */
 const PAGE_LIMITS = { records: 24, characters: 100_000, elements: 6_000 };
+/** The characters, as JSON, that the records of a page may hold which only a newer Codebook knows: nobody can check them here, so the page keeps a few and not as much as its own figures. */
+const NEWER_CHARACTERS = 16_000;
 /** Bounds of a record's texts, in characters. */
-const TEXT_LIMITS = { title: 80, point: 200, part: 24, step: 40, condition: 60, result: 120, note: 200, inferred: 120, path: 1_000, piece: 200 };
+const TEXT_LIMITS = { title: 80, point: 200, part: 24, step: 40, otherPath: 60, condition: 60, result: 120, note: 200, inferred: 120, path: 1_000, piece: 200 };
 /** The fewest characters of a line a citation repeats, so that it can be found. */
 const PIECE_MIN = 3;
 /** The most lines Numbered Callouts show, the most lines one tour step lights, the lines shown around those, and the characters shown of one line. */
@@ -23,6 +25,8 @@ const CODE_LIMITS = { callouts: 40, step: 8, around: 2, line: 240 };
 const NAMED_PROBLEMS = 20;
 const IDENTIFIER = /^[A-Za-z][\w-]{0,47}$/;
 const CONTROL_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+/** A character a reader sees: neither white space nor an invisible format character. */
+const VISIBLE_CHARACTER = /[^\s\p{Cf}]/u;
 
 // ---- Checks: every field of a record is the text, number or list its kind names ----
 
@@ -48,7 +52,7 @@ const isRecord = value => typeof value === 'object' && value !== null && !Array.
 
 /** Checks a plain text of at most `most` characters. An object, a number or markup-building value is refused here, before anything draws it. Used in {@link KINDS}. @example textOf(80)({}, 'title', report) // notes "title: must be a text of 1 to 80 characters." */
 const textOf = most => (value, place, report) => {
-  if (typeof value !== 'string' || !value.trim()) report.add(place, `must be a text of 1 to ${most} characters.`);
+  if (typeof value !== 'string' || !VISIBLE_CHARACTER.test(value)) report.add(place, `must be a text of 1 to ${most} characters.`);
   else if (value.length > most) report.add(place, `has ${value.length} characters; at most ${most} fit.`);
   else if (CONTROL_CHARACTER.test(value)) report.add(place, 'holds a control character; write plain text.');
 };
@@ -64,13 +68,13 @@ const answers = (value, place, report) => {
 /** Marks a field a record may leave out. Used in {@link KINDS}. @example optional(textOf(120)).isOptional // => true */
 const optional = check => Object.assign((value, place, report) => check(value, place, report), { isOptional: true });
 /** Checks an object with exactly the given fields. Used in {@link KINDS}. @example objectOf({ path: textOf(1000) })([], 'code', report) // notes "code: must be an object with path." */
-const objectOf = fields => (value, place, report) => checkFields(value, fields, place, report);
+const objectOf = fields => Object.assign((value, place, report) => checkFields(value, fields, place, report), { fields });
 /** Checks a list of objects with the given fields. Used in {@link KINDS}. @example listOf(3, 6, fields)([], 'callouts', report) // notes "callouts: has 0 items; write 3 to 6." */
-const listOf = (least, most, fields) => (value, place, report) => {
+const listOf = (least, most, fields) => Object.assign((value, place, report) => {
   if (!Array.isArray(value)) return report.add(place, 'must be a list.');
   if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${least} to ${most}.`);
   value.forEach((item, index) => checkFields(item, fields, `${place}[${index}]`, report));
-};
+}, { fields });
 /**
  * Checks that a value is an object with exactly the given fields, and each field by its own check.
  * Called for a record ({@link readRecord}) and, through {@link objectOf} and {@link listOf}, for everything nested in it.
@@ -87,6 +91,59 @@ function checkFields(value, fields, place, report) {
     if (Object.hasOwn(value, name)) check(value[name], at(name), report);
     else if (!check.isOptional) report.add(at(name), 'is missing.');
   }
+}
+
+// ---- Checks: no word repeats what Codebook hides ----
+
+/** The place of a field that holds the number of a line. */
+const LINE_PLACE = /\.(?:line|endLine)$/;
+/** Lists what stands directly in a value with its place and, in an object, its name; a text or a number holds nothing. Called by {@link textsIn}. @example partsOf({ value: { id: 'a' }, place: 'records[0]' }) // => [{ value: 'a', place: 'records[0].id', name: 'id' }] */
+function partsOf({ value, place }) {
+  if (Array.isArray(value)) return value.map((nested, index) => ({ value: nested, place: `${place}[${index}]` }));
+  if (!isRecord(value)) return [];
+  return Object.entries(value).map(([name, nested]) => ({ value: nested, place: `${place}.${excerptOf(name)}`, name }));
+}
+/**
+ * Lists every text of a value with its place: texts, numbers and the names of fields, however deep they stand and whether this version knows them or not.
+ * Called by {@link hiddenRepeatsIn}. A field whose own name repeats something hidden is not entered, so no place ever holds that name.
+ * @param value - A record, or what else a page's field holds.
+ * @param place - Where it stands.
+ * @param isHidden - Whether a text repeats something hidden.
+ * @returns The texts with their places.
+ * @example textsIn({ id: 'a', rows: [{ line: 3 }] }, 'records[0]', () => false) // => [{ text: 'id', place: 'the name of a field in records[0]' }, …, { text: 'a', place: 'records[0].id' }]
+ */
+function textsIn(value, place, isHidden) {
+  const texts = [], waiting = [{ value, place }];
+  // A list that grows while it is read, so a deep record needs no deep call.
+  for (const entry of waiting) {
+    if (['string', 'number'].includes(typeof entry.value)) texts.push({ text: String(entry.value), place: entry.place });
+    for (const part of partsOf(entry)) {
+      const isKnownName = part.name === undefined || FIELD_NAMES.has(part.name);
+      if (!isKnownName) texts.push({ text: part.name, place: `the name of a field in ${entry.place}` });
+      if (isKnownName || !isHidden(part.name)) waiting.push(part);
+    }
+  }
+  return texts;
+}
+/** The indexed files a value names, in any field: a newer version may name them otherwise than `path`. Called by {@link hiddenRepeatsIn} and, before the files are read, by {@link explainerPathsOf}. @example filesNamedIn({ from: { file: 'a.ts' } }, path => path === 'a.ts') // => ['a.ts'] */
+const filesNamedIn = (value, isIndexed) => [...new Set(textsIn(value, '', () => false).map(({ text }) => text).filter(isIndexed))];
+/**
+ * Refuses every word of a value that repeats what Codebook hides in a file the value names, before anything of it is drawn, kept or repeated by a sentence.
+ * Called by {@link renderWikiExplainers} for each record, whatever its version, and names the place alone.
+ * @param read - How to read a cited file: `sourceOf(path).repeatsHidden(text)` tells whether a text repeats something hidden there.
+ * @param files - The files to check against; those the value names when omitted.
+ * @returns The sentences.
+ * @example hiddenRepeatsIn({ point: 'It is low-entropy.', path: 'a.ts' }, 'records[0]', read) // => ['records[0].point repeats a text that Codebook hides in a.ts, because it can be a secret. Say or cite something else.']
+ */
+function hiddenRepeatsIn(value, place, read, files = filesNamedIn(value, text => read.sourceOf(text) !== undefined)) {
+  const isIndexed = text => read.sourceOf(text) !== undefined;
+  const holderOf = text => files.find(path => read.sourceOf(path).repeatsHidden(text));
+  // The number of a line is no value of the source, as long as a named file has such a line.
+  const isLine = ({ text, place: at }) => LINE_PLACE.test(at) && files.some(path => Number(text) <= read.sourceOf(path).raw.length);
+  return textsIn(value, place, text => holderOf(text) !== undefined)
+    // A file's own name is no value of it.
+    .filter(entry => !isIndexed(entry.text) && !isLine(entry) && holderOf(entry.text) !== undefined)
+    .map(({ text, place: at }) => `${at} repeats a text that Codebook hides in ${holderOf(text)}, because it can be a secret. Say or cite something else.`);
 }
 
 // ---- Checks: every citation stands on its line ----
@@ -166,6 +223,20 @@ function checkEveryCombination({ conditions, rows }, report) {
     if (fitting.length > 1) report.add('rows', `rows ${fitting.join(' and ')} both answer ${named}; each combination needs exactly one row.`);
   }
 }
+/**
+ * Checks the one case in which the cited line itself says when it returns: a row cites a return behind a condition of its own line, and that condition is the piece a condition of the table cites. Every other branch the author has to read.
+ * Called by {@link checkDecisionTable} once every citation holds.
+ * @example checkBranches(record, read, report) // notes "rows[1].when.ok: must be true, because may.ts:3 returns there only when the piece cited by conditions[0] is true."
+ */
+function checkBranches({ conditions, rows }, read, report) {
+  rows.forEach((row, index) => conditions.forEach((condition, at) => {
+    const flow = read.sourceOf(row.path).flow();
+    // The same words in another function can mean something else.
+    if (condition.path !== row.path || flow.functionAt(condition.line)?.firstLine !== flow.functionAt(row.line)?.firstLine) return;
+    const needed = flow.truthNeededBy(row, condition.has);
+    if (needed !== undefined && row.when[condition.id] !== needed) report.add(`rows[${index}].when.${condition.id}`, `must be ${needed}, because ${row.path}:${row.line} returns there only when the piece cited by conditions[${at}] is ${needed}.`);
+  }));
+}
 /** Checks what the fields of a Decision Table say together. Called by {@link readRecord} once every field has its form. @example checkDecisionTable(record, read, report) */
 function checkDecisionTable(record, read, report) {
   const ids = checkDistinctIds(record.conditions, 'conditions', report);
@@ -174,8 +245,10 @@ function checkDecisionTable(record, read, report) {
     checkCitation(row, `rows[${index}]`, read, report);
     checkRowAnswers(row.when, ids, `rows[${index}].when`, report);
   });
-  // Combinations are counted only over rows that name every condition.
-  if (!report.problems.length) checkEveryCombination(record, report);
+  // Combinations are counted, and branches compared, only over rows that name every condition and cite the right lines.
+  if (report.problems.length) return;
+  checkEveryCombination(record, report);
+  checkBranches(record, read, report);
 }
 
 // ---- Numbered Callouts ----
@@ -197,56 +270,26 @@ function checkNumberedCallouts({ code, callouts }, read, report) {
 
 // ---- Code Step Tour ----
 
-/** A line that ends its function where it is a statement of its own: `return`, `throw` or `raise`, also after a condition on the same line. Read by {@link endOfFunctionAt}. */
-const ENDS_FUNCTION = /^(?:\}\s*)?(?:else\s+)?(?:if\b.*?[)\s{]\s*)?(?:return|throw|raise)\b/;
-/** The same line when a condition stands before it, so the function can go on. Read by {@link endOfFunctionAt}. */
-const ENDS_ON_CONDITION = /^(?:\}\s*)?(?:else\s+)?if\b/;
-/** The first line of a function, or the line that closes its parameters, in the languages a Wiki cites. Read by {@link functionLineOf}. */
-const OPENS_FUNCTION = /\bfunction\b|=>\s*[{(]?\s*$|^(?:[\w$]+\s+)*(?:fn|func|def)\s|^(?!(?:if|for|while|switch|catch|else|do|try|with|return)\b)(?:[\w$#]+\s+)*[\w$#]+\s*\(.*\{\s*$|^[}\]]*\)\s*(?::[^{]*)?(?:=>\s*)?\{\s*$/;
-/** The number of characters before a line's first word. @example indentOf('  a') // => 2 */
-const indentOf = line => line.length - line.trimStart().length;
-/**
- * Finds the line that opens the function a line stands in, by indentation, so it reads every language a Wiki cites without a parser.
- * Called by {@link checkOnePath}. Where it finds none, the check says nothing: it refuses only what it can show.
- * @param lines - The file's lines.
- * @param number - The cited line.
- * @returns The opening line's number, or undefined.
- * @example functionLineOf(['function a() {', '  return 1', '}'], 2) // => 1
- */
-function functionLineOf(lines, number) {
-  let indent = indentOf(lines[number - 1]);
-  for (let at = number - 1; at >= 1; at -= 1) {
-    const line = lines[at - 1];
-    // Only a line further left can hold the cited one.
-    if (!line.trim() || indentOf(line) >= indent) continue;
-    indent = indentOf(line);
-    if (OPENS_FUNCTION.test(line.trim())) return at;
-  }
-  return undefined;
-}
-/** How a step's cited lines end their function: `always`, `sometimes` after a condition, or undefined. An expression that goes on below them, such as `return (`, ends nothing yet. Called by {@link checkOnePath}. @example endOfFunctionAt(['if (!user) return null'], { line: 1 }) // => 'sometimes' */
-function endOfFunctionAt(lines, { line, endLine = line }) {
-  const cited = lines.slice(line - 1, endLine), text = cited.join('\n');
-  const isWhole = (text.match(/[([{]/g) ?? []).length <= (text.match(/[)\]}]/g) ?? []).length;
-  const ending = isWhole && cited.find(entry => ENDS_FUNCTION.test(entry.trim()));
-  if (!ending) return undefined;
-  return ENDS_ON_CONDITION.test(ending.trim()) ? 'sometimes' : 'always';
-}
-/** Whether the record explains how a later step can follow a line that ends its function: the ending line says in `inferred` why it goes on, or the later step why the function runs again. Called by {@link checkOnePath}. @example isExplained('always', {}, { inferred: 'runs again for the next request' }) // => true */
-const isExplained = (end, step, later) => Boolean(end === 'sometimes' ? step.inferred ?? later.inferred : later.inferred);
+/** Whether a later step can stand in a function an earlier one left: another path begins between them, or a step between them cites a line that calls the function again. Called by {@link checkOnePath}. @param between - The steps after the one that left it, up to the later one. @example isEnteredAgain([{ otherPath: 'Nobody is known' }], { name: 'load' }, read) // => true */
+const isEnteredAgain = (between, { name }, read) => between.some((step, index) => step.otherPath !== undefined
+  || (index < between.length - 1 && name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name)));
 /**
  * Refuses a tour that goes on in a function after a step that ended it: a tour is one path that can really happen, and two returns of one function are two paths.
+ * What the lines do is read with the tokens of the extension's source search (`sourceFlowOf`); no word of the author decides it.
  * Called by {@link checkCodeStepTour} once every citation holds.
- * @example checkOnePath(steps, read, report) // notes "steps[2].line: goes on in the function that steps[1] left at auth.ts:42 …"
+ * @example checkOnePath(steps, read, report) // notes "steps[2].line: goes on in the function that steps[1] left at auth.ts:42. …"
  */
 function checkOnePath(steps, read, report) {
+  const flowOf = step => read.sourceOf(step.path).flow(), functionOf = step => flowOf(step).functionAt(step.line);
   steps.forEach((step, index) => {
-    const lines = read.sourceOf(step.path).raw, end = endOfFunctionAt(lines, step), opened = functionLineOf(lines, step.line);
-    if (!end || !opened) return;
-    const again = steps.findIndex((later, at) => at > index && later.path === step.path && functionLineOf(lines, later.line) === opened);
-    if (again === -1 || isExplained(end, step, steps[again])) return;
-    const wayOut = end === 'sometimes' ? `If line ${step.line} does not return on this path, say so in steps[${index}].inferred.` : `If the function really runs again, say so in steps[${again}].inferred.`;
-    report.add(`steps[${again}].line`, `goes on in the function that steps[${index}] left at ${step.path}:${step.line}. A tour is one path that can really happen: leave out the step of the other case, or show the cases in a decision-table. ${wayOut}`);
+    const exit = flowOf(step).exitIn(step), left = functionOf(step);
+    if (!exit || !left) return;
+    // A line inside the returned expression still belongs to that statement.
+    const isBehind = later => later.path === step.path && (later.line < exit.line || later.line > exit.lastLine) && functionOf(later)?.firstLine === left.firstLine;
+    const again = steps.findIndex((later, at) => at > index && isBehind(later));
+    if (again === -1 || isEnteredAgain(steps.slice(index + 1, again + 1), left, read)) return;
+    const hint = exit.isConditional ? ` If line ${exit.line} does not return on this path, let “has” of steps[${index}] end before the return.` : '';
+    report.add(`steps[${again}].line`, `goes on in the function that steps[${index}] left at ${step.path}:${exit.line}. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath.${hint}`);
   });
 }
 /** Checks that a tour is connected: every step starts at a part the path has reached, and every part is reached. Called by {@link checkCodeStepTour}. @example checkConnected({ parts, steps }, ids, report) // notes "steps[1].from: “page” is not reached yet…" */
@@ -268,6 +311,7 @@ function checkCodeStepTour(record, read, report) {
     if (source && step.endLine !== undefined) checkRange(step, place, { lineCount: source.shown.length, most: CODE_LIMITS.step }, report);
   });
   checkConnected(record, ids, report);
+  if (record.steps[0].otherPath !== undefined) report.add('steps[0].otherPath', 'the first step begins the tour’s own path; leave this field out.');
   // The path is read from the cited lines, so each has to be right first.
   if (!report.problems.length) checkOnePath(record.steps, read, report);
 }
@@ -319,6 +363,8 @@ const placeLink = (read, { path, line, endLine = line }, label) => element('a', 
 const reasoningOf = ({ inferred }) => inferred === undefined ? undefined : element('span', { class: 'xp-why' }, element('b', {}, 'Reasoning'), ` ${inferred}`);
 /** The number that joins a line or an arrow with its words. @example markOf(0) // draws 1 */
 const markOf = index => element('b', { class: 'xp-mark' }, index + 1);
+/** The number of characters before a line's first word. Called by {@link shownLinesOf}. @example indentOf('  a') // => 2 */
+const indentOf = line => line.length - line.trimStart().length;
 /**
  * Reads lines of a file as a figure shows them: possible secrets hidden, the indentation they share taken off, a very long line cut.
  * Called by {@link codeOf} and by the source column of {@link drawDecisionTable}.
@@ -370,11 +416,11 @@ function drawNumberedCallouts({ code, callouts }, read) {
       element('span', { class: 'xp-at' }, placeLink(read, { path: code.path, line: note.line }, `line ${note.line}`)),
       reasoningOf(note)))))];
 }
-/** Groups a tour's steps by the file they run in, in order; a file the path comes back to stands again. Called by {@link drawCodeStepTour}. @example fileGroupsOf([{ path: 'a' }, { path: 'a' }, { path: 'b' }]) // => [{ path: 'a', first: 0, steps: […] }, { path: 'b', first: 2, steps: […] }] */
+/** Groups a tour's steps by the file they run in, in order; a file the path comes back to stands again, and another path begins a group of its own. Called by {@link drawCodeStepTour}. @example fileGroupsOf([{ path: 'a' }, { path: 'a' }, { path: 'b' }]) // => [{ path: 'a', first: 0, otherPath: undefined, steps: […] }, { path: 'b', first: 2, otherPath: undefined, steps: […] }] */
 function fileGroupsOf(steps) {
   const groups = [];
   steps.forEach((step, index) => {
-    if (groups.at(-1)?.path !== step.path) groups.push({ path: step.path, first: index, steps: [] });
+    if (groups.at(-1)?.path !== step.path || step.otherPath !== undefined) groups.push({ path: step.path, first: index, otherPath: step.otherPath, steps: [] });
     groups.at(-1).steps.push({ step, index });
   });
   return groups;
@@ -405,6 +451,7 @@ function drawCodeStepTour({ parts, steps }, read) {
     element('div', { class: `xp-tour xp-parts-${parts.length}` },
       element('div', { class: 'xp-row xp-heads' }, element('span', {}), element('span', { class: 'xp-names' }, parts.map(part => placeLink(read, part, wrappable(part.label, WHOLE_PART))))),
       element('ol', {}, fileGroupsOf(steps).map(group => element('li', {},
+        group.otherPath === undefined ? undefined : element('p', { class: 'xp-other' }, element('b', {}, 'Another path'), ` ${group.otherPath}`),
         element('span', { class: 'xp-press xp-row xp-file', 'data-press': true, 'data-go': group.first }, element('span', {}, wrappable(group.path)), element('span', { class: 'xp-lanes' })),
         element('ol', {}, group.steps.map(drawnStep)))))),
     element('p', { class: 'xp-bar', 'data-control': true, hidden: true },
@@ -436,7 +483,7 @@ const KINDS = new Map([
   ['code-step-tour', {
     fields: {
       parts: listOf(2, 6, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS }),
-      steps: listOf(2, 12, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.note)), ...INFERRED_FIELD }),
+      steps: listOf(2, 12, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step), ...CITED_FIELDS, endLine: optional(lineNumber), text: optional(textOf(TEXT_LIMITS.note)), otherPath: optional(textOf(TEXT_LIMITS.otherPath)), ...INFERRED_FIELD }),
     },
     check: checkCodeStepTour, draw: drawCodeStepTour, explanationOf: ({ steps }) => steps.map(step => step.text),
   }],
@@ -448,6 +495,11 @@ const KINDS = new Map([
     check: checkNumberedCallouts, draw: drawNumberedCallouts, explanationOf: ({ callouts }) => callouts.map(callout => callout.text),
   }],
 ]);
+
+/** Lists the names of fields with those nested in them. Called for {@link FIELD_NAMES}. @example fieldNamesOf({ code: objectOf({ path: textOf(9) }) }) // => ['code', 'path'] */
+const fieldNamesOf = fields => Object.entries(fields).flatMap(([name, check]) => [name, ...fieldNamesOf(check.fields ?? {})]);
+/** Every name this version gives a field. An author cannot choose another word for one, so none is taken for a repeated secret ({@link textsIn}). */
+const FIELD_NAMES = new Set([COMMON_FIELDS, ...[...KINDS.values()].map(({ fields }) => fields)].flatMap(fieldNamesOf));
 
 /** The id of a printed figure. Its start is no id of the reader and of no diagram, so the two cannot meet; the length keeps one figure's ids from starting like another's. Called by {@link drawFigure} and {@link checkSlots}. @example figureIdOf('open') // => 'codebook-explainer-4-open' */
 const figureIdOf = id => `codebook-explainer-${id.length}-${id}`;
@@ -490,14 +542,14 @@ function drawNotice({ id, kind, title, point }) {
  * @param record - The record as the chat wrote it.
  * @param version - The version its field carries.
  * @param read - How to read a cited file (`sourceOf`) and address a line (`hrefOf`).
- * @returns `figure` for a record that is drawn, or `problems` that name each place to correct.
+ * @returns `figure` for a record that is drawn, with `isNotice` for one of which only a notice is, or `problems` that name each place to correct.
  * @example readRecord({ kind: 'quiz' }, 1, read).problems[0] // => 'kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.'
  */
 function readRecord(record, version, read) {
   const report = createReport(), kind = KINDS.get(record.kind);
   if (kind) checkFields(record, { ...COMMON_FIELDS, ...kind.fields }, '', report);
   else report.addUnknown('kind', `${typeof record.kind === 'string' ? `“${excerptOf(record.kind)}”` : 'this'} is no kind this Codebook draws; it draws ${[...KINDS.keys()].join(', ')}.`);
-  if (isFromNewerCodebook(version, report)) return { figure: drawNotice(record), problems: [] };
+  if (isFromNewerCodebook(version, report)) return { figure: drawNotice(record), isNotice: true, problems: [] };
   // What the fields say together is read only once each has its form.
   if (!report.problems.length) kind.check(record, read, report);
   if (report.problems.length) return { problems: report.problems };
@@ -513,58 +565,93 @@ function placeProblemsOf(id, { slotIds, ids, contentIds }) {
     isFigureIdTaken(contentIds, figureIdOf(id)) && `needs the id ${figureIdOf(id)}, which an element of contentHtml carries.`,
   ].filter(Boolean);
 }
+/** The elements that take a press for themselves, so a figure inside one could not be operated or would lead the reader away. */
+const PRESSED_ELEMENTS = new Set(['a', 'button', 'summary', 'label']);
+/** Says which slots stand inside an element that takes a press ({@link PRESSED_ELEMENTS}). Called by {@link slotProblemsOf} for slots that are all empty figures of their own, so each start tag is the slot at the same place in the page. @example pressedSlotsOf('<a href="#x"><figure data-codebook-explainer="open"></figure></a>', ['open']) // => ['“open” stands inside <a>, …'] */
+const pressedSlotsOf = (contentHtml, slotIds) => slotAncestorsOf(contentHtml, EXPLAINER_SLOT).flatMap((ancestors, index) => {
+  const holder = ancestors.findLast(name => PRESSED_ELEMENTS.has(name));
+  return holder === undefined ? [] : [`“${slotIds[index]}” stands inside <${holder}>, whose press would be taken for the figure’s; put its slot outside.`];
+});
 /** Checks that each record has one slot of its own and each slot its record, with the reading of slots diagrams have too. Called by {@link renderWikiExplainers}. @returns The sentences of what is wrong. @example slotProblemsOf('<figure data-codebook-explainer="open"></figure>', []) // => ['the slot “open” has no record in explainers.records.'] */
 function slotProblemsOf(contentHtml, ids) {
   const { ids: slotIds, hasCommentedSlot, attributeCount } = figureSlotsOf(contentHtml, EXPLAINER_SLOT), contentIds = [...contentIdsOf(contentHtml)];
   const problems = [];
   if (hasCommentedSlot) problems.push('a slot stands inside an HTML comment, where no reader sees its figure.');
-  if (attributeCount !== slotIds.length) problems.push(`an element with ${EXPLAINER_SLOT} is no empty <figure ${EXPLAINER_SLOT}="ID"></figure>.`);
+  if (attributeCount === slotIds.length) problems.push(...pressedSlotsOf(contentHtml, slotIds));
+  else problems.push(`an element with ${EXPLAINER_SLOT} is no empty <figure ${EXPLAINER_SLOT}="ID"></figure>.`);
   for (const id of new Set(ids)) problems.push(...placeProblemsOf(id, { slotIds, ids, contentIds }).map(sentence => `“${id}” ${sentence}`));
   for (const slot of new Set(slotIds)) if (!ids.includes(slot)) problems.push(`the slot “${slot}” has no record in explainers.records.`);
   return problems;
 }
-/** Reads the records of a page's `explainers` field after checking the field's own form and bounds; a page without the field has none. Called by {@link renderWikiExplainers}. @throws When the field is no `{ version, records }`, or holds more than {@link PAGE_LIMITS}. @example recordsOf({ version: 1, records: [] }) // => { version: 1, records: [] } */
+/** Whether a value is a page's `explainers` field: a version from 1 on and a list of records. Called by {@link recordsOf}. @example hasFieldForm({ version: 1, records: [] }) // => true */
+const hasFieldForm = field => isRecord(field) && Number.isSafeInteger(field.version) && field.version >= 1 && Array.isArray(field.records);
+/** Reads the records of a page's `explainers` field after checking the field's own form and bounds; a page without the field has none. Called by {@link renderWikiExplainers}. @throws When the field is no `{ version, records }`, or holds more than {@link PAGE_LIMITS}. @returns The version, the records, and what else the field of a newer version holds. @example recordsOf({ version: 1, records: [] }) // => { version: 1, records: [], rest: {} } */
 function recordsOf(explainers) {
-  if (explainers === undefined) return { version: EXPLAINER_VERSION, records: [] };
-  if (!isRecord(explainers) || !Number.isSafeInteger(explainers.version) || explainers.version < 1 || !Array.isArray(explainers.records)) throw new Error(`explainers must be { "version": ${EXPLAINER_VERSION}, "records": [ … ] }.`);
-  const { version, records } = explainers;
+  if (explainers === undefined) return { version: EXPLAINER_VERSION, records: [], rest: {} };
+  if (!hasFieldForm(explainers)) throw new Error(`explainers must be { "version": ${EXPLAINER_VERSION}, "records": [ … ] }.`);
+  const { version, records, ...rest } = explainers;
+  if (version <= EXPLAINER_VERSION && Object.keys(rest).length) throw new Error('explainers holds only version and records.');
   if (records.length > PAGE_LIMITS.records) throw new Error(`a page holds at most ${PAGE_LIMITS.records} figures; this one has ${records.length}.`);
   if (JSON.stringify(records).length > PAGE_LIMITS.characters) throw new Error(`the records of a page hold at most ${PAGE_LIMITS.characters} characters; write shorter texts or split the page.`);
   if (!records.every(record => isRecord(record) && typeof record.id === 'string' && IDENTIFIER.test(record.id))) throw new Error('every record needs an id that starts with a letter and holds only letters, digits, “-” or “_”, at most 48.');
-  return { version, records };
+  return { version, records, rest };
 }
+/** Refuses a page's figures with every place to correct, or the first {@link NAMED_PROBLEMS}. Called by {@link renderWikiExplainers}. @throws When there is one. @example requireNone(['“open” title: is missing.']) // throws "1 place in the figures (explainers) must be corrected:\n- “open” title: is missing." */
+function requireNone(problems) {
+  if (!problems.length) return;
+  const named = problems.slice(0, NAMED_PROBLEMS).map(sentence => `- ${sentence}`).join('\n');
+  const more = problems.length > NAMED_PROBLEMS ? `\n- and ${problems.length - NAMED_PROBLEMS} more` : '';
+  throw new Error(`${problems.length} ${problems.length === 1 ? 'place' : 'places'} in the figures (explainers) must be corrected:\n${named}${more}`);
+}
+/** Checks what the figures of a page need together: the elements of all of them, and the characters of what only a newer Codebook knows. Called by {@link renderWikiExplainers}. @returns The sentences of what is too much. @example pageProblemsOf(7_000, 0) // => ['the figures of this page need 7000 elements; at most 6000 fit. Move some to another page.'] */
+const pageProblemsOf = (elements, newerCharacters) => [
+  elements > PAGE_LIMITS.elements && `the figures of this page need ${elements} elements; at most ${PAGE_LIMITS.elements} fit. Move some to another page.`,
+  newerCharacters > NEWER_CHARACTERS && `what only a newer Codebook knows of this page’s figures holds ${newerCharacters} characters; this version keeps at most ${NEWER_CHARACTERS}. Update Codebook before you update this Wiki.`,
+].filter(Boolean);
+/** The paths and the sentences of a drawn record: its cited files, which the check has verified, for the coverage rule, and the words that explain, never quoted code, for the depth rule. Called by {@link renderWikiExplainers}. @example countedOf(record) // => { citedPaths: ['src/a.ts'], sentences: ['Only ok may.', 'Yes.'] } */
+const countedOf = record => ({
+  citedPaths: Object.values(record).flat().filter(isRecord).map(({ path }) => path).filter(path => path !== undefined),
+  sentences: [record.point, ...KINDS.get(record.kind).explanationOf(record)].filter(text => text !== undefined),
+});
 /**
  * Draws the Explainer Patterns of a page into their slots.
  *
- * Every record is checked and every cited line read before anything is printed, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice.
+ * Every word is first checked against what Codebook hides of the files it names ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
  * Called by `render-wiki.mjs` for each page, before its diagrams are drawn.
  *
  * @param page - The page's `contentHtml` with its slots, and its `explainers` field, if any.
- * @param read - How to read a cited file: `sourceOf(path)` answers `{ raw, shown }`, its lines as they are and as they may be shown, or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line.
- * @returns The content with its figures, and whether it has one, so a page without figures gets no style and no script.
+ * @param read - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it (`raw`, `shown`, `repeatsHidden`, `flow`), or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line.
+ * @returns
+ * - `contentHtml`: the content with its figures
+ * - `hasFigures`: whether it has one, so a page without figures gets no style and no script
+ * - `citedPaths`, `sentences`: what the drawn figures count for the coverage rule and the depth rule
  * @throws Naming each place that is wrong and, for a cited line, the right one.
  * @example
- * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false }
+ * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false, citedPaths: [], sentences: [] }
  */
 export function renderWikiExplainers({ contentHtml, explainers }, read) {
-  const { version, records } = recordsOf(explainers);
-  const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map();
-  let elements = 0;
+  const { version, records, rest } = recordsOf(explainers);
+  const named = explainerPathsOf({ explainers }, path => read.sourceOf(path) !== undefined);
+  requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read)), ...hiddenRepeatsIn(rest, 'explainers', read, named)]);
+  const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map(), counted = [];
+  let elements = 0, newerCharacters = Object.keys(rest).length ? JSON.stringify(rest).length : 0;
   for (const record of records) {
-    const { figure, problems: found } = readRecord(record, version, read);
+    const { figure, isNotice, problems: found } = readRecord(record, version, read);
     problems.push(...found.map(sentence => `“${record.id}” ${sentence}`));
-    if (figure) { elements += elementCountOf(figure); figures.set(record.id, printed(figure)); }
+    if (!figure) continue;
+    elements += elementCountOf(figure);
+    figures.set(record.id, printed(figure));
+    if (isNotice) newerCharacters += JSON.stringify(record).length;
+    else counted.push(countedOf(record));
   }
-  if (elements > PAGE_LIMITS.elements) problems.push(`the figures of this page need ${elements} elements; at most ${PAGE_LIMITS.elements} fit. Move some to another page.`);
-  if (problems.length) throw new Error(`${problems.length} ${problems.length === 1 ? 'place' : 'places'} in the figures (explainers) must be corrected:\n${problems.slice(0, NAMED_PROBLEMS).map(sentence => `- ${sentence}`).join('\n')}${problems.length > NAMED_PROBLEMS ? `\n- and ${problems.length - NAMED_PROBLEMS} more` : ''}`);
-  return { contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), hasFigures: records.length > 0 };
+  requireNone([...problems, ...pageProblemsOf(elements, newerCharacters)]);
+  return {
+    contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), hasFigures: records.length > 0,
+    citedPaths: counted.flatMap(({ citedPaths }) => citedPaths), sentences: counted.flatMap(({ sentences }) => sentences),
+  };
 }
-/** The source paths a page's records name, also those of a kind this version does not draw, for the coverage rule and for reading the files first. Called by `render-wiki.mjs`. @example explainerPathsOf({ explainers: { version: 1, records: [{ code: { path: 'a.ts' } }] } }) // => ['a.ts'] */
-export const explainerPathsOf = page => (Array.isArray(page.explainers?.records) ? page.explainers.records : []).filter(isRecord)
-  .flatMap(record => Object.values(record).flat()).filter(isRecord).map(({ path }) => path).filter(path => typeof path === 'string');
-/** The sentences of a page's figures that explain, for the depth rule: each figure's answer and the words of its rows, steps and callouts, never quoted code. Called by `render-wiki.mjs` once the page is drawn. @example explainerSentencesOf({}) // => [] */
-export const explainerSentencesOf = page => (page.explainers?.records ?? []).filter(({ kind }) => KINDS.has(kind))
-  .flatMap(record => [record.point, ...KINDS.get(record.kind).explanationOf(record)]).filter(text => text !== undefined);
+/** The indexed files a page's figures name, in any field and any version, so each is read before a word of them is checked. It tells nothing about a citation: only a drawn figure cites ({@link renderWikiExplainers}). Called by `render-wiki.mjs`. @example explainerPathsOf({ explainers: { version: 1, records: [{ code: { path: 'a.ts' } }] } }, path => path === 'a.ts') // => ['a.ts'] */
+export const explainerPathsOf = (page, isIndexed) => filesNamedIn(page.explainers, isIndexed);
 
 // ---- The page script: it operates what is printed and builds nothing from a text ----
 
@@ -597,11 +684,16 @@ function toButton(text) {
   text.replaceWith(button);
   return button;
 }
+/** Whether a figure holds one element for each selector, so its operation finds every part it writes to. Called by the operation of each kind before it changes anything. @example holdsParts(figure, ['[data-said]']) // => true */
+function holdsParts(figure, selectors) {
+  return selectors.every(selector => figure.querySelectorAll(selector).length === 1);
+}
 /** Lights the row of a Decision Table that fits the chosen conditions. Called by {@link startExplainers}. @returns Whether the printed table is one the script may operate. @example operateDecisionTable(figure) // => true */
 function operateDecisionTable(figure) {
   const buttons = [...figure.querySelectorAll('button[data-condition]')], rows = [...figure.querySelectorAll('tr[data-when]')];
   const answers = rows.map(row => row.dataset.when);
-  if (!isWholeTable(buttons.length, answers)) return false;
+  const isPrintedWhole = buttons.every(button => button.children.length === 2) && rows.every(row => row.cells.length === buttons.length + 2);
+  if (!isPrintedWhole || !holdsParts(figure, ['[data-said]']) || !isWholeTable(buttons.length, answers)) return false;
   let chosen = answers[0].replaceAll('-', 'y');
   const show = () => {
     buttons.forEach((button, index) => { button.lastElementChild.textContent = chosen[index] === 'y' ? 'yes' : 'no'; });
@@ -618,7 +710,7 @@ function operateDecisionTable(figure) {
 /** Lights the line of the callout a learner presses; a second press puts it out. Called by {@link startExplainers}. @returns Whether the printed figure is one the script may operate. @example operateCallouts(figure) // => true */
 function operateCallouts(figure) {
   const texts = [...figure.querySelectorAll('[data-press]')], lines = [...figure.querySelectorAll('[data-note]')];
-  if (!isCounted(texts, 'go') || !isCounted(lines, 'note') || texts.length !== lines.length) return false;
+  if (!holdsParts(figure, ['[data-said]']) || !isCounted(texts, 'go') || !isCounted(lines, 'note') || texts.length !== lines.length) return false;
   const buttons = texts.map(toButton);
   let chosen = -1;
   const show = () => buttons.forEach((button, index) => {
@@ -638,7 +730,8 @@ function operateTour(figure) {
   const steps = [...figure.querySelectorAll('[data-step]')], panels = [...figure.querySelectorAll('[data-panel]')];
   const isTarget = text => Number(text.dataset.go) in steps;
   const texts = [...figure.querySelectorAll('[data-press]')], moves = [...figure.querySelectorAll('button[data-move]')];
-  if (!isCounted(steps, 'step') || !isCounted(panels, 'panel') || steps.length !== panels.length || !texts.every(isTarget)) return false;
+  const isPrintedWhole = steps.every(step => step.children.length === 1 && holdsParts(step, ['.xp-words > span', '.sr-only'])) && texts.every(isTarget);
+  if (!isPrintedWhole || !holdsParts(figure, ['[data-said]', '[data-count]']) || !isCounted(steps, 'step') || !isCounted(panels, 'panel') || steps.length !== panels.length) return false;
   let current = 0;
   const show = () => {
     steps.forEach((step, index) => {
@@ -657,7 +750,7 @@ function operateTour(figure) {
     current = index;
     show();
     const [words, between] = ['.xp-words > span', '.sr-only'].map(part => steps[current].querySelector(part));
-    figure.querySelector('[data-said]').textContent = `Step ${current + 1} of ${steps.length}: ${words.firstChild.data},${between.textContent}`;
+    figure.querySelector('[data-said]').textContent = `Step ${current + 1} of ${steps.length}: ${words.firstChild.textContent},${between.textContent}`;
   };
   for (const button of texts.map(toButton)) button.addEventListener('click', () => go(Number(button.dataset.go)));
   for (const button of moves) button.addEventListener('click', () => go(current + Number(button.dataset.move)));
@@ -665,7 +758,7 @@ function operateTour(figure) {
   return true;
 }
 /**
- * Makes the figures of a page operable. A figure is taken over only when what is printed has the form its kind needs, read again here; any other figure stays as printed and readable.
+ * Makes the figures of a page operable. A figure is taken over only when what is printed has the form its kind needs, read again here; any other figure stays as printed and readable, and one that fails to start stops no other.
  * Runs once at the end of a page that has figures, as the last line of {@link explainerScript}.
  * @param root - The document.
  * @example startExplainers(document)
@@ -674,13 +767,13 @@ function startExplainers(root) {
   const operate = new Map([['decision-table', operateDecisionTable], ['numbered-callouts', operateCallouts], ['code-step-tour', operateTour]]);
   for (const figure of root.querySelectorAll('figure[data-explainer]')) {
     const start = operate.get(figure.dataset.explainer);
-    if (!start || !start(figure)) continue;
+    try { if (!start || !start(figure)) continue; } catch { continue; }
     figure.dataset.live = '';
     for (const control of figure.querySelectorAll('[data-control]')) control.hidden = false;
   }
 }
 /** Every function of the page script, each written so that it needs only the others of this list and the page. */
-const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, toButton, operateDecisionTable, operateCallouts, operateTour, startExplainers];
+const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, holdsParts, toButton, operateDecisionTable, operateCallouts, operateTour, startExplainers];
 /**
  * Writes the script a page with figures carries after the shell's own.
  *
@@ -707,7 +800,7 @@ export const EXPLAINER_STYLES = `
 .xp-parts-2{--parts:2}.xp-parts-3{--parts:3}.xp-parts-4{--parts:4}.xp-parts-5{--parts:5}.xp-parts-6{--parts:6}
 .xp-from-0{--from:0}.xp-from-1{--from:1}.xp-from-2{--from:2}.xp-from-3{--from:3}.xp-from-4{--from:4}.xp-from-5{--from:5}.xp-to-0{--to:0}.xp-to-1{--to:1}.xp-to-2{--to:2}.xp-to-3{--to:3}.xp-to-4{--to:4}.xp-to-5{--to:5}
 .codebook-explainer .xp-row{display:grid;grid-template-columns:minmax(0,17rem) minmax(0,1fr);gap:0;align-items:stretch;padding:0}.xp-names{display:grid;grid-template-columns:repeat(var(--parts),minmax(0,1fr));align-items:end;text-align:center;font-size:.8rem;line-height:1.25}.xp-names a{padding:0 .2rem .3rem;overflow-wrap:anywhere}
-.codebook-explainer .xp-file{font-size:.75rem;color:var(--muted)}.xp-file>:first-child{padding:.3rem 0 .05rem;overflow-wrap:anywhere}.xp-words{display:flex;gap:.6rem;align-items:baseline;padding:.1rem .5rem}.xp-line-number,.xp-words i{font-size:.75rem;color:var(--muted)}
+.wiki-article .codebook-explainer .xp-other{margin:.6rem 0 0;padding-top:.3rem;border-top:1px solid var(--border)}.codebook-explainer .xp-file{font-size:.75rem;color:var(--muted)}.xp-file>:first-child{padding:.3rem 0 .05rem;overflow-wrap:anywhere}.xp-words{display:flex;gap:.6rem;align-items:baseline;padding:.1rem .5rem}.xp-line-number,.xp-words i{font-size:.75rem;color:var(--muted)}
 .xp-lanes{position:relative;background:repeating-linear-gradient(to right,transparent 0 calc(50%/var(--parts) - .5px),var(--border) 0 calc(50%/var(--parts) + .5px),transparent 0 calc(100%/var(--parts)))}.xp-arrow{--ink:var(--muted);position:absolute;top:calc(50% - 1px);left:calc((min(var(--from),var(--to)) + .5)*100%/var(--parts));width:calc((max(var(--from),var(--to)) - min(var(--from),var(--to)))*100%/var(--parts));border-top:2px solid var(--ink)}.xp-arrow::after{content:"";position:absolute;right:0;top:-6px;border:5px solid transparent;border-left:8px solid var(--ink);border-right:0}.xp-back .xp-arrow::after{right:auto;left:0;border-right:8px solid var(--ink);border-left:0}
 .xp-inside .xp-arrow{width:10px;height:10px;margin:-4px 0 0 -5px;border:2px solid var(--ink);border-radius:50%;background:var(--bg)}.xp-inside .xp-arrow::after{content:none}
 .xp-step.xp-lit .xp-arrow{--ink:var(--link)}.xp-ahead .xp-arrow{--ink:var(--border)}.xp-ahead .xp-words{color:var(--muted)}

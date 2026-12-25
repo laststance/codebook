@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, explainerSentencesOf, renderWikiExplainers } from './explainer-patterns.mjs';
+import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, renderWikiExplainers } from './explainer-patterns.mjs';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
@@ -421,13 +421,13 @@ async function verifiedInlinePathsOf(manifest, indexedSources, projectRoot, line
   }
   return verified;
 }
-/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources, the lines its figures name and the paths of verified inline links. Called by {@link requireCodeCoverage}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
-function citedPathsOf(manifest, inlinePaths) {
+/** Collects every source path a Wiki cites: page source lists, diagram node and edge sources, and the paths the caller has verified itself: those of the drawn figures and of the inline links. Called by {@link requireCodeCoverage}. @example citedPathsOf(manifest, new Set(['b.ts'])) // => Set { 'src/a.ts', 'b.ts' } */
+function citedPathsOf(manifest, otherPaths) {
   const references = manifest.pages.flatMap(page => [
     ...page.sources,
     ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources)),
   ]);
-  return new Set([...references.map(reference => reference.path), ...manifest.pages.flatMap(explainerPathsOf), ...inlinePaths]);
+  return new Set([...references.map(reference => reference.path), ...otherPaths]);
 }
 /** Tells whether a coverage exception covers a file: the exception names it, or names a folder (ending with `/`) that holds it. Called by {@link requireCodeCoverage}. @example isExceptionFor({ path: 'gen/' }, 'gen/api.ts') // => true */
 const isExceptionFor = (entry, path) => entry.path.endsWith('/') ? path.startsWith(entry.path) : path === entry.path;
@@ -469,8 +469,12 @@ const textWeightOf = text => [...text].reduce((sum, character) => sum + characte
 const BLOCK_END_MARK = '';
 /** The end tags (and the line break) that end a sentence as a reader sees the page: a paragraph, list item or list, heading, table cell, row or table, definition, caption, summary, preformatted block, quotation, or a division or section. */
 const BLOCK_END = /<\/(?:p|li|ul|ol|dl|h[1-6]|td|th|tr|table|dt|dd|caption|figcaption|summary|details|pre|blockquote|div|section|article|aside|header|footer|nav|figure)\s*>|<br\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+/** Where a sentence ends in plain text: at the end of a block, after sentence punctuation before a space, or after `。`. */
+const SENTENCE_END = new RegExp(`\\s*${BLOCK_END_MARK}\\s*|(?<=[.!?])\\s+|(?<=。)`);
+/** Splits plain text into its sentences, runs of white space as one space, so padding is no text. Called by {@link articleSentencesOf} and, for the texts of a page's drawn figures, by {@link countedTextOf}. @example plainSentencesOf('One.   Two') // => ['One.', 'Two'] */
+const plainSentencesOf = text => text.replace(/\s+/g, ' ').split(SENTENCE_END).map(sentence => sentence.trim()).filter(Boolean);
 /** Splits a page's article into the sentences a reader sees: a block end ({@link BLOCK_END}) or sentence punctuation (`.`, `!`, `?` before a space, or `。`) ends a sentence; comments, tags and character references are read as {@link articleTextOf} reads them. Called by {@link countedTextOf}. @example articleSentencesOf('<p>One. Two</p><li>Three</li>') // => ['One.', 'Two', 'Three'] */
-const articleSentencesOf = contentHtml => articleTextOf(contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOCK_END, ` ${BLOCK_END_MARK} `)).split(new RegExp(`\\s*${BLOCK_END_MARK}\\s*|(?<=[.!?])\\s+|(?<=。)`)).map(sentence => sentence.trim()).filter(Boolean);
+const articleSentencesOf = contentHtml => plainSentencesOf(articleTextOf(contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(BLOCK_END, ` ${BLOCK_END_MARK} `)));
 /** The form of a sentence that template text repeats: paths, file names, code names (camelCase, PascalCase with a second capital, snake_case) and numbers each read as one placeholder, letters lowercased, spaces collapsed. A path or file name is a run of ASCII name characters, so a Japanese sentence that names a path keeps its own words; each pattern starts only where its run starts, so a long run is read once. Called by {@link countedTextOf}. @example sentenceFormOf('Reading src/a.ts as QueryClient 2.') // => 'reading p as i n.' */
 const sentenceFormOf = sentence => sentence.replace(/(?<![\w.@$~:-])[\w.@$~:-]*[/\\][\w./\\@$~:-]*/g, 'P').replace(/(?<![\w.-])[\w.-]+\.[A-Za-z]{1,6}\b/g, 'F').replace(/(?<![\w$])[A-Za-z_$][\w$]*/g, word => (isCodeName(word) ? 'I' : word)).replace(/\d+(?:[.,]\d+)*/g, 'N').toLowerCase().replace(/\s+/g, ' ');
 /** Whether a word is a code name: letters, digits, `_` or `$`, starting with a letter, `_` or `$`, with a capital, `_` or `$` after its first character (camelCase, PascalCase with a second capital, snake_case). Checked in two linear tests, so a long run is read once. Called by {@link sentenceFormOf} and {@link isNameWord}. @example isCodeName('QueryClient') // => true */
@@ -497,10 +501,10 @@ function sentenceKindOf(sentence, form, { uses, counted, citedTexts }) {
   if (isTemplate) counted.add(form);
   return 'length';
 }
-/** Measures each page's counted explanation in weighted characters ({@link textWeightOf}): its sentences ({@link articleSentencesOf}) and those of its figures ({@link explainerSentencesOf}), except lists of names, later uses of a sentence form the Wiki repeats {@link DEPTH_REPEATED_SENTENCE_USES} or more times, and text copied from the page's cited sources; those are measured apart. Called by {@link depthShortfallsOf}. @param pages - The manifest's pages. @param citedTextsOf - Answers a page's cited sources as quotable text ({@link quotableSourceTextOf}). @returns One `{ path, length, repeated, listed, copied }` per page, `length` the counted explanation. @example countedTextOf(manifest.pages, () => []) // => [{ path: 'index.html', length: 1500, repeated: 0, listed: 0, copied: 0 }] */
-function countedTextOf(pages, citedTextsOf) {
+/** Measures each page's counted explanation in weighted characters ({@link textWeightOf}): its sentences ({@link articleSentencesOf}) and those of its drawn figures, except lists of names, later uses of a sentence form the Wiki repeats {@link DEPTH_REPEATED_SENTENCE_USES} or more times, and text copied from the page's cited sources; those are measured apart. Called by {@link depthShortfallsOf}. @param pages - The manifest's pages. @param pageTexts - `citedTextsOf` answers a page's cited sources as quotable text ({@link quotableSourceTextOf}), `figureTextsOf` the texts of its drawn figures. @returns One `{ path, length, repeated, listed, copied }` per page, `length` the counted explanation. @example countedTextOf(manifest.pages, { citedTextsOf: () => [], figureTextsOf: () => [] }) // => [{ path: 'index.html', length: 1500, repeated: 0, listed: 0, copied: 0 }] */
+function countedTextOf(pages, { citedTextsOf, figureTextsOf }) {
   // Each sentence with its form, read once.
-  const sentencesByPage = pages.map(page => [...articleSentencesOf(page.contentHtml), ...explainerSentencesOf(page)].map(sentence => ({ sentence, form: sentenceFormOf(sentence) })));
+  const sentencesByPage = pages.map(page => [...articleSentencesOf(page.contentHtml), ...figureTextsOf(page).flatMap(plainSentencesOf)].map(sentence => ({ sentence, form: sentenceFormOf(sentence) })));
   const uses = new Map();
   for (const { form } of sentencesByPage.flat()) uses.set(form, (uses.get(form) ?? 0) + 1);
   const counted = new Set();
@@ -540,9 +544,9 @@ function textShortfallsOf(measured, explainedCount) {
   if (stubs.length) shortfalls.push(`${stubs.length} page${stubs.length === 1 ? ' has' : 's have'} fewer than ${DEPTH_MIN_PAGE_TEXT} characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen ${thinnestPagesOf(stubs)}.`);
   return shortfalls;
 }
-/** Measures a Wiki against the depth rules and answers one sentence for each rule it fails. Called by {@link wikiDepthShortfallsOf}. @param pages - The manifest's pages. @param explainedCount - The number of explained code files. @param citedTextsOf - Answers a page's cited sources as quotable text. @returns The failure sentences; empty when the Wiki is deep enough. @example depthShortfallsOf(manifest.pages, 12, () => []) // => [] */
-function depthShortfallsOf(pages, explainedCount, citedTextsOf) {
-  return [...structureShortfallsOf(pages, explainedCount), ...textShortfallsOf(countedTextOf(pages, citedTextsOf), explainedCount)];
+/** Measures a Wiki against the depth rules and answers one sentence for each rule it fails. Called by {@link wikiDepthShortfallsOf}. @param pages - The manifest's pages. @param explainedCount - The number of explained code files. @param pageTexts - What {@link countedTextOf} reads of a page beside its article. @returns The failure sentences; empty when the Wiki is deep enough. @example depthShortfallsOf(manifest.pages, 12, { citedTextsOf: () => [], figureTextsOf: () => [] }) // => [] */
+function depthShortfallsOf(pages, explainedCount, pageTexts) {
+  return [...structureShortfallsOf(pages, explainedCount), ...textShortfallsOf(countedTextOf(pages, pageTexts), explainedCount)];
 }
 /** The number of lines of a text: its text split on `\n` (CRLF read as LF), a final line without a newline counted, an empty text 0. Called by {@link explainedLinesOf}. @example lineCountOf('a\nb') // => 2 @example lineCountOf('a\r\nb\r\n') // => 2 @example lineCountOf('') // => 0 */
 const lineCountOf = text => (text === '' ? 0 : text.replace(/\r\n/g, '\n').split('\n').length - (text.endsWith('\n') ? 1 : 0));
@@ -553,14 +557,14 @@ async function explainedLinesOf(paths, textOf) {
   return total;
 }
 /** Measures a Wiki against the depth rules for the code it covers: from {@link DEPTH_MIN_EXPLAINED_FILES} explained code files (included code files no `coverageExceptions` entry covers), or fewer files that hold {@link DEPTH_MIN_EXPLAINED_LINES} lines in total, it needs a chapter tree, enough pages, enough counted explanation in total (CJK counted twice; {@link countedTextOf}) and no stub page. Called by {@link requireWikiDepthAndWorkspace}, which {@link renderWikiPages} calls right after {@link requireCodeCoverage}, so a refusal comes before anything is written.
- * @param citedTextsOf - Answers a page's cited sources as quotable text, for the copied-text rule.
+ * @param pageTexts - `citedTextsOf` answers a page's cited sources as quotable text, for the copied-text rule; `figureTextsOf` the texts of its drawn figures.
  * @param textOf - Reads an included source's text by path, to count the lines of a repository below the file threshold.
- * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, () => [], textOf) // => [] */
-async function wikiDepthShortfallsOf(manifest, indexedSources, citedTextsOf, textOf) {
+ * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, textOf) // => [] */
+async function wikiDepthShortfallsOf(manifest, indexedSources, pageTexts, textOf) {
   const explained = explainedCodeFilesOf(manifest, indexedSources);
   // A repository below both the file and the line threshold is exempt from the depth rules.
   if (explained.length < DEPTH_MIN_EXPLAINED_FILES && await explainedLinesOf(explained, textOf) < DEPTH_MIN_EXPLAINED_LINES) return [];
-  return depthShortfallsOf(manifest.pages, explained.length, citedTextsOf);
+  return depthShortfallsOf(manifest.pages, explained.length, pageTexts);
 }
 /** How many imported names, and how many of a package's pages, one sentence of {@link workspaceShortfallOf} names. */
 const WORKSPACE_MAX_NAMED = 3;
@@ -2761,12 +2765,12 @@ async function extensionShortfallsOf(manifest, indexedSources, textOf, projectRo
 /**
  * Refuses a Wiki that fails the depth rules ({@link wikiDepthShortfallsOf}) the workspace rule ({@link workspaceShortfallsOf}) or the browser-extension rule ({@link extensionShortfallsOf}), with one refusal that names everything the Wiki still lacks, so the editor AI fixes all of them in one pass.
  * Called by {@link renderWikiPages} once every citation has resolved and the code coverage holds, so a refusal comes before anything is written.
- * @param readers - `citedTextsOf` answers a page's cited sources as quotable text, `citedPathsOf` the paths a page cites, `textOf` an included source's text by path, `projectRoot` the repository root.
+ * @param readers - `citedTextsOf` answers a page's cited sources as quotable text, `figureTextsOf` the texts of its drawn figures, `citedPathsOf` the paths a page cites, `textOf` an included source's text by path, `projectRoot` the repository root.
  * @throws With the depth sentences first, then the workspace sentences, then the extension sentences.
- * @example await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, citedPathsOf, textOf, projectRoot })
+ * @example await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot })
  */
-async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, citedPathsOf, textOf, projectRoot }) {
-  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, citedTextsOf, textOf), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
+async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot }) {
+  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, textOf), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
   if (shortfalls.length) throw new Error(shortfalls.join(' '));
 }
 /**
@@ -2842,12 +2846,12 @@ async function requireNoCredentialLinks(manifest, projectRoot) {
   throw new Error(`A page links to ${links.length} file${links.length === 1 ? '' : 's'} that can hold credentials: ${links.slice(0, MAX_NAMED_UNCOVERED).join(', ')}${more}. Remove each link; a Wiki never cites environment files, private keys or password files.`);
 }
 /** Refuses a Wiki that leaves an included code file unexplained: every included source with a code extension ({@link CODE_FILE_EXTENSIONS}) must be cited by a page, a diagram, a figure or an inline link, or be covered by an entry of the manifest's `coverageExceptions` (`{ path, reason }`, a file or a folder ending with `/`). Called by {@link renderWikiPages} once every citation has resolved, so a refusal comes before anything is written.
- * @throws When an exception is malformed, repeated or matches no included code file, or when code files stay uncited and unlisted; the message names the count and the first paths. @param inlinePaths - The paths of verified inline links ({@link verifiedInlinePathsOf}). @example requireCodeCoverage(manifest, indexedSources, new Set()) */
-function requireCodeCoverage(manifest, indexedSources, inlinePaths) {
+ * @throws When an exception is malformed, repeated or matches no included code file, or when code files stay uncited and unlisted; the message names the count and the first paths. @param otherPaths - The paths of verified inline links ({@link verifiedInlinePathsOf}) and those the drawn figures cite. @example requireCodeCoverage(manifest, indexedSources, new Set()) */
+function requireCodeCoverage(manifest, indexedSources, otherPaths) {
   const codeFiles = codeFilePathsOf(indexedSources);
   const exceptions = manifest.coverageExceptions ?? [];
   requireValidExceptions(exceptions, codeFiles);
-  const cited = citedPathsOf(manifest, inlinePaths);
+  const cited = citedPathsOf(manifest, otherPaths);
   const uncovered = codeFiles.filter(path => !cited.has(path) && !exceptions.some(entry => isExceptionFor(entry, path))).sort();
   if (!uncovered.length) return;
   const more = uncovered.length > MAX_NAMED_UNCOVERED ? `, and ${uncovered.length - MAX_NAMED_UNCOVERED} more` : '';
@@ -2875,19 +2879,19 @@ function requireExactQuote(source, reference, endLine, lines) {
 }
 /** The shown location of a citation: the file and its line, or its line range for a quote of several lines. Called by the citation resolver of {@link renderWikiPages}. @example citedLocationOf({ path: 'a.ts' }, { line: 2 }, 4) // => 'a.ts:2–4' */
 const citedLocationOf = (source, reference, endLine) => `${source.path}:${reference.line}${endLine === reference.line ? '' : `–${endLine}`}`;
-/** Where the extension keeps the search that hides possible secrets of a source before a Wiki question reads it (`src/utils/maskSecretSourceValues.ts`): the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides exactly what an answer hides, and no second copy of the search can fall behind. */
-const SECRET_SEARCH_FILE = '../../dist/utils/maskSecretSourceValues.js';
+/** Where the extension keeps the reading of a source for figures (`src/wikiFigureSource.ts`), with the search that hides possible secrets before a Wiki question reads a source: the same compiled file, beside this skill in a checkout that was built and in every installed VSIX. So a figure hides exactly what an answer hides, and no second copy of the search can fall behind. The setup of every editor refuses an installation without it. */
+const FIGURE_SOURCE_FILE = '../../dist/wikiFigureSource.js';
 /**
- * Loads the extension's search for secrets in a source.
+ * Loads the extension's reading of a source for figures.
  * Called by {@link createExplainerReader} for a page with figures only, so a Wiki without figures needs no built extension.
- * @returns `maskSecretSourceValues(lines, path)`, which answers as many lines with possible secrets hidden.
+ * @returns `readFigureSource(lines, path)`, which answers the lines as they may be shown, whether a text repeats something hidden, and how the lines run.
  * @throws When the file cannot be loaded: a figure is never drawn from a line that was not searched.
- * @example (await loadSecretSearch())(["const apiKey = 'x1'"], 'src/a.ts') // => ['const apiKey = [masked]']
+ * @example (await loadFigureReader())(["const apiKey = 'x1'"], 'src/a.ts').shown // => ['const apiKey = [masked]']
  */
-async function loadSecretSearch() {
+async function loadFigureReader() {
   try {
-    const { maskSecretSourceValues } = await import(new URL(SECRET_SEARCH_FILE, import.meta.url));
-    if (typeof maskSecretSourceValues === 'function') return maskSecretSourceValues;
+    const { readFigureSource } = await import(new URL(FIGURE_SOURCE_FILE, import.meta.url));
+    if (typeof readFigureSource === 'function') return readFigureSource;
   } catch { /* Answered below: a search that is missing or broken refuses the figures either way. */ }
   throw new Error('Codebook could not load its search for secrets, so it draws no figure from source. Install the verified Codebook VSIX again, or build the extension in a checkout of Codebook.');
 }
@@ -2899,16 +2903,15 @@ async function loadSecretSearch() {
  * @param sources.linesOf - Reads the lines of an indexed source once, refusing a changed one.
  * @param sources.addressOf - The editor address of a line.
  * @returns What `renderWikiExplainers` reads with.
- * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts') // => { raw: ["const apiKey = 'x1'"], shown: ['const apiKey = [masked]'] }
+ * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts').shown // => ['const apiKey = [masked]']
  */
 async function createExplainerReader(page, { indexedSources, linesOf, addressOf }) {
-  const paths = [...new Set(explainerPathsOf(page))].filter(path => indexedSources.has(path)), sources = new Map();
-  const withoutSecrets = paths.length ? await loadSecretSearch() : undefined;
+  const paths = explainerPathsOf(page, path => indexedSources.has(path)), sources = new Map();
+  const readFigureSource = paths.length ? await loadFigureReader() : undefined;
   for (const path of paths) {
     const lines = await linesOf(indexedSources.get(path));
     // A file that ends with a line end has no line after it.
-    const raw = lines.at(-1) === '' ? lines.slice(0, -1) : lines;
-    sources.set(path, { raw, shown: withoutSecrets(raw, path) });
+    sources.set(path, readFigureSource(lines.at(-1) === '' ? lines.slice(0, -1) : lines, path));
   }
   return { sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line) };
 }
@@ -2946,7 +2949,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   await markScripts(indexedSources, projectRoot);
   // A Windows checkout with core.autocrlf (and a VSIX packaged from one) holds the shell with CRLF line endings; a browser reads every CRLF and lone CR as LF before it hashes an inline script, so the pages are written, and their script hashed, with LF line endings.
   const template = (await readFile(new URL('./reader-shell.html', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n'), shellScriptHash = shellScriptHashOf(template);
-  const sourceLines = new Map(), pages = new Map();
+  const sourceLines = new Map(), pages = new Map(), figuresByPage = new Map();
   // The reader finds its own elements by id (the form, the question field, the answer, the theme button, the description of the entry's link, the status region), so an id of the shell or of its page scripts on an element of a page's content would stand twice in the served page. Such a content id is renamed on its page and in every link to it; nothing changes in the agent's page data.
   const readerIds = new Set([...[...template.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]), ...READER_ELEMENT_IDS]);
   const renamesByPage = new Map(manifest.pages.map(page => [page.path, contentIdRenames(page.contentHtml, readerIds)]));
@@ -2976,7 +2979,8 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const { contentHtml, hasFigures } = explainersOf({ ...page, contentHtml: withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage)) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    const { contentHtml, hasFigures, ...figures } = explainersOf({ ...page, contentHtml: withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage)) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    figuresByPage.set(page.path, figures);
     const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
     // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.
     const firstSource = page.sources[0];
@@ -3006,7 +3010,8 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
     pages.set(page.path, requireReadablePage(page.path, pageHtml.replace(/\r\n?/g, '\n')));
   }
   // Every citation has resolved; now no included code file may stay unexplained.
-  requireCodeCoverage(manifest, indexedSources, await verifiedInlinePathsOf(manifest, indexedSources, projectRoot, async source => (await linesOf(source)).length));
+  const inlinePaths = await verifiedInlinePathsOf(manifest, indexedSources, projectRoot, async source => (await linesOf(source)).length);
+  requireCodeCoverage(manifest, indexedSources, new Set([...inlinePaths, ...[...figuresByPage.values()].flatMap(({ citedPaths }) => citedPaths)]));
   // A page's cited sources (its source list, diagram sources and inline links that name an indexed source at a line inside it, all read above) as quotable text, read once per file.
   const quotableTexts = new Map();
   const quotableTextOf = path => {
@@ -3015,9 +3020,9 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   };
   // An inline link counts for its page only as the coverage rule counts it (verifiedInlinePathsOf): a line past the end of the file cites nothing.
   const inlinePathsOf = page => inlineSourceLinksOf(page.contentHtml).filter(link => namesIndexedSource(link, indexedSources.get(link.path), projectRoot) && Number(link.line) <= (sourceLines.get(link.path) ?? []).length).map(link => link.path);
-  const citedPathsOfPage = page => new Set([...explainerPathsOf(page), ...[...page.sources, ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources))].map(reference => reference.path), ...inlinePathsOf(page)]);
-  const citedTextsOf = page => [...citedPathsOfPage(page)].map(quotableTextOf);
+  const citedPathsOfPage = page => new Set([...figuresByPage.get(page.path).citedPaths, ...[...page.sources, ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources))].map(reference => reference.path), ...inlinePathsOf(page)]);
+  const citedTextsOf = page => [...citedPathsOfPage(page)].map(quotableTextOf), figureTextsOf = page => figuresByPage.get(page.path).sentences;
   const textOf = async path => (await linesOf(indexedSources.get(path))).join('\n');
-  await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, citedPathsOf: citedPathsOfPage, textOf, projectRoot });
+  await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf: citedPathsOfPage, textOf, projectRoot });
   return pages;
 }

@@ -582,6 +582,25 @@ export function figureSlotsOf(contentHtml, attribute) {
  * @example withFilledSlots('<figure data-codebook-diagram="flow"></figure>', 'data-codebook-diagram', new Map([['flow', '<figure>…</figure>']])) // => '<figure>…</figure>'
  */
 export const withFilledSlots = (contentHtml, attribute, figures) => contentHtml.replace(slotMarkupOf(attribute), (markup, _quote, id) => id === undefined ? markup : figures.get(id));
+/**
+ * Lists the elements each slot stands in, so a figure the reader presses is not put into one that takes the press.
+ * Called by `renderWikiExplainers`. The content is walked as {@link unbalancedClauseOf} walks it, which has found it balanced before.
+ * @param html - The page's authored content.
+ * @param attribute - The slot's attribute.
+ * @returns For each start tag with the attribute, in page order, the names of the open elements around it, the innermost last.
+ * @example slotAncestorsOf('<p><a href="#x"><figure data-codebook-explainer="open"></figure></a>', 'data-codebook-explainer') // => [['a']]
+ */
+export function slotAncestorsOf(html, attribute) {
+  const open = [], ancestors = [];
+  for (let index = html.indexOf('<'); index !== -1;) {
+    const read = readAt(html, index);
+    clauseAt(open, read);
+    // The slot itself is the last element opened.
+    if (read[1] !== undefined && attributesOf(read[1]).some(([name]) => name === attribute)) ancestors.push(open.slice(0, -1));
+    index = html.indexOf('<', index + read[0].length);
+  }
+  return ancestors;
+}
 /** Whether an element of the content carries the id of a generated figure, or one that starts like the ids inside it. Called for each figure by {@link renderWikiDiagrams} and `renderWikiExplainers`. @example isFigureIdTaken(['codebook-diagram-4-flow-title'], 'codebook-diagram-4-flow') // => true */
 export const isFigureIdTaken = (contentIds, figureId) => contentIds.some(id => id === figureId || id.startsWith(`${figureId}-`));
 /** Replaces exact article slots after verifying each graph's cited source through the page resolver. The slots, the elements that carry the slot attribute and the ids of the content are read from the content's start tags, never from its text or its comments. @example await renderWikiDiagrams(page, resolveReference) */

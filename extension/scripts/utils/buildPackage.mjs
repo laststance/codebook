@@ -126,9 +126,8 @@ export async function buildPackage(
             'extension/dist/runtimeSupport/nodeRequestContext.js',
           // A node or tsx launch requires Codebook's baseline switch into the learner's Node before every other module (`node --require`), so it sits beside the extension's bundle as well.
           baselineTierOff: 'extension/dist/runtimeSupport/baselineTierOff.js',
-          // The Wiki publisher hides possible secrets in the lines its figures show with the extension's own search, and loads it by this path in a built checkout and in an installed VSIX alike.
-          'utils/maskSecretSourceValues':
-            'extension/dist/utils/maskSecretSourceValues.js',
+          // The Wiki publisher reads the files its figures cite with the extension's own search for secrets and its reading of code, and loads them by this path in a built checkout and in an installed VSIX alike.
+          wikiFigureSource: 'extension/dist/wikiFigureSource.js',
         },
         outdir: join(stage, 'dist'),
         bundle: true,
@@ -210,7 +209,7 @@ export async function buildPackage(
         'nodeNativeTestReporter',
         'nodeRequestContext',
         'baselineTierOff',
-        'utils/maskSecretSourceValues',
+        'wikiFigureSource',
       ]) {
         const output = result.outputFiles.find(
           (file) => file.path === join(stage, 'dist', `${name}.js`),

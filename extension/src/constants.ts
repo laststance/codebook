@@ -1850,6 +1850,8 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
 /** The fewest characters of a hidden value of a source that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
 export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
+/** The version of a Wiki page's `explainers` field this Codebook knows, as the publisher's `explainer-patterns.mjs` does, which imports no constant of the extension; the tests of the page guide and of the publisher each read version 1 and take nothing from version 2. */
+export const WIKI_FIGURES_VERSION = 1
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -1876,7 +1878,7 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
  */
 export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
-  '7drLAAQ3p+bjXtLJkfq2ilxH0lcdmfhgIAZ/jOiCCW0=',
+  'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff

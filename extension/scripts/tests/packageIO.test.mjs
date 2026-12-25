@@ -631,7 +631,7 @@ test('package inspection rejects a VS Code import in the Devin MCP bridge', asyn
   )
 })
 
-// Value: protects=the build of every VSIX: the fourteen bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the three Bun bootstraps including the ESM script bootstrap, the two Node built-in test runner preload/reporter bundles, the request-context preload, the baseline switch and the search for secrets) pass the bundle count and a fifteenth is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
+// Value: protects=the build of every VSIX: the fourteen bundles the build emits (the extension host, the Cursor, Devin and Claude Code bridges, the Wiki page worker, the Vite launcher, the three Bun bootstraps including the ESM script bootstrap, the two Node built-in test runner preload/reporter bundles, the request-context preload, the baseline switch and the reading of source files for figures) pass the bundle count and a fifteenth is refused; fails_when=a new entry makes inspection throw the count error for the real build, or the bound is removed
 test('package inspection accepts fourteen JavaScript bundles and refuses fifteen', async (context) => {
   // Arrange
   const fixture = await sourceFixture(context)
@@ -923,15 +923,15 @@ test('package inspection rejects a non-built-in import in the baseline switch', 
   )
 })
 
-// Value: protects=the Wiki publisher of an installed VSIX, which loads dist/utils/maskSecretSourceValues.js in the learner's Node; fails_when=the bundle may import vscode or a package, so every Wiki with a figure is refused there; why_new=Cycle 0198 ships the search as a bundled entry; seam=a metafile written by the test; no_claim=that the publisher draws with it (the isolated load does)
-test('package inspection rejects a non-built-in import in the search for secrets', async (context) => {
+// Value: protects=the Wiki publisher of an installed VSIX, which loads dist/wikiFigureSource.js in the learner's Node; fails_when=the bundle may import vscode or a package, so every Wiki with a figure is refused there; why_new=Cycle 0198 ships the reading of source files as a bundled entry; seam=a metafile written by the test; no_claim=that the publisher draws with it (the isolated load does)
+test('package inspection rejects a non-built-in import in the reading of source files for figures', async (context) => {
   // Arrange
   const fixture = await sourceFixture(context)
   const metafile = {
     inputs: {},
     outputs: {
       'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
-      'dist/utils/maskSecretSourceValues.js': {
+      'dist/wikiFigureSource.js': {
         imports: [{ path: 'vscode', external: true }],
       },
     },
@@ -939,7 +939,7 @@ test('package inspection rejects a non-built-in import in the search for secrets
   // Act / Assert
   await assert.rejects(
     inspectBundle(metafile, fixture.repository, new Map()),
-    /Search for secrets contains a non-built-in import/,
+    /Wiki figure source contains a non-built-in import/,
   )
 })
 

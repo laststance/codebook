@@ -37,7 +37,9 @@ The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "re
 
 **Say only what the line shows.** When a row, a step or a callout also says what a framework or a library does with the line, or why somebody wrote it, add `inferred` with that reason in a few words (at most 120 characters). Codebook labels it as reasoning. Check each item against this rule before you publish: does the cited line itself show what the words say?
 
-**Text is plain text** in the page's language: no HTML, no Markdown. A field that is not listed here is refused. Codebook hides what can be a secret in the lines it shows; when a piece touches such a part, cite another piece.
+**Text is plain text** in the page's language: no HTML, no Markdown. A field that is not listed here is refused.
+
+**Never repeat a hidden value.** On a line that names a password, a token or credentials, Codebook shows `[masked]` from the first quotation mark or digit on. Cite a piece of the line that stands before it. No text of a record, its id included, may repeat a hidden value of 6 characters or more without a space, such as a password or a key; the refusal names the place, not the value. A message of several words, such as “Invalid credentials”, may be said.
 
 The examples below are from an invented project. Never copy their paths, lines or words.
 
@@ -45,8 +47,9 @@ The examples below are from an invented project. Never copy their paths, lines o
 
 Every combination of the conditions with its result. The reader presses yes or no at each condition and the row that fits lights up.
 
-- `conditions`: 1 to 4, each `id`, `label` (a statement that is true or false, at most 60 characters) and the cited line that decides it.
+- `conditions`: 1 to 4, each `id`, `label` (a statement that is true or false, at most 60 characters) and the cited line that decides it. `true` means that the cited piece holds: for “A user has this e-mail” cite `user`, not `!user`.
 - `rows`: each `when`, `result` (at most 120 characters), the cited line that gives the result, and `inferred` where it applies. `when` names every condition's `id` with `true`, `false` or `"any"`.
+- **Read the branch before you write its row.** Which case reaches a `return` is for you to read: Codebook compares it only where the line says it itself, as in `if (user) return page`. Go through the rows once more and follow each case through the source.
 - Exactly one row answers each combination. When an early `return` leaves the function, the later conditions are `"any"` in that row.
 
 ```json
@@ -66,9 +69,12 @@ Every combination of the conditions with its result. The reader presses yes or n
 One action through several files. Codebook draws the files with their steps, an arrow between the parts for each step, and the code of the step the reader is at.
 
 - `parts`: 2 to 6, who acts, from left to right: each `id`, `label` (at most 24 characters) and a cited line that shows the part (its function, its component, its table).
-- `steps`: 2 to 12 in the order they run, each `from` and `to` (ids of `parts`; the same id twice is a step inside one part), `label` (what happens, at most 40 characters), the cited line that makes it happen (the call, not the function it calls), and where useful `endLine` (the lines of this step, at most 8), `text` (at most 200 characters) and `inferred`.
+- `steps`: 2 to 12 in the order they run, each `from` and `to` (ids of `parts`; the same id twice is a step inside one part), `label` (what happens, at most 40 characters), the cited line that makes it happen (the call, not the function it calls), and where useful `endLine` (the lines of this step, at most 8), `text` (at most 200 characters), `inferred` and `otherPath`.
 - Every step starts at a part an earlier step reached, and every part is reached.
-- **One tour is one path that can really happen.** A function that returned or threw is left: no later step goes on in it. Leave out a check that only stops another case. Say what happens otherwise in the prose beside the figure, in a second tour or in a `decision-table`, never as further steps. When a line such as `if (!user) return null` does not return on this path, say so in that step's `inferred`.
+- **A tour follows one path that can really happen.** A step that cites a `return` or a `throw` leaves its function, and no later step goes on in it. No word of yours changes that; three things do:
+  - The line does not return on this path: end `has` before the return, `if (!user)` of `if (!user) return null`. Leave such a check out when it only stops another case.
+  - The function runs again: cite the line that calls it, between the two steps.
+  - The tour also shows another case: the first step of that case carries `otherPath` with its name, at most 60 characters (“Nobody has this e-mail”). Codebook draws it as another path. Often a `decision-table` or a sentence beside the figure says it sooner.
 
 ```json
 { "id": "save-note", "kind": "code-step-tour", "title": "From the Save button to the file",

@@ -23,7 +23,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/nodeNativeTestReporter.js',
   'dist/nodeRequestContext.js',
   'dist/baselineTierOff.js',
-  'dist/utils/maskSecretSourceValues.js',
+  'dist/wikiFigureSource.js',
   'dist/build.json',
   'src/assets/book.svg',
   'src/assets/learning.svg',

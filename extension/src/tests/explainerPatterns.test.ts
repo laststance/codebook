@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { readFigureSource, type FigureSource } from '../wikiFigureSource'
+
 import {
   DOOR_CALLOUTS,
   DOOR_SOURCES,
@@ -22,30 +24,34 @@ const slotsOf = (records: readonly ExplainerRecord[]): string =>
  * @param records - The records as a chat writes them.
  * @param options.contentHtml - The page's content; one slot for each record when omitted.
  * @param options.version - The version of the field; 1 when omitted.
- * @param options.shown - The lines of files as Codebook may show them, where they differ from the file's.
+ * @param options.more - What the page's field holds beside its version and records.
+ * @param options.sources - The files; those of the invented project when omitted.
  * @returns The page's content with its figures, or the message of the refusal.
  */
 async function outcomeOf(
   records: readonly ExplainerRecord[],
   options: {
     contentHtml?: string
+    more?: Record<string, unknown>
     version?: number
     sources?: Record<string, string[]>
-    shown?: Record<string, string[]>
   } = {},
 ): Promise<string> {
   const { renderWikiExplainers } = await loadExplainerModule()
   const sources = options.sources ?? DOOR_SOURCES
+  const read = new Map<string, FigureSource>()
   try {
     return renderWikiExplainers(
       {
         contentHtml: options.contentHtml ?? slotsOf(records),
-        explainers: { version: options.version ?? 1, records },
+        explainers: { ...options.more, version: options.version ?? 1, records },
       },
       {
         sourceOf: (path) => {
-          const raw = sources[path]
-          return raw && { raw, shown: options.shown?.[path] ?? raw }
+          const lines = sources[path]
+          if (lines && !read.has(path))
+            read.set(path, readFigureSource(lines, path))
+          return read.get(path)
         },
         hrefOf: (path, line) => `vscode://sample/${path}:${line}`,
       },
@@ -174,58 +180,56 @@ test('a refusal names every wrong place of every figure at once, with the line w
   )
 })
 
-// Value: protects=a possible secret of the learner's source in the chat, the terminal and the page; fails_when=a refusal repeats the piece that touches a hidden part or quotes the line as the file has it, or the figure shows it; why_new=Cycle 0198; seam=`shown` stands for the search, which wikiFigures.test.ts runs for real
-test('a hidden part of a line is not shown in a figure, not repeated by a refusal, and no piece that touches it is accepted', async () => {
-  // Arrange: the file's line 2 holds a value that Codebook hides.
-  const hidden = {
-    'src/door.ts': DOOR_SOURCES['src/door.ts']!.map((line, index) =>
-      index === 1 ? '  const isGuest = [masked]' : line,
-    ),
-  }
-  const elsewhere = structuredClone(DOOR_TABLE)
-  elsewhere.conditions[0]!.has = 'const isGuest'
-  const quoted = structuredClone(DOOR_TABLE)
-  quoted.conditions[0]!.has = 'no such words'
-  const drawn = structuredClone(DOOR_CALLOUTS)
-  drawn.code = { path: 'src/door.ts', line: 1, endLine: 12 }
+/** The door's files with a value on line 2 and one on line 10 that the search for secrets hides. */
+const DOOR_WITH_SECRETS = {
+  'src/door.ts': DOOR_SOURCES['src/door.ts']!.map((line, index) => {
+    if (index === 1) return "  const isGuest = !hasToken('guest-list-7')"
+    return index === 9 ? "  await motor.unlock(token, 'turn-90-now')" : line
+  }),
+  'src/bell.ts': DOOR_SOURCES['src/bell.ts']!,
+}
+
+// Value: protects=a possible secret of the learner's source in the chat, the terminal and the page; fails_when=a refusal repeats a piece that touches a hidden part or quotes the line as the file has it, or one of the three patterns shows it; why_new=Cycle 0198; seam=none (the real search)
+test('a hidden part of a line is shown by no figure and repeated by no refusal, and no piece that touches it is accepted', async () => {
+  // Arrange
+  const sources = DOOR_WITH_SECRETS
+  const cited = (has: string) =>
+    withValueAt(DOOR_TABLE, 'conditions.0.has', has)
+  const callouts = withValueAt(
+    withValueAt(DOOR_CALLOUTS, 'callouts.0.has', 'motor.unlock(token'),
+    'code.line',
+    1,
+  )
+  const tour = withValueAt(DOOR_TOUR, 'steps.2.has', 'motor.unlock(token')
+  const table = withValueAt(
+    withValueAt(cited('const isGuest'), 'rows.2.line', 10),
+    'rows.2.has',
+    'motor.unlock(token',
+  )
 
   // Act
-  const refused = await outcomeOf([DOOR_TABLE], { shown: hidden })
-  const accepted = await outcomeOf([elsewhere], { shown: hidden })
-  const refusedWithTheLine = await outcomeOf([quoted], { shown: hidden })
-  const figure = await outcomeOf([drawn], { shown: hidden })
+  const whole = await outcomeOf([cited("hasToken('guest-list-7')")], {
+    sources,
+  })
+  const part = await outcomeOf([cited("n('guest-l")], { sources })
+  const elsewhere = await outcomeOf([cited('no such words')], { sources })
+  const figures = await outcomeOf([callouts, tour, table], { sources })
 
   // Assert
   assert.equal(
-    refused,
-    '1 place in the figures (explainers) must be corrected:\n- “may-open” conditions[0].line: the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.',
+    whole.split('\n')[1],
+    '- records[0].conditions[0].has repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
   )
-  assert.match(accepted, /^<figure class="codebook-explainer"/)
+  assert.equal(
+    part.split('\n')[1],
+    '- “may-open” conditions[0].line: the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.',
+  )
   assert.ok(
-    refusedWithTheLine.endsWith('Line 2 is “const isGuest = [masked]”.'),
+    elsewhere.endsWith('Line 2 is “const isGuest = !hasToken([masked]”.'),
+    elsewhere,
   )
-  assert.ok(figure.includes('const isGuest = [masked]'))
-  assert.equal(figure.includes('visitor.kind'), false)
-})
-
-// Value: protects=a possible secret on a line that a table quotes beside a result or that stands near the running line of a tour; fails_when=only Numbered Callouts show the lines with their hidden parts; why_new=Cycle 0198; seam=`shown` stands for the search, which wikiFigures.test.ts runs for real
-test('a table and a tour show a line with its hidden part hidden too', async () => {
-  // Arrange: line 4 gives a row its result, and line 9 stands beside the running line 10.
-  const shown = {
-    'src/door.ts': DOOR_SOURCES['src/door.ts']!.map((line, index) =>
-      index === 3 ? '  return [masked]' : index === 8 ? '  if [masked]' : line,
-    ),
-  }
-  const table = structuredClone(DOOR_TABLE)
-  table.rows[2]!.has = 'return'
-
-  // Act
-  const html = await outcomeOf([table, DOOR_TOUR], { shown })
-
-  // Assert
-  assert.equal(rowsOf(html)[2]?.[3], 'return [masked] src/door.ts:4')
-  assert.ok(html.includes('data-line="9" class="xp-line">  if [masked]\n'))
-  assert.equal(/return (?:true|null)/.test(html), false)
+  assert.ok(figures.split('motor.unlock(token, [masked]').length > 3)
+  assert.equal(/guest-list-7|turn-90-now/.test(figures), false)
 })
 
 // Value: protects=the reader who relies on a table being complete; fails_when=a table with a forgotten case or with two answers for one case is drawn; why_new=Cycle 0198 (acceptance criterion 2)
@@ -388,6 +392,38 @@ test('a figure that only a newer Codebook knows keeps its place and says so, whi
   assert.match(refused, /callouts\[0\]\.line: .* It stands on line 10\.$/)
 })
 
+// Value: protects=the learner whose Wiki a newer Codebook wrote: what this version cannot know of the page's field holds no secret and stays small, and a field of this version holds nothing it does not know; fails_when=what stands beside the records is neither checked nor measured; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:500 and render-wiki.mjs:532); seam=the door's file with hidden values
+test('what a newer version writes beside the records repeats no hidden value and stays small, and this version writes nothing there', async () => {
+  // Arrange
+  const beside = (legend: string, version: number) =>
+    outcomeOf([DOOR_CALLOUTS], {
+      more: { legend },
+      version,
+      sources: {
+        'src/door.ts': DOOR_SOURCES['src/door.ts']!.with(
+          1,
+          DOOR_WITH_SECRETS['src/door.ts'][1]!,
+        ),
+      },
+    })
+
+  // Act
+  const outcomes = [
+    await beside('The door opens.', 2),
+    await beside('It is guest-list-7.', 2),
+    await beside('x'.repeat(16_000), 2),
+    await beside('The door opens.', 1),
+  ]
+
+  // Assert
+  assert.match(outcomes[0]!, /^<figure class="codebook-explainer"/)
+  assert.deepEqual(outcomes.slice(1), [
+    '1 place in the figures (explainers) must be corrected:\n- explainers.legend repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
+    '1 place in the figures (explainers) must be corrected:\n- what only a newer Codebook knows of this page’s figures holds 16013 characters; this version keeps at most 16000. Update Codebook before you update this Wiki.',
+    'explainers holds only version and records.',
+  ])
+})
+
 // Value: protects=the reader who would never see a figure, or see it twice; fails_when=a record without a slot, a slot without a record, a slot used twice, a slot in a comment, a slot that is no empty figure, two records with one id or an article id of the figure's passes; why_new=outside review of Cycle 0198's plan (depth rule and slots); seam=none
 test('every record needs one empty slot of its own and every slot its record', async () => {
   // Arrange
@@ -429,9 +465,14 @@ test('every record needs one empty slot of its own and every slot its record', a
   ])
 })
 
-/** The tour with a step at each given line of `src/door.ts`, after the bell's own. */
+/** The tour with a step at each given line, in `src/door.ts` unless it names another file, after the bell's own. */
 const tourThrough = (
-  ...steps: { line: number; has: string; inferred?: string }[]
+  ...steps: {
+    line: number
+    has: string
+    path?: string
+    otherPath?: string
+  }[]
 ): ExplainerRecord => ({
   ...DOOR_TOUR,
   parts: DOOR_TOUR.parts.slice(0, 2),
@@ -447,37 +488,62 @@ const tourThrough = (
   ],
 })
 
-// Value: protects=the reader who takes a tour for something that can happen; fails_when=a tour goes on in a function after its return (as a model's first tour did: "no such user: returns null", then the password check), or a true path is refused: a guard that does not return on this path and says so, a function that runs again and says so, or a return in another function; why_new=outside review of Cycle 0198's plan; seam=the invented project's lines
-test('a tour that goes on in a function after its return is refused unless the step says why', async () => {
+// Value: protects=the reader who takes a tour for something that can happen; fails_when=a tour goes on in a function after its return (as a model's first tour did: "no such user: returns null", then the password check), or a true path is refused: a guard that does not return on this path, a function that a cited line calls again, another path with its own name, or a return in another function; why_new=outside review of Cycle 0198; seam=none (the real tokens)
+test('a tour that goes on in a function after its return is refused, unless the function is called again or another path begins', async () => {
   // Arrange
   const guard = { line: 9, has: 'return null' }
   const motor = { line: 10, has: 'motor.turn(90)' }
   const answer = { line: 11, has: 'return visitor.name' }
+  const ring = { path: 'src/bell.ts', line: 4, has: 'openDoor(visitor)' }
 
   // Act
   const afterGuard = await outcomeOf([tourThrough(guard, motor)])
-  const guardExplained = await outcomeOf([
-    tourThrough({ ...guard, inferred: 'the visitor may open here' }, motor),
-  ])
   const afterReturn = await outcomeOf([tourThrough(answer, motor)])
-  const runsAgain = await outcomeOf([
-    tourThrough(answer, { ...motor, inferred: 'the bell rings a second time' }),
-  ])
-  const returnElsewhere = await outcomeOf([
-    tourThrough({ line: 4, has: 'return true' }, motor),
-  ])
+  const passed = [
+    await outcomeOf([tourThrough({ line: 9, has: 'if (!answer)' }, motor)]),
+    await outcomeOf([tourThrough(answer, ring, motor)]),
+    await outcomeOf([
+      tourThrough(guard, { ...motor, otherPath: 'The visitor may enter' }),
+    ]),
+    await outcomeOf([tourThrough({ line: 4, has: 'return true' }, motor)]),
+  ]
 
   // Assert
   assert.equal(
     afterGuard.split('\n')[1],
-    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:9. A tour is one path that can really happen: leave out the step of the other case, or show the cases in a decision-table. If line 9 does not return on this path, say so in steps[1].inferred.',
+    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:9. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath. If line 9 does not return on this path, let “has” of steps[1] end before the return.',
   )
   assert.equal(
     afterReturn.split('\n')[1],
-    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:11. A tour is one path that can really happen: leave out the step of the other case, or show the cases in a decision-table. If the function really runs again, say so in steps[2].inferred.',
+    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:11. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath.',
   )
-  for (const outcome of [guardExplained, runsAgain, returnElsewhere])
+  for (const outcome of passed)
     assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
+// Value: protects=the reader who tells two paths of one tour apart; fails_when=the name of another path is not shown where it begins, or the tour's first step carries one; why_new=outside review of Cycle 0198; seam=the invented project's lines
+test('another path of a tour begins under its own name, and never with the first step', async () => {
+  // Arrange
+  const tour = tourThrough(
+    { line: 9, has: 'return null' },
+    { line: 10, has: 'motor.turn(90)', otherPath: 'The visitor may enter' },
+  )
+
+  // Act
+  const html = await outcomeOf([tour])
+  const first = await outcomeOf([
+    withValueAt(DOOR_TOUR, 'steps.0.otherPath', 'From the start'),
+  ])
+
+  // Assert
+  assert.match(
+    textOf(html),
+    /2 goes on :9 in openDoor Another path The visitor may enter src\/door\.ts 3 goes on :10/,
+  )
+  assert.equal(
+    first.split('\n')[1],
+    '- “ring-tour” steps[0].otherPath: the first step begins the tour’s own path; leave this field out.',
+  )
 })
 
 // Value: protects=the tour of a component whose return holds the element the next step cites; fails_when=a return that only begins on the cited line counts as the function's end; why_new=Cycle 0198 (React components); seam=lines of an invented component
@@ -702,4 +768,194 @@ test('the script and the style of a page with figures build nothing from text, s
     "createElement('button')",
   ])
   assert.doesNotMatch(EXPLAINER_STYLES, /transition|animation|url\(|@import|</)
+})
+
+/** A tour through one invented file: a caller and a function whose lines the test gives. */
+function tourOf(
+  body: string[],
+  steps: Record<string, unknown>[],
+): Promise<string> {
+  const lines = [
+    'export function caller() {',
+    '  work()',
+    '}',
+    '',
+    'export function work() {',
+    ...body,
+    '}',
+  ]
+  const part = (id: string, line: number, has: string) => ({
+    id,
+    label: id,
+    path: 'src/work.ts',
+    line,
+    has,
+  })
+  return outcomeOf(
+    [
+      {
+        id: 'work',
+        kind: 'code-step-tour',
+        title: 'How work runs',
+        point: 'It runs once.',
+        parts: [
+          part('caller', 1, 'function caller'),
+          part('work', 5, 'function work'),
+        ],
+        steps: [
+          {
+            from: 'caller',
+            to: 'work',
+            label: 'calls work',
+            path: 'src/work.ts',
+            line: 2,
+            has: 'work()',
+          },
+          ...steps.map((step) => ({
+            from: 'work',
+            to: 'work',
+            label: 'goes on',
+            path: 'src/work.ts',
+            ...step,
+          })),
+        ],
+      },
+    ],
+    { sources: { 'src/work.ts': lines } },
+  )
+}
+
+// Value: protects=the reader who takes a tour for something that can happen; fails_when=a tour goes on behind a completed return or throw because the later step carries `inferred`, or because a bracket in a text makes the return look unfinished; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:236 and :230); seam=the lines of an invented function
+test('no word of the author and no bracket in a text lets a tour go on behind a return', async () => {
+  // Arrange
+  const later = { line: 7, has: 'log()', inferred: 'log writes a message' }
+
+  // Act
+  const outcomes = [
+    await tourOf(
+      ['  return 1', '  log()'],
+      [{ line: 6, has: 'return 1' }, later],
+    ),
+    await tourOf(
+      ["  return '{';", '  log()'],
+      [{ line: 6, has: 'return' }, later],
+    ),
+    await tourOf(
+      ['  throw stop // )', '  log()'],
+      [{ line: 6, has: 'throw stop' }, later],
+    ),
+    // The line that would go on calls the function itself, but only once it runs.
+    await tourOf(
+      ['  return 1', '  work()'],
+      [
+        { line: 6, has: 'return 1' },
+        { line: 7, has: 'work()' },
+      ],
+    ),
+  ]
+
+  // Assert
+  for (const outcome of outcomes)
+    assert.match(
+      outcome,
+      /steps\[2\]\.line: goes on in the function that steps\[1\] left at src\/work\.ts:6\./,
+    )
+})
+
+// Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
+test('a row that cites a return for the opposite of the condition on its line is refused', async () => {
+  // Arrange
+  const sources = {
+    'src/may.ts': [
+      'export function may(isOk, isLate) {',
+      '  if (!isLate) return early()',
+      '  if (isOk) return true',
+      '  return false',
+      '}',
+    ],
+  }
+  const cite = (line: number, has: string) => ({
+    path: 'src/may.ts',
+    line,
+    has,
+  })
+  const table = (whenOk: number, whenNot: number, late: string) => ({
+    id: 'may',
+    kind: 'decision-table',
+    title: 'Who may',
+    point: 'Only ok may.',
+    conditions: [
+      { id: 'late', label: 'It is late', ...cite(2, late) },
+      { id: 'ok', label: 'It is ok', ...cite(3, 'isOk') },
+    ],
+    rows: [
+      {
+        when: { late: late !== 'isLate', ok: 'any' },
+        result: 'Too early.',
+        ...cite(2, 'return early()'),
+      },
+      {
+        when: { late: late === 'isLate', ok: true },
+        result: 'Yes.',
+        ...cite(whenOk, 'return'),
+      },
+      {
+        when: { late: late === 'isLate', ok: false },
+        result: 'No.',
+        ...cite(whenNot, 'return'),
+      },
+    ],
+  })
+
+  // Act
+  const right = await outcomeOf([table(3, 4, 'isLate')], { sources })
+  const negated = await outcomeOf([table(3, 4, '!isLate')], { sources })
+  const swapped = await outcomeOf([table(4, 3, 'isLate')], { sources })
+
+  // Assert
+  assert.match(right, /^<figure class="codebook-explainer"/)
+  assert.match(negated, /^<figure class="codebook-explainer"/)
+  assert.equal(
+    swapped.split('\n')[1],
+    '- “may” rows[2].when.ok: must be true, because src/may.ts:3 returns there only when the piece cited by conditions[1] is true.',
+  )
+})
+
+// Value: protects=the author whose table cites the same word in two functions; fails_when=a row is judged by a condition that stands in another function, where the word can mean something else; why_new=self review of Cycle 0198's fixes; seam=the lines of two invented functions
+test('a row is not judged by a condition that another function names with the same word', async () => {
+  // Arrange
+  const cite = (line: number, has: string) => ({
+    path: 'src/may.ts',
+    line,
+    has,
+  })
+  const table = {
+    id: 'may',
+    kind: 'decision-table',
+    title: 'Who may',
+    point: 'The guest may.',
+    conditions: [{ id: 'guest', label: 'A guest rings', ...cite(2, 'isOk') }],
+    rows: [
+      { when: { guest: true }, result: 'No.', ...cite(3, 'return 0') },
+      { when: { guest: false }, result: 'Yes.', ...cite(6, 'return 1') },
+    ],
+  }
+
+  // Act
+  const outcome = await outcomeOf([table], {
+    sources: {
+      'src/may.ts': [
+        'export function ring(isOk) {',
+        '  log(isOk)',
+        '  return 0',
+        '}',
+        'export function open(isOk) {',
+        '  if (isOk) return 1',
+        '}',
+      ],
+    },
+  })
+
+  // Assert
+  assert.match(outcome, /^<figure class="codebook-explainer"/)
 })

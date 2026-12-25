@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import type { FigureSource } from '../../wikiFigureSource'
+
 /** The skill folder of this checkout; tests run from `dist/tests`, so the path climbs from `dist/tests/utils`. */
 const SKILL_FOLDER = join(__dirname, '..', '..', '..', 'skills', 'codebook')
 
@@ -9,7 +11,7 @@ export type ExplainerRecord = Record<string, unknown> & { id: string }
 
 /** What `renderWikiExplainers` reads a cited file with. */
 type ExplainerReader = {
-  sourceOf: (path: string) => { raw: string[]; shown: string[] } | undefined
+  sourceOf: (path: string) => FigureSource | undefined
   hrefOf: (path: string, line: number) => string
 }
 

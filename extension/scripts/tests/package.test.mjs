@@ -435,8 +435,10 @@ test('a VSIX whose search for secrets hides nothing fails the isolated load, nam
   // Arrange
   const entries = new Map(original)
   entries.set(
-    'extension/dist/utils/maskSecretSourceValues.js',
-    Buffer.from('exports.maskSecretSourceValues = (lines) => lines;\n'),
+    'extension/dist/wikiFigureSource.js',
+    Buffer.from(
+      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}) });\n',
+    ),
   )
 
   // Act

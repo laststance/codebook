@@ -44,6 +44,8 @@ type TestPage = {
   records?: readonly ExplainerRecord[]
   version?: number
   source?: string
+  /** `false` for content that holds its slots itself. */
+  slots?: false
 }
 
 /**
@@ -101,7 +103,7 @@ async function renderedWiki(
           outline: [],
           contentHtml:
             (page.contentHtml ?? '<p>About the door.</p>') +
-            (page.records ?? [])
+            (page.slots === false ? [] : (page.records ?? []))
               .map(
                 ({ id }) => `<figure data-codebook-explainer="${id}"></figure>`,
               )
@@ -242,7 +244,7 @@ test('a figure hides a secret whose name stands above the shown lines, and a ref
   assert.equal(page.includes('sample-low-entropy'), false)
   assert.equal(
     refusal,
-    'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- “open-lines” callouts[0].line: the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.',
+    'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- records[0].callouts[0].has repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
   )
 })
 
@@ -394,5 +396,339 @@ test('a module with CRLF line ends prints the same script', async (context) => {
   assert.equal(
     explainerScript(),
     (await loadExplainerModule()).explainerScript(),
+  )
+})
+
+/** A project with one file that holds a value Codebook hides: its name stands on the line, the value behind it. */
+const SECRET_FILES = {
+  'src/motor.ts': [
+    "export const motorToken = 'low-entropy-sample'",
+    'export const angle = 90',
+    'export const speed = 2',
+    'export const label = "Door"',
+    '',
+  ].join('\n'),
+}
+/** Numbered Callouts of that file which cite only what may be shown. */
+const MOTOR_CALLOUTS = {
+  id: 'motor',
+  kind: 'numbered-callouts',
+  title: 'The motor',
+  point: 'It turns by ninety degrees.',
+  code: { path: 'src/motor.ts', line: 1, endLine: 4 },
+  callouts: [
+    { line: 2, has: 'angle = 90', text: 'A whole opening.' },
+    { line: 3, has: 'speed = 2', text: 'Slow.' },
+    { line: 4, has: 'label =', text: 'Shown on the bell.' },
+  ],
+}
+
+// Value: protects=a learner's secret that a chat copied out of the source into the words of a figure; fails_when=a text, a field's name or an id of a record repeats a hidden value and is printed, kept in the manifest or named by the refusal, in a figure of this version or behind the notice of a newer one; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:463 and :500); seam=none (the real search and renderer)
+test('a record that repeats a hidden value anywhere is refused with the place alone, also behind the notice of a newer version', async (context) => {
+  // Arrange: the same value in a sentence, as a field's name, as an id, in a field only a newer version knows and in a cited piece.
+  const secret = 'low-entropy-sample'
+  const [first, ...others] = MOTOR_CALLOUTS.callouts
+  const cases: [number, ExplainerRecord][] = [
+    [1, { ...MOTOR_CALLOUTS, point: `The motor signs in with ${secret}.` }],
+    [1, { ...MOTOR_CALLOUTS, [secret]: 1 }],
+    [1, { ...MOTOR_CALLOUTS, id: secret }],
+    [
+      2,
+      {
+        ...MOTOR_CALLOUTS,
+        callouts: [
+          { line: 1, has: `'${secret}'`, text: 'The key.', glow: true },
+          first,
+          ...others,
+        ],
+      },
+    ],
+    [
+      2,
+      {
+        id: 'later',
+        kind: 'value-map',
+        title: 'Values',
+        point: 'One value.',
+        from: { file: 'src/motor.ts' },
+        values: [{ name: 'token', shown: [secret] }],
+      },
+    ],
+  ]
+
+  // Act
+  const refusals: string[] = []
+  for (const [version, record] of cases)
+    refusals.push(
+      String(
+        await renderedWiki(context, SECRET_FILES, [
+          { records: [record], version },
+        ]),
+      ),
+    )
+
+  // Assert
+  assert.deepEqual(
+    refusals.map((refusal) => refusal.includes(secret)),
+    [false, false, false, false, false],
+  )
+  assert.deepEqual(
+    refusals.map((refusal) => refusal.split('\n')[1]),
+    [
+      '- records[0].point repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- the name of a field in records[0] repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].id repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].callouts[0].has repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].values[0].shown[0] repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+    ],
+  )
+})
+
+// Value: protects=the learner who asks how the sign-in answers: a figure may say its error message, as the article beside it does, and its code lines still hide it; fails_when=a hidden text of several words is refused in a sentence, or a drawn line shows it; why_new=coordinator's rule for Cycle 0198; seam=none (the real search and renderer)
+test('a figure may say an error message that stands on a line that names a password, and draws that line with it hidden', async (context) => {
+  // Arrange
+  const files = {
+    'src/sign-in.ts': [
+      'export function signIn(isKnown, passwordsMatch) {',
+      "  if (!isKnown) return 'Nobody'",
+      "  if (!passwordsMatch) return 'Invalid credentials'",
+      "  return 'Welcome'",
+      '}',
+      '',
+    ].join('\n'),
+  }
+  const callouts: ExplainerRecord = {
+    id: 'sign-in',
+    kind: 'numbered-callouts',
+    title: 'What the form answers',
+    point: 'A wrong password is answered with “Invalid credentials”.',
+    code: { path: 'src/sign-in.ts', line: 1, endLine: 5 },
+    callouts: [
+      { line: 2, has: 'if (!isKnown)', text: 'Nobody has this name.' },
+      {
+        line: 3,
+        has: 'if (!passwordsMatch) return',
+        text: 'The form says “Invalid credentials”.',
+      },
+      { line: 4, has: 'return', text: 'The password fits.' },
+    ],
+  }
+
+  // Act
+  const outcome = await renderedWiki(context, files, [
+    { source: 'src/sign-in.ts', records: [callouts] },
+  ])
+  const page = outcome instanceof Map ? outcome.get('index.html') : undefined
+
+  // Assert
+  assert.equal(page?.split('“Invalid credentials”').length, 3, String(outcome))
+  assert.match(page ?? '', /if \(!passwordsMatch\) return \[masked\]/)
+  assert.doesNotMatch(page ?? '', /'Invalid credentials|&#39;Invalid/)
+})
+
+// Value: protects=a hidden number that a figure passes off as the number of a line; fails_when=`line` or `endLine` is never compared with what the search hides, although no cited file has such a line; why_new=self review of Cycle 0198's fixes; seam=none (the real search and renderer)
+test('a hidden number is refused as the number of a line the file does not have, and a real line number never is', async (context) => {
+  // Arrange: the value of line 1 is also the number of no line; line 2 has a value of its own number.
+  const files = {
+    'src/pin.ts': 'const authToken = 987654\nconst otherToken = 2\n',
+  }
+  const later = (line: number): ExplainerRecord => ({
+    id: 'later',
+    kind: 'value-map',
+    title: 'Values',
+    point: 'One value.',
+    from: { path: 'src/pin.ts', line },
+  })
+
+  // Act
+  const [hidden, real] = [
+    String(
+      await renderedWiki(context, files, [
+        { source: 'src/pin.ts', records: [later(987_654)], version: 2 },
+      ]),
+    ),
+    await renderedWiki(context, files, [
+      { source: 'src/pin.ts', records: [later(2)], version: 2 },
+    ]),
+  ]
+
+  // Assert
+  assert.equal(
+    hidden.split('\n')[1],
+    '- records[0].from.line repeats a text that Codebook hides in src/pin.ts, because it can be a secret. Say or cite something else.',
+  )
+  assert.equal(real instanceof Map, true)
+})
+
+// Value: protects=the learner who trusts that every code file is explained; fails_when=a figure of a newer Codebook, of which this one shows only a notice, counts as a citation of a file or as explanation; why_new=outside review of Cycle 0198 (P1, render-wiki.mjs:430); seam=none (the real renderer)
+test('a figure that only a newer Codebook knows explains no file', async (context) => {
+  // Act
+  const outcome = await renderedWiki(context, DOOR_FILES, [
+    {
+      source: 'src/bell.ts',
+      version: 2,
+      records: [
+        {
+          id: 'later',
+          kind: 'value-map',
+          title: 'Values',
+          point: 'One value.',
+          parts: [{ path: 'src/door.ts', line: 999 }],
+        },
+      ],
+    },
+  ])
+
+  // Assert
+  assert.match(
+    String(outcome),
+    /^The Wiki leaves 1 included code file unexplained: src\/door\.ts\./,
+  )
+})
+
+/** A file of 1,200 lines, which puts the depth rule in force. */
+const LONG_FILE = {
+  'src/steps.ts': `${Array.from({ length: 1_200 }, (_unused, at) => `step(${at})`).join('\n')}\n`,
+}
+/** Three pages, two of them below the first, each with a sentence of its own of the given length and the given figure. */
+const deepPages = (
+  length: number,
+  figure: (page: number) => Pick<TestPage, 'records' | 'version'>,
+): TestPage[] =>
+  ['x', 'y', 'z'].map((letter, index) => ({
+    path: index ? `page-${index}.html` : 'index.html',
+    ...(index ? { parent: 'index.html' } : {}),
+    contentHtml: `<p>${letter.repeat(length - 1)}.</p>`,
+    ...figure(index),
+  }))
+
+// Value: protects=the update of a Wiki with a figure of a newer Codebook in a repository the depth rule covers; fails_when=the count of its sentences reads fields the record does not have and the update ends in a TypeError; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:566); seam=none (the real renderer)
+test('a Wiki the depth rule covers is rendered with a newer figure of a known kind, whose words do not count', async (context) => {
+  // Arrange
+  const newer = (): Pick<TestPage, 'records' | 'version'> => ({
+    version: 2,
+    records: [
+      {
+        id: 'later',
+        kind: 'numbered-callouts',
+        title: 'Steps',
+        point: 'The first step is the one that counts for all the others here.',
+        newFormat: [],
+      },
+    ],
+  })
+
+  // Act
+  const deep = await renderedWiki(context, LONG_FILE, deepPages(1_200, newer))
+  const thin = await renderedWiki(context, LONG_FILE, deepPages(1_190, newer))
+
+  // Assert
+  assert.ok(typeof deep !== 'string', String(deep))
+  assert.match(
+    String(thin),
+    /3 pages have fewer than 1200 characters of explanation/,
+  )
+})
+
+// Value: protects=the learner who gets a page of a few words where the rule asks for an explanation; fails_when=the spaces a record's texts are padded with count as explanation; why_new=outside review of Cycle 0198 (P2, render-wiki.mjs:503); seam=none (the real renderer)
+test('white space in the texts of a figure does not count as explanation', async (context) => {
+  // Arrange: four short texts, each padded to 200 characters.
+  const padded = (text: string): string =>
+    `${text.slice(0, 1)}${' '.repeat(200 - text.length)}${text.slice(1)}`
+  const figure = (page: number): Pick<TestPage, 'records'> => ({
+    records: [
+      {
+        id: 'steps',
+        kind: 'numbered-callouts',
+        title: 'Steps',
+        point: padded(`p${page}.`),
+        code: { path: 'src/steps.ts', line: 1, endLine: 40 },
+        callouts: [1, 2, 3].map((line) => ({
+          line,
+          has: `step(${line - 1})`,
+          text: padded(`t${page}${line}.`),
+        })),
+      },
+    ],
+  })
+
+  // Act
+  const outcome = await renderedWiki(
+    context,
+    LONG_FILE,
+    deepPages(1_100, figure),
+  )
+
+  // Assert
+  assert.match(
+    String(outcome),
+    /3 pages have fewer than 1200 characters of explanation/,
+  )
+})
+
+// Value: protects=the learner who presses a figure and expects it to answer, not to leave the page or fold it; fails_when=a slot inside a link, a button, a summary or a label is filled; why_new=outside review of Cycle 0198 (P2, explainer-patterns.mjs:517); seam=none (the real renderer)
+test('a figure is refused inside a link, a button, a summary or a label, and drawn inside a section or a table cell', async (context) => {
+  // Arrange
+  const slot = '<figure data-codebook-explainer="open-lines"></figure>'
+  const contents = [
+    `<a href="https://example.org">${slot}</a>`,
+    `<button><div>${slot}</div></button>`,
+    `<details><summary>${slot}</summary><p>More.</p></details>`,
+    `<label>${slot}</label>`,
+    `<section><p>Text.${slot}<table><tr><td>${slot.replace('open-lines', 'may-open')}</td></tr></table></section>`,
+  ]
+
+  // Act
+  const outcomes: string[] = []
+  for (const [index, contentHtml] of contents.entries()) {
+    const outcome = await renderedWiki(context, DOOR_FILES, [
+      {
+        source: 'src/bell.ts',
+        contentHtml,
+        slots: false,
+        records: index === 4 ? [DOOR_CALLOUTS, DOOR_TABLE] : [DOOR_CALLOUTS],
+      },
+    ])
+    outcomes.push(
+      typeof outcome === 'string' ? (outcome.split('\n')[1] ?? '') : 'rendered',
+    )
+  }
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    '- “open-lines” stands inside <a>, whose press would be taken for the figure’s; put its slot outside.',
+    '- “open-lines” stands inside <button>, whose press would be taken for the figure’s; put its slot outside.',
+    '- “open-lines” stands inside <summary>, whose press would be taken for the figure’s; put its slot outside.',
+    '- “open-lines” stands inside <label>, whose press would be taken for the figure’s; put its slot outside.',
+    'rendered',
+  ])
+})
+
+// Value: protects=the learner whose older Codebook keeps the figures of a newer one: the Wiki stays small enough to be read; fails_when=records nobody can check here may hold as much as a page's own figures; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:532); seam=none (the real renderer)
+test('the figures of a page that only a newer Codebook knows hold a small number of characters', async (context) => {
+  // Arrange
+  const newer = (length: number): TestPage => ({
+    source: 'src/door.ts',
+    version: 2,
+    records: [
+      {
+        id: 'later',
+        kind: 'value-map',
+        title: 'Values',
+        data: '図'.repeat(length),
+      },
+    ],
+  })
+  const files = { 'src/door.ts': DOOR_FILES['src/door.ts'] ?? '' }
+
+  // Act
+  const kept = await renderedWiki(context, files, [newer(15_000)])
+  const refused = await renderedWiki(context, files, [newer(16_000)])
+
+  // Assert
+  assert.ok(typeof kept !== 'string', String(kept))
+  assert.equal(
+    refused,
+    'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- what only a newer Codebook knows of this page’s figures holds 16060 characters; this version keeps at most 16000. Update Codebook before you update this Wiki.',
   )
 })

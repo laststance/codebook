@@ -1,4 +1,5 @@
 import {
+  WIKI_FIGURES_VERSION,
   WIKI_PAGE_GUIDE_LINK_QUERY_CHARS,
   WIKI_PAGE_GUIDE_SCAN_CHARS,
   WIKI_PAGE_GUIDE_SUMMARY_CHARS,
@@ -124,7 +125,7 @@ function diagramSourcesOf(diagrams: unknown): string[] {
 }
 
 /**
- * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record; a record of a kind this version does not draw names its lines the same way.
+ * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record. The publisher has checked each of them; a field of a newer version ({@link WIKI_FIGURES_VERSION}) holds figures nobody could check here, so it counts for nothing.
  * Called by {@link citedSourcesOf} after the page's diagrams.
  * @param explainers - The page's `explainers` field, as published.
  * @returns The paths, in record order, repeats included.
@@ -132,8 +133,10 @@ function diagramSourcesOf(diagrams: unknown): string[] {
  */
 function explainerSourcesOf(explainers: unknown): string[] {
   if (typeof explainers !== 'object' || explainers === null) return []
+  const isKnown =
+    'version' in explainers && explainers.version === WIKI_FIGURES_VERSION
   const records = 'records' in explainers ? explainers.records : undefined
-  if (!Array.isArray(records)) return []
+  if (!isKnown || !Array.isArray(records)) return []
   // A record holds its cited lines in lists of items, or as one object for a piece of code.
   return records.flatMap((record: unknown) =>
     typeof record === 'object' && record !== null
