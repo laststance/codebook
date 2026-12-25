@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -272,4 +279,46 @@ test('a mismatched configured checkpoint hash is repaired explicitly without rep
   assert.match(invalid.reason!, /differs from its catalog checkpoint/)
   assert.equal(repaired.status, 'saved')
   assert.deepEqual(await readFile(archivePath), before)
+})
+
+// Value: protects=a learner who copied the learning storage to another computer by a tool that keeps whole seconds only: one press of Repair saved study (Retry storage) makes every study open again and changes no archive; fails_when=the repair takes the changed file time for damage and leaves the study unverified, repairs the chosen study only, or writes an archive; no_claim=the copy itself (the archives' times are cut to whole seconds here) and the button (studyHtml's tests)
+test('one retry repairs every study whose archive time a copy to another computer changed, without changing an archive', async (context) => {
+  // Arrange
+  const { directory, library, study } = await storageHarness(context)
+  // The same study of another run: every id and address of the run names the other one.
+  const other: typeof study = JSON.parse(
+    JSON.stringify(study).replaceAll(
+      study.runId,
+      '77777777-7777-4777-8777-777777777777',
+    ),
+  )
+  const archives = [study.id, other.id].map((id) =>
+    join(directory, `${id}.study.v3.json`),
+  )
+  await library.saveStudy(study)
+  await library.saveStudy(other)
+  const before = await Promise.all(archives.map((path) => readFile(path)))
+  for (const path of archives) {
+    const wholeSeconds = Math.floor((await stat(path)).mtimeMs / 1_000) - 1
+    await utimes(path, wholeSeconds, wholeSeconds)
+  }
+  const copied = await library.list()
+
+  // Act
+  await library.reconcile()
+
+  // Assert
+  const repaired = await library.list()
+  assert.deepEqual(
+    copied.map((entry) => entry.metadata),
+    ['unavailable', 'unavailable'],
+  )
+  assert.deepEqual(
+    repaired.map((entry) => entry.metadata),
+    ['validated', 'validated'],
+  )
+  assert.deepEqual(
+    await Promise.all(archives.map((path) => readFile(path))),
+    before,
+  )
 })
