@@ -714,6 +714,10 @@ export const CLAUDE_PARENT_PID_TIMEOUT_MS = 3_000
 export const CLAUDE_CLI_TIMEOUT_MS = 30_000
 /** The environment variable every `claude mcp` command of the setup carries: Claude Code can start an entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. Codebook reads the entry from Claude Code's configuration file and runs no `claude mcp get` or `claude mcp list`, which both start the server. */
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
+/** The variable that names how a Claude Code session was started, which its MCP servers get too: `claude-vscode` from the VS Code extension, `cli` from `claude` in a terminal (read in Claude Code 2.1.358 and its extension; Claude Code does not document it, so another value or none changes nothing). */
+export const CLAUDE_ENTRYPOINT_ENV = 'CLAUDE_CODE_ENTRYPOINT'
+/** The value of {@link CLAUDE_ENTRYPOINT_ENV} for a session that `claude` started in a terminal. */
+export const CLAUDE_TERMINAL_ENTRYPOINT = 'cli'
 /** The largest `.mcp.json` that the Claude Code setup reads to find a `codebook` server declared there, in an opened project (a larger file is skipped unread: it declares nothing) and in the home folder (a larger file is no answer, so the setup and the removal refuse); a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
 /** The largest managed file of an organization (`managed-mcp.json`, `managed-settings.json`, a file of `managed-settings.d`) that the Claude Code setup reads to find a `codebook` server the organization provides; a larger file is no answer, so the setup and the removal refuse. A real one holds a policy of a few kilobytes. */
