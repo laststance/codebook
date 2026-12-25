@@ -185,17 +185,21 @@ export function sourceFlowOf(
     // The last place the piece stands at: where it could mean both parts, it means the return.
     return line.lastIndexOf(piece) + piece.length > before.length
   }
+  /** Whether a token of the cited lines ends the function the first of them runs in, on the part of the line the author named. */
+  const isExitOf = (
+    cited: CitedLines,
+    first: number | undefined,
+    index: number,
+  ): boolean =>
+    isExit(index) &&
+    // A return of a function written inside the line ends that one alone.
+    bodyOf(index) === bodyOf(first) &&
+    (lineOf(index) > cited.line ||
+      !isConditional(index) ||
+      doesPieceReach(cited, index))
   const exitIn = (cited: CitedLines): SourceExit | undefined => {
     const cites = tokensOn(cited.line, cited.endLine)
-    const exit = cites.find(
-      (index) =>
-        isExit(index) &&
-        // A return of a function written inside the line ends that one alone.
-        bodyOf(index) === bodyOf(cites[0]) &&
-        (lineOf(index) > cited.line ||
-          !isConditional(index) ||
-          doesPieceReach(cited, index)),
-    )
+    const exit = cites.find((index) => isExitOf(cited, cites[0], index))
     return exit === undefined
       ? undefined
       : {
@@ -210,18 +214,20 @@ export function sourceFlowOf(
     Array.from(bodies.values()).some(
       (found) => found.firstLine === line && found.name === name,
     )
+  /** Whether a token calls a function of a name. */
+  const isCallOf = (index: number, name: string): boolean => {
+    if (wordAt(index) !== name || isDeclaredOn(lineOf(index), name))
+      return false
+    const before = besideOf(index, -1)
+    const after = besideOf(index, 1)
+    // A component is called by its element.
+    return (
+      (after !== undefined && wordAt(after) === '(') ||
+      (before !== undefined && wordAt(before) === '<')
+    )
+  }
   const isCallIn = (cited: CitedLines, name: string): boolean =>
-    tokensOn(cited.line, cited.endLine).some((index) => {
-      if (wordAt(index) !== name || isDeclaredOn(lineOf(index), name))
-        return false
-      const before = besideOf(index, -1)
-      const after = besideOf(index, 1)
-      // A component is called by its element.
-      return (
-        (after !== undefined && wordAt(after) === '(') ||
-        (before !== undefined && wordAt(before) === '<')
-      )
-    })
+    tokensOn(cited.line, cited.endLine).some((index) => isCallOf(index, name))
 
   const truthNeededBy = (
     cited: CitedLines,
