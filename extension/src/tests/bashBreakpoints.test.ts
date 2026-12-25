@@ -23,7 +23,7 @@ test('a report reads each file at most once, and none when no breakpoint can be 
   breakpoints.set(at('other.sh'), [{ line: 1 }, { line: 3 }])
   const report = (line: number): BashStopReport => ({
     fileReports: [],
-    subshell: 0,
+    subshell: '0',
     isScriptShell: true,
     status: '0',
     line,
@@ -40,8 +40,10 @@ test('a report reads each file at most once, and none when no breakpoint can be 
     step: 0,
     isStartedMeanwhile: false,
     scriptName: 'run.sh',
-    trapHandlers: [],
-    exitHandler: undefined,
+    traps: new Map(),
+    exitTrap: undefined,
+    isInErrTrap: false,
+    isTrapUnknown: false,
     mayRunHandlers: false,
     hasEvaluated: false,
   })

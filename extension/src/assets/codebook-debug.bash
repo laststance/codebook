@@ -10,12 +10,20 @@ __codebook_last=$_ __codebook_exports=''
 case $- in *a*) builtin set +a; __codebook_exports=1; builtin export -n __codebook_last __codebook_exports ;; esac
 __codebook_port=$CODEBOOK_DEBUG_PORT __codebook_secret=$CODEBOOK_DEBUG_SECRET __codebook_command='' __codebook_end='' __codebook_met=''
 # The lines to stop on as "|3|7|", the numbers of the file reports of this shell and its parents, and what stands for "a file was just read".
-__codebook_lines='' __codebook_files='' __codebook_handlers='' __codebook_evals='' __codebook_read=never __codebook_at=(0 0 0) __codebook_newline=$'\n'
+__codebook_lines='' __codebook_files='' __codebook_handlers='' __codebook_evals='' __codebook_read=never __codebook_newline=$'\n'
 # A step the learner asked for: how, its number, and the depth, the subshell and the process it began in; empty without one. __codebook_ready
 # is the number of the step that may end at the command about to run, or 0; __codebook_started says that this shell was started meanwhile.
 __codebook_step=() __codebook_ready=0 __codebook_started=0
 # Which process this shell is, for which shell that was found out, and whether it is the script's own.
-__codebook_pid='' __codebook_pid_key='' __codebook_is_script=0
+__codebook_pid='' __codebook_pid_key='' __codebook_background='' __codebook_is_script=0
+# Which handler of the script's runs (see __codebook_find_handler), and whether this subshell has set an EXIT trap of its own.
+__codebook_handler='' __codebook_own_exit=''
+# What the script's own shell knows of its traps: whether a command that sets one has just run, how the script is ended from outside (see
+# __codebook_signal_script), whether it has the debugger's trap for that, and by what the first command of its EXIT trap is found: the line 1
+# in Bash 4 and later, the word exit before it in Bash 3.2. No text of the script holds the secret, which stands for no word.
+__codebook_new_traps='' __codebook_way=term __codebook_ends_now='' __codebook_idle=never __codebook_exit_word=$__codebook_secret __codebook_may_exit='' __codebook_looks=0
+# Whether the trap of a script without a line to stop on is set, and whether the debugger is done with this shell.
+__codebook_light='' __codebook_done=''
 # The command texts Codebook was asked about: they never read a file, may always read one, or do so by the value of a variable. What divides
 # them holds a part of the secret, so no text of the script can hold another one as a part of itself. The debugger's own subshells begin with
 # the one command that is known from the start.
@@ -39,8 +47,8 @@ __codebook_ask() {
 __codebook_report() {
   builtin local -i __codebook_n=0
   builtin local __codebook_argument
-  __codebook_find_script
-  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "$__codebook_ready" "$__codebook_started" "${BASH_SUBSHELL-0}" "$__codebook_is_script" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
+  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "$__codebook_ready" "$__codebook_started" "$__codebook_is_script" "$__codebook_handler" >&211
+  builtin printf '%s\0' "${BASH_SUBSHELL+set}" "${BASH_SUBSHELL-}" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
   builtin printf '%s\0' "${#__codebook_pipe[@]}" "${__codebook_pipe[@]}" >&211
   builtin printf '%s\0' "$#" "$(($# < 256 ? $# : 256))" >&211
   # Not "${@:1:256}": Bash 3.2 joins that into one word when IFS holds no space.
@@ -50,7 +58,7 @@ __codebook_report() {
   done
   # Index 0 is this function; the script's frames start at 1. A script can unset FUNCNAME, but not the other two.
   __codebook_n=1
-  builtin printf '%s\0' "$((${#BASH_SOURCE[@]} - 1))" >&211
+  builtin printf '%s\0' "${FUNCNAME+set}" "$((${#BASH_SOURCE[@]} - 1))" >&211
   while ((__codebook_n < ${#BASH_SOURCE[@]})); do
     builtin printf '%s\0' "${FUNCNAME[__codebook_n]-}" "${BASH_SOURCE[__codebook_n]}" "${BASH_LINENO[__codebook_n - 1]}" >&211
     __codebook_n=__codebook_n+1
@@ -68,6 +76,8 @@ __codebook_serve() {
         builtin compgen -e >&211; builtin printf '\0' >&211
         builtin compgen -A arrayvar >&211; builtin printf '\0' >&211 ;;
       'get '*) __codebook_command=${__codebook_command#get }; __codebook_get "${__codebook_command%% *}" "${__codebook_command##* }" ;;
+      # What the pause could not say without a process.
+      self) __codebook_find_self now; builtin printf '%s\0%s\0' "$__codebook_is_script" "$__codebook_handler" >&211 ;;
       # The key stands before the name, because it may hold blanks.
       'element '*) __codebook_command=${__codebook_command#element }; __codebook_get "${__codebook_command##* }" e "${__codebook_command% *}" ;;
       # No line may match while the locals are listed, and no step may end there. The next answer sets both again.
@@ -79,7 +89,7 @@ __codebook_serve() {
       'step '*)
         __codebook_find_pid
         __codebook_command=${__codebook_command#step }
-        __codebook_step=("${__codebook_command%% *}" 0 "$__codebook_depth" "${BASH_SUBSHELL-0}" "$__codebook_pid")
+        __codebook_step=("${__codebook_command%% *}" 0 "$__codebook_depth" "${BASH_SUBSHELL-}" "$__codebook_pid")
         __codebook_command=${__codebook_command#* }
         __codebook_step[1]=${__codebook_command%% *} __codebook_lines=${__codebook_command#* }
         builtin return 1 ;;
@@ -161,13 +171,27 @@ __codebook_remember() {
   esac
 }
 
-# Asks Codebook once per text whether the command about to run can read a file, and keeps the answer.
-__codebook_ask_reading() {
+# Tells Codebook $1 with the text $2, and reads its answer into __codebook_command: "lost" when there is none. "traps" goes with the list of
+# this shell's traps.
+__codebook_tell() {
   builtin local __codebook_try=0
   __codebook_met='' __codebook_command=''
   while [[ -z $__codebook_met ]] && ((__codebook_try++ < 50)); do
-    { __codebook_met=1; builtin printf 'command\0%s\0%s\0' "$__codebook_secret" "$__codebook_text" >&211; __codebook_ask || __codebook_command=lost; } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
+    {
+      __codebook_met=1
+      builtin printf '%s\0%s\0%s' "$1" "$__codebook_secret" "$2" >&211
+      # Not in a $( ... ), where Bash may list other traps.
+      [[ $1 != traps ]] || builtin trap -p >&211
+      builtin printf '\0' >&211
+      __codebook_ask || __codebook_command=lost
+    } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
   done
+  [[ -n $__codebook_met ]] || __codebook_command=lost
+}
+
+# Asks Codebook once per text whether the command about to run can read a file, and keeps the answer.
+__codebook_ask_reading() {
+  __codebook_tell command "$__codebook_text"
   case $__codebook_command in
     # Asked again each time, so each one is noted.
     trap|eval) ;;
@@ -181,10 +205,50 @@ __codebook_ask_reading() {
 # EXIT), so nobody sees what the handler reads. A handler for EXIT alone runs when everything else is over.
 __codebook_note_trap() {
   case $__codebook_text in
-    trap|'trap -p'*|'trap -l'*|'trap - '*|"trap '' "*) ;;
+    trap|'trap -p'*|'trap -l'*) builtin return 0 ;;
+    'trap - '*|"trap '' "*) ;;
     trap*[[:space:]]EXIT|trap*[[:space:]]0) __codebook_handlers="$__codebook_handlers$__codebook_newline$__codebook_text" ;;
     *) __codebook_handlers="${__codebook_newline}any" ;;
   esac
+  __codebook_find_script
+  if [[ $__codebook_is_script == 1 ]]; then __codebook_new_traps=1; builtin return 0; fi
+  # From now on an EXIT trap that runs can be this subshell's own, unless the script's was running already when the subshell began.
+  __codebook_find_handler
+  [[ $__codebook_handler == *x* ]] || __codebook_own_exit=1
+}
+
+# Tells Codebook what the script's traps are, right behind a command that may have set one. The answer says how the script is ended from
+# outside, and whether it has an EXIT trap. A script whose TERM trap does its cleaning up gets one of the debugger's, for a signal nobody else
+# sends (SIGVTALRM): Bash runs it right behind that of TERM, before any other command of the script.
+__codebook_tell_traps() {
+  __codebook_new_traps=''
+  # A subshell that begins right behind the command knows of it too, but Bash 3.2 may list nothing in one. The script's own shell comes later.
+  __codebook_find_script
+  [[ $__codebook_is_script == 1 ]] || builtin return 0
+  __codebook_tell traps ''
+  case $__codebook_command in
+    'traps '*) __codebook_command=${__codebook_command#traps } ;;
+    end) __codebook_end=asked; builtin return 0 ;;
+    *) __codebook_end=lost; builtin return 0 ;;
+  esac
+  __codebook_way=${__codebook_command%% *} __codebook_idle=never __codebook_exit_word=$__codebook_secret
+  if [[ ${__codebook_command##* } == exit ]]; then
+    case ${BASH_VERSINFO[0]} in 3) __codebook_exit_word=exit ;; *) __codebook_idle='1|*' ;; esac
+  fi
+  if [[ $__codebook_way == handler ]]; then __codebook_ends_now=1; builtin trap 'builtin trap - DEBUG; __codebook_end_now' VTALRM
+  elif [[ -n $__codebook_ends_now ]]; then __codebook_ends_now=''; builtin trap - VTALRM; fi
+}
+
+# Looks whether the script's EXIT trap has begun, and tells Codebook, which lets it come to its end then. A function on the first line of its
+# file looks like that too, so the looking has an end.
+__codebook_look_for_exit() {
+  __codebook_may_exit='' __codebook_looks=$((__codebook_looks + 1))
+  ((__codebook_looks < 100)) || __codebook_idle=never
+  __codebook_find_script
+  __codebook_find_handler
+  [[ $__codebook_handler == *x* ]] || builtin return 0
+  __codebook_idle=never __codebook_exit_word=$__codebook_secret
+  [[ $__codebook_is_script == 0 ]] || __codebook_tell cleanup ''
 }
 
 # Whether the command is one assignment and nothing else, which reads no file: name=word, or name="words" without another quote inside. The
@@ -351,14 +415,8 @@ __codebook_blank() {
 # process, so the answer is kept for as long as BASH_SUBSHELL and $! stay the same: a shell that another one starts begins with a new number in
 # one of them, that of a <( ... ) with its own in $!. The script's own shell needs no program before it starts something in the background.
 __codebook_find_pid() {
-  builtin local __codebook_background=''
   case ${BASH_VERSINFO[0]} in 3) ;; *) __codebook_pid=${BASHPID-}; builtin return 0 ;; esac
-  # Under set -u even "${!-}" is an error of the script's shell while there is no such process.
-  case $- in
-    *u*) builtin set +u; __codebook_background=$!; builtin set -u ;;
-    *) __codebook_background=$! ;;
-  esac
-  __codebook_background="${BASH_SUBSHELL-unset} $__codebook_background"
+  __codebook_find_background
   case $__codebook_background in
     '0 ') __codebook_pid=$$ ;;
     unset*) __codebook_pid='' ;;
@@ -369,14 +427,77 @@ __codebook_find_pid() {
   [[ -n $__codebook_pid ]] || __codebook_pid=$(builtin exec /bin/sh -c 'echo "$PPID"' 2>/dev/null) || builtin :
 }
 
+# Says in __codebook_background the two numbers that tell a shell of Bash 3.2 apart. Under set -u even "${!-}" is an error of the script's shell
+# while nothing was started in the background.
+__codebook_find_background() {
+  case $- in
+    *u*) builtin set +u; __codebook_background=$!; builtin set -u ;;
+    *) __codebook_background=$! ;;
+  esac
+  __codebook_background="${BASH_SUBSHELL-unset} $__codebook_background"
+}
+
 # Says in __codebook_is_script whether this is the script's own shell, which ends the script when it exits, or one it started. Bash 3.2 leaves
 # BASH_SUBSHELL at 0 in the shell of a <( ... ), but its process is another one. Without an answer it is not the script's: Codebook then ends the
 # script by a signal, which is never too little.
 __codebook_find_script() {
   __codebook_is_script=0
-  ((${BASH_SUBSHELL-0} == 0)) || builtin return 0
+  # A script can unset the variable and keep something of its own in it, which nothing here may take for a calculation.
+  case ${BASH_SUBSHELL-} in ''|*[!0-9]*|0) ;; *) builtin return 0 ;; esac
   __codebook_find_pid
   [[ $__codebook_pid != "$$" ]] || __codebook_is_script=1
+}
+
+# Says in __codebook_handler what of the script's traps runs: "x" its EXIT trap, in this shell or in one that this one was started by; "s" the
+# EXIT trap of a subshell; "e" an ERR trap; "?" when it cannot be told. Bash runs neither of the two traps inside itself, and a subshell
+# inherits that: one that sets both and gives cause for both says by its silence which one was running when it began. (Bash 4 and later let a
+# ( ... ) forget it, so what is known of the script's own EXIT trap is kept for the shells it starts. There a failure that the script ignores,
+# as in x=$(...) || y, is ignored in the subshell too: then set -e has no effect either, and no ERR trap runs.)
+__codebook_find_handler() {
+  builtin local __codebook_answer=''
+  case $__codebook_handler in *x*) builtin return 0 ;; esac
+  __codebook_handler=''
+  [[ -n $__codebook_handlers ]] || builtin return 0
+  __codebook_answer=$(
+    builtin trap - DEBUG; builtin set +eu
+    builtin printf a
+    __codebook_answer=''
+    builtin trap '__codebook_answer=r' ERR; builtin false; builtin trap - ERR
+    [[ -n $__codebook_answer ]] || (builtin set -e; builtin false; builtin printf i)
+    builtin printf %s "$__codebook_answer"
+    builtin trap 'builtin printf e' EXIT; builtin exit 0
+  )
+  case $__codebook_answer in
+    a*e) ;;
+    a*) __codebook_handler=x; [[ -z $__codebook_own_exit ]] || __codebook_handler=s ;;
+    *) __codebook_handler='?'; builtin return 0 ;;
+  esac
+  case $__codebook_answer in *[ri]*) ;; *) __codebook_handler=${__codebook_handler}e ;; esac
+}
+
+# The same two answers for a pause, which may not cost a process in Bash 3.2: a $( ... ) there makes it forget the pipeline it is building, and
+# with that its PIPESTATUS and pipefail. What is not known without one is "?", and Codebook asks again ("self") where no pipeline can stand.
+__codebook_find_self() {
+  case ${BASH_VERSINFO[0]}$1 in
+    3) ;;
+    *) __codebook_find_script; __codebook_find_handler; builtin return 0 ;;
+  esac
+  case $__codebook_handler in *x*) ;; *) __codebook_handler=${__codebook_handlers:+?} ;; esac
+  __codebook_find_background
+  __codebook_is_script='?'
+  case $__codebook_background in
+    '0 ') __codebook_is_script=1 ;;
+    0\ *|unset*|*[!0-9\ ]*) ;;
+    *) __codebook_is_script=0 ;;
+  esac
+}
+
+# Empties __codebook_line unless it is a line that Bash told: a script can unset LINENO and keep something of its own in it. Bash gives every
+# line of a function another number.
+__codebook_check_line() {
+  builtin local __codebook_here="${LINENO-}"
+  [[ $__codebook_here != "${LINENO-}" ]] || __codebook_line=0
+  case $__codebook_line in ''|*[!0-9]*|??????????*) __codebook_line=0 ;; esac
 }
 
 # Says in __codebook_ready whether the step can end at the command about to run: "into" at any one, "over" at none in a function that was
@@ -384,7 +505,7 @@ __codebook_find_script() {
 # (a subshell, a part of a pipeline) forgets the step. BASH_SUBSHELL tells such a one apart, but not <( ... ) in Bash 3.2; the process does.
 __codebook_find_step() {
   __codebook_started=1
-  if ((${BASH_SUBSHELL-0} == __codebook_step[3])); then
+  if [[ ${BASH_SUBSHELL-} == "${__codebook_step[3]}" ]]; then
     case ${__codebook_step[0]} in
       over) ((__codebook_depth <= __codebook_step[2])) || builtin return 0 ;;
       out) ((__codebook_depth < __codebook_step[2])) || builtin return 0 ;;
@@ -396,87 +517,129 @@ __codebook_find_step() {
   else __codebook_ready=${__codebook_step[1]}; fi
 }
 
-# Ends the script at line $1, because Codebook asked for it or does not answer: it never goes on unwatched. Its EXIT trap runs.
-# It stands outside the connection's redirections, so the EXIT trap writes where the script writes.
+# Ends the script at line $1, because Codebook asked for it or does not answer: it never goes on unwatched. The rest of the arguments are those
+# of the running function. It stands outside the connection's redirections, so a trap of the script writes where the script writes.
+# While the script's EXIT trap runs it goes on without the debugger, also in a shell that the trap started: all of it is the script's cleanup.
 __codebook_stop_script() {
+  builtin local __codebook_stop_line="$1"
+  builtin shift
   builtin trap - DEBUG
+  __codebook_find_handler
+  if [[ $__codebook_handler == *x* ]]; then __codebook_end='' __codebook_done=1 __codebook_step=(); builtin return 0; fi
+  __codebook_find_script
   if [[ $__codebook_end != asked ]]; then
-    builtin printf 'Codebook ended the script at line %s: its debugger did not answer.\n' "$1" >&2
-    # A subshell that exits ends only itself. The whole process group gets the signal, as at a stop: Bash runs a trap for it only once the
-    # program it waits for is over.
-    __codebook_find_script
-    [[ $__codebook_is_script == 1 ]] || builtin kill -TERM -- "-$$" || builtin :
+    builtin printf 'Codebook ended the script at line %s: its debugger did not answer.\n' "$__codebook_stop_line" >&2
+    # A subshell that exits ends only itself. If Codebook still answers other shells, it has to know.
+    if [[ $__codebook_is_script != 1 ]]; then __codebook_tell lost ''; __codebook_signal_script; fi
   fi
+  [[ $__codebook_is_script$__codebook_way != 1handler ]] || __codebook_run_term_trap "$@"
   builtin exit 143
 }
 
-# The pause at a line Codebook asked for, unless it paused there already. connect() is tried again: a child that ends meanwhile interrupts it
+# Runs the script's own TERM trap, which is its cleanup when it has no EXIT trap, as the signal would: with the arguments and the exit code it
+# finds.
+__codebook_run_term_trap() {
+  builtin local __codebook_term="$(builtin trap -p TERM)"
+  __codebook_term=${__codebook_term#trap -- }
+  builtin eval "__codebook_term=${__codebook_term% *}"
+  if ((__codebook_status == 0)); then builtin eval "$__codebook_term"
+  else __codebook_fail || builtin eval "$__codebook_term"; fi
+}
+__codebook_fail() { builtin return "$__codebook_status"; }
+
+# Ends the script's own shell from a subshell. "term" when SIGTERM ends it; "cpu" when it ignores that one, "both" when it handles it but has an
+# EXIT trap too: SIGXCPU then ends it at once, and its EXIT trap runs. "handler" is the TERM trap alone.
+__codebook_signal_script() {
+  case $__codebook_way in
+    cpu) builtin kill -XCPU -- "-$$" ;;
+    both) builtin kill -XCPU "$$" ;;
+    handler) builtin kill -VTALRM "$$"; builtin kill -TERM -- "-$$" ;;
+    *) builtin kill -TERM -- "-$$" ;;
+  esac 2>/dev/null || builtin :
+}
+
+# The debugger's handler of SIGVTALRM. Codebook answers once SIGTERM was sent too, so the script's trap for it has run, or runs before the exit.
+__codebook_end_now() {
+  __codebook_tell over ''
+  # Codebook sent no signal: nothing was asked for.
+  if [[ $__codebook_command == go ]]; then __codebook_light=''; builtin trap "$__codebook_trap" DEBUG; builtin return 0; fi
+  builtin :
+  builtin exit 143
+}
+
+# The pause at a line Codebook asked for. connect() is tried again: a child that ends meanwhile interrupts it
 # (SIGCHLD), and that pause would be lost. This is no function, because only a text run by the trap itself can ask "local" for the running
 # function's locals. Bash 5 runs the trap in that subshell too, so it goes there at once: else the debugger asks about its own commands. The
 # subshell is a command substitution, never a ( ... ): that one joins the pipeline which Bash 3.2 may be building here, and Bash then waits for
 # the whole pipeline, also for a member that waits for its own pause.
+# Whether it is an ERR trap that runs shows only here, where nothing ignores a failure.
 __codebook_pause='
-# Bash 3.2 asks for every command of a pipeline in the shell that builds it. An equal command that follows on the same line at once stands in
-# the same pipeline: the line has paused.
-((__codebook_at[0] == __codebook_at[1] + 1 && __codebook_line == __codebook_at[2])) || __codebook_seen=$__codebook_key
-if [[ $__codebook_seen != *"$__codebook_key$__codebook_text$__codebook_key"* ]]; then
-  __codebook_met="" __codebook_try=0
-  while [[ -z $__codebook_met ]] && ((__codebook_try++ < 50)); do
-    { __codebook_met=1; __codebook_report "$@"; while __codebook_serve; do __codebook_command=$( { builtin trap - DEBUG; builtin shopt -u nocasematch; __codebook_blank; __codebook_names_only "$(builtin local)"; builtin printf "\0"; } >&211 ) || builtin :; done; } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
-  done
-  [[ -n $__codebook_met ]] || __codebook_end=lost
-fi
-__codebook_at[1]=${__codebook_at[0]} __codebook_at[2]=$__codebook_line __codebook_seen=$__codebook_seen$__codebook_text$__codebook_key'
+__codebook_find_self ""
+__codebook_check_line
+__codebook_met="" __codebook_try=0
+while [[ -z $__codebook_met ]] && ((__codebook_try++ < 50)); do
+  { __codebook_met=1; __codebook_report "$@"; while __codebook_serve; do __codebook_command=$( { builtin trap - DEBUG; builtin shopt -u nocasematch; __codebook_blank; __codebook_names_only "$(builtin local)"; builtin printf "\0"; } >&211 ) || builtin :; done; } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
+done
+[[ -n $__codebook_met ]] || __codebook_end=lost'
 
 # set -a in the script marks what the texts assign; a program the script starts must not see it.
 __codebook_hide() {
-  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_seen __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_ready __codebook_started __codebook_pid __codebook_pid_key __codebook_is_script __codebook_never __codebook_always __codebook_by_value
+  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_ready __codebook_started __codebook_pid __codebook_pid_key __codebook_background __codebook_is_script __codebook_handler __codebook_own_exit __codebook_new_traps __codebook_way __codebook_ends_now __codebook_idle __codebook_exit_word __codebook_may_exit __codebook_looks __codebook_light __codebook_done __codebook_never __codebook_always __codebook_by_value
 }
 
 # What the trap does at a command it stops for. Its first command keeps what every later command changes.
 __codebook_work='__codebook_status=$? __codebook_last=$_ __codebook_line=${LINENO-} __codebook_text=${BASH_COMMAND-} __codebook_pipe=("${PIPESTATUS[@]}") __codebook_depth=${#BASH_SOURCE[@]}
-# A script may unset LINENO, or keep something of its own in it: no line is known then.
-case $__codebook_line in ""|*[!0-9]*|??????????*) __codebook_line=0 ;; esac
 # A file may have been read right before this command, which stands inside it or behind it.
 if [[ $__codebook_read != "*" ]]; then builtin :
 elif ((__codebook_depth > __codebook_reader)); then __codebook_tell_file "${BASH_SOURCE[0]}"
 else __codebook_tell_file ""; fi
+[[ -z $__codebook_new_traps ]] || __codebook_tell_traps
+[[ -z $__codebook_may_exit && $__codebook_line\|* != $__codebook_idle ]] || __codebook_look_for_exit
 __codebook_ready=0 __codebook_started=0
 [[ -z ${__codebook_step-} ]] || __codebook_find_step
 case $__codebook_end$__codebook_lines in
   "|"*"|$__codebook_line|"*|"|$__codebook_line|"*) builtin eval "$__codebook_pause" ;;
   "|"*) [[ $__codebook_ready == 0 ]] || builtin eval "$__codebook_pause" ;;
 esac
-if [[ -z $__codebook_end ]] && __codebook_can_read "$@"; then __codebook_read="*" __codebook_reader=$__codebook_depth
-elif [[ -n ${__codebook_step-} ]]; then __codebook_read="?*"
-else __codebook_read=never; fi
-[[ -z $__codebook_end ]] || __codebook_stop_script "$__codebook_line"
+case $__codebook_text in "$__codebook_exit_word"|"$__codebook_exit_word "*) __codebook_may_exit=1 ;; esac
+if [[ -n $__codebook_end ]]; then __codebook_read=$__codebook_idle
+elif __codebook_can_read "$@"; then __codebook_read="*" __codebook_reader=$__codebook_depth
+elif [[ -n ${__codebook_step-}$__codebook_new_traps$__codebook_may_exit ]]; then __codebook_read="?*"
+else __codebook_read=$__codebook_idle; fi
+[[ -z $__codebook_end ]] || __codebook_stop_script "$__codebook_line" "$@"
 # The assignments that give PIPESTATUS back.
 __codebook_codes="0,PIPESTATUS[0]=${__codebook_pipe[0]}" __codebook_try=1
 while ((__codebook_try < ${#__codebook_pipe[@]})); do
   __codebook_codes="$__codebook_codes,PIPESTATUS[$__codebook_try]=${__codebook_pipe[__codebook_try]}" __codebook_try=$((__codebook_try + 1))
 done
-# No line is left to stop on.
-[[ $__codebook_lines != "|" || -n ${__codebook_step-} ]] || builtin trap - DEBUG
+[[ -n $__codebook_done ]] || __codebook_choose_trap
 case $- in *a*) __codebook_hide ;; esac'
+
+# Without a line left to stop on, the trap only looks for commands that change the traps or can end the script: Codebook has to know them when
+# it is asked to stop the script.
+__codebook_choose_trap() {
+  if [[ $__codebook_lines != '|' || $__codebook_read == '?*' || -n ${__codebook_step-} ]]; then
+    [[ -n $__codebook_light ]] || builtin return 0
+    __codebook_light=''; builtin trap "$__codebook_trap" DEBUG
+  elif [[ -z $__codebook_light ]]; then
+    __codebook_light=1 __codebook_read=$__codebook_idle; builtin trap "$__codebook_light_trap" DEBUG
+  fi
+}
 
 # The trap's own text. Bash reads it anew before every command of the script, so it is short, and most commands end at its tests: a line to
 # stop on, a command that may read a file, or, right after such a command and during a step, any command. The command's first word tells: of
 # plain characters only, it is the name it says; else Codebook was asked about the text before, or is asked now. The tests are case, not
-# [[ ]]: case leaves $?, $_, PIPESTATUS and BASH_REMATCH as they were. The last commands give $_ and, before Bash 5, PIPESTATUS back to the script; Bash itself
-# gives $? back. PIPESTATUS keeps what the word of a case assigns to it; every other command would set it anew, and an arithmetic for would
-# leave LINENO wrong in Bash 3.2. The counters are an array, which set -a does not hand to other programs: [0] counts the commands in Bash
-# 3.2, [1] and [2] keep the number and the line of the last stop.
+# [[ ]]: case leaves $?, $_, PIPESTATUS and BASH_REMATCH as they were. The last commands give $_ and, before Bash 5, PIPESTATUS back to the
+# script; Bash itself gives $? back. PIPESTATUS keeps what the word of a case assigns to it; every other command would set it anew, and an
+# arithmetic for would leave LINENO wrong in Bash 3.2.
 __codebook_work_and_restore='builtin eval "$__codebook_work"
 builtin : "$__codebook_last"
 case $(($__codebook_codes)) in *);; esac'
-__codebook_trap='case COUNT$__codebook_lines\ ${BASH_COMMAND+${BASH_COMMAND%%\ *}} in *"|${LINENO-}|"*|*" ."|*" source"|*" builtin"|*" command"|*" trap"|*" eval"|$__codebook_read) WORK;;
+__codebook_trap='case ${LINENO-}$__codebook_lines\ ${BASH_COMMAND+${BASH_COMMAND%%\ *}} in *"|${LINENO-}|"*|*" ."|*" source"|*" builtin"|*" command"|*" trap"|*" eval"|*" $__codebook_exit_word"|$__codebook_read) WORK;;
 *\ *[!][\(A-Za-z0-9_/.:+-]*) case $__codebook_never in *"$__codebook_key${BASH_COMMAND-}$__codebook_key"*);; *) WORK;; esac;; esac'
 __codebook_trap=${__codebook_trap//WORK/$__codebook_work_and_restore}
-case ${BASH_VERSINFO[0]} in
-  3) __codebook_trap=${__codebook_trap/COUNT/'$((__codebook_at[0]++))'} ;;
-  *) __codebook_trap=${__codebook_trap/COUNT/} ;;
-esac
+__codebook_light_trap='case ${LINENO-}\|${BASH_COMMAND-} in *trap*|*"$__codebook_exit_word"*|$__codebook_read) WORK;; esac'
+__codebook_light_trap=${__codebook_light_trap//WORK/$__codebook_work_and_restore}
 
 # The first contact waits until every breakpoint is known. Without an answer nothing of the script runs, whatever set -e says.
 {
@@ -489,6 +652,7 @@ case $__codebook_command in 'go '*) __codebook_lines=${__codebook_command#go } ;
 __codebook_begin() {
   builtin set -T
   [[ -z $__codebook_exports ]] || builtin set -a
-  [[ $__codebook_lines == '|' ]] || builtin trap "$__codebook_trap" DEBUG
+  if [[ $__codebook_lines != '|' ]]; then builtin trap "$__codebook_trap" DEBUG
+  else __codebook_light=1; builtin trap "$__codebook_light_trap" DEBUG; fi
 }
 __codebook_begin "$__codebook_last"

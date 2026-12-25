@@ -427,7 +427,8 @@ for (const bash of BASHES)
       },
     )
 
-    // The same for a learner who walks through the script: while a step is open, every command passes the debugger.
+    // The same for a learner who walks through the script: while a step is open, every command passes the debugger. The editor reads the
+    // values at each pause: in Bash 3.2 that made a pipeline forget the exit codes of its first commands.
     test(
       `${bash.label} gives the same output and exit code stepped into at every command of a script that ${what}`,
       { skip: bash.skip },
@@ -447,7 +448,10 @@ for (const bash of BASHES)
           ...run,
           folder: paused.folder,
           breakpoints: { 'run.sh': [2] },
-          onPause: async () => 'stepIn',
+          async onPause(pause) {
+            await pause.scope('Locals')
+            return 'stepIn'
+          },
         })
         await alone.dispose()
         await paused.dispose()

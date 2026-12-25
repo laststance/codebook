@@ -96,9 +96,8 @@ const SCRIPTS: ReadonlyArray<{
     script: 'errtrap.sh',
     what: 'a failing command and the ERR trap it sets off',
     stops: ['main errtrap.sh:8', 'on_err errtrap.sh:3'],
-    // It names the handler's own text by the failing line, and also sets the trap off for `( false )`.
+    // It also sets the trap off for `( false )`.
     newerStops: [
-      'main errtrap.sh:8',
       'main errtrap.sh:8',
       'on_err errtrap.sh:3',
       'on_err errtrap.sh:3',
@@ -545,51 +544,57 @@ for (const bash of BASHES) {
     },
   )
 
-  // Only the subshell ended, and the script went on with an empty text, unwatched, while the message said that it had ended.
-  test(
-    `${bash.label} ends the whole script when its debugger went away at a pause in a subshell`,
-    {
-      skip: bash.skip,
-    },
-    async (context) => {
-      // Arrange
-      const script = await folderWith({
-        'run.sh': [
-          '#!/bin/bash',
-          'part() {',
-          '  echo row',
-          '}',
-          'text=$(part)',
-          'touch after-the-end',
-          '',
-        ].join('\n'),
-      })
-      context.after(() => script.dispose())
-      context.mock.method(
-        PausedBashShell.prototype,
-        'goOn',
-        async function (this: PausedBashShell) {
-          Reflect.get(this, 'socket').destroy()
-        },
-      )
+  for (const { what, trap, exitCode } of [
+    { what: 'sets no trap', trap: ':', exitCode: 143 },
+    { what: 'ignores SIGTERM', trap: "trap '' TERM", exitCode: 152 },
+    { what: 'only handles SIGTERM', trap: 'trap : TERM', exitCode: 143 },
+  ])
+    // Only the subshell ended, and the script went on with an empty text, unwatched, while the message said that it had ended.
+    test(
+      `${bash.label} ends the whole script when its debugger went away at a pause in a subshell of one that ${what}`,
+      {
+        skip: bash.skip,
+      },
+      async (context) => {
+        // Arrange
+        const script = await folderWith({
+          'run.sh': [
+            '#!/bin/bash',
+            'part() {',
+            '  echo row',
+            '}',
+            trap,
+            'text=$(part)',
+            'touch after-the-end',
+            '',
+          ].join('\n'),
+        })
+        context.after(() => script.dispose())
+        context.mock.method(
+          PausedBashShell.prototype,
+          'goOn',
+          async function (this: PausedBashShell) {
+            Reflect.get(this, 'socket').destroy()
+          },
+        )
 
-      // Act
-      const debugged = await runUnderDebugger({
-        bash: bash.path,
-        folder: script.folder,
-        script: 'run.sh',
-        breakpoints: { 'run.sh': [3] },
-      })
+        // Act
+        const debugged = await runUnderDebugger({
+          bash: bash.path,
+          folder: script.folder,
+          script: 'run.sh',
+          breakpoints: { 'run.sh': [3] },
+        })
 
-      // Assert
-      assert.equal(existsSync(script.at('after-the-end')), false)
-      assert.equal(debugged.exitCode, 143)
-      assert.equal(
-        debugged.stderr,
-        'Codebook ended the script at line 3: its debugger did not answer.\n',
-      )
-    },
-  )
+        // Assert
+        assert.equal(existsSync(script.at('after-the-end')), false)
+        assert.equal(debugged.exitCode, exitCode)
+        assert.equal(
+          debugged.stderr,
+          'Codebook ended the script at line 3: its debugger did not answer.\n',
+        )
+      },
+    )
 
   // Without its debugger the script would run to its end with no pause, and with all its effects.
   test(

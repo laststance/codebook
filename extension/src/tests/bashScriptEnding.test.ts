@@ -144,16 +144,16 @@ for (const bash of BASHES) {
     },
   )
 
-  // Nobody followed the editor's Stop with SIGKILL, so a script that ignores SIGTERM lived on.
+  // Nobody followed the editor's Stop with SIGKILL, so a script whose cleanup never comes to an end lived on.
   test(
-    `${bash.label}: a script that ignores SIGTERM ends within the bound of the editor's Stop`,
+    `${bash.label}: a script that does not end is killed within the bound of the editor's Stop`,
     { skip: bash.skip },
     async (context) => {
       // Arrange
       const repository = await folderWith({
         'run.sh': [
           '#!/bin/bash',
-          "trap '' TERM",
+          "trap 'while :; do sleep 0.1; done' EXIT",
           'echo ready',
           'for n in {1..300}; do sleep 0.1; done',
           '',

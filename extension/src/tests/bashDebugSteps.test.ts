@@ -415,6 +415,110 @@ for (const bash of BASHES) {
     },
   )
 
+  // Newer versions name `false` all through the trap, on its line: it was shown twice.
+  test(
+    `${bash.label}: a failing command that sets off an ERR trap is shown once, in the script and in a function`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await walk(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            "trap 'x=1; echo error' ERR",
+            'set -E',
+            'try() {',
+            '  false',
+            '  echo tried',
+            '}',
+            'false',
+            'try',
+            'echo end',
+          ],
+        },
+        breakpoints: { 'run.sh': [3] },
+        presses: Array.from({ length: 12 }, () => 'stepIn' as const),
+      })
+
+      // Assert
+      assert.deepEqual(run.stops, [
+        'main run.sh:3',
+        'main run.sh:8',
+        'main run.sh:9',
+        'try run.sh:5',
+        'try run.sh:6',
+        'main run.sh:10',
+      ])
+      assert.equal(run.stdout, 'error\nerror\ntried\nend\n')
+    },
+  )
+
+  // The debugger counted with the text, and the script printed 1.
+  test(
+    `${bash.label}: a step evaluates nothing that a script keeps in BASH_SUBSHELL`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await walk(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'keep() {',
+            '  unset BASH_SUBSHELL',
+            '  n=0',
+            "  BASH_SUBSHELL='n++'",
+            '  : done',
+            '}',
+            'keep',
+            'echo "$n $BASH_SUBSHELL"',
+          ],
+        },
+        breakpoints: { 'run.sh': [3] },
+        presses: ['stepIn', 'stepIn', 'stepIn', 'stepOut', 'next'],
+      })
+
+      // Assert
+      assert.equal(run.stdout, '0 n++\n')
+      assert.equal(run.exitCode, 0)
+    },
+  )
+
+  // Bash 3.2 was thought to report such a command twice for one pipeline, and the second one was passed without a word.
+  test(
+    `${bash.label}: each of two equal commands on a line, and each round of a loop on one line, is a step of its own`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await walk(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': [
+            '#!/bin/bash',
+            'echo start',
+            'echo same; echo same',
+            'for n in 1 2 3; do echo round; done',
+            'echo end',
+          ],
+        },
+        breakpoints: { 'run.sh': [2] },
+        presses: Array.from({ length: 14 }, () => 'next' as const),
+      })
+
+      // Assert
+      assert.deepEqual(
+        run.stops.filter((stop) => stop === 'main run.sh:3'),
+        ['main run.sh:3', 'main run.sh:3'],
+      )
+      const loop = run.stops.filter((stop) => stop === 'main run.sh:4')
+      // The head of the loop is a command of its own in each round.
+      assert.equal(loop.length, 6)
+      assert.equal(run.stops.at(-1), 'main run.sh:5')
+      assert.equal(run.stdout, 'start\nsame\nsame\nround\nround\nround\nend\n')
+    },
+  )
+
   // Bash tells no line any more. The debugger took that for a broken connection and ended the script; then nobody said why the step did not stop.
   test(
     `${bash.label}: a step in a script that unsets LINENO runs on to its end, and the console says why`,
@@ -424,9 +528,18 @@ for (const bash of BASHES) {
       const run = await walk(context, {
         bash: bash.path,
         files: {
-          'run.sh': ['#!/bin/bash', 'unset LINENO', 'echo one', 'echo two'],
+          'run.sh': [
+            '#!/bin/bash',
+            'unset LINENO',
+            'LINENO=7',
+            'echo one',
+            'echo two',
+            'exit 0',
+            // The line the script made up: it never runs.
+            'echo two',
+          ],
         },
-        breakpoints: { 'run.sh': [2] },
+        breakpoints: { 'run.sh': [2, 7] },
         presses: ['next'],
       })
 
@@ -437,7 +550,7 @@ for (const bash of BASHES) {
       assert.equal(run.exitCode, 0)
       assert.match(
         run.console,
-        /^2 commands of this step could not be shown for certain: /,
+        /^4 commands of this step could not be shown for certain: /,
       )
     },
   )

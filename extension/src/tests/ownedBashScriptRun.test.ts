@@ -509,14 +509,14 @@ test('stopping at a pause ends the script there, after its EXIT trap, and says s
   assert.deepEqual(fake.breakpoints(), [])
 })
 
-// A script that ignores the polite signal must not stay behind, and the learner has to know that it could not clean up.
-test('a script that ignores SIGTERM is killed at the end of the stop, and the run says that nobody knows about its EXIT trap', async (context) => {
+// A script that does not end must not stay behind, and the learner has to know that it could not clean up.
+test('a script that goes on after the stop is killed, and the run says that nobody knows about its EXIT trap', async (context) => {
   // Arrange
   const { run, reaches, goesOn } = await bashScriptRun(context, {
     files: {
       stubborn: [
         '#!/bin/bash',
-        "trap '' TERM",
+        "trap 'while :; do sleep 0.2; done' EXIT",
         'echo ready',
         'while :; do sleep 0.2; done',
         '',

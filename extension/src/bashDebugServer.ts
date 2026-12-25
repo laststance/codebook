@@ -34,6 +34,12 @@ import {
 import { bashCommandReading } from './utils/bashCommandReading'
 import { describeBashLeftProgram } from './utils/describeBashLeftProgram'
 import { describeBashStopDoubt } from './utils/describeBashStopDoubt'
+import {
+  type BashEndingWay,
+  bashEndingWay,
+  type BashTraps,
+  readBashTraps,
+} from './utils/readBashTraps'
 
 /** How one run of a script ended. */
 export type BashRunEnd = Pick<
@@ -104,6 +110,10 @@ const NOT_SERVED: Readonly<Record<string, string>> = {
     'Codebook cannot pause a Bash script between breakpoints. Stop the run, or wait for its next breakpoint.',
 }
 
+/** What the Debug Console says when nobody saw whether the script was in its `EXIT` trap already: it was ended then, because the other choice is to let its commands run on. */
+const EXIT_TRAP_NOT_SEEN =
+  'Codebook could not see whether the EXIT trap of the script was already running when it was stopped. If it was, the rest of that trap did not run.'
+
 /** The end of a run the learner or Codebook stopped while its port was opened. */
 const ENDED_BEFORE_START: BashRunEnd = {
   wasAskedToEnd: true,
@@ -150,10 +160,19 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private breakpoints?: BashBreakpoints
   private variables?: BashVariableTree
   private hasContact = false
+  private bashVersion = ''
   /** Between `configurationDone` and Bash's start; an end asked for meanwhile keeps Bash from starting. */
   private isStarting = false
-  /** Whether the end was asked for; no shell pauses or goes on from then on. */
+  /** Whether the end was asked for; no shell pauses from then on. */
   private isEnding = false
+  /** Settles once the script was sent its signals; no shell that waits for an answer goes on before, or the script would run on with what a cut `$( … )` gave. */
+  private signalsSent: Promise<void> = Promise.resolve()
+  /** The traps of the script's own shell, as it last told them. */
+  private traps: BashTraps = new Map()
+  /** Whether a subshell ends the script because it got no answer. */
+  private hasLostShell = false
+  /** Whether that shell told that its `EXIT` trap has begun. */
+  private isInExitTrap = false
   private hasEnded = false
 
   constructor(private readonly target: BashDebugTarget) {}
@@ -408,10 +427,66 @@ export class BashDebugServer implements SpawnedLldbProcess {
     if (!isSameSecret(await fields.next(), this.secret))
       throw new Error('A connection named another secret.')
     onKnown()
-    if (kind === 'hello') await this.welcome(socket, fields)
-    else if (kind === 'file') await this.takeFile(socket, fields)
-    else if (kind === 'command') await this.takeCommand(socket, fields)
-    else await this.takeStop(socket, fields)
+    const take = this.reports[kind] ?? this.takeStop
+    await take.call(this, socket, fields)
+  }
+
+  /** What a shell may report beside a pause, by its first word. */
+  private readonly reports: Readonly<
+    Record<string, (socket: Socket, fields: BashFieldReader) => Promise<void>>
+  > = {
+    hello: this.welcome,
+    file: this.takeFile,
+    command: this.takeCommand,
+    traps: this.takeTraps,
+    cleanup: this.takeCleanup,
+    over: this.takeOver,
+    lost: this.takeLost,
+  }
+
+  /** The script's own shell has run a command that may set a trap: it hears how it would be ended from outside, and whether it has an `EXIT` trap. When the end was asked for before Codebook knew the trap, the signal may have done nothing. */
+  private async takeTraps(
+    socket: Socket,
+    fields: BashFieldReader,
+  ): Promise<void> {
+    this.traps = readBashTraps(await fields.next())
+    const exit = this.traps.get('EXIT') ? 'exit' : 'none'
+    await this.answerOrEnd(
+      socket,
+      'end',
+      () => `traps ${bashEndingWay(this.traps)} ${exit}`,
+    )
+  }
+
+  /** The script's own shell runs its `EXIT` trap. */
+  private async takeCleanup(
+    socket: Socket,
+    fields: BashFieldReader,
+  ): Promise<void> {
+    await fields.next()
+    this.isInExitTrap = true
+    socket.end('seen/\n')
+  }
+
+  /** A subshell got no answer at its pause, although this one arrives, and ends the script. */
+  private async takeLost(
+    socket: Socket,
+    fields: BashFieldReader,
+  ): Promise<void> {
+    await fields.next()
+    this.hasLostShell = true
+    socket.end('seen/\n')
+  }
+
+  /** The script's own shell got the signal behind which it ends. */
+  private async takeOver(
+    socket: Socket,
+    fields: BashFieldReader,
+  ): Promise<void> {
+    await fields.next()
+    await this.signalsSent
+    const isMeant = this.isEnding || this.hasLostShell
+    socket.end(isMeant ? 'end/\n' : 'go/\n')
   }
 
   /** A shell is about to run a command whose first word is not plain, and asks whether it can read a file. */
@@ -420,8 +495,27 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const command = await fields.next()
-    // No stop follows any more once the run ends, so what the command reads does not matter.
-    socket.end(`${this.isEnding ? 'never' : bashCommandReading(command)}/\n`)
+    await this.answerOrEnd(socket, 'never', () => bashCommandReading(command))
+  }
+
+  /**
+   * Answers a shell that waits before a command. Once the end was asked for it hears that it ends; the shell itself knows whether it is in the script's `EXIT` trap, and finishes that.
+   * @param rest - The answer that lets a script with nothing but a handler for `SIGTERM` finish that one: the debugger's own signal ends it right behind it.
+   * @param answer - The answer while the script runs.
+   */
+  private async answerOrEnd(
+    socket: Socket,
+    rest: string,
+    answer: () => string,
+  ): Promise<void> {
+    await this.signalsSent
+    const late = this.isFinishingHandler ? rest : 'end'
+    socket.end(`${this.isEnding ? late : answer()}/\n`)
+  }
+
+  /** Whether the script was sent the signal behind which it ends by itself. */
+  private get isFinishingHandler(): boolean {
+    return this.endingWay === 'handler'
   }
 
   /** The first contact: Bash is there, and nothing of the script runs before it has the lines. */
@@ -430,6 +524,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const version = await fields.next()
+    this.bashVersion = version
     if (this.isEnding) {
       socket.end('end/\n')
       return
@@ -449,13 +544,10 @@ export class BashDebugServer implements SpawnedLldbProcess {
     fields: BashFieldReader,
   ): Promise<void> {
     const file = await readBashFileReport(fields)
-    if (this.isEnding) {
-      socket.end('read 0 |/\n')
-      return
-    }
-    const breakpoints: BashBreakpoints = this.requireBreakpoints()
-    const number = breakpoints.recordFile(file)
-    socket.end(`read ${number} ${breakpoints.lineTable()}/\n`)
+    await this.answerOrEnd(socket, 'read 0 |', () => {
+      const breakpoints: BashBreakpoints = this.requireBreakpoints()
+      return `read ${breakpoints.recordFile(file)} ${breakpoints.lineTable()}`
+    })
   }
 
   /** A shell is about to run a line of its table, or a command at which a step may end: a pause when a breakpoint stands there or the step ends, else it goes on. */
@@ -465,10 +557,17 @@ export class BashDebugServer implements SpawnedLldbProcess {
   ): Promise<void> {
     const report = await readBashStopReport(fields)
     const shell = new PausedBashShell(socket, fields, report)
-    if (this.isEnding) {
-      await this.endLate(shell)
-      return
-    }
+    if (!this.isEnding) await this.learnShell(shell)
+    // The end may have been asked for while the shell answered.
+    if (this.isEnding) await this.endLate(shell)
+    else await this.judgeStop(socket, shell)
+  }
+
+  private async judgeStop(
+    socket: Socket,
+    shell: PausedBashShell,
+  ): Promise<void> {
+    const { report } = shell
     const breakpoints = this.requireBreakpoints()
     const pause =
       this.hitOf(breakpoints, report) ?? this.stepEndOf(breakpoints, report)
@@ -584,9 +683,11 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   private thread(): DebugProtocol.Thread {
-    const { isScriptShell = true, subshell = 0 } =
-      this.paused?.shell.report ?? {}
-    const depth = isScriptShell ? 0 : Math.max(subshell, 1)
+    const { isScriptShell, subshell = '0' } = this.paused?.shell.report ?? {}
+    const depth = Math.max(
+      Number(subshell) || 0,
+      isScriptShell === false ? 1 : 0,
+    )
     const name =
       depth === 0
         ? this.target.scriptName
@@ -635,15 +736,24 @@ export class BashDebugServer implements SpawnedLldbProcess {
     const { shell } = this.requirePause()
     const threadId = this.thread().id
     const lines = this.breakpoints?.lineTable() ?? '|'
-    if (kind) await shell.stepOn(kind, this.steps.begin(), lines)
-    else {
-      this.steps.cancel()
-      await shell.goOn(lines)
-    }
+    await this.letGo(shell, lines, kind)
     this.waitingShells.shift()
     if (!kind) await this.releaseSteps(lines)
     this.tellResumed(threadId)
     return { allThreadsContinued: false }
+  }
+
+  private async letGo(
+    shell: PausedBashShell,
+    lines: string,
+    kind?: BashStepKind,
+  ): Promise<void> {
+    if (kind) {
+      await shell.stepOn(kind, this.steps.begin(), lines)
+      return
+    }
+    this.steps.cancel()
+    await shell.goOn(lines)
   }
 
   /** Lets the shells go on that wait only because a step ended in them: nobody steps any more after Continue. */
@@ -656,31 +766,85 @@ export class BashDebugServer implements SpawnedLldbProcess {
     for (const { shell } of ended) await shell.goOn(lines)
   }
 
-  /** Ends the script so that its `EXIT` trap runs: at a pause its own shell exits, else `SIGTERM` reaches the group. Before Bash was started, nothing starts any more. */
+  /** How the script was sent its end; absent before. */
+  private endingWay?: BashEndingWay | 'alone'
+
+  /**
+   * Ends the script so that no other command of it runs, but its cleanup does. At a pause its own shell exits; an `EXIT` trap that runs comes to its end; else a signal reaches it. Before Bash was started, nothing starts any more.
+   */
   private end(): void {
     this.isEnding = true
-    if (!this.script) {
+    const { script } = this
+    if (!script) {
       this.finish(undefined)
       return
     }
-    this.script.askToEnd(
-      this.waitingShells.some(({ shell }) => shell.report.isScriptShell),
+    // Asked for once: a later call finds nobody waiting.
+    if (this.endingWay) return
+    this.endingWay = 'alone'
+    this.signalsSent = this.endWaiting(
+      script,
+      this.waitingShells.map(({ shell }) => shell),
     )
-    for (const { shell } of this.waitingShells.splice(0))
-      void this.endShell(shell)
+    this.waitingShells.length = 0
   }
 
-  /** Ends a waiting shell with exit code 143. One in a function that the `EXIT` trap called comes back from it first: an exit there would leave the script's cleanup half done. */
-  private async endShell(shell: PausedBashShell): Promise<void> {
-    if (this.breakpoints?.isInExitTrap(shell.report))
-      await shell.stepOn('out', this.steps.begin(), '|')
-    else shell.end()
+  private async endWaiting(
+    script: BashScriptProcess,
+    waiting: readonly PausedBashShell[],
+  ): Promise<void> {
+    const isAsked = script.beginEnd()
+    // What a pipeline costs does not matter any more.
+    for (const shell of waiting) {
+      shell.mayStartProcess = true
+      await shell.learnItself().catch(() => undefined)
+    }
+    const reports = waiting.map(({ report }) => report)
+    this.endingWay = this.wayToEnd(reports)
+    this.tellUnseenTrap(reports)
+    if (isAsked) await script.sendEnd(this.endingWay)
+    for (const shell of waiting) shell.end()
   }
 
-  /** Answers a shell that reports after the end was asked for. Once the signal is out, what still runs is the script's own cleanup, which an exit would cut, or ignores the signal until `SIGKILL`. */
+  private wayToEnd(
+    reports: readonly BashStopReport[],
+  ): BashEndingWay | 'alone' {
+    const endsAlone =
+      this.isInExitTrap ||
+      reports.some(
+        ({ isScriptShell, exitTrap }) => isScriptShell || exitTrap === 'script',
+      )
+    return endsAlone ? 'alone' : bashEndingWay(this.traps)
+  }
+
+  /** Says so when the script is ended although its `EXIT` trap may run already. */
+  private tellUnseenTrap(reports: readonly BashStopReport[]): void {
+    const exitHandler = this.traps.get('EXIT') ?? ''
+    const isSeen = this.endingWay === 'alone' || exitHandler === ''
+    const isUnseen = reports.some(
+      (report) =>
+        report.isTrapUnknown ||
+        this.breakpoints?.mayBeInExitTrap(report, exitHandler),
+    )
+    if (isUnseen || (!isSeen && reports.length === 0))
+      this.tellConsole(EXIT_TRAP_NOT_SEEN)
+  }
+
+  /** Completes what a shell reports: by the script's own traps, because Bash hides the `ERR` trap from most functions and 3.2 lists none in a `( … )`, and by asking the shell what it leaves open, which only Bash 3.2 does. */
+  private async learnShell(shell: PausedBashShell): Promise<void> {
+    const { report } = shell
+    report.traps = new Map([...this.traps, ...report.traps])
+    shell.mayStartProcess =
+      !this.bashVersion.startsWith('3.') ||
+      !this.breakpoints?.mayStandInPipe(report)
+    await shell.learnItself()
+  }
+
+  /** Answers a pause that is reported after the end was asked for. */
   private async endLate(shell: PausedBashShell): Promise<void> {
-    if (this.script?.hasBeenSignaled()) await shell.goOn('|')
-    else await this.endShell(shell)
+    await this.signalsSent
+    if (this.isFinishingHandler) await shell.goOn('|')
+    else shell.end()
   }
 
   /** Writes one sentence of Codebook's own to the Debug Console. */

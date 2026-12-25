@@ -76,6 +76,37 @@ function processorSecondsOf(times: string): number {
 }
 
 for (const bash of BASHES) {
+  // The view listed two empty names and a depth where the script holds neither.
+  test(
+    `${bash.label}: FUNCNAME and BASH_SUBSHELL read as the script left them`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const { scopes, run } = await variablesAt(context, {
+        bash: bash.path,
+        script: [
+          '#!/bin/bash',
+          'work() {',
+          '  echo "$BASH_SUBSHELL"',
+          '}',
+          'unset FUNCNAME BASH_SUBSHELL',
+          'BASH_SUBSHELL=mine',
+          'work',
+        ],
+        line: 3,
+      })
+
+      // Assert
+      const shell = scopes.find(({ name }) => name === 'Shell')?.variables ?? {}
+      assert.equal(shell.FUNCNAME, '[not set]')
+      assert.equal(shell.BASH_SUBSHELL, '"mine"')
+      assert.deepEqual(run.stacks, [
+        ['(name not known) run.sh:3', 'main run.sh:7'],
+      ])
+      assert.equal(run.stdout, 'mine\n')
+    },
+  )
+
   // The question "how does the tool find its own place when it is started through a link?" got no value: these variables hold the debugger's own functions at a pause.
   test(
     `${bash.label}: $0 and the variables of the call stack show what the paused line itself reads in them`,

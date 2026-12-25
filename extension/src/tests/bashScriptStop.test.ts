@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 
 import {
@@ -166,9 +168,85 @@ for (const bash of BASHES) {
     },
   )
 
-  // An exit inside the EXIT trap ends it at once: the scratch folder stayed.
+  for (const { what, lines, line, stdout } of [
+    {
+      what: 'in the function an EXIT trap calls',
+      lines: ['trap clean EXIT', 'exit 4'],
+      line: 5,
+      stdout: 'row\ncleaned\n',
+    },
+    {
+      // The words behind that function were taken for commands of the script.
+      what: 'in a function an EXIT trap calls before other commands',
+      lines: ["trap 'clean; echo finished' EXIT", 'exit 4'],
+      line: 5,
+      stdout: 'row\ncleaned\nfinished\n',
+    },
+    {
+      // SIGTERM reached the script in the middle of its cleanup.
+      what: 'in a $( … ) of the function an EXIT trap calls',
+      lines: ['trap clean EXIT', 'exit 4'],
+      line: 3,
+      stdout: 'row\ncleaned\n',
+    },
+    {
+      // The comment was taken for the call of the function.
+      what: 'in the function an EXIT trap calls behind a comment with its name',
+      lines: ['trap clean EXIT', 'exit 4 # clean'],
+      line: 5,
+      stdout: 'row\ncleaned\n',
+    },
+    {
+      what: 'in the function an EXIT trap calls by a variable, set in a function',
+      lines: ['task=clean', `arm() { trap '"$task"' EXIT; }`, 'arm'],
+      line: 5,
+      stdout: 'row\ncleaned\n',
+    },
+    {
+      what: 'in an EXIT trap that has replaced itself and calls exit',
+      lines: [
+        `trap 'trap "echo never" EXIT; clean; echo finished; exit 9; echo never' EXIT`,
+      ],
+      line: 5,
+      stdout: 'row\ncleaned\nfinished\n',
+    },
+  ])
+    // An exit inside the EXIT trap ends it at once: the scratch folder stayed.
+    test(
+      `${bash.label}: Stop at a pause ${what} lets the whole trap finish`,
+      { skip: bash.skip },
+      async (context) => {
+        // Act
+        const run = await stopAt(
+          context,
+          bash.path,
+          [
+            '#!/bin/bash',
+            'part() {',
+            '  echo row; }',
+            'clean() {',
+            '  local text; text=$(part)',
+            '  echo "$text"',
+            '  "rm" -r scratch',
+            '  echo cleaned; }',
+            'mkdir scratch',
+            ...lines,
+          ],
+          line,
+        )
+
+        // Assert
+        assert.equal(run.left('scratch'), false)
+        assert.equal(run.stdout, stdout)
+        assert.equal(run.end?.wasAskedToEnd, true)
+        assert.equal(run.wasKilled, false)
+        assert.equal(run.console, '')
+      },
+    )
+
+  // A `( … )` forgets in Bash 4 and later that the trap runs, so the script is ended there. The learner has to hear what may be left undone.
   test(
-    `${bash.label}: Stop at a pause in the function an EXIT trap calls lets that function finish`,
+    `${bash.label}: Stop at a pause in a ( … ) of the EXIT trap finishes the trap, or says that it could not see it`,
     { skip: bash.skip },
     async (context) => {
       // Act
@@ -177,31 +255,267 @@ for (const bash of BASHES) {
         bash.path,
         [
           '#!/bin/bash',
-          'mkdir scratch',
-          'remove() {',
-          '  echo "removing $1"',
-          '  "rm" -r "$1"',
+          'part() {',
+          '  echo row',
           '}',
-          'clean() {',
-          '  remove scratch',
-          '  echo cleaned',
-          '}',
-          'trap clean EXIT',
+          "trap '( part ); echo cleaned' EXIT",
           'echo work',
-          'exit 4',
         ],
-        4,
+        3,
       )
 
       // Assert
-      assert.deepEqual(run.stacks[0]?.slice(0, 2), [
-        'remove run.sh:4',
-        'clean run.sh:8',
-      ])
-      assert.equal(run.left('scratch'), false)
-      assert.equal(run.stdout, 'work\nremoving scratch\ncleaned\n')
-      assert.equal(run.end?.wasAskedToEnd, true)
+      if (bash.path === '/bin/bash')
+        assert.equal(run.stdout, 'work\nrow\ncleaned\n')
+      else
+        assert.match(
+          run.console,
+          /^Codebook could not see whether the EXIT trap of the script was already running/,
+        )
       assert.equal(run.wasKilled, false)
+    },
+  )
+
+  // The name of a function in the text of the trap was taken for proof that the trap runs, and an unknown name for any name.
+  for (const { what, lines, stdout } of [
+    {
+      what: 'whose name stands in the EXIT trap',
+      lines: ["trap 'echo work' EXIT", 'task=work', '"$task"'],
+      stdout: 'work\n',
+    },
+    {
+      what: 'that the EXIT trap calls too',
+      lines: ["trap 'work' EXIT", 'task=work', '"$task"'],
+      stdout: 'one\ntwo\n',
+    },
+    {
+      what: 'after the script unset FUNCNAME',
+      lines: ['unset FUNCNAME', 'work'],
+      stdout: '',
+    },
+  ])
+    test(
+      `${bash.label}: Stop at a pause in a function ${what} runs nothing more of the script but the trap`,
+      { skip: bash.skip },
+      async (context) => {
+        // Act
+        const run = await stopAt(
+          context,
+          bash.path,
+          [
+            '#!/bin/bash',
+            'work() {',
+            '  echo one',
+            '  echo two',
+            '}',
+            ...lines,
+            'echo after',
+          ],
+          3,
+        )
+
+        // Assert
+        assert.equal(run.stdout, stdout)
+        assert.equal(run.exitCode, 143)
+        assert.equal(run.wasKilled, false)
+      },
+    )
+
+  // Bash runs a handler only behind the command it is in, whose text the Stop had cut, and a signal that is ignored ends nothing.
+  for (const { what, traps, stdout, exitCode } of [
+    {
+      what: 'ignores SIGTERM',
+      traps: ["trap '' TERM"],
+      stdout: '',
+      exitCode: 143,
+    },
+    {
+      what: 'ignores SIGTERM and has an EXIT trap',
+      traps: ["trap '' TERM", "trap 'echo cleaned' EXIT"],
+      stdout: 'cleaned\n',
+      exitCode: 143,
+    },
+    {
+      what: 'handles SIGTERM and has an EXIT trap',
+      traps: ["trap 'echo handled; exit 1' TERM", "trap 'echo cleaned' EXIT"],
+      stdout: 'cleaned\n',
+      exitCode: 143,
+    },
+  ])
+    test(
+      `${bash.label}: Stop at a pause in a subshell of a script that ${what} runs no other command of it`,
+      { skip: bash.skip },
+      async (context) => {
+        for (const command of [
+          'text=$(part)',
+          'echo "the cut text: $(part)"',
+          'sleep 1 | part',
+          'part & wait',
+          'read -r row < <(part)',
+        ]) {
+          // Act
+          const run = await stopAt(
+            context,
+            bash.path,
+            [
+              '#!/bin/bash',
+              'part() {',
+              '  echo row',
+              '}',
+              ...traps,
+              command,
+              'echo after',
+            ],
+            3,
+          )
+
+          // Assert
+          assert.equal(run.stdout, stdout, command)
+          assert.equal(run.exitCode, exitCode, command)
+          assert.equal(run.wasKilled, false, command)
+        }
+      },
+    )
+
+  // The subshell pauses before the script's own shell has told of its trap, so the first signal does nothing; its next command hears of the end.
+  test(
+    `${bash.label}: Stop at a pause in a ( … ) right behind the command that ignores SIGTERM runs no other command of the script`,
+    { skip: bash.skip },
+    async (context) => {
+      // Act
+      const run = await stopAt(
+        context,
+        bash.path,
+        [
+          '#!/bin/bash',
+          'part() {',
+          '  echo row',
+          '}',
+          "trap '' TERM",
+          '( part )',
+          'echo after',
+        ],
+        3,
+      )
+
+      // Assert
+      assert.equal(run.stdout, '')
+      assert.equal(run.exitCode, 143)
+      assert.equal(run.wasKilled, false)
+    },
+  )
+
+  // Its handler is all the cleanup such a script has.
+  for (const { where, line } of [
+    { where: 'in its own shell', line: 8 },
+    { where: 'in a subshell', line: 3 },
+  ])
+    test(
+      `${bash.label}: Stop ${where} runs the SIGTERM handler of a script without an EXIT trap, and nothing behind it`,
+      { skip: bash.skip },
+      async (context) => {
+        // Act
+        const run = await stopAt(
+          context,
+          bash.path,
+          [
+            '#!/bin/bash',
+            'part() {',
+            '  echo row',
+            '}',
+            'name=scratch; mkdir "$name"',
+            'trap \'folder=$(printf %s "$name"); "rm" -r "$folder"; echo "cleaned for $1"\' TERM',
+            'set -- ada',
+            'text=$(part)',
+            'echo after',
+          ],
+          line,
+        )
+
+        // Assert
+        assert.equal(run.left('scratch'), false)
+        assert.equal(run.stdout, 'cleaned for ada\n')
+        assert.equal(run.exitCode, 143)
+        assert.equal(run.wasKilled, false)
+      },
+    )
+
+  // Nobody can see it from outside, and to let the trap go on would let any command go on.
+  test(
+    `${bash.label}: Stop while a script with an EXIT trap runs says that nobody saw whether the trap was running`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const repository = await folderWith({
+        'run.sh': [
+          '#!/bin/bash',
+          "trap 'echo cleaned' EXIT",
+          'echo ready',
+          'sleep 30',
+          '',
+        ].join('\n'),
+      })
+      context.after(() => repository.dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+        async onPause(pause, _count, server) {
+          await pause.request('continue', { threadId: 1 })
+          await waitUntil(
+            () => server.paused === undefined,
+            'the script to run',
+          )
+          await delay(200)
+          return 'terminate'
+        },
+      })
+
+      // Assert
+      assert.equal(run.stdout, 'ready\ncleaned\n')
+      assert.equal(
+        run.console,
+        'Codebook could not see whether the EXIT trap of the script was already running when it was stopped. If it was, the rest of that trap did not run.\n',
+      )
+    },
+  )
+
+  // The word exit, or the first line in newer versions, tells that the trap has begun; SIGTERM ended the script in the middle of it.
+  test(
+    `${bash.label}: Stop while the EXIT trap runs lets it finish`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const repository = await folderWith({
+        'run.sh': [
+          '#!/bin/bash',
+          "trap 'echo begun; sleep 1; echo cleaned' EXIT",
+          'echo ready',
+          'exit 4',
+          '',
+        ].join('\n'),
+      })
+      context.after(() => repository.dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder: repository.folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [3] },
+        async onPause(pause) {
+          await pause.request('continue', { threadId: 1 })
+          await delay(400)
+          return 'terminate'
+        },
+      })
+
+      // Assert
+      assert.equal(run.stdout, 'ready\nbegun\ncleaned\n')
+      assert.equal(run.console, '')
     },
   )
 

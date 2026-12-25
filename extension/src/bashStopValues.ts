@@ -152,7 +152,9 @@ export class BashStopValues {
       },
       folder === undefined ? notSet('PWD') : this.shownText('PWD', folder),
       this.shownText('BASH_COMMAND', command),
-      this.shownText('BASH_SUBSHELL', String(subshell)),
+      subshell === undefined
+        ? notSet('BASH_SUBSHELL')
+        : this.shownText('BASH_SUBSHELL', subshell),
       ...this.place(),
     ]
   }
@@ -161,6 +163,7 @@ export class BashStopValues {
   private place(): ShownBashVariable[] {
     const { scriptName, frames, line } = this.shell.report
     const callLines = frames.slice(1).map((frame) => String(frame.line))
+    const names = frames.flatMap(({ name }) => name ?? [])
     return [
       this.shownText('$0', scriptName),
       this.shownList(
@@ -168,11 +171,8 @@ export class BashStopValues {
         frames.map(({ source }) => source),
       ),
       // Bash sets it only while a function runs, not in the commands of a sourced file.
-      this.isInFunction()
-        ? this.shownList(
-            'FUNCNAME',
-            frames.map(({ name }) => name),
-          )
+      this.isInFunction() && names.length > 0
+        ? this.shownList('FUNCNAME', names)
         : notSet('FUNCNAME'),
       // Nothing called the script itself.
       this.shownList('BASH_LINENO', [...callLines, '0']),
