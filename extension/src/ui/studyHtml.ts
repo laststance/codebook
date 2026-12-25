@@ -905,6 +905,24 @@ function studyClient(
         rowWidthPx: number
       }
     | undefined
+  /** Names the operation mark that has the keyboard, by its index in the row; nothing while the keyboard is elsewhere. @example focusedOperationMark() // => '2' */
+  const focusedOperationMark = (): string | null | undefined =>
+    document.activeElement?.getAttribute('data-operation-mark')
+  /**
+   * Gives the keyboard back to the operation mark that had it, so a rebuilt row does not drop the learner's place; called by {@link renderOperationRow} after it drew the row.
+   * @param row - The operation row.
+   * @param focusedIndex - {@link focusedOperationMark} as read before the row was drawn.
+   * @example keepOperationMarkFocus(element('operation-row'), '2')
+   */
+  const keepOperationMarkFocus = (
+    row: HTMLElement,
+    focusedIndex: string | null | undefined,
+  ): void => {
+    if (!focusedIndex || focusedOperationMark() === focusedIndex) return
+    row
+      .querySelector<HTMLElement>(`[data-operation-mark="${focusedIndex}"]`)
+      ?.focus({ preventScroll: true })
+  }
   /**
    * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on further lines, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.
    * @param recording - The browser replay's state.
@@ -941,24 +959,14 @@ function studyClient(
     }
     const { places, lineCount } = placeOperationMarks(marks, range, rowWidth)
     row.style.height = `${lineCount * options.operations.lineHeightPx}px`
-    const focusedIndex = document.activeElement?.getAttribute(
-      'data-operation-mark',
-    )
+    const focusedIndex = focusedOperationMark()
     replace(
       'operation-row',
       [marks, Math.round(rowWidth), [...places.values()]],
       () =>
         marks.map((mark) => createOperationMark(mark, places.get(mark.index))),
     )
-    // A rebuilt row must not drop the learner's keyboard place.
-    if (
-      focusedIndex &&
-      document.activeElement?.getAttribute('data-operation-mark') !==
-        focusedIndex
-    )
-      row
-        .querySelector<HTMLElement>(`[data-operation-mark="${focusedIndex}"]`)
-        ?.focus({ preventScroll: true })
+    keepOperationMarkFocus(row, focusedIndex)
     renderOperationCaption(recording, selectedHistoryGap)
     setDisabled('previous-operation', !operationStep('previous'))
     setDisabled('next-operation', !operationStep('next'))

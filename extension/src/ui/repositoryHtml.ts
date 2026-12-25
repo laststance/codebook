@@ -133,6 +133,20 @@ function repositoryClient(
   const readingAnchorControl = (): HTMLElement | null =>
     (focusedContentKey === contentKey ? keyboardControl() : undefined) ??
     document.getElementById(location ? location.focusId : '')
+  /** Reads the box of an article control that is drawn; {@link capture} and {@link restore} anchor a reading place to nothing else. @returns `undefined` for a missing or hidden control, and for one outside the article's sections. @example drawnArticleBounds(readingAnchorControl())?.top // => 120 */
+  const drawnArticleBounds = (
+    control: HTMLElement | null,
+  ): DOMRect | undefined => {
+    if (!control?.closest('[data-section]')) return undefined
+    const bounds = control.getBoundingClientRect()
+    return bounds.height > 0 && bounds.width > 0 ? bounds : undefined
+  }
+  /** Tells whether a box lies wholly inside the viewport; {@link capture} keeps only such a control as a return anchor. @example isWhollyInView(control.getBoundingClientRect()) // => false once the control scrolled above the top edge */
+  const isWhollyInView = (bounds: DOMRect): boolean =>
+    bounds.top >= 0 &&
+    bounds.bottom <= innerHeight &&
+    bounds.left >= 0 &&
+    bounds.right <= innerWidth
   /** Captures current reading geometry for {@link persist} and status reflow, including a Return target before its document first gains focus. @returns A section-relative pose and any visible control's current viewport anchor. @example const pose = capture() // => current reading position without taking focus */
   const capture = () => {
     if (!current?.selection) return undefined
@@ -147,18 +161,9 @@ function repositoryClient(
       top = section?.getBoundingClientRect().top ?? 0
     // A pending Return may have no current keyboard memory, or retain the reused title's earlier article memory.
     const readingControl = readingAnchorControl(),
-      bounds = readingControl?.getBoundingClientRect()
+      bounds = drawnArticleBounds(readingControl)
     // A visible article control is a stable return anchor even when adjacent recovery text changes the section height.
-    const visibleFocus =
-      readingControl?.id &&
-      readingControl.closest('[data-section]') &&
-      bounds &&
-      bounds.height > 0 &&
-      bounds.width > 0 &&
-      bounds.top >= 0 &&
-      bounds.bottom <= innerHeight &&
-      bounds.left >= 0 &&
-      bounds.right <= innerWidth
+    const visibleFocus = readingControl?.id && bounds && isWhollyInView(bounds)
     return {
       sectionIndex,
       fraction: section
@@ -209,16 +214,9 @@ function repositoryClient(
           section.offsetHeight * target.fraction,
       )
     const focusId = target.focusId,
-      focused = element(focusId),
-      bounds = focused?.getBoundingClientRect()
+      bounds = drawnArticleBounds(element(focusId))
     // Restore only an existing article anchor; old positions and hidden/missing targets keep the section-relative fallback.
-    if (
-      target.focusViewportFraction !== undefined &&
-      focused?.closest('[data-section]') &&
-      bounds &&
-      bounds.height > 0 &&
-      bounds.width > 0
-    ) {
+    if (target.focusViewportFraction !== undefined && bounds) {
       const offset = Math.min(
         innerHeight * target.focusViewportFraction,
         Math.max(0, innerHeight - bounds.height),

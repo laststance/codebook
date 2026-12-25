@@ -20,9 +20,11 @@ const SCRIPT_SAVE_KIND: StructuredSaveKind = {
   stateOf: (record) => record.nodeScript,
   stopCounts(record) {
     const view = record.nodeScript?.run?.view()
+    // Before the run exists no stop is declared or reached.
+    if (!view) return { reached: 0, declared: 0 }
     return {
-      reached: new Set(view?.stopsReached ?? []).size,
-      declared: view?.stops.length ?? 0,
+      reached: new Set(view.stopsReached).size,
+      declared: view.stops.length,
     }
   },
   outcomeRecorded: (record) => record.nodeScript?.run?.view().end !== undefined,

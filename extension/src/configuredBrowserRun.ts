@@ -1271,7 +1271,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /** Supplies the exact Next lock only while this configured app is still running; status can recheck other prerequisites. @example run.ownsDevelopmentLock() // { dev, ino } */
   ownsDevelopmentLock(): DevelopmentLockIdentity | undefined {
-    return !this.cleaning && !this.cleaned && this.app?.isRunning()
+    // Cleanup never ends the cleaning state, so a cleaned run is still a cleaning one.
+    return !this.cleaning && this.app?.isRunning()
       ? this.ownedDevelopmentLock
       : undefined
   }

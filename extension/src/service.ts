@@ -3254,6 +3254,34 @@ export class StudyService {
   }
 
   /**
+   * Builds the refusal of an action that is not the one the run expects next; called by {@link StudyService.action}, which sends nothing then.
+   * @param record - The run the action was meant for.
+   * @param expected - The run's next action, or `undefined` when it offers none.
+   * @param received - The action the request named.
+   * @returns The `BUSY` error, which names the expected action and says that nothing was sent.
+   * @example throw this.mismatchedActionError(record, record.runtime.view().nextAction, input.action)
+   */
+  private mismatchedActionError(
+    record: StudyRecord,
+    expected: string | undefined,
+    received: string,
+  ): StudyError {
+    return new StudyError(
+      'BUSY',
+      `Expected ${expected ?? 'no further action'}, received ${received}. Do not retry this request; send the expected action.`,
+      `Read ${this.uri(record.id)} for current nextActions; nothing was dispatched.`,
+      `Do not retry this request. ${expected ? `Send the expected action ${expected} with a new key.` : 'The run offers no further action.'} Nothing was sent.`,
+      undefined,
+      {
+        reason: 'action-mismatch',
+        expected: expected ?? null,
+        sent: 'not-sent',
+        runUri: this.uri(record.id),
+      },
+    )
+  }
+
+  /**
    * Admits the next fixed action while replaying every original receipt across later steps and cleanup.
    * @param options - `learnerSecret`: the value the learner typed for an ask-learner operation, which {@link StudyService.sendOperation} asked for before this call.
    * @example service.action({...run, key:'operation', action:'repository-click'})
@@ -3287,19 +3315,7 @@ export class StudyService {
       )
     const nextAction = record.runtime.view().nextAction
     if (nextAction !== input.action)
-      throw new StudyError(
-        'BUSY',
-        `Expected ${nextAction ?? 'no further action'}, received ${input.action}. Do not retry this request; send the expected action.`,
-        `Read ${this.uri(record.id)} for current nextActions; nothing was dispatched.`,
-        `Do not retry this request. ${nextAction ? `Send the expected action ${nextAction} with a new key.` : 'The run offers no further action.'} Nothing was sent.`,
-        undefined,
-        {
-          reason: 'action-mismatch',
-          expected: nextAction ?? null,
-          sent: 'not-sent',
-          runUri: this.uri(record.id),
-        },
-      )
+      throw this.mismatchedActionError(record, nextAction, input.action)
     let operation: ReturnType<StudyRuntime['action']>
     try {
       operation = record.runtime.action(input.key, input.action, options)
@@ -6103,7 +6119,7 @@ export class StudyService {
           // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
           ...pauseLabelOf(snapshot),
           // A live field of a Pages pause only (never saved in a study): the data function the pause is inside.
-          ...(runtime?.dataFunctions?.[snapshot.id]
+          ...(runtime.dataFunctions?.[snapshot.id]
             ? { dataFunction: runtime.dataFunctions[snapshot.id] }
             : {}),
           // Present only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
@@ -10093,13 +10109,15 @@ export class StudyService {
   }
 
   /**
-   * Seals a node-server run's history once the run ended, through the one seal every ending joins: the server was stopped (learner, chat, Save or dispose), exited by itself, or failed. A history that cannot be sealed is abandoned with its cause and never fails the stop.
-   * @param record - The node-server run whose server was released.
-   * @example await this.sealNodeServerHistory(record)
+   * Reads how a node-server run's process ended from its last `node-server.closed` event; called by {@link StudyService.sealNodeServerHistory}.
+   * @param record - The node-server run.
+   * @returns The exit code and the signal the event carries; each is `undefined` when the event is missing or carries another type.
+   * @example this.recordedServerExit(record) // => { exitCode: 0, signal: undefined }
    */
-  private async sealNodeServerHistory(record: StudyRecord): Promise<void> {
-    const history = record.nodeServer?.history
-    if (!history) return
+  private recordedServerExit(record: StudyRecord): {
+    exitCode: number | undefined
+    signal: string | undefined
+  } {
     const closed = [...(record.nodeEvents ?? [])]
       .reverse()
       .find((event) => event.type === 'node-server.closed')
@@ -10107,18 +10125,28 @@ export class StudyService {
       closed?.detail && typeof closed.detail === 'object'
         ? (closed.detail as { exitCode?: unknown; signal?: unknown })
         : undefined
+    return {
+      exitCode:
+        typeof detail?.exitCode === 'number' ? detail.exitCode : undefined,
+      signal: typeof detail?.signal === 'string' ? detail.signal : undefined,
+    }
+  }
+
+  /**
+   * Seals a node-server run's history once the run ended, through the one seal every ending joins: the server was stopped (learner, chat, Save or dispose), exited by itself, or failed. A history that cannot be sealed is abandoned with its cause and never fails the stop.
+   * @param record - The node-server run whose server was released.
+   * @example await this.sealNodeServerHistory(record)
+   */
+  private async sealNodeServerHistory(record: StudyRecord): Promise<void> {
+    const history = record.nodeServer?.history
+    if (!history) return
     const view = record.nodeServer?.run?.view()
     await history.seal(
       describeNodeServerEnd({
         // The run's own failure, or the service's own terminal cause (the deadline), names a failure; a clean stop never borrows an earlier release failure from `record.error`.
         failureCode:
           view?.runFailure?.code ?? record.nodeServer?.terminalFailure?.code,
-        exit: {
-          exitCode:
-            typeof detail?.exitCode === 'number' ? detail.exitCode : undefined,
-          signal:
-            typeof detail?.signal === 'string' ? detail.signal : undefined,
-        },
+        exit: this.recordedServerExit(record),
         // The end carries the time of the stop on the run's clock, not the last entry's.
         elapsedMs: record.nodeServer?.run?.elapsedSinceLaunchMs() ?? 0,
       }),

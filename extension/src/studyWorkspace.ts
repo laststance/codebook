@@ -7378,8 +7378,7 @@ export class StudyWorkspace {
             if (
               this.contextPanel !== panel ||
               !panel.visible ||
-              !(input instanceof vscode.TabInputWebview) ||
-              !isCodebookPaneViewType(input.viewType, 'codebook.studyContext')
+              !this.isCodebookPaneInput(input, 'codebook.studyContext')
             )
               return false
             if (
@@ -14228,6 +14227,18 @@ export class StudyWorkspace {
       })
   }
 
+  /** Ends the loading state that a refused or failed browser choice set while a test replay stayed selected; an opening replay ends its own. Called by {@link renderSelection}, which does no source work for a held test replay. @example this.endLoadingLeftByBrowserChoice() */
+  private endLoadingLeftByBrowserChoice(): void {
+    if (
+      !this.loading ||
+      this.pendingNodeHistory !== undefined ||
+      this.hostOpeningTestReplay
+    )
+      return
+    this.loading = false
+    this.publish()
+  }
+
   /**
    * Shows the selected captured source in its native tab and commits source, application and context together; entry, selection, the reader's refresh, playback and the pane's Source and Retry controls call it.
    *
@@ -14268,15 +14279,7 @@ export class StudyWorkspace {
       return Promise.resolve()
     // A selected or opening test replay does no source work for the Study's own selection: no article tab and no captured-source warning beside the replay's slot (F156, D32).
     if (this.testReplayHoldsComposition()) {
-      // A shown replay that a refused or failed browser choice left selected ends the loading state that choice set; an opening replay ends its own.
-      if (
-        this.loading &&
-        this.pendingNodeHistory === undefined &&
-        !this.hostOpeningTestReplay
-      ) {
-        this.loading = false
-        this.publish()
-      }
+      this.endLoadingLeftByBrowserChoice()
       return Promise.resolve()
     }
     // An explicit source request revokes pending chat returns before source I/O can yield.
@@ -25595,6 +25598,41 @@ export class StudyWorkspace {
     )
   }
 
+  /**
+   * Reads the source text a sealed Node history holds for one stop; called by {@link provideSource} for a `node-history` address.
+   * @param pathSegments - The address's path: `node-history`, the study id, the stop's sequence and the hash of its source.
+   * @returns The recorded text whose hash the address, the stop and the text itself agree on.
+   * @throws When the address is malformed, or its history, stop or matching source is gone.
+   * @example await this.readRecordedNodeSource(['node-history', studyId, '12', hash]) // => 'export function add(…'
+   */
+  private async readRecordedNodeSource(
+    pathSegments: string[],
+  ): Promise<string> {
+    const [, studyIdText, sequenceText, expectedHash] = pathSegments,
+      studyId = studyIdSchema.parse(studyIdText)
+    const sequence = z.number().int().positive().parse(Number(sequenceText))
+    const history = await this.nodeHistoryStore?.read(studyId)
+    const stop = history?.entries.find(
+      (entry) => entry.type === 'stop' && entry.sequence === sequence,
+    )
+    if (!stop || stop.type !== 'stop')
+      throw new Error(
+        'This captured Node source revision is unavailable or no longer matches its sealed history.',
+      )
+    const source = stop.debuggerSnapshot.frames[0]?.source
+    if (
+      !source ||
+      source.name !== stop.source.path ||
+      source.hash !== expectedHash ||
+      source.hash !== stop.source.hash ||
+      sha256(source.text) !== source.hash
+    )
+      throw new Error(
+        'This captured Node source revision is unavailable or no longer matches its sealed history.',
+      )
+    return source.text
+  }
+
   /** Resolves this workspace's immutable captured sources after reload and currently cached opaque source views for the native provider. @example await this.provideSource(uri) */
   private async provideSource(uri: vscode.Uri): Promise<string> {
     await this.initialize()
@@ -25617,31 +25655,8 @@ export class StudyWorkspace {
         'This captured source view is unavailable. Open the selected captured source again.',
       )
     const pathSegments = uri.path.split('/').filter(Boolean)
-    if (pathSegments[0] === 'node-history') {
-      const [, studyIdText, sequenceText, expectedHash] = pathSegments,
-        studyId = studyIdSchema.parse(studyIdText)
-      const sequence = z.number().int().positive().parse(Number(sequenceText))
-      const history = await this.nodeHistoryStore?.read(studyId)
-      const stop = history?.entries.find(
-        (entry) => entry.type === 'stop' && entry.sequence === sequence,
-      )
-      if (!stop || stop.type !== 'stop')
-        throw new Error(
-          'This captured Node source revision is unavailable or no longer matches its sealed history.',
-        )
-      const source = stop.debuggerSnapshot.frames[0]?.source
-      if (
-        !source ||
-        source.name !== stop.source.path ||
-        source.hash !== expectedHash ||
-        source.hash !== stop.source.hash ||
-        sha256(source.text) !== source.hash
-      )
-        throw new Error(
-          'This captured Node source revision is unavailable or no longer matches its sealed history.',
-        )
-      return source.text
-    }
+    if (pathSegments[0] === 'node-history')
+      return this.readRecordedNodeSource(pathSegments)
     const [studyId, itemText, hash] = pathSegments
     const itemId = learningItemSchema.parse(decodeURIComponent(itemText ?? ''))
     const study =

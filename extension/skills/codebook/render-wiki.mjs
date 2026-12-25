@@ -1720,6 +1720,8 @@ function isLocallyShadowed(scope, ident) {
 }
 /** Tells whether a flattened Rust `use` path imports a whole crate or module (`use x;`, `use x::self;`, `use x::prelude::*;`). Called by {@link rustUseImportOf}. */
 const isWholeRustUse = rest => rest.length === 0 || rest.at(-1) === '*' || (rest.length === 1 && rest[0] === 'self');
+/** Names the item a flattened Rust `use` path ends in, without a raw identifier's `r#`; for a trailing `self` it is the module before it. Called by {@link rustUseImportOf}. */
+const rustUseLeafOf = rest => (rest.at(-1) === 'self' ? rest.at(-2) : rest.at(-1))?.replace(/^r#/, '') ?? '';
 /** Converts one flattened Rust `use` entry into a workspace import record, or undefined when locally shadowed in Rust 2018+, not a dependency crate, or importing only an uppercase constant. Called by {@link rustUseImportsOf}. */
 function rustUseImportOf(entry, scope, path, owner, cratesByIdent) {
   const first = entry.segments[0]?.replace(/^r#/, '');
@@ -1729,7 +1731,7 @@ function rustUseImportOf(entry, scope, path, owner, cratesByIdent) {
   const { target, alias } = bound;
   const rest = entry.segments.slice(1);
   if (isWholeRustUse(rest)) return { path, owner, target, alias };
-  const leaf = (rest.at(-1) === 'self' ? rest.at(-2) : rest.at(-1))?.replace(/^r#/, '') ?? '';
+  const leaf = rustUseLeafOf(rest);
   return isUsableImportName(leaf) ? { path, owner, target, alias, name: leaf } : undefined;
 }
 /** Extracts workspace crate imports from Rust `use …;` statements, respecting Rust 2018+ local shadowing on relative paths and always honoring leading `::`. Called by {@link rustImportsOf}. */

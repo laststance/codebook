@@ -90,10 +90,11 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     input.leavingPosition === undefined
       ? undefined
       : model.events[input.leavingPosition]
-  const shownFrame =
-    input.shownFrame?.sequence === selected?.sequence
+  // Both stay absent without a frame loaded for the selected event.
+  const { src, damaged }: Pick<ExtensionShownFrame, 'src' | 'damaged'> =
+    (input.shownFrame?.sequence === selected?.sequence
       ? input.shownFrame
-      : undefined
+      : undefined) ?? {}
   const key = JSON.stringify([
     model.studyId,
     model.events.length,
@@ -101,8 +102,8 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     selected?.sequence,
     input.opening,
     pendingEvent !== undefined,
-    shownFrame?.src?.length,
-    shownFrame?.damaged,
+    src?.length,
+    damaged,
   ])
   let memo = input.memo
   if (memo?.key !== key) {
@@ -114,8 +115,8 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
         generation,
         loading: input.opening,
         leaving: pendingEvent !== undefined,
-        src: shownFrame?.src,
-        damaged: shownFrame?.damaged,
+        src,
+        damaged,
       }),
     }
   }

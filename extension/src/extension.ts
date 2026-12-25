@@ -617,9 +617,10 @@ export function activate(
     },
     // The plain request, response and failure lines of a node-server run (D10); a disposed channel has nowhere to write.
     line: (line: NodeServerOutputLine): void => {
+      if (!output) return
       try {
-        if (line.level === 'error') output?.error(line.text)
-        else output?.info(line.text)
+        if (line.level === 'error') output.error(line.text)
+        else output.info(line.text)
       } catch {
         // The line is also in the run's events.
       }
@@ -1250,9 +1251,18 @@ export function activate(
     descriptorQueue = result.catch(() => {})
     return result
   }
+  /** Takes this window's MCP server registration out of Cursor, when there is one; called by {@link stop} and by the removal of the managed Cursor skill. @example unregisterCursorServer() // a second call does nothing */
+  const unregisterCursorServer = (): void => {
+    if (!registeredCursorServer) return
+    vscode.cursor?.mcp?.unregisterServer(registeredCursorServer)
+    registeredCursorServer = undefined
+  }
+  /** Waits for a start that is still under way, so that {@link stop} can end the server it brings; nothing after a failed start or without one. @example const target = running ?? (await settledStart()) */
+  const settledStart = (): Promise<typeof running> | undefined =>
+    starting?.catch(() => undefined)
   const stop = async (): Promise<void> => {
     const attempt = (stopping ??= (async () => {
-      const target = running ?? (await starting?.catch(() => undefined))
+      const target = running ?? (await settledStart())
       if (!target) return
       hasStoppedServer = true
       let finalizationError: unknown
@@ -1269,10 +1279,7 @@ export function activate(
       } catch (error) {
         finalizationError ??= error
       }
-      if (registeredCursorServer) {
-        vscode.cursor?.mcp?.unregisterServer(registeredCursorServer)
-        registeredCursorServer = undefined
-      }
+      unregisterCursorServer()
       // This unique descriptor belongs only to the stopped instance, never to another window; queued after any rewrite of it, and the instance counts as stopped inside the queue.
       await inDescriptorQueue(async () => {
         await unlink(target.descriptorPath).catch((error) => {
@@ -6179,10 +6186,7 @@ export function activate(
             )
           ).status
           await writeSavedSetup(() => undefined)
-          if (registeredCursorServer) {
-            vscode.cursor?.mcp?.unregisterServer(registeredCursorServer)
-            registeredCursorServer = undefined
-          }
+          unregisterCursorServer()
           try {
             if ('refusal' in catalogCapture) throw catalogCapture.refusal
             // Without a config of Codebook's own nothing is retired, and the notice says why.

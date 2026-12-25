@@ -1330,11 +1330,7 @@ export class ReplayOpening {
       this.host.nodeHistoryPlaybackController?.dispose()
       this.host.replayDebuggers.current?.invalidate()
       this.host.selectedNodeHistoryRequest++
-      // The reading of another replay is not kept: only the shown replay's is.
-      if (
-        this.host.selectedNodeHistory?.header.studyId !== history.header.studyId
-      )
-        this.host.nodeOutputReadings.clear()
+      this.forgetOtherOutputReadings(history.header.studyId)
       this.host.selectedNodeHistory = history
       this.host.selectedServerReplay = serverReplay
       this.host.selectedExtensionReplay = extensionReplay
@@ -1432,6 +1428,12 @@ export class ReplayOpening {
         this.host.publish()
       }
     }
+  }
+
+  /** Forgets where the learner read another replay's output: only the shown replay's reading is kept. Called by {@link openNodeHistory} before it selects the opened history. @example this.forgetOtherOutputReadings(history.header.studyId) */
+  private forgetOtherOutputReadings(studyId: string): void {
+    if (this.host.selectedNodeHistory?.header.studyId !== studyId)
+      this.host.nodeOutputReadings.clear()
   }
 
   /**
