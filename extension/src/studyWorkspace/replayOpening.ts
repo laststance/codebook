@@ -1018,7 +1018,9 @@ export class ReplayOpening {
     await this.host.closeSlotTabsAwaitingArea()
     // A Close, a Return or a newer entry during the slot close owns the reader now: this entry asks nothing more (Cycle 0052 task 35).
     if (entry !== this.host.replayEntryRequest) return false
-    if (!(await this.closeBrowserReplayForTestReplay(entry, overtaken)))
+    if (
+      !(await this.closeBrowserReplayForTestReplay(profile, entry, overtaken))
+    )
       return false
     if (entry !== this.host.replayEntryRequest) return false
     try {
@@ -1050,19 +1052,21 @@ export class ReplayOpening {
    * Answers a test replay entry made during a browser replay: one replay shows at a time, so the learner is told so and may close the browser replay first (DS10); called by {@link enterCompositionForEntry}.
    * The notice is not modal: the browser replay it names is closed only while it is still the one shown and the entry is still the latest, so an answer never closes a replay opened after the notice.
    * The entry stops waiting for the answer once a newer entry, a Return or a Close overtakes it, so an unanswered notice never holds the next entry's turn; the notice stays on screen, and its later answer closes nothing (Cycle 0052 task 11).
+   * @param profile - The replay's profile, which gives the notice its word.
    * @param entry - The entry's ticket ({@link replayEntryRequest}).
    * @param overtaken - Aborts when the ticket is superseded ({@link replayEntryCancellation}).
    * @returns `true` when no browser replay is open, or the learner closed the one named; `false` when it stays open or another replay or entry took over.
-   * @example if (!(await this.closeBrowserReplayForTestReplay(entry, overtaken))) return false
+   * @example if (!(await this.closeBrowserReplayForTestReplay(profile, entry, overtaken))) return false
    */
   private async closeBrowserReplayForTestReplay(
+    profile: NodeHistoryProfile | undefined,
     entry: number,
     overtaken: AbortSignal,
   ): Promise<boolean> {
     if (!this.host.browserReplayShown()) return true
     const studyId = this.host.selection.studyId,
       revision = this.host.playback?.state().revision
-    const refusal = describeNodeLearningSave({ kind: 'open-refused' })
+    const refusal = describeNodeLearningSave({ kind: 'open-refused', profile })
     const action = await untilAborted(
       Promise.resolve(
         showPlainNotice(

@@ -171,6 +171,12 @@ test('opening a test replay during a browser replay is refused, and a failed ope
   })
 
   // Assert
+  // Every other replay by its own word.
+  assert.equal(
+    describeNodeLearningSave({ kind: 'open-refused', profile: 'bash-script' })
+      .text,
+    'Codebook shows one replay at a time. Close the browser replay to open this Bash script replay.',
+  )
   assert.deepEqual(refused, {
     text: 'Codebook shows one replay at a time. Close the browser replay to open this test replay.',
     actions: ['Close browser replay'],
