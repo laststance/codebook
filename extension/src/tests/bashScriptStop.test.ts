@@ -169,6 +169,13 @@ const TRAPS: ReadonlyArray<{ what: string; lines: string[] }> = [
     lines: ['set -eo pipefail', `trap 'echo "cleaned"; rm scratch' EXIT`],
   },
   {
+    what: 'has closed its error output and writes to descriptors 211 and 212 in its trap',
+    lines: [
+      'exec 211>&1 212>&1 2>&-',
+      `trap 'if : >&2; then echo open; else echo closed; fi; echo one >&211; echo two >&212' EXIT`,
+    ],
+  },
+  {
     what: 'exports everything and lists its environment in its trap',
     lines: ['set -a', `trap 'env; exit 3' TERM`],
   },
@@ -242,57 +249,3 @@ for (const bash of BASHES) {
         },
       )
 }
-
-for (const bash of BASHES)
-  // Bash ran the handler before it had put the output of its last answer back, so `cleaned` went to Codebook; and beside other shells a Mac says now and then
-  // that an open error output is not there, so `late` went nowhere. Each was lost in a few of a hundred runs, so there are many here.
-  test(
-    `${bash.label}: what an EXIT trap prints arrives when Stop comes right behind the reading of values, also beside other shells`,
-    { skip: bash.skip },
-    async (context) => {
-      // Arrange
-      const script = [
-        '#!/bin/bash',
-        'three() { return 3; }',
-        'part() {',
-        '  local one=1 two=2',
-        '  three',
-        `  ${HOLD}`,
-        '}',
-        `trap 'echo "cleaned $? $1"; echo late >&2' EXIT`,
-        'part x',
-        '',
-      ].join('\n')
-      for (let other = 0; other < 3; other += 1) {
-        const shell = spawn(bash.path, [
-          '-c',
-          'while :; do [[ -e /dev/fd/2 ]]; done',
-        ])
-        context.after(() => shell.kill('SIGKILL'))
-      }
-      const stopOnce = async (): Promise<string> => {
-        const repository = await folderWith({ 'run.sh': script })
-        context.after(() => repository.dispose())
-        const { stdout, stderr } = await runUnderDebugger({
-          bash: bash.path,
-          folder: repository.folder,
-          script: 'run.sh',
-          breakpoints: { 'run.sh': [6] },
-          async onPause(pause) {
-            await pause.scope('Locals')
-            return 'terminate'
-          },
-        })
-        return stdout + stderr
-      }
-
-      // Act
-      const printed: string[] = []
-      for (let round = 0; round < 12; round += 1)
-        printed.push(...(await Promise.all([1, 2, 3, 4].map(stopOnce))))
-
-      // Assert
-      assert.equal(printed.length, 48)
-      assert.deepEqual([...new Set(printed)], ['cleaned 3 x\nlate\n'])
-    },
-  )

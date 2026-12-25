@@ -32,6 +32,7 @@ import {
   BashFieldReader,
   type BashStepKind,
   type BashStopReport,
+  LET_GO,
   PausedBashShell,
   readBashFileReport,
   readBashStopReport,
@@ -128,9 +129,6 @@ const NOT_SERVED: Readonly<Record<string, string>> = {
 /** Exported names that Bash itself sets at its start. */
 const SET_BY_BASH = /^(?:(?:OLD)?PWD|SHLVL|_)?$/
 
-/** How a shell is let go once the end was asked for: it has no line to stop on any more. */
-const LET_GO = 'go |/\n'
-
 /** What the Debug Console says when the script is stopped. */
 const ENDS_AS_KILLED =
   'Codebook sent SIGTERM to the script and to everything it started, as "kill" does, and its debugger lets go of it. How the script cleans up, and whether it goes on, is up to its own traps; what is left after 5 seconds is killed.'
@@ -195,6 +193,12 @@ export class BashDebugServer implements SpawnedLldbProcess {
   private isStarting = false
   /** Whether the end was asked for; no shell pauses or goes on from then on. */
   private isEnding = false
+  /** Stands before the promise that sets it, or its own empty start would take the function away again. */
+  private releaseLeft?: () => void
+  /** Settles when the shells that left their pause for the signal may go on. */
+  private readonly isReleased = new Promise<void>((resolve) => {
+    this.releaseLeft = resolve
+  })
   private hasEnded = false
 
   constructor(private readonly target: BashDebugTarget) {}
@@ -492,6 +496,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     if (kind === 'hello') await this.welcome(socket, fields)
     else if (kind === 'file') await this.takeFile(socket, fields)
     else if (kind === 'command') await this.takeCommand(socket, fields)
+    else if (kind === 'left') await this.takeLeft(socket)
     else await this.takeStop(socket, fields)
   }
 
@@ -505,6 +510,12 @@ export class BashDebugServer implements SpawnedLldbProcess {
     const reading =
       command === undefined ? 'always' : bashCommandReading(command)
     socket.end(this.isEnding ? LET_GO : `${reading}/\n`)
+  }
+
+  /** A shell left its pause because the script is being ended, and waits here for the signal. A handler of the script may have it go on after that. */
+  private async takeLeft(socket: Socket): Promise<void> {
+    await this.isReleased
+    socket.end(LET_GO)
   }
 
   /** The first contact: Bash is there, and nothing of the script runs before it has the lines. */
@@ -581,7 +592,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   /** Takes back the pause of a shell that died at it; one that went on, or was told to end, is not in the list any more. */
   private dropShell(paused: PausedBash): void {
     const index = this.waitingShells.indexOf(paused)
-    if (index === -1 || this.hasEnded) return
+    if (index === -1 || this.isEnding || this.hasEnded) return
     const threadId = this.thread().id
     this.waitingShells.splice(index, 1)
     if (index > 0) return
@@ -726,15 +737,15 @@ export class BashDebugServer implements SpawnedLldbProcess {
   ): Promise<DebugProtocol.ContinueResponse['body']> {
     const paused = this.requirePause()
     // A key that repeats, or the learner beside the chat: a second request must not let the next shell go, whose pause nobody has seen.
-    if (paused === this.leaving) throw new Error(NOT_PAUSED)
+    if (paused === this.leaving || this.isEnding) throw new Error(NOT_PAUSED)
     this.leaving = paused
     const threadId = this.thread().id
     const lines = this.breakpoints?.lineTable() ?? '|'
     await this.letGo(paused.shell, lines, kind)
     const index = this.waitingShells.indexOf(paused)
-    if (index !== -1) this.waitingShells.splice(index, 1)
-    // It died meanwhile, and the editor has heard so.
-    else if (!this.isEnding) throw new Error(NOT_PAUSED)
+    // It died meanwhile, and the editor has heard so; or Stop came first, and the signal has to find it here.
+    if (index === -1 || this.isEnding) throw new Error(NOT_PAUSED)
+    this.waitingShells.splice(index, 1)
     if (!kind) await this.releaseSteps(lines)
     this.tellResumed(threadId)
     return { allThreadsContinued: false }
@@ -779,24 +790,17 @@ export class BashDebugServer implements SpawnedLldbProcess {
     script: BashScriptProcess,
     waiting: readonly PausedBashShell[],
   ): Promise<void> {
-    // The answer to an open question may keep a value of the script for a moment.
     const late = delay(BASH_QUESTION_WAIT_MS)
-    const isBack = (): Promise<unknown> =>
-      Promise.race([this.nextClosedConnection(), late])
-    for (const shell of waiting)
-      await Promise.race([shell.settle(isBack), late])
+    await Promise.race([
+      Promise.all(waiting.map((shell) => shell.leave())),
+      late,
+    ])
     if (script.askToEnd()) this.tellConsole(ENDS_AS_KILLED)
     this.waitingShells.length = 0
-    for (const shell of waiting) void shell.goOn('|')
-  }
-
-  /** Settles when the next connection that opens is closed again. */
-  private nextClosedConnection(): Promise<void> {
-    return new Promise((resolve) =>
-      this.listener?.once('connection', (socket) =>
-        socket.once('close', () => resolve()),
-      ),
-    )
+    // A line right behind the signal would have Bash finish its `read` first: a handler then finds the `$?` of that, not the script's.
+    await late
+    this.releaseLeft?.()
+    for (const shell of waiting) shell.release()
   }
 
   /** Writes one sentence of Codebook's own to the Debug Console. */

@@ -2722,7 +2722,7 @@ export const BASH_DEBUG_MIN_OPEN_FILES = 213
 export const BASH_FUNCTION_NAME_MAX_CHARS = 1_000
 /** How long a connection to the Bash debugger may take to name its run's secret. */
 export const BASH_DEBUG_GREETING_TIMEOUT_MS = 5_000
-/** How long a stop waits for a paused shell to answer what it was just asked. */
+/** How long a stop waits for a paused shell to answer what it was just asked; a shell that its traps let go on does so after this time. */
 export const BASH_QUESTION_WAIT_MS = 500
 /** How long after the learner or Codebook asked a script to end it is killed; its `EXIT` trap has that time. */
 export const BASH_END_DEADLINE_MS = 5_000

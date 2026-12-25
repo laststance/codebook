@@ -95,6 +95,9 @@ type BashNames = {
   arrays: ReadonlySet<string>
 }
 
+/** How a shell is let go once the end was asked for: it has no line to stop on any more. */
+export const LET_GO = 'go |/\n'
+
 /** The shell closed its connection, or sent more than the bound. */
 const SHELL_GONE = 'The paused shell went away.'
 
@@ -350,7 +353,7 @@ export class PausedBashShell {
   private lastQuestion: Promise<unknown> = Promise.resolve()
   private knownNames?: Promise<BashNames>
   private knownLocals?: Promise<string[] | undefined>
-  /** Whether the script is about to be ended: nothing is asked any more. */
+  /** Whether the script is being ended: nothing is asked any more, and no request lets the shell go on. */
   private isEnding = false
 
   constructor(
@@ -434,8 +437,8 @@ export class PausedBashShell {
     question: string,
     readAnswer: () => Promise<Answer>,
   ): Promise<Answer> {
-    if (this.isEnding) return Promise.reject(new Error(SHELL_GONE))
     const answer = this.lastQuestion.then(() => {
+      if (this.isEnding) throw new Error(SHELL_GONE)
       this.socket.write(`${question}/\n`)
       return readAnswer()
     })
@@ -454,13 +457,21 @@ export class PausedBashShell {
   }
 
   /**
-   * Waits until the shell has answered every question and stands where the script left it, so that a signal finds it there: what a handler prints in the middle of an answer would come to Codebook.
-   * @param isBack - Settles when the shell has closed the connection it opens for this alone.
+   * Has the shell leave this connection and wait on another one, where everything is as the script left it: in the middle of an answer a handler would print to Codebook, and could find a secret emptied.
+   * Only the open question is still answered. Called by {@link BashDebugServer} before it signals the script.
+   * @returns Settles when the connection is closed: Bash closes it last, and so does a shell that died.
    */
-  settle(isBack: () => Promise<unknown>): Promise<unknown> {
-    const settled = this.ask('ready', isBack)
+  async leave(): Promise<void> {
     this.isEnding = true
-    return settled
+    await this.lastQuestion
+    if (this.socket.writable) this.socket.write('leave/\n')
+    // The shell sends nothing more here.
+    await this.fields.next().catch(() => undefined)
+  }
+
+  /** Lets a shell go that did not leave in time; one that left is let go where it waits. */
+  release(): void {
+    if (this.socket.writable) this.socket.end(LET_GO)
   }
 
   /** Lets a step go on that cannot end at this command. */
@@ -470,6 +481,6 @@ export class PausedBashShell {
 
   private async answer(text: string): Promise<void> {
     await this.lastQuestion
-    this.socket.end(`${text}/\n`)
+    if (!this.isEnding) this.socket.end(`${text}/\n`)
   }
 }

@@ -38,11 +38,21 @@ __codebook_ask() {
 # and what a handler of the script finds there when a signal comes. connect() is tried again: a child that ends meanwhile interrupts it
 # (SIGCHLD). Its message goes nowhere, but what a handler writes goes where the script writes. Without an answer the debugger is lost.
 # Whether the script has closed its error output is tried, not asked: on a Mac [[ -e /dev/fd/2 ]] says no now and then while other shells run.
-__codebook_call='__codebook_met="" __codebook_command="" __codebook_try=0
-while [[ -z $__codebook_met ]] && ((__codebook_try++ < 50)); do
-  if builtin : 212>&2; then { __codebook_met=1; builtin eval "$__codebook_talk" 2>&212; } 212>&2 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :
-  else { __codebook_met=1; builtin eval "$__codebook_talk"; } 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port" || builtin :; fi
-done
+# A pause that ends because the script is to be ended (__codebook_left) waits for the signal behind the connection, where the output, $?, $_ and
+# the descriptors are the script's again. Closing it is the last thing Bash does before, so its end tells Codebook that the shell is there.
+# All this stands in the condition of the loop, because set -e ends no script there.
+__codebook_call='__codebook_met="" __codebook_command="" __codebook_try=0 __codebook_left=""
+until
+  if builtin : 212>&2; then __codebook_error=212; else __codebook_error=-; fi
+  {
+    __codebook_met=1
+    builtin eval "$__codebook_talk" 2>&"$__codebook_error"
+    case $__codebook_left in 1) __codebook_say_status "$__codebook_last" ;; esac
+  } 212>&"${__codebook_error/212/2}" 2>/dev/null 211<>"/dev/tcp/127.0.0.1/$__codebook_port"
+  case $__codebook_left in 1) builtin read -r -t 1000000 "__codebook_reply[0]" <&210 ;; esac
+  [[ -n $__codebook_met ]] || ((++__codebook_try > 49))
+do builtin :; done
+case $__codebook_left in 1) builtin set +a; __codebook_command=${__codebook_reply[0]%/}; \exec 210>&- ;; esac
 case $__codebook_command in
   "") __codebook_lost=1 __codebook_step=() __codebook_lines="|" ;;
   # "go |", without a line, is how Codebook lets go of the shell.
@@ -139,15 +149,11 @@ __codebook_mask() {
 # What the pause says and waits for. While it waits, the shell is as the script left it, because a handler of the script may run now: set -a is
 # on again if the script had it, no variable of the debugger is exported, and $? is what the last command gave (in Bash 5). The reply is an
 # element of an array, which Bash never hands to a program: a Stop's SIGTERM can come right behind it, while set -a is still on.
-# "ready" is answered by a connection that is closed again once all of this is so. Every other answer goes through the output of the shell, and a
-# handler that runs before Bash has put that back would print to Codebook.
+# "leave" comes before a Stop's signal: every answer goes through the output of the shell, and a handler that runs before Bash has put that back
+# would print to Codebook. The shell opens the connection it will wait on, and leaves this one ($__codebook_call); without one it stays here.
+# exec stands without "builtin", behind which it takes its redirections back.
 __codebook_pause='__codebook_report "$@"
-while case $__codebook_flags in *a*) builtin set -a ;; esac
-  case $__codebook_command in
-    ready) __codebook_say_status 210<>"/dev/tcp/127.0.0.1/$__codebook_port" ;;
-    *) __codebook_say_status ;;
-  esac
-  builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
+while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
   builtin set +a
   __codebook_command=${__codebook_reply[0]%/}
   case $__codebook_command in
@@ -158,12 +164,18 @@ while case $__codebook_flags in *a*) builtin set -a ;; esac
       __codebook_mask uncover
       builtin printf "\0%s\0" "$__codebook_is_masked" >&211 ;;
     names|get*|element*) __codebook_answer ;;
-    ready) ;;
+    leave)
+      if ! builtin declare -F exec >/dev/null && { \exec 210<>"/dev/tcp/127.0.0.1/$__codebook_port"; } 2>/dev/null; then
+        builtin printf "left\0%s\0" "$__codebook_secret" >&210
+        __codebook_left=1
+        builtin break
+      fi ;;
     *) builtin break ;;
   esac
 done
 builtin set +a
-__codebook_command=${__codebook_reply[0]%/}'
+__codebook_command=${__codebook_reply[0]%/}
+case $__codebook_left$__codebook_flags in 1*a*) builtin set -a ;; esac'
 __codebook_say_status() { builtin return "$__codebook_status"; }
 
 # Tells Codebook about the file Bash may just have read, before the next command of the script can change it: the name Bash gave the file, $1,
@@ -399,7 +411,8 @@ elif ((__codebook_depth > __codebook_reader)); then __codebook_tell_file "${BASH
 else __codebook_tell_file ""; fi
 [[ -z ${__codebook_step-} ]] || __codebook_find_step
 case $__codebook_ready$__codebook_lines in
-  *"|$__codebook_line|"*|[!0]*) __codebook_told=1 __codebook_talk=$__codebook_pause; builtin eval "$__codebook_call"; __codebook_go_on ;;
+  # The redirection gives 210 back to the script behind the pause.
+  *"|$__codebook_line|"*|[!0]*) __codebook_told=1 __codebook_talk=$__codebook_pause; builtin eval "$__codebook_call" 210>&-; __codebook_go_on ;;
 esac
 if [[ $__codebook_lines == "|" && -z ${__codebook_step-} ]]; then __codebook_read=never
 elif __codebook_can_read "$@"; then __codebook_read="*" __codebook_reader=$__codebook_depth
