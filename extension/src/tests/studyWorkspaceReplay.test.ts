@@ -312,8 +312,7 @@ test('saved replay reports a second viewport paint loss without advancing the sa
   // Arrange
   const harness = await recordedReaderHarness(true)
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     const viewport = harness.viewportInstances.find(
       (candidate) => candidate.mode === 'recording',
     )
@@ -424,8 +423,7 @@ test('a repeated recorded paint loss names each attempt’s renderer progress in
   // Arrange
   const harness = await recordedReaderHarness(true)
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     const viewport = harness.viewportInstances.find(
       (candidate) => candidate.mode === 'recording',
     )
@@ -508,8 +506,7 @@ test('a failed renderer re-handshake after a recorded paint loss keeps the first
   // Arrange
   const harness = await recordedReaderHarness(true)
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     const viewport = harness.viewportInstances.find(
       (candidate) => candidate.mode === 'recording',
     )
@@ -568,8 +565,7 @@ test('Pause during a late recorded image restores the previous source and preser
   // Arrange
   const harness = await recordedReaderHarness()
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     const delayed = harness.holdNextImage()
     // Act
     harness.controller.command({
@@ -1356,6 +1352,14 @@ test('configured recording seeks actual facts through the shared reader after ru
       studyId = record.recording.header.studyId
     // Act
     await harness.reader.openRecording(studyId)
+    await controller.settle()
+    // A recording opens at its first stop, so the moment before it is asked for.
+    controller.command({
+      action: 'seek',
+      studyId,
+      expectedRevision: controller.state().revision,
+      positionMs: 0,
+    })
     await controller.settle()
     const before = harness.reader.inspect().view!
     controller.command({
@@ -2643,10 +2647,9 @@ test(
   async () => {
     // Arrange
     const harness = await recordedReaderHarness(true, true)
+    await harness.openBeforeStop()
     const stuckDebugger = harness.holdHistoricalDebugPresentation(true)
     try {
-      await harness.reader.openRecording(harness.studyId)
-      await harness.controller.settle()
       harness.controller.command({
         action: 'seek',
         studyId: harness.studyId,

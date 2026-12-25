@@ -373,7 +373,7 @@ test('opening a recording while a live run is attached presents its saved frame'
       'normal',
     )
 
-    // Act: the open itself presents the opening moment, then one seek reaches the captured frame.
+    // Act: the open itself presents the stop, and a seek to it keeps it.
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
     const opened = harness.controller.state()
@@ -389,7 +389,7 @@ test('opening a recording while a live run is attached presents its saved frame'
     const state = harness.controller.state()
     assert.equal(opened.reason, undefined)
     assert.equal(opened.readiness, 'ready')
-    assert.equal(opened.presentedMs, 0)
+    assert.equal(opened.presentedMs, 100)
     assert.equal(state.reason, undefined)
     assert.equal(state.readiness, 'ready')
     assert.equal(state.presentedMs, 100)
@@ -618,8 +618,7 @@ test('pressing Recording after the historical session ended keeps the moment who
   const harness = await recordedReaderHarness(true, true)
   let releaseSave = (): void => {}
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     const storedBeforeSeek = (await harness.store.readPreference())?.positionMs
     releaseSave = harness.holdPositionSaves().release
     harness.controller.command({
@@ -655,14 +654,13 @@ test('pressing Recording after the historical session ended keeps the moment who
 
 // Value: protects=tests that hold one reader's position saves measuring only that reader; fails_when=the hold patches every recording store of the process, so another harness's saves wait as well, or a second hold replaces the first and its release leaves saves held; why_new=Cycle 0045 D-L9 (the hold patched the store's prototype and its restore was not re-entrant); seam=holdPositionSaves holds the saves of the store the reader owns
 test('holding position saves in one workspace harness does not hold the saves of another, and a second hold while one is active is refused', async () => {
-  // Arrange: two readers, each showing its own recording at the opening position.
+  // Arrange: two readers, each showing its own recording before its stop.
   const holding = await recordedReaderHarness(true, true),
     other = await recordedReaderHarness(true, true)
   let releaseSaves = (): void => {}
   try {
     for (const harness of [holding, other]) {
-      await harness.reader.openRecording(harness.studyId)
-      await harness.controller.settle()
+      await harness.openBeforeStop()
     }
 
     // Act: the first harness holds its saves and is asked to hold them again; then both readers confirm the moment at 100 ms.
@@ -1186,8 +1184,7 @@ test('a replay control refused for an outdated panel view is listed once and is 
   // Arrange
   const harness = await recordedReaderHarness(true, true)
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     harness.receivePlaybackPanel({
       type: 'playback',
       action: 'seek',

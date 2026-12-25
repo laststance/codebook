@@ -10203,6 +10203,23 @@ export async function recordedReaderHarness(
     png,
     controller: service.playbackController!,
     /**
+     * Opens the recording as the learner does and moves it before its stop, which a recording opens at by itself, for a scenario whose next seek reaches the stop.
+     * @param positionMs - Where the recording stands afterwards: at 0 ms it shows nothing yet, from 20 ms on its first frame.
+     * @example await harness.openBeforeStop() // presentedMs is 0
+     */
+    async openBeforeStop(positionMs = 0): Promise<void> {
+      const controller = service.playbackController!
+      await harness.reader.openRecording(studyId)
+      await controller.settle()
+      controller.command({
+        action: 'seek',
+        studyId,
+        expectedRevision: controller.state().revision,
+        positionMs,
+      })
+      await controller.settle()
+    },
+    /**
      * Holds every playback position save this harness's reader starts from now on behind a storage lock, as a slow disk does, until `release()`.
      * The hold is put on the recording store the reader owns, so the reader of another harness goes on saving.
      * @returns `release` lets the held saves write and restores normal saving; calling it again does nothing.

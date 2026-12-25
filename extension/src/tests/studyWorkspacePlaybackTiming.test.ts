@@ -19,11 +19,10 @@ test('a seek to a recorded stop writes one playback timing line that names every
     },
   }
   try {
-    await harness.reader.openRecording(harness.studyId)
-    await harness.controller.settle()
+    await harness.openBeforeStop()
     lines.length = 0
 
-    // Act: the recording opens before its stop (paused from 100 ms to 1,000 ms); the seek lands inside it.
+    // Act: the recording stands before its stop (paused from 100 ms to 1,000 ms); the seek lands inside it.
     harness.controller.command({
       action: 'seek',
       studyId: harness.studyId,

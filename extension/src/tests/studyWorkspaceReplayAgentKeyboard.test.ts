@@ -234,6 +234,15 @@ for (const host of ['VS Code', 'Cursor'] as const)
         expectedRevision: harness.controller.state().revision,
       })
       await harness.controller.settle()
+      // The replay is left before its stop, so no paused frame brings the recorded source in front of the Application pane.
+      harness.service.playback({
+        instanceId: harness.service.instanceId,
+        studyId: harness.studyId,
+        action: 'seek',
+        expectedRevision: harness.controller.state().revision,
+        positionMs: 50,
+      })
+      await harness.controller.settle()
       await harness.reader.close()
       harness.focusMutableDraft('login-form.tsx', 1)
       const state = harness.reader.presentationState(),
@@ -301,6 +310,15 @@ test('in Cursor beside its chat part, an agent’s Study selection that reopens 
       studyId: harness.studyId,
       action: 'open',
       expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+    // The replay is left before its stop, so no paused frame brings the recorded source in front of the Application pane.
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: harness.studyId,
+      action: 'seek',
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 50,
     })
     await harness.controller.settle()
     await harness.reader.close()

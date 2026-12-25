@@ -623,3 +623,23 @@ test('a study removed by hand stays removed after the library read the storage a
     await harness.close()
   }
 })
+
+// protects=a browser replay opened from the library starts at 0.00 s on an empty pane with "No application frame was received at this position." and no values, while every other replay starts at its first stop (seen natively).
+test('a browser replay opened for the first time stands at its first stop with its picture, source and values', async () => {
+  // Arrange: the picture came at 20 ms and the stop at 100 ms.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    // Act
+    await harness.reader.savedReplays.open(`browser:${harness.studyId}`)
+    await harness.controller.settle()
+
+    // Assert
+    const view = harness.reader.inspect().view!
+    assert.equal(view.recording?.presentedMs, 100)
+    assert.equal(harness.displayedImage(), harness.png.toString('base64'))
+    assert.equal(view.model.observation?.actionId, 'repository-click')
+    assert.equal(harness.historicalDebuggers.length, 1)
+  } finally {
+    await harness.close()
+  }
+})

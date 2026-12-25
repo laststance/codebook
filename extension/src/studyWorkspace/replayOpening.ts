@@ -101,6 +101,7 @@ import { firstVerifiedStopSequence } from '../utils/firstVerifiedStopSequence'
 import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { parseForeignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackController'
+import { openingPlaybackPosition } from '../utils/openingPlaybackPosition'
 import {
   presentRustBinHistory,
   presentSwiftTestHistory,
@@ -1945,8 +1946,7 @@ export class ReplayOpening {
     signal.throwIfAborted()
     let context: PlaybackData['context'],
       contextHash: string | undefined,
-      contextReason: string | undefined,
-      preferredPositionMs: number | undefined
+      contextReason: string | undefined
     try {
       const saved = await this.host.recordings!.readContext(studyId)
       context = saved.context
@@ -1982,13 +1982,11 @@ export class ReplayOpening {
       throw new Error(
         'Configured recording article context is unavailable. Reload its saved context.',
       )
-    try {
-      const saved = await this.host.recordings!.readPreference()
-      if (saved?.studyId === studyId) preferredPositionMs = saved.positionMs
-      this.host.errors.delete('playback-preference')
-    } catch (error) {
-      this.host.report('playback-preference', error)
-    }
+    const preferredPositionMs = await this.openingPositionMs(
+      origin,
+      index,
+      context?.study,
+    )
     signal.throwIfAborted()
     // A read that an entry's own reveal restarted (the reader was closed before the recording was read to its end) belongs to that entry, which arranges the recording's panes: opening the reader again from here would be refused by the presentation change that made the entry.
     if (
@@ -2003,6 +2001,34 @@ export class ReplayOpening {
     await this.host.ensureReplayViewport(signal)
     signal.throwIfAborted()
     return { index, context, contextHash, contextReason, preferredPositionMs }
+  }
+
+  /**
+   * Chooses where a loading recording opens, from the learner's saved place and what was recorded; asked by {@link loadPlayback}. A saved place that cannot be read is told in the reader and counts as none.
+   * @param origin - Who asked for the load.
+   * @param index - The recording's verified journal.
+   * @param study - Its saved study; `undefined` when that cannot be read.
+   * @returns
+   * - {@link openingPlaybackPosition}'s moment
+   * - For a Wiki visit the saved place alone: the visit goes on to the moment it cites at once, so no other stop is shown in between
+   * @example await this.openingPositionMs('reader', index, context?.study) // => 2_400, the first stop of a replay opened for the first time
+   */
+  private async openingPositionMs(
+    origin: LoadOrigin['origin'],
+    index: PlaybackData['index'],
+    study: NonNullable<PlaybackData['context']>['study'] | undefined,
+  ): Promise<number | undefined> {
+    let savedMs: number | undefined
+    try {
+      const saved = await this.host.recordings!.readPreference()
+      if (saved?.studyId === index.header.studyId) savedMs = saved.positionMs
+      this.host.errors.delete('playback-preference')
+    } catch (error) {
+      this.host.report('playback-preference', error)
+    }
+    return origin === 'repository'
+      ? savedMs
+      : openingPlaybackPosition(index, study?.observations, savedMs)
   }
 
   /**
