@@ -57,6 +57,7 @@ import {
 } from './utils/bunScriptEntryGate'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
+import { fileWriteStampOf } from './utils/fileWriteStampOf'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
@@ -189,6 +190,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Whether the window the run meant open belongs to the sign-in request, so a stop that arrives in it is the sign-in's. */
   private requestWindowIsSignIn = false
   private armed: ArmedStop[] = []
+  /** The write stamp of each declared stop's file as the debugger attached, when a held program has loaded none of them yet; a file that could not be read then has none. */
+  private readonly writeStampsAtAttach = new Map<string, string>()
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private handlers?: NodeServerDebuggerHandlers
   private entryReleased = false
@@ -1034,6 +1037,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       input.packageRoot,
       workspace,
     )
+    const stampsTaken = this.rememberWriteStamps()
     let started = false
     this.attachInFlight = true
     try {
@@ -1088,6 +1092,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       throw new Error(
         'The debugger attached to another process than the launched server.',
       )
+    // The run lets the program go on after the attach: its files must be stamped by then.
+    await stampsTaken
+  }
+
+  /** Remembers the write stamp of every declared stop's file for {@link savedAgainNotes}; started by {@link attach} and awaited before it ends. */
+  private async rememberWriteStamps(): Promise<void> {
+    for (const { file } of this.input.stops) {
+      const stamp = await fileWriteStampOf(file)
+      if (stamp !== undefined) this.writeStampsAtAttach.set(file, stamp)
+    }
   }
 
   /** Stops any sessions created while `startDebugging` was in flight and disposes deferred trackers if `release()` already ran. */
@@ -2266,6 +2280,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     assertCurrent()
     const sourceBytes = await readFile(target.file)
+    const savedAgain = await this.savedAgainNotes(target)
     assertCurrent()
     this.assertSourceIsCited(target, firstRead, sourceBytes)
     const snapshot = await captureReplayDebugSnapshot({
@@ -2297,6 +2312,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       snapshot.limitations.push(
         `Required fact ${fact} could not be read at this stop.`,
       )
+    snapshot.limitations.push(...savedAgain)
     return {
       path: target.path,
       line: frame.line,
@@ -2307,6 +2323,25 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       unavailable: inspected.unavailable,
       snapshot,
     }
+  }
+
+  /**
+   * Words the one thing the cited bytes cannot tell: that the stop's file was saved again after the attach, so the program may have loaded another text although the file holds the cited one now.
+   * Why a note and no refusal: an editor that saves an unchanged file moves the write time too, and the recorded source is then right. Called by {@link capture}, whose snapshot shows it under Recording limitations.
+   * @param target - The declared stop being captured.
+   * @returns The note, or nothing for a file that was not written since, or whose write time cannot be compared.
+   * @example await this.savedAgainNotes(target) // => [] while nobody saved the file during the run
+   */
+  private async savedAgainNotes(
+    target: NodeServerStopTarget,
+  ): Promise<string[]> {
+    const atAttach = this.writeStampsAtAttach.get(target.file)
+    if (atAttach === undefined) return []
+    const now = await fileWriteStampOf(target.file)
+    if (now === undefined || now === atAttach) return []
+    return [
+      `${target.path} was saved again while this run was under way. It holds the cited text now, but Codebook cannot tell whether the program loaded another text in between.`,
+    ]
   }
 
   /** Both reads of the stop's file must be the cited bytes, and the editor must hold no other text for a cited source. */
