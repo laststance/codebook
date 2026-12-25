@@ -638,8 +638,8 @@ test('a breakpoint on a line without a command says which line to use', async ()
   )
 })
 
-// The buttons stay in the editor's toolbar; without a sentence they would seem broken.
-test('a step at a pause is answered with what to do, and the script still goes on', async () => {
+// The button stays in the editor's toolbar; without a sentence it would seem broken.
+test('Pause and a command at a pause are answered with a sentence, and the script still goes on', async () => {
   // Arrange
   const answers: string[] = []
 
@@ -650,7 +650,7 @@ test('a step at a pause is answered with what to do, and the script still goes o
     script: 'function.sh',
     breakpoints: { 'function.sh': [5] },
     async onPause(pause) {
-      for (const command of ['next', 'pause', 'evaluate'])
+      for (const command of ['pause', 'evaluate'])
         await pause
           .request(command, { threadId: 1 })
           .catch((error: Error) => answers.push(error.message))
@@ -659,7 +659,6 @@ test('a step at a pause is answered with what to do, and the script still goes o
 
   // Assert
   assert.deepEqual(answers, [
-    'Codebook does not step through Bash yet. Set a breakpoint on the next line you want to see, then press Continue.',
     'Codebook cannot pause a Bash script between breakpoints. Stop the run, or wait for its next breakpoint.',
     "Codebook's Bash debugger does not answer evaluate.",
   ])

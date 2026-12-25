@@ -691,6 +691,58 @@ test('a stop is reached in a copy of the beginning of the cited file that anothe
   assert.equal(paused.captures[0]?.source.path, 'scripts/tool')
 })
 
+// A learner who steps on looks at the script themselves: the chat must not run on from under them, and their pauses are none of the stops the article asked for.
+test('a step from a declared stop is the learner’s pause, and one that reaches the next declared stop is that stop', async (context) => {
+  // Arrange
+  const { run, reaches, goesOn, fake, heard } = await bashScriptRun(context, {
+    files: {
+      tool: [
+        '#!/bin/bash',
+        'first=1',
+        'second=2',
+        'third=3',
+        'echo "$first$second$third"',
+        '',
+      ].join('\n'),
+    },
+    script: 'tool',
+    stops: [
+      { path: 'tool', line: 3, values: ['first'] },
+      { path: 'tool', line: 5, values: ['third'] },
+    ],
+  })
+  const stepOver = (seq: number): void =>
+    fake.activeAdapter()?.handleMessage({
+      seq,
+      type: 'request',
+      command: 'next',
+      arguments: { threadId: 1 },
+    })
+  await run.prepare()
+  await reaches('paused')
+
+  // Act
+  stepOver(900)
+  const stepped = await reaches('learner-paused')
+  stepOver(901)
+  const declared = await reaches('paused')
+  await goesOn()
+  const ended = await reaches('ended')
+
+  // Assert
+  assert.equal(stepped.heldPause?.reason, 'Paused for step.')
+  assert.equal(stepped.pause, undefined)
+  assert.equal(declared.pause?.stopIndex, 1)
+  assert.deepEqual(
+    heard.stops.map(({ capture }) => [capture.stopIndex, capture.source.line]),
+    [
+      [0, 3],
+      [1, 5],
+    ],
+  )
+  assert.deepEqual(ended.result, { exitCode: 0, expectedExitCode: 0 })
+})
+
 // A step or a hover must not take the pause away from the article's next step.
 test('a command in the Debug Console is refused and the declared pause stays Codebook’s', async (context) => {
   // Arrange

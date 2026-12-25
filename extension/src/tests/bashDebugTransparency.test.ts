@@ -112,6 +112,21 @@ const SCRIPTS: ReadonlyArray<{
     ],
   },
   {
+    what: 'keeps values of its own in LINENO and unsets FUNCNAME under set -u',
+    lines: [
+      'set -u',
+      'say() { echo "said $1"; }',
+      'say one',
+      'unset FUNCNAME',
+      'say two',
+      'unset LINENO',
+      'LINENO=third',
+      'say three',
+      'LINENO=12345678901',
+      'say four',
+    ],
+  },
+  {
     what: 'changes IFS to a slash, a digit, a bar, letters and nothing',
     lines: [
       'list="a b/c1d|e"',
@@ -354,7 +369,7 @@ const SCRIPTS: ReadonlyArray<{
 
 /** The scripts' own name for the shell differs in messages between versions, never between the two runs. */
 for (const bash of BASHES)
-  for (const { what, lines, files = {}, pauseMs = 0 } of SCRIPTS)
+  for (const { what, lines, files = {}, pauseMs = 0 } of SCRIPTS) {
     // A debugger that changes the result would explain a run the learner never gets; each of these changed one before.
     test(
       `${bash.label} gives the same output and exit code paused on every line of a script that ${what}`,
@@ -411,3 +426,39 @@ for (const bash of BASHES)
         assert.ok(debugged.stops.length > 2)
       },
     )
+
+    // The same for a learner who walks through the script: while a step is open, every command passes the debugger.
+    test(
+      `${bash.label} gives the same output and exit code stepped into at every command of a script that ${what}`,
+      { skip: bash.skip },
+      async () => {
+        // Arrange
+        const all = {
+          ...files,
+          'run.sh': ['#!/bin/bash', 'true', ...lines, ''].join('\n'),
+        }
+        const alone = await folderWith(all)
+        const paused = await folderWith(all)
+        const run = { bash: bash.path, script: 'run.sh' }
+
+        // Act
+        const plain = await runPlainly({ ...run, folder: alone.folder })
+        const debugged = await runUnderDebugger({
+          ...run,
+          folder: paused.folder,
+          breakpoints: { 'run.sh': [2] },
+          onPause: async () => 'stepIn',
+        })
+        await alone.dispose()
+        await paused.dispose()
+
+        // Assert
+        const sameFolder = (output: string): string =>
+          output.replaceAll(alone.folder, paused.folder)
+        assert.equal(debugged.stdout, sameFolder(plain.stdout))
+        assert.equal(debugged.stderr, sameFolder(plain.stderr))
+        assert.equal(debugged.exitCode, plain.exitCode)
+        assert.ok(debugged.stops.length > 2)
+      },
+    )
+  }

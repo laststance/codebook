@@ -11,6 +11,11 @@ case $- in *a*) builtin set +a; __codebook_exports=1; builtin export -n __codebo
 __codebook_port=$CODEBOOK_DEBUG_PORT __codebook_secret=$CODEBOOK_DEBUG_SECRET __codebook_command='' __codebook_end='' __codebook_met=''
 # The lines to stop on as "|3|7|", the numbers of the file reports of this shell and its parents, and what stands for "a file was just read".
 __codebook_lines='' __codebook_files='' __codebook_handlers='' __codebook_evals='' __codebook_read=never __codebook_at=(0 0 0) __codebook_newline=$'\n'
+# A step the learner asked for: how, its number, and the depth, the subshell and the process it began in; empty without one. __codebook_ready
+# is the number of the step that may end at the command about to run, or 0; __codebook_started says that this shell was started meanwhile.
+__codebook_step=() __codebook_ready=0 __codebook_started=0
+# Which process this shell is, and for which shell that was found out.
+__codebook_pid='' __codebook_pid_key=''
 # The command texts Codebook was asked about: they never read a file, may always read one, or do so by the value of a variable. What divides
 # them holds a part of the secret, so no text of the script can hold another one as a part of itself. The debugger's own subshells begin with
 # the one command that is known from the start.
@@ -34,7 +39,7 @@ __codebook_ask() {
 __codebook_report() {
   builtin local -i __codebook_n=0
   builtin local __codebook_argument
-  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "${BASH_SUBSHELL-0}" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
+  builtin printf 'stop\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$__codebook_secret" "$__codebook_files" "$__codebook_handlers" "$__codebook_evals" "$__codebook_ready" "$__codebook_started" "${BASH_SUBSHELL-0}" "$__codebook_status" "$__codebook_line" "$__codebook_text" >&211
   builtin printf '%s\0' "${#__codebook_pipe[@]}" "${__codebook_pipe[@]}" >&211
   builtin printf '%s\0' "$#" "$(($# < 256 ? $# : 256))" >&211
   # Not "${@:1:256}": Bash 3.2 joins that into one word when IFS holds no space.
@@ -42,11 +47,11 @@ __codebook_report() {
     ((__codebook_n++ < 256)) || builtin break
     builtin printf '%s\0' "$__codebook_argument" >&211
   done
-  # Index 0 is this function; the script's frames start at 1.
+  # Index 0 is this function; the script's frames start at 1. A script can unset FUNCNAME, but not the other two.
   __codebook_n=1
-  builtin printf '%s\0' "$((${#FUNCNAME[@]} - 1))" >&211
-  while ((__codebook_n < ${#FUNCNAME[@]})); do
-    builtin printf '%s\0' "${FUNCNAME[__codebook_n]}" "${BASH_SOURCE[__codebook_n]}" "${BASH_LINENO[__codebook_n - 1]}" >&211
+  builtin printf '%s\0' "$((${#BASH_SOURCE[@]} - 1))" >&211
+  while ((__codebook_n < ${#BASH_SOURCE[@]})); do
+    builtin printf '%s\0' "${FUNCNAME[__codebook_n]-}" "${BASH_SOURCE[__codebook_n]}" "${BASH_LINENO[__codebook_n - 1]}" >&211
     __codebook_n=__codebook_n+1
   done
   builtin printf '%s\0' "$0" "${PWD+set}" "${PWD-}" >&211
@@ -64,9 +69,19 @@ __codebook_serve() {
       'get '*) __codebook_command=${__codebook_command#get }; __codebook_get "${__codebook_command%% *}" "${__codebook_command##* }" ;;
       # The key stands before the name, because it may hold blanks.
       'element '*) __codebook_command=${__codebook_command#element }; __codebook_get "${__codebook_command##* }" e "${__codebook_command% *}" ;;
-      # No line may match while the locals are listed. The next go sets the lines again.
-      locals) __codebook_lines=''; builtin return 0 ;;
-      'go '*) __codebook_lines=${__codebook_command#go }; builtin return 1 ;;
+      # No line may match while the locals are listed, and no step may end there. The next answer sets both again.
+      locals) __codebook_lines='' __codebook_read=never __codebook_step=(); builtin return 0 ;;
+      'go '*) __codebook_step=() __codebook_lines=${__codebook_command#go }; builtin return 1 ;;
+      # The step goes on, because nothing could be shown at this command.
+      'again '*) __codebook_lines=${__codebook_command#again }; builtin return 1 ;;
+      # "step over 4 |3|7|": how, the number of the step, and the lines.
+      'step '*)
+        __codebook_find_pid
+        __codebook_command=${__codebook_command#step }
+        __codebook_step=("${__codebook_command%% *}" 0 "$__codebook_depth" "${BASH_SUBSHELL-0}" "$__codebook_pid")
+        __codebook_command=${__codebook_command#* }
+        __codebook_step[1]=${__codebook_command%% *} __codebook_lines=${__codebook_command#* }
+        builtin return 1 ;;
       end) __codebook_end=asked; builtin return 1 ;;
     esac
   done
@@ -331,6 +346,45 @@ __codebook_blank() {
   __codebook_each __codebook_empty_array "$(builtin compgen -A arrayvar)"
 }
 
+# Says in __codebook_pid which process this shell is. Bash 3.2 has no BASHPID, but a program can tell who started it. That costs a
+# process, so the answer is kept for as long as BASH_SUBSHELL and $! stay the same: a shell that another one starts begins with a new number in
+# one of them, that of a <( ... ) with its own in $!. The script's own shell needs no program before it starts something in the background.
+__codebook_find_pid() {
+  builtin local __codebook_background=''
+  case ${BASH_VERSINFO[0]} in 3) ;; *) __codebook_pid=${BASHPID-}; builtin return 0 ;; esac
+  # Under set -u even "${!-}" is an error of the script's shell while there is no such process.
+  case $- in
+    *u*) builtin set +u; __codebook_background=$!; builtin set -u ;;
+    *) __codebook_background=$! ;;
+  esac
+  __codebook_background="${BASH_SUBSHELL-unset} $__codebook_background"
+  case $__codebook_background in
+    '0 ') __codebook_pid=$$ ;;
+    unset*) __codebook_pid='' ;;
+    "$__codebook_pid_key") ;;
+    *) __codebook_pid='' ;;
+  esac
+  __codebook_pid_key=$__codebook_background
+  [[ -n $__codebook_pid ]] || __codebook_pid=$(builtin exec /bin/sh -c 'echo "$PPID"' 2>/dev/null) || builtin :
+}
+
+# Says in __codebook_ready whether the step can end at the command about to run: "into" at any one, "over" at none in a function that was
+# called meanwhile, "out" only behind the function or file it began in. The last two stay in their own shell: one that was started meanwhile
+# (a subshell, a part of a pipeline) forgets the step. BASH_SUBSHELL tells such a one apart, but not <( ... ) in Bash 3.2; the process does.
+__codebook_find_step() {
+  __codebook_started=1
+  if ((${BASH_SUBSHELL-0} == __codebook_step[3])); then
+    case ${__codebook_step[0]} in
+      over) ((__codebook_depth <= __codebook_step[2])) || builtin return 0 ;;
+      out) ((__codebook_depth < __codebook_step[2])) || builtin return 0 ;;
+    esac
+    __codebook_find_pid
+    [[ $__codebook_pid != "${__codebook_step[4]}" ]] || __codebook_started=0
+  fi
+  if [[ $__codebook_started == 1 && ${__codebook_step[0]} != into ]]; then __codebook_step=()
+  else __codebook_ready=${__codebook_step[1]}; fi
+}
+
 # Ends the script at line $1, because Codebook asked for it or does not answer: it never goes on unwatched. Its EXIT trap runs.
 # It stands outside the connection's redirections, so the EXIT trap writes where the script writes.
 __codebook_stop_script() {
@@ -359,17 +413,26 @@ __codebook_at[1]=${__codebook_at[0]} __codebook_at[2]=$__codebook_line __codeboo
 
 # set -a in the script marks what the texts assign; a program the script starts must not see it.
 __codebook_hide() {
-  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_seen __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_never __codebook_always __codebook_by_value
+  builtin export -n __codebook_status __codebook_last __codebook_line __codebook_text __codebook_pipe __codebook_met __codebook_try __codebook_codes __codebook_depth __codebook_read __codebook_seen __codebook_reader __codebook_end __codebook_command __codebook_lines __codebook_files __codebook_handlers __codebook_evals __codebook_ready __codebook_started __codebook_pid __codebook_pid_key __codebook_never __codebook_always __codebook_by_value
 }
 
 # What the trap does at a command it stops for. Its first command keeps what every later command changes.
 __codebook_work='__codebook_status=$? __codebook_last=$_ __codebook_line=${LINENO-} __codebook_text=${BASH_COMMAND-} __codebook_pipe=("${PIPESTATUS[@]}") __codebook_depth=${#BASH_SOURCE[@]}
+# A script may unset LINENO, or keep something of its own in it: no line is known then.
+case $__codebook_line in ""|*[!0-9]*|??????????*) __codebook_line=0 ;; esac
 # A file may have been read right before this command, which stands inside it or behind it.
-if [[ $__codebook_read == never ]]; then builtin :
+if [[ $__codebook_read != "*" ]]; then builtin :
 elif ((__codebook_depth > __codebook_reader)); then __codebook_tell_file "${BASH_SOURCE[0]}"
 else __codebook_tell_file ""; fi
-case $__codebook_end$__codebook_lines in "|"*"|$__codebook_line|"*|"|$__codebook_line|"*) builtin eval "$__codebook_pause" ;; esac
-if [[ -z $__codebook_end ]] && __codebook_can_read "$@"; then __codebook_read="*" __codebook_reader=$__codebook_depth; fi
+__codebook_ready=0 __codebook_started=0
+[[ -z ${__codebook_step-} ]] || __codebook_find_step
+case $__codebook_end$__codebook_lines in
+  "|"*"|$__codebook_line|"*|"|$__codebook_line|"*) builtin eval "$__codebook_pause" ;;
+  "|"*) [[ $__codebook_ready == 0 ]] || builtin eval "$__codebook_pause" ;;
+esac
+if [[ -z $__codebook_end ]] && __codebook_can_read "$@"; then __codebook_read="*" __codebook_reader=$__codebook_depth
+elif [[ -n ${__codebook_step-} ]]; then __codebook_read="?*"
+else __codebook_read=never; fi
 [[ -z $__codebook_end ]] || __codebook_stop_script "$__codebook_line"
 # The assignments that give PIPESTATUS back.
 __codebook_codes="0,PIPESTATUS[0]=${__codebook_pipe[0]}" __codebook_try=1
@@ -377,13 +440,13 @@ while ((__codebook_try < ${#__codebook_pipe[@]})); do
   __codebook_codes="$__codebook_codes,PIPESTATUS[$__codebook_try]=${__codebook_pipe[__codebook_try]}" __codebook_try=$((__codebook_try + 1))
 done
 # No line is left to stop on.
-[[ $__codebook_lines != "|" ]] || builtin trap - DEBUG
+[[ $__codebook_lines != "|" || -n ${__codebook_step-} ]] || builtin trap - DEBUG
 case $- in *a*) __codebook_hide ;; esac'
 
 # The trap's own text. Bash reads it anew before every command of the script, so it is short, and most commands end at its tests: a line to
-# stop on, a command that may read a file, or, right after such a command, any command. The command's first word tells: of plain characters
-# only, it is the name it says; else Codebook was asked about the text before, or is asked now. The tests are case, not [[ ]]: case leaves
-# $?, $_, PIPESTATUS and BASH_REMATCH as they were. The last commands give $_ and, before Bash 5, PIPESTATUS back to the script; Bash itself
+# stop on, a command that may read a file, or, right after such a command and during a step, any command. The command's first word tells: of
+# plain characters only, it is the name it says; else Codebook was asked about the text before, or is asked now. The tests are case, not
+# [[ ]]: case leaves $?, $_, PIPESTATUS and BASH_REMATCH as they were. The last commands give $_ and, before Bash 5, PIPESTATUS back to the script; Bash itself
 # gives $? back. PIPESTATUS keeps what the word of a case assigns to it; every other command would set it anew, and an arithmetic for would
 # leave LINENO wrong in Bash 3.2. The counters are an array, which set -a does not hand to other programs: [0] counts the commands in Bash
 # 3.2, [1] and [2] keep the number and the line of the last stop.

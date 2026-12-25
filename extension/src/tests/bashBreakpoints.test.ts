@@ -36,8 +36,11 @@ test('a report reads each file at most once, and none when no breakpoint can be 
       line: index === 15 ? 2 : 1,
     })),
     folder,
+    step: 0,
+    isStartedMeanwhile: false,
     scriptName: 'run.sh',
     trapHandlers: [],
+    exitHandler: undefined,
     mayRunHandlers: false,
     hasEvaluated: false,
   })

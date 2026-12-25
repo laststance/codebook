@@ -13,6 +13,8 @@ import {
 } from './bashBreakpoints'
 import { BASH_DEBUG_HELPER } from './bashDebugHelperPath'
 import { type BashProcessEnd, BashScriptProcess } from './bashScriptProcess'
+import type { BashStopDoubt } from './bashSourceReads'
+import { BashSteps } from './bashSteps'
 import { BashStopValues } from './bashStopValues'
 import { BashVariableTree } from './bashVariableTree'
 import {
@@ -23,6 +25,7 @@ import {
 import type { SpawnedLldbProcess } from './lldbDebugAdapter'
 import {
   BashFieldReader,
+  type BashStepKind,
   type BashStopReport,
   PausedBashShell,
   readBashFileReport,
@@ -67,13 +70,27 @@ export type BashDebugTarget = {
 /** The sealed `launch` arguments {@link InlineLldbDebugAdapter} forwards. */
 type LaunchArguments = { args: string[]; cwd: string; env: NodeJS.ProcessEnv }
 
-/** A shell that waits at one of the breakpoints. */
-type PausedBash = {
+/** Why a shell pauses: a breakpoint, or without one the learner's step ends there; with the stack. */
+type BashPause = {
+  readonly breakpointId?: number
+  readonly frames: LocatedBashFrame[]
+  /** Why each command that a step passed could not be shown for certain. */
+  readonly passed?: readonly BashStopDoubt[]
+}
+
+/** A shell that waits at a breakpoint or at the end of a step. */
+type PausedBash = BashPause & {
   readonly shell: PausedBashShell
   readonly values: BashStopValues
-  readonly breakpointId: number
-  readonly frames: LocatedBashFrame[]
 }
+
+/** The requests that let the paused shell go on. */
+const RESUMES: ReadonlySet<string> = new Set([
+  'continue',
+  'next',
+  'stepIn',
+  'stepOut',
+])
 
 /** What the editor may offer in a Bash session. */
 const CAPABILITIES: DebugProtocol.Capabilities = {
@@ -81,13 +98,8 @@ const CAPABILITIES: DebugProtocol.Capabilities = {
   supportsTerminateRequest: true,
 }
 
-/** Requests this debugger does not serve yet, each with what the learner can do. */
+/** Requests this debugger does not serve, each with what the learner can do. */
 const NOT_SERVED: Readonly<Record<string, string>> = {
-  next: 'Codebook does not step through Bash yet. Set a breakpoint on the next line you want to see, then press Continue.',
-  stepIn:
-    'Codebook does not step through Bash yet. Set a breakpoint inside the function, then press Continue.',
-  stepOut:
-    'Codebook does not step through Bash yet. Set a breakpoint after the call, then press Continue.',
   pause:
     'Codebook cannot pause a Bash script between breakpoints. Stop the run, or wait for its next breakpoint.',
 }
@@ -128,6 +140,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   > = []
   private readonly waitingShells: PausedBash[] = []
   private readonly openSockets = new Set<Socket>()
+  private readonly steps = new BashSteps()
   /** The breakpoints declined so far, by place; one that pauses later is taken out. */
   private readonly declined = new Map<string, BashDecline>()
   private lastSeq = 0
@@ -214,7 +227,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
   /** What has to follow an answer, never come before it. */
   private afterAnswer(command: string): void {
     if (command === 'initialize') this.sendEvent('initialized')
-    if (command === 'continue') this.publishPause()
+    if (RESUMES.has(command)) this.publishPause()
   }
 
   /** How each request the debugger serves is answered; the arguments are the ones the protocol names for it. */
@@ -232,7 +245,10 @@ export class BashDebugServer implements SpawnedLldbProcess {
     stackTrace: () => this.stackTrace(),
     scopes: (args) => this.readVariables('scopes', args),
     variables: (args) => this.readVariables('variables', args),
-    continue: () => this.goOn(),
+    continue: () => this.resume(),
+    next: () => this.resume('over'),
+    stepIn: () => this.resume('into'),
+    stepOut: () => this.resume('out'),
     terminate: () => this.end(),
     disconnect: () => this.end(),
   }
@@ -351,6 +367,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
       this.tellConsole(
         describeBashStopDoubt(`${basename(path)} line ${line}`, doubt),
       )
+    // The step ran on to the end, and no pause says why.
+    this.tellPassed(this.steps.passed())
     if (end?.leftGroup !== undefined)
       this.tellConsole(
         `The script ended, but ${describeBashLeftProgram(end.leftGroup)}.`,
@@ -434,7 +452,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     socket.end(`read ${number} ${breakpoints.lineTable()}/\n`)
   }
 
-  /** A shell is about to run a line of its table: a pause when a breakpoint stands there, else it goes on. */
+  /** A shell is about to run a line of its table, or a command at which a step may end: a pause when a breakpoint stands there or the step ends, else it goes on. */
   private async takeStop(
     socket: Socket,
     fields: BashFieldReader,
@@ -443,9 +461,12 @@ export class BashDebugServer implements SpawnedLldbProcess {
     if (this.endsInstead(socket)) return
     const shell = new PausedBashShell(socket, fields, report)
     const breakpoints = this.requireBreakpoints()
-    const hit = this.hitOf(breakpoints, report)
-    if (!hit) {
-      await shell.goOn(breakpoints.lineTable())
+    const pause =
+      this.hitOf(breakpoints, report) ?? this.stepEndOf(breakpoints, report)
+    if (!pause) {
+      const lines = breakpoints.lineTable()
+      const isOver = report.step !== 0 && !this.steps.openAt(report)
+      await (isOver ? shell.goOn(lines) : shell.keepStepping(lines))
       return
     }
     const values = new BashStopValues(
@@ -453,8 +474,8 @@ export class BashDebugServer implements SpawnedLldbProcess {
       Object.keys(this.launch?.env ?? {}),
       (text) => this.target.sanitizeValue(text),
     )
-    const { breakpointId, frames } = hit
-    const paused = { shell, values, breakpointId, frames }
+    const paused = { ...pause, shell, values }
+    this.steps.end(report)
     this.waitingShells.push(paused)
     socket.once('close', () => this.dropShell(paused))
     // One shell is shown at a time; another waits until this one goes on.
@@ -504,16 +525,59 @@ export class BashDebugServer implements SpawnedLldbProcess {
     return judged
   }
 
+  /** The stack at which the learner's step ends. A command that cannot be shown for certain is passed, and the pause says so. */
+  private stepEndOf(
+    breakpoints: BashBreakpoints,
+    report: BashStopReport,
+  ): BashPause | undefined {
+    const step = this.steps.openAt(report)
+    const place = step && breakpoints.locate(report)
+    if (Array.isArray(place))
+      return { frames: place, passed: step?.passed.splice(0) }
+    if (place) step?.passed.push(place.doubt)
+    return undefined
+  }
+
   private publishPause(): void {
     const { paused } = this
     if (!paused) return
+    // Again, for a shell that waited: a step asked for meanwhile in a shell it started is over.
+    this.steps.end(paused.shell.report)
     this.variables = new BashVariableTree(paused.values)
+    const threadId = this.thread().id
+    if (paused.breakpointId !== undefined) {
+      this.sendEvent('stopped', {
+        reason: 'breakpoint',
+        threadId,
+        hitBreakpointIds: [paused.breakpointId],
+        allThreadsStopped: false,
+      })
+      return
+    }
     this.sendEvent('stopped', {
-      reason: 'breakpoint',
-      threadId: this.thread().id,
-      hitBreakpointIds: [paused.breakpointId],
+      reason: 'step',
+      threadId,
+      ...this.tellPassed(paused.passed),
       allThreadsStopped: false,
     })
+  }
+
+  /** Says that a step went past commands: in the Debug Console why, and beside the paused script, if it paused again, how many. */
+  private tellPassed(passed: readonly BashStopDoubt[] = []): {
+    description?: string
+  } {
+    if (passed.length === 0) return {}
+    const commands = (count: number): string =>
+      count === 1 ? '1 command' : `${count} commands`
+    for (const doubt of new Set(passed)) {
+      const count = passed.filter((other) => other === doubt).length
+      this.tellConsole(
+        describeBashStopDoubt(`${commands(count)} of this step`, doubt),
+      )
+    }
+    return {
+      description: `Paused on step, behind ${commands(passed.length)} that could not be shown for certain`,
+    }
   }
 
   private thread(): DebugProtocol.Thread {
@@ -559,13 +623,32 @@ export class BashDebugServer implements SpawnedLldbProcess {
     return { variables: await this.variables.childrenOf(variablesReference) }
   }
 
-  private async goOn(): Promise<DebugProtocol.ContinueResponse['body']> {
+  /** Lets the paused shell go on: up to its next breakpoint, or as far as a step goes. */
+  private async resume(
+    kind?: BashStepKind,
+  ): Promise<DebugProtocol.ContinueResponse['body']> {
     const { shell } = this.requirePause()
     const threadId = this.thread().id
-    await shell.goOn(this.breakpoints?.lineTable() ?? '|')
+    const lines = this.breakpoints?.lineTable() ?? '|'
+    if (kind) await shell.stepOn(kind, this.steps.begin(), lines)
+    else {
+      this.steps.cancel()
+      await shell.goOn(lines)
+    }
     this.waitingShells.shift()
+    if (!kind) await this.releaseSteps(lines)
     this.tellResumed(threadId)
     return { allThreadsContinued: false }
+  }
+
+  /** Lets the shells go on that wait only because a step ended in them: nobody steps any more after Continue. */
+  private async releaseSteps(lines: string): Promise<void> {
+    const ended = this.waitingShells.filter(
+      ({ breakpointId }) => breakpointId === undefined,
+    )
+    for (const paused of ended)
+      this.waitingShells.splice(this.waitingShells.indexOf(paused), 1)
+    for (const { shell } of ended) await shell.goOn(lines)
   }
 
   /** Ends the script so that its `EXIT` trap runs: at a pause its own shell exits, else `SIGTERM` reaches the group. Before Bash was started, nothing starts any more. */

@@ -45,9 +45,9 @@ for (const bash of BASHES) {
     },
   )
 
-  // A step is refused, so the script stands where it stood; the editor must not show it as running.
+  // Such a request is refused, so the script stands where it stood; the editor must not show it as running.
   test(
-    `${bash.label} stays paused for the editor when a step is refused`,
+    `${bash.label} stays paused for the editor when a request is refused, and runs on for it with a step`,
     {
       skip: bash.skip,
     },
@@ -73,21 +73,15 @@ for (const bash of BASHES) {
         script: 'nested.sh',
         breakpoints: { 'nested.sh': [3] },
         async onPause(pause) {
-          for (const command of ['next', 'stepIn', 'stepOut'])
+          for (const command of ['pause', 'evaluate'])
             await pause.request(command).catch(() => refusals.push(command))
+          return 'stepOut'
         },
       })
       await script.dispose()
 
       // Assert
-      assert.deepEqual(refusals, [
-        'next',
-        'stepIn',
-        'stepOut',
-        'next',
-        'stepIn',
-        'stepOut',
-      ])
+      assert.deepEqual(refusals, ['pause', 'evaluate', 'pause', 'evaluate'])
       // Each pause is in a subshell of its own depth, and the editor hears that this very thread runs on.
       assert.deepEqual(
         debugged.told.filter((told) => /^(?:stopped|continued) /.test(told)),

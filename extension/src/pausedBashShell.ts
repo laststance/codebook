@@ -5,14 +5,22 @@ import { BASH_DEBUG_CONNECTION_LIMIT_BYTES } from './constants'
 /** One frame of a paused script, innermost first, as Bash names it. */
 type BashReportedFrame = { name: string; source: string; line: number }
 
-/** What a shell tells when it reaches a line Codebook asked for. */
+/** How the learner goes on from a pause: into the next command that runs, over the functions it calls, or out of the running function or file. */
+export type BashStepKind = 'into' | 'over' | 'out'
+
+/** What a shell tells when it reaches a line Codebook asked for, or a command at which a step may end. */
 export type BashStopReport = {
   /** The numbers {@link BashSourceReads} gave to the files this shell, and the shells it came from, have read. */
   fileReports: number[]
+  /** The number of the step that may end at this command; 0 for none. */
+  step: number
+  /** Whether that step was asked for in another shell, which started this one meanwhile: a subshell, a part of a pipeline, a background job. */
+  isStartedMeanwhile: boolean
   /** How many subshells deep it runs; 0 is the script's own shell. */
   subshell: number
   /** `$?` before the line. */
   status: string
+  /** `LINENO`; 0 when the script unset it. */
   line: number
   /** The command about to run, as Bash prints it. */
   command: string
@@ -28,6 +36,8 @@ export type BashStopReport = {
   folder: string | undefined
   /** The script's trap handlers, as it wrote them. */
   trapHandlers: string[]
+  /** The one of them that runs at the script's end; also while it runs. */
+  exitHandler: string | undefined
   /** Whether a trap handler for a signal or an error can have run by now, or runs. Bash may not name its commands, so nobody saw what it read. */
   mayRunHandlers: boolean
   /** Whether the script has run an `eval`, or a command that can have been one: Bash numbers its code by lines of the file. */
@@ -152,6 +162,14 @@ function trapHandlersOf(list: string): string[] {
   )
 }
 
+/** The handler for `EXIT` in the list `trap -p` prints. */
+function exitHandlerOf(list: string): string | undefined {
+  const row = [...list.matchAll(TRAP_ROW)].find(
+    ([, , signal]) => signal === 'EXIT',
+  )
+  return row?.[1]?.replaceAll(String.raw`'\''`, "'")
+}
+
 /** `trap 'one handler' EXIT`; with another signal before it, the handler may run at any time. */
 const EXIT_TRAP =
   /^trap (?:-- )?(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|[\w.:-]+) (?:EXIT|0)$/
@@ -188,6 +206,8 @@ export async function readBashStopReport(
   const fileReports = await reportNumbers(fields)
   const handlers = await fields.next()
   const hasEvaluated = (await fields.next()) !== ''
+  const step = await fields.count()
+  const isStartedMeanwhile = (await fields.count()) === 1
   const subshell = await fields.count()
   const status = await fields.next()
   const line = await fields.count()
@@ -208,6 +228,8 @@ export async function readBashStopReport(
   const traps = await fields.next()
   return {
     fileReports,
+    step,
+    isStartedMeanwhile,
     subshell,
     status,
     line,
@@ -219,6 +241,7 @@ export async function readBashStopReport(
     scriptName,
     folder: hasFolder ? folder : undefined,
     trapHandlers: trapHandlersOf(traps),
+    exitHandler: exitHandlerOf(traps),
     mayRunHandlers: runsHandlers(handlers, traps),
     hasEvaluated,
   }
@@ -332,9 +355,23 @@ export class PausedBashShell {
   }
 
   /** Lets the script go on with these lines armed, once every question asked before is answered. */
-  async goOn(lines: string): Promise<void> {
+  goOn(lines: string): Promise<void> {
+    return this.answer(`go ${lines}`)
+  }
+
+  /** The same, until the step of this number can end. */
+  stepOn(kind: BashStepKind, number: number, lines: string): Promise<void> {
+    return this.answer(`step ${kind} ${number} ${lines}`)
+  }
+
+  /** Lets a step go on that cannot end at this command. */
+  keepStepping(lines: string): Promise<void> {
+    return this.answer(`again ${lines}`)
+  }
+
+  private async answer(text: string): Promise<void> {
     await this.lastQuestion
-    this.socket.end(`go ${lines}/\n`)
+    this.socket.end(`${text}/\n`)
   }
 
   /** Ends the shell with exit code 143, as a `SIGTERM` would; its `EXIT` trap runs. */
