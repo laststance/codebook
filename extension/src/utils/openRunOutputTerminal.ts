@@ -484,7 +484,7 @@ export class ProcessOutputTerminalSlot {
     }
   }
 
-  /** Performs the underlying terminal open and binds or hands off immediate close of the resulting surface depending on {@link closed}. */
+  /** Performs the underlying terminal open and gives the result its place in the slot ({@link attach}). */
   private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
@@ -508,7 +508,15 @@ export class ProcessOutputTerminalSlot {
         input.onReleaseBoundExhausted?.()
       },
     })
-    if (!opened) return
+    if (opened) await this.attach(opened)
+  }
+
+  /**
+   * Takes the terminal an attempt opened: the run that goes on prints into it, a run that is over leaves its output in it, and a slot that closed meanwhile hands off its immediate close; called by {@link openAndAttach}.
+   * @param opened - The open terminal.
+   * @example if (opened) await this.attach(opened)
+   */
+  private async attach(opened: OpenedRunOutputTerminal): Promise<void> {
     if (this.outlivesRun) {
       opened.writeText(this.backlog.take())
       if (!opened.leaveToWindow?.()) await opened.close()

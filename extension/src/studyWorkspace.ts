@@ -14501,7 +14501,8 @@ export class StudyWorkspace {
           await this.settleKeyboardAtPause(takesPausedFocus)
         await this.giveLayoutOfBeforeRevealBack(
           beforeReveal,
-          existingView ? undefined : targetColumn,
+          targetColumn,
+          !existingView,
         )
         if (this.closing || lifetime !== this.lifetime) return
         // Retain accepted placement before cancellation, while observation/source/value commits still require the current intent.
@@ -15118,16 +15119,18 @@ export class StudyWorkspace {
    * Gives the Study panes the sizes back that they had before a source reveal; called by {@link renderSelection} once the source is shown.
    * Columns side by side do not tell that the area was hidden, so the widths tell what the editor did ({@link isColumnExpandedByEditor}): a study chosen in the Learning Library under a maximized bottom panel left the source wide and the two other panes at their minimum of 220 px, and the layout read as confirmed. Any other change of the widths is the learner's, who dragged a sash meanwhile.
    * @param before - What {@link studyLayoutBeforeReveal} read; `undefined` without an arranged Study layout.
-   * @param shownColumn - The column a document was shown in; `undefined` for an update of the one that stands, which reveals nothing.
-   * @example await this.giveLayoutOfBeforeRevealBack(beforeReveal, 2) // 220 | 660 | 220 becomes 385 | 385 | 330 again
+   * @param shownColumn - The source's column.
+   * @param hasShownSource - Whether a document was shown there; an update of the one that stands reveals nothing.
+   * @example await this.giveLayoutOfBeforeRevealBack(beforeReveal, 2, true) // 220 | 660 | 220 becomes 385 | 385 | 330 again
    */
   private async giveLayoutOfBeforeRevealBack(
     before: Awaited<ReturnType<StudyWorkspace['studyLayoutBeforeReveal']>>,
-    shownColumn: vscode.ViewColumn | undefined,
+    shownColumn: vscode.ViewColumn,
+    hasShownSource: boolean,
   ): Promise<void> {
     if (!before) return
     if (before.isAreaHidden) return this.reapplyConfirmedLayout(before.receipt)
-    if (!shownColumn || !this.isLayoutStillArranged(before.receipt)) return
+    if (!hasShownSource || !this.isLayoutStillArranged(before.receipt)) return
     const after = await this.readEditorLayout()
     // The editor answers for the part that has the focus; only the Study's own columns are compared and set.
     if (
