@@ -1151,6 +1151,8 @@ test('Close cancels pending focus recovery after a native layout failure without
       state = harness.reader.presentationState()
     let focusRequests = 0
     harness.onNextPanel('codebook.scopedBrowser', (app) => {
+      // Only a page answers a focus request.
+      app.webview.html = '<p>The page of the pane</p>'
       const post = app.webview.postMessage.bind(app.webview)
       context.mock.method(
         app.webview,

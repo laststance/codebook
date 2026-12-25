@@ -1785,6 +1785,8 @@ export class StudyWorkspace {
   private controlRefusals = 0
   /** Counts the saved studies and Node test histories the learner chose; a removal reads it to tell a choice made meanwhile from other actions that only take a {@link historyRequest} number. */
   private studyChoices = 0
+  /** What {@link studyChoices} counted as the reader closed; `undefined` before its first Close. A study chosen in the bottom panel since then is shown there ({@link keepsClosedSelection}). */
+  private studyChoicesAtClose?: number
   private repositoryNavigation?: number
   /** Keeps {@link message} on the exact validated Wiki observation until a newer learner choice or reader lifetime retires it. */
   private repositoryObservation?: Pick<
@@ -8979,6 +8981,7 @@ export class StudyWorkspace {
       // A closed reader ends the record of the browser replay's tabs a test replay was to close (F482).
       this.retiredBrowserReplayTabs = undefined
       this.opened = false
+      this.studyChoicesAtClose = this.studyChoices
       this.borrowedSourceAtMeasurement = undefined
       // A closed reader has no live or replay arrangement: the next selection opens it instead of arranging panes that no longer exist.
       this.liveComposition = false
@@ -14054,13 +14057,14 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says whether the reader is closed and keeps a replay or a saved study for its next open; asked by {@link postToReplayViews}.
-   * @returns `false` for an open reader, for one that never selected anything, and for one that follows this window's run, whose moments the bottom panel shows also without a Study.
+   * Says whether the learner closed the reader over a replay or a saved study, which it keeps for its next open; asked by {@link postToReplayViews}.
+   * @returns `false` for an open reader, once the learner chose a study in the bottom panel after the Close, and for a reader that follows this window's run, whose moments that panel shows also without a Study.
    * @example this.keepsClosedSelection() // => true after Close Study Workspace during a replay
    */
   private keepsClosedSelection(): boolean {
     return (
       !this.opened &&
+      this.studyChoicesAtClose === this.studyChoices &&
       (this.selectedNodeHistory !== undefined || !this.selection.follow)
     )
   }
