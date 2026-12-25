@@ -30,6 +30,14 @@ test('the commands of a piece of Bash are found with their words, however it is 
       [['((1))'], ['echo', 'ok'], ['x=$()'], ['trap', 'x', 'DEBUG']],
     ],
     ["echo $'tab\\there'", [['echo', 'tab\there']]],
+    // The bars and brackets of a pattern divide no commands.
+    [
+      'rm @(a|"b)"|(c))*.txt; trap x DEBUG',
+      [
+        ['rm', '@(a|b)|(c))*.txt'],
+        ['trap', 'x', 'DEBUG'],
+      ],
+    ],
   ]
 
   // Act
@@ -50,11 +58,12 @@ test('a piece with an open quote or bracket is reported as broken', () => {
     "echo 'a",
     'echo $(date',
     'files=(a b',
+    'ls !(a|b',
     'echo a',
   ].map((piece) => readBashCommands(piece).isBroken)
 
   // Assert
-  assert.deepEqual(broken, [true, true, true, true, false])
+  assert.deepEqual(broken, [true, true, true, true, true, false])
 })
 
 // `never` for a command that reads a file shows a wrong source; `always` for a counter makes every loop slow.
