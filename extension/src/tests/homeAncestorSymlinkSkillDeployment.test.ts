@@ -140,6 +140,31 @@ async function createTwoProfiles(
   }
 }
 
+/** Loads the skill deployment as a window in which `switchProfile` runs once, right before Codebook looks at `path` for the `look`th time. */
+function loadWindowThatSwitchesBeforeLook(
+  path: string,
+  look: number,
+  switchProfile: () => Promise<void>,
+): Promise<typeof CursorSkillModule> {
+  let looks = 0
+  return loadModule<typeof CursorSkillModule>(
+    resolve(__dirname, '../cursorSkillDeployment.js'),
+    {
+      'node:fs/promises': {
+        ...fileSystem,
+        lstat: async (target: string, options?: { bigint: true }) => {
+          if (target === path) {
+            looks += 1
+            if (looks === look) await switchProfile()
+          }
+          return fileSystem.lstat(target, options)
+        },
+      },
+    },
+    { Error },
+  )
+}
+
 /** Loads the skill deployment as a window in which `switchProfile` runs once, right after Codebook read (or missed) the file at `readPath`. */
 function loadWindowThatSwitchesAfterReading(
   readPath: string,
@@ -1238,6 +1263,139 @@ test(
   },
 )
 
+/** Makes a home folder whose `~/.config` is a real folder, and the switch that moves it to `~/dotfiles/profile-a` and links `~/.config` to profile B. */
+async function createRealConfigThatBecomesALink(
+  context: TestContext,
+  foldersOfBothConfigs: readonly string[],
+): Promise<{
+  extensionPath: string
+  storageRoot: string
+  homeRoot: string
+  configFolder: string
+  movedConfig: string
+  profileB: string
+  linkConfigToProfileB: () => Promise<void>
+}> {
+  const root = await createTempRoot(context)
+  const homeRoot = join(root, 'home')
+  const storageRoot = join(root, 'storage')
+  const configFolder = join(homeRoot, '.config')
+  const movedConfig = join(homeRoot, 'dotfiles', 'profile-a')
+  const profileB = join(homeRoot, 'dotfiles', 'profile-b')
+  await mkdir(storageRoot, { recursive: true, mode: 0o700 })
+  for (const config of [configFolder, profileB])
+    await mkdir(join(config, ...foldersOfBothConfigs), {
+      recursive: true,
+      mode: 0o700,
+    })
+  return {
+    extensionPath: await createExtensionFixture(root, '1.0.0'),
+    storageRoot,
+    homeRoot,
+    configFolder,
+    movedConfig,
+    profileB: await realpath(profileB),
+    linkConfigToProfileB: async (): Promise<void> => {
+      await rename(configFolder, movedConfig)
+      await symlink('dotfiles/profile-b', configFolder)
+    },
+  }
+}
+
+// Value: protects=the learner's dotfiles profile when a real `~/.config` becomes a link to it right after a first setup checked it: no folder is created behind the link, with the opt-in setting on or off; fails_when=the setup creates `devin/` in the profile, because it checks only the missing folder again and not the ones above it; seam=node:fs/promises lstat of the loaded deployment, before whose second look at the missing folder the real folder is replaced
+for (const { setting, allowHomeDirectorySymlinks, refusalOf } of [
+  {
+    setting: 'on',
+    allowHomeDirectorySymlinks: true,
+    refusalOf: (paths: { configFolder: string; profileB: string }) => {
+      const skill = join('devin', 'skills', 'codebook', 'SKILL.md')
+      const logicalPath = join(paths.configFolder, skill)
+      return `Devin Desktop skill destination changed: ${logicalPath} now points to ${join(paths.profileB, skill)}, while Codebook's ownership receipt belongs to ${logicalPath}. Codebook left both locations untouched. Point ${logicalPath} back to ${logicalPath}, or remove the earlier setup first, then run Codebook: Set Up AI Chat again.`
+    },
+  },
+  {
+    setting: 'off',
+    allowHomeDirectorySymlinks: false,
+    refusalOf: (paths: { configFolder: string }) =>
+      `Codebook will not follow a non-directory skill path: ${paths.configFolder}. That path is a link, and Codebook leaves what it points to as it is. Put the folder it points to in the link's place, or remove the link, then run Codebook: Set Up AI Chat again.`,
+  },
+])
+  test(
+    `a setup whose real ~/.config becomes a link before its missing folder is created creates none behind the link with the symlink setting ${setting}`,
+    POSIX_ONLY,
+    async (context) => {
+      // Arrange
+      const paths = await createRealConfigThatBecomesALink(context, [])
+      const window = await loadWindowThatSwitchesBeforeLook(
+        join(paths.configFolder, 'devin'),
+        2,
+        paths.linkConfigToProfileB,
+      )
+      // Act
+      const setup = await statusOrMessageOf(
+        window.deployDevinSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+          { allowHomeDirectorySymlinks },
+        ),
+      )
+      // Assert
+      assert.deepEqual(await readdir(paths.profileB), [])
+      assert.deepEqual(await readdir(paths.movedConfig), [])
+      assert.equal(setup, refusalOf(paths))
+    },
+  )
+
+// Value: protects=the learner's dotfiles profile when a real `~/.config` becomes a link to it after a setup checked every folder and before it publishes: the setup refuses, and neither profile keeps a file or a folder of it; fails_when=the skill is installed behind the link, or its folders or staged files stay there; seam=the opener of the loaded deployment, after whose look at the missing SKILL.md the real folder is replaced
+test(
+  'a setup whose real ~/.config becomes a link before the skill is published refuses and leaves nothing in either profile',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const paths = await createRealConfigThatBecomesALink(context, [
+      'devin',
+      'skills',
+    ])
+    const logicalPath = join(
+      paths.configFolder,
+      'devin',
+      'skills',
+      'codebook',
+      'SKILL.md',
+    )
+    const window = await loadWindowThatSwitchesAfterReading(
+      logicalPath,
+      paths.linkConfigToProfileB,
+    )
+    // Act
+    const setup = await statusOrMessageOf(
+      window.deployDevinSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+        { allowHomeDirectorySymlinks: true },
+      ),
+    )
+    // Assert
+    assert.deepEqual(await readdir(join(paths.profileB, 'devin', 'skills')), [])
+    assert.deepEqual(
+      await readdir(join(paths.movedConfig, 'devin', 'skills')),
+      [],
+    )
+    assert.deepEqual(
+      (await readdir(join(paths.storageRoot, 'devin-skill'))).filter((name) =>
+        name.endsWith('.json'),
+      ),
+      [],
+    )
+    assert.equal(
+      setup,
+      `Devin Desktop skill destination changed during setup: a folder on the way to ${logicalPath} was replaced. Codebook changed no file. Run Codebook: Set Up AI Chat again.`,
+    )
+  },
+)
+
 // Value: protects=the answer `current` of a setup that finds its skill installed: it holds only while `~/.config` still leads to that skill; fails_when=the link switched while the setup read the skill, and the setup answers `current` for a path that names another profile by then; seam=the opener of the loaded deployment, after whose read of the installed SKILL.md the link switches
 test(
   'a setup of an installed skill whose ~/.config switches to another dotfiles profile while it reads refuses instead of calling the skill current',
@@ -1294,7 +1452,7 @@ async function stopLegacyRemovalAfterItsMove(paths: {
   storageRoot: string
   homeRoot: string
   profileA: string
-}): Promise<void> {
+}): Promise<{ lastReadPath: string }> {
   const receiptDirectory = join(paths.storageRoot, 'devin-skill')
   const skillFolder = join(paths.profileA, 'devin', 'skills', 'codebook')
   const displacedPath = join(
@@ -1328,13 +1486,14 @@ async function stopLegacyRemovalAfterItsMove(paths: {
     'utf8',
   )
   await rename(join(skillFolder, 'SKILL.md'), displacedPath)
+  return { lastReadPath: displacedPath }
 }
 
 /** Stops a removal of the skill in profile A right before it deletes its `schemaVersion: 2` record. */
 async function stopRemovalBeforeItsRecordGoes(paths: {
   storageRoot: string
   homeRoot: string
-}): Promise<void> {
+}): Promise<{ lastReadPath: string }> {
   const window = await loadModule<typeof CursorSkillModule>(
     resolve(__dirname, '../cursorSkillDeployment.js'),
     {
@@ -1355,9 +1514,16 @@ async function stopRemovalBeforeItsRecordGoes(paths: {
     }),
     /the window closed/,
   )
+  return {
+    lastReadPath: join(
+      paths.storageRoot,
+      'devin-skill',
+      'references-receipt.json',
+    ),
+  }
 }
 
-// Value: protects=the recovery of an interrupted removal when `~/.config` switches to another dotfiles profile meanwhile, for the record of this version and for the one of 0.2.187: it refuses, keeps the record, and finishes once the link leads back; fails_when=the removal answers `removed` for a path that names the other profile by then, or drops its record; seam=the opener of the loaded deployment, after whose read of removal.json the link switches
+// Value: protects=the recovery of an interrupted removal when `~/.config` switches to another dotfiles profile meanwhile, for the record of this version and for the one of 0.2.187: it refuses, keeps the record, and finishes once the link leads back; fails_when=the removal answers `removed` for a path that names the other profile by then, or drops its record, although the link switched as late as the last file the recovery reads; seam=the opener of the loaded deployment, after whose read of that file the link switches
 for (const { record, stopRemoval } of [
   {
     record: 'of release 0.2.187',
@@ -1379,10 +1545,11 @@ for (const { record, stopRemoval } of [
         paths.homeRoot,
         optIn,
       )
-      await stopRemoval(paths)
+      const { lastReadPath } = await stopRemoval(paths)
       const recordBefore = await readFile(removalPath, 'utf8')
-      const window = await loadWindowThatSwitchesAfterReading(removalPath, () =>
-        paths.pointConfigAt('profile-b'),
+      const window = await loadWindowThatSwitchesAfterReading(
+        lastReadPath,
+        () => paths.pointConfigAt('profile-b'),
       )
       // Act
       const removal = await statusOrMessageOf(

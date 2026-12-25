@@ -633,8 +633,20 @@ function buildSkillDestination(
   }
 }
 
-/** Creates one missing ancestor folder for {@link resolveSkillAncestors}, ignoring `EEXIST` from concurrent creators. */
-async function createMissingAncestor(physicalPath: string): Promise<void> {
+/** Creates one missing ancestor folder of `expected` for {@link resolveSkillAncestors}, ignoring `EEXIST` from concurrent creators. The way to it is walked once more first: a real folder above it can have become a link since its check, and the new folder would stand behind that link. */
+async function createMissingAncestor(
+  homeRoot: string,
+  expected: VerifiedSkillDestination,
+  physicalPath: string,
+  refusal: string,
+  commandToRunAgain: string,
+): Promise<void> {
+  await assertDestinationUnchanged(
+    homeRoot,
+    expected,
+    refusal,
+    commandToRunAgain,
+  )
   // Another window or process may create this shared ancestor concurrently; fall through to verify what stands there.
   await mkdir(physicalPath, { mode: PRIVATE_DIRECTORY_MODE }).catch(
     (error: unknown) => {
@@ -723,20 +735,20 @@ async function resolveSkillAncestors(
         ? folder.path
         : join(canonicalDir, basename(folder.path))
     if (!(await inspectedPath(physicalPath))) {
-      const missing = destinationBelowMissingAncestor(
-        homeRoot,
-        folders.slice(index),
-        canonicalDir,
-      )
-      if (options.allowMissing) return missing
-      if (options.createMissing) {
-        assertResolvedDestinationMatches(
+      if (options.allowMissing)
+        return destinationBelowMissingAncestor(
+          homeRoot,
+          folders.slice(index),
+          canonicalDir,
+        )
+      if (options.createMissing)
+        await createMissingAncestor(
+          homeRoot,
           options.createMissing,
-          missing,
+          physicalPath,
+          options.refusal,
           options.commandToRunAgain,
         )
-        await createMissingAncestor(physicalPath)
-      }
     }
     const step = await verifyAncestorStep(
       homeRoot,
@@ -942,28 +954,27 @@ async function assertReferencesDirectorySafe(
     )
 }
 
-/** Refuses when an opted-in ancestor symlink switched away from `destination`, before {@link recoverRemovalAny} finishes an interrupted removal there: it would answer `removed` for a logical path that names another profile by then. Folders below the symlink may be gone. */
-async function assertRecoveryDestinationUnchanged(
+/** Refuses when the folders above the skill lead elsewhere than to `destination` by now, because an opted-in symlink switched or a real folder became a link: before {@link createMissingAncestor} creates a folder there, and before the recovery of an interrupted removal answers `removed` for a logical path that names another profile by then. Folders may be missing. */
+async function assertDestinationUnchanged(
   homeRoot: string,
   destination: VerifiedSkillDestination,
+  refusal: string,
   commandToRunAgain: string,
 ): Promise<void> {
-  if (destination.resolvedTargetPath === undefined) return
   const current = await resolveSkillAncestors(homeRoot, {
     createMissing: false,
     allowMissing: true,
-    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    refusal,
     commandToRunAgain,
   })
   assertResolvedDestinationMatches(destination, current, commandToRunAgain)
 }
 
-/** Refuses when an opted-in ancestor symlink switched away from `destination` while the skill's files were read, before {@link inspectManagedSkill} or {@link deploySkill} answers `current` for a logical path that names another profile by then. */
+/** Refuses when the folders above the skill came to lead elsewhere while its files were read, before {@link inspectManagedSkill} or {@link deploySkill} answers `current` for a logical path that names another profile by then. */
 async function assertReadDestinationUnchanged(
   homeRoot: string,
   destination: VerifiedSkillDestination,
 ): Promise<void> {
-  if (destination.resolvedTargetPath === undefined) return
   const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
   assertResolvedDestinationMatches(
     destination,
@@ -972,20 +983,22 @@ async function assertReadDestinationUnchanged(
   )
 }
 
-/** Checks whether an opted-in ancestor symlink still points to `destination.resolvedTargetPath` right before moving or publishing. */
-async function isOptedInDestinationUnchanged(
+/** Says whether the folders above the skill still lead to `destination` right before moving or publishing: the opted-in symlink has its target, and folders that were real are no links. */
+async function isSkillDestinationUnchanged(
   homeRoot: string,
   destination: VerifiedSkillDestination,
   commandToRunAgain: string,
 ): Promise<boolean> {
-  if (destination.resolvedTargetPath === undefined) return true
   const current = await resolveSkillAncestors(homeRoot, {
     createMissing: false,
     allowMissing: false,
     refusal: MISSING_OR_REDIRECTED_REFUSAL,
     commandToRunAgain,
   }).catch(() => undefined)
-  return current?.resolvedTargetPath === destination.resolvedTargetPath
+  return (
+    current !== undefined &&
+    current.resolvedTargetPath === destination.resolvedTargetPath
+  )
 }
 
 /**
@@ -1923,27 +1936,14 @@ async function holdsSkillOfRemoval(
   )
 }
 
-/** Finishes or rejects an interrupted skill removal before {@link deployCursorSkill} reuses its receipt, and drops the record of a removal whose skill file changed under it ({@link isRemovalOfChangedSkillUndone}). @param path - Removal journal. @param receiptPath - Owner receipt path. @param targetPath - Managed skill path. @param commandToRunAgain - The command the learner ran (the setup or the removal), which every refusal names as the one to run again. @returns The recovered owner and completion flag; undefined without a record, and after the record of a changed file was dropped (the caller goes on as for an edited or replaced skill). @throws When the record must stay; each sentence says how to start over ({@link startOverBy}). @example await recoverRemoval('/private/removal.json', '/private/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', 'Codebook: Remove Managed Cursor Skill') // => undefined when absent */
-async function recoverRemoval(
+/** Refuses the recovery of a removal while a file that is not Codebook's stands at the skill's path or at the displaced name, and when both hold nothing although the receipt says the skill is installed, for {@link recoverRemoval}. @returns Which of the two names holds Codebook's skill. */
+async function assertRemovalRecoverable(
+  pending: PendingRemoval,
   path: string,
   receiptPath: string,
-  destination: VerifiedSkillDestination,
+  { targetPath, workingTargetPath }: VerifiedSkillDestination,
   commandToRunAgain: string,
-): Promise<{ owner: SkillReceipt; completed: boolean } | undefined> {
-  const { targetPath, workingTargetPath } = destination
-  const pending = await readPendingRemoval(path, destination, commandToRunAgain)
-  if (!pending) return undefined
-  // A skill file that changed under the removal is the learner's: it stays in place, and the record is dropped.
-  if (
-    await isRemovalOfChangedSkillUndone(
-      pending,
-      workingTargetPath,
-      commandToRunAgain,
-    )
-  ) {
-    await unlink(path)
-    return undefined
-  }
+): Promise<{ isAtTarget: boolean; isDisplaced: boolean }> {
   const target = await inspectedPath(workingTargetPath),
     displaced = await inspectedPath(pending.displacedPath)
   if (target && !(await matchesOwnedFile(workingTargetPath, pending.owner)))
@@ -1957,20 +1957,7 @@ async function recoverRemoval(
     throw new Error(
       `The displaced ${hostLabel()} skill changed during removal; Codebook preserved it as ${pending.displacedPath}, with its recovery record.${startOverBy(path, commandToRunAgain)}`,
     )
-  if (!target && displaced) {
-    // Removal moved the exact owned body; finish its receipt before deleting that body.
-    await atomicPrivateWrite(
-      receiptPath,
-      { ...pending.owner, installed: false },
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-    await retireDisplaced(
-      pending.displacedPath,
-      pending.retiredPath,
-      pending.owner,
-      startOverBy(path, commandToRunAgain),
-    )
-  } else if (!target && !displaced) {
+  if (!target && !displaced) {
     const receipt = await readReceipt(
       receiptPath,
       targetPath,
@@ -1980,13 +1967,53 @@ async function recoverRemoval(
       throw new Error(
         `Removed ${hostLabel()} skill is missing before its receipt was updated; Codebook preserved the recovery record.${startOverBy(path, commandToRunAgain)}`,
       )
-    await retireDisplaced(
-      pending.displacedPath,
-      pending.retiredPath,
-      pending.owner,
-      startOverBy(path, commandToRunAgain),
+  }
+  return { isAtTarget: Boolean(target), isDisplaced: Boolean(displaced) }
+}
+
+/** Finishes or rejects an interrupted skill removal before {@link deployCursorSkill} reuses its receipt, and drops the record of a removal whose skill file changed under it ({@link isRemovalOfChangedSkillUndone}). @param homeRoot - The home folder the skill path starts at. @param path - Removal journal. @param receiptPath - Owner receipt path. @param destination - Verified skill destination. @param commandToRunAgain - The command the learner ran (the setup or the removal), which every refusal names as the one to run again. @returns The recovered owner and completion flag; undefined without a record, and after the record of a changed file was dropped (the caller goes on as for an edited or replaced skill). @throws When the record must stay; each sentence says how to start over ({@link startOverBy}). @example await recoverRemoval('/home/user', '/private/removal.json', '/private/receipt.json', destination, 'Codebook: Remove Managed Cursor Skill') // => undefined when absent */
+async function recoverRemoval(
+  homeRoot: string,
+  path: string,
+  receiptPath: string,
+  destination: VerifiedSkillDestination,
+  commandToRunAgain: string,
+): Promise<{ owner: SkillReceipt; completed: boolean } | undefined> {
+  const pending = await readPendingRemoval(path, destination, commandToRunAgain)
+  if (!pending) return undefined
+  // A skill file that changed under the removal is the learner's: it stays in place, and the record is dropped.
+  if (
+    await isRemovalOfChangedSkillUndone(
+      pending,
+      destination.workingTargetPath,
+      commandToRunAgain,
     )
-  } else if (displaced)
+  ) {
+    await unlink(path)
+    return undefined
+  }
+  const { isAtTarget, isDisplaced } = await assertRemovalRecoverable(
+    pending,
+    path,
+    receiptPath,
+    destination,
+    commandToRunAgain,
+  )
+  // After the last read and before the first change, so a profile that switched during the recovery is seen.
+  await assertDestinationUnchanged(
+    homeRoot,
+    destination,
+    MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain,
+  )
+  // Removal moved the exact owned body; finish its receipt before deleting that body.
+  if (!isAtTarget && isDisplaced)
+    await atomicPrivateWrite(
+      receiptPath,
+      { ...pending.owner, installed: false },
+      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+    )
+  if (!isAtTarget || isDisplaced)
     await retireDisplaced(
       pending.displacedPath,
       pending.retiredPath,
@@ -1994,7 +2021,7 @@ async function recoverRemoval(
       startOverBy(path, commandToRunAgain),
     )
   await unlink(path)
-  return { owner: pending.owner, completed: !target }
+  return { owner: pending.owner, completed: !isAtTarget }
 }
 
 /** Binds the installed publisher path into the owned skill and captures the verified packaged reference bytes when {@link deploySkill} or {@link reconnectManagedSkill} starts. */
@@ -2791,7 +2818,14 @@ function buildTransactionRuntime(
     ensureLeafSkillDirectory: (): Promise<void> =>
       ensureLeafSkillDirectory(destination, homeRoot),
     isDestinationUnchanged: (commandToRunAgain) =>
-      isOptedInDestinationUnchanged(homeRoot, destination, commandToRunAgain),
+      isSkillDestinationUnchanged(homeRoot, destination, commandToRunAgain),
+    assertRecoveryDestination: (commandToRunAgain): Promise<void> =>
+      assertDestinationUnchanged(
+        homeRoot,
+        destination,
+        MISSING_OR_REDIRECTED_REFUSAL,
+        commandToRunAgain,
+      ),
     readSkillReceipt: (commandToRunAgain) =>
       readReceipt(
         txDestination.receiptPath,
@@ -2943,11 +2977,6 @@ async function recoverRemovalAny(
     commandToRunAgain,
   )
   if (!pendingRemoval) return undefined
-  await assertRecoveryDestinationUnchanged(
-    homeRoot,
-    destination,
-    commandToRunAgain,
-  )
   if (pendingRemoval.schemaVersion === 2) {
     const txDestination = toTransactionDestination(
       destination,
@@ -2961,6 +2990,7 @@ async function recoverRemovalAny(
     )
   }
   return recoverRemoval(
+    homeRoot,
     removalPath,
     receiptPath,
     destination,
