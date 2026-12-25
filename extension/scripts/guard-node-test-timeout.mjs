@@ -13,6 +13,8 @@ const REFUSAL_REASON =
   'Refused bare `node --test` without a positive `--test-timeout` (for example `--test-timeout=60000`). Add `--test-timeout=<ms>` or run `pnpm --dir extension test` / `test-shard.mjs` so a hung test fails fast instead of stalling.'
 const OVERFLOW_REFUSAL_REASON =
   'Refused hook payload exceeding 2 MiB limit: cannot verify `--test-timeout` guard safely.'
+const UNREADABLE_REFUSAL_REASON =
+  'Refused hook payload that is empty, unreadable or no JSON object: cannot verify `--test-timeout` guard safely.'
 const MAX_STDIN_BYTES = 2 * 1024 * 1024
 const MAX_RECURSION_DEPTH = 32
 
@@ -888,18 +890,21 @@ export function inspectCommandLine(command, depth = 0) {
     : { blocked: false }
 }
 
-/** Reads up to {@link MAX_STDIN_BYTES} asynchronously from stdin and settles immediately on overflow without waiting for EOF. */
+/**
+ * Reads up to {@link MAX_STDIN_BYTES} asynchronously from stdin and settles immediately on overflow without waiting for EOF.
+ * @returns The text, and `failure` when it is not the whole payload: `overflow` past the limit, `unreadable` when the stream failed or closed before its end.
+ */
 function readBoundedStdin() {
   return new Promise((resolve) => {
     const chunks = []
     let total = 0
     let settled = false
-    const finish = (overflow) => {
+    const finish = (failure) => {
       if (settled) return
       settled = true
       process.stdin.pause()
       process.stdin.removeAllListeners()
-      resolve({ raw: Buffer.concat(chunks).toString('utf8').trim(), overflow })
+      resolve({ raw: Buffer.concat(chunks).toString('utf8').trim(), failure })
     }
     process.stdin.on('data', (chunk) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -908,10 +913,11 @@ function readBoundedStdin() {
         chunks.push(buf.length > remaining ? buf.subarray(0, remaining) : buf)
       }
       total += buf.length
-      if (total > MAX_STDIN_BYTES) finish(true)
+      if (total > MAX_STDIN_BYTES) finish('overflow')
     })
-    process.stdin.on('end', () => finish(false))
-    process.stdin.on('error', () => finish(false))
+    process.stdin.on('end', () => finish())
+    process.stdin.on('error', () => finish('unreadable'))
+    process.stdin.on('close', () => finish('unreadable'))
   })
 }
 
@@ -933,49 +939,52 @@ function emitRefusal(isAntigravity, reason) {
   process.exit(2)
 }
 
-/**
- * Runs the hook CLI against stdin JSON from Antigravity or Claude Code.
- */
-async function main() {
-  const hostFlag = resolveHostFlag()
-  const { raw, overflow } = await readBoundedStdin()
-  if (overflow) {
-    const isAntigravity =
-      hostFlag === 'agy' ||
-      (hostFlag === undefined &&
-        /"toolCall"\s*:\s*\{/.test(raw) &&
-        !/"tool_name"\s*:/.test(raw))
-    emitRefusal(isAntigravity, OVERFLOW_REFUSAL_REASON)
-  }
-  if (!raw) process.exit(0)
-  let payload
+/** Parses the hook payload. @returns `undefined` for an empty text, for text that is no JSON, and for JSON that is no object. */
+function parseHookPayload(raw) {
   try {
-    payload = JSON.parse(raw)
+    const payload = JSON.parse(raw)
+    const isObject =
+      typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+    return isObject ? payload : undefined
   } catch {
-    process.exit(0)
+    return undefined
   }
-  const isAntigravity =
-    hostFlag === 'agy' ||
-    (hostFlag === undefined &&
-      Boolean(
-        payload &&
-        payload.toolCall !== null &&
-        typeof payload.toolCall === 'object',
-      ))
+}
+
+/** Says whose protocol answers the payload: the registration's `--host` decides, else the payload's own shape, or its text when it could not be parsed. */
+function isAntigravityHook(hostFlag, raw, payload) {
+  if (hostFlag !== undefined) return hostFlag === 'agy'
+  if (payload)
+    return payload.toolCall !== null && typeof payload.toolCall === 'object'
+  return /"toolCall"\s*:\s*\{/.test(raw) && !/"tool_name"\s*:/.test(raw)
+}
+
+/** Decides on the payload's command; a payload without one runs nothing, and a command the guard fails on is refused. */
+function decideOnPayload(payload, isAntigravity) {
   const command = isAntigravity
     ? payload.toolCall?.args?.CommandLine
-    : payload?.tool_input?.command
-  let verdict
+    : payload.tool_input?.command
   try {
-    verdict = inspectCommandLine(command)
+    return inspectCommandLine(command)
   } catch {
-    emitRefusal(isAntigravity, REFUSAL_REASON)
+    return { blocked: true, reason: REFUSAL_REASON }
   }
-  if (!verdict.blocked) {
-    if (isAntigravity) process.stdout.write('{"decision":"allow"}\n')
-    process.exit(0)
-  }
-  emitRefusal(isAntigravity, verdict.reason)
+}
+
+/**
+ * Runs the hook CLI against stdin JSON from Antigravity or Claude Code; a payload it cannot read is refused, because the command in it stays unchecked.
+ */
+async function main() {
+  const { raw, failure } = await readBoundedStdin()
+  const payload = failure ? undefined : parseHookPayload(raw)
+  const isAntigravity = isAntigravityHook(resolveHostFlag(), raw, payload)
+  if (failure === 'overflow')
+    emitRefusal(isAntigravity, OVERFLOW_REFUSAL_REASON)
+  if (!payload) emitRefusal(isAntigravity, UNREADABLE_REFUSAL_REASON)
+  const verdict = decideOnPayload(payload, isAntigravity)
+  if (verdict.blocked) emitRefusal(isAntigravity, verdict.reason)
+  if (isAntigravity) process.stdout.write('{"decision":"allow"}\n')
+  process.exit(0)
 }
 
 function isDirectEntrypoint() {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -396,6 +397,65 @@ test('the hook lets every ordinary command through that runs no node --test', ()
       command,
     )
   }
+})
+
+// Value: protects=a hook payload the guard cannot read being refused in the host's own protocol, because the command in it stays unchecked: nothing, no JSON, JSON that is no object, and a stream that fails; fails_when=one of them passes, or null under --host=agy ends as an uncaught TypeError (which Antigravity takes for no answer); no_claim=an object without a command, which runs nothing and passes
+test('the hook refuses an empty, damaged or non-object payload and a failing stream, and lets an object without a command through', () => {
+  const refusal =
+    'Refused hook payload that is empty, unreadable or no JSON object: cannot verify `--test-timeout` guard safely.'
+  for (const input of ['', '  \n', '{"tool_input":', 'null', '[]', '"ls"']) {
+    // Act
+    const claude = spawnSync(
+      process.execPath,
+      [hookScriptPath, '--host=claude'],
+      { input, encoding: 'utf8' },
+    )
+    const antigravity = spawnSync(
+      process.execPath,
+      [hookScriptPath, '--host=agy'],
+      { input, encoding: 'utf8' },
+    )
+    // Assert
+    assert.deepEqual(
+      { status: claude.status, stderr: claude.stderr },
+      { status: 2, stderr: `${refusal}\n` },
+      input,
+    )
+    assert.equal(antigravity.status, 0, input)
+    assert.deepEqual(
+      JSON.parse(antigravity.stdout),
+      { decision: 'deny', reason: refusal },
+      input,
+    )
+  }
+
+  // Act: a folder as standard input opens, and its first read fails.
+  const folder = openSync(tmpdir(), 'r')
+  const failingStream = spawnSync(
+    process.execPath,
+    [hookScriptPath, '--host=claude'],
+    { stdio: [folder, 'pipe', 'pipe'], encoding: 'utf8' },
+  )
+  closeSync(folder)
+  const withoutCommand = spawnSync(
+    process.execPath,
+    [hookScriptPath, '--host=claude'],
+    { input: '{"tool_name":"Bash","tool_input":{}}', encoding: 'utf8' },
+  )
+  const antigravityWithoutCommand = spawnSync(
+    process.execPath,
+    [hookScriptPath, '--host=agy'],
+    { input: '{"toolCall":null}', encoding: 'utf8' },
+  )
+
+  // Assert
+  assert.equal(failingStream.status, 2)
+  assert.equal(failingStream.stderr, `${refusal}\n`)
+  assert.equal(withoutCommand.status, 0)
+  assert.equal(antigravityWithoutCommand.status, 0)
+  assert.deepEqual(JSON.parse(antigravityWithoutCommand.stdout), {
+    decision: 'allow',
+  })
 })
 
 // Value: protects=both Antigravity (.agents/hooks.json PreToolUse) and Claude Code (.claude/settings.json PreToolUse) hook protocols denying bare `node --test` and allowing positive `--test-timeout`; fails_when=either hook config drops the registration or the script emits the wrong protocol/exit code; no_claim=host hook runner delivery itself
