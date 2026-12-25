@@ -13,6 +13,7 @@ import {
   CURSOR_FOCUS_AGENT_COMMAND,
   NATIVE_DEBUG_FOCUS_SESSION_COMMAND,
   type ReaderErrorKind,
+  REPLAY_PANEL_CLAIM_KEY,
 } from '../constants'
 import type { RepositorySelection } from '../learnerSchemas'
 import type { NodeTestHistoryStore } from '../nodeTestHistoryStore'
@@ -6555,21 +6556,23 @@ export async function workspaceHarness(
     return text === undefined ? undefined : JSON.parse(text)
   }
   const presentationPreferences = new Map<string, unknown>()
-  /** The workspace state's Application group record (finding 590), kept apart from the presentation preferences: a test that asserts no preference was saved counts only those, and the injected preference holds and failures do not reach this record. */
+  /** The workspace state's records for the window after a reload, the Application group's (finding 590) and the replay's bottom panel's, kept apart from the presentation preferences: a test that asserts no preference was saved counts only those, and the injected preference holds and failures do not reach this record. */
   const applicationGroupMarkers = new Map<string, unknown>()
+  /** Says whether a key of the workspace state is a record for the window after a reload, which {@link applicationGroupMarkers} holds. */
+  const isReloadRecord = (key: string): boolean =>
+    key === APPLICATION_GROUP_MARKER_KEY || key === REPLAY_PANEL_CLAIM_KEY
   let preferenceFailure = false
   let nextPreference: { wait: Promise<void>; entered(): void } | undefined
   const workspaceState = {
     get: <Value>(key: string, defaultValue?: Value) => {
-      const stored =
-        key === APPLICATION_GROUP_MARKER_KEY
-          ? applicationGroupMarkers.get(key)
-          : presentationPreferences.get(key)
+      const stored = isReloadRecord(key)
+        ? applicationGroupMarkers.get(key)
+        : presentationPreferences.get(key)
       // The Memento answers the default only for a key whose value is `undefined`; a stored `null` is a value.
       return (stored === undefined ? defaultValue : stored) as Value | undefined
     },
     update: async (key: string, value: unknown): Promise<void> => {
-      if (key === APPLICATION_GROUP_MARKER_KEY) {
+      if (isReloadRecord(key)) {
         applicationGroupMarkers.set(key, toMementoValue(value))
         return
       }

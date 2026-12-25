@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { REPLAY_PANEL_CLAIM_KEY, RESTORED_VIEW_RESOLVE_MS } from '../constants'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
+import { startRunOutput } from './utils/startRunOutput'
+import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+type Harness = Awaited<ReturnType<typeof workspaceHarness>>
+
+const OUTPUT = 'Codebook · Script output 19500001'
+
+/** Reads the tabs of the editor's columns from left to right. */
+function columns(harness: Harness): string[][] {
+  return harness.groups.map((group) => group.tabs.map(({ label }) => label))
+}
+
+/** Shows Codebook's view in the bottom panel, as the editor does when it restores the panel, or a learner with a click on its tab. */
+async function showPanel(harness: Harness): Promise<void> {
+  await harness.editor.commands.executeCommand('codebook.observedMoments.focus')
+}
+
+/**
+ * Makes the window that a reload and **View: Close All Editors** leave: the earlier window's Application column is the only one, empty and locked, while its record still names two.
+ * @returns The window with a saved test replay.
+ */
+async function windowAfterReload(): Promise<{ harness: Harness; key: string }> {
+  const harness = await workspaceHarness()
+  const saved = await saveTwoStopNodeHistory(harness.service.nodeHistoryStore!)
+  harness.acknowledgeContext()
+  readerSeams(harness).stopOwnTimer()
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+  harness.applicationGroupMarkers.set('codebook.applicationGroup.v1', {
+    writer: 'the window before the reload',
+    version: 1,
+    column: 1,
+    groupCount: 2,
+    layout: { orientation: 0, groups: [{ size: 650 }, { size: 650 }] },
+  })
+  harness.leaveEmptyLockedGroup(1)
+  harness.closeDisposedPanelTabsLater()
+  return { harness, key: `node-test:${saved.studyId}` }
+}
+
+/** Opens the replay from the Learning Library, and goes back to the chat for the next question. */
+async function openReplayThenAsk(harness: Harness, key: string): Promise<void> {
+  await harness.reader.savedReplays.open(key)
+  await waitUntil(
+    () => columns(harness).flat().includes('Captured-theme.ts'),
+    'the replay’s source',
+  )
+  harness.hideSummary()
+  harness.focusChatInSecondarySideBar()
+}
+
+// protects=an empty locked column stands on the right through and after the run, because the output stood beside it and VS Code opened the stopped source in a third one (seen natively).
+test('a run after a replay in a reloaded window puts its output into the empty column that is left', async () => {
+  // Arrange
+  const { harness, key } = await windowAfterReload()
+  try {
+    await openReplayThenAsk(harness, key)
+    const columnsDuringReplay = columns(harness)
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+    const { slot } = await startRunOutput(harness)
+    slot.writeText('rules: 12\n')
+
+    // Assert
+    assert.deepEqual(columnsDuringReplay, [
+      ['codebook · Application'],
+      ['Captured-theme.ts'],
+    ])
+    assert.deepEqual(columns(harness), [[OUTPUT]])
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=a replay's bottom panel that the reload brought back takes a third of the window from the run, although nobody opened it in this window (seen natively).
+test('a replay’s bottom panel that the reload brought back closes when a run starts', async () => {
+  // Arrange
+  const { harness, key } = await windowAfterReload()
+  harness.applicationGroupMarkers.set(REPLAY_PANEL_CLAIM_KEY, true)
+  try {
+    await showPanel(harness)
+    const heightAfterReload = harness.bottomPanelHeightPx()
+    await openReplayThenAsk(harness, key)
+
+    // Act
+    await harness.reader.makeWayForRun(false)
+
+    // Assert
+    assert.equal(heightAfterReload, 260)
+    assert.equal(harness.bottomPanelHeightPx(), 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const [when, isBroughtBack] of [
+  ['opened before the reload', true],
+  ['opened after the reload', false],
+] as const)
+  // protects=a panel the learner opened closes with the run, or goes on showing the ended replay with its title and its exit code (seen natively).
+  test(`a bottom panel the learner ${when} stays during a run and shows no ended replay`, async (context) => {
+    // Arrange
+    const { harness, key } = await windowAfterReload()
+    try {
+      // The learner's click comes long after the editor asked for the views it brings back.
+      const now = performance.now()
+      if (!isBroughtBack)
+        context.mock.method(
+          performance,
+          'now',
+          () => now + RESTORED_VIEW_RESOLVE_MS + 1_000,
+        )
+      await showPanel(harness)
+      context.mock.restoreAll()
+      await openReplayThenAsk(harness, key)
+      const duringReplay = harness.playbackPanelMessages.at(-1)
+
+      // Act
+      await harness.reader.makeWayForRun(false)
+
+      // Assert
+      const duringRun = harness.playbackPanelMessages.at(-1)
+      assert.equal(harness.bottomPanelHeightPx(), 260)
+      assert.notEqual(duringReplay?.nodeHistory, undefined)
+      assert.equal(duringRun?.nodeHistory, undefined)
+      assert.equal(duringRun?.recording, undefined)
+      assert.equal(duringRun?.model.noStudySelected, true)
+    } finally {
+      await harness.close()
+    }
+  })

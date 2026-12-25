@@ -1324,6 +1324,11 @@ export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
 export const PANE_HEIGHT_READ_TIMEOUT_MS = 150
 /** How long a new pane may take until its document answers how high it is drawn; the first webview of a window needs the longest. */
 export const PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS = 1_500
+
+/** The workspace-state key that says whether a replay opened the bottom panel, for the window after a reload ({@link StudyWorkspace}). */
+export const REPLAY_PANEL_CLAIM_KEY = 'codebook.replayPanel.v1'
+/** How soon after Codebook offers its bottom view the editor asks for it when a window reload brought the panel back on it; a learner's click on its tab comes later. */
+export const RESTORED_VIEW_RESOLVE_MS = 3_000
 /** The least change of a pane's height that says the bottom panel opened, closed or was resized below it: lower than the lowest panel the editors draw (77 px), more than a tab or status row. */
 export const BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX = 40
 /** How often the pane above the bottom panel is asked for its new height after a replay showed its controls there. */

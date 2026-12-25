@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { REPLAY_PANEL_CLAIM_KEY } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
@@ -45,6 +46,9 @@ for (const run of ['a script', 'a page'] as const)
     try {
       await openReplayWithItsPanel(harness, key)
       const heightDuringReplay = harness.bottomPanelHeightPx()
+      const keptDuringReplay = harness.applicationGroupMarkers.get(
+        REPLAY_PANEL_CLAIM_KEY,
+      )
       goBackToChat(harness)
 
       // Act
@@ -53,6 +57,12 @@ for (const run of ['a script', 'a page'] as const)
       // Assert
       assert.equal(heightDuringReplay, 260)
       assert.equal(harness.bottomPanelHeightPx(), 0)
+      // What the window after a reload would read.
+      assert.equal(keptDuringReplay, true)
+      assert.equal(
+        harness.applicationGroupMarkers.get(REPLAY_PANEL_CLAIM_KEY),
+        undefined,
+      )
       const close = harness.commands.indexOf('workbench.action.closePanel')
       // One batch: no key can reach the learner's file between the two.
       assert.deepEqual(harness.commands.slice(close - 1, close + 2), [

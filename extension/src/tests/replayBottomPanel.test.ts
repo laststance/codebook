@@ -5,8 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { ReplayBottomPanel } from '../studyWorkspace/replayBottomPanel'
 
-/** Makes a panel under a pane of 800 px whose heights a test sets, with the replay's view hidden. */
-function panelUnderPane() {
+/**
+ * Makes a panel under a pane of 800 px whose heights a test sets, with the replay's view hidden.
+ * @param kept - What the workspace keeps for the window after a reload; pass one window's to the next.
+ */
+function panelUnderPane(kept = { claim: false }) {
   const pane: { height: number | undefined; silentAnswers: number } = {
     height: 800,
     silentAnswers: 0,
@@ -23,8 +26,13 @@ function panelUnderPane() {
       }
       return pane.height
     },
+    hasKeptClaim: () => kept.claim,
+    keepClaim: (isReplays) => {
+      kept.claim = isReplays
+    },
   })
   return {
+    kept,
     pane,
     panel,
     /** Shows the replay's view, which leaves the pane at `height`. */
@@ -139,3 +147,78 @@ test('a proof that comes late claims nothing after the view was hidden', async (
   // Assert
   assert.equal(await panel.isStillReplays(), false)
 })
+
+/** Makes a window whose replay opened the panel, and says what the workspace keeps of it for a reload. */
+async function windowWithReplaysPanel() {
+  const window = panelUnderPane()
+  await window.panel.reveal(window.show(540))
+  await waitUntil(() => window.panel.isStillReplays(), 'the proof')
+  return window
+}
+
+// protects=the panel of a replay takes a third of the window from the next run after a window reload, because no replay of this window opened it (seen natively).
+test('a replay’s panel that a window reload brings back is still the replay’s', async () => {
+  // Arrange
+  const { kept } = await windowWithReplaysPanel()
+  const { panel, show } = panelUnderPane(kept)
+
+  // Act
+  await show(540)()
+  panel.noteFirstShown(true)
+
+  // Assert
+  assert.equal(await panel.isStillReplays(), true)
+})
+
+for (const [learner, arrange] of [
+  [
+    'had opened themselves before the reload',
+    async () => {
+      const { panel, show } = panelUnderPane()
+      await show(540)()
+      panel.noteFirstShown(true)
+      return panel
+    },
+  ],
+  [
+    'had resized before the reload',
+    async () => {
+      const before = await windowWithReplaysPanel()
+      before.pane.height = 480
+      await before.panel.isStillReplays()
+      const { panel, show } = panelUnderPane(before.kept)
+      await show(480)()
+      panel.noteFirstShown(true)
+      return panel
+    },
+  ],
+  [
+    'opens with a click after the reload',
+    async () => {
+      const { kept } = await windowWithReplaysPanel()
+      const { panel, show } = panelUnderPane(kept)
+      await show(540)()
+      panel.noteFirstShown(false)
+      return panel
+    },
+  ],
+  [
+    'works in after the reload',
+    async () => {
+      const { kept } = await windowWithReplaysPanel()
+      const { panel, show } = panelUnderPane(kept)
+      await show(540)()
+      panel.noteFirstShown(true)
+      panel.yieldRestored()
+      return panel
+    },
+  ],
+] as const)
+  // protects=a bottom panel the learner opened closes at a run because the window was reloaded (goal version 16 leaves it open).
+  test(`a panel the learner ${learner} is not the replay’s`, async () => {
+    // Arrange, Act
+    const panel = await arrange()
+
+    // Assert
+    assert.equal(await panel.isStillReplays(), false)
+  })

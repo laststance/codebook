@@ -15,13 +15,17 @@ interface ReplayBottomPanelHost {
   hasPane(): boolean
   /** Asks that pane once for its height; `undefined` when it does not answer soon. */
   readPaneHeight(): Promise<number | undefined>
+  /** Whether the replay's claim was kept last, also by the window before a reload. */
+  hasKeptClaim(): boolean
+  /** Keeps for the window after a reload whether the panel is the replay's. */
+  keepClaim(isReplays: boolean): void
 }
 
 /**
- * Knows whether a replay of Codebook opened the bottom panel, so that the next run closes that panel and no other.
+ * Knows whether a replay of Codebook opened the bottom panel, also before a window reload that brought the panel back, so that the next run closes that panel and no other.
  *
  * Why: a replay shows its controls in the bottom panel, and the panel then took a third of the window from the next live run (goal version 16). No API tells whether the panel was open before: a terminal may have stood there, which belongs to the learner. So the pane above the panel tells it, which gets lower when the panel opens and keeps its height when only the view in front of an open panel changes.
- * {@link StudyWorkspace} reveals the replay's controls through {@link reveal}, tells {@link forget} when their view is hidden, and asks {@link isStillReplays} when a run starts. Without proof the panel is the learner's.
+ * {@link StudyWorkspace} reveals the replay's controls through {@link reveal}, tells {@link noteFirstShown} when the editor first shows their view and {@link forget} when it is hidden, and asks {@link isStillReplays} when a run starts. Without proof the panel is the learner's.
  *
  * @example
  * const panel = new ReplayBottomPanel(host)
@@ -33,6 +37,11 @@ export class ReplayBottomPanel {
   private openedHeightPx?: number
   /** Counts the reveals and the losses, so a proof that comes late says nothing about a newer state. */
   private generation = 0
+
+  /** Whether the editor brought the replay's panel back after a reload, and nobody left its view since. */
+  private isRestored = false
+  /** Whether {@link reveal} is showing the view now, so its first appearance is this window's replay's. */
+  private isRevealing = false
 
   /** The height before the reveal, asked for as soon as the pane stands ({@link prepare}). */
   private heightBefore?: Promise<number | undefined>
@@ -60,29 +69,56 @@ export class ReplayBottomPanel {
     const { generation } = this,
       heightBefore = await this.heightBefore
     this.heightBefore = undefined
-    await show()
+    this.isRevealing = true
+    try {
+      await show()
+    } finally {
+      this.isRevealing = false
+    }
     if (heightBefore !== undefined) void this.prove(generation, heightBefore)
+  }
+
+  /**
+   * Decides whose the panel is as the editor first shows its view in this window.
+   * @param isBroughtBack - Whether the editor asked for the view as the window came back, not later for a click of the learner. The panel is then the replay's only when a replay had opened it before the reload: a learner who had it open themselves keeps it.
+   */
+  noteFirstShown(isBroughtBack: boolean): void {
+    if (this.isRevealing) return
+    this.isRestored = isBroughtBack && this.host.hasKeptClaim()
+    if (!this.isRestored) this.forget()
+  }
+
+  /** Leaves a panel that a reload brought back to the learner, who works in it now; a panel this window's replay opened stays the replay's. */
+  yieldRestored(): void {
+    if (this.isRestored) this.forget()
   }
 
   /** Drops the claim: the learner hid the panel, or put another view in front of it. */
   forget(): void {
     this.generation++
     this.openedHeightPx = undefined
+    this.isRestored = false
+    this.host.keepClaim(false)
   }
 
   /**
-   * Says whether the panel is still as the replay opened it; asked at the start of a run.
-   * @returns `false` without proof, once the view was hidden, and after a change of the height, as when the learner dragged the panel's border.
+   * Says whether the panel is still the replay's; asked at the start of a run and when a replay is left.
+   * @returns `true` for a replay's panel that still shows its view, also after a reload; `false` without proof, once the view was hidden, and after a change of the height, as when the learner dragged the panel's border.
    */
   async isStillReplays(): Promise<boolean> {
+    if (this.isRestored) return this.host.isShown()
     const opened = this.openedHeightPx
     if (opened === undefined || !this.host.isShown()) return false
     const now = await this.host.readPaneHeight()
-    return (
-      this.openedHeightPx === opened &&
-      (now === undefined ||
-        Math.abs(now - opened) < BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX)
+    if (this.openedHeightPx !== opened) return false
+    if (
+      now === undefined ||
+      Math.abs(now - opened) < BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX
     )
+      return true
+    // A panel the learner resized is theirs from now on, also after a reload.
+    this.forget()
+    return false
   }
 
   /** Asks a pane until its document answers; ends at once without a pane, and after {@link PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS}. */
@@ -107,6 +143,7 @@ export class ReplayBottomPanel {
         heightBefore - height >= BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX
       ) {
         this.openedHeightPx = height
+        this.host.keepClaim(true)
         return
       }
       await delay(BOTTOM_PANEL_PROOF_INTERVAL_MS, undefined, { ref: false })

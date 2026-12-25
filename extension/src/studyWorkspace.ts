@@ -80,10 +80,12 @@ import {
   type ReaderErrorKind,
   RECORDED_APPLICATION_PANE_TITLE,
   RECORDING_WINDOW_FOCUS_WAIT_MS,
+  REPLAY_PANEL_CLAIM_KEY,
   REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_SOURCE_SCHEME,
   NO_STUDY_ITEM_ID,
   REPOSITORY_BROWSER_PROFILE,
+  RESTORED_VIEW_RESOLVE_MS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_MIN_EDITOR_GROUP_COUNT,
   REPOSITORY_READER_DEBOUNCE_MS,
@@ -1691,7 +1693,7 @@ export class StudyWorkspace {
   private readonly unlockedReusedApplicationGroups = new Set<symbol>()
   /** Tracked identities of groups proven to belong to the main editor part so output-terminal grid measurement never borrows a floating editor window even beside a Chat group. */
   private readonly knownMainEditorGroupIdentities = new Set<symbol>()
-  /** The earlier window's proven leftover that was the main editor's only group and so stayed, empty and locked ({@link retireProvenLeftoverGroup}); a run's output takes it ({@link placeOutputColumn}). */
+  /** An empty column of Codebook's that is the main editor's only group, which no close removes, and may be locked: an earlier window's ({@link retireProvenLeftoverGroup}, {@link noteLoneColumnOfRecord}) or this window's own ({@link retireEmptyOwnedGroup}); a run's output takes it ({@link placeOutputColumn}). */
   private loneLeftover?: symbol
   /** The output terminals of runs that are over; each stands until the learner closes it, or the next run or a replay takes the left column. */
   private readonly keptOutputs = new KeptRunOutputs()
@@ -1701,6 +1703,9 @@ export class StudyWorkspace {
     hasPane: () => Boolean(this.app?.visible),
     readPaneHeight: async () =>
       this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS),
+    hasKeptClaim: () =>
+      this.context.workspaceState.get<unknown>(REPLAY_PANEL_CLAIM_KEY) === true,
+    keepClaim: (isReplays) => this.keepReplayPanelClaim(isReplays),
   })
   /** Empty right-hand stop-destination groups created by `createOutputTerminalStopDestination` whose main-editor membership transfers to their fresh replacement identity when Cursor replaces wrappers on first file open. */
   private readonly outputTerminalStopDestinationIdentities = new Set<symbol>()
@@ -16584,18 +16589,24 @@ export class StudyWorkspace {
   }> {
     const leftover = this.loneLeftoverOf(grid.groups)
     if (leftover) {
-      const tookKeyboard = await this.whilePlacing(() =>
-        this.unlockGroupWithRollback(
-          leftover,
-          false,
-          signal,
-          assertCurrent,
-          !onlyEditorPart,
-        ),
-      )
       this.loneLeftover = undefined
-      this.ownedOutputTerminalGroups.set(leftover, undefined)
-      return { identity: leftover, mainGroupCount: 1, tookKeyboard }
+      try {
+        const tookKeyboard = await this.whilePlacing(() =>
+          this.unlockGroupWithRollback(
+            leftover,
+            false,
+            signal,
+            assertCurrent,
+            !onlyEditorPart,
+          ),
+        )
+        this.ownedOutputTerminalGroups.set(leftover, undefined)
+        return { identity: leftover, mainGroupCount: 1, tookKeyboard }
+      } catch {
+        // Beside Cursor's chat a column without a lock reports no unlock; the output then gets a column of its own.
+        assertCurrent()
+        signal?.throwIfAborted()
+      }
     }
     const allocated = await this.allocateOutputTerminalGroup(
       grid.groups.length,
@@ -16616,7 +16627,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Finds the earlier window's leftover that {@link retireProvenLeftoverGroup} kept because it is the main editor's only group; asked by {@link placeOutputColumn}.
+   * Finds the empty column that stayed because it is the main editor's only group ({@link loneLeftover}); asked by {@link placeOutputColumn}.
    * @param groups - The main editor's groups now.
    * @returns That group's identity while it is still the only one and empty; `undefined` otherwise.
    * @example this.loneLeftoverOf(grid.groups) // => undefined once the learner opened a file in it
@@ -16709,9 +16720,26 @@ export class StudyWorkspace {
       if (this.standsWithoutRun()) await this.close(true)
       // The learner may have closed the replay's tabs one by one, and left its panel.
       else await this.closeReplayPanel('run')
+      if (!this.opened) await this.letClosedStudyGo()
     } catch (error) {
       this.report('layout', error)
     }
+  }
+
+  /**
+   * Lets go of what a closed reader still holds, for a run that needs no reader; the last step of {@link makeWayForRun}.
+   * Why: a bottom panel that stays open went on showing the ended replay, its title and its exit code, during and after the next run (seen natively). It shows the present run or "No study is open" instead. The replay stays saved with its position.
+   * @returns Once no replay and no saved study is selected.
+   * @example await this.letClosedStudyGo()
+   */
+  private async letClosedStudyGo(): Promise<void> {
+    this.leavePlayback()
+    await this.retireNodeHistorySelection()
+    // An earlier page run's study would come back with the next refresh.
+    this.activeArchive = undefined
+    this.selectedArchive = undefined
+    this.selection = { ...NO_STUDY_SELECTION }
+    this.publish()
   }
 
   /**
@@ -16775,6 +16803,31 @@ export class StudyWorkspace {
     const left = this.replayDebuggers.current
     if (left) void this.replayDebuggers.retire(left)
     await this.replayDebuggers.retired()
+  }
+
+  /**
+   * Keeps whether the bottom panel is a replay's for the window after a reload, which brings the panel back without saying who opened it; called by {@link replayPanel}.
+   * A storage that fails costs only that: the panel then stays open as the learner's.
+   * @param isReplays - The claim; one that is kept already is not written again.
+   * @example this.keepReplayPanelClaim(true)
+   */
+  private keepReplayPanelClaim(isReplays: boolean): void {
+    const store = this.context.workspaceState
+    if ((store.get<unknown>(REPLAY_PANEL_CLAIM_KEY) === true) === isReplays)
+      return
+    void store
+      .update(REPLAY_PANEL_CLAIM_KEY, isReplays || undefined)
+      .then(undefined, () => undefined)
+  }
+
+  /**
+   * Notes whether the bottom panel's Codebook view has the keyboard, as its page reports; called by {@link receive}. A replay's panel that a reload brought back becomes the learner's once they work in it while no replay is shown, so no later run or return closes it.
+   * @param isFocused - What the page reported.
+   * @example this.noteMomentsKeyboard(true) // Return to current pause pressed there leaves the panel open
+   */
+  private noteMomentsKeyboard(isFocused: boolean): void {
+    this.momentsReportsKeyboard = isFocused
+    if (isFocused && !this.showsReplay()) this.replayPanel.yieldRestored()
   }
 
   /**
@@ -21268,6 +21321,25 @@ export class StudyWorkspace {
   }
 
   /**
+   * Notes the main editor's only column while it is empty in a window with an earlier window's record, whatever grid that record describes; called by {@link retireLeftoverApplicationGroup}.
+   * Why: after a reload **View: Close All Editors** can leave the recorded Application's column as the only one, empty and still locked. The record then proves nothing, as it names more columns, and a run's output beside that column sent the stopped source into a third one (seen natively). The column stays where it is and keeps its lock; a run's output only uses it instead of standing beside it, which takes nothing from a learner whose empty column it is.
+   * @example this.noteLoneColumnOfRecord() // the next output opens in the empty column
+   */
+  private noteLoneColumnOfRecord(): void {
+    const first = vscode.window.tabGroups.all.find(
+      (group) => group.viewColumn === vscode.ViewColumn.One,
+    )
+    if (
+      first?.tabs.length === 0 &&
+      vscode.window.tabGroups.all.every(
+        (group) => group === first || group.tabs.length > 0,
+      ) &&
+      this.holdsOnlyChatsBeyond(1)
+    )
+      this.loneLeftover = this.editorGroupIdentities.get(first)
+  }
+
+  /**
    * Retires the leftover groups an earlier window of this workspace created, recorded and left behind after Developer: Reload Window or a quit and relaunch of the editor, which restore the same grid (findings 590 and 599): the Application's group, the Study Context's created group and the created Source group the record names; {@link closeLeftoverTabs} calls it in every cold path before any leftover tab closes, whose group an editor that removes emptied groups would take away from the recorded grid (rows 599 and 608), and {@link prepareApplicationGroup} before a closed reader's first Application allocation (row 609); so {@link ensureApp} never places the Application in a proven leftover. An unproven leftover at column 1 can receive the pane of a cold Study select; the next reservation moves the pane into a group of its own ({@link watchGroupLeftByApplication}, row 626). A group that holds only the earlier session's leftover tabs (its restored captured source, a dead pane) is retired with them. A proof whose focus command took the keyboard is reported; a caller that captures focus afterwards gives the chat its keyboard back first.
    * Only {@link isApplicationGroupMarkerProven} authorizes each retirement; without that proof no group is unlocked or closed, and the record is kept. A version-1 record of a 0.2.30 candidate names the Application's group alone and is proved as before ({@link parseRecordedStudyGroups}).
    * A retirement that throws after a proof's focus command took the keyboard returns no answer, so its callers' give-backs never run: the tab that had the keyboard (a chat of another editor part) gets it back here, inside the layout queue, before the error escapes, and the learner is told once that the groups were not closed ({@link CHAT_KEYBOARD_RETURNED_MESSAGES}' `refusedLeftoverProof`, Cycle 0046 OCR1-2). That happens only while the entry still owns the window ({@link isLayoutEntryCurrent}): a cancelled, superseded or closed entry refused nothing, and a give-back would move the keyboard a newer entry, the Close or the learner holds (Cycle 0046 P2OCR1-1).
@@ -21281,6 +21353,7 @@ export class StudyWorkspace {
   ): Promise<LeftoverProofKeyboard | undefined> {
     const record = this.earlierWindowsRecord()
     if (!record) return undefined
+    this.noteLoneColumnOfRecord()
     const leftovers = recordedLeftoverGroups(
       record.columns,
       vscode.window.tabGroups.all,
@@ -22914,8 +22987,11 @@ export class StudyWorkspace {
       if (current.tabs.length) return false
       // The editor changed during both layout reads: neither a close (which the editor may never perform) nor a release in place is proved, so the empty group stays as it is, as a group that holds a tab does.
       if (isOnlyMainGroup === 'inconclusive') return 'inconclusive'
-      if (isOnlyMainGroup) this.retireOnlyMainGroupInPlace(current)
-      else
+      if (isOnlyMainGroup) {
+        this.retireOnlyMainGroupInPlace(current)
+        // It may still be locked: the next output uses it instead of standing beside it.
+        this.loneLeftover = this.editorGroupIdentities.get(current)
+      } else
         await this.closeKnownNativeGroup(current, identity, {
           refusal: 'The editor refused to retire an empty Codebook group.',
           pending: 'owned Codebook group removal',
@@ -25085,6 +25161,7 @@ export class StudyWorkspace {
         { webviewOptions: { retainContextWhenHidden: true } },
       ),
     )
+    const momentsOfferedAtMs = performance.now()
     this.disposables.push(
       vscode.window.registerWebviewViewProvider(
         'codebook.observedMoments',
@@ -25092,6 +25169,11 @@ export class StudyWorkspace {
           resolveWebviewView: async (view) => {
             this.moments = view
             this.momentsReportsKeyboard = false
+            this.replayPanel.noteFirstShown(
+              view.visible &&
+                performance.now() - momentsOfferedAtMs <
+                  RESTORED_VIEW_RESOLVE_MS,
+            )
             view.webview.options = {
               enableScripts: true,
               localResourceRoots: [],
@@ -29229,7 +29311,7 @@ export class StudyWorkspace {
         this.studyPaneReportsKeyboard = message.focused
       // Only the currently registered bottom document can establish recording-entry input ownership.
       if (owner !== undefined && owner === this.moments)
-        this.momentsReportsKeyboard = message.focused
+        this.noteMomentsKeyboard(message.focused)
       return
     }
     await this.initialize()
