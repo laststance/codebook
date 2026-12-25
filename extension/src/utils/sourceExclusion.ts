@@ -132,9 +132,12 @@ function isCargoTargetOutputPath(parts: readonly string[]): boolean {
   return false
 }
 
-/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` is code, as no lockfile has that extension. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
+/** The code whose extension no lockfile has, and whose names say in more ways than by separators that a file holds secrets ({@link isNamedForSecrets}). */
+const SWIFT_OR_SHELL_FILE = /\.(?:swift|sh|bash)$/i
+
+/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` and `gui-lock.sh` are code. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
 function isLockfileName(name: string): boolean {
-  if (name.endsWith('.swift')) return false
+  if (SWIFT_OR_SHELL_FILE.test(name)) return false
   return (
     /(?:^|[.-])lock(?:\.|$)/.test(name) ||
     name === 'package-lock.json' ||
@@ -142,7 +145,7 @@ function isLockfileName(name: string): boolean {
   )
 }
 
-/** Tells whether a path is named for a secret: by its separators in every language, and by its words in Swift (`AppSecrets.swift`), whose names have none. Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
+/** Tells whether a path is named for a secret: by its separators in every language, and in Swift and Bash also by its words (`AppSecrets.swift`) and as a file that sets an environment (`env.sh`). Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
 function isSensitivePath(parts: readonly string[], path: string): boolean {
   return (
     parts.some((part) =>
@@ -151,7 +154,7 @@ function isSensitivePath(parts: readonly string[], path: string): boolean {
       ),
     ) ||
     /^(?:id_rsa|id_ed25519)(?:\.|$)/i.test(parts.at(-1) ?? '') ||
-    (path.toLowerCase().endsWith('.swift') && isNamedForSecrets(path))
+    (SWIFT_OR_SHELL_FILE.test(path) && isNamedForSecrets(path))
   )
 }
 

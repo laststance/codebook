@@ -128,7 +128,7 @@ export function rustTestHelp() {
       book: {
         bookId: '<bookId>',
         nodeId: '<nodeId>',
-        revision: '<revision>',
+        revision: 1,
         anchorIndex: 0,
       },
       package: 'fallow-core',

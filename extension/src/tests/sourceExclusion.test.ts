@@ -95,3 +95,40 @@ test('Swift files are citable sources, except those named for secrets or lying i
     ['src/lock.ts', 'lockfile'],
   ])
 })
+
+// Protects: a chat reads and cites Bash scripts, `gui-lock.sh` included, and never the shell files a repository keeps its tokens in.
+test('Bash files are citable sources, except those that set an environment or are named for secrets', () => {
+  // Arrange
+  const paths = [
+    'scripts/build.sh',
+    'scripts/gui-lock.sh',
+    'scripts/lock.bash',
+    'scripts/load-secrets-manager.sh',
+    'env.sh',
+    'deploy/prod.env.sh',
+    'deploy/env.prod.sh',
+    'deploy/env.bash',
+    'scripts/deploySecrets.sh',
+    'scripts/awsCredentials.sh',
+  ]
+
+  // Act
+  const exclusions = paths.map((path) => [
+    path,
+    sourceExclusion(path, { includeShell: true }),
+  ])
+
+  // Assert
+  assert.deepEqual(exclusions, [
+    ['scripts/build.sh', undefined],
+    ['scripts/gui-lock.sh', undefined],
+    ['scripts/lock.bash', undefined],
+    ['scripts/load-secrets-manager.sh', 'sensitive-name'],
+    ['env.sh', 'sensitive-name'],
+    ['deploy/prod.env.sh', 'sensitive-name'],
+    ['deploy/env.prod.sh', 'sensitive-name'],
+    ['deploy/env.bash', 'sensitive-name'],
+    ['scripts/deploySecrets.sh', 'sensitive-name'],
+    ['scripts/awsCredentials.sh', 'sensitive-name'],
+  ])
+})

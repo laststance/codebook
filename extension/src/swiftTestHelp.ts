@@ -100,7 +100,7 @@ export function swiftTestHelp() {
       book: {
         bookId: '<bookId>',
         nodeId: '<nodeId>',
-        revision: '<revision>',
+        revision: 1,
         anchorIndex: 0,
       },
       command: 'scripts/unit-tests',

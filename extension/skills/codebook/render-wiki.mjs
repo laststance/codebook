@@ -2646,7 +2646,7 @@ const endsWithSecretNoun = part => {
 /** Whether a file or one of its folders is named for the secrets it holds, by the rules of the extension's `isNamedForSecrets`, which a test compares: `AppSecrets.swift`, `Secrets (1).swift`, `env.prod.sh`, `envrc`, `id_ed25519_sk.sh`; `SecretsManager.swift` only handles them. Called by {@link isIndexablePath}. @example isNamedForSecrets('App/AppSecrets.swift') // => true */
 const isNamedForSecrets = path => {
   const segments = path.split('/'), name = segments.at(-1);
-  return /(?:^|\.)env(?:\.[^/]*)?\.sh$/i.test(name) || /^(?:envrc(?:\.|$)|id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-]|$))/i.test(name) || segments.some(segment => segment.split('.').some(endsWithSecretNoun));
+  return /(?:^|\.)env(?:\.[^/]*)?\.(?:sh|bash)$/i.test(name) || /^(?:envrc(?:\.|$)|id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-]|$))/i.test(name) || segments.some(segment => segment.split('.').some(endsWithSecretNoun));
 };
 /** The folders Cargo makes in `target/`, as `CARGO_TARGET_SUBDIRECTORIES` of the extension names them. Read by {@link isCargoOutputPath}. */
 const CARGO_TARGET_FOLDERS = new Set(['debug', 'release', 'doc', 'package', 'tmp', 'cargo-timings', 'criterion', 'nextest', 'llvm-cov', 'tarpaulin', 'miri', 'wheels', 'rls', 'rust-analyzer']);

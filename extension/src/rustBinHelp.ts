@@ -151,7 +151,7 @@ export function rustBinHelp() {
       book: {
         bookId: '<bookId>',
         nodeId: '<nodeId>',
-        revision: '<revision>',
+        revision: 1,
         anchorIndex: 0,
       },
       package: 'my-cli',
