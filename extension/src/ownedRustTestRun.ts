@@ -8,7 +8,7 @@ import {
 } from './constants'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import { OwnedRustRunBase } from './ownedRustRunBase'
 import type { RustTestConfiguration } from './rustTestConfigSchemas'
@@ -53,9 +53,7 @@ export type OwnedRustTestRunDependencies = {
   citedSources: ConfiguredDescriptor['sources']
   debugger: RustTestDebugger
   editor?: OutputTerminalEditor
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   privateRoots?: CauseRoots
   record?: (type: string, detail?: unknown) => unknown
   toolchainDeps?: ResolveRustToolchainDependencies

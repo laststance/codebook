@@ -12,6 +12,7 @@ import {
   type NodeTestOutputTerminal,
   type OutputTerminalEditor,
   type OutputTerminalPlacement,
+  type PrepareOutputTerminalPlace,
 } from '../nodeTestOutputTerminal'
 
 import { OutputBacklog } from './outputBacklog'
@@ -198,6 +199,8 @@ function awaitOptionalBoundWithAbort(
 interface OpenedRunOutputTerminal {
   writeText(text: string): void
   close(bound?: OutputTerminalCloseBound): Promise<void>
+  /** Leaves the terminal to the window at the run's end ({@link leaveOutputToWindow}). */
+  readonly leaveToWindow?: () => boolean
   readonly isDisposed?: () => boolean
 }
 
@@ -205,9 +208,7 @@ interface OpenedRunOutputTerminal {
 interface OpenBestEffortOutputTerminalInput {
   readonly name: string
   readonly editor: OutputTerminalEditor
-  readonly preparePlace: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  readonly preparePlace: PrepareOutputTerminalPlace
   readonly signal?: AbortSignal
   readonly releaseBound?: OutputTerminalCloseBound
   readonly onReleaseStarted?: (release: Promise<void>) => void
@@ -223,12 +224,32 @@ interface OpenNodeTestOutputTerminalInput {
     location?: vscode.TerminalEditorLocationOptions,
     onPlacementTerminalClosed?: () => void,
   ) => NodeTestOutputTerminal
-  readonly preparePlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  readonly preparePlace?: PrepareOutputTerminalPlace
   readonly fallbackViewColumn?: vscode.ViewColumn
   readonly releaseBound?: OutputTerminalCloseBoundSource
   readonly onPlacementFallback: (error: unknown) => void
+}
+
+/**
+ * Leaves a run's output terminal to the window once the run is over. Why: the chat ends a run before the learner has read its answer, and the output went with it (seen natively in every profile).
+ * Called at the run's end for both kinds of terminal ({@link createOpenedRunOutputHandle}, {@link openNodeTestOutputTerminal}).
+ * @param terminal - The run's terminal.
+ * @param placement - Its place, which names who keeps it.
+ * @param close - Closes the terminal and gives its column back; called again it does nothing more.
+ * @returns `true` when the window keeps it; `false` when the run is to close it: it shows nothing, the learner closed it, or nobody keeps it.
+ * @example if (leaveOutputToWindow(terminal, placement, close)) return
+ */
+function leaveOutputToWindow(
+  terminal: RunOutputTerminal,
+  placement: OutputTerminalPlacement | undefined,
+  close: () => Promise<void>,
+): boolean {
+  if (!terminal.showsOutput() || !placement?.keepAfterRun?.(close)) return false
+  terminal.outliveRun(() => {
+    placement.noteTerminalClosed?.()
+    void close()
+  })
+  return true
 }
 
 /** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle that retries a throwing native `terminal.dispose()` before releasing its column (waiting on real tab/pty close rather than prematurely asserting closure). */
@@ -243,14 +264,17 @@ function createOpenedRunOutputHandle(
       terminalDisposed = safeDisposeTerminal(activeTerminal)
     return terminalDisposed
   }
+  const close = (bound?: OutputTerminalCloseBound): Promise<void> => {
+    if (!ensureDisposed()) return Promise.resolve()
+    closePromise ??= safeReleasePlacement(activePlacement)
+    return awaitOptionalBound(closePromise, bound)
+  }
   return {
     writeText: (text: string): void => activeTerminal.writeText(text),
     isDisposed: (): boolean => terminalDisposed,
-    close: (bound?: OutputTerminalCloseBound): Promise<void> => {
-      if (!ensureDisposed()) return Promise.resolve()
-      closePromise ??= safeReleasePlacement(activePlacement)
-      return awaitOptionalBound(closePromise, bound)
-    },
+    leaveToWindow: (): boolean =>
+      leaveOutputToWindow(activeTerminal, activePlacement, () => close()),
+    close,
   }
 }
 
@@ -366,9 +390,7 @@ export function openNodeProcessOutputTerminal(input: {
   readonly kind: 'Binary' | 'Script' | 'Server' | 'Test'
   readonly runId: string
   readonly editor?: OutputTerminalEditor
-  readonly preparePlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  readonly preparePlace?: PrepareOutputTerminalPlace
   readonly signal?: AbortSignal
   readonly releaseBound?: OutputTerminalCloseBound
   readonly onReleaseStarted?: (release: Promise<void>) => void
@@ -395,38 +417,6 @@ export function openNodeProcessOutputTerminal(input: {
     },
   })
 }
-
-/**
- * Names the first column that shows a file, for an output without a column of its own; asked by {@link openWithoutPlace}.
- * An empty column of the learner's is passed over: the editor would remove it with the terminal at the run's end.
- * @param window - The editor's window.
- * @returns The column; the first one when no column shows a file.
- * @example columnThatShowsFile(vscode.window) // => 2 beside an empty first column
- */
-function columnThatShowsFile(
-  window: OutputTerminalEditor['window'],
-): vscode.ViewColumn {
-  return (
-    window.tabGroups?.all.find((group) =>
-      group.tabs.some((tab) => Reflect.has(Object(tab.input), 'uri')),
-    )?.viewColumn ?? 1
-  )
-}
-
-/**
- * Shows a run's output beside the tabs that are there; the place of last resort, after the editor refused a column of its own in a window that had the focus.
- * @param window - The editor's window.
- * @returns A place that is neither locked nor released.
- * @example const placement = await openWithoutPlace(vscode.window) // => { viewColumn: 1, … }
- */
-const openWithoutPlace = (
-  window: OutputTerminalEditor['window'],
-): Promise<OutputTerminalPlacement> =>
-  Promise.resolve({
-    viewColumn: columnThatShowsFile(window),
-    finalizeAfterOpen: () => Promise.resolve(),
-    release: () => Promise.resolve(),
-  })
 
 /**
  * Holds a single best-effort {@link OpenedRunOutputTerminal} for {@link OwnedNodeScriptRun} or {@link OwnedNodeServerRun} so concurrent `onStopped`, `stop()`, and failed `prepare()` paths share one close/release promise.
@@ -526,10 +516,12 @@ export class ProcessOutputTerminalSlot {
   private startRetrying(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): void {
-    const window = input.editor?.window
-    if (this.closed || this.surface || !tellsWindowFocus(window)) return
+    const window = input.editor?.window,
+      { preparePlace } = input
+    if (this.closed || this.surface) return
+    if (!preparePlace || !tellsWindowFocus(window)) return
     // The slot's end, and a failure of the last attempt, leave the output to the history.
-    this.retrying = this.retryOpen(input, window)
+    this.retrying = this.retryOpen(input, window, preparePlace)
       .catch(() => undefined)
       .finally(() => {
         this.retrying = undefined
@@ -538,17 +530,19 @@ export class ProcessOutputTerminalSlot {
 
   /**
    * Opens the refused output terminal as soon as the window has the focus; the work of {@link startRetrying}.
-   * A refusal in a window that has the focus is the editor's own; after {@link RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT} of them the output is shown without a column of its own ({@link openWithoutPlace}), as a Node test's is.
+   * A refusal in a window that has the focus is the editor's own; after {@link RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT} of them the output is shown beside the tabs that are there, in no column of its own, as a Node test's is.
    * The attempts end with the slot, which every run closes at its end, and not with the signal of {@link open}: a script's or a server's is its preparation's, and is over long before a learner may come back to the window.
    * @param input - What {@link open} was given.
    * @param window - The editor's window, which tells its focus.
+   * @param preparePlace - Reserves the place of each attempt.
    * @returns Once a terminal shows the output.
    * @throws The abort of {@link retryEnd} once the slot closed.
-   * @example await this.retryOpen(input, vscode.window) // the terminal opens 500 ms after the learner answered the dialog
+   * @example await this.retryOpen(input, vscode.window, preparePlace) // the terminal opens 500 ms after the learner answered the dialog
    */
   private async retryOpen(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
     window: OutputTerminalEditor['window'] & FocusTellingWindow,
+    preparePlace: PrepareOutputTerminalPlace,
   ): Promise<void> {
     const { signal } = this.retryEnd
     let focusedRefusals = window.state.focused ? 1 : 0
@@ -557,11 +551,11 @@ export class ProcessOutputTerminalSlot {
       // Another dialog took the focus again meanwhile.
       if (!window.state.focused) continue
       const isLastResort = focusedRefusals >= RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT
-      await this.openAndAttach(
-        isLastResort
-          ? { ...input, signal, preparePlace: () => openWithoutPlace(window) }
-          : { ...input, signal },
-      )
+      await this.openAndAttach({
+        ...input,
+        signal,
+        preparePlace: (placeSignal) => preparePlace(placeSignal, isLastResort),
+      })
       if (isLastResort) return
       if (window.state.focused) focusedRefusals += 1
     }
@@ -573,7 +567,7 @@ export class ProcessOutputTerminalSlot {
     else if (this.retrying) this.backlog.push(text)
   }
 
-  /** Waits for any in-flight open and handed-off abort release, then disposes the terminal and releases any owned empty editor group (retaining `surface` for retry if native disposal threw). */
+  /** Waits for any in-flight open and handed-off abort release, then leaves a terminal that shows output to the window, or disposes it and releases any owned empty editor group (retaining `surface` for retry if native disposal threw). */
   private async closeWhenReady(): Promise<void> {
     const inFlight = this.opening
     if (inFlight) await inFlight.catch(() => undefined)
@@ -587,6 +581,10 @@ export class ProcessOutputTerminalSlot {
     }
     const surface = this.surface
     if (!surface) return
+    if (surface.leaveToWindow?.()) {
+      this.surface = undefined
+      return
+    }
     await Promise.resolve()
       .then(() => surface.close())
       .catch(() => undefined)
@@ -602,7 +600,7 @@ export class ProcessOutputTerminalSlot {
     return this.surface !== undefined && this.surface.isDisposed?.() === false
   }
 
-  /** Disposes the terminal and awaits release of any owned empty editor group across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
+  /** Ends the slot with its run: nothing opens or prints any more, and output the learner can read stays with the window. Any other terminal is disposed, and the release of its owned empty editor group awaited across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
   close(bound?: OutputTerminalCloseBound): Promise<void> {
     this.closed = true
     this.retryEnd.abort()
@@ -632,7 +630,7 @@ async function createReadyNodeTestTerminal(
  * Opens the strict output terminal for {@link OwnedNodeTestRun} in a reserved left editor column when presentation is injected.
  * Falls back to `location: { viewColumn: fallbackViewColumn, preserveFocus: true }` (never opening the bottom panel) if reservation itself throws while presentation is injected, and omits `location` only when no presentation hook is provided (plain-Node tests).
  * @param input - Run id, editor API, abort signal, close callback, optional presentation reservation hook, and fallback column.
- * @returns The opened {@link NodeTestOutputTerminal} and an idempotent release function for any owned empty terminal group.
+ * @returns The opened {@link NodeTestOutputTerminal}, an idempotent release function for any owned empty terminal group, and what leaves the terminal to the window at the run's end ({@link leaveOutputToWindow}).
  * @throws When terminal creation, readiness, or post-open finalization fails after reservation (releasing the reserved empty group first).
  * @example
  * const { terminal, release } = await openNodeTestOutputTerminal({ runId, editor: vscode, signal, onUnexpectedClose, preparePlace, fallbackViewColumn: vscode.ViewColumn.One, onPlacementFallback })
@@ -642,11 +640,16 @@ export async function openNodeTestOutputTerminal(
 ): Promise<{
   readonly terminal: NodeTestOutputTerminal
   readonly release: (bound?: OutputTerminalCloseBound) => Promise<void>
+  readonly leaveToWindow: () => boolean
 }> {
   input.signal.throwIfAborted()
   if (!input.preparePlace) {
     const terminal = await createReadyNodeTestTerminal(input, undefined)
-    return { terminal, release: async () => undefined }
+    return {
+      terminal,
+      release: async () => undefined,
+      leaveToWindow: () => false,
+    }
   }
   let placement: OutputTerminalPlacement | undefined
   try {
@@ -664,8 +667,19 @@ export async function openNodeTestOutputTerminal(
       input.fallbackViewColumn === undefined
         ? undefined
         : { viewColumn: input.fallbackViewColumn, preserveFocus: true }
+    // The place beside the tabs only names who keeps the output after the run; the terminal opens in the fallback column.
+    const beside = await input
+      .preparePlace(input.signal, true)
+      .catch(() => undefined)
     const terminal = await createReadyNodeTestTerminal(input, fallbackLocation)
-    return { terminal, release: async () => undefined }
+    return {
+      terminal,
+      release: async () => undefined,
+      leaveToWindow: () =>
+        leaveOutputToWindow(terminal, beside, () =>
+          Promise.resolve(void safeDisposeTerminal(terminal)),
+        ),
+    }
   }
   const activePlacement = placement
   let terminal: NodeTestOutputTerminal | undefined
@@ -691,12 +705,18 @@ export async function openNodeTestOutputTerminal(
     )
     throw error
   }
+  const opened = terminal
   let releasePromise: Promise<void> | undefined
+  const release = (bound?: OutputTerminalCloseBound): Promise<void> => {
+    releasePromise ??= safeReleasePlacement(activePlacement)
+    return awaitOptionalBound(releasePromise, bound)
+  }
   return {
-    terminal,
-    release: (bound?: OutputTerminalCloseBound): Promise<void> => {
-      releasePromise ??= safeReleasePlacement(activePlacement)
-      return awaitOptionalBound(releasePromise, bound)
-    },
+    terminal: opened,
+    release,
+    leaveToWindow: () =>
+      leaveOutputToWindow(opened, activePlacement, () =>
+        safeDisposeTerminal(opened) ? release() : Promise.resolve(),
+      ),
   }
 }

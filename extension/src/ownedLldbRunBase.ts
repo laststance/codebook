@@ -14,7 +14,7 @@ import type {
 } from './lldbRunTypes'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
@@ -76,9 +76,7 @@ export type SharedLldbRunInput = {
   citedSources: ConfiguredDescriptor['sources']
   debugger: RustTestDebugger
   editor?: OutputTerminalEditor
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   privateRoots?: CauseRoots
   record?: (type: string, detail?: unknown) => unknown
   runClock: RunClock

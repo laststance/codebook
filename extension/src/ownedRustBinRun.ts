@@ -7,7 +7,7 @@ import {
 import { StudyError } from './errors'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import { OwnedRustRunBase } from './ownedRustRunBase'
 import type { RustBinConfiguration } from './rustBinConfigSchemas'
@@ -55,9 +55,7 @@ export type OwnedRustBinRunDependencies = {
   onConfirmed?: () =>
     Promise<RustBinHistorySink | undefined> | RustBinHistorySink | undefined
   editor?: OutputTerminalEditor
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   privateRoots?: CauseRoots
   record?: (type: string, detail?: unknown) => unknown
   toolchainDeps?: ResolveRustToolchainDependencies

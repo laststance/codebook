@@ -141,7 +141,7 @@ export function rustBinHelp() {
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',
       '6. When `state` reads `ended`, read `rustBin.outcome.exitCode` (0 or non-zero) and `rustBin.outputTail`. A non-zero CLI exit code is an observed result of the binary, not a Codebook error.',
       '7. Read `rustBin.history` and the `citableEvents` at `rustBin.historyUri`, call `codebook_explain_node_history` citing every explained stop (`sourceHash`), the `end`, and any relied-on output (`channel`), and re-read the run to verify `rustBin.learningCoverage` and `rustBin.captureMissing`.',
-      '8. Tell the learner that **Save learning replay** keeps the replay and that the Learning Library opens it; call `codebook_stop` when done so the output terminal closes cleanly.',
+      '8. Tell the learner that **Save learning replay** keeps the replay and that the Learning Library opens it; call `codebook_stop` when done. The output stays in its terminal until the next run or a replay takes the column.',
     ],
     save: rustBinSaveHelp(),
     configurationExample: {

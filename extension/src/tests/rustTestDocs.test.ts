@@ -41,7 +41,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'When storage is unavailable or full as the run starts, the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause',
     "reads `failed` (`HISTORY_SEAL_FAILED`) and never holds the run's stop or a new start",
     '`Recording finished · Save learning replay`',
-    'Save on a test that exited asks nothing; it keeps the replay and closes the output terminal',
+    'Save on a test that exited asks nothing; it keeps the replay, and the output terminal stays',
     'The chat saves its explanation of the recorded run through `codebook_explain_node_history`',
     "The run resource's `rustTest` block reads `history` (`recording`, `unavailable`, `failed` or `sealed`), `historyUri`, `historyIssue`, and once sealed `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`",
     '`nextActions` offers `save-node-learning` while the explanation does not yet cover every reached stop and the end',

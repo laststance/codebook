@@ -1,55 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { OutputTerminalEditor } from '../nodeTestOutputTerminal'
+import type { PrepareOutputTerminalPlace } from '../nodeTestOutputTerminal'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import { ProcessOutputTerminalSlot } from '../utils/openRunOutputTerminal'
 
 import {
   readerSeams,
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
-
-type Harness = Pick<
-  Awaited<ReturnType<typeof workspaceHarness>>,
-  'reader' | 'editor' | 'createdTerminals' | 'groups' | 'changeWindowFocus'
->
+import { startRunOutput, type RunOutputWindow } from './utils/startRunOutput'
 
 /** The terminal of the run each test starts. */
 const OUTPUT = 'Codebook · Script output 19500001'
 
-/**
- * Starts the output of a `bash-script` run as the run does, right before it launches its program.
- * @param harness - The window.
- * @param preparePlace - How the run reserves its column; left out, as the window's Codebook does.
- * @param signal - The signal of the run's preparation.
- * @returns The run's output slot, and what the run wrote to its journal.
- */
-async function startRunOutput(
-  harness: Harness,
-  preparePlace = harness.reader.presentation.prepareOutputTerminalPlace,
-  signal?: AbortSignal,
-) {
-  const slot = new ProcessOutputTerminalSlot()
-  const journal: string[] = []
-  await slot.open({
-    kind: 'Script',
-    runId: '19500001-bash-run',
-    editor: harness.editor as unknown as OutputTerminalEditor,
-    preparePlace,
-    signal,
-    record: (type) => journal.push(type),
-  })
-  return { slot, journal }
-}
-
 /** Waits until the window shows what the run printed. */
-async function untilOutputShows(harness: Harness): Promise<void> {
+async function untilOutputShows(harness: RunOutputWindow): Promise<void> {
   await waitUntil(
     () => harness.createdTerminals[0]?.output.length,
     'the output of the run',
   )
+}
+
+/** Refuses a run its own column, as an editor that adds no group does; the place beside the tabs stays the window's to give. */
+function refusingColumn(harness: RunOutputWindow): PrepareOutputTerminalPlace {
+  return async (signal, isBesideTabs) => {
+    if (!isBesideTabs) throw new Error('The editor added no group.')
+    return harness.reader.presentation.prepareOutputTerminalPlace!(signal, true)
+  }
 }
 
 /** Opens a saved replay and goes back to the current run, as an agent does before it starts another. */
@@ -198,9 +176,10 @@ test('a run whose column the editor keeps refusing shows its output without one'
     harness.focusMutableDraft('dw', 1)
 
     // Act
-    const { slot, journal } = await startRunOutput(harness, async () => {
-      throw new Error('The editor added no group.')
-    })
+    const { slot, journal } = await startRunOutput(
+      harness,
+      refusingColumn(harness),
+    )
     slot.writeText('rules: 12\n')
     await untilOutputShows(harness)
 
@@ -230,9 +209,7 @@ test('a run without a column of its own leaves the learner’s empty first colum
     harness.focusMutableDraft('dw', 2)
 
     // Act
-    const { slot } = await startRunOutput(harness, async () => {
-      throw new Error('The editor added no group.')
-    })
+    const { slot } = await startRunOutput(harness, refusingColumn(harness))
     slot.writeText('rules: 12\n')
     await untilOutputShows(harness)
 

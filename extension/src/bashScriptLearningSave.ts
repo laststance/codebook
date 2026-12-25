@@ -17,7 +17,7 @@ const BASH_SCRIPT_SAVE_KIND: StructuredSaveKind = {
     recorded: 'output, executed source, debugger stops and result',
     outcomeName: 'result',
     finishedTooltip:
-      "Save learning replay saves the sealed Bash script history with the chat's learning material. If the script's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
+      "Save learning replay saves the sealed Bash script history with the chat's learning material. If the run is still open, Save stops it. Its output stays in the left column until a replay or the next run opens there; the replay keeps it too.",
   },
   stateOf: (record) => record.bashScript,
   stopCounts(record) {

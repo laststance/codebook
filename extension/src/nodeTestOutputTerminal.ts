@@ -29,7 +29,23 @@ export interface OutputTerminalPlacement {
   release(): Promise<void>
   /** Optional notification that the user manually dismissed the run's terminal tab before `release()` ran so ownership tracking drops that label immediately. */
   noteTerminalClosed?(): void
+  /**
+   * Takes over the terminal of a run that is over, so the learner can compare the chat's answer with what the program printed; absent where nobody could close it later (plain-Node tests).
+   * @param close - Closes the terminal and gives its column back; it may be called more than once.
+   * @returns `true` when the terminal stands from now on until the next run or a replay takes the column; `false` when the window is going away, and the run closes the terminal.
+   */
+  keepAfterRun?(close: () => Promise<void>): boolean
 }
+
+/**
+ * Reserves the place of a run's output terminal, given to the runs by {@link StudyPresentation}.
+ * @param signal - Cancellation of the reservation.
+ * @param isBesideTabs - `true` for the place of last resort: a tab beside the ones that are there, in no column of its own.
+ */
+export type PrepareOutputTerminalPlace = (
+  signal?: AbortSignal,
+  isBesideTabs?: boolean,
+) => Promise<OutputTerminalPlacement>
 
 /** Configuration for {@link RunOutputTerminal}. */
 interface RunOutputTerminalOptions {
@@ -62,6 +78,10 @@ export class RunOutputTerminal {
   private isOpen = false
   private closed = false
   private notifiedClosed = false
+  /** Whether the run printed something the learner can still read here. */
+  private hasPrinted = false
+  /** Hears of a close the learner made; the run's own until {@link outliveRun}. */
+  private onUnexpectedClose?: () => void
   private disposed = false
   private emitterDisposed = false
   private sequence = 0
@@ -69,6 +89,7 @@ export class RunOutputTerminal {
 
   constructor(options: RunOutputTerminalOptions) {
     this.strictSequence = options.strictSequence ?? true
+    this.onUnexpectedClose = options.onUnexpectedClose
     this.surfaceLabel = this.strictSequence
       ? 'Owned Node test output terminal'
       : 'Owned run output terminal'
@@ -97,7 +118,7 @@ export class RunOutputTerminal {
           this.notifiedClosed = true
           options.onClosed?.()
         }
-        if (!this.disposed && !alreadyClosed) options.onUnexpectedClose?.()
+        if (!this.disposed && !alreadyClosed) this.onUnexpectedClose?.()
       },
     }
     let created: vscode.Terminal | undefined
@@ -149,7 +170,7 @@ export class RunOutputTerminal {
         throw new Error(`${this.surfaceLabel} was closed.`)
       return
     }
-    this.emitter.fire(text.replace(/\r?\n/g, '\r\n'))
+    this.print(text)
   }
 
   /** Writes only the next observed output receipt without echoing input or synthesizing a test result. @example output.write({sequence:1,elapsedMs:12,channel:'stdout',text:'RUN\n'}) */
@@ -167,7 +188,27 @@ export class RunOutputTerminal {
       )
     this.sequence = event.sequence
     this.elapsedMs = event.elapsedMs
-    this.emitter.fire(event.text.replace(/\r?\n/g, '\r\n'))
+    this.print(event.text)
+  }
+
+  /** Hands text to the editor's terminal; the last step of both writes. @example this.print('ready\n') */
+  private print(text: string): void {
+    this.hasPrinted ||= text.trim() !== ''
+    this.emitter.fire(text.replace(/\r?\n/g, '\r\n'))
+  }
+
+  /** Says whether the terminal still stands and shows something the run printed; asked at the run's end. @example output.showsOutput() // => false for a server that was stopped before its first line */
+  showsOutput(): boolean {
+    return this.isOpen && !this.closed && this.hasPrinted
+  }
+
+  /**
+   * Lets the terminal stand after its run: a close by the learner is no longer the run's, whose journal is sealed.
+   * @param onClosed - Hears of that close instead.
+   * @example output.outliveRun(() => void close())
+   */
+  outliveRun(onClosed: () => void): void {
+    this.onUnexpectedClose = onClosed
   }
 
   /** Releases only this run's terminal and event source after owned execution ends, keeping native close retryable if `terminal.dispose()` throws. @example output.dispose() */

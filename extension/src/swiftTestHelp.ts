@@ -90,7 +90,7 @@ export function swiftTestHelp() {
       '4. At each `paused` stop read `swiftTest.pause` and explain it in the chat, then call `codebook_continue` with `swiftTest.continueArguments` (`answer: "next"`).',
       '5. At `learner-paused` ask the learner to continue in the debugger, then read the run again.',
       '6. At `ended` read `swiftTest.result`: `testReached`, `testLines` and `exitCode`. The exit code covers every test of the program; say what the program printed about the declared test, and do not call it passed or failed on the exit code alone.',
-      '7. Save the explanation (section save), then call `codebook_stop` so the output terminal closes.',
+      '7. Save the explanation (section save), then call `codebook_stop`. The output stays in its terminal until the next run or a replay takes the column.',
     ],
     save: swiftTestSaveHelp(),
     configurationExample: {

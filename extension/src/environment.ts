@@ -29,7 +29,7 @@ import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
 import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
 import type { NodeServerHistorySink } from './nodeServerHistorySink'
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
-import type { OutputTerminalPlacement } from './nodeTestOutputTerminal'
+import type { PrepareOutputTerminalPlace } from './nodeTestOutputTerminal'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type {
   ChromeExtensionRunInput,
@@ -118,9 +118,7 @@ export interface StudyPresentation {
   /** The leased Application view of a chrome-extension run ({@link ChromeExtensionViewport}); absent where no editor shows one (tests), and the run goes on without a view. */
   createChromeExtensionViewport?: ChromeExtensionViewportFactory
   /** Reserves the left editor column (Application view's place) for a non-page run's live read-only output terminal; absent where no editor presentation is wired (plain-Node tests). */
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   revealSource(snapshot: RuntimeSnapshot, path: string): Promise<boolean>
 }
 

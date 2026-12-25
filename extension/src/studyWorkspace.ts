@@ -271,6 +271,7 @@ import { CapturedSourceReturn } from './studyWorkspace/capturedSourceReturn'
 import { createCapturedSourceReturnHost } from './studyWorkspace/capturedSourceReturnHost'
 import { createKeptTurn, type KeptTurn } from './studyWorkspace/createKeptTurn'
 import { formatPresentationTiming } from './studyWorkspace/formatPresentationTiming'
+import { KeptRunOutputs } from './studyWorkspace/keptRunOutputs'
 import { PresentationGuards } from './studyWorkspace/presentationGuards'
 import { createPresentationGuardsHost } from './studyWorkspace/presentationGuardsHost'
 import { PresentationReceipts } from './studyWorkspace/presentationState'
@@ -1661,6 +1662,8 @@ export class StudyWorkspace {
   private readonly knownMainEditorGroupIdentities = new Set<symbol>()
   /** The earlier window's proven leftover that was the main editor's only group and so stayed, empty and locked ({@link retireProvenLeftoverGroup}); a run's output takes it ({@link placeOutputColumn}). */
   private loneLeftover?: symbol
+  /** The output terminals of runs that are over; each stands until the learner closes it, or the next run or a replay takes the left column. */
+  private readonly keptOutputs = new KeptRunOutputs()
   /** Empty right-hand stop-destination groups created by `createOutputTerminalStopDestination` whose main-editor membership transfers to their fresh replacement identity when Cursor replaces wrappers on first file open. */
   private readonly outputTerminalStopDestinationIdentities = new Set<symbol>()
   /** Borrowed Column-2+ text editor focused during main-editor grid measurement beside an owned Column-1 output terminal so `retainForeignTabFocus` recognizes it across column shifts and returns keyboard focus to Cursor Agent chat. */
@@ -6779,8 +6782,8 @@ export class StudyWorkspace {
         },
       })
     },
-    prepareOutputTerminalPlace: (signal) =>
-      this.prepareOutputTerminalPlace(signal),
+    prepareOutputTerminalPlace: (signal, isBesideTabs) =>
+      this.prepareOutputTerminalPlace(signal, isBesideTabs),
     revealSource: async (snapshot) => {
       if (
         snapshot.actionId === 'repository-click' &&
@@ -7077,6 +7080,7 @@ export class StudyWorkspace {
           this.entryPlacesSourceDestination(forAgent, origin),
         )
         await this.closeRunPreviewColumn(signal)
+        await this.giveColumnToShownReplay(this.summaryComposition)
       } else createsApp = await this.createEntryApplication(signal, firstOpen)
       if (createsApp) unarrangedApp = this.app
       await this.settleInitialApp(signal, lifetime)
@@ -9177,6 +9181,8 @@ export class StudyWorkspace {
       ),
       leaseId = randomUUID()
     this.leaseId = leaseId
+    // This run's page stands where an earlier run's output was kept.
+    void this.keptOutputs.closeAll()
     panel.title = `codebook · Application ${runId.slice(0, 8)}`
     const pausedSourceWatch = input.movesPausedSourceOut
       ? this.keepPausedSourceOutOfApplication(
@@ -10719,6 +10725,8 @@ export class StudyWorkspace {
   async dispose(): Promise<void> {
     this.disposed = true
     clearInterval(this.timer)
+    // The terminals close now; the Close below retires the columns they leave.
+    void this.keptOutputs.end()
     try {
       await this.close()
     } finally {
@@ -16332,16 +16340,21 @@ export class StudyWorkspace {
    * Why the turn is kept: the caller opens its terminal after the reservation answered. An entry of the Study that began in between measured the groups, saw the terminal's tab arrive and refused with "Native pane, group or focus changed while presentation waited", as if the learner had moved something; the sentence then stayed in the Study into the saved replay (Cycle 0191 native check, 12 ms apart).
    * The queue is free again once the place is completed or released, once `signal` aborts, and at the latest after {@link PRESENTATION_READY_TIMEOUT_MS}, so a caller that does neither never holds the Study.
    * Called by {@link StudyPresentation.prepareOutputTerminalPlace} from {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun}.
+   * The output of an earlier run, kept since that run's end ({@link keptOutputs}), goes first: the new one takes its column.
    * @param signal - Optional cancellation signal for reservation waits.
+   * @param isBesideTabs - Whether the run asks for the place of last resort, a tab beside the ones that are there.
    * @returns An {@link OutputTerminalPlacement} describing the target column, post-open lock/focus handoff, and empty-group release.
    * @throws When the work window is unfocused or left-group creation fails.
    * @example const placement = await workspace.prepareOutputTerminalPlace(signal)
    */
   private async prepareOutputTerminalPlace(
     signal?: AbortSignal,
+    isBesideTabs = false,
   ): Promise<OutputTerminalPlacement> {
     // An unfocused window is refused at once, also while another arrangement holds the queue.
-    this.assertFocusedForOutputTerminal()
+    if (!isBesideTabs) this.assertFocusedForOutputTerminal()
+    await this.keptOutputs.closeAll()
+    if (isBesideTabs) return this.outputPlaceBesideTabs()
     // The earlier window's empty columns go before the new one comes: beside them it would be the third or the fourth.
     const leftovers = await this.retireLeftoversBeforeOutput(signal)
     const turn = createKeptTurn()
@@ -16566,6 +16579,24 @@ export class StudyWorkspace {
     )
   }
 
+  /**
+   * Gives a run's output the place of last resort, a tab beside the ones of the first column that shows a file, after the editor refused it a column of its own; called by {@link prepareOutputTerminalPlace}.
+   * An empty column of the learner's is passed over: the editor would remove it with the terminal.
+   * @returns A place that is neither locked nor released; only the terminal itself is kept after the run.
+   * @example this.outputPlaceBesideTabs().viewColumn // => 2 beside an empty first column
+   */
+  private outputPlaceBesideTabs(): OutputTerminalPlacement {
+    const column = vscode.window.tabGroups.all.find((group) =>
+      group.tabs.some((tab) => Reflect.has(Object(tab.input), 'uri')),
+    )
+    return {
+      viewColumn: column?.viewColumn ?? vscode.ViewColumn.One,
+      finalizeAfterOpen: (): Promise<void> => Promise.resolve(),
+      release: (): Promise<void> => Promise.resolve(),
+      keepAfterRun: (close) => this.keptOutputs.keep(close),
+    }
+  }
+
   /** Builds the {@link OutputTerminalPlacement} handle binding finalize, release, and unexpected-close callbacks to `state`. */
   private createOutputTerminalPlacementHandle(
     turn: KeptTurn,
@@ -16589,7 +16620,26 @@ export class StudyWorkspace {
         return this.releaseOutputTerminalGroup(state)
       },
       noteTerminalClosed: (): void => this.noteOwnedOutputTerminalClosed(state),
+      keepAfterRun: (close) => this.keptOutputs.keep(close),
     }
+  }
+
+  /**
+   * Gives the left column to a replay that is being shown, from the output of a run that is over; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
+   * @param isReplay - Whether it is a replay that is shown; a live run's or the Study's own panes leave the output alone.
+   * @example await this.giveColumnToShownReplay(this.summaryComposition)
+   */
+  private async giveColumnToShownReplay(isReplay: boolean): Promise<void> {
+    if (isReplay) await this.keptOutputs.closeAll()
+  }
+
+  /**
+   * Gives the left column back to a replay that stood there before a run, as soon as the learner moves the replay: the run's kept output stands in front of the recorded application; called for every replay control of the panes.
+   * @param control - The pane message's type; `select` names an item of the outline and moves no replay.
+   * @example void this.giveColumnToMovedReplay('node-history-step')
+   */
+  private async giveColumnToMovedReplay(control: string): Promise<void> {
+    if (control !== 'select') await this.keptOutputs.closeAll()
   }
 
   /** Finds a visible tab group by its internal {@link editorGroupIdentities} symbol. */
@@ -23945,6 +23995,8 @@ export class StudyWorkspace {
       )
     const lifetime = this.lifetime,
       replay = this.shownReplayIdentity()
+    // A replay that stood before the last run is shown again: that run's output leaves its column.
+    await this.giveColumnToShownReplay(revealPlayback)
     let lostFocus = false
     // A window round trip cannot renew the earlier focus request.
     const focusSubscription = vscode.window.onDidChangeWindowState((state) => {
@@ -28990,8 +29042,10 @@ export class StudyWorkspace {
       message.type === 'playback' ||
       message.type === 'select' ||
       message.type.startsWith('node-history-')
-    )
+    ) {
       this.stepUnderstanding.refresh()
+      void this.giveColumnToMovedReplay(message.type)
+    }
     if (message.type === 'action') {
       if (message.action.startsWith('read-')) {
         try {

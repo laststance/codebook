@@ -56,7 +56,7 @@ import {
 } from './nodeTestNativeConstants'
 import {
   NodeTestOutputTerminal,
-  type OutputTerminalPlacement,
+  type PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import {
   OwnedBreakpointMovedError,
@@ -636,6 +636,8 @@ export class OwnedNodeTestRun {
   private releaseOutputTerminalPlace?: (
     bound?: OutputTerminalCloseBound,
   ) => Promise<void>
+  /** Leaves {@link outputTerminal} to the window at the run's end, when it shows the test's output. */
+  private leaveOutputToWindow?: () => boolean
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
@@ -737,9 +739,7 @@ export class OwnedNodeTestRun {
     /** The private roots the test's output must not carry, frozen for the run and handed to its launch: the service's set (its storage folders, the opened repository, the home folder), else, for a run without a service (the native trial), the opened repository and the home folder. */
     private readonly privateRoots: CauseRoots = causeRootsFor([], workspace),
     /** Optional editor presentation hook reserving the left editor column for the run's live output terminal; absent in plain-Node unit tests. */
-    private readonly prepareOutputTerminalPlace?: (
-      signal?: AbortSignal,
-    ) => Promise<OutputTerminalPlacement>,
+    private readonly prepareOutputTerminalPlace?: PrepareOutputTerminalPlace,
   ) {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
@@ -1142,6 +1142,7 @@ export class OwnedNodeTestRun {
     })
     this.outputTerminal = openedTerminal.terminal
     this.releaseOutputTerminalPlace = openedTerminal.release
+    this.leaveOutputToWindow = openedTerminal.leaveToWindow
     this.record('node-test.output-surface-ready', {
       terminal: this.outputTerminal.terminal.name,
     })
@@ -4333,9 +4334,14 @@ export class OwnedNodeTestRun {
     }
   }
 
-  /** Disposes {@link outputTerminal} if open, clearing the handle only on success so a throwing native close remains retryable on the next `stop()`. */
+  /** Leaves {@link outputTerminal} to the window when it shows the test's output, or disposes it if open, clearing the handle only on success so a throwing native close remains retryable on the next `stop()`. */
   private disposeOutputTerminalForRetry(): unknown {
     if (!this.outputTerminal) return undefined
+    if (this.leaveOutputToWindow?.()) {
+      this.outputTerminal = undefined
+      this.releaseOutputTerminalPlace = undefined
+      return undefined
+    }
     try {
       this.outputTerminal.dispose()
       this.outputTerminal = undefined

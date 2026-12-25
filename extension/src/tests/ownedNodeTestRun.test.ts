@@ -123,6 +123,7 @@ async function nodeRunHarness({
   whileTimeoutsAreSwitchedOff,
   isForeignInspector = false,
   answerEarly = async () => ({}),
+  keepsOutput,
 }: {
   declaredStops?: number
   testProgram?: string
@@ -207,6 +208,8 @@ async function nodeRunHarness({
   answerEarly?: (method: string) => Promise<object>
   /** Whether the announced inspector proves to be another process's. */
   isForeignInspector?: boolean
+  /** Answers whether the window keeps the output of the test once it is over; without it the run opens its terminal without a window that could. */
+  keepsOutput?: () => boolean
   /** The adapter never answers the `nth` request of this command (1 is the first), as an adapter that hangs; a `continue` held this way also never resumes the test. */
   unansweredRequest?: {
     command: 'continue' | 'stackTrace' | 'scopes'
@@ -598,7 +601,10 @@ async function nodeRunHarness({
     // The adapter resolved the pending breakpoint right after it answered.
     if (verifiedByNews?.when === 'after the reply') announceVerified()
   }
-  const outputSurfaces: { closeByLearner(): void }[] = []
+  const outputSurfaces: {
+    closeByLearner(): void
+    isDisposed(): boolean
+  }[] = []
   let outputReveals = 0
   class OutputTerminal {
     readonly terminal = { name: 'Codebook · Test output' }
@@ -632,6 +638,13 @@ async function nodeRunHarness({
       this.closed = true
       this.onUnexpectedClose?.()
     }
+    isDisposed(): boolean {
+      return this.closed
+    }
+    showsOutput(): boolean {
+      return !this.closed
+    }
+    outliveRun(): void {}
     private refuseOnceClosed(): void {
       if (outputRefusesOnceClosed && this.closed)
         throw new Error('Owned Node test output terminal was closed.')
@@ -1018,10 +1031,20 @@ async function nodeRunHarness({
     [{ path: 'theme.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
     ROOT_MODE_EXECUTION_PLAN,
     privateRoots,
+    keepsOutput
+      ? async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async () => undefined,
+          keepAfterRun: () => keepsOutput(),
+        })
+      : undefined,
   )
   return {
     run,
     calls,
+    /** Whether the run's output terminal was closed by its run. */
+    isOutputDisposed: (): boolean => outputSurfaces.at(-1)!.isDisposed(),
     verified,
     /** The learner closes the run's test output tab. */
     closeOutputAsLearner: (): void => outputSurfaces.at(-1)?.closeByLearner(),
@@ -1112,6 +1135,27 @@ async function nodeRunHarness({
     },
   }
 }
+
+for (const [keeps, isDisposed, outcome] of [
+  [true, false, 'leaves its output to the window'],
+  [false, true, 'closes its output when the window is going away'],
+] as const)
+  // protects=the output of a test closes when the chat ends its run, before the learner read the answer; or it stays with nobody who could close it.
+  test(`a Node test that is stopped ${outcome}`, async () => {
+    // Arrange
+    const harness = await nodeRunHarness({ keepsOutput: () => keeps })
+    try {
+      await harness.run.prepare()
+
+      // Act
+      await harness.run.stop()
+
+      // Assert
+      assert.equal(harness.isOutputDisposed(), isDisposed)
+    } finally {
+      await harness.cleanup()
+    }
+  })
 
 // Value: protects=a package-mode run checking its Vitest worker's identity against the Vitest root the worker was started in, while the native debugger's attach stays bound to the opened checkout; fails_when=the binding checks the worker against the opened checkout, so every test that runs in its package refuses its own worker as "a different repository" and never reaches its first stop, or the attach moves away from the checkout the citations resolve against; why_new=red-team review of Cycle 0053 (the launch moved to the Vitest root, the worker check did not); seam=the editor, the launch and the binding are stand-ins that record their arguments; no_claim=the worker's real cwd (launchNodeTest tests)
 test('a test that runs in its package binds its worker in that package while the debugger attaches in the opened checkout', async () => {

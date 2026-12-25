@@ -39,7 +39,7 @@ import type {
 } from './nodeServerDebugger'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeServerCapture } from './runtime'
@@ -176,9 +176,7 @@ type NodeScriptRunInput = {
   /** Where an unexpected failure points the chat to reconcile what the script did (the run's history resource). */
   traceUri?: string
   /** Optional editor presentation hook reserving the left editor column for live script output. */
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   /** Native editor API paired with {@link prepareOutputTerminalPlace}; omitted in plain-Node tests. */
   outputTerminalEditor?: OutputTerminalEditor
   dependencies: NodeScriptRunDependencies
