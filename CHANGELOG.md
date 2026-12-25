@@ -33,9 +33,9 @@ Cycles 0195 and 0197 ([Issue #495](https://github.com/laststance/codebook/issues
 - **Your columns keep their widths.** When Codebook adds or closes a column, the others share the width again; a width you gave stays, also when you choose a study while the bottom panel is maximized. No empty column of Codebook stays after an editor restart.
 - **A preview tab no longer stops a replay or a run.** Codebook keeps it open where it stands.
 - **No file opens for the pause before a server's first statement.** The first file you see is the first stop's.
-- **An agent's open replay leads you to its summary.** In Devin Desktop and VS Code the notice offers **Show Learning Summary** and names the way back to the chat.
-- **A run's output takes neither the keyboard nor your column:** not when only Settings is open, not when the window loses the focus while it opens, and not a column that holds your own file.
-- **A replay is called deleted only when it is.** The run reads "moved to the Trash" once the Trash took the folder; a folder that cannot be read for a moment is no deleted replay; and an empty recording that removes itself is no archive removed by hand.
+- **An agent's open replay leads you to its summary.** In Devin Desktop and VS Code the notice offers **Show Learning Summary**; in Devin Desktop it also names the way back to the chat.
+- **A run's output takes neither the keyboard nor your column.** It waits for a column of its own; only after the editor refused one twice it opens as one more tab beside your file.
+- **A replay is called deleted only when it is.** The run reads "moved to the Trash" once the Trash took the folder; a folder that cannot be read for a moment does not count as deleted.
 - **A script or server stop whose file was saved again during the run** says so under **Recording limitations**.
 - **Setting up the skill through a dotfiles link is safer.** A profile, or a folder such as `~/.config`, that changes while a setup, removal or recovery runs is refused, and no folder is created in the other profile. When **Codebook: Remove Managed Claude Code Setup** is refused for both the skill and the MCP entry, the message tells both.
 - **`claude` in a terminal** is told that Codebook works with the Claude Code extension of VS Code, instead of being sent to a window and a setup that are fine.
