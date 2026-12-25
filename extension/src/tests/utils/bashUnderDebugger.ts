@@ -160,6 +160,7 @@ export async function runUnderDebugger(options: {
     bashOptions: [],
     script: join(options.folder, options.script),
     scriptName: options.script,
+    shownName: options.script,
     citedFiles: [],
     sanitizeValue: (text) => text,
     onContact: () => (hadContact = true),

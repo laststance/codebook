@@ -227,6 +227,7 @@ export class OwnedBashScriptRun
       bashOptions: plan.bashOptions,
       script: plan.script.realPath,
       scriptName: plan.scriptName,
+      shownName: this.deps.configuration.script,
       citedFiles: plan.stops.flatMap(({ citedPath, realPath }) => {
         const text = this.citedTextOf(citedPath)
         return text === undefined ? [] : [{ realPath, text }]

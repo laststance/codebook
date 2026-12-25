@@ -389,10 +389,18 @@ test('the script is started by its path from the declared folder', async (contex
     { script: 'tools/run', cwd: 'app' },
   )
 
+  const inItsFolder = await plan(
+    context,
+    { 'tools/run': '#!/bin/bash\necho a\n' },
+    { script: 'tools/run', cwd: 'tools' },
+  )
+
   // Assert
-  assert.ok(typeof planned !== 'string')
+  assert.ok(typeof planned !== 'string' && typeof inItsFolder !== 'string')
   assert.equal(planned.scriptName, join('..', 'tools', 'run'))
   assert.equal(planned.cwd.realPath, join(planned.workspace, 'app'))
+  // As the system names it: `${0%/*}` is its folder then.
+  assert.equal(inItsFolder.scriptName, './run')
 })
 
 // Every row that held a word like `set` had the whole list read again: 16 seconds for this one, in which the editor stood still.

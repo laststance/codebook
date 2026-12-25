@@ -39,7 +39,7 @@ export type BashScriptPlan = {
     realPath: string
     identity: FileIdentity
   }
-  /** That name relative to the folder of the run, as a learner would type it: what the script reads in `$0`, by which it may find its own folder. */
+  /** That name relative to the folder of the run, as a learner types it to run the file, so never without a `/`: what the script reads in `$0`, by which it may find its own folder. */
   scriptName: string
   /** The Bash the first line names, found on this machine. */
   bash: string
@@ -217,10 +217,12 @@ export async function planBashScriptExecution(input: {
     'BASH_SCRIPT_SOURCE_REFUSED',
   )
   const stops = await checkStops(root, configuration, signal)
+  const fromCwd = relative(cwd.realPath, script.script.path)
   return {
     ...script,
     workspace: root,
-    scriptName: relative(cwd.realPath, script.script.path),
+    // The system runs `./check`, never `check`; `${0%/*}` of a name without a `/` is that name, and no folder.
+    scriptName: fromCwd.includes('/') ? fromCwd : `./${fromCwd}`,
     cwd,
     stops,
     argsPreview: formatCliArgsForModal(configuration.args, input.hideRoots, {

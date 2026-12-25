@@ -66,6 +66,8 @@ export type BashDebugTarget = {
   script: string
   /** How the script is started, which it reads as `$0`. */
   scriptName: string
+  /** Its path in the project: how the editor names it, whatever folder it runs in. */
+  shownName: string
   citedFiles: ReadonlyArray<{ realPath: string; text: string }>
   /** The declared secrets: the output is masked also where two chunks divide one. */
   knownOutput?: KnownValueMask
@@ -500,7 +502,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
     this.hasContact = true
     this.target.onContact(version)
     this.sendEvent('process', {
-      name: this.target.scriptName,
+      name: this.target.shownName,
       systemProcessId: this.pid,
     })
     socket.end(`go ${this.requireBreakpoints().lineTable()}/\n`)
@@ -655,12 +657,12 @@ export class BashDebugServer implements SpawnedLldbProcess {
   }
 
   private thread(): DebugProtocol.Thread {
-    const { scriptName } = this.target
+    const { shownName } = this.target
     const report = this.paused?.shell.report
-    if (!report || report.isScriptShell) return { id: 1, name: scriptName }
+    if (!report || report.isScriptShell) return { id: 1, name: shownName }
     const depth = Math.max(Number(report.subshell) || 0, 1)
     const what = report.isScriptShell === undefined ? 'may be a ' : ''
-    return { id: depth + 1, name: `${scriptName} (${what}subshell ${depth})` }
+    return { id: depth + 1, name: `${shownName} (${what}subshell ${depth})` }
   }
 
   private requirePause(): PausedBash {

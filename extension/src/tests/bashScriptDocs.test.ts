@@ -120,7 +120,7 @@ test('the README describes a Bash script run, its replay and its limits', async 
     'The `bash-script` profile (Codebook 0.2.195.0, MCP API 1.64)',
     '`beforeContinuing` stands at the stops of these runs as well.',
     'The bundled skill (since 1.1.12) sends a question about a Bash script to this profile and opens no Study pane for it.',
-    'The script starts under the name your project uses for it (its `$0`), also when that name is a link; if the name leads to another file, or the file was written, after you were asked, nothing starts.',
+    'The script starts under the name your project uses for it (its `$0`), as you would type it: `./check.sh` when it lies in the folder of the run, else its path from there. The name may be a link; if it leads to another file, or the file was written, after you were asked, nothing starts.',
     '- **Bash script replay**: the learning replay of a Bash script run',
     '- **You confirm every run.** Before the script starts',
     'it may change files, databases or remote services',

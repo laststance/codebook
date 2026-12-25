@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { test } from 'node:test'
+
+import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -31,6 +34,17 @@ const SETTINGS_TOOL = [
   'esac',
   '',
 ].join('\n')
+
+/** What the debugger answered the editor to every request of one kind. */
+const answersOf = (
+  messages: readonly DebugProtocol.ProtocolMessage[],
+  command: string,
+): unknown[] =>
+  messages
+    .filter((message) => message.type === 'response')
+    .map((message) => message as DebugProtocol.Response)
+    .filter((response) => response.command === command)
+    .map(({ body }) => body)
 
 // The learner sees where the script stands and why; a stop that shows another line or another function's values teaches something false.
 test('a stop in a function of a script shows the stack, the locals and the arguments, and the script then ends as it does alone', async (context) => {
@@ -96,6 +110,76 @@ test('a stop in a function of a script shows the stack, the locals and the argum
     },
   ])
 })
+
+for (const bash of BASHES)
+  // `$0` was `check.sh` where the system says `./check.sh`: `${0%/*}` was the script itself, so it found neither its folder nor its library, and could not start itself.
+  test(
+    `${bash.label}: a script in the folder of the run finds its folder, its library and itself as when it is started alone, and the editor shows its path in the project`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const check = [
+        `#!${bash.path}`,
+        'source "${BASH_SOURCE%/*}/common.sh"',
+        'cd "${0%/*}" || exit 3',
+        'greet "$1"',
+        'if [ "$1" = first ]; then "$0" second; exec "$0" third; fi',
+        'exit 4',
+        '',
+      ].join('\n')
+      const { run, reaches, goesOn, heard, repository, fake } =
+        await bashScriptRun(context, {
+          files: {
+            'check.sh': check,
+            'common.sh': 'greet() {\n  echo "$1 hello from $0"\n}\n',
+          },
+          script: 'check.sh',
+          declares: { args: ['first'], expectedExitCode: 4 },
+          stops: [{ path: 'common.sh', line: 2, values: ['$0'] }],
+        })
+      const alone = spawnSync('./check.sh', ['first'], {
+        cwd: repository.folder,
+        env: { PATH: '/usr/bin:/bin' },
+      })
+
+      // Act
+      await run.prepare()
+      const paused = await reaches('paused')
+      fake.learnerRequest('threads')
+      await waitUntil(
+        () => answersOf(fake.editorEvents, 'threads').length > 0,
+        'the name in Call Stack',
+      )
+      await goesOn()
+      const ended = await reaches('ended')
+
+      // Assert
+      assert.equal(alone.status, 4)
+      assert.equal(
+        String(alone.stdout),
+        // Bash hands a program that `exec` starts its full path.
+        `first hello from ./check.sh\nsecond hello from ./check.sh\nthird hello from ${repository.at('check.sh')}\n`,
+      )
+      assert.equal(ended.result?.exitCode, 4)
+      assert.equal(heard.output.join(''), String(alone.stdout))
+      assert.equal(paused.captures[0]?.facts[0]?.display, '"./check.sh"')
+      assert.deepEqual(
+        heard.stops[0]?.snapshot?.frames.map((frame) => [
+          frame.name,
+          frame.source?.name ?? frame.recordedLocation?.name,
+        ]),
+        [
+          ['greet', 'common.sh'],
+          ['main', 'check.sh'],
+        ],
+      )
+      // Compared as text: the debugger under test runs in a realm of its own.
+      assert.equal(
+        JSON.stringify(answersOf(fake.editorEvents, 'threads')),
+        '[{"threads":[{"id":1,"name":"check.sh"}]}]',
+      )
+    },
+  )
 
 // The replay has to show the recorded code, the callers' lines and the values without the script.
 test('a stop is recorded with its source, the calling lines, the locals, the arguments and what else the article names', async (context) => {
