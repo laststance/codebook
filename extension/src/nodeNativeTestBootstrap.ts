@@ -566,9 +566,10 @@ function withTimeoutOff(
   ownMs: number
 } {
   const aroundMs = suite?.ownTimeoutMs ?? Infinity
-  const index = args.findIndex(
-    (argument) => typeof argument === 'object' && argument !== null,
-  )
+  // Node takes the options from the first two arguments only; behind a title and a callback it ignores them.
+  const index = args
+    .slice(0, 2)
+    .findIndex((argument) => typeof argument === 'object' && argument !== null)
   // Node copies the object's own options the same way.
   const options: { timeout?: unknown } = { ...Object(args[index]) }
   const { timeout } = options

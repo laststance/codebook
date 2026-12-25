@@ -64,6 +64,14 @@ test(
         "  beforeEach(() => sleep(200), { timeout: 40 })\n  it('B', body)",
         '{}',
       ],
+      'one behind the callback, where Node reads none': [
+        "  it('B', body, { timeout: 40 })",
+        '{}',
+      ],
+      'one behind a callback that is its own title': [
+        '  it(function B() { return body() }, { timeout: 40 })',
+        '{}',
+      ],
     }
     const seen: Record<string, unknown> = {}
     for (const [name, [lines, suiteOptions]] of Object.entries(cases)) {
@@ -117,6 +125,8 @@ test(
       'zero, inside a suite with one': ['passed', 0],
       'one that Node does not read': ['passed', undefined],
       "a hook's": ['failed', undefined],
+      'one behind the callback, where Node reads none': ['passed', undefined],
+      'one behind a callback that is its own title': ['passed', 40],
     })
   },
 )
@@ -458,6 +468,10 @@ test(
       "it('cited', slow, { timeout: 40, retry: 0 })": off,
       "test('cited', { timeout: 40 }, slow)": off,
       "setDefaultTimeout(40)\ntest('cited', slow)": off,
+      "setDefaultTimeout(40)\ntest('cited', slow, undefined)": off,
+      "setDefaultTimeout(40)\ntest('cited', undefined, slow)": off,
+      // Bun reads no fourth argument.
+      "test('cited', slow, undefined, { timeout: 40 })": ['passed', null],
       "jest.setTimeout(40)\ntest('cited', slow)": off,
       "test('cited', slow)": ['passed', null],
       "test('cited', slow)\ntest('another', slow, 40)": ['passed', null],

@@ -22,7 +22,7 @@ function isFunction(value: unknown): value is AnyFunction {
 }
 
 /**
- * Finds the options of a registration: the number or the object after the name.
+ * Finds the options of a registration: the number or the object after the name. Bun reads three arguments and no more.
  * Called for each registration.
  *
  * @param registration - `(name, callback, 300)`, `(name, { timeout: 300 }, callback)` or a form without options.
@@ -33,12 +33,14 @@ function optionsOf(registration: readonly unknown[]): {
   index: number
   timeoutMs: number | undefined
 } {
-  const index = registration.findIndex(
-    (argument, position) =>
-      position > 0 &&
-      argument !== null &&
-      (typeof argument === 'number' || typeof argument === 'object'),
-  )
+  const index = registration
+    .slice(0, 3)
+    .findIndex(
+      (argument, position) =>
+        position > 0 &&
+        argument !== null &&
+        (typeof argument === 'number' || typeof argument === 'object'),
+    )
   const options = registration[index]
   const timeoutMs: unknown =
     typeof options === 'object' && options !== null
@@ -82,7 +84,15 @@ function withLimit(
   index: number,
   limitMs: number,
 ): unknown[] {
-  if (index < 0) return [...registration, limitMs]
+  if (index < 0) {
+    const callbackIndex = registration.findLastIndex(isFunction)
+    // An `undefined` before or behind the callback would leave the limit in a fourth place, which Bun does not read.
+    return [
+      ...registration.slice(0, Math.min(callbackIndex, 1)),
+      registration[callbackIndex],
+      limitMs,
+    ]
+  }
   const options = registration[index]
   // Bun also reads what the file's object inherits or hides, so that object stays behind the one changed value.
   return registration.with(
