@@ -1948,42 +1948,47 @@ test('Restore in Recording is confirmed when Cursor reports another active group
   }
 })
 
-// Value: protects=documenting and verifying default flat side-by-side behavior when a learner chooses another saved study while the bottom panel is maximized: VS Code's `vscode.getEditorLayout` carries no row heights for flat horizontal columns (`editorAreaHidden()` returns `false`), so choosing a saved study renders it immediately without crushing any side-by-side column into a 70 px strip; fails_when=flat horizontal Study throws or loses selection when a saved study is chosen with the bottom panel maximized, or Arrange Study Workspace does not give each column its own width again afterwards; no_claim=the widths before that (the fake makes the source column wide and the others 220 px, as it does for a group an editor reveals at its minimum height), and deferring panel un-maximization on flat horizontal layouts (VS Code exposes no editor-area-hidden API for flat horizontal splits)
-test('choosing another saved study in the default flat side-by-side layout while the bottom panel is maximized shows the study cleanly without 70 px strip collapse', async () => {
-  // Arrange
-  const { harness, second } = await studyLayoutWithSecondSavedStudy()
-  try {
-    harness.maximizePanel()
+for (const [widths, before] of [
+  [
+    'Codebook gave them',
+    { orientation: 0, groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }] },
+  ],
+  [
+    'the learner gave them',
+    { orientation: 0, groups: [{ size: 0.5 }, { size: 0.25 }, { size: 0.25 }] },
+  ],
+] as const)
+  // protects=the Study's columns stay 220 px, wide and 220 px, and read as confirmed, after the learner chose another saved study under a maximized bottom panel: the editor expands the source's column as it shows it in the hidden editor area, and side by side no column tells that the area is hidden; no_claim=the real editor's expansion (a native trial)
+  test(`choosing another saved study while the bottom panel is maximized leaves the columns the widths ${widths}`, async () => {
+    // Arrange
+    const { harness, second } = await studyLayoutWithSecondSavedStudy()
+    try {
+      await harness.editor.commands.executeCommand(
+        'vscode.setEditorLayout',
+        before,
+      )
+      harness.maximizePanel()
 
-    // Act
-    await readerSeams(harness).receive(
-      {
-        type: 'history',
-        revision: harness.reader.inspect().view!.revision,
-        studyId: second.id,
-      },
-      'moments',
-    )
+      // Act
+      await readerSeams(harness).receive(
+        {
+          type: 'history',
+          revision: harness.reader.inspect().view!.revision,
+          studyId: second.id,
+        },
+        'moments',
+      )
 
-    // Assert
-    const view = harness.reader.inspect().view!
-    assert.equal(view.model.selection.studyId, second.id)
-    assert.equal(view.loading, false)
-    assert.equal(view.errors.join(' | '), '')
-    assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
-
-    // Act: the reveal in the hidden editor area made the source column wide, so the learner arranges the Study again.
-    await harness.reader.action('arrange')
-
-    // Assert: each column has its own width again.
-    assert.deepEqual(harness.editorLayout(), {
-      orientation: 0,
-      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
-    })
-  } finally {
-    await harness.close()
-  }
-})
+      // Assert
+      const view = harness.reader.inspect().view!
+      assert.equal(view.model.selection.studyId, second.id)
+      assert.equal(view.loading, false)
+      assert.equal(view.errors.join(' | '), '')
+      assert.deepEqual(harness.editorLayout(), before)
+    } finally {
+      await harness.close()
+    }
+  })
 
 for (const [change, changedPart] of [
   [

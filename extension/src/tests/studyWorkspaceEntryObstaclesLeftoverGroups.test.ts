@@ -482,7 +482,7 @@ test('a Restore that cannot confirm its layout leaves the learner’s groups as 
       mode: 'study-workspace',
       action: 'select',
     })
-    harness.reactivatePreviousGroupAtNextLayoutRead(4)
+    harness.reactivatePreviousGroupAtNextLayoutRead(5)
     // The Return is refused; its switch to the live composition has already closed Codebook's own Study Context pane, which is no learner tab.
     await harness.reader.action('return-current').catch(() => undefined)
     const readmeGroupBefore = harness.groups.find((group) =>

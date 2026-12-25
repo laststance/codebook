@@ -395,6 +395,7 @@ import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import type { StudyRemovalAvailability } from './utils/fullLibraryMessage'
 import { groupAwaitingPaneTab } from './utils/groupAwaitingPaneTab'
 import { groupCreatedAtColumn } from './utils/groupCreatedAtColumn'
+import { hasChangedColumnWidths } from './utils/hasChangedColumnWidths'
 import { hasGroupAtMinimumSize } from './utils/hasGroupAtMinimumSize'
 import { holdsEditorTab } from './utils/holdsEditorTab'
 import {
@@ -4062,7 +4063,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Reads the editor's layout, for {@link readEditorAreaWidthPx}, {@link rememberSideBarsBeforeRead} and {@link giveGroupSizesBackAfterExpand}.
+   * Reads the editor's layout, for {@link readEditorAreaWidthPx}, {@link rememberSideBarsBeforeRead}, {@link giveGroupSizesBackAfterExpand} and {@link giveLayoutOfBeforeRevealBack}.
    * @returns What `vscode.getEditorLayout` answered (for the editor part that has the focus), or `undefined` when the editor refused the read.
    * @example const layout = await this.readEditorLayout() // => { orientation: 1, groups: [{ size: 344 }, { size: 343 }] }
    */
@@ -14350,12 +14351,12 @@ export class StudyWorkspace {
           group?.viewColumn ??
           STUDY_PRESENTATIONS[this.presentationMode].sourceColumn
         const position = new vscode.Position(source.line - 1, 0)
-        const confirmedLayout = await this.confirmedLayoutBehindHiddenArea(
+        const beforeReveal = await this.studyLayoutBeforeReveal(
           Boolean(placement),
         )
         recheckHistoricalInput()
         // Same-input updates do not reveal a hidden editor area; an owned recorded seek restores the panel explicitly.
-        if (this.recordingActive && confirmedLayout) {
+        if (this.recordingActive && beforeReveal?.isAreaHidden) {
           await this.executeEditorCommand(
             'workbench.action.toggleMaximizedPanel',
           )
@@ -14460,7 +14461,7 @@ export class StudyWorkspace {
         // The chat that had the keyboard before this pause gets it back; without one the learner is told once where the keyboard is. A render that was asked for with the keyboard is the learner's choice of the source: no return follows it, and the chat's record ends.
         if (preserveFocus && !existingView)
           await this.settleKeyboardAtPause(takesPausedFocus)
-        if (confirmedLayout) await this.reapplyConfirmedLayout(confirmedLayout)
+        await this.giveLayoutOfBeforeRevealBack(beforeReveal, !existingView)
         if (this.closing || lifetime !== this.lifetime) return
         // Retain accepted placement before cancellation, while observation/source/value commits still require the current intent.
         this.sourceGroup =
@@ -15043,27 +15044,60 @@ export class StudyWorkspace {
   }
 
   /**
-   * Finds the confirmed Study layout that a source reveal is about to distort because the editor area is hidden; called by {@link renderSelection} just before it shows the source.
+   * Reads the arranged Study layout that a source reveal is about to distort when the editor area is hidden; called by {@link renderSelection} just before it shows the source.
    *
    * A recorded seek, a Recording press or an agent's selection made while the bottom panel is maximized still has to show its
    * source. The editor then brings the area back and, because the revealed group sat at its minimum height, expands that group:
    * the Application group stays a strip of its tab row and the Study pane shrinks to its minimum width, with the layout left unconfirmed.
    *
    * @param isPlacement - Whether a presentation placement or an arrangement owns the layout; it measures and confirms the grid itself.
-   * @returns The Study layout receipt to apply again after the reveal, or `undefined` when the area is visible or no Study layout was arranged. The receipt of a layout that is no longer confirmed is returned too: {@link reapplyConfirmedLayout} then only undoes a collapsed Application group.
-   * @example const confirmedLayout = await this.confirmedLayoutBehindHiddenArea(Boolean(placement))
+   * @returns
+   * - The Study layout receipt, the editor's own answer, and whether that answer shows the area hidden: only stacked groups tell their height, so for columns side by side it never does
+   * - `undefined` when no Study layout was arranged; a receipt that is no longer confirmed is returned too, and {@link reapplyConfirmedLayout} then only undoes a collapsed Application group
+   * @example const beforeReveal = await this.studyLayoutBeforeReveal(Boolean(placement))
    */
-  private async confirmedLayoutBehindHiddenArea(
-    isPlacement: boolean,
-  ): Promise<StudyWorkspace['layoutReceipt']> {
+  private async studyLayoutBeforeReveal(isPlacement: boolean): Promise<
+    | {
+        receipt: NonNullable<StudyWorkspace['layoutReceipt']>
+        layout: unknown
+        isAreaHidden: boolean
+      }
+    | undefined
+  > {
     const receipt = this.layoutReceipt
-    if (!this.isStudyLayoutExposedToReveal(isPlacement, receipt))
+    if (!receipt || !this.isStudyLayoutExposedToReveal(isPlacement, receipt))
       return undefined
-    return (await this.editorAreaHidden()) ? receipt : undefined
+    const layout = await this.executeEditorCommand<unknown>(
+      'vscode.getEditorLayout',
+    )
+    return { receipt, layout, isAreaHidden: isCollapsedEditorLayout(layout) }
   }
 
   /**
-   * Says whether a source reveal could distort an arranged Study layout that nothing else is about to measure; asked by {@link confirmedLayoutBehindHiddenArea} before it reads the editor's layout.
+   * Gives the Study panes the sizes back that they had before a source reveal; called by {@link renderSelection} once the source is shown.
+   * Columns side by side do not tell that the area was hidden, so their widths before and after are compared: a study chosen in the Learning Library under a maximized bottom panel left the source wide and the two other panes at their minimum of 220 px, and the layout read as confirmed.
+   * @param before - What {@link studyLayoutBeforeReveal} read; `undefined` without an arranged Study layout.
+   * @param hasShownSource - Whether a document was shown; an update of the one that stands reveals nothing.
+   * @example await this.giveLayoutOfBeforeRevealBack(beforeReveal, true) // 220 | 660 | 220 becomes 385 | 385 | 330 again
+   */
+  private async giveLayoutOfBeforeRevealBack(
+    before: Awaited<ReturnType<StudyWorkspace['studyLayoutBeforeReveal']>>,
+    hasShownSource: boolean,
+  ): Promise<void> {
+    if (!before) return
+    if (before.isAreaHidden) return this.reapplyConfirmedLayout(before.receipt)
+    if (!hasShownSource || !this.isLayoutStillArranged(before.receipt)) return
+    const after = await this.readEditorLayout()
+    // The editor answers for the part that has the focus; only the Study's own columns are compared and set.
+    if (
+      hasChangedColumnWidths(before.layout, after, before.receipt.signature) &&
+      this.isLayoutStillArranged(before.receipt)
+    )
+      await this.executeEditorCommand('vscode.setEditorLayout', before.layout)
+  }
+
+  /**
+   * Says whether a source reveal could distort an arranged Study layout that nothing else is about to measure; asked by {@link studyLayoutBeforeReveal} before it reads the editor's layout.
    * @param isPlacement - Whether a presentation placement owns the layout.
    * @param receipt - The layout receipt as it was read before the question.
    * @returns `true` when no placement and no arrangement in flight owns the layout and the receipt is that of a Study layout; `false` otherwise, also when no layout was arranged.
@@ -15077,13 +15111,13 @@ export class StudyWorkspace {
   }
 
   /**
-   * Gives the Study panes the sizes of the confirmed layout back after a source reveal into a hidden editor area; called by {@link renderSelection}.
+   * Gives the Study panes the sizes of the confirmed layout back after a source reveal into a hidden editor area; called by {@link giveLayoutOfBeforeRevealBack}.
    * The measured grid is applied as it was confirmed, as Restore does after Enlarge; panes or groups that changed meanwhile are left alone.
    * A layout that was no longer confirmed before the reveal keeps the sizes it has, unless the returned editor area left the Application group at its minimum height beside a taller source group: that strip is the editor's doing, and the last confirmed grid undoes it.
    * {@link open} calls it too, for "Open Study Workspace" on an open reader: there only the collapsed Application group is repaired, whatever the confirmation says.
    * @param receipt - The layout that was arranged before the reveal.
    * @param onlyCollapsed - `true` to apply the grid only when the Application group sits at its minimum height beside a taller group.
-   * @example if (confirmedLayout) await this.reapplyConfirmedLayout(confirmedLayout)
+   * @example await this.reapplyConfirmedLayout(before.receipt)
    */
   private async reapplyConfirmedLayout(
     receipt: NonNullable<StudyWorkspace['layoutReceipt']>,

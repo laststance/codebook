@@ -3021,7 +3021,7 @@ test('a Restore with no confirmed layout for the window’s groups refuses the a
       mode: 'study-workspace',
       action: 'select',
     })
-    harness.reactivatePreviousGroupAtNextLayoutRead(4)
+    harness.reactivatePreviousGroupAtNextLayoutRead(5)
     await harness.reader.action('return-current').catch(() => undefined)
     const tabsBefore = harness.groups.map((group) => [...group.tabs])
     const restoreState = harness.reader.presentationState()
