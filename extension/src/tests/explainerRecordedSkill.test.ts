@@ -77,6 +77,6 @@ test('SKILL.md sends the chat to the formats of recorded figures before it saves
   // Assert
   assert.equal(
     line,
-    "**Figures in a saved explanation.** Before you save a run of any profile but `repository-browser`, read `references/explainer-recorded.md` whole: a figure drawn from recorded values shows how they change sooner than a paragraph does. Add one only where it answers the learner's question.",
+    '**Figures in a saved explanation.** Before you save a run (except `repository-browser`), read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
   )
 })
