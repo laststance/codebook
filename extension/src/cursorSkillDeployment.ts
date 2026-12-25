@@ -633,12 +633,8 @@ function buildSkillDestination(
   }
 }
 
-/** Ensures a single physical ancestor folder exists when `createMissing` is set, ignoring `EEXIST` from concurrent creators. */
-async function createMissingAncestorIfNeeded(
-  physicalPath: string,
-  createMissing: boolean,
-): Promise<void> {
-  if (!createMissing || (await inspectedPath(physicalPath))) return
+/** Creates one missing ancestor folder for {@link resolveSkillAncestors}, ignoring `EEXIST` from concurrent creators. */
+async function createMissingAncestor(physicalPath: string): Promise<void> {
   // Another window or process may create this shared ancestor concurrently; fall through to verify what stands there.
   await mkdir(physicalPath, { mode: PRIVATE_DIRECTORY_MODE }).catch(
     (error: unknown) => {
@@ -681,14 +677,37 @@ async function verifyAncestorStep(
   return { traversedSymlink: true, nextCanonicalDir: physicalPath }
 }
 
+/** Names the destination below a missing ancestor for {@link resolveSkillAncestors}: nothing stands there, but the canonical prefix of an opted-in symlink above it stays, so a receipt of another profile is still told apart. */
+function destinationBelowMissingAncestor(
+  homeRoot: string,
+  missingFolders: readonly SkillPathFolder[],
+  canonicalDir: string | undefined,
+): VerifiedSkillDestination {
+  const remainingParent =
+    canonicalDir === undefined
+      ? undefined
+      : join(
+          canonicalDir,
+          ...missingFolders.map((entry) => basename(entry.path)),
+        )
+  return buildSkillDestination(homeRoot, remainingParent)
+}
+
 /**
  * Walks all ancestor folders strictly above `.../skills/codebook`, accepting verified opted-in in-`$HOME` symlinks and enforcing ownership/non-world-writable permissions on every real directory below an accepted symlink.
  * Once any opted-in symlink is accepted, all downstream paths stay anchored on its verified canonical directory rather than re-resolving the symlink.
+ *
+ * @param homeRoot - Home folder the skill path starts at.
+ * @param options.createMissing - The destination whose missing folders are created, or `false` to create none. Each folder is checked against it right before it is created, so a symlink that switched to another profile gets no folder there.
+ * @param options.allowMissing - Answers with the path below a missing folder instead of refusing it.
+ * @returns The verified destination.
+ * @throws For a folder that is redirected, unsafe or missing, and for a missing folder outside `createMissing`.
+ * @example await resolveSkillAncestors(homeRoot, { createMissing: false, allowMissing: true, refusal: NOT_A_FOLDER_REFUSAL, commandToRunAgain: SET_UP_AI_CHAT_COMMAND })
  */
 async function resolveSkillAncestors(
   homeRoot: string,
   options: {
-    createMissing: boolean
+    createMissing: VerifiedSkillDestination | false
     allowMissing: boolean
     refusal: string
     commandToRunAgain: string
@@ -703,17 +722,21 @@ async function resolveSkillAncestors(
       canonicalDir === undefined
         ? folder.path
         : join(canonicalDir, basename(folder.path))
-    await createMissingAncestorIfNeeded(physicalPath, options.createMissing)
-    if (options.allowMissing && !(await inspectedPath(physicalPath))) {
-      // Nothing stands below a missing ancestor, but preserve the verified canonical target prefix if an upper symlink was already traversed so receipt destination mismatches are still detected.
-      const remainingParent =
-        canonicalDir === undefined
-          ? undefined
-          : join(
-              canonicalDir,
-              ...folders.slice(index).map((entry) => basename(entry.path)),
-            )
-      return buildSkillDestination(homeRoot, remainingParent)
+    if (!(await inspectedPath(physicalPath))) {
+      const missing = destinationBelowMissingAncestor(
+        homeRoot,
+        folders.slice(index),
+        canonicalDir,
+      )
+      if (options.allowMissing) return missing
+      if (options.createMissing) {
+        assertResolvedDestinationMatches(
+          options.createMissing,
+          missing,
+          options.commandToRunAgain,
+        )
+        await createMissingAncestor(physicalPath)
+      }
     }
     const step = await verifyAncestorStep(
       homeRoot,
@@ -870,13 +893,13 @@ function settleReceiptForSetupDestination(
   return receipt
 }
 
-/** Creates missing ancestor directories for {@link deploySkill} only after receipt and pending ownership checks succeeded, confirming the destination did not change. */
+/** Creates missing ancestor directories for {@link deploySkill} only after receipt and pending ownership checks succeeded, and only on the way to `expected`, so a symlink switched during setup leaves no empty folder in the other profile. */
 async function ensureSetupAncestorsMatch(
   homeRoot: string,
   expected: VerifiedSkillDestination,
 ): Promise<VerifiedSkillDestination> {
   const destination = await resolveSkillAncestors(homeRoot, {
-    createMissing: true,
+    createMissing: expected,
     allowMissing: false,
     refusal: NOT_A_FOLDER_REFUSAL,
     commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
@@ -917,6 +940,36 @@ async function assertReferencesDirectorySafe(
       NOT_A_FOLDER_REFUSAL,
       commandToRunAgain,
     )
+}
+
+/** Refuses when an opted-in ancestor symlink switched away from `destination`, before {@link recoverRemovalAny} finishes an interrupted removal there: it would answer `removed` for a logical path that names another profile by then. Folders below the symlink may be gone. */
+async function assertRecoveryDestinationUnchanged(
+  homeRoot: string,
+  destination: VerifiedSkillDestination,
+  commandToRunAgain: string,
+): Promise<void> {
+  if (destination.resolvedTargetPath === undefined) return
+  const current = await resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: true,
+    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain,
+  })
+  assertResolvedDestinationMatches(destination, current, commandToRunAgain)
+}
+
+/** Refuses when an opted-in ancestor symlink switched away from `destination` while the skill's files were read, before {@link inspectManagedSkill} or {@link deploySkill} answers `current` for a logical path that names another profile by then. */
+async function assertReadDestinationUnchanged(
+  homeRoot: string,
+  destination: VerifiedSkillDestination,
+): Promise<void> {
+  if (destination.resolvedTargetPath === undefined) return
+  const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
+  assertResolvedDestinationMatches(
+    destination,
+    rechecked,
+    SET_UP_AI_CHAT_COMMAND,
+  )
 }
 
 /** Checks whether an opted-in ancestor symlink still points to `destination.resolvedTargetPath` right before moving or publishing. */
@@ -2375,15 +2428,8 @@ async function inspectManagedSkill(
         UNREAD_SKILL_SENTENCES_OF_SETUP[kind](logicalPath),
     },
   )
-  // Recheck opted-in ancestors after all file reads so an ancestor switch mid-verification never reports `current` for an inaccessible logical skill path.
-  if (destination.resolvedTargetPath !== undefined) {
-    const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
-    assertResolvedDestinationMatches(
-      destination,
-      rechecked,
-      SET_UP_AI_CHAT_COMMAND,
-    )
-  }
+  // After all file reads, so a switch during them is seen.
+  await assertReadDestinationUnchanged(homeRoot, destination)
   const skillState = await receiptedSkillState(receipt, packaged.sha256)
   return combineManagedSkillState(skillState, refsState, receipt)
 }
@@ -2897,6 +2943,11 @@ async function recoverRemovalAny(
     commandToRunAgain,
   )
   if (!pendingRemoval) return undefined
+  await assertRecoveryDestinationUnchanged(
+    homeRoot,
+    destination,
+    commandToRunAgain,
+  )
   if (pendingRemoval.schemaVersion === 2) {
     const txDestination = toTransactionDestination(
       destination,
@@ -3209,13 +3260,15 @@ async function deploySkill(
       packaged,
       runtime,
     })
-    if (planned.kind === 'current')
+    if (planned.kind === 'current') {
+      await assertReadDestinationUnchanged(homeRoot, destination)
       return {
         status: 'current',
         path: targetPath,
         sha256: packaged.sha256,
         version: packaged.version,
       }
+    }
     const status = await executeSetupTransactionV2({
       destination: txDestination,
       skillReceipt: receipt,
