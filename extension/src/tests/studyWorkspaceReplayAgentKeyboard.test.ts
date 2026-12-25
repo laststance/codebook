@@ -46,7 +46,7 @@ test('an agent’s replay open while the chat view has the keyboard leaves the k
       harness.informationMessages.map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {
@@ -208,7 +208,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
         .map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {
@@ -1840,7 +1840,7 @@ test('an agent’s replay open in VS Code while the learner types in the bottom 
       harness.informationMessages.map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {

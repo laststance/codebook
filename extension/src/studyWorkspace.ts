@@ -818,7 +818,7 @@ type HistoryPaneMessage = Extract<
 >
 
 /**
- * What {@link StudyWorkspace.tellSummaryKeptBehindChat} tells in the editors whose side bar head offers no click on the Learning summary; an editor without an entry is told {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}.
+ * What {@link StudyWorkspace.tellSummaryKeptBehindChat} tells in the editors whose agent stands in the side bar's head and has a control of its own for the way back; an editor without an entry is told {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}.
  * @example SUMMARY_KEPT_BEHIND_AGENT_MESSAGES.vscode // => undefined
  */
 const SUMMARY_KEPT_BEHIND_AGENT_MESSAGES: Partial<Record<EditorHost, string>> =
@@ -24554,23 +24554,19 @@ export class StudyWorkspace {
   /**
    * Tells the learner, once in an editor session, that the Learning summary of the replay an agent asked for waits behind the view in front of the secondary side bar, and its controls in the bottom panel's codebook tab ({@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}); called by {@link showLearningSummary} in place of bringing it to the front.
    *
-   * Antigravity and Devin Desktop have sentences of their own ({@link SUMMARY_KEPT_BEHIND_AGENT_MESSAGES}) with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}: the head of their side bar shows only the agent's conversations and controls, so the learner has no click on the summary to be told, and the button is the route that exists. Its step ({@link showLearningSummaryFromNotice}) runs the learner's own Show Learning Summary command, not a method of this reader: the mark of this notice outlives the reader (the extension replaces it when the workspace's folders change), so a press must reach the reader the extension holds when it is pressed, which shows the summary where it stands ({@link showLearningSummary} with no entry flags: nothing moves). VS Code keeps the first sentence and gets no button.
+   * Every sentence comes with one button, {@link SHOW_LEARNING_SUMMARY_ACTION}, the one route that exists everywhere: the head of Antigravity's and Devin Desktop's side bar shows only the agent's conversations and controls, and in a fresh VS Code profile, whose learner never opened a replay themselves, the summary still stands behind its own Activity Bar icon and not in the secondary side bar ({@link moveSummaryToOwnSideBarEntryOnce}). Its step ({@link showLearningSummaryFromNotice}) runs the learner's own Show Learning Summary command, not a method of this reader: the mark of this notice outlives the reader (the extension replaces it when the workspace's folders change), so a press must reach the reader the extension holds when it is pressed, which shows the summary where it stands ({@link showLearningSummary} with no entry flags: nothing moves).
    * @example this.tellSummaryKeptBehindChat() // after an agent's codebook_playback open in VS Code
    */
   private tellSummaryKeptBehindChat(): void {
-    const besideAgent =
-      SUMMARY_KEPT_BEHIND_AGENT_MESSAGES[editorHost(vscode.env)]
-    if (besideAgent === undefined) {
-      tellKeyboardNoticeOnce(
-        'summaryBehindChat',
+    tellKeyboardNoticeOnce(
+      'summaryBehindChat',
+      SUMMARY_KEPT_BEHIND_AGENT_MESSAGES[editorHost(vscode.env)] ??
         LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE,
-      )
-      return
-    }
-    tellKeyboardNoticeOnce('summaryBehindChat', besideAgent, {
-      label: SHOW_LEARNING_SUMMARY_ACTION,
-      run: showLearningSummaryFromNotice,
-    })
+      {
+        label: SHOW_LEARNING_SUMMARY_ACTION,
+        run: showLearningSummaryFromNotice,
+      },
+    )
   }
 
   /**

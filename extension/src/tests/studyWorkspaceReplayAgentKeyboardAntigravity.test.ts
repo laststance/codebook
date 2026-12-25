@@ -28,14 +28,14 @@ const DEVIN_SUMMARY_BEHIND_DEVIN_LOCAL_NOTICE = {
   items: ['Show Learning Summary'],
 }
 
-/** What a VS Code learner is told, with no button, when an agent's replay open leaves the Learning summary behind the chat. */
+/** What a VS Code learner is told when an agent's replay open leaves the Learning summary behind the chat; it names no place of the summary, which a fresh profile has behind its Activity Bar icon. */
 const SUMMARY_BEHIND_CHAT_NOTICE = {
   message:
-    'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
-  items: [],
+    'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+  items: ['Show Learning Summary'],
 }
 
-/** The one button of the Antigravity and the Devin Desktop notice. */
+/** The one button of the notice in every editor. */
 const SHOW_LEARNING_SUMMARY_BUTTON = 'Show Learning Summary'
 
 /** The id the button's press runs: the learner's own Show Learning Summary command. */
@@ -603,8 +603,8 @@ test('a second agent replay open in the same Antigravity session does not show t
   }
 })
 
-// Value: protects=the VS Code learner's notice, which keeps its sentence (its click on Learning summary exists there) and gets no button, so the step of Antigravity and Devin Desktop does not reach VS Code; fails_when=VS Code is given the button, or a sentence of those editors; why_new=Cycle 0165 Task 5.1; seam=recordedReaderHarness, useHostAppName and useHostUriScheme for the editor, the reader's close, useNativeLayout, focusChatInSecondarySideBar, the service's playback and the information messages with their buttons; no_claim=the sentence's wording, which studyWorkspaceReplayAgentKeyboard.test.ts pins
-test('an agent’s replay open in VS Code while the chat has the keyboard names the Learning summary tab of the side bar and shows no button', async () => {
+// Value: protects=the VS Code learner's way to the replay an agent opened: in a fresh profile the summary still stands at the bottom, so the side bar's head has no Learning summary to click and the button is the way; fails_when=VS Code is given no button, or a sentence of Antigravity or Devin Desktop; why_new=Cycle 0165 Task 5.1, Issue 498; seam=recordedReaderHarness, useHostAppName and useHostUriScheme for the editor, the reader's close, useNativeLayout, focusChatInSecondarySideBar, the service's playback and the information messages with their buttons; no_claim=the sentence's wording, which studyWorkspaceReplayAgentKeyboard.test.ts pins
+test('an agent’s replay open in VS Code while the chat has the keyboard has a sentence of its own and offers Show Learning Summary', async () => {
   // Arrange: as the first test, in VS Code.
   const harness = await recordedReaderHarness(true, true)
   try {
