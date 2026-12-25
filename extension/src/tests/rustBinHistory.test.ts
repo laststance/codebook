@@ -375,21 +375,15 @@ test('describeRunEnd and describeRustBinReplayRow use Rust binary wording distin
   )
 })
 
-test('rust-bin history masks opaque positional and secret-flag CLI args across chunked stdout/stderr and captured locals on disk and after reload', async (context) => {
+// protects=the replay of `nub run gret` shows the word the learner asked about, in the stop's value, the call stack and the output, and never the value of a secret flag; fails_when=either is read by the other's rule
+test('rust-bin history keeps an ordinary argument readable and masks a secret one across chunked stdout/stderr and captured locals on disk and after reload', async (context) => {
   // Arrange
   const { repository, learningDirectory } = await openServerRepository(context)
   const instanceId = randomUUID()
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
   const configuration = sampleConfiguration({
-    args: [
-      'list',
-      '--format',
-      'json',
-      '--token',
-      'demo-tok-val',
-      'cust-opaque-99182',
-    ],
+    args: ['list', '--format', 'json', '--token', 'demo-tok-val', 'gret'],
   })
   const begun = await startRustBinHistory({
     repository,
@@ -398,7 +392,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
       instanceId,
       runId,
       createdAtMs: 1_700_000_000_000,
-      question: 'Inspect lookup for cust-opaque-99182',
+      question: 'Inspect lookup for gret with demo-tok-val',
       configuration,
       configurationHash: sha256('cfg-mask-opaque'),
     },
@@ -409,7 +403,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
   assert.ok('recorder' in begun)
   const { recorder } = begun
 
-  // Act — send opaque arg split across two coalesced chunks on stdout and stderr, plus inside stop facts and locals snapshot
+  // Act — send the secret split across two coalesced chunks on stdout and stderr, plus inside stop facts and locals snapshot
   recorder.sink.target(5, {
     packageName: 'fallow-cli',
     binName: 'fallow',
@@ -417,10 +411,10 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
     toolchain: { cargoVersion: 'cargo 1.100.0' },
     prettyPrintersLoaded: true,
   })
-  recorder.sink.output(10, 'stdout', 'list json cust-opaque-')
-  recorder.sink.output(12, 'stdout', '99182 tok=demo-tok-val\n')
-  recorder.sink.output(14, 'stderr', 'warn cust-')
-  recorder.sink.output(15, 'stderr', 'opaque-99182\n')
+  recorder.sink.output(10, 'stdout', 'list json gret tok=demo-')
+  recorder.sink.output(12, 'stdout', 'tok-val\n')
+  recorder.sink.output(14, 'stderr', 'warn demo-tok')
+  recorder.sink.output(15, 'stderr', '-val\n')
   recorder.sink.stop(
     20,
     1,
@@ -432,7 +426,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
         {
           path: 'customer_id',
           mode: 'value',
-          display: '"cust-opaque-99182"',
+          display: '"gret demo-tok-val"',
           type: 'String',
         },
       ],
@@ -443,7 +437,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
       version: 1,
       frames: [
         {
-          name: 'lookup_customer',
+          name: 'lookup(gret)',
           line: 3,
           column: 5,
           source: {
@@ -458,7 +452,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
       variables: [
         {
           name: 'customer_id',
-          value: '"cust-opaque-99182"',
+          value: '"gret demo-tok-val"',
           type: 'String',
           children: [],
         },
@@ -480,20 +474,19 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
   const eventsRaw = await readFile(join(folder, 'events.jsonl'), 'utf8')
   const reopened = await repository.rustBinHistories.read(studyId)
   const serializedReopened = JSON.stringify(reopened)
-  assert.equal(headerRaw.includes('cust-opaque-99182'), false)
-  assert.equal(eventsRaw.includes('cust-opaque-99182'), false)
+  assert.equal(headerRaw.includes('demo-tok-val'), false)
+  assert.equal(headerRaw.includes('"args"'), false)
   assert.equal(eventsRaw.includes('demo-tok-val'), false)
-  assert.equal(serializedReopened.includes('cust-opaque-99182'), false)
   assert.equal(serializedReopened.includes('demo-tok-val'), false)
-  assert.equal(eventsRaw.includes('list json [masked]'), true)
+  assert.equal(eventsRaw.includes('list json gret tok=[masked]'), true)
   assert.equal(eventsRaw.includes('warn [masked]'), true)
-  assert.equal(eventsRaw.includes('[masked]'), true)
   const reloadedStop = reopened.entries.find((entry) => entry.type === 'stop')
   assert.ok(reloadedStop && reloadedStop.type === 'stop')
   const customerLocal = reloadedStop.debuggerSnapshot.variables.find(
     (variable) => variable.name === 'customer_id',
   )
-  assert.equal(customerLocal?.value, '"[masked]"')
+  assert.equal(customerLocal?.value, '"gret [masked]"')
+  assert.equal(reloadedStop.debuggerSnapshot.frames[0]?.name, 'lookup(gret)')
 })
 
 test('rust-bin journal rules reject out-of-range, overlapping, duplicate, or hit-contradicting end stop lists while allowing repeated hits and uncaptured runtime hits', () => {
@@ -634,7 +627,7 @@ test('publicRustBinConfigurationHash is independent of raw CLI args and 1-char C
   const { repository, learningDirectory } = await openServerRepository(context)
   const longPath = `src/${'x'.repeat(70)}.rs`
   const longConfig = sampleConfiguration({
-    args: ['x'],
+    args: ['--token', 'x'],
     source: { path: longPath, hash: SOURCE_HASH, line: 3, column: 5 },
     additionalStops: [],
   })

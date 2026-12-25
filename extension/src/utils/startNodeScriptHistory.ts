@@ -53,7 +53,7 @@ export async function startNodeScriptHistory(
     return { unavailable: 'learning storage is unavailable in this editor.' }
   const sanitize =
     input.args && input.args.length > 0
-      ? createCliArgSanitizer(input.hideRoots, input.args, input.workspace)
+      ? createCliArgSanitizer(input.hideRoots, input.args)
       : input.hideRoots
   return NodeScriptHistoryRecorder.begin({
     start: async () =>

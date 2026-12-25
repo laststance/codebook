@@ -1600,7 +1600,7 @@ test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secr
   // Arrange — include both a secret arg and a 1-char arg (`s`) overlapping `src/other.ts`.
   const secretArg = 'top-secret-arg-val'
   const harness = createBunScriptRunHarness({
-    args: ['--token', secretArg, '--mode', 's'],
+    args: ['--token', secretArg, '--password', 's'],
   })
   await harness.run.prepare()
   const holdToken = String(harness.launchRequest()?.bunScriptHoldToken ?? '')

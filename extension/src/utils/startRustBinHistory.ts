@@ -45,7 +45,6 @@ export async function startRustBinHistory(
   const sanitize = createRustBinArgSanitizer(
     input.hideRoots,
     input.run.configuration.args,
-    input.workspace,
   )
   return RustBinHistoryRecorder.begin(
     buildRustHistoryBeginOptions(

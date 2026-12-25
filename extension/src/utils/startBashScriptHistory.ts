@@ -8,9 +8,8 @@ import {
   buildBashScriptHistoryHeader,
   type BashScriptHistoryHeaderInput,
 } from './buildBashScriptHistoryHeader'
-import { createRustBinArgSanitizer } from './maskRustBinArgValues'
+import { createCliArgSanitizer } from './maskRustBinArgValues'
 import { buildRustHistoryBeginOptions } from './rustHistoryShared'
-import { secretCliArguments } from './secretCliArguments'
 
 /** What the service gives the start of a history: the run, and the options every confirmed run's history shares. */
 type StartBashScriptHistoryInput = Omit<
@@ -42,10 +41,9 @@ export async function startBashScriptHistory(
       store,
       {
         ...input,
-        hideRoots: createRustBinArgSanitizer(
+        hideRoots: createCliArgSanitizer(
           input.hideRoots,
-          secretCliArguments(input.run.configuration.args),
-          input.workspace,
+          input.run.configuration.args,
         ),
         hidePathRoots: input.hideRoots,
       },
