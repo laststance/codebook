@@ -811,6 +811,14 @@ const messageSchema = z.discriminatedUnion('type', [
   }),
 ])
 
+/** The replay controls of the panes that leave the replay at its moment: an item of the outline, a learner's check, saved learning material, and a page of the event list; asked by {@link StudyWorkspace.giveColumnToMovedReplay}. */
+const CONTROLS_THAT_MOVE_NO_REPLAY: ReadonlySet<string> = new Set([
+  'select',
+  'node-history-understanding',
+  'node-history-material',
+  'node-history-page',
+])
+
 /** The Saved studies list's choice of a saved study, as the Study pane sends it. @example const message: HistoryPaneMessage = { type: 'history', revision: 4, studyId } */
 type HistoryPaneMessage = Extract<
   z.infer<typeof messageSchema>,
@@ -1618,6 +1626,8 @@ export class StudyWorkspace {
   private maximizedByRead = false
   /** The main editor's layout as it stood before the first arrangement of the Open that opened this reader, with the learner's tabs of each of its groups ({@link noteLayoutBeforeOpen}); {@link giveLayoutOfBeforeOpenBack} applies it at the end of {@link close} when the groups are still those. `undefined` while the reader is closed, and when a close gave it back or found other groups. */
   private layoutBeforeOpen?: { layout: unknown; groups: string[][] }
+  /** The panes Codebook closed itself ({@link disposePane}); the learner closed every other one, and {@link layoutBeforeOpen} goes with an Application pane they closed beside a closed reader. */
+  private readonly panesDisposedHere = new WeakSet<vscode.WebviewPanel>()
   /** Stable identity of the Context group an accepted native reservation actually created; only this group can retire at recording/live entry. */
   private readerCreatedContextGroup?: symbol
   /** Actual source-derived reservation retired by {@link retireSourceDerivedGroup}; an original or replacement learner group never inherits it. */
@@ -1726,10 +1736,10 @@ export class StudyWorkspace {
   private readonly unlockedReusedApplicationGroups = new Set<symbol>()
   /** Tracked identities of groups proven to belong to the main editor part so output-terminal grid measurement never borrows a floating editor window even beside a Chat group. */
   private readonly knownMainEditorGroupIdentities = new Set<symbol>()
-  /** The latest run's output column that came beside two or more columns, with the main editor's grid before it and with it; an Application that takes the column gives that earlier grid back at its end ({@link noteLayoutBeforeAdoption}). */
+  /** The latest run's output column with the main editor's grid that Codebook left with it, which tells whether the learner sized the columns since ({@link gridOfOutput}); beside two or more columns also the grid before it, which an Application that takes the column gives back at its end ({@link noteLayoutBeforeAdoption}). */
   private latestOutputColumn?: {
     readonly identity: symbol
-    readonly layoutBefore: unknown
+    readonly layoutBefore?: unknown
     readonly layoutWithColumn: unknown
   }
   /** An empty column of Codebook's that is the main editor's only group, which no close removes, and may be locked: an earlier window's ({@link retireProvenLeftoverGroup}, {@link noteLoneColumnOfRecord}) or this window's own ({@link retireEmptyOwnedGroup}); a run's output takes it ({@link placeOutputColumn}). */
@@ -16437,10 +16447,25 @@ export class StudyWorkspace {
     const column = this.latestOutputColumn
     if (
       column?.identity === identity &&
+      column.layoutBefore &&
       isProportionalEditorLayout(column.layoutWithColumn, grid.layout)
     )
       this.noteLayoutBeforeOpen(column.layoutBefore, grid.groups.slice(1))
     else this.noteLayoutBeforeOpen(grid.layout, grid.groups)
+  }
+
+  /**
+   * Gives the grid a run's output made of a window of one column, while the reader confirmed no layout of its own; read by {@link adoptOutputTerminalGroupForApplication}, so that a sash the learner dragged beside the output keeps its place when a replay takes the column.
+   * Beside two or more columns the learner's own widths stand there, which are not Codebook's to even.
+   * @param identity - The output's column.
+   * @returns The grid; `undefined` for another column and beside the learner's own columns.
+   * @example this.gridOfOutput(terminalGroup.identity) // => { orientation: 0, groups: [{ size: 650 }, { size: 650 }] }
+   */
+  private gridOfOutput(identity: symbol): unknown {
+    const column = this.latestOutputColumn
+    return column?.identity === identity && !column.layoutBefore
+      ? column.layoutWithColumn
+      : undefined
   }
 
   /** Adopts an active non-page run's Column 1 output-terminal group as the Study Application group instead of inserting a second left column and displacing the output terminal; a column that moved meanwhile is no refusal, the Application then opens in a column of its own. */
@@ -16519,6 +16544,7 @@ export class StudyWorkspace {
           grid.layout,
           destination.layout,
           assertCurrent,
+          this.gridOfOutput(terminalGroup.identity),
         ),
         destination.count,
       )
@@ -17073,11 +17099,12 @@ export class StudyWorkspace {
 
   /**
    * Gives the left column back to a replay that stood there before a run, as soon as the learner moves the replay: the run's kept output stands in front of the recorded application; called for every replay control of the panes.
-   * @param control - The pane message's type; `select` names an item of the outline and moves no replay.
+   * @param control - The pane message's type; one that moves no replay ({@link CONTROLS_THAT_MOVE_NO_REPLAY}) leaves the output to the learner who reads it.
    * @example void this.giveColumnToMovedReplay('node-history-step')
    */
   private async giveColumnToMovedReplay(control: string): Promise<void> {
-    if (control !== 'select') await this.keptOutputs.closeAll()
+    if (!CONTROLS_THAT_MOVE_NO_REPLAY.has(control))
+      await this.keptOutputs.closeAll()
   }
 
   /** Finds a visible tab group by its internal {@link editorGroupIdentities} symbol. */
@@ -18521,13 +18548,11 @@ export class StudyWorkspace {
     // Another editor part answered, or the editor nothing: that grid is not the column's.
     if (groupCount !== state.mainGroupCount) return
     state.layoutWithColumn = layout
-    this.latestOutputColumn = state.layoutBefore
-      ? {
-          identity: state.identity,
-          layoutBefore: state.layoutBefore,
-          layoutWithColumn: layout,
-        }
-      : undefined
+    this.latestOutputColumn = {
+      identity: state.identity,
+      layoutBefore: state.layoutBefore,
+      layoutWithColumn: layout,
+    }
     this.recordGroupsAt(
       [
         state.identity,
@@ -22910,6 +22935,7 @@ export class StudyWorkspace {
    * @param before - The grid measured right before the change.
    * @param after - The grid the editor made of it.
    * @param assertPlaced - Refuses when the entry or the placement changed, after the layout command and after its read.
+   * @param unconfirmed - A grid Codebook made without confirming it as the reader's layout; it counts while none is confirmed.
    * @returns The layout the editor answers then; `after` when its widths stay.
    * @throws What `assertPlaced` throws.
    * @example layout = await this.shareColumnsAfterChange(grid.layout, layout, assertPlaced) // 227 | 1073 becomes 650 | 650
@@ -22918,9 +22944,10 @@ export class StudyWorkspace {
     before: unknown,
     after: unknown,
     assertPlaced: () => void,
+    unconfirmed?: unknown,
   ): Promise<unknown> {
     const shared = columnsAfterChange({
-      confirmed: this.confirmedColumns,
+      confirmed: this.confirmedColumns ?? unconfirmed,
       before,
       after,
     })
@@ -23994,6 +24021,13 @@ export class StudyWorkspace {
         ),
       )
       this.app = undefined
+      // The learner closed the pane an ended run left: a later replay gives back the columns as they size them from now on, not as they stood before that run.
+      if (
+        !this.opened &&
+        !this.changesTabsItself() &&
+        !this.panesDisposedHere.has(panel)
+      )
+        this.layoutBeforeOpen = undefined
       this.applicationPreparationSource = undefined
       this.replayApplicationCovered = false
       // A renderer created for the next pane performs its own first reveal, so a reveal owed to this pane is dropped with it.
@@ -26148,7 +26182,7 @@ export class StudyWorkspace {
 
   /**
    * Keeps every preview tab before Codebook brings something beside them that would take their place: a pane, or the file a run's debugger opens at a stop; called by {@link runApplicationPreparation} and {@link reserveOutputTerminalPlace} for a run, and by {@link readMainEditorGrid} before it borrows the main editor's focus.
-   * Beside a run's output nothing is left to keep: the learner's tabs were kept as the output came, and a preview since then is a stop's file, which the next stop replaces.
+   * Beside the output of a run that goes on nothing is left to keep: the learner's tabs were kept as the output came, and a preview since then is a stop's file, which the next stop replaces. Beside one that outlived its run ({@link keptOutputs}) a preview may be the learner's next click.
    * @param signal - The caller's cancellation.
    * @throws What {@link keepPreviewTabs} throws.
    * @example await this.keepPreviewsForPanes(signal) // logo.png, opened by one click, survives the first stop
@@ -26156,7 +26190,10 @@ export class StudyWorkspace {
   private async keepPreviewsForPanes(
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    if (!this.activeOwnedOutputTerminalGroupForStudy())
+    if (
+      !this.keptOutputs.isEmpty ||
+      !this.activeOwnedOutputTerminalGroupForStudy()
+    )
       await this.keepPreviewTabs(signal, 'all')
   }
 
@@ -29167,6 +29204,7 @@ export class StudyWorkspace {
     this.noteNativeEffect(`dispose ${describePaneIdentity(panel)}`)(
       performance.now(),
     )
+    this.panesDisposedHere.add(panel)
     panel.dispose()
   }
 

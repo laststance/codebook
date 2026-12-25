@@ -24,6 +24,11 @@ export class KeptRunOutputs {
     return true
   }
 
+  /** Whether the output of a run that is over stands in the window, or waits for its place there. @example outputs.isEmpty // => false between a script's end and the next run */
+  get isEmpty(): boolean {
+    return !this.closers.size
+  }
+
   /** Closes every kept terminal; resolves once their columns are given back, whether or not one of them failed. A terminal the editor did not give up is kept, and asked again the next time. */
   async closeAll(): Promise<void> {
     const closers = [...this.closers]

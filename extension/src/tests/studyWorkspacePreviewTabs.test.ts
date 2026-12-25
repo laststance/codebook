@@ -266,3 +266,45 @@ test('a preview the learner replaces by another file of the same name while the 
     await harness.close()
   }
 })
+
+for (const page of ['a browser run', 'a Chrome extension run'] as const)
+  // protects=the file the learner looks at after a script ended is gone at the first stop of the next page run, because the script's output still stands and only a stop's file was expected beside it.
+  test(`a file the learner opened by one click beside a finished run’s output stays open when ${page} starts`, async () => {
+    // Arrange
+    const harness = await recordedReaderHarness(true, true)
+    try {
+      await harness.reader.close()
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{}] })
+      harness.leaveEmptyGroup(1)
+      harness.focusMutableDraft('actions.ts', 1)
+      harness.closeDisposedPanelTabsLater()
+      harness.letStartsOpenStudy()
+      const { slot } = await startRunOutput(harness)
+      slot.writeText('rules: 12\n')
+      await slot.close()
+      const notes = join(harness.directory, 'notes.md')
+      await writeFile(notes, 'rules\n')
+      const preview = harness.addTextPreview(notes, 2, false, true)
+
+      // Act
+      if (page === 'a browser run') {
+        harness.service.start({
+          instanceId: harness.service.instanceId,
+          profile: 'repository-browser',
+          configuration: harness.configuration,
+          key: randomUUID(),
+        })
+        await [...harness.service.records.values()].at(-1)!.preparation
+      } else
+        await harness.reader.presentation.createChromeExtensionViewport!(
+          'extension-run-1',
+        )
+
+      // Assert
+      assert.equal(preview.isPreview, false)
+      assert.equal(places(harness, 'notes.md'), 1)
+    } finally {
+      await harness.close()
+    }
+  })

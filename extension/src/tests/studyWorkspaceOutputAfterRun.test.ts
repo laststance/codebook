@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -476,3 +477,118 @@ test('outputs go with the reader that keeps them, and a run that ends afterwards
     await harness.close()
   }
 })
+
+// protects=the learner drags the sash between a script's output and its source, and the next replay evens the two again.
+test('the widths the learner gave a finished run’s output and the source stay when a replay takes the column', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const saved = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+    harness.focusMutableDraft('dw', 1)
+    harness.closeDisposedPanelTabsLater()
+    await runThatPrinted(harness)
+    const widthsAfterRun = widths(harness)
+    harness.changeEditorLayout({
+      orientation: 0,
+      groups: [{ size: 400 }, { size: 900 }],
+    })
+
+    // Act
+    await harness.reader.savedReplays.open(`node-test:${saved.studyId}`)
+
+    // Assert
+    assert.deepEqual(widthsAfterRun, [650, 650])
+    assert.deepEqual(columns(harness)[0], ['codebook · Application'])
+    assert.deepEqual(widths(harness), [400, 900])
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=closing a replay gives the learner's columns the widths they had before an older run, although they sized them anew after they had closed that run's page.
+test('closing a replay gives back the widths the learner chose after they closed the page of an earlier run', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const saved = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({
+      orientation: 0,
+      groups: [{ size: 900 }, { size: 400 }],
+    })
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusMutableDraft('schema.ts', 2)
+    harness.closeDisposedPanelTabsLater()
+    const page =
+      await harness.reader.presentation.createChromeExtensionViewport!(
+        'extension-run-1',
+      )
+    page.close()
+    const columnsAfterRun = columns(harness).length
+    // The learner closes the page's tab, and the editor its column.
+    harness.reader['app']!.dispose()
+    await waitUntil(() => harness.groups.length === 2, 'the page’s column')
+    harness.changeEditorLayout({
+      orientation: 0,
+      groups: [{ size: 500 }, { size: 800 }],
+    })
+    await harness.reader.savedReplays.open(`node-test:${saved.studyId}`)
+
+    // Act
+    await harness.reader.close()
+
+    // Assert
+    assert.equal(columnsAfterRun, 3)
+    assert.deepEqual(widths(harness), [500, 800])
+  } finally {
+    await harness.close()
+  }
+})
+
+for (const [control, extra] of [
+  ['node-history-understanding', { understood: true }],
+  ['node-history-page', { page: 0 }],
+] as const)
+  // protects=the output the learner reads is gone when they tick "understood" or turn a page of the replay's event list, although no moment changed.
+  test(`the output of a run that is over stays when the learner uses ${control} of the replay beside it`, async () => {
+    // Arrange
+    const harness = await workspaceHarness()
+    try {
+      const saved = await saveTwoStopNodeHistory(
+        harness.service.nodeHistoryStore!,
+      )
+      harness.acknowledgeContext()
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+      harness.focusMutableDraft('dw', 1)
+      harness.closeDisposedPanelTabsLater()
+      await harness.reader.savedReplays.open(`node-test:${saved.studyId}`)
+      await runThatPrinted(harness)
+
+      // Act
+      await readerSeams(harness).receive(
+        {
+          type: control,
+          revision: lastView(harness)!.revision,
+          studyId: saved.studyId,
+          ...extra,
+        },
+        'context',
+      )
+      await delay(100)
+
+      // Assert
+      assert.equal(harness.createdTerminals[0]!.disposed, false)
+      assert.equal(harness.groups[0]!.activeTab?.label, FIRST_OUTPUT)
+    } finally {
+      await harness.close()
+    }
+  })
