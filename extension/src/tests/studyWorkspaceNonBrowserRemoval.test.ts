@@ -1332,6 +1332,8 @@ test('WSL hand-removal retires open replay and MCP run-resource projections even
     const serverDir =
       repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
 
+    // Opening the replay commits its first moment and writes the reader position in the background (F197): the folder is removed only after that write ended, or its new file can stand in the folder between the removal's listing and its rmdir (ENOTEMPTY).
+    await repositoryOf(wslHarness).serverHistories.settleReaderPositionWrites()
     // not cleanup: simulate learner removing the history folder by hand before polling refresh and Retry storage / refresh
     await rm(serverDir, { recursive: true, force: true })
     await wslHarness.reader['listNodeHistoryCatalog'](repositoryOf(wslHarness))
