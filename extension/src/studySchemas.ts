@@ -88,6 +88,7 @@ export interface StudyCatalogEntry {
     | 'v27'
     | 'v28'
     | 'v31'
+    | 'v32'
     | 'v29'
     | 'v30'
     | 'v23'

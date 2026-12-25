@@ -392,6 +392,7 @@ import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
+import { typedSoFarOf } from './utils/typedTextWords'
 import { unexplainedTestEvents } from './utils/unexplainedTestEvents'
 import { vitestSearchField } from './utils/vitestSearchField'
 import { waitForNextRunState } from './utils/waitForNextRunState'
@@ -6237,6 +6238,8 @@ export class StudyService {
           capturePhase: snapshot.capturePhase,
           // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
           ...pauseLabelOf(snapshot),
+          // Only at a pause of a text typed key by key: how much of it the page had received.
+          ...typedSoFarOf(snapshot, record.definition),
           // A live field of a Pages pause only (never saved in a study): the data function the pause is inside.
           ...(runtime.dataFunctions?.[snapshot.id]
             ? { dataFunction: runtime.dataFunctions[snapshot.id] }

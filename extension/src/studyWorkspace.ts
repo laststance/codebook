@@ -547,6 +547,7 @@ import {
   toApplicationGroupMarker,
 } from './utils/toApplicationGroupMarker'
 import { toPixelEditorLayout } from './utils/toPixelEditorLayout'
+import { typedSoFarOf } from './utils/typedTextWords'
 import { unconfirmedWritersInLocalTime } from './utils/unconfirmedWritersInLocalTime'
 import { unmatchedByKey } from './utils/unmatchedByKey'
 import { unmetNoteOf } from './utils/unmetNoteOf'
@@ -13953,10 +13954,12 @@ export class StudyWorkspace {
         ...apiRequestSentenceOf(observation),
         // A format 26/27 study (or format 28 layered over them) names the page requests observed by each moment, or says they were not recorded there.
         ...(study && pageRequestsNoteOf(observation, study)),
-        // A run that went on without something it had declared says so where it is missing (API 1.68).
+        // A pause of a text typed key by key says how much of it the page had received (API 1.69), and a run that went on without something it had declared says so where it is missing (API 1.68).
         ...(study &&
-          'configuration' in study &&
-          unmetNoteOf(observation, study)),
+          'configuration' in study && {
+            ...typedSoFarOf(observation, study),
+            ...unmetNoteOf(observation, study),
+          }),
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),

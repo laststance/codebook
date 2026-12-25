@@ -10,6 +10,7 @@ import {
   REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_INSPECTION_LIMIT,
+  TYPED_TEXT_STUDY_VERSION,
   UNMET_DECLARATION_STUDY_VERSION,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
@@ -50,10 +51,10 @@ export function canonicalInspectionKey(
 }
 
 /**
- * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`), 30 (a stop in the Vite dev server's process) and 31 (an unmet declaration), which keep every field of the format the study takes without their rank.
+ * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`), 30 (a stop in the Vite dev server's process), 31 (an unmet declaration) and 32 (a text typed key by key), which keep every field of the format the study takes without their rank.
  * Called wherever a reader or the writer asks whether indexed citations, withheld methods and hash-withheld captures are allowed.
  * @param studyVersion - The study's saved format.
- * @returns `true` for 28 to 31.
+ * @returns `true` for 28 to 32.
  * @example mayHoldFormat28Fields(29) // => true
  */
 export function mayHoldFormat28Fields(studyVersion: number): boolean {
@@ -61,7 +62,8 @@ export function mayHoldFormat28Fields(studyVersion: number): boolean {
     studyVersion === REDACTED_CITATION_STUDY_VERSION ||
     studyVersion === DEV_SERVER_STUDY_VERSION ||
     studyVersion === VITE_SERVER_STUDY_VERSION ||
-    studyVersion === UNMET_DECLARATION_STUDY_VERSION
+    studyVersion === UNMET_DECLARATION_STUDY_VERSION ||
+    studyVersion === TYPED_TEXT_STUDY_VERSION
   )
 }
 
@@ -180,7 +182,7 @@ export function assertArchiveFormat28Fields(study: ConfiguredStudy): void {
       'Only an absent capture with the hash-withheld reason may carry hashRedacted.',
     )
   const holdsFormat28 = hasFormat28Fields(study, study.captures)
-  // Formats 29 to 31 may hold the fields or none.
+  // Formats 29 to 32 may hold the fields or none.
   if (
     study.version !== REDACTED_CITATION_STUDY_VERSION &&
     mayHoldFormat28Fields(study.version)

@@ -7,6 +7,7 @@ import {
 import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
+import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** What the format 31 rules read of a study. */
@@ -212,7 +213,7 @@ function assertAftersNotMet(
 }
 
 /**
- * Pairs format 31 with the facts only it keeps, and checks them: a study of another format holds none of its fields, a format 31 study holds at least one of them, carries `declaredIndex` on every observation, and never claims a complete outcome while something declared is missing.
+ * Pairs formats 31 and 32 with the facts only they keep, and checks them: a study of another format holds none of their fields, a format 31 study holds at least one of them (a format 32 study may hold none), each carries `declaredIndex` on every observation, and never claims a complete outcome while something declared is missing.
  * An older study that ended at a stop whose required value was unavailable keeps its own format: that run did not go on.
  * Called by {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, without its images.
@@ -222,7 +223,7 @@ function assertAftersNotMet(
 export function assertUnmetDeclarations(
   study: UnmetSubject & Pick<ConfiguredStudy, 'version' | 'operation'>,
 ): void {
-  if (study.version !== UNMET_DECLARATION_STUDY_VERSION) {
+  if (!mayHoldUnmetDeclarations(study.version)) {
     const holdsField =
       study.stopsNotReached !== undefined ||
       study.operations?.some(
@@ -240,12 +241,18 @@ export function assertUnmetDeclarations(
   // A later summary may stop citing the result of a partial run; the study keeps the format it has.
   const isPartialWithSummary =
     study.finalOutcome === 'partial' && study.learningSummary !== undefined
-  if (!holdsUnmetDeclarations(study) && !isPartialWithSummary)
+  if (
+    study.version === UNMET_DECLARATION_STUDY_VERSION &&
+    !holdsUnmetDeclarations(study) &&
+    !isPartialWithSummary
+  )
     throw new Error('A study of format 31 holds something a run did not get.')
   if (
     study.observations.some(({ declaredIndex }) => declaredIndex === undefined)
   )
-    throw new Error('Configured observation of format 31 lacks declaredIndex.')
+    throw new Error(
+      `Configured observation of format ${study.version} lacks declaredIndex.`,
+    )
   if (study.finalOutcome === 'demonstrated' && lacksDeclaredEvidence(study))
     throw new Error('Configured completed study is missing required evidence.')
   assertReportedByProxy(study)

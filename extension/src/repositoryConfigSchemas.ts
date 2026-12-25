@@ -35,6 +35,8 @@ import {
   REPOSITORY_INPUT_LIMIT,
   SELF_DECLARED_BINDING_HELP,
   CALLBACK_SCOPE_HELP,
+  TYPING_PACE_MAX_MS,
+  TYPING_PACE_MIN_MS,
 } from './constants'
 import { devServerDeclarationSchema } from './devServerDeclarationSchema'
 import { bookIdSchema } from './identitySchemas'
@@ -59,6 +61,7 @@ import { parseReverseProxyOrigin } from './utils/parseReverseProxyOrigin'
 import { parsePressKey } from './utils/pressKey'
 import { proxyPathIssueOf } from './utils/proxyPathIssueOf'
 import { refusedDevServerCommand } from './utils/refusedDevServerCommand'
+import { typedTextIssueOf } from './utils/typedTextIssueOf'
 
 /** A CSS selector as every profile declares one: 1 to the selector limit, no control characters. */
 export const selectorSchema = z
@@ -326,6 +329,16 @@ const repositoryOperationSchema = z.discriminatedUnion('kind', [
       selector: selectorSchema,
       text: literalSchema.optional(),
       secret: z.literal(ASK_LEARNER_SECRET).optional(),
+      /** Types the text key by key instead of inserting it at once (API 1.69); its bounds are {@link typedTextIssueOf}'s. */
+      typing: z
+        .strictObject({
+          everyMs: z
+            .number()
+            .int()
+            .min(TYPING_PACE_MIN_MS)
+            .max(TYPING_PACE_MAX_MS),
+        })
+        .optional(),
       ...operationAfterSchema,
     })
     .refine(
@@ -721,6 +734,29 @@ function validatePressOperations(
 }
 
 /**
+ * Refuses a `typing` whose text cannot be typed key by key within one operation ({@link typedTextIssueOf}).
+ * Called by {@link validateOperations}; each issue sits at `operations[i].typing`, and its message stands alone.
+ * @param configuration - A parsed version 3 configuration.
+ * @param context - The refinement context that receives one issue per violation.
+ * @example validateTypedTexts(configuration, context) // adds an issue at ['operations', 0, 'typing'] for a text of 60 characters
+ */
+function validateTypedTexts(
+  configuration: z.infer<typeof operationsConfigurationShape>,
+  context: z.RefinementCtx,
+): void {
+  for (const [index, operation] of (configuration.operations ?? []).entries()) {
+    const issue =
+      operation.kind === 'text' ? typedTextIssueOf(operation) : undefined
+    if (issue)
+      context.addIssue({
+        code: 'custom',
+        path: ['operations', index, 'typing'],
+        message: issue,
+      })
+  }
+}
+
+/**
  * Refuses the `reverseProxy` rules a field schema cannot state: the adapter (D8 item 10), `library` beside it (D19 item 12) and each origin rule of {@link parseReverseProxyOrigin} (D8 items 1 to 6 and 11).
  * Called by {@link validateOperations}; does nothing without `reverseProxy`. Each issue's message stands alone and never echoes the declared value.
  * @param configuration - A parsed version 3 configuration.
@@ -848,6 +884,7 @@ function validateOperations(
     titles.add(operation.title)
   }
   validatePressOperations(configuration, context)
+  validateTypedTexts(configuration, context)
   validateSignInPaths(configuration, context)
   validateStopAfterOperations(configuration, context)
 }

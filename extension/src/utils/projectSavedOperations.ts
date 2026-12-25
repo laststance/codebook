@@ -40,6 +40,9 @@ export function projectSavedOperations(
       ...(operation.correctedSelector === undefined
         ? {}
         : { correctedSelector: operation.correctedSelector }),
+      ...(operation.typedCharacters === undefined
+        ? {}
+        : { typedCharacters: operation.typedCharacters }),
     }
   })
 }

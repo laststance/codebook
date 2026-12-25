@@ -15,6 +15,7 @@ import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { classifySecretControl } from '../utils/classifySecretControl'
 
+import { NEVER_HELD } from './utils/neverHeld'
 import {
   closeRealChrome,
   openRealChromePage,
@@ -94,6 +95,7 @@ function portOf(page: RealChromePage): OperationPort {
     origins: () => [page.origin],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (delayMs): Promise<void> => delay(delayMs),
     readClickPoint: async (selector) => {
@@ -519,6 +521,7 @@ test('a click re-reads its target right before the press and refuses one that is
     origins: () => [],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (): Promise<void> => delay(1),
     readClickPoint: async () => {
@@ -566,6 +569,7 @@ test('the settle wait passes a quiet complete page and refuses a page that keeps
     origins: () => [],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: sinceNavigationMs,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (): Promise<void> => delay(5),
     readClickPoint: async () => ({ x: 0, y: 0 }),
@@ -864,6 +868,7 @@ test('the confirmation facts mark a control secret by any one attribute, keep a 
     origins: () => ['http://127.0.0.1:1'],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),
