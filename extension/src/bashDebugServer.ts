@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server, type Socket } from 'node:net'
+import { constants as osConstants } from 'node:os'
 import { basename } from 'node:path'
 import type { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -95,6 +96,11 @@ type PausedBash = BashPause & {
   readonly values: BashStopValues
 }
 
+/** How a Bash ends that got no answer: by the shell half's own code, or by `SIGPIPE` when the connection closed while it was still greeting. */
+const ENDED_WITHOUT_ANSWER: ReadonlySet<number> = new Set([
+  BASH_NO_CONTACT_EXIT_CODE,
+  128 + osConstants.signals.SIGPIPE,
+])
 /** The requests that let the paused shell go on. */
 const RESUMES: ReadonlySet<string> = new Set([
   'continue',
@@ -407,7 +413,7 @@ export class BashDebugServer implements SpawnedLldbProcess {
 
   /** Whether anything of the script ran: Bash reached the debugger, or it ended otherwise than the shell half ends without an answer. */
   private hasRun({ exitCode }: BashProcessEnd): boolean {
-    return this.hasContact || exitCode !== BASH_NO_CONTACT_EXIT_CODE
+    return this.hasContact || !ENDED_WITHOUT_ANSWER.has(exitCode)
   }
 
   private tellRun(end: BashProcessEnd | undefined): void {

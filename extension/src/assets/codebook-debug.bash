@@ -10,7 +10,7 @@
 # $_ as the script would find it; set -a (#!/bin/bash -a) would hand the debugger's variables to every program.
 __codebook_last=$_ __codebook_flags=$-
 case $- in *a*) builtin set +a; builtin export -n __codebook_last __codebook_flags ;; esac
-__codebook_port=$CODEBOOK_DEBUG_PORT __codebook_secret=$CODEBOOK_DEBUG_SECRET __codebook_command='' __codebook_met='' __codebook_lost=''
+__codebook_port=$CODEBOOK_DEBUG_PORT __codebook_secret=$CODEBOOK_DEBUG_SECRET __codebook_command='' __codebook_met='' __codebook_lost='' __codebook_reply=()
 # The lines to stop on as "|3|7|", the numbers of the file reports of this shell and its parents, and what stands for "a file was just read".
 __codebook_lines='' __codebook_files='' __codebook_handlers='' __codebook_evals='' __codebook_read=never __codebook_newline=$'\n'
 # The command before this one, as line, depth and text.
@@ -136,11 +136,12 @@ __codebook_mask() {
 }
 
 # What the pause says and waits for. While it waits, the shell is as the script left it, because a handler of the script may run now: set -a is
-# on again if the script had it, no variable of the debugger is exported, and $? is what the last command gave (in Bash 5).
+# on again if the script had it, no variable of the debugger is exported, and $? is what the last command gave (in Bash 5). The reply is an
+# element of an array, which Bash never hands to a program: a Stop's SIGTERM can come right behind it, while set -a is still on.
 __codebook_pause='__codebook_report "$@"
-while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -t 1000000 __codebook_command <&211; do
-  builtin set +a; builtin export -n __codebook_command
-  __codebook_command=${__codebook_command%/}
+while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_status; builtin read -r -t 1000000 "__codebook_reply[0]" <&211; do
+  builtin set +a
+  __codebook_command=${__codebook_reply[0]%/}
   case $__codebook_command in
     locals*)
       __codebook_is_masked=1 __codebook_masked=()
@@ -152,7 +153,8 @@ while case $__codebook_flags in *a*) builtin set -a ;; esac; __codebook_say_stat
     *) builtin break ;;
   esac
 done
-builtin set +a'
+builtin set +a
+__codebook_command=${__codebook_reply[0]%/}'
 __codebook_say_status() { builtin return "$__codebook_status"; }
 
 # Tells Codebook about the file Bash may just have read, before the next command of the script can change it: the name Bash gave the file, $1,
