@@ -280,17 +280,18 @@ test('a stop declares afterOperation within the operation count in non-decreasin
   assert.deepEqual(sameOperation, [])
 })
 
-// protects=a server stop stays refused under the Vite adapter in version 3 as in version 2; fails_when=vite-dev with participant server is accepted; no_claim=none beyond protects
-test('a version 3 configuration refuses a server participant under vite-dev', () => {
+// Protects from: a server stop under an adapter that debugs the page only being accepted and never pausing, and a Vite app's server stop (API 1.67) still being refused.
+test('a version 3 configuration refuses a server participant under react-scripts-dev and accepts one under vite-dev', () => {
   // Arrange, Act
-  const issues = issuesOf((configuration) => {
-    configuration.adapter = 'vite-dev'
-  })
-  // Assert
-  assert.equal(
-    issues.some((issue) => issue.startsWith('additionalStops.0.participant')),
-    true,
+  const [reactScripts, vite] = ['react-scripts-dev', 'vite-dev'].map(
+    (adapter) =>
+      issuesOf((configuration) => {
+        configuration.adapter = adapter
+      }).filter((issue) => issue.startsWith('additionalStops.0.participant')),
   )
+  // Assert
+  assert.equal(reactScripts?.length, 1)
+  assert.deepEqual(vite, [])
 })
 
 // protects=a flow behind sign-in declares its own sign-in routes and a fresh-profile opt-out; fails_when=signInPaths or session: "fresh" is dropped or refused on a version 3 configuration; no_claim=a run uses them (run tests)

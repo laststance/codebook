@@ -52,7 +52,7 @@ test('the public schema still refuses an unknown adapter name', () => {
   )
 })
 
-test('vite-dev refuses a server participant on the primary stop and on an additional stop, naming each', () => {
+test('a version 2 vite-dev configuration refuses a server participant on the primary stop and on an additional stop, naming each and the version that accepts it', () => {
   // Arrange
   const base = { ...viteConfiguration(), version: 2 }
   const stop = {
@@ -79,14 +79,14 @@ test('vite-dev refuses a server participant on the primary stop and on an additi
   assert.deepEqual(
     primary.error?.issues.map((issue) => issue.message),
     [
-      'adapter "vite-dev" supports browser stops only; participant "server" is declared at configuration.participant.',
+      'adapter "vite-dev" supports browser stops only; participant "server" is declared at configuration.participant. A version 3 configuration pauses server code the Vite dev server runs (API 1.67).',
     ],
   )
   assert.equal(additional.success, false)
   assert.deepEqual(
     additional.error?.issues.map((issue) => issue.message),
     [
-      'adapter "vite-dev" supports browser stops only; participant "server" is declared at configuration.additionalStops.1.participant.',
+      'adapter "vite-dev" supports browser stops only; participant "server" is declared at configuration.additionalStops.1.participant. A version 3 configuration pauses server code the Vite dev server runs (API 1.67).',
     ],
   )
 })

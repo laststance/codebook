@@ -24,6 +24,8 @@ export type StubViteBehavior = {
   logCwd?: boolean
   /** A message the stub's config throws while it loads. */
   throws?: string
+  /** A module the stub's config imports while it loads, as a config names its framework's plugin: Node's own error ends the load when it is missing. */
+  importsModule?: string
   /** Makes the stub write a transient `<config file>.timestamp-*.mjs` file beside the config it was given (default `vite.config.ts`) and not remove it. */
   leaveTimestampFile?: boolean
   /** Messages the stub's config sends over the launcher's IPC channel while it loads, as project code calling `process.send` would. */
@@ -72,6 +74,16 @@ export type StubViteBehavior = {
     preCode: string
     postCode: string
   }
+  /**
+   * Gives the stub a server environment, as every Vite since 6 has one, that runs one module of the app for each POST request, the way Vite's module runner does: the module's text with its inline source map, evaluated inside an async function. `file` is the module's path relative to the root; it holds one exported function named like the last segment of the request's path, whose `export` is on line 1. The answer is what the function returns for the request's body.
+   * `fetchedFirst` makes a plugin fetch the module before the runner does and without its line offset, as the style collector of `solidjs/solid`'s plugin does. `plugin` adds a plugin of that name, and `runsElsewhere` makes Vite unable to run the environment itself, as Nitro's and Cloudflare's plugins do.
+   */
+  serverModule?: {
+    file: string
+    fetchedFirst?: boolean
+    plugin?: string
+    runsElsewhere?: boolean
+  }
 }
 
 /** A temporary package root that holds a stub `vite` package. */
@@ -111,6 +123,46 @@ export function loadEnv(mode, directory, prefix) {
   )
   return { ...fileValues, ...processValues }
 }
+export const isRunnableDevEnvironment = (environment) => environment.isRunnable === true
+/** The lines new AsyncFunction and the runner's own first line put before a module, which Vite's runner names as startOffset. */
+const RUNNER_OFFSET = 3
+function serverEnvironmentOf(serverModule, root) {
+  const file = join(root, serverModule.file)
+  let result
+  return {
+    config: { consumer: 'server' },
+    isRunnable: !serverModule.runsElsewhere,
+    file,
+    // Like Vite's graph: the shared result of the module's transform, whose map stays as the transform made it.
+    moduleGraph: { getModuleById: (id) => (id === file ? { transformResult: result } : undefined) },
+    // Like Vite's fetchModule: the first caller writes the map into the shared result's code, shifted by the offset it names.
+    async fetchModule(url, _importer, options = {}) {
+      const source = await readFile(url, 'utf8')
+      if (!result) {
+        // Column 0 of line 1 is column 7 of the file, where 'export ' was; every other line kept its place.
+        const mappings = 'AAAO;AACP' + ';AACA'.repeat(source.split('\\n').length - 2)
+        result = {
+          code: source.replace(/^export /, '').trimEnd(),
+          map: { version: 3, file: url, sources: [basename(url)], sourcesContent: [source], names: [], mappings },
+        }
+      }
+      if (!result.code.includes('sourceMappingSource')) {
+        const map = { ...result.map, mappings: ';'.repeat(options.startOffset ?? 0) + result.map.mappings }
+        result.code += '\\n//# sourceURL=' + url + '\\n//# sourceMappingSource=vite-generated\\n//# sourceMappingURL=data:application/json;base64,' + Buffer.from(JSON.stringify(map)).toString('base64') + '\\n'
+      }
+      return { code: result.code, id: url }
+    },
+  }
+}
+/** Runs a server module as Vite's ESModulesEvaluator does and calls one of its functions. */
+async function runServerFunction(environment, name, input) {
+  if (environment.fetchedFirst) await environment.fetchModule(environment.file)
+  const { code } = await environment.fetchModule(environment.file, undefined, { startOffset: RUNNER_OFFSET })
+  const AsyncFunction = (async () => {}).constructor
+  const exports = {}
+  await new AsyncFunction('__vite_ssr_exports__', '"use strict";__vite_ssr_exports__.' + name + ' = (input) => ' + name + '(input);\\n' + code)(exports)
+  return exports[name](input)
+}
 export async function createServer(inline) {
   const cwd = globalThis.process.cwd()
   const behavior = JSON.parse(await readFile(join(cwd, 'stub-vite.json'), 'utf8'))
@@ -126,6 +178,7 @@ export async function createServer(inline) {
   if (behavior.createServerDelayMs !== undefined)
     await new Promise((resolve) => setTimeout(resolve, behavior.createServerDelayMs))
   if (behavior.throws) throw new Error(behavior.throws)
+  if (behavior.importsModule) await import(behavior.importsModule)
   let timestamp
   if (behavior.leaveTimestampFile) {
     const configPath = resolve(cwd, inline.configFile ?? 'vite.config.ts')
@@ -158,7 +211,6 @@ export async function createServer(inline) {
     optimizeDeps: inline.optimizeDeps,
     fsAllow: inline.server.fs?.allow,
   }))
-  let http
   let optimizer
   const transformed = new Set()
   const urlToModuleMap = new Map()
@@ -178,35 +230,45 @@ export async function createServer(inline) {
     }
     return { type: 'Program', start: 0, end: source.length, body }
   }
-  const serverPlugins = [...(inline.plugins ?? []), { name: 'vite:client-inject' }, { name: 'vite:import-analysis' }]
+  const serverPlugins = [...(inline.plugins ?? []), { name: 'vite:client-inject' }, { name: 'vite:import-analysis' }, ...(behavior.serverModule?.plugin ? [{ name: behavior.serverModule.plugin }] : [])]
+  const ssr = behavior.serverModule && Object.assign(serverEnvironmentOf(behavior.serverModule, root), { fetchedFirst: behavior.serverModule.fetchedFirst })
+  // Like Vite's, the HTTP server exists before it listens.
+  const http = createHttpServer((request, response) => {
+    if (behavior.entryResponse) {
+      response.statusCode = behavior.entryResponse.status
+      if (behavior.entryResponse.contentType !== undefined)
+        response.setHeader('content-type', behavior.entryResponse.contentType)
+      if (behavior.entryResponse.location !== undefined)
+        response.setHeader('location', behavior.entryResponse.location)
+      response.end(behavior.entryResponse.body)
+      return
+    }
+    if (ssr && request.method === 'POST') {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', async () => {
+        const name = request.url.split('?')[0].split('/').at(-1)
+        response.end(JSON.stringify(await runServerFunction(ssr, name, body)))
+      })
+      return
+    }
+    response.setHeader('content-type', 'text/html')
+    response.end('<html></html>')
+  })
   const server = {
     config: { ...config, plugins: serverPlugins },
-    httpServer: null,
+    httpServer: http,
     async listen() {
       if (behavior.listenThrows) throw new Error(behavior.listenThrows)
-      http = createHttpServer((request, response) => {
-        if (behavior.entryResponse) {
-          response.statusCode = behavior.entryResponse.status
-          if (behavior.entryResponse.contentType !== undefined)
-            response.setHeader('content-type', behavior.entryResponse.contentType)
-          if (behavior.entryResponse.location !== undefined)
-            response.setHeader('location', behavior.entryResponse.location)
-          response.end(behavior.entryResponse.body)
-          return
-        }
-        response.setHeader('content-type', 'text/html')
-        response.end('<html></html>')
-      })
       await new Promise((resolve, reject) => {
         http.once('error', reject)
         http.listen(port, '127.0.0.1', resolve)
       })
-      this.httpServer = http
     },
     environments: {
       client: {
         plugins: serverPlugins,
-        config: { cacheDir: config.cacheDir, plugins: serverPlugins },
+        config: { cacheDir: config.cacheDir, plugins: serverPlugins, consumer: 'client' },
         // Like Vite's, a module is in the graph only after it was transformed.
         async transformRequest(url) {
           const entry = behavior.graph?.[url]
@@ -238,6 +300,7 @@ export async function createServer(inline) {
           return optimizer
         },
       },
+      ...(ssr ? { ssr } : {}),
     },
     printUrls() {
       if (behavior.silent) return
@@ -248,7 +311,7 @@ export async function createServer(inline) {
         const { appendFile } = await import('node:fs/promises')
         await appendFile(behavior.closeLogPath, 'close\\n')
       }
-      await new Promise((resolve) => (http ? http.close(resolve) : resolve()))
+      await new Promise((resolve) => (http.listening ? http.close(resolve) : resolve()))
     },
   }
   if (behavior.transformFixture) {

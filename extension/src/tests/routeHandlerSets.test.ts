@@ -100,6 +100,50 @@ test('two route-handler stops of one operation both pause in the one POST the pa
   )
 })
 
+// Protects from: a run that ends as "Unexpected or additional server stop" now and then, because the second line of one request ran a few milliseconds after the first and the inspector's channel was behind the adapter's.
+test("the second stop of one request is shown when its stopped event arrives before the inspector has told the first stop's resume", async (context) => {
+  // Arrange
+  const harness = await twoStopsOfOneOperation(context)
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  sendRequest(harness, '9', 'POST', '/api/todos')
+  routeHandlerHit(
+    harness,
+    { hitBreakpoints: ['owned-breakpoint'] },
+    undefined,
+    INSTANCE_MAP,
+  )
+  const first = await publishedPause(harness)
+  const server = harness.server!
+  server.delayNextInspectorResume()
+  const second = {
+    hitBreakpoints: ['owned-breakpoint-2'],
+    generated: { line: 3, column: 0 },
+    source: { line: 3, column: 1 },
+  }
+  // Act
+  const continued = harness.run.continue('server', first.pause)
+  await waitUntil(() => server.continues.length === 1, 'the continue was sent')
+  routeHandlerHit(harness, second, 'dap-only', INSTANCE_MAP)
+  // The run reads the adapter's event before the inspector's two arrive.
+  await new Promise((resolve) => setImmediate(resolve))
+  server.emitResumed()
+  routeHandlerHit(harness, second, 'cdp-only', INSTANCE_MAP)
+  await continued
+  await waitUntil(
+    () =>
+      harness.run.view().snapshots.length === 2 ||
+      harness.run.view().failures.length > 0,
+    'the second stop paused',
+  )
+  // Assert
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.deepEqual(
+    [...harness.run.view().snapshots].map(({ declaredIndex }) => declaredIndex),
+    [0, 1],
+  )
+})
+
 // Value: protects=OV-3 identity contract: with two qualifying requests the first to reach the line is published once and the stop is retired, so the second request runs through; fails_when=both requests pause the one stop or the stop stays armed after its pause; no_claim=which request entered the handler first (the pause is attributed by start order, a documented limit)
 test('with two qualifying requests the stop pauses once and is retired', async (context) => {
   // Arrange

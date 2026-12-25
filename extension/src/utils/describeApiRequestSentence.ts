@@ -8,6 +8,8 @@ type ApiRequestSentenceInput =
       path: string
       operation: number
       title: string
+      /** `server-request` when the request was read inside the server that served it, not matched by time. */
+      basis?: 'time-window' | 'server-request'
       /** The declared prefix the page's request was sent under; present only for the dev-server proxy route. */
       proxyPath?: string
     }
@@ -15,6 +17,10 @@ type ApiRequestSentenceInput =
       state: 'unattributed'
       reason: 'none' | 'several'
       count: number
+      /** `timing` for a pause in the Vite dev server's process that no request of the page could be tied to. */
+      basis?: 'timing'
+      /** The operation such a pause came after. */
+      operation?: number
       /** What a proxy-aware run watched; the `none` sentence names it. */
       watched?: ApiRequestWatched
     }
@@ -59,11 +65,17 @@ export function describeApiRequestSentence(
 ): string {
   // Attributed: matched by time only; never claim the API read the request.
   if (input.state === 'attributed') {
+    // Read in the paused process itself: the code serves this request, no other.
+    if (input.basis === 'server-request')
+      return `This server code was serving the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", when it paused here; Codebook read the request inside the Vite dev server.`
     // Proxied: the forward is a declared relation, never an observed one.
     if (input.proxyPath !== undefined)
       return `While the API paused here, the page's ${input.method} ${input.path}, sent to the dev server after operation ${input.operation} "${input.title}" under ${input.proxyPath}, which apiServer.proxyPaths declares as forwarded to the API, was the only request waiting for it; Codebook matched it by time and did not observe the forward or read the request inside the API.`
     return `While the API paused here, the page's ${input.method} ${input.path}, sent after operation ${input.operation} "${input.title}", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
   }
+  // The Vite dev server's own process: after the operation in time, and nothing more.
+  if (input.basis === 'timing')
+    return `This server code paused after operation ${input.operation} was sent, and only the time ties the two together: Codebook could not tie the pause to one request of the page, so it does not say that this operation made the code run.`
   // None: no cause is claimed, because a request from before the window may be the cause (OV-2).
   if (input.reason === 'none') {
     if (input.watched)

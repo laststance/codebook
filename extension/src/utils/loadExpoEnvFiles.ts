@@ -176,6 +176,7 @@ function expandExpoEnvironment(
  * @param appRoot - The app's folder.
  * @param environment - The process environment (the child's own); the settled file values are added in place.
  * @param policy - How an unreadable file is treated and how a refusal is worded (E-16).
+ * @param names - The files, highest priority first; Expo's development files unless named.
  * @throws The policy's refusal for a file Codebook cannot read, or whose values expand past Codebook's bounds (the values Expo inlines are then unknown, so they could not be masked).
  * @example await loadExpoEnvFiles('/app', new Map(), policy) // .env: A=${B:-x} => environment.get('A') === 'x'
  */
@@ -183,10 +184,11 @@ export async function loadExpoEnvFiles(
   appRoot: string,
   environment: Map<string, string>,
   policy: EnvFileReadPolicy,
+  names: readonly string[] = EXPO_WEB_ENV_FILES,
 ): Promise<void> {
   const merged = new Map<string, string>()
   // Lowest priority first, so a higher-priority file overwrites (Expo reverses the list).
-  for (const name of [...EXPO_WEB_ENV_FILES].reverse()) {
+  for (const name of [...names].reverse()) {
     const text = await readReactScriptsEnvFile(appRoot, name, policy)
     if (text === undefined) continue
     for (const [key, value] of parseExpoEnvText(text)) merged.set(key, value)

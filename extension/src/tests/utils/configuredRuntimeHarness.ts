@@ -903,6 +903,11 @@ export async function configuredRuntimeHarness(
     declaredPortRoots: string[] = [],
     launchRequests: unknown[] = []
   // What the Vite stand-in received, so a nested Vite run proves the app folder reached the workspace check, the start and the seal.
+  /** The page's requests the run let go on after the browser held them, with the headers it gave them. */
+  const continuedRequests: {
+    requestId?: string
+    headers?: { name: string; value: string }[]
+  }[] = []
   const viteRequests: {
     assertedWorkspace: { workspace: string; packageRoot?: string }[]
     started: { workspace: string; packageRoot?: string; library?: unknown }[]
@@ -1724,10 +1729,20 @@ export async function configuredRuntimeHarness(
         contextId?: number
         frameId?: string
         worldName?: string
+        requestId?: string
+        headers?: { name: string; value: string }[]
       },
       timeout?: number,
     ) {
       if (method.startsWith('Input.')) inputRequests.push(method)
+      if (method === 'Fetch.enable' || method === 'Fetch.disable') return {}
+      if (method === 'Fetch.continueRequest') {
+        continuedRequests.push({
+          requestId: parameters?.requestId,
+          headers: parameters?.headers,
+        })
+        return {}
+      }
       if (
         method === 'Page.getFrameTree' ||
         method === 'Page.createIsolatedWorld'
@@ -2332,8 +2347,13 @@ export async function configuredRuntimeHarness(
       breakpoints,
       addBreakpoints(added: TestBreakpoint[]): void {
         breakpoints.push(...added)
+        // An adapter answers one file at a time: the file of the breakpoint just added.
         if (serverParticipant)
-          queueMicrotask(() => serverParticipant.acknowledgeBreakpoints())
+          queueMicrotask(() =>
+            serverParticipant.acknowledgeBreakpoints(
+              added[0]?.location.uri?.fsPath,
+            ),
+          )
         // The editor sends every breakpoint to the page's session too; an App Router server run's page numbers them ({@link browserAdapterIdOf}).
         if (library?.appRouterServer)
           queueMicrotask(() => acknowledgeBrowserBreakpoints())
@@ -3192,6 +3212,10 @@ export async function configuredRuntimeHarness(
     },
     /** What the Vite stand-in received from the run: the workspace check's and the start's folder, and each sealed stop's repository root, package root and declared path. */
     viteRequests,
+    /** The page's debug session, for a test that scripts its adapter's own requests and answers. */
+    pageSession: selected,
+    /** The held page requests the run let go on, in order, with their headers (`Fetch.continueRequest`). */
+    continuedRequests,
     /** The configuration of each server debug session the run started, in order. */
     serverLaunches,
     /** The scripted server's inspector channel, whose `subscribe` a test may replace to act while the run subscribes. */

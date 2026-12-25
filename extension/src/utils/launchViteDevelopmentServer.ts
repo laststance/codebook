@@ -20,9 +20,11 @@ import type {
 } from '../viteLauncherProtocol'
 import type { LibraryBlockers } from '../viteLibraryRedirect'
 import { viteRefusal } from '../viteRefusals'
+import { viteServerCodeRefusal } from '../viteServerRefusals'
 
 import { assessViteSettings, type ViteFacts } from './assessViteSettings'
 import type { ViteWorkspace } from './assessViteWorkspace'
+import { collectApiEnvFileValues } from './collectApiEnvFileValues'
 import { createLibraryBuildError } from './createLibraryBuildError'
 import { describeDevServerStart } from './describeDevServerStart'
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
@@ -34,6 +36,7 @@ import {
   maskEnvValues,
   maskKnownValues,
 } from './maskKnownValues'
+import { missingDependencySentenceOf } from './missingDependencySentenceOf'
 import { parseViteLauncherReport } from './parseViteLauncherReport'
 import {
   listViteTimestampFiles,
@@ -196,6 +199,86 @@ function refuseLaunch(app: DevelopmentApp): void {
   } catch {
     // The launcher is gone; the coded refusal that follows is the message that matters.
   }
+}
+
+/** Gives the opened repository's root for a start; a root app is its own. @example repositoryRootOf(request) // => '/repo' for the app /repo/apps/web */
+function repositoryRootOf(request: DevelopmentServerStart): string {
+  return request.vitePackage?.repositoryRoot ?? request.workspace
+}
+
+/**
+ * Reads the values the app's server code may load by itself, for a run that shows that code: those of the env files of the app's folder and of the repository's root.
+ *
+ * Why it exists: Vite's config names one env folder, whose values the launcher reports, and a framework or the app may read another one (SvelteKit's `kit.env.dir`, a `dotenv` call for the root of a monorepo). A run of page stops never holds a value of that code. Called by {@link launchViteDevelopmentServer} before the launcher starts.
+ * @param request - The start.
+ * @param mode - The mode the app's script names, if it does.
+ * @returns The values; empty for a run without a server stop.
+ * @example await serverCodeEnvValues(request, undefined) // => ['s3cr3t-db-pass'] for /repo/.env: DB_PASSWORD=s3cr3t-db-pass
+ */
+async function serverCodeEnvValues(
+  request: DevelopmentServerStart,
+  mode: string | undefined,
+): Promise<string[]> {
+  if (!request.inspectServer) return []
+  return collectApiEnvFileValues(
+    [request.workspace, repositoryRootOf(request)],
+    mode,
+  )
+}
+
+/**
+ * Words the refusal of a Vite config that could not be loaded: the error's name, the phase, the config file, and why: for a missing module the dependencies that are not installed or not built ({@link missingDependencySentenceOf}), else the line the launcher let through.
+ * Called by {@link launchViteDevelopmentServer} on the launcher's failure report before its facts.
+ * @param failure - The report.
+ * @param request - The start, for the app's folder and the repository's root.
+ * @param context - The Vite version and mode, as every refusal of the launch names them.
+ * @param mask - Hides the values the launcher was given or loaded.
+ * @returns The `VITE_LAUNCHER_FAILED` refusal.
+ * @example throw await unloadedConfigRefusal(first, request, 'Vite 8.4.5, mode development', mask)
+ */
+async function unloadedConfigRefusal(
+  failure: Extract<ViteLauncherReport, { type: 'vite-failed' }>,
+  request: DevelopmentServerStart,
+  context: string,
+  mask: (text: string) => string,
+): Promise<StudyError> {
+  // The error is withheld before the config resolved; for a missing module the app's own manifest says what to install or to build.
+  const reason =
+    failure.isModuleMissing &&
+    (await missingDependencySentenceOf({
+      packageRoot: request.workspace,
+      repositoryRoot: repositoryRootOf(request),
+    }))
+  const step =
+    failure.phase === 'import' ? 'importing Vite' : 'resolving the config'
+  const file = failure.configFile ? `, ${failure.configFile}` : ''
+  return viteRefusal(
+    'VITE_LAUNCHER_FAILED',
+    mask(
+      `The project's Vite config could not be loaded (${failure.errorName} while ${step}${file}; ${context}): ${reason || failure.firstLine}`,
+    ),
+  )
+}
+
+/**
+ * Refuses, before anything listens, a server stop of an app whose server code Vite does not run in its own process.
+ * Called by {@link launchViteDevelopmentServer}; does nothing for a run of page stops only.
+ * @param request - The start.
+ * @param app - The launcher process, which is told that it will not listen.
+ * @param runtime - What the launcher reported about the server code.
+ * @throws The refusal {@link viteServerCodeRefusal} words.
+ * @example refuseServerCodeOutside(request, app, first.serverRuntime)
+ */
+function refuseServerCodeOutside(
+  request: DevelopmentServerStart,
+  app: DevelopmentApp,
+  runtime: Parameters<typeof viteServerCodeRefusal>[0],
+): void {
+  if (!request.inspectServer) return
+  const refusal = viteServerCodeRefusal(runtime)
+  if (!refusal) return
+  refuseLaunch(app)
+  throw refusal
 }
 
 /**
@@ -364,10 +447,17 @@ function spawnViteLauncher(
       request.workspace,
       request.node,
       request.record,
-      false,
+      request.inspectServer,
       0,
       {
-        arguments: [launcherPath, JSON.stringify(options)],
+        arguments: [
+          launcherPath,
+          // A run of page stops only starts with the options it always had: `undefined` leaves no key.
+          JSON.stringify({
+            ...options,
+            inspectServer: request.inspectServer || undefined,
+          } satisfies ViteLauncherOptions),
+        ],
         environment: buildViteEnvironment(script.assignments),
         ipc: true,
         mask,
@@ -433,6 +523,7 @@ export async function launchViteDevelopmentServer(
   const addMaskedValues = (values: readonly string[]): void => {
     maskedValues.push(...withParsedUrlSpellings(values))
   }
+  addMaskedValues(await serverCodeEnvValues(request, script.mode))
   const mask = (text: string): string => maskKnownValues(text, maskedValues)
   // Only a nested app leaves a shared ancestor node_modules alone (decision D8); a root run cleans as before.
   const isNestedApp = isNestedViteRun(request.vitePackage)
@@ -496,12 +587,7 @@ export async function launchViteDevelopmentServer(
   }
   if (first.type === VITE_LAUNCHER_MESSAGES.failed) {
     addMaskedValues(first.envValues)
-    throw viteRefusal(
-      'VITE_LAUNCHER_FAILED',
-      mask(
-        `The project's Vite config could not be loaded (${first.errorName} while ${first.phase === 'import' ? 'importing Vite' : 'resolving the config'}${first.configFile ? `, ${first.configFile}` : ''}; ${context}): ${first.firstLine}`,
-      ),
-    )
+    throw await unloadedConfigRefusal(first, request, context, mask)
   }
   if (first.type !== VITE_LAUNCHER_MESSAGES.facts)
     throw viteRefusal(
@@ -534,6 +620,7 @@ export async function launchViteDevelopmentServer(
     facts.configFile,
     mask,
   )
+  refuseServerCodeOutside(request, app, first.serverRuntime)
   const declared = {
     port: facts.port,
     source: mask(portSourceOf(facts, script.port)),

@@ -521,7 +521,7 @@ test('the served Vite help has no uninterpolated placeholder and words the sign-
   assert.doesNotMatch(text, /\$\{[A-Z_]+\}/)
   assert.ok(
     text.includes(
-      'Browser stops only, and server stops inside the API folder of a declared apiServer (API 1.38, see viteApiServer).',
+      'A stop in server code the Vite dev server runs may lie anywhere in the repository (API 1.67, see viteServerStops); with a declared apiServer a server stop lies inside the API folder (API 1.38, see viteApiServer).',
     ),
   )
   assert.ok(
@@ -543,36 +543,37 @@ test('the served Vite help has no uninterpolated placeholder and words the sign-
   assert.ok(retry.includes('expoWebQuickStart.apiServer.signInInRun'))
 })
 
-// Value: protects=the Vite support table, the quick-start summary and the participant server refusal agree that a server stop needs apiServer from API 1.38; fails_when=viteSupport still says browser stops only or the refusal does not name apiServer and 1.38; why_new=the help contradicted itself once vite-dev accepted apiServer; seam=none; no_claim=that a run with apiServer succeeds
-test('viteSupport and the participant server refusal both name apiServer and API 1.38', async (context) => {
+// Value: protects=the Vite support table and the quick-start summary tell the two kinds of server stop apart: code the dev server runs itself (API 1.67) and an API of its own process (apiServer, API 1.38); fails_when=viteSupport still says browser stops only or the summary sends every server stop to apiServer; why_new=the help contradicted itself once vite-dev accepted server stops; seam=none; no_claim=that a run with either stop succeeds
+test('viteSupport and the Vite quick start tell server code of the dev server from an API of its own process', async (context) => {
   // Arrange
   const { help } = await readViteApiServerHelp(context)
-  const refusal = liveRepositoryConfigSchema.safeParse({
-    ...VITE_NESTED_CONFIGURATION,
-    participant: 'server',
-  })
   // Act
   const supported = help.viteSupport.supported.join('\n')
   const unsupported = help.viteSupport.unsupported.join('\n')
-  const message = refusal.success
-    ? ''
-    : refusal.error.issues.map((issue) => issue.message).join('\n')
+  const accepted = liveRepositoryConfigSchema.safeParse({
+    ...VITE_NESTED_CONFIGURATION,
+    participant: 'server',
+  })
   // Assert
   assert.ok(
     supported.includes(
       'server stops inside the API folder of a declared apiServer (API 1.38',
     ),
   )
-  assert.ok(unsupported.includes('unless apiServer is declared, API 1.38'))
+  assert.ok(
+    supported.includes(
+      'server stops in code the Vite dev server runs in its own process (API 1.67',
+    ),
+  )
+  assert.ok(unsupported.includes('in workerd (Cloudflare)'))
   assert.ok(
     help.viteQuickStart.summary.includes(
-      'A server stop needs apiServer (API 1.38)',
+      'takes a stop with participant "server" (API 1.67): read viteServerStops',
     ),
   )
   assert.ok(help.vitePackageRoot.summary.includes('viteApiServer'))
   assert.ok(help.startHere.includes('read viteApiServer'))
-  assert.ok(message.includes('apiServer'))
-  assert.ok(message.includes('1.38'))
+  assert.equal(accepted.success, true)
 })
 
 // Value: protects=a chat that signs in inside an apiServer run is not told the app cannot sign in below the root, and the recipes declare session fresh for a root run; fails_when=a recovery text, the saved-session reasons or a recipe drops the apiServer sign-in sentence or the session fresh line; why_new=the recipes had a saved-session trap for a root run; seam=none; no_claim=that a sign-in run succeeds

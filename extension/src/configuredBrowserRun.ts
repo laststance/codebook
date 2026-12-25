@@ -10,6 +10,7 @@ import { z } from 'zod'
 
 import {
   apiSealVariantOf,
+  viteServerSealRefusal,
   apiSourceDriftRefusal,
   apiSourceUnverifiableRefusal,
 } from './apiSealRefusals'
@@ -84,6 +85,8 @@ import {
   OWNED_API_SERVER_LOSS_ARBITER_MS,
   ROUTE_HANDLER_REQUEST_POLL_MS,
   ROUTE_HANDLER_REQUEST_WAIT_MS,
+  VITE_SERVER_ANY_ROUTE,
+  VITE_SERVER_REQUEST_READER,
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SCRIPT_DIAGNOSTIC_LIMIT,
   SECRET_FRAME_SOURCE_URL,
@@ -283,6 +286,7 @@ import {
   type MappedBreakLocation,
 } from './utils/breakLocationLinesOnTheWay'
 import { bundleOfExecutedNodeModule } from './utils/bundleOfExecutedNodeModule'
+import { bundleOfViteServerModule } from './utils/bundleOfViteServerModule'
 import {
   canonicalDefinition,
   withCanonicalPackageRoot,
@@ -302,9 +306,13 @@ import {
   bindingReceiptSchema,
   declaredLineOf,
   domResultSchema,
+  type PageBreakpointStop,
+  type SealedPauseOrigin,
+  type ServerStopPlace,
   entryLoadAttributionOf,
   heldRequestPauseOf,
   isApiSealCode,
+  isPreparationOrigin,
   libraryFreezeKey,
   pausedServerBindingSchema,
   requestPauseFieldsOf,
@@ -364,6 +372,7 @@ import { declaredAndArmedPlace } from './utils/declaredAndArmedPlace'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaresEdgeApiRuntime } from './utils/declaresEdgeApiRuntime'
 import { declaresEntryBrowserStop } from './utils/declaresEntryBrowserStop'
+import { declaresViteServerStop } from './utils/declaresViteServerStop'
 import { describeCdpPause, type CdpPausePlace } from './utils/describeCdpPause'
 import type { NextEntryResponse } from './utils/describeNextEntryResponse'
 import { describeNextLaunchFailure } from './utils/describeNextLaunchFailure'
@@ -406,12 +415,14 @@ import { isReactServerCopyUrl } from './utils/isReactServerCopyUrl'
 import { isRecordedStop } from './utils/isRecordedStop'
 import { isRefreshedFrameAtStop } from './utils/isRefreshedFrameAtStop'
 import { isRscScriptUrl } from './utils/isRscScriptUrl'
+import { isSameExistingFile } from './utils/isSameExistingFile'
 import {
   type FrameDocument,
   isSameFrameDocument,
 } from './utils/isSameFrameDocument'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
+import { isViteServedCopyOfSource } from './utils/isViteServedCopyOfSource'
 import type { TextMasker } from './utils/keptRequestPathOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
 import type { launchDevelopmentServer } from './utils/launchDevelopmentServer'
@@ -458,6 +469,7 @@ import {
   type PagePauseUnderResume,
 } from './utils/pagePauseUnderResumeText'
 import { PageRequestLog } from './utils/pageRequestLog'
+import { isStampedType, PageRequestStamps } from './utils/pageRequestStamps'
 import { pagesApiRouteOf } from './utils/pagesApiRouteOf'
 import { pagesApiTargetOf } from './utils/pagesApiTargetOf'
 import {
@@ -532,16 +544,23 @@ import {
   rootVitePackage,
   type ResolvedVitePackage,
 } from './utils/resolveVitePackage'
-import { routeHandlerHitVerdictOf } from './utils/routeHandlerHitVerdictOf'
+import {
+  type RouteHandlerResumeReason,
+  routeHandlerHitVerdictOf,
+} from './utils/routeHandlerHitVerdictOf'
 import { routeHandlerMethodsOf } from './utils/routeHandlerMethodsOf'
 import { routeHandlerPathMatches } from './utils/routeHandlerPathMatches'
 import {
   isNodeApiHit,
+  isViteServerHit,
   routeHandlerAcceptsLine,
   webpackProfileOf,
   type RouteHandlerKind,
 } from './utils/routeHandlerProfile'
-import { RouteHandlerRequests } from './utils/routeHandlerRequests'
+import {
+  RouteHandlerRequests,
+  type TrackedRouteHandlerRequest,
+} from './utils/routeHandlerRequests'
 import {
   isRouteFileInAppTree,
   routeHandlerRouteOf,
@@ -554,6 +573,7 @@ import {
   API_ROUTE_NOT_REACHED_POSSIBILITIES,
   API_SERVER_NOT_REACHED_POSSIBILITIES,
   ROUTE_HANDLER_NOT_REACHED_POSSIBILITIES,
+  VITE_SERVER_NOT_REACHED_POSSIBILITIES,
   apiProcessSentence,
 } from './utils/routeHandlerWording'
 import type { SfcStopRegion } from './utils/runtimeComponentScriptRange'
@@ -598,6 +618,9 @@ import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
+import { viteServerHitVerdictOf } from './utils/viteServerHitVerdictOf'
+import { viteServerRequestFactOf } from './utils/viteServerRequestFactOf'
+import { viteServerScriptPathOf } from './utils/viteServerScriptPathOf'
 import { webpackImportPathOf } from './utils/webpackImportPathOf'
 import { withFinalPeriod } from './utils/withFinalPeriod'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
@@ -807,6 +830,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private routeHandlerStops: RouteHandlerStop[] = []
   /** The app-origin API requests the page sent that match a declared route handler; created with the stops. */
   private routeHandlerRequests?: RouteHandlerRequests
+  /** The one-time stamps of the page's requests, in a run with a stop in the Vite dev server's process: how a pause there names the request it serves. */
+  private pageRequestStamps?: PageRequestStamps
   /** The API check that passed before anything started (Cycle 0099); present from the check until the launch. */
   private checkedApiServer?: CheckedApiServer
   /** The app's own Node API server this run launched (Cycle 0099, `apiServer`); it fills the run's one server participant. */
@@ -853,7 +878,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private receiptCount = 0
   /** Each page `stopped` held for registration answers, with the declared server stops whose page answer it awaits and its judgment ({@link holdsBrowserStopForRegistration}); a retirement of one of those stops' breakpoints waits for that judgment ({@link judgeHeldBrowserStopsOf}). */
   private readonly heldBrowserStops = new Set<{
-    awaiting: readonly PreparedStop[]
+    awaiting: readonly PageBreakpointStop[]
     judged: Promise<void>
   }>()
   /** The active bound as it was last set for a stop, so a resumed hit gives back the time the held pause took ({@link restoreActiveBound}). */
@@ -893,12 +918,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     event: Protocol.Debugger.PausedEvent
     journaled: boolean
     /** The declared server stop the run was resuming the page for when it took this pause as its own and cleared its timer ({@link ownPagePauseUnderResume}). */
-    resumedByRun?: PreparedStop
+    resumedByRun?: ServerStopPlace
   }
   /** The resumes of a page pause at a server stop's breakpoint the run itself has under way, oldest first, each by the declared server stop its `stopped` named: one more for each `continue` the run sends, one fewer once the debugger answered that request or the request failed ({@link resumeServerBreakpointInBrowser}, {@link pageResumeEnded}). While one is under way a page pause read meanwhile is taken as the run's own, whichever of the two channels was read first, and is not bounded as a pause nobody owns ({@link ownPagePauseUnderResume}). A resume of the page does not end one: the debugger pauses the page at the first position of the module for itself and resumes it before the pause at the breakpoint, so the page's next resume need not be the one the run asked for. */
-  private readonly pageResumesUnderWay: PreparedStop[] = []
+  private readonly pageResumesUnderWay: ServerStopPlace[] = []
   /** The last resume of a page pause at a server stop's breakpoint that the debugger answered, with the run clock at that answer: the page's own events can be read after the answer, so a page pause in the stub of that stop's module that is read within the debugger's bound of the answer is still taken as that resume's ({@link answeredResumeOfOpenPause}). */
-  private answeredPageResume?: { stop: PreparedStop; answeredAtMs: number }
+  private answeredPageResume?: { stop: ServerStopPlace; answeredAtMs: number }
   /** How many pauses away from the expected stop were observed; the journal names only the first {@link REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT} of them. */
   private offStopPauseCount = 0
   /** How many instrumentation pauses of the runtime were observed; they are journaled under the same limit, counted apart, so they leave the pauses the debugger makes for itself their room in the journal. */
@@ -1805,6 +1830,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       vitePackage,
       async (stop) =>
         this.isApiServerStop(stop) ||
+        // Server code of the app may lie anywhere in the repository (a workspace package the server imports): it is sealed from what the server ran.
+        (stop.participant === 'server' &&
+          declaresViteServerStop(configuration)) ||
         (await this.registerViteLibraryStop(stop, vitePackage)),
     )
     if (outside.length)
@@ -2423,6 +2451,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async finalizeLibrary(): Promise<string[]> {
     // The interception ends before the page closes, so no request of the closing page waits for an answer.
     await this.cdnImportRedirect?.disable()
+    await this.pageRequestStamps?.disable()
     const route = this.libraryRoute
     if (!route) return []
     const pageCdp = this.participants.browser.cdp
@@ -2779,6 +2808,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return (this.preparation ??= this.prepareOwned())
   }
 
+  /**
+   * Tells whether the app's own server starts with an inspector: for a server stop in it, and for every Next library run, which observes the server's scripts whatever its stops are (decision D21).
+   * With `apiServer` the server participant is the API's process, so the app's server needs none. Called by {@link prepareOwned}.
+   * @example this.isAppServerInspected(true, undefined) // true for a Vite server stop
+   */
+  private isAppServerInspected(
+    needsServer: boolean,
+    nextLibrary: object | undefined,
+  ): boolean {
+    if (nextLibrary !== undefined) return true
+    return needsServer && this.apiServerDeclaration() === undefined
+  }
+
   /** Acquires source/build/browser in order while every returned resource remains owned across cancellation. @example await this.prepareOwned() */
   private async prepareOwned(): Promise<void> {
     const now = Date.now(),
@@ -2851,6 +2893,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Cycle 0099: the checks of a run that declares `apiServer` come before any process starts.
     await this.checkApiServer()
     this.alive()
+    await this.collectViteServerStops()
+    this.alive()
     const needsServer = configuredStops(this.definition.configuration).some(
       (stop) => stop.participant === 'server',
     )
@@ -2886,8 +2930,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       entryPath: this.definition.configuration.entryPath ?? '/',
       node: this.options.node,
       record: (type, detail) => this.evidence.record(type, detail),
-      // A Next library run observes the server's scripts whatever its stops are (decision D21).
-      inspectServer: needsServer || nextLibrary !== undefined,
+      inspectServer: this.isAppServerInspected(needsServer, nextLibrary),
       signal: this.abort.signal,
       alive: () => this.alive(),
       assertPortFree: (declared, refuse) =>
@@ -2973,6 +3016,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     cdp.aggregateScreencastTelemetry(() => this.evidence.elapsedMs())
     await this.browser.attachViewport(cdp, this.abort.signal)
     this.viewportAttached = true
+    this.alive()
+    // From the page's first request on, so a poll that began before the click is known as one too.
+    await this.stampPageRequests(cdp)
     this.alive()
     // A static-page run that declares `library` serves the packed build in place of the page's CDN import from the page's first request on.
     await this.enableCdnImportRedirect(cdp)
@@ -3533,7 +3579,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     // The API run's server participant was attached before Metro started.
     if (needsServer && !this.serverSelectedEarly && !this.apiServer)
-      await this.selectServer()
+      await this.selectServer(
+        declaresViteServerStop(this.definition.configuration)
+          ? { target: await this.viteServerTarget() }
+          : {},
+      )
   }
 
   /**
@@ -4073,6 +4123,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // An API server stop is matched to the page's request by time, never resumed for lack of a match (D7).
     if (entry.kind === 'node-api')
       return this.judgeApiServerHit(session, event, hit)
+    // Vite's own process names the request its paused code serves.
+    if (entry.kind === 'vite-server')
+      return this.judgeViteServerHit(session, event, hit)
     const profile = webpackProfileOf(entry.kind)
     // After an await Next's caller is only on the async stack (E2), so the classifier reads both.
     const handler = routeHandlerStackOf(
@@ -4101,21 +4154,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       hitRoute,
       hitRequest,
     )
-    if (verdict.action === 'resume') {
-      // A pause that also names a learner's breakpoint is theirs to see: Codebook does not resume it, so the other handling goes on (a publish still stands, since the pause is shown).
-      if (this.namesForeignServerBreakpoint(session, hitIds)) return false
-      entry.resumed.set(
-        verdict.reason,
-        (entry.resumed.get(verdict.reason) ?? 0) + 1,
-      )
-      await this.resumeUnexpectedHit(session, event, {
-        action: 'resume',
-        event: 'breakpoint.route-handler-resumed',
+    if (verdict.action === 'resume')
+      return this.resumeRouteHandlerHit(session, event, entry, {
         reason: verdict.reason,
-        declaredIndex: entry.index,
+        hitIds,
       })
-      return true
-    }
     // The stop claims the request it is matched to; a second stop of the same operation claims its own.
     entry.claimedRequest = verdict.request.id
     await this.publishRouteHandlerPause(session, event, held, {
@@ -4125,6 +4168,33 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       scriptId,
       scriptUrl: scriptUrl!,
       heldMs,
+    })
+    return true
+  }
+
+  /**
+   * Resumes and counts a hit of a request-handler stop that is not the learner's, unless the pause also names a learner's breakpoint.
+   * Called by {@link judgeRouteHandlerHit} and {@link judgeViteServerHit} on a `resume` verdict.
+   * @param session - The server session.
+   * @param event - The `stopped` event.
+   * @param entry - The stop the hit belongs to.
+   * @param hit - Why it is resumed, and the ids the pause names.
+   * @returns `true` once resumed; `false` for a pause that is the learner's to see: Codebook does not resume it, so the other handling goes on (a publish still stands, since the pause is shown).
+   * @example return this.resumeRouteHandlerHit(session, event, entry, { reason: 'other-path', hitIds })
+   */
+  private async resumeRouteHandlerHit(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    entry: RouteHandlerStop,
+    hit: { reason: RouteHandlerResumeReason; hitIds: readonly number[] },
+  ): Promise<boolean> {
+    if (this.namesForeignServerBreakpoint(session, hit.hitIds)) return false
+    entry.resumed.set(hit.reason, (entry.resumed.get(hit.reason) ?? 0) + 1)
+    await this.resumeUnexpectedHit(session, event, {
+      action: 'resume',
+      event: 'breakpoint.route-handler-resumed',
+      reason: hit.reason,
+      declaredIndex: entry.index,
     })
     return true
   }
@@ -4303,6 +4373,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         acknowledgedId: candidate.breakpoint?.acknowledgedId(session),
         hitIds,
       })
+    if (candidate.kind === 'vite-server')
+      return isViteServerHit({
+        realSourcePath: candidate.sourcePath,
+        scriptUrl,
+        acknowledgedId: candidate.breakpoint?.acknowledgedId(session),
+        hitIds,
+      })
     return sameScriptUrl(
       `webpack-internal:///(${webpackProfileOf(candidate.kind).layer})/./${candidate.packageRelative}`,
       scriptUrl,
@@ -4462,8 +4539,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       routeHandlerHitVerdictOf({
         stopRoute: entry.route,
         hitRoute,
-        // An API server stop never reaches this verdict: it is matched by time ({@link judgeApiServerHit}).
-        kind: entry.kind === 'pages-api' ? 'pages-api' : 'app-route',
+        // An API server stop never reaches this verdict: it is matched by time ({@link judgeApiServerHit}). A Vite server stop is matched by the request its frame names, as a Pages API route is.
+        kind: entry.kind === 'app-route' ? 'app-route' : 'pages-api',
         ...(hitRequest && target
           ? {
               hitRequest: {
@@ -4522,6 +4599,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param scriptUrl - The address the script was announced under.
    * @param origin - Which of Codebook's own requests evaluated the module, or `route-handler` for a pause in a route handler.
    * @param layer - The webpack layer the paused script belongs to, recorded as the layer the stop was sealed from.
+   * @param pausedLine - The zero-based line of the pause in the script; read for a stop in the Vite dev server's process only.
    * @returns The prepared stop with the provisional breakpoint as its own.
    * @throws When the script does not hold the declared module or its map retains another original text.
    * @example const prepared = await this.sealPausedStop(entry, entry.breakpoint, '12', url, 'readiness', 'rsc')
@@ -4534,18 +4612,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     breakpoint: OwnedRepositoryBreakpoint,
     scriptId: string,
     scriptUrl: string,
-    origin: 'readiness' | 'warm-load' | 'route-handler' | 'api-server',
+    origin: SealedPauseOrigin,
     layer: DevelopmentServerLayer | undefined,
+    pausedLine = 0,
   ): Promise<PreparedStop> {
     const executed = await this.participants.server.cdp!.request(
       'Debugger.getScriptSource',
       { scriptId },
     )
     this.alive()
-    // An API handler runs from the executed script's own inline map; a Next module is cut from its webpack chunk.
+    // An API handler and a Vite server module run from the executed script's own inline map; a Next module is cut from its webpack chunk.
     const bundle =
-      origin === 'api-server'
-        ? this.apiServerBundleOf(entry, scriptUrl, executed.scriptSource)
+      origin === 'api-server' || origin === 'vite-server'
+        ? this.executedServerBundleOf(
+            entry,
+            scriptUrl,
+            { text: executed.scriptSource, pausedLine },
+            origin,
+          )
         : bundleOfEvaluatedModule(
             executed.scriptSource,
             {
@@ -4559,7 +4643,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!bundle)
       throw new Error('The paused script does not hold the declared module')
     // A route handler's or an API handler's pause is a pause of the learner's operation, not of a preparation request.
-    const isHandlerPause = origin === 'route-handler' || origin === 'api-server'
+    const isHandlerPause = !isPreparationOrigin(origin)
     const prepared = this.assemblePreparedStop(
       entry.stop,
       entry.index,
@@ -4574,7 +4658,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       true,
     )
     prepared.breakpoint = breakpoint
-    if (!isHandlerPause) prepared.preparationRequest = origin
+    if (isPreparationOrigin(origin)) prepared.preparationRequest = origin
     prepared.script = {
       scriptId,
       url: scriptUrl,
@@ -5188,6 +5272,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Gives the pause the server stands at, for {@link settleServerStop}, unless the adapter already said that this pause goes on.
+   * Why it exists: the next line of the same request can pause a few milliseconds after a continue, and its `stopped` can arrive before the inspector has told the resume of the pause before it. That earlier pause is still kept then, and taken for the new one it made the next stop an unexpected one.
+   * @returns The pause; `undefined` while none is kept, or while the kept one only waits for the inspector's `Debugger.resumed`.
+   * @example this.newServerPause() // undefined between the adapter's `continued` and the inspector's `Debugger.resumed`
+   */
+  private newServerPause(): DebugParticipant['stopped'] {
+    const { continuation } = this
+    const isGoingOn =
+      continuation?.participant === 'server' &&
+      continuation.dap === true &&
+      !continuation.cdp
+    return isGoingOn ? undefined : this.participants.server.stopped
+  }
+
+  /**
    * Settles what a server `stopped` event is before the stop machinery sees it: a hit in React's copy of an owned stop's module, a hit of the run's own browser library breakpoint in the server's copy of that module, or a repeat hit of a stop that already paused, is resumed by the run and journaled (F1, X15); every other stop goes on to {@link onEvent} unchanged.
    * Why it exists: the debugger's two channels have no common order, and these hits are nobody's declared pause, so the event must not fail the run as an unexpected stop. Called by {@link onEvent} for the server's `stopped` in a run that renders server stops.
    * @param session - The server session that sent the event.
@@ -5207,7 +5306,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         await waitUntil(
           () =>
             participant.copyPause ||
-            participant.stopped ||
+            this.newServerPause() ||
             participant.unannouncedPause ||
             this.pendingCdpStop ||
             participant.discovering,
@@ -5641,7 +5740,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells whether a server pause is in the `(pages-dir-node)` copy of the module of a browser library stop.
+   * Tells whether a server pause is in the server's copy of a browser stop's module: the `(pages-dir-node)` copy of a browser library stop's module, or the module the Vite dev server runs of the same file.
    * Why it exists: the editor sets a browser library stop's breakpoint on the library's built file, and the debugger binds it in every copy of that file, including the one Next's server runs; in a run that also inspects the server that copy pauses for nobody. Called by {@link unexpectedHitVerdict} for the held pause and by {@link holdCopyPauseWhileIdle} to keep such a pause while no operation is active.
    * @param event - The paused event.
    * @returns `true` when the top frame's script is the server copy of a browser library stop's module ({@link isLibraryModuleIn}) and the pause is not at the place of a server stop whose breakpoint is set now; `false` otherwise.
@@ -5656,7 +5755,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.stops.some(
         (stop) =>
           stop.participant === 'browser' &&
-          this.isLibraryModuleIn(stop, 'pages-dir-node', scriptUrl),
+          (this.isLibraryModuleIn(stop, 'pages-dir-node', scriptUrl) ||
+            (this.hasServerCopy(stop) &&
+              isSameExistingFile(
+                viteServerScriptPathOf(scriptUrl),
+                resolve(this.options.workspace, stop.source.path),
+              ))),
       ) &&
       // A server stop in the same module owns the pauses at its own place once its breakpoint is set; a later stop's place is nobody's yet.
       !this.stops.some(
@@ -5679,7 +5783,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.isLibraryModuleIn(stop, 'pages-dir-node', 'webpack-internal:///(pages-dir-node)/../../packages/lib/build/modern/core.js') // true for a stop in packages/lib/src/core.ts
    */
   private isLibraryModuleIn(
-    stop: PreparedStop,
+    stop: ServerStopPlace,
     layer: LibraryStopLayer,
     scriptUrl: string,
   ): boolean {
@@ -5707,7 +5811,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return this.hitsOnlyBreakpointsOf(
       session,
       hitIds,
-      (stop) => stop.participant === 'browser' && stop.library !== undefined,
+      (stop) => stop.participant === 'browser' && this.hasServerCopy(stop),
+    )
+  }
+
+  /**
+   * Tells whether the server may run a browser stop's module too, and so pause at the breakpoint the editor sets in every session: a library stop's module, and every module of a run whose stops lie in the Vite dev server's process.
+   * Called where a server pause at a browser stop's breakpoint is told from a stop.
+   * @param stop - A browser stop.
+   * @returns `true` when such a pause is nobody's stop and the run resumes it.
+   * @example this.hasServerCopy(browserStop) // true in a run with a Vite server stop
+   */
+  private hasServerCopy(stop: PreparedStop): boolean {
+    return (
+      stop.library !== undefined ||
+      declaresViteServerStop(this.definition.configuration)
     )
   }
 
@@ -5768,7 +5886,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (
       server &&
       (isAppLibraryStop ||
-        (stop.participant === 'browser' && stop.library !== undefined))
+        (stop.participant === 'browser' && this.hasServerCopy(stop)))
     )
       this.retainRetiredId(server, stop)
     // A server library stop's breakpoint also sits in the page's copy of its file, whose pause can name the old id after the retirement.
@@ -9637,7 +9755,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /** Names a declared stop by its file and line in the failures an agent reads, so it can tell which of its stops to change; stops that share one line (a line that runs twice) are told apart by their place in the declared order. @example this.declaredAt(stop) // 'app/lib/actions.ts:36', or 'app/lib/actions.ts:36 (stop 2 of 3)' when another stop names that line */
-  private declaredAt(stop: PreparedStop): string {
+  private declaredAt(stop: ServerStopPlace): string {
     const place = `${stop.source.path}:${declaredLineOf(stop)}`,
       sharesLine = this.stops.some(
         (other) =>
@@ -11890,18 +12008,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.trackRouteHandlerRequests(cdp) // ['Network.requestWillBeSent']
    */
   private trackRouteHandlerRequests(cdp: Cdp): string[] {
-    cdp.on('Network.requestWillBeSent', (event) =>
+    const isViteServerRun = declaresViteServerStop(
+      this.definition.configuration,
+    )
+    cdp.on('Network.requestWillBeSent', (event) => {
+      // A Vite page loads hundreds of modules, which would push out the requests a pause can serve.
+      if (isViteServerRun && !isStampedType(event.type)) return
       this.routeHandlerRequests?.start(
         {
           requestId: event.requestId,
           method: event.request.method,
-          url: event.request.url,
+          // The fragment comes apart from the URL; a value the run masks may run on into it.
+          url: `${event.request.url}${event.request.urlFragment ?? ''}`,
           wallTime: event.wallTime,
         },
         this.operationsDispatched,
         performance.now(),
-      ),
-    )
+      )
+    })
     return ['Network.requestWillBeSent']
   }
 
@@ -12820,27 +12944,189 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return true
     }
     const apiRequest = await this.attributeApiPause(entry, dispatchedAtMs)
-    try {
-      await this.publishApiServerPause(session, event, held, {
-        entry,
-        apiRequest,
-        scriptId,
-        scriptUrl: scriptUrl!,
-        heldMs,
-      })
-    } catch (error) {
-      // The seal's refusal keeps its code; the API's group was killed before it was raised.
-      if (error instanceof StudyError && isApiSealCode(error.code)) {
-        // The variant keeps the reason, participant and file for the restored details.
-        const variant = apiSealVariantOf(error)
-        this.fail(
-          variant === undefined
-            ? formatRefusalFailure(error.code, error.message)
-            : formatRefusalFailure(error.code, error.message, variant),
-        )
-      } else throw error
-    }
+    await this.publishServerRequestPause(session, event, held, {
+      entry,
+      apiRequest,
+      scriptId,
+      scriptUrl: scriptUrl!,
+      heldMs,
+    })
     return true
+  }
+
+  // ---------------------------------------------------------------------------
+  // Server code in the Vite dev server's own process (Cycle 0203)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Finds the run's stops in server code the Vite dev server runs in its own process and keeps them as route-handler stops of the `vite-server` kind: armed by source in their operation's turn and sealed at the pause from what the server ran.
+   * Called by {@link prepareOwned} before any process starts; does nothing for every other run. From here on the page's requests are kept, so a pause can be matched to the one it serves.
+   * @throws When a stop's file cannot be read, or its real path lies outside the repository.
+   * @example await this.collectViteServerStops() // this.routeHandlerStops now holds the server stops
+   */
+  private async collectViteServerStops(): Promise<void> {
+    const { configuration } = this.definition
+    if (!declaresViteServerStop(configuration)) return
+    const root = await realpath(this.options.workspace)
+    const found: RouteHandlerStop[] = []
+    for (const [index, stop] of configuredStops(configuration).entries()) {
+      if (stop.participant !== 'server') continue
+      const sourcePath = await realpath(join(root, stop.source.path))
+      const sourceText = await this.readStopSourceText(root, sourcePath)
+      if (sourceText === undefined)
+        throw new Error(
+          `The file of the server stop ${stop.source.path}:${stop.source.line} cannot be read inside the repository`,
+        )
+      found.push({
+        kind: 'vite-server',
+        stop,
+        index,
+        route: VITE_SERVER_ANY_ROUTE,
+        operationIndex: afterOperationOf(stop) ?? 0,
+        sourcePath,
+        sourceText,
+        packageRelative: stop.source.path,
+        requestedLine: this.windowRequestedLine(stop, sourceText),
+        resumed: new Map(),
+      })
+    }
+    this.routeHandlerStops = found
+    this.routeHandlerRequests = new RouteHandlerRequests(
+      [VITE_SERVER_ANY_ROUTE],
+      (origin) => this.isOwned(origin),
+    )
+  }
+
+  /**
+   * Gives the Vite dev server's process as the one {@link selectServer} attaches to: the inspector its launcher opened, its app folder, and source maps of the whole repository (never `node_modules`), so a window opened on another folder still binds the stops.
+   * Called by {@link selectServerUnlessAttached} for a run with a stop in that process.
+   * @returns The attach target.
+   * @example await this.selectServer({ target: await this.viteServerTarget() })
+   */
+  private async viteServerTarget(): Promise<ServerAttachTarget> {
+    const repositoryRoot = await realpath(this.options.workspace)
+    return {
+      endpoint: (signal) => this.app!.inspectorEndpoint(signal),
+      cwd: this.packageRoot,
+      verify: (candidate, signal) =>
+        this.app!.verifyInspector(candidate, signal),
+      resolveSourceMapLocations: () => sourceMapLocationsOf(repositoryRoot),
+    }
+  }
+
+  /**
+   * Settles a hit of an armed stop in the Vite dev server's process: the pause is the page's when its code serves a request the page sent after the stop's operation ({@link PageRequestStamps}); a request of the page from before the input is resumed and counted, and a hit no request of the page can be tied to is shown as matched by time only.
+   * Called by {@link judgeRouteHandlerHit} for a stop of the `vite-server` kind.
+   * @param session - The server session.
+   * @param event - The `stopped` event.
+   * @param hit - The stop the pause belongs to, the held pause, its script and how long a held stop kept it waiting.
+   * @returns `true`: the pause was published, resumed, or the run failed with the seal's refusal; `false` when a learner's breakpoint owns the pause too.
+   * @throws Failures other than the seal's refusal.
+   * @example if (await this.judgeViteServerHit(session, event, hit)) return true
+   */
+  private async judgeViteServerHit(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    hit: Parameters<ConfiguredBrowserRun['judgeApiServerHit']>[2] & {
+      hitIds: readonly number[]
+    },
+  ): Promise<boolean> {
+    const { entry, held, scriptId, scriptUrl, hitIds, heldMs } = hit
+    const stamp = await this.readViteServerRequest(held.event.callFrames[0])
+    const verdict = viteServerHitVerdictOf({
+      request: await this.pageRequestOfStamp(stamp),
+      operationIndex: entry.operationIndex,
+      operationsDispatched: this.operationsDispatched,
+      claimedRequest: entry.claimedRequest,
+    })
+    if (verdict.action === 'resume')
+      return this.resumeRouteHandlerHit(session, event, entry, {
+        reason: verdict.reason,
+        hitIds,
+      })
+    entry.claimedRequest = verdict.request?.id
+    await this.publishServerRequestPause(session, event, held, {
+      entry,
+      apiRequest: viteServerRequestFactOf(verdict.request, {
+        operation: entry.operationIndex,
+        title: this.operationRecords[entry.operationIndex - 1]!.title,
+        maskers: this.requestPathMaskers,
+        learnerSecrets: this.requestPathLearnerSecrets(),
+      }),
+      scriptId,
+      scriptUrl: scriptUrl!,
+      heldMs,
+    })
+    return true
+  }
+
+  /**
+   * Asks the paused code which stamped request of the page it serves, through the reader the launcher put into the process ({@link ViteRequestTracker}); one constant expression, bounded like every classification read.
+   * Called by {@link judgeViteServerHit}.
+   * @param frame - The paused top frame.
+   * @returns The request's stamp; `undefined` for code that serves no stamped request, or when the read failed.
+   * @example await this.readViteServerRequest(held.event.callFrames[0]) // '7f0c…'
+   */
+  private async readViteServerRequest(
+    frame: Protocol.Debugger.CallFrame | undefined,
+  ): Promise<string | undefined> {
+    const cdp = this.participants.server.cdp
+    if (!cdp || !frame) return undefined
+    const answer = await this.withinClassificationBound(
+      cdp.requestQuietly('Debugger.evaluateOnCallFrame', {
+        callFrameId: frame.callFrameId,
+        expression: `globalThis.${VITE_SERVER_REQUEST_READER}?.()`,
+        returnByValue: true,
+        silent: true,
+      }),
+    )
+    const stamp: unknown = answer?.result.value
+    return typeof stamp === 'string' ? stamp : undefined
+  }
+
+  /**
+   * Finds the run's record of the page's request a stamp was given to, with the operation it was sent after.
+   * The record comes from the browser's `Network` event alone, which says when the request started; the moment it was stamped says nothing about that. The two events may come in either order, so a missing record is waited for, bounded. Called by {@link judgeViteServerHit}.
+   * @param stamp - What the paused code answered.
+   * @returns The record; `undefined` for no stamp, for one this run never gave, and for a request whose start the browser did not report, such as a worker's.
+   * @example (await this.pageRequestOfStamp('7f0c…'))?.window // 1
+   */
+  private async pageRequestOfStamp(
+    stamp: string | undefined,
+  ): Promise<TrackedRouteHandlerRequest | undefined> {
+    const stamped = this.pageRequestStamps?.requestOf(stamp)
+    if (!stamped) return undefined
+    const find = (): TrackedRouteHandlerRequest | undefined =>
+      this.routeHandlerRequests?.find(stamped)
+    try {
+      return await waitUntil(
+        find,
+        "the browser's own record of a stamped request",
+        ROUTE_HANDLER_REQUEST_WAIT_MS,
+        this.abort.signal,
+        ROUTE_HANDLER_REQUEST_POLL_MS,
+      )
+    } catch (error) {
+      if (!(error instanceof WaitTimeoutError)) throw error
+      return undefined
+    }
+  }
+
+  /**
+   * Starts to stamp the page's requests to its own server, in a run with a stop in the Vite dev server's process; does nothing otherwise.
+   * Called by {@link prepareOwned} after the browser opened and before the entry page loads.
+   * @param cdp - The page's channel (js-debug's `requestCDPProxy`).
+   * @throws When the page session refuses the subscription or `Fetch.enable`.
+   * @example await this.stampPageRequests(cdp)
+   */
+  private async stampPageRequests(cdp: Cdp): Promise<void> {
+    if (!declaresViteServerStop(this.definition.configuration)) return
+    this.pageRequestStamps = new PageRequestStamps({
+      cdp,
+      origins: this.ownedOrigins(),
+      record: (type, detail) => this.evidence.record(type, detail),
+    })
+    await this.pageRequestStamps.enable()
   }
 
   /**
@@ -12875,16 +13161,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Seals an API stop from the paused script and publishes its pause with the request fact.
-   * Called by {@link judgeApiServerHit}. A failed seal kills the API's group before anything resumes (E-4).
+   * Seals an API stop or a Vite server stop from the paused script and publishes its pause with the request fact; a seal's refusal ends the run with its code, reason and file.
+   * Called by {@link judgeApiServerHit} and {@link judgeViteServerHit}. A failed seal kills the API's group before anything resumes (E-4); the Vite dev server runs on, as Next's does.
    * @param session - The server session.
    * @param event - The `stopped` event.
    * @param held - The held pause.
    * @param matched - The stop, the request fact, the paused script and how long a held stop kept the pause waiting.
-   * @throws The seal's `VITE_SEAL_FAILED` or `EXPO_WEB_SEAL_FAILED` refusal after the API's group was killed.
-   * @example await this.publishApiServerPause(session, event, held, { entry, apiRequest, scriptId, scriptUrl, heldMs: 0 })
+   * @throws Failures other than the seal's refusal.
+   * @example await this.publishServerRequestPause(session, event, held, { entry, apiRequest, scriptId, scriptUrl, heldMs: 0 })
    */
-  private async publishApiServerPause(
+  private async publishServerRequestPause(
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
     held: NonNullable<DebugParticipant['copyPause' | 'unannouncedPause']>,
@@ -12897,28 +13183,42 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     },
   ): Promise<void> {
     const { entry, apiRequest, scriptId, scriptUrl, heldMs } = matched
+    const origin = entry.kind === 'vite-server' ? 'vite-server' : 'api-server'
     const observedAtMs =
       Date.now() -
       this.heldForMs('heldAtMs' in held ? held.heldAtMs : undefined)
-    await this.settleSealedPause(session, event, held, {
-      killApiFirst: true,
-      seal: () =>
-        this.sealPausedStop(
-          entry,
-          entry.breakpoint!,
-          scriptId,
-          scriptUrl,
-          'api-server',
-          undefined,
-        ),
-      adopt: (prepared) => {
-        prepared.apiRequest = apiRequest
-        this.adoptRouteHandlerPause(entry, prepared)
-      },
-    })
+    try {
+      await this.settleSealedPause(session, event, held, {
+        killApiFirst: origin === 'api-server',
+        seal: () =>
+          this.sealPausedStop(
+            entry,
+            entry.breakpoint!,
+            scriptId,
+            scriptUrl,
+            origin,
+            undefined,
+            held.event.callFrames[0]?.location.lineNumber,
+          ),
+        adopt: (prepared) => {
+          prepared.apiRequest = apiRequest
+          this.adoptRouteHandlerPause(entry, prepared)
+        },
+      })
+    } catch (error) {
+      if (!(error instanceof StudyError && isApiSealCode(error.code)))
+        throw error
+      // The seal's refusal keeps its code; the variant keeps the reason, participant and file for the restored details.
+      const variant = apiSealVariantOf(error)
+      this.fail(
+        variant === undefined
+          ? formatRefusalFailure(error.code, error.message)
+          : formatRefusalFailure(error.code, error.message, variant),
+      )
+    }
     // A run that failed meanwhile published nothing.
     if (this.status === 'failed' || this.cleaning) return
-    this.evidence.record('api-server.published', {
+    this.evidence.record(`${origin}.published`, {
       declaredIndex: entry.index,
       operationIndex: entry.operationIndex,
       requestState: apiRequest.state,
@@ -12929,31 +13229,43 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Seals the executed API module as a bundle the verifier accepts: the script's own inline map must carry the declared file, or the stop is refused.
-   * Called by {@link sealPausedStop} for an API stop.
+   * Seals an executed server module (the app's own API, or the Vite dev server's process) as a bundle the verifier accepts: the script's own inline map must carry the declared file, or the stop is refused.
+   * Called by {@link sealPausedStop} for an API stop and a Vite server stop.
    * @param entry - The stop.
-   * @param scriptUrl - The `file://` address the script was announced under.
-   * @param scriptSource - The paused script's text.
+   * @param scriptUrl - The address the script was announced under.
+   * @param script - The script's text, and the zero-based line it is paused on.
+   * @param origin - The server that ran it.
    * @returns The bundle.
    * @throws `VITE_SEAL_FAILED` (a `vite-dev` run) or `EXPO_WEB_SEAL_FAILED` with reason `source-drift` (the map carries another version of the file) or `source-unverifiable` (no inline map with the file's contents).
-   * @example const bundle = this.apiServerBundleOf(entry, 'file:///repo/apps/api/src/a.ts', scriptSource)
+   * @example const bundle = this.executedServerBundleOf(entry, 'file:///repo/apps/api/src/a.ts', { text, pausedLine: 0 }, 'api-server')
    */
-  private apiServerBundleOf(
-    entry: Pick<ProvisionalStop, 'stop' | 'sourcePath'>,
+  private executedServerBundleOf(
+    entry: Pick<ProvisionalStop, 'stop' | 'sourcePath' | 'sourceText'>,
     scriptUrl: string,
-    scriptSource: string,
+    script: { text: string; pausedLine: number },
+    origin: 'api-server' | 'vite-server',
   ): BundleSource {
-    const seal = bundleOfExecutedNodeModule({
-      scriptSource,
+    const executed = {
+      scriptSource: script.text,
       scriptUrl,
       stopPath: entry.sourcePath,
       declaredHash: entry.stop.source.hash,
-    })
+    }
+    const seal =
+      origin === 'vite-server'
+        ? bundleOfViteServerModule({
+            ...executed,
+            sourceText: entry.sourceText,
+            pausedLine: script.pausedLine,
+          })
+        : bundleOfExecutedNodeModule(executed)
     if (seal.kind === 'bundle') return seal.bundle
-    this.evidence.record('api-server.seal-refused', {
+    this.evidence.record(`${origin}.seal-refused`, {
       reason: seal.reason,
       detail: seal.detail,
     })
+    if (origin === 'vite-server')
+      throw viteServerSealRefusal(seal.reason, entry.stop.source.path)
     const code =
       API_SEAL_CODE_OF_ADAPTER.get(this.definition.configuration.adapter) ??
       'EXPO_WEB_SEAL_FAILED'
@@ -13159,7 +13471,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const copiedModulePath = reactServerCopyModulePath(scriptUrl)
     // React's copy of a declared stop's module holds that stop's breakpoint as the page's stub does, and the run resumes a pause there once the browser's adapter has named the breakpoint's id (F2).
     const isAdaptersOwn =
-      this.stops.some((stop) => this.isPageCopyOfStopModule(scriptUrl, stop)) ||
+      [...this.stops, ...this.waitingViteServerStops()].some((stop) =>
+        this.isPageCopyOfStopModule(scriptUrl, stop),
+      ) ||
       sourcePaths.some((path) => path === copiedModulePath) ||
       isModuleEntryPause(event, scriptUrl, sourcePaths)
     return isAdaptersOwn
@@ -13177,7 +13491,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.nextModulePathOf(stop) // 'src/actions.ts' for a stop in examples/app/src/actions.ts of the package examples/app
    * ```
    */
-  private nextModulePathOf(stop: PreparedStop): string {
+  private nextModulePathOf(stop: ServerStopPlace): string {
     // A library stop's module is the built file Next bundled, named by its path relative to the app.
     if (stop.library) return stop.library.runtimePath
     return (
@@ -13195,8 +13509,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private isPageCopyOfStopModule(
     scriptUrl: string | undefined,
-    stop: PreparedStop,
+    stop: ServerStopPlace,
   ): boolean {
+    if (declaresViteServerStop(this.definition.configuration))
+      return isViteServedCopyOfSource(scriptUrl, {
+        inApp: this.vitePackage?.toPackageRelative(stop.source.path),
+        inRepository: stop.source.path,
+      })
     if (isPageStubOfSource(scriptUrl, this.nextModulePathOf(stop))) return true
     return (
       scriptUrl !== undefined &&
@@ -13237,7 +13556,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /** Gives {@link ownPagePauseUnderResume} the declared server stop whose resume the page's open pause belongs to: the oldest resume without an answer, otherwise the one the debugger just answered when that pause lies in its stub ({@link answeredResumeOfOpenPause}); `undefined` when the pause is nobody's. @example this.stopOfPageResume() // the server stop declared at app/lib/actions.ts:27 */
-  private stopOfPageResume(): PreparedStop | undefined {
+  private stopOfPageResume(): ServerStopPlace | undefined {
     return this.pageResumesUnderWay[0] ?? this.answeredResumeOfOpenPause()
   }
 
@@ -13249,7 +13568,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.answeredResumeOfOpenPause() // the stop declared at app/lib/actions.ts:27 for a pause in (app-pages-browser)/./app/lib/actions.ts read 240 ms after the debugger's answer
    * ```
    */
-  private answeredResumeOfOpenPause(): PreparedStop | undefined {
+  private answeredResumeOfOpenPause(): ServerStopPlace | undefined {
     const answered = this.recentlyAnsweredPageResume(),
       open = this.openPagePause()
     if (!answered || !open) return undefined
@@ -13262,7 +13581,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /** Gives {@link answeredResumeOfOpenPause} the declared server stop of the last resume the debugger answered, while that answer is no older than the debugger's bound for a pause of its own; `undefined` afterwards and before any answer. @example this.recentlyAnsweredPageResume() // undefined 3,001 ms after the answer */
-  private recentlyAnsweredPageResume(): PreparedStop | undefined {
+  private recentlyAnsweredPageResume(): ServerStopPlace | undefined {
     const answered = this.answeredPageResume
     return answered &&
       performance.now() - answered.answeredAtMs <=
@@ -13273,7 +13592,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /** Gives the page's pause that is open and that no declared stop owns: the timed one of a run that declares no browser stop, or the held one of a run that declares one; {@link answeredResumeOfOpenPause} and {@link pagePauseTakenUnderResume} read it. @example this.openPagePause()?.event // the paused event in the page's copy of app/lib/actions.ts */
   private openPagePause():
-    | { event: Protocol.Debugger.PausedEvent; resumedByRun?: PreparedStop }
+    | { event: Protocol.Debugger.PausedEvent; resumedByRun?: ServerStopPlace }
     | undefined {
     return (
       this.transientBrowserPause ?? this.participants.browser.unannouncedPause
@@ -13658,7 +13977,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
       return false
     const scriptUrl = this.pageScriptUrlOf(event)
-    return this.stops.some(
+    return [...this.stops, ...this.waitingViteServerStops()].some(
       (stop) =>
         stop.participant === 'server' &&
         this.isPageCopyOfStopModule(scriptUrl, stop),
@@ -14291,18 +14610,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     return formatRefusalFailure(
       'SERVER_STOP_NOT_REACHED',
-      `Declared stop ${place} (${this.handlerKindWords(entry)} ${entry.route}) was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${entry.operationIndex}. ${entry.kind === 'node-api' ? this.apiProcessWords() : ''}${this.notReachedPossibilities(entry)} The inputs were sent and their side effects are unknown: explain what ran, offer the partial replay and do not start again unasked.`,
+      `Declared stop ${place} (${this.handlerKindWords(entry)}) was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${entry.operationIndex}. ${entry.kind === 'node-api' ? this.apiProcessWords() : ''}${this.notReachedPossibilities(entry)} The inputs were sent and their side effects are unknown: explain what ran, offer the partial replay and do not start again unasked.`,
     )
   }
 
   /**
-   * Gives the `serverRender` fields that name the unreached handler: the Pages API route's, the route handler's with the method the page used, or none for an API server stop (its route is the file).
+   * Gives the `serverRender` fields that name the unreached handler: the Pages API route's, the route handler's with the method the page used, the resumed hits alone for a stop in the Vite dev server's process, or none for an API server stop (its route is the file).
    * Called by {@link routeHandlerNotReachedText}.
    * @param entry - The unreached stop.
    * @param isApi - Whether it is a Pages API route.
    * @param resumedHits - The hits the run resumed, by reason.
    * @param sent - The page's request in the operation's window, when one matched the route.
-   * @returns `{ apiRoute }`, `{ routeHandler }` or an empty object.
+   * @returns `{ apiRoute }`, `{ routeHandler }`, `{ viteServer }` or an empty object.
    * @example this.notReachedHandlerFacts(entry, false, [], undefined) // { routeHandler: { route: '/api/todos', resumedHits: [] } }
    */
   private notReachedHandlerFacts(
@@ -14312,9 +14631,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     sent: { method: string } | undefined,
   ): Pick<
     NonNullable<OperationFailure['serverRender']>,
-    'apiRoute' | 'routeHandler'
+    'apiRoute' | 'routeHandler' | 'viteServer'
   > {
     if (entry.kind === 'node-api') return {}
+    if (entry.kind === 'vite-server') return { viteServer: { resumedHits } }
     if (isApi) return { apiRoute: { route: entry.route, resumedHits } }
     return {
       routeHandler: {
@@ -14326,14 +14646,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Names the kind of handler an unreached stop sits in, for the failure sentence.
+   * Names the handler an unreached stop sits in, for the failure sentence.
    * @param entry - The unreached stop.
-   * @returns `API server handler`, `API route` or `route handler`.
-   * @example this.handlerKindWords(entry) // 'route handler'
+   * @returns The kind with its route, or that the stop is server code of the Vite dev server.
+   * @example this.handlerKindWords(entry) // 'route handler /api/todos'
    */
   private handlerKindWords(entry: RouteHandlerStop): string {
-    if (entry.kind === 'node-api') return 'API server handler'
-    return entry.kind === 'pages-api' ? 'API route' : 'route handler'
+    // Such a stop names no route: every request the page sends may reach it.
+    if (entry.kind === 'vite-server')
+      return "server code in the Vite dev server's process"
+    const kind =
+      entry.kind === 'node-api'
+        ? 'API server handler'
+        : entry.kind === 'pages-api'
+          ? 'API route'
+          : 'route handler'
+    return `${kind} ${entry.route}`
   }
 
   /**
@@ -14344,6 +14672,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private notReachedPossibilities(entry: RouteHandlerStop): string {
     if (entry.kind === 'node-api') return API_SERVER_NOT_REACHED_POSSIBILITIES
+    if (entry.kind === 'vite-server')
+      return VITE_SERVER_NOT_REACHED_POSSIBILITIES
     return entry.kind === 'pages-api'
       ? API_ROUTE_NOT_REACHED_POSSIBILITIES
       : ROUTE_HANDLER_NOT_REACHED_POSSIBILITIES
@@ -15872,7 +16202,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const body: DebugProtocol.StoppedEvent['body'] = event.body
     const hitIds = body.hitBreakpointIds ?? []
     const isPlaced = (id: number): boolean =>
-      this.stops.some(
+      [...this.stops, ...this.waitingViteServerStops()].some(
         (stop) => stop.breakpoint?.wasAnsweredWith(session, id) === true,
       )
     // Only a pause at a breakpoint the run cannot place yet may be waiting for an answer; a pause that names none never is.
@@ -15904,7 +16234,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async releaseHeldBrowserStop(
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
-    awaiting: readonly PreparedStop[],
+    awaiting: readonly PageBreakpointStop[],
     continuedAtHold: number,
   ): Promise<void> {
     let isEveryAnswerIn = true
@@ -15947,7 +16277,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async judgeHeldBrowserStopsOf(stop: PreparedStop): Promise<void> {
     const judgments = [...this.heldBrowserStops]
-      .filter((held) => held.awaiting.includes(stop))
+      // A stop that waited in the Vite dev server's process is another object once it paused; its breakpoint stays the same.
+      .filter((held) =>
+        held.awaiting.some(({ breakpoint }) => breakpoint === stop.breakpoint),
+      )
       .map((held) => held.judged)
     // A judgment that fails ends the run through track; the retirement only waits for it.
     await Promise.allSettled(judgments)
@@ -15961,8 +16294,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private awaitingBrowserRegistrations(
     session: vscode.DebugSession,
-  ): PreparedStop[] {
-    return this.stops.filter(
+  ): PageBreakpointStop[] {
+    return [...this.stops, ...this.waitingViteServerStops()].filter(
       (stop) =>
         stop.participant === 'server' &&
         stop.breakpoint?.awaitsAnswer(session) === true,
@@ -15983,7 +16316,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private serverStopOfBrowserPause(
     session: vscode.DebugSession,
     body: DebugProtocol.StoppedEvent['body'],
-  ): PreparedStop | undefined {
+  ): ServerStopPlace | undefined {
     // A pause of the browser's own, or one whose thread or breakpoints are unknown, is never resumed by the run.
     if (!Number.isInteger(body.threadId) || this.browserHoldsOwnPause())
       return undefined
@@ -16042,15 +16375,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     })
     // Which breakpoint each session knows under which id at this moment, so a journal tells a late answer from an id of another session or of a retired breakpoint (E-F2).
     this.evidence.record('browser.unowned-stop-registrations', {
-      stops: this.stops.flatMap((stop) =>
-        stop.breakpoint
-          ? [
-              {
-                declaredIndex: stop.declaredIndex,
-                sessions: stop.breakpoint.registrationStates(),
-              },
-            ]
-          : [],
+      stops: [...this.stops, ...this.waitingViteServerStops()].flatMap(
+        (stop) =>
+          stop.breakpoint
+            ? [
+                {
+                  declaredIndex: stop.declaredIndex,
+                  sessions: stop.breakpoint.registrationStates(),
+                },
+              ]
+            : [],
       ),
       provisional: (this.preparationWindow?.provisional ?? []).map((entry) => ({
         declaredIndex: entry.index,
@@ -16185,6 +16519,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Lists the armed stops in the Vite dev server's process that have not paused yet, in the form the page's pause handling reads: their module can be one of the page's too (a file with a server function), and the editor sets their breakpoints there as well.
+   * Called for a page pause; a stop that paused already stands among the run's prepared stops.
+   * @returns The waiting stops; empty for every run without such a stop.
+   * @example this.waitingViteServerStops()[0]?.source.path // 'src/components/NoteEditor.tsx'
+   */
+  private waitingViteServerStops(): PageBreakpointStop[] {
+    return this.routeHandlerStops
+      .filter((entry) => entry.kind === 'vite-server' && !entry.prepared)
+      .map((entry) => ({
+        ...entry.stop,
+        declaredIndex: entry.index,
+        breakpoint: entry.breakpoint,
+      }))
+  }
+
+  /**
    * Finds the server stop a browser pause names with every breakpoint it hit, for {@link serverStopOfBrowserPause} once the pause is known to be none of the browser's own.
    * @param session - The browser session that sent the `stopped` event.
    * @param hitIds - The adapter's ids of the breakpoints the pause hit; empty when the event named none.
@@ -16197,10 +16547,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private serverStopOfEveryBreakpoint(
     session: vscode.DebugSession,
     hitIds: readonly number[],
-  ): PreparedStop | undefined {
+  ): ServerStopPlace | undefined {
     // An id the page's adapter gave a server stop's breakpoint names it also where the page bound it at a place the stop refuses (F2).
-    const serverStopOf = (id: number): PreparedStop | undefined =>
-      this.stops.find(
+    const serverStopOf = (id: number): ServerStopPlace | undefined =>
+      [...this.stops, ...this.waitingViteServerStops()].find(
         (stop) =>
           stop.participant === 'server' &&
           stop.breakpoint?.wasAnsweredWith(session, id) === true,
@@ -16225,7 +16575,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async resumeServerBreakpointInBrowser(
     session: vscode.DebugSession,
     body: DebugProtocol.StoppedEvent['body'],
-    stop: PreparedStop,
+    stop: ServerStopPlace,
   ): Promise<void> {
     this.participants.browser.expectedResumeRequests++
     // The run's own resume of a server stop's page pause: the stop the adapter reports next for this session is the run's.
@@ -16268,7 +16618,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.pageResumeEnded(stop) // 2 resumes under way become 1
    * ```
    */
-  private pageResumeEnded(stop: PreparedStop): void {
+  private pageResumeEnded(stop: ServerStopPlace): void {
     const ended = this.pageResumesUnderWay.indexOf(stop)
     if (ended >= 0) this.pageResumesUnderWay.splice(ended, 1)
   }
@@ -16284,7 +16634,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * throw this.pageResumeFailure(stop, new Error('Thread is not paused')) // 'The page paused at …, at the breakpoint of declared server stop app/lib/actions.ts:27, …. Codebook asked the debugger to resume the page, and the request failed: "Thread is not paused". Keep the declaration and start a new run.'
    * ```
    */
-  private pageResumeFailure(stop: PreparedStop, error: unknown): unknown {
+  private pageResumeFailure(stop: ServerStopPlace, error: unknown): unknown {
     const pause = this.pagePauseOf(stop)
     this.pageResumeEnded(stop)
     if (this.abort.signal.aborted) return error
@@ -16303,7 +16653,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * this.pagePauseOf(stop) // { declared: 'app/lib/actions.ts:27', place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 11:116' }
    * ```
    */
-  private pagePauseOf(stop: PreparedStop): PagePauseUnderResume {
+  private pagePauseOf(stop: ServerStopPlace): PagePauseUnderResume {
     const taken = this.pagePauseTakenUnderResume()
     return {
       declared: this.declaredAt(stop),
@@ -16313,7 +16663,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /** Gives {@link pagePauseOf} and {@link openPageResume} the page pause that is open and that {@link ownPagePauseUnderResume} took for a resume of the run's own, with the declared server stop it marked: the held one of a run that declares a browser stop, or the timed one of a run that declares none; `undefined` when no such pause is open, also while the page's own pause was not read. @example this.pagePauseTakenUnderResume()?.resumedByRun // the server stop declared at app/lib/actions.ts:27 */
   private pagePauseTakenUnderResume():
-    | { event: Protocol.Debugger.PausedEvent; resumedByRun: PreparedStop }
+    | { event: Protocol.Debugger.PausedEvent; resumedByRun: ServerStopPlace }
     | undefined {
     const taken = this.openPagePause()
     if (!taken?.resumedByRun) return undefined
@@ -16332,7 +16682,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private openPageResume():
-    { stop: PreparedStop; outcome: 'unanswered' | 'answered' } | undefined {
+    { stop: ServerStopPlace; outcome: 'unanswered' | 'answered' } | undefined {
     const unanswered = this.pageResumesUnderWay[0]
     if (unanswered) return { stop: unanswered, outcome: 'unanswered' }
     const answeredFor = this.pagePauseTakenUnderResume()?.resumedByRun

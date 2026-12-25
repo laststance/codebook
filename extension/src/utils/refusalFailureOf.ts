@@ -398,7 +398,7 @@ function restoredViteFailure(text: string): RefusalFailure | undefined {
 }
 
 /**
- * Restores the API seal failure of a Vite run (`VITE_SEAL_FAILED(api-seal:<reason>:<file>)`): its message, the API recovery and the reason, participant, file and side effects.
+ * Restores the seal failure of a Vite run's server stop, in the app's own API (`VITE_SEAL_FAILED(api-seal:<reason>:<file>)`) or in the dev server's process (`vite-server-seal:`): its message, its recovery and the reason, participant, file and side effects.
  *
  * Why it exists: the API seal is raised inside an event, so only its text survives to the service; plain `VITE_SEAL_FAILED: ` and the `lazy-import` variant are read elsewhere and stay as they were. Called by {@link restoredViteFailure}.
  * @param text - A run's failure reason.
@@ -414,7 +414,11 @@ function restoredViteApiSealFailure(text: string): RefusalFailure | undefined {
   return {
     code: 'VITE_SEAL_FAILED',
     message: text.slice(lead[0].length),
-    recoveryOverride: apiSealRecoveryOf('VITE_SEAL_FAILED', details.reason),
+    recoveryOverride: apiSealRecoveryOf(
+      'VITE_SEAL_FAILED',
+      details.reason,
+      details.participant,
+    ),
     libraryDetails: details,
   }
 }

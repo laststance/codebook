@@ -12,7 +12,7 @@ export type ViteModuleAddress = {
 }
 
 /**
- * Maps a declared stop file to the address the Vite dev server serves it at: the real path relative to the package root, POSIX separators, each segment URL-encoded, case preserved.
+ * Maps a declared stop file to the address the browser loads it at from the Vite dev server: the real path relative to the package root, POSIX separators, case preserved, and only the characters escaped that a browser escapes in a path. A route file such as `(app)/[id]/+page.svelte` keeps its spelling: Vite answers 404 for an escaped `+`, and the page announces the plain one.
  *
  * Why it exists: the sealer fetches exactly the module the browser will run for that file. Called by {@link readViteServedModule} for each declared stop.
  *
@@ -23,6 +23,7 @@ export type ViteModuleAddress = {
  * @throws When the real path lies outside the package root, inside `node_modules`, or has an extension Vite does not serve as JavaScript with an inline map; the message names the path.
  * @example
  * await viteModuleUrl('/repo', 'src/my file#1.tsx', 'http://127.0.0.1:3010') // => { url: 'http://127.0.0.1:3010/src/my%20file%231.tsx', … }
+ * await viteModuleUrl('/repo', 'src/routes/[id]/+page.svelte', 'http://127.0.0.1:3010') // => { url: 'http://127.0.0.1:3010/src/routes/[id]/+page.svelte', … }
  */
 export async function viteModuleUrl(
   packageRoot: string,
@@ -52,6 +53,10 @@ export async function viteModuleUrl(
     )
   return {
     realPath,
-    url: `${ownedOrigin}/${segments.map(encodeURIComponent).join('/')}`,
+    url: new URL(
+      // The URL parser escapes what a browser does; a character it would read as syntax is escaped first.
+      `/${segments.map((segment) => segment.replaceAll(/[%?#\\]/g, encodeURIComponent)).join('/')}`,
+      ownedOrigin,
+    ).href,
   }
 }

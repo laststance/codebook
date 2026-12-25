@@ -39,3 +39,18 @@ test('a raw value and its expanded form are both collected', async (context) => 
     'placeholder-base/path-suffix',
   ])
 })
+
+// Protects from: every "development" of a server's output and values reading `[masked]`, because the env file names the mode.
+test('the mode an env file names is no secret and is not collected', async (context) => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'api-env-'))
+  context.after(() => removeTestFolder(root))
+  await writeFile(
+    join(root, '.env'),
+    'NODE_ENV=development\nDB_PASSWORD=placeholder-db-value\n',
+  )
+  // Act
+  const values = await collectApiEnvFileValues([root])
+  // Assert
+  assert.deepEqual(values, ['placeholder-db-value'])
+})

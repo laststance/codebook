@@ -367,8 +367,8 @@ test('proxyPaths on expo-web-dev is refused with the vite-dev-only sentence', ()
   )
 })
 
-// Value: protects=D14 a server participant on vite-dev without apiServer names apiServer and API 1.38 as the way out; fails_when=the refusal stays the plain browser-only sentence; no_claim=the react-scripts-dev refusal
-test('participant server on vite-dev without apiServer names apiServer and API 1.38', () => {
+// Value: protects=a server stop on vite-dev without apiServer is a stop in code the dev server runs itself; fails_when=the schema refuses every server participant without apiServer; no_claim=the react-scripts-dev refusal
+test('participant server on vite-dev without apiServer is accepted as server code of the dev server', () => {
   // Arrange
   const input = configuration({
     apiServer: undefined,
@@ -379,10 +379,7 @@ test('participant server on vite-dev without apiServer names apiServer and API 1
   // Act
   const issues = issuesOf(input)
   // Assert
-  assert.equal(
-    issues,
-    'participant: adapter "vite-dev" supports browser stops only; participant "server" is declared at configuration.participant. To pause in the app\'s own Node API, declare apiServer (API 1.38).',
-  )
+  assert.equal(issues, 'accepted')
 })
 
 // Value: protects=D44 expo-web-dev keeps refusing an API folder nested in the app folder and equal folders; fails_when=the vite-dev folder rule leaks into expo-web-dev; no_claim=the vite-dev rule

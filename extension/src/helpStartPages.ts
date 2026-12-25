@@ -469,6 +469,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   viteLibrary: 'a Vite Example run on the checked-out library',
   vitePackageRoot: 'a Vite app below the repository root',
   viteRefusals: 'errors of a Vite start, each with its fix',
+  viteServerStops:
+    'server code that a Vite app runs in its dev server (a server function, a load function, an API route)',
   viteSupport: 'which code of a Vite app a stop can stand in',
   vocabulary: 'the words of this help',
   walkthrough: 'every call from the status to the saved replay',

@@ -9,6 +9,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.67 is additive: a server stop (`participant: "server"`, configuration version 3, `afterOperation` 1 or more) of a `vite-dev` run without `apiServer` pauses server code the Vite dev server runs in its own process (a server function, a form action, a load function, an API route, a module they call). Its pause carries `apiRequest`: attributed with `basis: "server-request"` when the code serves a request the page sent after the operation, known by a one-time header, else unattributed with `basis: "timing"`; its study is saved as format 30. An app whose server code runs elsewhere (Nitro's worker thread, workerd) is refused with `VITE_UNSUPPORTED` and `details.reason: "server-code-outside-vite"`; 1.66 and older refuse every such stop.
  * 1.66 is additive: `rust-test` and `rust-bin` accept `cargoFolder` (the folder below the repository root Cargo runs in), `features`, `allFeatures` and `noDefaultFeatures`, and `rust-bin` accepts `example` in place of `bin`; a stop may stand in a package of the repository that the chosen target compiles as a path dependency or through a `[patch]` in use, whatever Cargo workspace it belongs to; while Cargo builds, the `rustTest` or `rustBin` block of the run resource holds `buildState` (`Compiling 143 of 390`), and `rustBin.targetKind` reads `example` for a run of one. `RUST_TEST_SOURCE_REFUSED` and `RUST_BIN_SOURCE_REFUSED` add the reason `cargo-folder-invalid`, and `RUST_TEST_BUILD_FAILED` and `RUST_BIN_BUILD_FAILED` add `required-features` with `details.features`, the list to declare (Cargo judges the features; a binary's `required-features` were a reason of `RUST_BIN_SOURCE_REFUSED` before); `breakpoint-unbound` names in `details.stops[].package` a package Cargo did not compile; `outside-package` and a package that was not found name `details.cargoFolder` when the code belongs to another Cargo workspace of the repository. `RUST_BIN_FAILED` adds `cargo-folder-changed`: the folder Cargo runs in or a `Cargo.toml` changed while the learner was asked. Of the declared `args` of `rust-bin` and `node-script`, only a value whose flag's name or own shape says secret still reads `[masked]`; every other one now reads plainly in values, output and replays. It also changes a time limit: a Cargo build may take 20 minutes in all and is ended after 5 minutes in which Cargo wrote nothing (before: 180 s for a test, 300 s for a binary), `timeout` names which in `details.limit` with `details.buildState`, and a Rust run may take 30 minutes in all (before: 10).
  * 1.65 is additive: `codebook_explain_node_history` accepts `explainers`, the figures of the saved explanation: a list of records of the kinds `trace-table` and `carry`, whose formats stand in the bundled skill's `references/explainer-recorded.md`. A record names stops and facts and never a value; one refusal (`INVALID_REFERENCE`) names every place to correct and what the stop holds, and nothing is saved then. A save without the field keeps the figures the replay has, and `[]` takes them away. The answer's `explainers` say what each figure shows, and the `learning-material` resource gives the saved records. An older Codebook refuses the field, shows a replay that has figures without them and keeps its file `explainers.r<revision>.json`. A history's own page (`codebook://node-history/<studyId>`) gives in `figureDraft` a `trace-table` record of the inspected values that changed from stop to stop, without its words, and in `figureNote` what to do with it; both are left out when no inspected value changed.
  * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
@@ -310,6 +311,9 @@ export const EXPO_WEB_API_SERVER_MINIMUM_API = '1.37'
 
 /** The API that first accepts `apiServer` (with optional `proxyPaths`) in a version 3 `vite-dev` configuration. */
 export const VITE_API_SERVER_MINIMUM_API = '1.38'
+
+/** The API that first accepts a `participant: "server"` stop in a `vite-dev` run without `apiServer`: server code the Vite dev server runs in its own process (Cycle 0203). */
+export const VITE_SERVER_STOP_MINIMUM_API = '1.67'
 
 /** The API that first accepts the `wxt-build` adapter in a `chrome-extension` configuration (skill 1.0.81). */
 export const WXT_BUILD_MINIMUM_API = '1.32'
@@ -3639,6 +3643,8 @@ export const PAGE_NOT_DRAWN_STUDY_VERSION = 27
 export const REDACTED_CITATION_STUDY_VERSION = 28
 /** The format of a study saved from a version 3 configuration that declares `devServer` (API 1.63): it wins over every other format, because the sealed configuration holds a key an older strict reader rejects, and it keeps every field and rule of the format the same study takes without the key (formats 7 to 28, the redaction fields of format 28 included). The suffix `.study.v29.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const DEV_SERVER_STUDY_VERSION = 29
+/** The format of a study saved from a version 3 `vite-dev` configuration that declares a server stop and no `apiServer` (API 1.67, {@link declaresViteServerStop}): it wins over every other format, `devServer` (29) included, because an older strict reader refuses the stop, and it keeps every field and rule of the format the same study takes below it (formats 8 to 29), plus the `apiRequest` fact whose `basis` is `server-request`. The suffix `.study.v30.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const VITE_SERVER_STUDY_VERSION = 30
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -3669,7 +3675,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = DEV_SERVER_STUDY_VERSION
+export const READABLE_STUDY_VERSION = VITE_SERVER_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -3681,6 +3687,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: VITE_SERVER_STUDY_VERSION,
+    format: 'v30',
+    archiveSuffix: '.study.v30.json',
+    metadataSuffix: '.study.meta.v30.json',
+  },
   {
     version: DEV_SERVER_STUDY_VERSION,
     format: 'v29',
@@ -5419,6 +5431,32 @@ export const VITE_LAUNCHER_MESSAGES = {
   /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and changed 1-based specifier line numbers. */
   moduleTransformEvidenceResult: 'vite-module-transform-evidence-result',
 } as const
+
+/**
+ * The tools that run an app's server code outside the Vite process, by the prefix of the names of their Vite plugins: what the refusal of a server stop calls them and where their code runs.
+ * One line per tool; an environment Vite cannot run itself is refused without a line too, by the environment's name alone ({@link viteServerCodeRefusal}).
+ */
+export const VITE_FOREIGN_SERVER_RUNTIMES = [
+  { pluginPrefix: 'nitro:', name: 'Nitro', place: 'a worker thread' },
+  {
+    pluginPrefix: 'vite-plugin-cloudflare',
+    name: 'the Cloudflare plugin',
+    place: 'workerd, the Cloudflare Workers runtime',
+  },
+] as const
+
+/** The most dependencies a refusal names before it counts the others ({@link missingDependencySentenceOf}). */
+export const MISSING_DEPENDENCIES_NAMED_LIMIT = 3
+/** The field Codebook's launcher adds to the inline map of a server module: the lines the module runner puts before the module and the module's own line count ({@link proveServerSourceMaps}). Source map readers ignore a field that starts with `x_`. */
+export const VITE_MAP_PROOF_FIELD = 'x_codebook'
+/** The request header that carries the one-time stamp of a page's request to the Vite dev server, in a run with a server stop ({@link PageRequestStamps}); the launcher takes it off before the app handles the request. */
+export const VITE_REQUEST_STAMP_HEADER = 'x-codebook-request'
+
+/** The global function the Vite launcher adds to its process in a run with a server stop ({@link ViteRequestTracker}): it answers the stamp of the page's request the calling code serves. */
+export const VITE_SERVER_REQUEST_READER = '__codebookViteRequest'
+
+/** The route pattern that takes every request of the page, for a server stop of a `vite-dev` run: such a stop is matched by the request its code serves, not by a route of its file. */
+export const VITE_SERVER_ANY_ROUTE = '/[[...path]]'
 
 /** Plain JavaScript extensions eligible for launcher-verified `vite:import-analysis` specifier-rewrite sealing when served directly from disk without transpilation. */
 export const VITE_RAW_JS_EXTENSIONS: readonly string[] = ['.js', '.mjs', '.cjs']

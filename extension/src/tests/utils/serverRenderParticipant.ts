@@ -97,8 +97,8 @@ export interface ServerHit {
   scriptId?: string
   /** The generated place of the pause (zero-based); default 0:0, which the harness's default map sends to source 1:1. */
   generated?: { line: number; column: number }
-  /** The source line and column the DAP stack frame reports (one-based); default 1:1. */
-  source?: { line: number; column: number }
+  /** The source line and column the DAP stack frame reports (one-based); default 1:1. `path` names its file; default the file of the first armed stop. */
+  source?: { line: number; column: number; path?: string }
   /** What the work store answers on this frame; default the participant's default route. */
   route?: ServerRouteAnswer
   /**
@@ -192,7 +192,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   /** The scripts whose next text read fails, as a transient `Debugger.getScriptSource` error does. */
   const failingScriptReads = new Map<string, string | undefined>()
   const routes = new Map<number, ServerRouteAnswer>()
-  const frames = new Map<number, { line: number; column: number }>()
+  const frames = new Map<number, NonNullable<ServerHit['source']>>()
   /** The hits that stand in the module's own top-level code (`stack: 'evaluation'`); their top frame answers the module-evaluation scope chain. */
   const evaluationHits = new Set<number>()
   /** The hits that stand in a route handler (`stack: 'route-handler'`), with the handler frame's name; their top frame answers E1's recorded scope chain. */
@@ -235,6 +235,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     | { kind: 'hold'; released: Promise<void> }
     | { kind: 'hold-answer'; released: Promise<void> }
     | { kind: 'no-events' }
+    | { kind: 'late-resumed' }
     | undefined
   let breakpointsAcknowledged = 0
   let closed = false
@@ -290,7 +291,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
             {
               id: currentHit,
               name: routeHandlerHits.get(currentHit) ?? frameName,
-              source: { path: pausedFramePath() },
+              source: { path: frame.path ?? pausedFramePath() },
               line: frame.line,
               column: frame.column,
             },
@@ -476,7 +477,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
         event: 'continued',
         body: { threadId: 1 },
       })
-      listeners.get('Debugger.resumed')?.({})
+      if (behavior?.kind !== 'late-resumed')
+        listeners.get('Debugger.resumed')?.({})
     }
     // The process runs on while the adapter's answer is still on its way.
     if (behavior?.kind === 'hold-answer') await behavior.released
@@ -1060,7 +1062,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       .events.filter((event) => event.type === 'breakpoint.registered').length
 
   /** Sends the breakpoint registrations the editor holds for the sealed source to the server session, as the adapter acknowledges them (pending until the pause). */
-  const acknowledgeBreakpoints = (removedPath?: string): void => {
+  const acknowledgeBreakpoints = (changedPath?: string): void => {
     const run = parts.run()
     const verifiedLines = verifiedRegistrationLines
     const selected = parts.breakpoints
@@ -1070,8 +1072,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       seq: requestSequence,
       command: 'setBreakpoints',
       arguments: {
-        // A removal names the file of the breakpoint just removed, even when a later stop of another file is already armed.
-        source: { path: removedPath ?? pausedFramePath() },
+        // The file of the breakpoint just added or removed, even when a stop of another file is already armed.
+        source: { path: changedPath ?? pausedFramePath() },
         breakpoints: selected.map((breakpoint) => ({
           line: breakpoint.location.range.start.line + 1,
           column: breakpoint.location.range.start.character + 1,
@@ -1271,6 +1273,10 @@ export function createServerParticipant(parts: ServerParticipantParts) {
         release = resolve
       })
       return release
+    },
+    /** Leaves the inspector's `Debugger.resumed` of the next resume out, as when that channel is behind the adapter's; {@link emitResumed} sends it later. */
+    delayNextInspectorResume(): void {
+      continueBehavior = { kind: 'late-resumed' }
     },
     /** Makes the adapter answer the next resume without sending `continued` or `Debugger.resumed`, as a resume that did not happen. */
     answerNextContinueWithoutEvents(): void {

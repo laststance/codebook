@@ -198,6 +198,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'viteRefusals',
     'vitePackageRoot',
     'viteApiServer',
+    'viteServerStops',
     'viteLibrary',
     'reactScriptsQuickStart',
     'staticPageQuickStart',

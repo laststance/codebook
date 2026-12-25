@@ -535,6 +535,8 @@ type ServerRenderFailure = {
     route: string
     resumedHits: { reason: string; count: number }[]
   }
+  /** Set only for a stop in the Vite dev server's own process (API 1.67) that no request of the page reached: the hits the run resumed by reason. */
+  viteServer?: { resumedHits: { reason: string; count: number }[] }
   /** Set only for an API server stop (API 1.44): what the run measured of the API process when the deadline ran out (`details.apiProcess`). */
   apiProcess?: ApiProcessState
   /** Set only for a Pages run: what the failure adds there (`details.router`, `resumedHits`, `attributionMode`, `nextVersion`). */

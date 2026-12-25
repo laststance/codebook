@@ -31,6 +31,7 @@ export function describeServerRenderFailureDetails(
       pages,
       routeHandler,
       apiRoute,
+      viteServer,
       apiProcess,
     } = failure.serverRender
     return {
@@ -60,6 +61,8 @@ export function describeServerRenderFailureDetails(
             resumedHits: apiRoute.resumedHits,
           }
         : {}),
+      // A stop in the Vite dev server's process names no route, only the hits the run resumed.
+      ...viteServer,
       // An API server stop names what the run measured of the API process at the deadline (API 1.44).
       ...(apiProcess ? { apiProcess } : {}),
       // A Pages run says so, which hits of the stop it resumed, how hits are attributed and the Next version.

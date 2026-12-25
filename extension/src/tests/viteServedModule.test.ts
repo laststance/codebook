@@ -10,6 +10,7 @@ import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
 import { isViteScriptOfModule } from '../utils/isViteScriptOfModule'
+import { isViteServedCopyOfSource } from '../utils/isViteServedCopyOfSource'
 import { readViteServedModule } from '../utils/readViteServedModule'
 import { viteModuleUrl } from '../utils/viteModuleUrl'
 
@@ -296,7 +297,8 @@ test('refuses a body over the JavaScript byte limit', async (context) => {
   assert.match(error.message, /exceeds 8388608 bytes/)
 })
 
-test('maps stop files to served addresses with encoding, case and Windows-style input', async (context) => {
+// Protects from: a stop in a SvelteKit route file that cannot be sealed, because Vite answers 404 for an escaped "+", and one in a file such as [id].tsx whose module the page announces under another spelling.
+test('maps stop files to the addresses a browser loads them at, with case and Windows-style input', async (context) => {
   // Arrange
   const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-url-')))
   context.after(() => removeTestFolder(root))
@@ -306,9 +308,10 @@ test('maps stop files to served addresses with encoding, case and Windows-style 
     'src/q?x.ts',
     'src/日本語.ts',
     'src/[id].tsx',
+    'src/(app)/+page.svelte',
     'src/CamelCase.ts',
   ]
-  await mkdir(join(root, 'src'), { recursive: true })
+  await mkdir(join(root, 'src/(app)'), { recursive: true })
   for (const name of names) await writeFile(join(root, name), '')
   // Act
   const urls = await Promise.all(
@@ -323,7 +326,8 @@ test('maps stop files to served addresses with encoding, case and Windows-style 
     'http://127.0.0.1:3010/src/a%23b.ts',
     'http://127.0.0.1:3010/src/q%3Fx.ts',
     'http://127.0.0.1:3010/src/%E6%97%A5%E6%9C%AC%E8%AA%9E.ts',
-    'http://127.0.0.1:3010/src/%5Bid%5D.tsx',
+    'http://127.0.0.1:3010/src/[id].tsx',
+    'http://127.0.0.1:3010/src/(app)/+page.svelte',
     'http://127.0.0.1:3010/src/CamelCase.ts',
     'http://127.0.0.1:3010/src/CamelCase.ts',
   ])
@@ -566,4 +570,35 @@ test('refuses a map that retains no source text instead of substituting the file
     /carries no source text for the stop's file/,
   )
   assert.match(nullRefusal.message, /src\/theme\.ts/)
+})
+
+// Protects from: the breakpoint of a server stop pausing the page, in a file with a server function that the page loads too, and failing the run as an unexpected stop.
+test("a page script counts as the served copy of a file by the file's own address or its address outside the app", () => {
+  // Arrange
+  const paths = {
+    inApp: 'src/routes/[id].tsx',
+    inRepository: 'apps/web/src/routes/[id].tsx',
+  }
+  const shared = { inApp: undefined, inRepository: 'packages/db/src/notes.ts' }
+  // Act
+  const answers = [
+    isViteServedCopyOfSource(
+      'http://localhost:5173/src/routes/[id].tsx?t=1',
+      paths,
+    ),
+    isViteServedCopyOfSource(
+      'http://localhost:5173/src/routes/%5Bid%5D.tsx',
+      paths,
+    ),
+    isViteServedCopyOfSource(
+      'http://localhost:5173/@fs/repo/packages/db/src/notes.ts',
+      shared,
+    ),
+    isViteServedCopyOfSource('http://localhost:5173/src/routes/new.tsx', paths),
+    isViteServedCopyOfSource(undefined, paths),
+    // A script inside the page's own document is no copy of a file outside the app.
+    isViteServedCopyOfSource('http://localhost:5173/', shared),
+  ]
+  // Assert
+  assert.deepEqual(answers, [true, true, true, false, false, false])
 })

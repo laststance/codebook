@@ -445,7 +445,7 @@ test('route, proxyPath and watched are refused in format 19', () => {
       configurationHash: sha256(JSON.stringify(configuration)),
     }
   }
-  const plain: ApiRequestFact = {
+  const plain: Extract<ApiRequestFact, { state: 'attributed' }> = {
     state: 'attributed',
     method: 'GET',
     path: '/api/items',
@@ -456,7 +456,7 @@ test('route, proxyPath and watched are refused in format 19', () => {
   // Act
   const results = [
     refusalOf(expoStudy(plain)),
-    refusalOf(expoStudy({ ...plain, route: 'api-origin' })),
+    refusalOf(expoStudy({ ...plain, route: 'api-origin' as const })),
     refusalOf(expoStudy(PROXIED)),
     refusalOf(expoStudy(UNATTRIBUTED)),
   ]
@@ -508,11 +508,11 @@ test('Codebook 0.2.101 lists a .study.v20.json archive as saved by a newer Codeb
     metadataSuffix: '.study.meta.v20.json',
   })
   assert.equal(VITE_API_SERVER_STUDY_VERSION, 20)
-  assert.equal(READABLE_STUDY_VERSION, 29)
+  assert.equal(READABLE_STUDY_VERSION, 30)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 20 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 30 }),
-    /saved in format 30 by a newer Codebook; this Codebook reads formats up to 29/,
+    () => assertReadableStudyFormat({ version: 31 }),
+    /saved in format 31 by a newer Codebook; this Codebook reads formats up to 30/,
   )
   assert.deepEqual({ ...archive }, { id: 'a_b', version: 20 })
   assert.equal(sidecar, undefined)

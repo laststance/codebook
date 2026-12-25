@@ -21,7 +21,13 @@ type PauseNameInput = {
   /**
    * The page request an API server pause was tied to (format 19): present on every pause of the app's own API; `method`, `path` (no query) and `operation` are set only when exactly one request was attributed, an unattributed pause carries an empty object.
    */
-  apiRequest?: { method?: string; path?: string; operation?: number }
+  apiRequest?: {
+    method?: string
+    path?: string
+    operation?: number
+    /** `server-request` for a pause in the Vite dev server's own process (format 30), which is no API of the app's own; `timing` for one there that no request of the page could be tied to. */
+    basis?: string
+  }
   /** 1-based operation the pause was observed after; absent or 0 for the entry load. */
   operationIndex?: number
   /** Repository path of the paused source file. */
@@ -34,7 +40,7 @@ type PauseNameInput = {
 export type PauseNameParts = {
   /** `Page load`, `Preparation` or `After operation <k>`; absent for a server action that follows no operation. */
   state?: string
-  /** `Server render`, `Server action` or `API handler <method> <path>`. */
+  /** `Server render`, `Server action`, `API handler <method> <path>` or `Server code <method> <path>`. */
   kind:
     | 'Server render'
     | 'Module evaluation'
@@ -43,9 +49,11 @@ export type PauseNameParts = {
     | `API route ${string}`
     | 'API handler'
     | `API handler ${string}`
+    | 'Server code'
+    | `Server code ${string}`
   path: string
   line: number
-  /** `route not confirmed` for an `unconfirmed` attribution; never colour alone. */
+  /** `route not confirmed` for an `unconfirmed` attribution, `matched by time only` for server code of a Vite app that no request could be tied to; never colour alone. */
   attribution?: string
   /** 1-based position in the set's declared order, present only when it differs from the order the run paused them. */
   declared?: number
@@ -54,6 +62,8 @@ export type PauseNameParts = {
 }
 
 const ROUTE_NOT_CONFIRMED = 'route not confirmed'
+/** The words of a pause in the Vite dev server's process that no request of the page could be tied to. */
+const KNOWN_BY_TIME = 'matched by time only'
 
 /**
  * Joins the pieces of a pause name into its one-string form, with the declared-order note when the pause has one.
@@ -75,6 +85,23 @@ export function joinPauseName(parts: Omit<PauseNameParts, 'text'>): string {
 }
 
 /**
+ * Picks the kind word of a pause that carries a page request: the app's own API (format 19), or code the Vite dev server runs in its own process (format 30), which is never named as the app's API.
+ * Called by {@link kindOfPause}.
+ * @example
+ * kindOfRequestPause({ method: 'POST', path: '/api/notes', basis: 'server-request' }) // => 'Server code POST /api/notes'
+ * kindOfRequestPause({}) // => 'API handler'
+ */
+function kindOfRequestPause(
+  apiRequest: NonNullable<PauseNameInput['apiRequest']>,
+): PauseNameParts['kind'] {
+  const { basis, method, path } = apiRequest
+  if (basis === 'timing') return 'Server code'
+  const request = [method, path].filter(Boolean).join(' ')
+  if (basis === 'server-request') return `Server code ${request}`
+  return request ? `API handler ${request}` : 'API handler'
+}
+
+/**
  * Picks the kind word of a server pause: a module-evaluation pause reads `Module evaluation` in place of `Server render`, because the code that ran is a module's top level, not the render.
  * Called by {@link describePauseName}.
  * @param execution - The pause's server execution.
@@ -89,14 +116,11 @@ function kindOfPause(
   execution: 'server-render' | 'server-action' | 'route-handler' | 'api-route',
   input: PauseNameInput,
 ): PauseNameParts['kind'] {
-  // An API server pause (format 19) is named by the request it was tied to, or plainly `API handler` when none was: never `Server action`.
-  if (execution === 'server-action' && input.apiRequest) {
-    const request = [input.apiRequest.method, input.apiRequest.path]
-      .filter(Boolean)
-      .join(' ')
-    return request ? `API handler ${request}` : 'API handler'
-  }
-  if (execution === 'server-action') return 'Server action'
+  // A pause that carries a request is named by it, or plainly when none was tied to it: never `Server action`.
+  if (execution === 'server-action')
+    return input.apiRequest
+      ? kindOfRequestPause(input.apiRequest)
+      : 'Server action'
   // A route handler is named by its request, never as a render: `Route handler POST /api/todos`.
   if (execution === 'route-handler')
     return `Route handler ${[input.routeHandler?.method, input.routeHandler?.route].filter(Boolean).join(' ')}`
@@ -129,6 +153,12 @@ function stateOfPause(
   return input.attribution === 'preparation' ? 'Preparation' : 'Page load'
 }
 
+/** Words what a pause's name does not claim; `undefined` when its attribution is plain. @example attributionWordsOf({ attribution: 'unconfirmed', path: 'a.ts', line: 1 }) // => 'route not confirmed' */
+function attributionWordsOf(input: PauseNameInput): string | undefined {
+  if (input.attribution === 'unconfirmed') return ROUTE_NOT_CONFIRMED
+  return input.apiRequest?.basis === 'timing' ? KNOWN_BY_TIME : undefined
+}
+
 /**
  * Words one server pause for the replay's selected-stop label, its Observed moments and their accessible names (task 3a).
  * Called by {@link projectPauseNames} for every observation of a saved study; a browser pause keeps today's name and gets none here.
@@ -158,8 +188,7 @@ export function describePauseName(
   if (execution === 'browser') return undefined
   const kind = kindOfPause(execution, input)
   const state = stateOfPause(execution, input)
-  const attribution =
-    input.attribution === 'unconfirmed' ? ROUTE_NOT_CONFIRMED : undefined
+  const attribution = attributionWordsOf(input)
   const parts = {
     ...(state && { state }),
     kind,

@@ -1,6 +1,9 @@
 import { realpath } from 'node:fs/promises'
+import type { Server } from 'node:http'
+import { open as openInspector } from 'node:inspector'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
 
 import {
   VITE_DEFAULT_PORT,
@@ -13,11 +16,16 @@ import {
   VITE_MASKED_VALUE_MIN_CHARS,
   VITE_MODE_ENV_NAMES,
 } from './constants'
+import { V8_BASELINE_TIER_OFF_FLAG } from './runtimeSupport/constants'
+import { describeViteServerRuntime } from './utils/describeViteServerRuntime'
 import { findViteConfigFileName } from './utils/findViteConfigFileName'
 import { hasOwnHmrListener } from './utils/hasOwnHmrListener'
+import { isMissingModuleError } from './utils/isMissingModuleError'
 import { isViteLauncherCommand } from './utils/isViteLauncherCommand'
 import { isViteLauncherLibraryOptions } from './utils/isViteLauncherLibraryOptions'
 import { maskKnownValues } from './utils/maskKnownValues'
+import { proveServerSourceMaps } from './utils/proveServerSourceMaps'
+import { ViteRequestTracker } from './utils/viteRequestTracker'
 import {
   createViteTransformObserver,
   type ViteObservedModuleGraph,
@@ -56,6 +64,7 @@ type ViteServer = {
     envPrefix?: string | string[]
     configFile?: string
     appType?: string
+    plugins: readonly { name: string }[]
     server: {
       port?: number
       host?: string | boolean
@@ -69,7 +78,7 @@ type ViteServer = {
   listen(): Promise<unknown>
   printUrls(): void
   close(): Promise<void>
-  httpServer: { address(): unknown } | null
+  httpServer: Pick<Server, 'address' | 'emit'> | null
   /** Vite 6+ environments; the client one owns the dependency optimizer and module graph. */
   environments?: {
     client?: {
@@ -89,6 +98,7 @@ type ViteModule = {
     prefixes: string,
   ): Record<string, string>
   searchForWorkspaceRoot(current: string): string
+  isRunnableDevEnvironment?: (environment: unknown) => boolean
 }
 
 /**
@@ -182,14 +192,14 @@ function envPrefixesOf(config?: ViteServer['config']): string[] {
 }
 
 /**
- * Chooses the error line a failure report carries: the masked first line, or none when the config failed before it resolved.
+ * Chooses the error line a failure report carries: the masked first line, or none when the config failed before it resolved, with one bit of the error: whether a module is missing ({@link isMissingModuleError}).
  *
  * Why it exists: the config's `envDir` (also one set by an imported base config or a plugin) is unknown before the config resolves, and learning it would mean evaluating the failed config, so quoting the line could print a value of that folder. Called by {@link run} when it reports a failure.
  *
  * @param failure - The error that ended the launch.
  * @param envValues - The env-file values loaded so far.
  * @param configUnresolved - Whether the config had not resolved when the failure happened.
- * @returns The `firstLine` field of the report: the masked line, or the sentence that says why it is withheld.
+ * @returns The `firstLine` field of the report: the masked line, or the sentence that says why it is withheld, with `isModuleMissing` when the error is about a missing module.
  * @example
  * quotedErrorLine(new Error('boom'), [], false) // => { firstLine: 'boom' }
  */
@@ -197,8 +207,12 @@ function quotedErrorLine(
   failure: Error,
   envValues: readonly string[],
   configUnresolved: boolean,
-): { firstLine: string } {
-  if (configUnresolved) return { firstLine: VITE_ERROR_LINE_WITHHELD_SENTENCE }
+): { firstLine: string; isModuleMissing?: true } {
+  if (configUnresolved)
+    return {
+      firstLine: VITE_ERROR_LINE_WITHHELD_SENTENCE,
+      ...(isMissingModuleError(failure) ? { isModuleMissing: true } : {}),
+    }
   // The line is masked before it is cut: a value that crosses the cut would leave a fragment the extension's exact-value mask cannot match. A value that is a URL is masked in the URL parser's spelling too, as the extension's mask does.
   return {
     firstLine: maskKnownValues(
@@ -479,6 +493,15 @@ async function exchangeFactsAndAwaitCommand(
           ),
         }
       : {}),
+    ...(options.inspectServer
+      ? {
+          serverRuntime: describeViteServerRuntime(
+            server.environments ?? {},
+            config.plugins.map(({ name }) => name),
+            vite.isRunnableDevEnvironment,
+          ),
+        }
+      : {}),
     facts: {
       viteVersion: readRuntimeViteVersion(vite),
       root: config.root,
@@ -507,6 +530,21 @@ async function exchangeFactsAndAwaitCommand(
   )
   await factsSent
   return reply
+}
+
+/**
+ * Lets the extension's debugger into the process that runs the app's server code, before the server takes its first request.
+ *
+ * Why it exists: a run with a server stop attaches to this very process and asks a paused frame which request it serves. Called by {@link handleFactsCommand} once the extension accepted the settings, so a refused run opens no inspector. The inspector is opened here, not by a flag of the process, so no worker or child of the app inherits it.
+ * @param server - The created dev server.
+ * @param tracker - Names the request the server's code serves.
+ * @example
+ * admitDebugger(server, tracker) // prints Node's "Debugger listening on ws://127.0.0.1:…" line, which the extension reads
+ */
+function admitDebugger(server: ViteServer, tracker: ViteRequestTracker): void {
+  if (server.httpServer) tracker.track(server.httpServer)
+  proveServerSourceMaps(server.environments ?? {})
+  openInspector(0, VITE_LOOPBACK_HOST)
 }
 
 /** Starts listening, attaches post-listen IPC command handlers, and announces the bound port. */
@@ -540,6 +578,12 @@ async function startListeningAndServe(
   })
 }
 
+/** Names the kind of an error of a config that never resolved by the language's own class: a name the project's code gave the error may hold a value too. @example builtInNameOf(new TypeError('x')) // => 'TypeError' */
+function builtInNameOf(error: Error): string {
+  const kinds = [TypeError, SyntaxError, ReferenceError, RangeError]
+  return kinds.find((kind) => error instanceof kind)?.name ?? 'Error'
+}
+
 /** Sends the masked failure report, closes any active Vite server idempotently, and exits non-zero. */
 async function reportFailureAndExit(
   error: unknown,
@@ -564,7 +608,7 @@ async function reportFailureAndExit(
   await send({
     type: VITE_LAUNCHER_MESSAGES.failed,
     phase,
-    errorName: failure.name,
+    errorName: configUnresolved ? builtInNameOf(failure) : failure.name,
     ...quoted,
     configFile: failedConfigFile(configFile, configUnresolved, options),
     envValues,
@@ -604,6 +648,7 @@ async function handleFactsCommand(
   shutdown: ReturnType<typeof createShutdownController>,
   send: (report: ViteLauncherReport) => Promise<void>,
   onListen: () => void,
+  tracker: ViteRequestTracker | undefined,
 ): Promise<void> {
   // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
   if (
@@ -615,7 +660,21 @@ async function handleFactsCommand(
     return
   }
   onListen()
+  if (tracker) admitDebugger(server, tracker)
   await startListeningAndServe(server, observer, shutdown, send)
+}
+
+/**
+ * Makes the process ready to be debugged, for a run with a server stop: V8's baseline tier skips a confirmed breakpoint in a hot callback (Node 24), so it is turned off, and Node's requests are followed. Called by {@link run} before any code of the app runs.
+ * @returns The request tracker; `undefined` for a run of page stops only, whose process stays as it was.
+ * @example const requestTracker = trackerOfInspectedServer(options)
+ */
+function trackerOfInspectedServer(
+  options: ViteLauncherOptions,
+): ViteRequestTracker | undefined {
+  if (!options.inspectServer) return undefined
+  setFlagsFromString(V8_BASELINE_TIER_OFF_FLAG)
+  return new ViteRequestTracker()
 }
 
 async function run(): Promise<void> {
@@ -625,6 +684,7 @@ async function run(): Promise<void> {
   )
   const send = sendLauncherReport
   const options: ViteLauncherOptions = JSON.parse(process.argv[2] ?? '{}')
+  const requestTracker = trackerOfInspectedServer(options)
   let phase: ViteLauncherPhase = 'import'
   let configFile: string | undefined
   let viteModule: ViteModule | undefined
@@ -659,9 +719,17 @@ async function run(): Promise<void> {
       configFile,
       send,
     )
-    await handleFactsCommand(command, server, observer, shutdown, send, () => {
-      phase = 'listen'
-    })
+    await handleFactsCommand(
+      command,
+      server,
+      observer,
+      shutdown,
+      send,
+      () => {
+        phase = 'listen'
+      },
+      requestTracker,
+    )
   } catch (error) {
     if (await exitIfShutdownRequested(shutdown)) return
     await reportFailureAndExit(

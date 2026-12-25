@@ -47,6 +47,7 @@ import {
   REACT_SCRIPTS_STUDY_VERSION,
   VITE_LIBRARY_STUDY_VERSION,
   VITE_PACKAGE_ROOT_STUDY_VERSION,
+  VITE_SERVER_STUDY_VERSION,
   SERVER_RENDER_STUDY_VERSION,
   REPOSITORY_OPERATION_LIMIT,
   MAX_UI_TEXT_CHARS,
@@ -204,7 +205,8 @@ const apiRequestFactSchema = z.union([
     method: requestMethodSchema,
     path: requestPathSchema,
     operation: z.number().int().min(1).max(REPOSITORY_OPERATION_LIMIT),
-    basis: z.literal('time-window'),
+    // `time-window`: matched by time (an `apiServer` run); `server-request`: read inside the Vite dev server's process (format 30). Which format admits which is checked by `assertObservationFormatFields`.
+    basis: z.enum(['time-window', 'server-request']),
     sentence: z.string().min(1).max(MAX_UI_TEXT_CHARS),
     // Proxy-aware (`vite-dev`) runs only; which format admits them is checked by `assertObservationFormatFields`.
     route: apiRequestRouteSchema.optional(),
@@ -215,6 +217,8 @@ const apiRequestFactSchema = z.union([
       state: z.literal('unattributed'),
       reason: z.enum(['none', 'several']),
       count: z.number().int().nonnegative().max(API_REQUEST_COUNT_LIMIT),
+      // Format 30 only: the pause in the Vite dev server's process is known by its time alone. `assertObservationFormatFields` checks where it stands.
+      basis: z.literal('timing').optional(),
       sentence: z.string().min(1).max(MAX_UI_TEXT_CHARS),
       watched: apiRequestWatchedSchema.optional(),
     })
@@ -329,7 +333,7 @@ export const configuredObservationSchema = z.strictObject({
     .enum(['entry-load', 'after-operation', 'unconfirmed', 'preparation'])
     .optional(),
   scope: z.literal('module').optional(),
-  // Format 19 only (checked by assertObservationFormatFields): on every server observation of an `expo-web-dev` run that declared `apiServer`, the page request the API pause was tied to, or why none was.
+  // Formats 19, 20 and 30 only (checked by assertObservationFormatFields): on every server observation of a run that declared `apiServer`, the page request the API pause was tied to, or why none was; on every server observation of a run with a stop in the Vite dev server's process, the page request that code served.
   apiRequest: apiRequestFactSchema.optional(),
   // Format 26 only (checked by assertObservationFormatFields): the requests Codebook observed the page send to the application at this pause, as the pause carried them.
   pageRequests: pageRequestsFactSchema.optional(),
@@ -450,6 +454,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(PAGE_NOT_DRAWN_STUDY_VERSION),
     z.literal(REDACTED_CITATION_STUDY_VERSION),
     z.literal(DEV_SERVER_STUDY_VERSION),
+    z.literal(VITE_SERVER_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,

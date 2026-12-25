@@ -30,6 +30,19 @@ export type RenderRunMessageInput = {
 }
 
 /**
+ * Words a pause in the app's own API or in the Vite dev server's process: its request's sentence, and what continuing does.
+ * Called by {@link describeRenderRunMessage}. Only an attributed pause is known to hold the page's request; another one may not.
+ * @example requestPauseMessageOf(fact) // => '… The paused API handler holds the page's request; continue to let it answer, or stop it with codebook_stop.'
+ */
+function requestPauseMessageOf(fact: ApiRequestFact): string {
+  const isViteServerCode =
+    fact.basis === 'server-request' || fact.basis === 'timing'
+  if (fact.state === 'attributed')
+    return `${fact.sentence} The paused ${isViteServerCode ? 'server code' : 'API handler'} holds the page's request; continue to let it answer, or stop it with codebook_stop.`
+  return `${fact.sentence} Continue to let the ${isViteServerCode ? 'server code' : 'handler'} run on, or stop it with codebook_stop.`
+}
+
+/**
  * Words the run resource's message for a server render in progress (task 3a).
  * Called by {@link ConfiguredBrowserRun.view} so that the run resource, read by status, tells the chat what the render waits for.
  * @param input - The render's state.
@@ -46,11 +59,7 @@ export type RenderRunMessageInput = {
 export function describeRenderRunMessage(
   input: RenderRunMessageInput,
 ): string | undefined {
-  if (input.apiRequest)
-    // Only an attributed pause is known to hold the page's request; an unattributed one may not.
-    return input.apiRequest.state === 'attributed'
-      ? `${input.apiRequest.sentence} The paused API handler holds the page's request; continue to let it answer, or stop it with codebook_stop.`
-      : `${input.apiRequest.sentence} Continue to let the handler run on, or stop it with codebook_stop.`
+  if (input.apiRequest) return requestPauseMessageOf(input.apiRequest)
   if (input.apiRoute) {
     const { operationIndex, ...apiRoute } = input.apiRoute
     return `${describeApiRoutePauseMessage({ apiRoute, operationIndex })}. The page's request waits for the handler; continue to let it answer, or stop it with codebook_stop.`

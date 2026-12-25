@@ -38,5 +38,5 @@ export const apiServerDeclarationSchema = z
   })
   .superRefine(addNodeLoaderIssue)
   .describe(
-    `Optional (API ${EXPO_WEB_API_SERVER_MINIMUM_API} under expo-web-dev, ${VITE_API_SERVER_MINIMUM_API} under vite-dev). The app's own Node API server in the same repository: Codebook starts it beside the dev server (node with an inspector and the repository's own tsx, setting no variable), attaches the server participant to it and pauses server stops during the page's request. Without it participant "server" is refused.`,
+    `Optional (API ${EXPO_WEB_API_SERVER_MINIMUM_API} under expo-web-dev, ${VITE_API_SERVER_MINIMUM_API} under vite-dev). The app's own Node API server in the same repository: Codebook starts it beside the dev server (node with an inspector and the repository's own tsx, setting no variable), attaches the server participant to it and pauses server stops during the page's request. Without it participant "server" is refused under expo-web-dev; under vite-dev it then names server code the Vite dev server runs itself.`,
   )

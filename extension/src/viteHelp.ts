@@ -23,6 +23,7 @@ import {
   VITE_PACKAGE_ROOT_MINIMUM_API,
   VITE_PACKAGE_ROOT_MINIMUM_EXTENSION,
   VITE_PLUS_MINIMUM_API,
+  VITE_SERVER_STOP_MINIMUM_API,
   VITE_SFC_STOP_MINIMUM_API,
   VITE_STOP_EXTENSIONS,
   VITE_SUPPORTED_MAJORS,
@@ -38,6 +39,7 @@ import {
   viteHelpAnchor,
   viteRecoveryOf,
 } from './viteRefusals'
+import { viteServerStopsHelp } from './viteServerHelp'
 
 /**
  * A minimal valid `vite-dev` configuration, generic on purpose: every identity and hash is a placeholder the agent replaces with the value the step named in {@link VITE_QUICK_START_COPY_FROM} returned.
@@ -402,7 +404,7 @@ function vitePackageRoot() {
     studies: `A nested Vite run is saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with packageRoot in its configuration; recorded sources and book citations stay repository-relative. A root Vite run keeps the format it takes today. Codebook 0.2.77.0 lists a format 10 study as saved by a newer Codebook; update Codebook to open it. Format 10 replays from recorded evidence, also after the app's folder is removed.`,
     limits: [
       "Codebook starts the app's own Vite from its folder and reads its dev script without running it (the same dev script forms as a root app, including vp dev for vite-plus since API 1.58). Vite resolves as Node would from the app's folder: the nearest node_modules/vite or node_modules/vite-plus (preferring vite-plus for vp dev) from packageRoot up to the repository root, never above it, whose real path is inside the repository (a pnpm link and a hoisted install inside the repository qualify; Yarn PnP and NODE_PATH count as not installed).",
-      `Stops must lie in the app's own files or, since API 1.21, in the checked-out source of a workspace library the app reaches through links inside the repository (see libraryStops); a stop in any other file outside the app is refused with VITE_SEAL_FAILED (outside-package). Browser stops only, and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
+      `Stops must lie in the app's own files or, since API 1.21, in the checked-out source of a workspace library the app reaches through links inside the repository (see libraryStops); a stop in any other file outside the app is refused with VITE_SEAL_FAILED (outside-package). A stop in server code the Vite dev server runs may lie anywhere in the repository (API ${VITE_SERVER_STOP_MINIMUM_API}, see viteServerStops); with a declared apiServer a server stop lies inside the API folder (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
       "The app's own environment files are read and their values are masked, as for a root app. A Vite config temp file left in the app's own node_modules/.vite-temp or beside its config is removed; one in a shared ancestor node_modules/.vite-temp is never touched.",
       'One run at a time per window: a root run beside a nested run is refused with BUSY.',
     ],
@@ -570,7 +572,7 @@ export function viteHelp() {
   const supportedMajorsText = VITE_SUPPORTED_MAJORS.join(', ')
   return {
     viteQuickStart: {
-      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} A server stop needs apiServer (API ${VITE_API_SERVER_MINIMUM_API}): when the app's pages call a Node API in the same repository, read viteApiServer.`,
+      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} Server code (a server function, a form action, a load function, an API route) that Vite's dev server runs itself takes a stop with participant "server" (API ${VITE_SERVER_STOP_MINIMUM_API}): read viteServerStops. When the pages call a Node API of its own process in this repository, read viteApiServer.`,
       configuration: VITE_QUICK_START_CONFIGURATION,
       copyFrom: VITE_QUICK_START_COPY_FROM,
       callOrder: [
@@ -592,7 +594,7 @@ export function viteHelp() {
         `Stops in JavaScript, TypeScript, Svelte, or Vue files under the package root (${VITE_STOP_EXTENSIONS.join(', ')}; .svelte and .vue SFCs since API ${VITE_SFC_STOP_MINIMUM_API}) that the entry page loads. For .svelte and .vue SFCs, declare browser stops in inline <script> / <script setup> (JS or TS) or event handlers (Codebook keeps breakpoints inside the declared SFC block, verifies @sveltejs/vite-plugin-svelte's dev <style> HMR ' *{}' insertion for direct unpacked .svelte files without allowing column shifts on executable code in the citation range, and reads values with throwOnSideEffect: true so primitive handler locals inspect cleanly while Svelte 5 rune or Vue reactive wrappers stay side-effect-safe). Since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API} unmodified direct .js, .mjs and .cjs files (app or unpacked workspace library) also seal when the owned launcher verifies Vite's synthetic identity map differs from disk exclusively in single-line vite:import-analysis specifier rewrites outside the range from the stop line through the end of its citation (plugins with transform: { order: "post" } fail closed on Vite < 6.3.0, and on Vite >= 6.3.0 unless transform.filter.id plain RegExp include patterns exclude the module).`,
         `Standalone Vite servers with appType "spa", "mpa" or (since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API}) "custom" (server.middlewareMode false), where a custom server must answer entryPath with non-empty HTTP 200 text/html without redirecting.`,
         'In a version 3 configuration with a packageRoot other than "." (API 1.21 or later), a browser stop in the checked-out source of a workspace library the app imports (see libraryStops in vitePackageRoot).',
-        `Browser stops, and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
+        `Browser stops, server stops in code the Vite dev server runs in its own process (API ${VITE_SERVER_STOP_MINIMUM_API}, version 3, see viteServerStops), and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
       ],
       unsupported: [
         'Another Vite major, or a vite/vite-plus package that does not resolve from the package root (Yarn Plug-n-Play without node_modules).',
@@ -600,7 +602,7 @@ export function viteHelp() {
         'Config settings Codebook does not own: a server.host other than 127.0.0.1 (also one a plugin sets), a server.port of 0, https, origin, an own-listener hmr or server.ws (port, host or server), server.middlewareMode, an unknown appType (anything other than "spa", "mpa" or "custom"), a standalone appType "custom" server whose entryPath does not answer non-empty HTTP 200 text/html without redirecting, a base other than "/", a root other than the package root, a cacheDir outside the package root (symlinks resolved). Config settings are found at the start (before listening); custom HTML entry readiness is checked right after the server listens and triggers cleanup on refusal (confirmed by resourcesReleased / cleanupError).',
         'Stops in <style> blocks, split SFC sub-modules (<script lang="tsx"|"jsx">, external <script src="...">, <template lang="pug">), other non-JS/TS/SFC files (such as .astro), in node_modules, or outside the package root.',
         "A stop in a file that a Vite plugin rewrites without a source map (for example code-inspector-plugin adding attributes to components): the served map holds the rewritten text, so the executed code is not the file and the stop is refused at sealing with VITE_SEAL_FAILED. Stop in a module the plugin leaves alone, or use the plugin's own development switch to turn it off.",
-        `SSR, and a server participant without apiServer (participant "server" is refused with vite-dev unless apiServer is declared, API ${VITE_API_SERVER_MINIMUM_API}; see viteApiServer).`,
+        `The server render of the entry page, and server code that runs outside the Vite process: in workerd (Cloudflare), in a worker thread (Nitro) or in another process (see viteServerStops).`,
         'A page that reloads after the declared inputs were written: the run ends and the click is not resent.',
       ],
     },
@@ -613,6 +615,7 @@ export function viteHelp() {
     ),
     vitePackageRoot: vitePackageRoot(),
     viteApiServer: viteApiServerHelp(),
+    viteServerStops: viteServerStopsHelp(),
     viteLibrary: viteLibraryHelp(),
   }
 }
