@@ -22,7 +22,7 @@ function hiddenText(hidden: string): string {
   return `${REDACTION_MASK}${hidden.replace(/[^\n]/g, '')}`
 }
 
-/** Joins ranges that overlap, in order. Called by {@link maskRanges}. @example joinedRanges([{ start: 4, end: 9 }, { start: 0, end: 5 }]) // => [{ start: 0, end: 9 }] */
+/** Joins ranges that overlap, in order. Called by {@link secretRangesOf}. @example joinedRanges([{ start: 4, end: 9 }, { start: 0, end: 5 }]) // => [{ start: 0, end: 9 }] */
 function joinedRanges(ranges: readonly TextRange[]): TextRange[] {
   const joined: TextRange[] = []
   for (const range of ranges.toSorted(
@@ -35,11 +35,11 @@ function joinedRanges(ranges: readonly TextRange[]): TextRange[] {
   return joined
 }
 
-/** Replaces parts of a text by {@link REDACTION_MASK}; parts that overlap are one. @example maskRanges("a = 'b'", [{ start: 4, end: 7 }]) // => 'a = [masked]' */
+/** Replaces parts of a text, in order and apart, by {@link REDACTION_MASK}. Called by {@link maskSecretSourceValues}. @example maskRanges("a = 'b'", [{ start: 4, end: 7 }]) // => 'a = [masked]' */
 function maskRanges(text: string, ranges: readonly TextRange[]): string {
   const pieces: string[] = []
   let copiedUpTo = 0
-  for (const { start, end } of joinedRanges(ranges)) {
+  for (const { start, end } of ranges) {
     pieces.push(
       text.slice(copiedUpTo, start),
       hiddenText(text.slice(start, end)),
@@ -87,6 +87,35 @@ function valuesOnOtherLinesOf(
 }
 
 /**
+ * Finds what {@link maskSecretSourceValues} hides of a source, so a figure of the Wiki can also refuse words that repeat a value of it ({@link createHiddenTextCheck}).
+ * Called by {@link maskSecretSourceValues} and by the figures' reading of a source ({@link readFigureSource}).
+ * @param lines - The source's lines.
+ * @param path - Its path, whose extension says how values are written.
+ * @returns The hidden parts of the lines joined by line feeds, in order; none overlaps another.
+ * @example secretRangesOf(["login(token, 'abc', 5)"], 'src/a.ts') // => [{ start: 13, end: 22 }]
+ */
+export function secretRangesOf(
+  lines: readonly string[],
+  path: string,
+): TextRange[] {
+  const text = lines.join('\n')
+  const names = secretNamesIn(text)
+  const known = knownSecretRangesOf(text)
+  // Only a source that names a secret is read further.
+  if (!names.length) return joinedRanges(known)
+  const language = languageOf(path, lines[0] ?? '')
+  const onNamedLines = secretLineRangesOf(text, lineStartsOf(text), names, {
+    isCode: language === 'names' || language === 'opaque',
+    hasHashComments: HASH_COMMENT_PATH.test(path),
+  })
+  const onOtherLines =
+    language === 'writing'
+      ? []
+      : valuesOnOtherLinesOf(maskedSourceOf(text, path, language), names)
+  return joinedRanges([...known, ...onNamedLines, ...onOtherLines])
+}
+
+/**
  * Hides the secrets of a source before a Wiki question reads it. On a line that names a secret ({@link isSecretName}) everything from the first quote mark or digit is hidden, and in settings, scripts, comments and documents everything behind the name ({@link secretLineRangesOf}). Keys of a known shape under any name ({@link knownSecretRangesOf}) are hidden everywhere. Line numbers stay.
  *
  * Why by the line: which literal a name is given to can be written in more ways than any search knows, and each round of review found another one. A line holds nearly all of them, and the rule can be said in a sentence.
@@ -96,6 +125,7 @@ function valuesOnOtherLinesOf(
  *
  * @param lines - The source's lines.
  * @param path - Its path, whose extension says how values are written.
+ * @param ranges - What is hidden of it, for a caller that has found it already ({@link secretRangesOf}).
  * @returns As many lines, each at its own index.
  * @example
  * ```ts
@@ -107,22 +137,7 @@ function valuesOnOtherLinesOf(
 export function maskSecretSourceValues(
   lines: readonly string[],
   path: string,
+  ranges: readonly TextRange[] = secretRangesOf(lines, path),
 ): string[] {
-  const text = lines.join('\n')
-  const names = secretNamesIn(text)
-  const known = knownSecretRangesOf(text)
-  // Only a source that names a secret is read further.
-  if (!names.length) return maskRanges(text, known).split('\n')
-  const language = languageOf(path, lines[0] ?? '')
-  const onNamedLines = secretLineRangesOf(text, lineStartsOf(text), names, {
-    isCode: language === 'names' || language === 'opaque',
-    hasHashComments: HASH_COMMENT_PATH.test(path),
-  })
-  const onOtherLines =
-    language === 'writing'
-      ? []
-      : valuesOnOtherLinesOf(maskedSourceOf(text, path, language), names)
-  return maskRanges(text, [...known, ...onNamedLines, ...onOtherLines]).split(
-    '\n',
-  )
+  return maskRanges(lines.join('\n'), ranges).split('\n')
 }

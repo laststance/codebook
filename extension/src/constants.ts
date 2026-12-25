@@ -1848,6 +1848,8 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
 } as const
 /** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
+/** The fewest characters of a hidden value of a source that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
+export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
