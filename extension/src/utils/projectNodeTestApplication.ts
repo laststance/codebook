@@ -43,7 +43,7 @@ export type NodeTestApplicationView = {
     width?: number
     height?: number
   }
-  /** A server replay's request region: the request line and the claim the replay may make about it. */
+  /** A server replay's request region: the request line and the claim the replay may make about it; for a Rust run of an example or with Cargo options, what ran and how it was built. */
   request?: { line: string; claim: string }
   /** A server replay's response region for the selected moment: its state line, the recorded body in its own block and a note on a cut or empty body. */
   response?: { state: string; body?: string; note?: string }

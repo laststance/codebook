@@ -7,7 +7,6 @@ import {
   RUST_BIN_END_FAILURE_CODES,
   RUST_BIN_END_KINDS,
   RUST_BIN_FAILURE_REASONS,
-  RUST_BIN_HISTORY_FORMAT_VERSION,
   RUST_BIN_HISTORY_SEAL_VERSION,
   RUST_BIN_MAX_ARGS,
   RUST_BIN_PROFILE,
@@ -27,7 +26,11 @@ import { CARGO_NAME_PATTERN } from './rustTestConfigSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import {
   declaredRustStopIndexListSchema,
+  RUST_HEADER_FORMAT_ISSUE,
+  rustCargoOptionHeaderFields,
   rustHistoryCommonHeaderFields,
+  rustHistoryHeaderFormatOf,
+  rustHistoryHeaderFormatSchema,
   rustToolVersionSchema,
 } from './utils/rustHistoryShared'
 
@@ -45,7 +48,7 @@ const cargoBinName = z.string().regex(CARGO_BIN_NAME_PATTERN)
  */
 export const rustBinHistoryHeaderSchema = z
   .strictObject({
-    formatVersion: z.literal(RUST_BIN_HISTORY_FORMAT_VERSION),
+    formatVersion: rustHistoryHeaderFormatSchema,
     profile: z.literal(RUST_BIN_PROFILE),
     workspaceKey: repositoryHashSchema,
     studyId: studyIdSchema,
@@ -56,6 +59,9 @@ export const rustBinHistoryHeaderSchema = z
     adapter: z.literal('cargo-bin'),
     declaredPackage: cargoName.optional(),
     declaredBin: cargoBinName.optional(),
+    /** The declared example; the `target` entry then holds its name as `binName`. */
+    declaredExample: cargoBinName.optional(),
+    ...rustCargoOptionHeaderFields,
     cwd: nodePackageFolderSchema,
     argCount: z.number().int().min(0).max(RUST_BIN_MAX_ARGS),
     ...rustHistoryCommonHeaderFields(CONFIGURED_OBSERVATION_LIMIT),
@@ -63,6 +69,10 @@ export const rustBinHistoryHeaderSchema = z
   .refine(
     (value) => value.studyId === `${value.instanceId}_${value.runId}`,
     'Rust binary history identity differs from its run.',
+  )
+  .refine(
+    (value) => value.formatVersion === rustHistoryHeaderFormatOf(value),
+    RUST_HEADER_FORMAT_ISSUE,
   )
 
 /**

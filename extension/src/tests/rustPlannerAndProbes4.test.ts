@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
+import { RUST_BUILD_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import type {
   BuildProcess,
@@ -72,7 +72,7 @@ async function runBounded(spawner: BuildSpawner, maxLineBytes = 64) {
     arguments: ['test', '--no-run', '--message-format=json'],
     cwd: '/repo',
     environment: { PATH: '/usr/bin' },
-    timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
+    timeoutMs: RUST_BUILD_TIMEOUT_MS,
     signal: new AbortController().signal,
     maxLineBytes,
     maxStdoutBytes: 256,
@@ -261,7 +261,8 @@ async function selectionsOn(
     argument.startsWith("target.'cfg(all())'.runner="),
   )
   return {
-    build: buildArguments.slice(3),
+    // The build alone ends with the settings that make Cargo count its steps.
+    build: buildArguments.slice(3, -4),
     // The capture's selection sits between `test` and the `--config` of Codebook's runner.
     capture: captureArguments.slice(1, runnerIndex - 1),
   }

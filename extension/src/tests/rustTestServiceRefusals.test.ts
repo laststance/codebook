@@ -172,7 +172,7 @@ test('a Rust test whose cleanup is unconfirmed at the run deadline is not report
   assert.deepEqual(state.error.details, { reason: 'run-deadline' })
   assert.equal(
     state.error.message,
-    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
+    'The Rust test run reached its whole-run limit of 30 minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
   )
   assert.equal(state.cleanupError.code, 'RUST_TEST_FAILED')
   assert.equal(state.cleanupError.details.reason, 'cleanup-unconfirmed')

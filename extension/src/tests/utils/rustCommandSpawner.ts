@@ -45,7 +45,7 @@ export function rustCommandKind(
 }
 
 /**
- * One `compiler-artifact` line of `cargo test --no-run --message-format=json`.
+ * One `compiler-artifact` line of `cargo test --no-run --message-format=json`; the package stands in `/ws` unless `manifestPath` says where.
  * @example artifactLine({ packageId, name: 'fallow_types', kind: 'lib', srcPath, executable }) // => '{"reason":"compiler-artifact",…}\n'
  */
 export function artifactLine(artifact: {
@@ -55,10 +55,12 @@ export function artifactLine(artifact: {
   srcPath: string
   executable: string | null
   test?: boolean
+  manifestPath?: string
 }): string {
   return `${JSON.stringify({
     reason: 'compiler-artifact',
     package_id: artifact.packageId,
+    manifest_path: artifact.manifestPath ?? '/ws/Cargo.toml',
     target: {
       kind: [artifact.kind],
       name: artifact.name,

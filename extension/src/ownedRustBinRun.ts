@@ -142,6 +142,9 @@ export class OwnedRustBinRun
       ...this.commonViewFields(),
       ...(this.packageName ? { packageName: this.packageName } : {}),
       ...(this.binName ? { binName: this.binName } : {}),
+      ...(this.deps.configuration.example === undefined
+        ? {}
+        : { targetKind: 'example' as const }),
       cwd: this.deps.configuration.cwd,
       argCount: this.deps.configuration.args.length,
       ...(this.outcome ? { outcome: this.outcome } : {}),
@@ -157,6 +160,7 @@ export class OwnedRustBinRun
     this.assertMayAcquireResources()
     const toolchain = await checkProbedRustToolchain({
       workspace: this.deps.workspace,
+      cargoFolder: this.deps.configuration.cargoFolder,
       signal: this.runAbort.signal,
       spawner: this.cargoTrees.spawner,
       toolchainDeps: this.deps.toolchainDeps,
@@ -174,7 +178,11 @@ export class OwnedRustBinRun
       toolchain,
       this.deps.configuration,
       this.runAbort.signal,
-      { ...cargoDependencies, hideRoots: this.privateRootHider },
+      {
+        ...cargoDependencies,
+        onBuild: this.buildListener,
+        hideRoots: this.privateRootHider,
+      },
     )
     this.assertMayAcquireResources()
     this.packageName = plan.packageName
@@ -189,7 +197,10 @@ export class OwnedRustBinRun
     const question = {
       runId: this.id,
       packageName: plan.packageName,
+      kind: plan.bin.kind,
       binName: plan.bin.name,
+      cargoFolder: this.deps.configuration.cargoFolder,
+      cargoFeatures: plan.cargoFeatures,
       cwd: plan.cwd.declaredPath,
       argsPreview: plan.argsPreview,
     }
@@ -251,6 +262,7 @@ export class OwnedRustBinRun
       this.runAbort.signal,
       {
         ...cargoDependencies,
+        onBuild: this.buildListener,
         onCaptureFolderCreated: (cleanup) => {
           this.captureFolderCleanups.push(cleanup)
         },
@@ -259,7 +271,7 @@ export class OwnedRustBinRun
     this.assertMayAcquireResources()
     const initCommands = await this.resolveInitCommands(
       toolchain.rustc,
-      plan.workspace,
+      plan.cargoRoot,
       this.cargoTrees.spawner,
     )
     const executableIdentity = await verifyRustBinaryForLaunch(

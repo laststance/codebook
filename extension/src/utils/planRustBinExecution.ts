@@ -1,93 +1,94 @@
 import { realpath } from 'node:fs/promises'
-import { dirname } from 'node:path'
 
 import { z } from 'zod'
 
-import {
-  MILLISECONDS_PER_SECOND,
-  RUST_TEST_MAX_AVAILABLE_PACKAGES,
-  RUST_TEST_METADATA_TIMEOUT_MS,
-} from '../constants'
+import { RUST_TEST_MAX_AVAILABLE_PACKAGES } from '../constants'
 import { StudyError } from '../errors'
 import {
   CARGO_BIN_NAME_PATTERN,
   type RustBinConfiguration,
 } from '../rustBinConfigSchemas'
+import {
+  type CargoFeatureSelection,
+  pickCargoFeatures,
+} from '../rustCargoOptionSchemas'
 
-import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   assertSafeRustBinCargoConfig,
   probeRustHostTriple,
 } from './checkRustBinCargoConfig'
+import { isRustupInstalling } from './firstRustCommandLimits'
 import { formatRustBinArgsForModal } from './formatRustBinArgsForModal'
 import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
 import type { CheckedRustStop } from './planRustTestExecution'
+import { resolveCargoFolder } from './resolveCargoFolder'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import type { RustCommandEnd } from './runRustCommand'
 import {
+  type CargoCommandDependencies,
+  cargoMetadataSchemaOf,
   collectCargoWorkspaceMembers,
-  resolveCanonicalWorkspaceManifest,
+  resolvePackageFolder,
+  metadataTimeoutSentence,
   resolveRustDeclaredStops,
   runCargoMetadataCommand,
 } from './rustCargoShared'
+import {
+  cargoFolderAdvice,
+  findRustStopOwners,
+  ownerOfRustFile,
+  type RustCargoWorkspace,
+  type RustPackageFolder,
+  type RustStopDependency,
+  suggestCargoFolder,
+} from './rustFileOwners'
+import { sealCargoFolder, type SealedCargoFolder } from './sealCargoFolder'
 import { type CheckedRustBinCwd, verifyRustBinCwd } from './verifyRustBinCwd'
-
-/** Lines rustup writes while installing a pinned toolchain. */
-const RUSTUP_INSTALL_LINE =
-  /\b(?:syncing channel|downloading|installing component)\b/i
 
 const cargoBinTargetSchema = z.object({
   name: z.string().min(1),
   kind: z.array(z.string()),
+  crate_types: z.array(z.string()).optional(),
   src_path: z.string().min(1),
   'required-features': z.array(z.string()).optional(),
 })
 
-const cargoBinDependencySchema = z.object({
-  name: z.string().min(1),
-  rename: z.string().min(1).nullable().optional(),
-  optional: z.boolean().optional(),
-  features: z.array(z.string()).optional(),
-})
+const cargoBinMetadataSchema = cargoMetadataSchemaOf(cargoBinTargetSchema)
 
-const cargoBinPackageSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  manifest_path: z.string().min(1),
-  features: z.record(z.string(), z.array(z.string())).optional(),
-  dependencies: z.array(cargoBinDependencySchema).optional(),
-  targets: z.array(cargoBinTargetSchema),
-})
+/** One package of the answer. */
+type CargoBinPackage = z.infer<
+  typeof cargoBinMetadataSchema
+>['packages'][number]
 
-const cargoBinMetadataSchema = z.object({
-  packages: z.array(cargoBinPackageSchema),
-  workspace_members: z.array(z.string()),
-  target_directory: z.string().min(1),
-  workspace_root: z.string().min(1),
-})
+/** What a run executes: a `[[bin]]` target, or an example, which Cargo names in a space of its own. */
+type RustProgramKind = 'bin' | 'example'
 
-/** One resolved `[[bin]]` target inside a workspace member. */
+/** One resolved `[[bin]]` or example target inside a workspace member. */
 type ResolvedBinTarget = {
+  kind: RustProgramKind
   name: string
   srcRealPath: string
   requiredFeatures: string[]
 }
 
-/** One resolved Cargo workspace member with its `[[bin]]` targets, dependencies, and feature table. */
-type ResolvedBinPackage = {
+/** One resolved Cargo workspace member with the programs it builds. */
+type ResolvedBinPackage = RustPackageFolder & {
   id: string
-  name: string
-  root: string
   manifestPath: string
-  features: Record<string, string[]>
-  dependencies: ReadonlyArray<z.infer<typeof cargoBinDependencySchema>>
   bins: ResolvedBinTarget[]
+  examples: ResolvedBinTarget[]
 }
 
 /** Sealed Cargo binary execution plan ready for learner confirmation, `cargo build --bin`, and `codebook-lldb` launch. */
 export type RustBinExecutionPlan = {
   workspace: string
+  /** The canonical folder every Cargo and rustc command of the run works in: the repository root, or the declared `cargoFolder`. */
+  cargoRoot: string
+  /** The features the declaration asks for; empty without one. */
+  cargoFeatures: CargoFeatureSelection
+  /** That folder and its manifests as they were when the learner was asked. */
+  cargoFolderSeal: SealedCargoFolder
   hostTriple: string
   packageId: string
   packageName: string
@@ -95,6 +96,7 @@ export type RustBinExecutionPlan = {
   manifestPath: string
   targetDirectory: string
   bin: {
+    kind: RustProgramKind
     name: string
     srcRealPath: string
   }
@@ -103,15 +105,14 @@ export type RustBinExecutionPlan = {
   /** Full redacted modal preview clause verified within `RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS` before confirmation. */
   argsPreview: string
   stops: CheckedRustStop[]
-  /** Workspace packages owning the binary or any declared stop, compiled with full unstripped dev debuginfo. */
+  /** Packages owning the binary or any declared stop, compiled with full unstripped dev debuginfo. */
   debugInfoPackages: string[]
+  /** The packages outside the workspace that hold stops, compiled without optimization too, as a member is; the build tells whether the program compiles them at all. */
+  stopDependencies: RustStopDependency[]
 }
 
 /** Injectable dependencies for {@link planRustBinExecution}. */
-type PlanRustBinDependencies = {
-  spawner?: BuildSpawner
-  clock?: BuildClock
-  env?: NodeJS.ProcessEnv
+type PlanRustBinDependencies = CargoCommandDependencies & {
   homeDirectory?: string
   hideRoots?: (text: string) => string
 }
@@ -181,6 +182,24 @@ function assertOneBinStopPerLine(stops: readonly CheckedRustStop[]): void {
   }
 }
 
+/** Words a `cargo metadata` call that ran out of time, mostly because rustup installs the toolchain the repository pins during it. */
+function binMetadataTimeout(end: RustCommandEnd): StudyError {
+  const isInstalling = isRustupInstalling(end.stderrTail)
+  return new StudyError(
+    'RUST_BIN_BUILD_FAILED',
+    `${metadataTimeoutSentence(isInstalling)} Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs any pinned toolchain, then start the run again.`,
+    undefined,
+    undefined,
+    undefined,
+    {
+      reason: 'timeout',
+      stage: 'metadata',
+      cleanupConfirmed: end.treeEnded,
+      ...(isInstalling ? { rustupOutput: [...end.stderrTail] } : {}),
+    },
+  )
+}
+
 /** Throws unless `cargo metadata` exited 0 with its process tree gone. */
 function assertBinMetadataExited(end: RustCommandEnd): void {
   if (end.ending === 'cancelled')
@@ -192,24 +211,8 @@ function assertBinMetadataExited(end: RustCommandEnd): void {
       undefined,
       { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
     )
-  if (end.ending === 'timeout') {
-    const isInstalling = end.stderrTail.some((line) =>
-      RUSTUP_INSTALL_LINE.test(line),
-    )
-    throw new StudyError(
-      'RUST_BIN_BUILD_FAILED',
-      `cargo metadata did not finish within ${RUST_TEST_METADATA_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s, so nothing was built or run. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs any pinned toolchain, then start the run again.`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        reason: 'timeout',
-        stage: 'metadata',
-        cleanupConfirmed: end.treeEnded,
-        ...(isInstalling ? { rustupOutput: [...end.stderrTail] } : {}),
-      },
-    )
-  }
+  if (end.ending === 'timeout' || end.ending === 'silent')
+    throw binMetadataTimeout(end)
   if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
     throw rustBinSourceRefusal(
       'metadata-failed',
@@ -218,15 +221,15 @@ function assertBinMetadataExited(end: RustCommandEnd): void {
     )
 }
 
-/** Runs `cargo metadata --no-deps --format-version 1` in `workspaceRoot` and parses its JSON. */
+/** Runs `cargo metadata --no-deps --format-version 1` in `cargoRoot` and parses its JSON. */
 async function readBinCargoMetadata(
-  workspaceRoot: string,
+  cargoRoot: string,
   cargoExecutable: string,
   signal: AbortSignal,
   deps: PlanRustBinDependencies,
 ): Promise<z.infer<typeof cargoBinMetadataSchema>> {
   const { end, stdoutLines } = await runCargoMetadataCommand(
-    workspaceRoot,
+    cargoRoot,
     cargoExecutable,
     signal,
     deps,
@@ -250,274 +253,281 @@ async function readBinCargoMetadata(
   return parsed.data
 }
 
-/** Resolves one `[[bin]]` target whose root file stays inside `workspaceRoot`. */
+/** Says which kind of program a target is; an example built as a library (`crate-type`) is none. */
+function programKindOf(
+  target: z.infer<typeof cargoBinTargetSchema>,
+): RustProgramKind | undefined {
+  if (target.kind.includes('bin')) return 'bin'
+  const isProgram = target.crate_types?.includes('bin') ?? true
+  return target.kind.includes('example') && isProgram ? 'example' : undefined
+}
+
+/** Resolves one program whose root file stays inside `workspaceRoot`. */
 async function resolveBinTarget(
   target: z.infer<typeof cargoBinTargetSchema>,
   workspaceRoot: string,
 ): Promise<ResolvedBinTarget | undefined> {
-  if (!target.kind.includes('bin') || !CARGO_BIN_NAME_PATTERN.test(target.name))
-    return undefined
+  const kind = programKindOf(target)
+  if (!kind || !CARGO_BIN_NAME_PATTERN.test(target.name)) return undefined
   const srcRealPath = await realpath(target.src_path).catch(() => undefined)
   if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath))
     return undefined
   return {
+    kind,
     name: target.name,
     srcRealPath,
     requiredFeatures: target['required-features'] ?? [],
   }
 }
 
-/** Canonicalizes one workspace member and its `[[bin]]` targets inside `workspaceRoot`. */
+/** Canonicalizes one workspace member and its programs inside `workspaceRoot`. */
 async function resolveBinMember(
-  pkg: z.infer<typeof cargoBinPackageSchema>,
+  pkg: CargoBinPackage,
   workspaceRoot: string,
 ): Promise<ResolvedBinPackage | undefined> {
-  const manifestReal = await resolveCanonicalWorkspaceManifest(
+  const place = await resolvePackageFolder(
     pkg.name,
     pkg.manifest_path,
     workspaceRoot,
   )
-  if (!manifestReal) return undefined
-  const bins: ResolvedBinTarget[] = []
+  if (!place) return undefined
+  const programs: ResolvedBinTarget[] = []
   for (const target of pkg.targets) {
     const resolved = await resolveBinTarget(target, workspaceRoot)
-    if (resolved) bins.push(resolved)
+    if (resolved) programs.push(resolved)
   }
   return {
     id: pkg.id,
     name: pkg.name,
-    root: dirname(manifestReal),
-    manifestPath: manifestReal,
-    features: pkg.features ?? {},
-    dependencies: pkg.dependencies ?? [],
-    bins,
+    ...place,
+    bins: programs.filter(({ kind }) => kind === 'bin'),
+    examples: programs.filter(({ kind }) => kind === 'example'),
   }
 }
 
-/** Collects workspace member packages and canonical target directory from `cargo metadata`. */
+/** Collects workspace member packages, the canonical target directory and the workspace's root from `cargo metadata`. */
 async function readWorkspaceBinPackages(
   workspaceRoot: string,
+  cargoRoot: string,
   cargoExecutable: string,
   signal: AbortSignal,
   deps: PlanRustBinDependencies,
-): Promise<{ packages: ResolvedBinPackage[]; targetDirectory: string }> {
+): Promise<{
+  packages: ResolvedBinPackage[]
+  targetDirectory: string
+  cargoWorkspaceRoot: string
+}> {
   const metadata = await readBinCargoMetadata(
-    workspaceRoot,
+    cargoRoot,
     cargoExecutable,
     signal,
     deps,
   )
-  return collectCargoWorkspaceMembers(metadata, workspaceRoot, resolveBinMember)
-}
-
-/** Computes the set of feature names enabled transitively by `[features] default` in one package (including `'default'` itself when declared). */
-function defaultEnabledFeatures(
-  features: Readonly<Record<string, readonly string[]>>,
-): Set<string> {
-  const enabled = new Set<string>()
-  if (!Object.prototype.hasOwnProperty.call(features, 'default')) return enabled
-  const queue: string[] = ['default']
-  while (queue.length > 0) {
-    const entry = queue.pop()
-    if (!entry || enabled.has(entry)) continue
-    enabled.add(entry)
-    // Only local feature names expand recursively; `dep:foo` or `crate/feat` stay leaf tokens.
-    const children = features[entry]
-    if (children) {
-      for (const child of children) if (!enabled.has(child)) queue.push(child)
-    }
-  }
-  return enabled
-}
-
-/** Collects non-optional dependency names and any explicit `dep/feat` entries declared on non-optional dependencies in `Cargo.toml`. */
-function collectNonOptionalDependencyFeatures(
-  dependencies: ResolvedBinPackage['dependencies'],
-): { nonOptionalDeps: Set<string>; depFeatures: Set<string> } {
-  const nonOptionalDeps = new Set<string>()
-  const depFeatures = new Set<string>()
-  for (const dep of dependencies) {
-    if (dep.optional) continue
-    const depKey = dep.rename ?? dep.name
-    nonOptionalDeps.add(depKey)
-    for (const feat of dep.features ?? []) depFeatures.add(`${depKey}/${feat}`)
-  }
-  return { nonOptionalDeps, depFeatures }
-}
-
-/** Checks whether an optional dependency `depKey` is activated by default features directly, via `dep:<depKey>`, or via a strong `<depKey>/<feature>` entry. */
-function isDependencyActivatedByDefault(
-  depKey: string,
-  enabled: ReadonlySet<string>,
-): boolean {
-  if (enabled.has(depKey) || enabled.has(`dep:${depKey}`)) return true
-  const strongPrefix = `${depKey}/`
-  for (const entry of enabled) if (entry.startsWith(strongPrefix)) return true
-  return false
-}
-
-/** Checks whether one `required-features` entry is decidably absent under default features (deferring non-optional or default-activated `dep/feat` expressions that `--no-deps` cannot resolve to Cargo). */
-function isRequiredFeatureMissing(
-  feature: string,
-  enabled: ReadonlySet<string>,
-  nonOptionalDeps: ReadonlySet<string>,
-  depFeatures: ReadonlySet<string>,
-): boolean {
-  if (enabled.has(feature) || depFeatures.has(feature)) return false
-  const slashIndex = feature.indexOf('/')
-  if (slashIndex <= 0) return true
-  const rawDep = feature.slice(0, slashIndex)
-  const depKey = rawDep.endsWith('?') ? rawDep.slice(0, -1) : rawDep
-  const normalized = `${depKey}/${feature.slice(slashIndex + 1)}`
-  if (enabled.has(normalized) || depFeatures.has(normalized)) return false
-  // Non-optional or default-activated dependencies (including `dep:<key>` or strong `<key>/<feat>`) may satisfy `dep/feat` via their own default features or workspace unification, which `--no-deps` does not resolve: defer to Cargo rather than falsely refusing.
-  if (
-    nonOptionalDeps.has(depKey) ||
-    isDependencyActivatedByDefault(depKey, enabled)
+  const members = await collectCargoWorkspaceMembers(
+    metadata,
+    workspaceRoot,
+    resolveBinMember,
   )
-    return false
-  return true
+  return { ...members, cargoWorkspaceRoot: metadata.workspace_root }
 }
 
-/** Refuses a binary target whose `required-features` are decidably not enabled by the package's default features. */
-function assertRequiredFeaturesSatisfied(
+/** How the declaration names the program, and the words of each kind. */
+type ProgramChoice = {
+  kind: RustProgramKind
+  /** The declared `bin` or `example`. */
+  name: string | undefined
+}
+
+/** One package with one of its programs. */
+type PackagedProgram = { pkg: ResolvedBinPackage; bin: ResolvedBinTarget }
+
+/** What a sentence calls each kind of program. */
+const PROGRAM_NOUNS: Record<RustProgramKind, string> = {
+  bin: 'binary',
+  example: 'example',
+}
+
+/** Names a kind of program with its article. @example articledNoun('example') // => 'an example' */
+function articledNoun(kind: RustProgramKind): string {
+  return `${kind === 'bin' ? 'a' : 'an'} ${PROGRAM_NOUNS[kind]}`
+}
+
+/** The programs of one package that a declaration of this kind can mean. */
+function programsOf(
   pkg: ResolvedBinPackage,
-  bin: ResolvedBinTarget,
-): void {
-  if (bin.requiredFeatures.length === 0) return
-  const enabled = defaultEnabledFeatures(pkg.features)
-  const { nonOptionalDeps, depFeatures } = collectNonOptionalDependencyFeatures(
-    pkg.dependencies,
-  )
-  const missingFeatures = bin.requiredFeatures.filter((feature) =>
-    isRequiredFeatureMissing(feature, enabled, nonOptionalDeps, depFeatures),
-  )
-  if (missingFeatures.length === 0) return
-  throw rustBinSourceRefusal(
-    'required-features',
-    `Binary target "${bin.name}" of package "${pkg.name}" requires Cargo features (${missingFeatures.join(', ')}) not enabled by default; this version of Codebook builds with default features only. Nothing was built or run.`,
-    {
-      package: pkg.name,
-      bin: bin.name,
-      requiredFeatures: bin.requiredFeatures,
-      missingFeatures,
-    },
-  )
+  kind: RustProgramKind,
+): PackagedProgram[] {
+  const programs = kind === 'bin' ? pkg.bins : pkg.examples
+  return programs.map((bin) => ({ pkg, bin }))
 }
 
-/** Formats candidate `{ package, bin, requiredFeatures? }` entries for ambiguity/not-found refusals. */
-function formatBinCandidates(
-  entries: ReadonlyArray<{ pkg: ResolvedBinPackage; bin: ResolvedBinTarget }>,
-) {
+/** Formats candidate `{ package, bin or example, requiredFeatures? }` entries for ambiguity/not-found refusals, by the names a declaration takes. */
+function formatBinCandidates(entries: readonly PackagedProgram[]) {
   return entries
     .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES)
     .map(({ pkg, bin }) => ({
       package: pkg.name,
-      bin: bin.name,
+      [bin.kind]: bin.name,
       ...(bin.requiredFeatures.length > 0
         ? { requiredFeatures: bin.requiredFeatures }
         : {}),
     }))
 }
 
-/** Selects the `(package, bin)` target from an explicit `package` declaration. */
-function selectFromDeclaredPackage(
+/** Lists what can be declared where the declared program does not exist: the programs of its kind, or, where there are no binaries at all, the examples. */
+function programCandidates(
   packages: readonly ResolvedBinPackage[],
-  declaredPackage: string,
-  declaredBin: string | undefined,
-): { pkg: ResolvedBinPackage; bin: ResolvedBinTarget } {
-  const pkg = packages.find((candidate) => candidate.name === declaredPackage)
-  if (!pkg)
-    throw rustBinSourceRefusal(
-      'package-not-found',
-      `Cargo workspace has no member package named "${declaredPackage}".`,
-      {
-        package: declaredPackage,
-        availablePackages: packages
-          .map((item) => item.name)
-          .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES),
-      },
-    )
-  if (declaredBin !== undefined) {
-    const matched = pkg.bins.find((candidate) => candidate.name === declaredBin)
-    if (!matched)
-      throw rustBinSourceRefusal(
-        'bin-not-found',
-        `Package "${pkg.name}" has no binary target named "${declaredBin}".`,
-        {
-          package: pkg.name,
-          bin: declaredBin,
-          candidates: formatBinCandidates(
-            pkg.bins.map((bin) => ({ pkg, bin })),
-          ),
-        },
-      )
-    return { pkg, bin: matched }
-  }
-  if (pkg.bins.length === 1 && pkg.bins[0]) return { pkg, bin: pkg.bins[0] }
-  if (pkg.bins.length === 0)
+  kind: RustProgramKind,
+) {
+  const own = packages.flatMap((pkg) => programsOf(pkg, kind))
+  return formatBinCandidates(
+    own.length > 0 || kind === 'example'
+      ? own
+      : packages.flatMap((pkg) => programsOf(pkg, 'example')),
+  )
+}
+
+/** Selects the program from an explicit `package` declaration. */
+function selectFromDeclaredPackage(
+  pkg: ResolvedBinPackage,
+  { kind, name }: ProgramChoice,
+): PackagedProgram {
+  const programs = programsOf(pkg, kind)
+  const noun = PROGRAM_NOUNS[kind]
+  if (name !== undefined) {
+    const matched = programs.find(({ bin }) => bin.name === name)
+    if (matched) return matched
     throw rustBinSourceRefusal(
       'bin-not-found',
-      `Package "${pkg.name}" declares no binary targets.`,
-      { package: pkg.name, candidates: [] },
+      `Package "${pkg.name}" has no ${noun} target named "${name}".`,
+      {
+        package: pkg.name,
+        [kind]: name,
+        candidates: programCandidates([pkg], kind),
+      },
+    )
+  }
+  if (programs.length === 1 && programs[0]) return programs[0]
+  if (programs.length === 0)
+    throw rustBinSourceRefusal(
+      'bin-not-found',
+      `Package "${pkg.name}" declares no binary targets.${examplesAdvice([pkg])}`,
+      { package: pkg.name, candidates: programCandidates([pkg], kind) },
     )
   throw rustBinSourceRefusal(
     'bin-ambiguous',
     `Package "${pkg.name}" declares multiple binary targets; declare \`bin\` explicitly.`,
-    {
-      package: pkg.name,
-      candidates: formatBinCandidates(pkg.bins.map((bin) => ({ pkg, bin }))),
-    },
+    { package: pkg.name, candidates: formatBinCandidates(programs) },
   )
 }
 
-/** Selects the exact `(package, bin)` target when `package` is omitted. */
+/** Points to the examples where a declaration without `bin` found no binary; an example is never taken by itself. */
+function examplesAdvice(packages: readonly ResolvedBinPackage[]): string {
+  return packages.some(({ examples }) => examples.length > 0)
+    ? ' Declare `example` to run one of its examples.'
+    : ''
+}
+
+/** Refuses a program no package of the workspace has, with what could be declared instead. */
+function programNotFound(
+  packages: readonly ResolvedBinPackage[],
+  { kind, name }: ProgramChoice,
+  other: OtherWorkspace,
+): StudyError {
+  const candidates = programCandidates(packages, kind)
+  if (name === undefined)
+    return rustBinSourceRefusal(
+      'bin-not-found',
+      `Cargo workspace declares no binary targets.${examplesAdvice(packages)}${other.advice}`,
+      { candidates, ...other.details },
+    )
+  return rustBinSourceRefusal(
+    'bin-not-found',
+    `No workspace package declares ${articledNoun(kind)} target named "${name}".${other.advice}`,
+    { [kind]: name, candidates, ...other.details },
+  )
+}
+
+/** Selects the exact program when `package` is omitted. */
 function selectAcrossWorkspace(
   packages: readonly ResolvedBinPackage[],
-  declaredBin: string | undefined,
-): { pkg: ResolvedBinPackage; bin: ResolvedBinTarget } {
-  const allBins = packages.flatMap((pkg) =>
-    pkg.bins.map((bin) => ({ pkg, bin })),
-  )
+  choice: ProgramChoice,
+  other: OtherWorkspace,
+): PackagedProgram {
+  const { kind, name } = choice
+  const programs = packages.flatMap((pkg) => programsOf(pkg, kind))
   const matching =
-    declaredBin !== undefined
-      ? allBins.filter(({ bin }) => bin.name === declaredBin)
-      : allBins
+    name === undefined
+      ? programs
+      : programs.filter(({ bin }) => bin.name === name)
   if (matching.length === 1 && matching[0]) return matching[0]
-  if (matching.length === 0)
-    throw rustBinSourceRefusal(
-      'bin-not-found',
-      declaredBin
-        ? `No workspace package declares a binary target named "${declaredBin}".`
-        : 'Cargo workspace declares no binary targets.',
-      {
-        ...(declaredBin ? { bin: declaredBin } : {}),
-        candidates: formatBinCandidates(allBins),
-      },
-    )
+  if (matching.length === 0) throw programNotFound(packages, choice, other)
   throw rustBinSourceRefusal(
     'bin-ambiguous',
-    declaredBin
-      ? `Multiple workspace packages declare a binary target named "${declaredBin}"; declare \`package\` explicitly.`
-      : 'Cargo workspace declares multiple binary targets; declare `package` and `bin` explicitly.',
+    name === undefined
+      ? 'Cargo workspace declares multiple binary targets; declare `package` and `bin` explicitly.'
+      : `Multiple workspace packages declare ${articledNoun(kind)} target named "${name}"; declare \`package\` explicitly.`,
     { candidates: formatBinCandidates(matching) },
   )
 }
 
-/** Finds the deepest workspace member folder containing `fileRealPath`. */
-function owningBinWorkspacePackage(
+/** What a refusal adds when the first stop stands in another Cargo workspace of the repository. */
+type OtherWorkspace = { advice: string; details: { cargoFolder?: string } }
+
+/** Finds the `cargoFolder` to declare when no member of the run's workspace holds the first stop: the package or program the declaration names is then most likely there. */
+async function otherWorkspaceOf(
+  cargoWorkspace: RustCargoWorkspace,
+  firstStop: CheckedRustStop | undefined,
+): Promise<OtherWorkspace> {
+  if (!firstStop) return { advice: '', details: {} }
+  const { workspaceRoot, members } = cargoWorkspace
+  const cargoFolder = (await ownerOfRustFile(
+    workspaceRoot,
+    members,
+    firstStop.realPath,
+  ))
+    ? undefined
+    : await suggestCargoFolder(cargoWorkspace, firstStop.realPath)
+  return cargoFolder === undefined
+    ? { advice: '', details: {} }
+    : {
+        advice: ` The first stop stands elsewhere.${cargoFolderAdvice(cargoFolder)}`,
+        details: { cargoFolder },
+      }
+}
+
+/** Selects the package and program a declaration means, without a guess. */
+function selectProgram(
   packages: readonly ResolvedBinPackage[],
-  fileRealPath: string,
-): ResolvedBinPackage | undefined {
-  return packages
-    .filter((pkg) => isInsideFolder(pkg.root, fileRealPath))
-    .toSorted((first, second) => second.root.length - first.root.length)[0]
+  configuration: RustBinConfiguration,
+  other: OtherWorkspace,
+): PackagedProgram {
+  const choice: ProgramChoice =
+    configuration.example === undefined
+      ? { kind: 'bin', name: configuration.bin }
+      : { kind: 'example', name: configuration.example }
+  if (configuration.package === undefined)
+    return selectAcrossWorkspace(packages, choice, other)
+  const pkg = packages.find(({ name }) => name === configuration.package)
+  if (!pkg)
+    throw rustBinSourceRefusal(
+      'package-not-found',
+      `Cargo workspace has no member package named "${configuration.package}".${other.advice}`,
+      {
+        package: configuration.package,
+        availablePackages: packages
+          .map((item) => item.name)
+          .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES),
+        ...other.details,
+      },
+    )
+  return selectFromDeclaredPackage(pkg, choice)
 }
 
 /**
  * Resolves a validated `rust-bin` configuration against the trusted Cargo workspace BEFORE asking the learner to confirm or building anything.
  *
- * Why it exists: verifies working directory containment and identity, `.rs` stop hashes, single-stop-per-line rule, host target triple, safe Cargo config (no custom runner or cross-target `build.target`), exact `(package, bin)` resolution, and `required-features` with zero build or binary execution side effects.
+ * Why it exists: verifies working directory containment and identity, `.rs` stop hashes, single-stop-per-line rule, the folder Cargo runs in, host target triple, safe Cargo config (no custom runner or cross-target `build.target`), exact resolution of the package and its binary or example, and the package that holds each stop. Of the project's files it reads manifests and Cargo configuration, and the only Cargo command is `cargo metadata --no-deps`, so nothing of the project is executed.
  * Called by {@link OwnedRustBinRun} during preparation before the learner confirmation dialog.
  *
  * @param workspace - Opened repository root.
@@ -555,55 +565,69 @@ export async function planRustBinExecution(
     checkStopSourceFile,
   )
   assertOneBinStopPerLine(stops)
+  const cargoRoot = await resolveCargoFolder(
+    workspaceRoot,
+    configuration.cargoFolder,
+    rustBinSourceRefusal,
+  )
   const hostTriple = await probeRustHostTriple(
     toolchain.rustc,
-    workspaceRoot,
+    cargoRoot,
     signal,
     deps,
   )
-  await assertSafeRustBinCargoConfig(workspaceRoot, hostTriple, deps)
-  const { packages, targetDirectory } = await readWorkspaceBinPackages(
+  await assertSafeRustBinCargoConfig(cargoRoot, hostTriple, deps)
+  const { packages, targetDirectory, cargoWorkspaceRoot } =
+    await readWorkspaceBinPackages(
+      workspaceRoot,
+      cargoRoot,
+      toolchain.cargo,
+      signal,
+      deps,
+    )
+  const cargoWorkspace: RustCargoWorkspace = {
     workspaceRoot,
-    toolchain.cargo,
+    cargoRoot,
+    members: packages,
+    cargoExecutable: toolchain.cargo,
     signal,
     deps,
-  )
-  const selected =
-    configuration.package !== undefined
-      ? selectFromDeclaredPackage(
-          packages,
-          configuration.package,
-          configuration.bin,
-        )
-      : selectAcrossWorkspace(packages, configuration.bin)
-  assertRequiredFeaturesSatisfied(selected.pkg, selected.bin)
-  const debugInfoPackages = new Set([selected.pkg.name])
-  for (const stop of stops) {
-    const owner = owningBinWorkspacePackage(packages, stop.realPath)
-    if (!owner)
-      throw rustBinSourceRefusal(
-        'outside-package',
-        `Stop ${stop.index} source "${stop.declaredPath}" does not belong to any Cargo workspace member.`,
-        { path: stop.declaredPath },
-      )
-    debugInfoPackages.add(owner.name)
+    refuse: rustBinSourceRefusal,
   }
+  const selected = selectProgram(
+    packages,
+    configuration,
+    await otherWorkspaceOf(cargoWorkspace, stops[0]),
+  )
+  const { kind, name, srcRealPath } = selected.bin
+  const owners = await findRustStopOwners(
+    cargoWorkspace,
+    selected.pkg.name,
+    stops,
+  )
   return {
     workspace: workspaceRoot,
+    cargoRoot,
+    cargoFeatures: pickCargoFeatures(configuration),
+    cargoFolderSeal: await sealCargoFolder({
+      repositoryRoot: workspaceRoot,
+      refuse: rustBinSourceRefusal,
+      declaredFolder: configuration.cargoFolder ?? '.',
+      cargoRoot,
+      cargoWorkspaceRoot,
+      packageManifest: selected.pkg.manifestPath,
+    }),
     hostTriple,
     packageId: selected.pkg.id,
     packageName: selected.pkg.name,
     packageRoot: selected.pkg.root,
     manifestPath: selected.pkg.manifestPath,
     targetDirectory,
-    bin: {
-      name: selected.bin.name,
-      srcRealPath: selected.bin.srcRealPath,
-    },
+    bin: { kind, name, srcRealPath },
     cwd,
     args: [...configuration.args],
     argsPreview,
     stops,
-    debugInfoPackages: [...debugInfoPackages],
+    ...owners,
   }
 }

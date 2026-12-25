@@ -6,9 +6,15 @@ import {
   RUST_BIN_ARG_MAX_CHARS,
   RUST_BIN_ARGS_MAX_BYTES,
   RUST_BIN_MAX_ARGS,
+  RUST_CARGO_OPTIONS_API,
 } from './constants'
 import { nodePackageFolderSchema } from './nodeLaunchSchemas'
 import { repositoryBookSelectionSchema } from './repositoryConfigSchemas'
+import {
+  addCargoFeatureIssues,
+  type CargoFeatureSelection,
+  rustCargoOptionFields,
+} from './rustCargoOptionSchemas'
 import {
   cargoNameSchema,
   rustAdditionalStopSchema,
@@ -50,9 +56,11 @@ const rustBinCwdSchema = nodePackageFolderSchema
     'Working directory for the Rust binary, relative to the repository root: "." or a folder inside the workspace such as "packages/app".',
   )
 
-/** Adds cross-field validation rules for a `rust-bin` declaration: required value inspections, total argument bytes, and overall configuration byte cap. */
+/** Adds cross-field validation rules for a `rust-bin` declaration: one target, required value inspections, the Cargo features, total argument bytes, and overall configuration byte cap. */
 function addRustBinConfigurationIssues(
-  configuration: {
+  configuration: CargoFeatureSelection & {
+    bin?: string
+    example?: string
     args?: readonly string[]
     inspections: Parameters<typeof addStopInspectionIssues>[0]['inspections']
     additionalStops?: Parameters<
@@ -62,6 +70,13 @@ function addRustBinConfigurationIssues(
   context: z.RefinementCtx,
 ): void {
   addStopInspectionIssues(configuration, context)
+  addCargoFeatureIssues(configuration, context)
+  if (configuration.bin !== undefined && configuration.example !== undefined)
+    context.addIssue({
+      code: 'custom',
+      path: ['example'],
+      message: 'A run has one target: declare either bin or example.',
+    })
   const totalArgBytes = (configuration.args ?? []).reduce(
     (sum, arg) => sum + Buffer.byteLength(arg, 'utf8'),
     0,
@@ -122,6 +137,12 @@ export const rustBinConfigSchema = z
       .describe(
         'Optional Cargo `[[bin]]` target name (`--bin <name>`). Inferred uniquely when omitted if the selected package or workspace has exactly one binary target.',
       ),
+    example: cargoBinNameSchema
+      .optional()
+      .describe(
+        `Cargo example to run instead of a binary (\`cargo run --example <name>\`), such as "parser" for \`examples/parser.rs\`; never inferred (API ${RUST_CARGO_OPTIONS_API}).`,
+      ),
+    ...rustCargoOptionFields,
     args: z
       .array(rustBinArgSchema)
       .max(

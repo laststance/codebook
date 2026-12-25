@@ -4,16 +4,19 @@ import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
   OPEN_SAVED_REPLAY_HELP,
-  REPOSITORY_RUN_TIMEOUT_MS,
   RUST_BIN_API,
-  RUST_BIN_BUILD_TIMEOUT_MS,
   RUST_BIN_MAX_ARGS,
   RUST_BIN_PROFILE,
   RUST_BIN_RUN_TIMEOUT_MS,
   RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
+  RUST_BUILD_SILENCE_TIMEOUT_MS,
+  RUST_BUILD_TIMEOUT_MS,
+  RUST_CARGO_OPTIONS_API,
+  RUST_WHOLE_RUN_TIMEOUT_MS,
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { rustBinConfigSchema } from './rustBinConfigSchemas'
+import { rustCargoHelp } from './rustCargoHelp'
 import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** Builds the `save` section of `codebook://help/rust-bin`. */
@@ -23,7 +26,7 @@ function rustBinSaveHelp() {
       'A confirmed rust-bin run is saved as a Rust binary replay: Codebook starts recording in learning storage only after the learner confirms the native dialog, seals the history when the binary exits (0 or non-zero), fails or is stopped, the chat saves its explanation through codebook_explain_node_history, and the learner keeps it with Save learning replay. Opening the replay never rebuilds or reruns the binary.',
     requires: `codebook_status reports API ${RUST_BIN_API} or later.`,
     recorded: [
-      'What Cargo resolved: the workspace package, binary target name, working directory (`cwd`), argument count (`argCount`, never raw positional CLI argument values), and the default toolchain versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` reports them.',
+      'What Cargo resolved: the workspace package, binary target name, working directory (`cwd`), argument count (`argCount`, never the arguments themselves), and the default toolchain versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` reports them.',
       'Each output line the binary wrote, with secrets masked, private folders hidden as `<workspace>` or `~`, terminal escape sequences stripped, and each line keeping its stdout/stderr channel.',
       'At each declared stop: the verified executed `.rs` source, up to 16 stack frames, and every local of the stopped function with declared fields opened (summaries nested at most three levels when toolchain formatters support it). Caller frames carry their function name and location with no values.',
       "The end: natural nonnegative exit code from DAP `exited` (`0` or non-zero; a missing code, LLDB's `-1` connection-loss sentinel, or session termination without `exited` fails the run as `debugger-exited`), or that the run was stopped or failed (allowlisted error code and reason word only).",
@@ -114,30 +117,31 @@ export function rustBinHelp() {
     adapter: 'cargo-bin',
     configurationSchema: z.toJSONSchema(rustBinConfigSchema, { io: 'input' }),
     summary:
-      "Resolves one Cargo workspace binary (`[[bin]]`), asks the learner to confirm the resolved package, binary name, working directory and redacted arguments before compiling or running (`confirming` state; cancel or timeout refuses with `RUST_BIN_NOT_CONFIRMED` and zero side effects), builds the binary with `cargo build --package <pkg> --bin <name> --message-format=json` and full unstripped debug info for stop packages, captures Cargo's runtime environment, and launches the binary directly under Codebook's built-in `codebook-lldb` debugger (`lldb-dap`). Pauses at declared `.rs` lines with live Rust values in native Variables and Call Stack, streams redacted output to the left-column **Codebook · Binary output** terminal with the bottom panel closed, records the run in learning storage after confirmation, and opens offline synchronized Rust binary replays in `codebook-replay`.",
+      "Resolves one Cargo workspace binary (`[[bin]]`) or declared example, asks the learner to confirm the resolved package, binary name, working directory and redacted arguments before compiling or running (`confirming` state; cancel or timeout refuses with `RUST_BIN_NOT_CONFIRMED` and zero side effects), builds the binary with `cargo build --package <pkg> --bin <name> --message-format=json` and full unstripped debug info for stop packages, captures Cargo's runtime environment, and launches the binary directly under Codebook's built-in `codebook-lldb` debugger (`lldb-dap`). Pauses at declared `.rs` lines with live Rust values in native Variables and Call Stack, streams redacted output to the left-column **Codebook · Binary output** terminal with the bottom panel closed, records the run in learning storage after confirmation, and opens offline synchronized Rust binary replays in `codebook-replay`.",
     prerequisites: [
       '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
       '`lldb-dap` (macOS: Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No external debugger extension is required.',
       'On macOS, Developer Mode enabled (`DevToolsSecurity -status`).',
-      'A trusted workspace with a root `Cargo.toml` whose root package or workspace members provide at least one binary target (via `src/main.rs`, `src/bin/`, or `[[bin]]`).',
+      `A trusted workspace with a root \`Cargo.toml\`, or with one in a folder below it that the declaration names as \`cargoFolder\` (API ${RUST_CARGO_OPTIONS_API}, see cargo), whose package or members provide a binary target (via \`src/main.rs\`, \`src/bin/\`, or \`[[bin]]\`) or an example.`,
       'No custom `[target.<triple>].runner` and no non-host `build.target` in the Cargo config hierarchy (refused before building or running).',
     ],
+    cargo: rustCargoHelp('rust-bin'),
     confirmation: [
-      'Before `cargo build` or binary launch, Codebook asks the learner in a native editor modal naming the resolved Cargo package, binary target, working directory (`cwd`), and redacted CLI arguments.',
+      'Before `cargo build` or binary launch, Codebook asks the learner in a native editor modal naming the resolved Cargo package, binary or example, working directory (`cwd`), declared `cargoFolder` and features, and redacted CLI arguments.',
       'While waiting, the run resource reads `state: "confirming"` and starting another run is refused with `BUSY` (`reason: "awaiting-confirmation"`). Tell the learner to confirm or cancel in the editor; the chat AI cannot confirm it.',
       'Declining or letting the confirmation time out fails the run with `RUST_BIN_NOT_CONFIRMED` (`sideEffects: "none"`) and creates no history folder on disk.',
     ],
     stops: [
-      'Put stops on executable `.rs` lines inside the binary crate or any workspace library crate it calls. Codebook compiles packages holding stops with full unstripped debug info (`profile.dev.package.<pkg>.debug=true`, `strip="none"`, macOS `split-debuginfo="unpacked"`).',
+      'Put stops on executable `.rs` lines inside the binary crate, any workspace library crate it calls, or a path dependency inside the repository (see cargo). Codebook compiles packages holding stops with full unstripped debug info (`profile.dev.package.<pkg>.debug=true`, `strip="none"`, macOS `split-debuginfo="unpacked"`).',
       'Each declared line holds at most one stop and pauses once (the first hit). All stops arm together and pause in execution order; always read `rustBin.pause.stopIndex`.',
       'Unbound stops refuse the run before the binary runs (`RUST_BIN_FAILED`, `reason: "breakpoint-unbound"`, listing `details.stops`).',
       'Prefer stops in focused functions with concrete local/argument inspections; very large aggregates may exceed the 20 s inspection budget (leaving `unavailable` / `unavailableReason` set while keeping the pause explorable).',
-      'Raw CLI arguments stay in memory for the sealed debugger launch only: `rustBin.argCount` reports how many arguments were passed, while raw positional values are never written to `header.json`, `manifest`, or replay summaries.',
+      'Raw CLI arguments stay in memory for the sealed debugger launch only: `rustBin.argCount` reports how many arguments were passed, and the list itself is never written to `header.json`, `manifest`, or replay summaries. An argument reads plainly in values, call stack, output and replay, unless it says that it is a secret: by the name of its flag (`--token abc`, `--password=abc`, `API_KEY=abc`) or by its shape (a known key form, a long random run of letters and digits); such a value reads `[masked]` everywhere.',
     ],
     walkthrough: [
       '1. Read the relevant `.rs` files with `codebook_source` and publish a source-only article citing every stop line.',
-      `2. Call \`codebook_start\` with \`instanceId\`, \`key\`, \`profile: "rust-bin"\`, and \`configuration: { version: 1, adapter: "cargo-bin", book, source, inspections, ... }\` — plus optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), and optional \`additionalStops\`.`,
-      '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the binary pauses, or the run ends. When `state` is `confirming`, tell the learner to confirm the modal in the editor and read again the same way; cold multi-crate Cargo builds can take several minutes. Do not wait with a sleep command. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
+      `2. Call \`codebook_start\` with \`instanceId\`, \`key\`, \`profile: "rust-bin"\`, and \`configuration: { version: 1, adapter: "cargo-bin", book, source, inspections, ... }\` — plus optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries) or \`example\`, optional \`cargoFolder\` and features (see cargo), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), and optional \`additionalStops\`.`,
+      '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the binary pauses, or the run ends. When `state` is `confirming`, tell the learner to confirm the modal in the editor and read again the same way. While it is `building`, `rustBin.buildState` says how far a first build of minutes is (`Compiling 143 of 390`): tell the learner and read again. Do not wait with a sleep command. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
       '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and explain the live execution in chat before calling `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',
       '6. When `state` reads `ended`, read `rustBin.outcome.exitCode` (0 or non-zero) and `rustBin.outputTail`. A non-zero CLI exit code is an observed result of the binary, not a Codebook error.',
@@ -167,15 +171,16 @@ export function rustBinHelp() {
       inspections: [{ path: 'opts', mode: 'value', required: true }],
     },
     limits: {
-      buildTimeoutMs: RUST_BIN_BUILD_TIMEOUT_MS,
+      buildTimeoutMs: RUST_BUILD_TIMEOUT_MS,
+      buildSilenceTimeoutMs: RUST_BUILD_SILENCE_TIMEOUT_MS,
       runningTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
-      runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
+      runTimeoutMs: RUST_WHOLE_RUN_TIMEOUT_MS,
       environmentCaptureTimeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
       maxArgs: RUST_BIN_MAX_ARGS,
       stops: CONFIGURED_OBSERVATION_LIMIT,
-      recording: `Saved as a Rust binary replay since API ${RUST_BIN_API} (see save), with no application video; values are recorded for the stopped function only and raw positional CLI arguments are omitted from disk.`,
+      recording: `Saved as a Rust binary replay since API ${RUST_BIN_API} (see save), with no application video; values are recorded for the stopped function only and the list of CLI arguments is omitted from disk.`,
       notRun:
-        'Feature-gated binaries whose `required-features` are not enabled by default features, workspaces with custom Cargo `target.*.runner` or non-host `build.target`, interactive stdin binaries, and Windows native hosts do not run in this version.',
+        'Workspaces with custom Cargo `target.*.runner` or non-host `build.target`, interactive stdin binaries, and Windows native hosts do not run in this version.',
     },
     anchors: {
       RUST_BIN_SOURCE_REFUSED: ERROR_RECOVERY.RUST_BIN_SOURCE_REFUSED,

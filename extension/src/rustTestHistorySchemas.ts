@@ -8,7 +8,6 @@ import {
   RUST_TEST_END_KINDS,
   RUST_TEST_END_TEXT_LIMIT_CHARS,
   RUST_TEST_FAILURE_REASONS,
-  RUST_TEST_HISTORY_FORMAT_VERSION,
   RUST_TEST_HISTORY_SEAL_VERSION,
   RUST_TEST_PROFILE,
 } from './constants'
@@ -28,7 +27,11 @@ import {
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import {
   declaredRustStopIndexListSchema as declaredStopIndexList,
+  RUST_HEADER_FORMAT_ISSUE,
+  rustCargoOptionHeaderFields,
   rustHistoryCommonHeaderFields,
+  rustHistoryHeaderFormatOf,
+  rustHistoryHeaderFormatSchema,
   rustToolVersionSchema,
 } from './utils/rustHistoryShared'
 
@@ -40,13 +43,13 @@ const cargoTargetKind = z.enum(['lib', 'bin', 'test'])
 const rustTestToolVersionSchema = rustToolVersionSchema
 
 /**
- * The header of a rust-test history: the run's identity, its question (private roots hidden, secrets masked, cut), the declared test (`testFile`, `testHash`, `testName`, the optional declared package and target), the configuration's hash, the declared stops, the repository revision and the hashes of the declared sources.
+ * The header of a rust-test history: the run's identity, its question (private roots hidden, secrets masked, cut), the declared test (`testFile`, `testHash`, `testName`, the optional declared package, target and Cargo options), the configuration's hash, the declared stops, the repository revision and the hashes of the declared sources.
  * Every path is the one recorded identity of {@link recordedPath} and a strict repository-relative path; nothing else in it is free text. What Cargo resolved is the journal's first `target` entry, because the header is written before the plan runs.
  * @example rustTestHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'rust-test', adapter: 'cargo-test', … })
  */
 export const rustTestHistoryHeaderSchema = z
   .strictObject({
-    formatVersion: z.literal(RUST_TEST_HISTORY_FORMAT_VERSION),
+    formatVersion: rustHistoryHeaderFormatSchema,
     profile: z.literal(RUST_TEST_PROFILE),
     workspaceKey: repositoryHashSchema,
     studyId: studyIdSchema,
@@ -59,6 +62,7 @@ export const rustTestHistoryHeaderSchema = z
     declaredTarget: z
       .strictObject({ kind: cargoTargetKind, name: cargoName.optional() })
       .optional(),
+    ...rustCargoOptionHeaderFields,
     testFile: repositoryPathSchema,
     testHash: repositoryHashSchema,
     testName: rustTestConfigSchema.shape.testName,
@@ -67,6 +71,10 @@ export const rustTestHistoryHeaderSchema = z
   .refine(
     (value) => value.studyId === `${value.instanceId}_${value.runId}`,
     'Rust test history identity differs from its run.',
+  )
+  .refine(
+    (value) => value.formatVersion === rustHistoryHeaderFormatOf(value),
+    RUST_HEADER_FORMAT_ISSUE,
   )
 
 /**

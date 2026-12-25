@@ -2,7 +2,6 @@ import {
   NODE_SERVER_HISTORY_LIMIT_BYTES,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   RUST_BIN_HISTORY_DIRECTORY,
-  RUST_BIN_HISTORY_FORMAT_VERSION,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import {
@@ -36,6 +35,7 @@ import {
 import {
   citableRustRunEvent,
   findRustTargetAndEnd,
+  rustHistoryHeaderFormatOf,
 } from './utils/rustHistoryShared'
 
 /** Initializes a `rust-bin` summary from its header before verified journal counts are applied. */
@@ -54,6 +54,9 @@ function emptyRustBinSummary(
       : {}),
     ...(header.declaredBin !== undefined
       ? { binName: header.declaredBin }
+      : {}),
+    ...(header.declaredExample !== undefined
+      ? { exampleName: header.declaredExample }
       : {}),
     cwd: header.cwd,
     argCount: header.argCount,
@@ -111,7 +114,7 @@ export const rustBinStorageDescriptor: HistoryStorageDescriptor<RustBinHistoryTy
     ),
     stampHeader: (input) => ({
       ...input,
-      formatVersion: RUST_BIN_HISTORY_FORMAT_VERSION,
+      formatVersion: rustHistoryHeaderFormatOf(input),
     }),
     parseHeader: (value) => rustBinHistoryHeaderSchema.parse(value),
     parseSeal: (value) => rustBinHistorySealSchema.parse(value),

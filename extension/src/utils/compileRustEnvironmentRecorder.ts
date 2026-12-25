@@ -95,7 +95,7 @@ export type RecorderCompile =
 type RecorderCompileInput = {
   /** The absolute `rustc` path the toolchain probe kept ({@link probeRustToolchain}). */
   rustcExecutable: string
-  /** The repository's folder: run there, rustup's proxy picks the toolchain the workspace pins. */
+  /** The folder the run's Cargo works in (`cargoRoot` of the plan): run there, rustup's proxy picks the toolchain that folder pins. */
   workspace: string
   /** The capture's private folder (mode 0700), which receives the source, the program and rustc's temporary files. */
   folder: string

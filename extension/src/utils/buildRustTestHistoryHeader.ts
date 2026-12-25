@@ -10,6 +10,7 @@ import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
 import {
   dedupeRecordedSources,
+  recordedCargoOptions,
   recordedRustQuestion,
 } from './rustHistoryShared'
 
@@ -82,6 +83,7 @@ export function buildRustTestHistoryHeader(
     ),
     adapter: 'cargo-test',
     ...declaredSelection(configuration),
+    ...recordedCargoOptions(configuration, hideRoots),
     testFile: path(configuration.testFile),
     testHash: configuration.testHash,
     // Hidden and masked whole, then cut: a root's words (`<workspace>`) or a mask can be longer than what they replace, and the header must still meet its bound.

@@ -16,8 +16,13 @@ import { EvidenceIntegrityError, StudyError } from '../errors'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import type { CargoBuildListener } from './createCargoBuildReader'
+import {
+  firstRustCommandLimits,
+  isRustupInstalling,
+} from './firstRustCommandLimits'
 import { readUpToLimit } from './readUpToLimit'
-import { runRustCommand } from './runRustCommand'
+import { type RustCommandEnd, runRustCommand } from './runRustCommand'
 import { systemErrorCode } from './systemErrorCode'
 
 // smol-toml ships a CommonJS build beside its ESM one; `require` loads that build, and the VSIX build bundles it.
@@ -34,10 +39,23 @@ type CargoConfigCheckDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
+  /** Hears rustup while it installs the toolchain the repository pins. */
+  onBuild?: CargoBuildListener
   /** Overrides `os.homedir()` for Cargo home lookup in tests. */
   homeDirectory?: string
   /** Set `'post-build'` after `cargo build` has already run so refusals report `sideEffects: 'partial'`. */
   stage?: CargoConfigCheckStage
+}
+
+/** Adds what `rustc` or rustup said to the refusal of a host triple that could not be read, and what to do when a pinned toolchain is not installed. */
+function hostTripleAdvice(end: RustCommandEnd): string {
+  const line =
+    end.stderrTail.find((entry) => entry.startsWith('error')) ??
+    end.stderrTail.at(-1)
+  const said = line ? ` It answered: ${line}.` : ''
+  return isRustupInstalling(end.stderrTail) || /toolchain/.test(said)
+    ? `${said} Ask the learner to run \`rustup show\` once in the repository's terminal so rustup installs the toolchain it pins, then start the run again.`
+    : said
 }
 
 /**
@@ -66,7 +84,7 @@ export async function probeRustHostTriple(
     arguments: ['-vV'],
     cwd: workspace,
     environment: buildRustEnvironment(deps.env ?? process.env),
-    timeoutMs: RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
+    ...firstRustCommandLimits(RUST_TOOLCHAIN_PROBE_TIMEOUT_MS, deps.onBuild),
     signal,
     maxLineBytes: RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES,
     maxStdoutBytes: RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES,
@@ -82,7 +100,7 @@ export async function probeRustHostTriple(
     },
     spawner: deps.spawner,
     clock: deps.clock,
-  })
+  }).finally(() => deps.onBuild?.onEnd())
   if (end.ending === 'cancelled')
     throw new StudyError(
       'RUST_BIN_BUILD_FAILED',
@@ -100,7 +118,7 @@ export async function probeRustHostTriple(
   )
     throw new StudyError(
       'RUST_BIN_BUILD_FAILED',
-      'Codebook could not read the host target triple from `rustc -vV`, so nothing was built or run.',
+      `Codebook could not read the host target triple from \`rustc -vV\`, so nothing was built or run.${hostTripleAdvice(end)}`,
       undefined,
       undefined,
       undefined,

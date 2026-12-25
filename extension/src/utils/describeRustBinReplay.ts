@@ -105,10 +105,14 @@ function describeRustBinRowEnd(
   }
 }
 
-/** Formats the target label (`binName` or `packageName` or `cwd`) for a Learning Library row without exposing raw args. */
+/** Formats the target label (`example <name>`, `binName` or `packageName` or `cwd`) for a Learning Library row without exposing raw args. */
 function describeRustBinTargetLabel(
-  summary: Pick<RustBinHistorySummary, 'packageName' | 'binName' | 'cwd'>,
+  summary: Pick<
+    RustBinHistorySummary,
+    'packageName' | 'binName' | 'exampleName' | 'cwd'
+  >,
 ): string {
+  if (summary.exampleName) return `example ${summary.exampleName}`
   if (summary.binName) return summary.binName
   if (summary.packageName) return summary.packageName
   return summary.cwd

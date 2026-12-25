@@ -13,6 +13,14 @@ export type DirectoryIdentity = {
   readonly ino: bigint
 }
 
+/** A folder of the repository as it was declared, and the directory it led to when the learner was asked. */
+export type DeclaredFolder = {
+  readonly declaredPath: string
+  readonly realPath: string
+  /** `undefined` for a directory that could not be read: it never counts as unchanged. */
+  readonly identity: DirectoryIdentity | undefined
+}
+
 /** Verified runtime working directory for a `rust-bin` run. */
 export type CheckedRustBinCwd = {
   readonly declaredPath: string
@@ -27,7 +35,7 @@ export type CheckedRustBinCwd = {
  * @returns The directory's `{ dev, ino }` identity, or `undefined` if missing, unreadable, or not a directory.
  * @example readDirectoryIdentity('/repo') // => { dev: 16777232n, ino: 123456n }
  */
-function readDirectoryIdentity(
+export function readDirectoryIdentity(
   directoryPath: string,
 ): DirectoryIdentity | undefined {
   try {
@@ -119,6 +127,30 @@ export async function verifyRustBinCwd(
   }
 }
 
+/**
+ * Says whether a declared folder still leads to the directory that was approved: not when a link on the way was turned, or the directory was replaced.
+ * Called by {@link assertRustBinCwdUnchanged} for `cwd` and by {@link assertCargoFolderUnchanged} for the folder Cargo runs in.
+ *
+ * @param workspaceRoot - Canonical repository root.
+ * @param expected - The approved folder.
+ * @returns Whether it is the same directory, inside the repository.
+ * @example await isDeclaredFolderUnchanged('/repo', plan.cwd) // => true
+ */
+export async function isDeclaredFolderUnchanged(
+  workspaceRoot: string,
+  { declaredPath, realPath, identity }: DeclaredFolder,
+): Promise<boolean> {
+  const current = await realpath(resolve(workspaceRoot, declaredPath)).catch(
+    () => undefined,
+  )
+  return (
+    current === realPath &&
+    identity !== undefined &&
+    isWorkspaceOrDescendant(workspaceRoot, current) &&
+    isUnchangedDirectory(current, identity)
+  )
+}
+
 /** Stage at which runtime `cwd` identity is rechecked so refusal wording and `sideEffects` reflect whether Cargo already compiled. */
 type RustBinCwdRecheckStage = 'pre-build' | 'post-build'
 
@@ -139,17 +171,7 @@ export async function assertRustBinCwdUnchanged(
   expected: CheckedRustBinCwd,
   stage: RustBinCwdRecheckStage = 'pre-build',
 ): Promise<void> {
-  const candidate =
-    expected.declaredPath === '.'
-      ? workspaceRoot
-      : resolve(workspaceRoot, expected.declaredPath)
-  const currentReal = await realpath(candidate).catch(() => undefined)
-  if (
-    !currentReal ||
-    currentReal !== expected.realPath ||
-    !isWorkspaceOrDescendant(workspaceRoot, currentReal) ||
-    !isUnchangedDirectory(currentReal, expected.identity)
-  ) {
+  if (!(await isDeclaredFolderUnchanged(workspaceRoot, expected))) {
     const isPostBuild = stage === 'post-build'
     throw new StudyError(
       'RUST_BIN_FAILED',

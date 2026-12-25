@@ -409,6 +409,21 @@ export async function createEnvironment(
   const checkRustToolchain = createRustToolchainStatusCheck({
     probe: () => probeRustToolchain(workspace),
   })
+  /** What a Rust start lacks. The shared check includes the root's `Cargo.toml`, which a start with a declared folder does not need. */
+  const rustStartPrerequisites = async (cargoFolder?: string) => {
+    const checkToolchain =
+      cargoFolder === undefined
+        ? checkRustToolchain
+        : createRustToolchainStatusCheck({
+            probe: () =>
+              probeRustToolchain(workspace, undefined, { cargoFolder }),
+          })
+    const { ready, missing } = rustTestReadinessOf(
+      workspaceIdentityGaps(workspace),
+      await checkToolchain(),
+    )
+    return { ready, missing }
+  }
   // The same for Swift: a JavaScript repository costs one `git ls-files`.
   const checkSwiftToolchain = createToolchainStatusCheck<SwiftToolchainStatus>({
     probe: () => probeSwiftToolchain(workspace),
@@ -977,20 +992,8 @@ export async function createEnvironment(
       const missing = [...nodeMissing, ...machineMissing]
       return { ready: missing.length === 0, missing }
     },
-    async rustTestStartPrerequisites() {
-      const { ready, missing } = rustTestReadinessOf(
-        workspaceIdentityGaps(workspace),
-        await checkRustToolchain(),
-      )
-      return { ready, missing }
-    },
-    async rustBinStartPrerequisites() {
-      const { ready, missing } = rustTestReadinessOf(
-        workspaceIdentityGaps(workspace),
-        await checkRustToolchain(),
-      )
-      return { ready, missing }
-    },
+    rustTestStartPrerequisites: rustStartPrerequisites,
+    rustBinStartPrerequisites: rustStartPrerequisites,
     async swiftTestStartPrerequisites() {
       const { ready, missing } = swiftTestReadinessOf(
         workspaceIdentityGaps(workspace),

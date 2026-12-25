@@ -81,7 +81,7 @@ test('codebook://help/rust-test is listed, readable and names every declaration 
   const help = JSON.parse(
     z.object({ text: z.string() }).parse(read.contents[0]).text,
   )
-  const guidance = `${JSON.stringify(help.walkthrough)} ${Object.keys(help.configurationExample).join(' ')}`
+  const guidance = `${JSON.stringify(help.walkthrough)} ${JSON.stringify(help.cargo)} ${Object.keys(help.configurationExample).join(' ')}`
   const unnamedFields = Object.keys(rustTestConfigSchema.shape).filter(
     (field) => !guidance.includes(field),
   )

@@ -212,6 +212,8 @@ export function rustPlan(
     overrides.packageRoot ?? workspace.packageRoots['fallow-types'] ?? ''
   return {
     workspace: workspace.root,
+    cargoRoot: workspace.root,
+    cargoFeatures: {},
     packageId: workspace.packageIds['fallow-types'] ?? '',
     packageName: 'fallow-types',
     packageRoot,
@@ -241,6 +243,7 @@ export function rustPlan(
       },
     ],
     debugInfoPackages: ['fallow-types'],
+    stopDependencies: [],
     ...overrides,
   }
 }

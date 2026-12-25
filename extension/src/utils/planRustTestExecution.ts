@@ -1,44 +1,53 @@
 import { realpath } from 'node:fs/promises'
-import { dirname, relative } from 'node:path'
+import { relative } from 'node:path'
 
 import { z } from 'zod'
 
 import {
-  MILLISECONDS_PER_SECOND,
   RUST_TEST_MANIFEST_MAX_BYTES,
   RUST_TEST_MAX_AVAILABLE_PACKAGES,
-  RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
+import {
+  type CargoFeatureSelection,
+  pickCargoFeatures,
+} from '../rustCargoOptionSchemas'
 import {
   CARGO_NAME_PATTERN,
   type RustTargetSelector,
   type RustTestConfiguration,
 } from '../rustTestConfigSchemas'
 
-import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   assertOneStopPerLine,
   checkDeclaredSourceFile,
   type SourceRefusal,
 } from './checkDeclaredSourceFile'
+import { isRustupInstalling } from './firstRustCommandLimits'
 import { isInsideFolder } from './isInsideFolder'
-import {
-  type CargoManifestFailure,
-  readCargoTargetHarness,
-} from './readCargoTargetHarness'
+import type { CargoManifestFailure } from './readCargoManifest'
+import { readCargoTargetHarness } from './readCargoTargetHarness'
 import { repositoryPosixPath } from './repositoryPosixPath'
+import { resolveCargoFolder } from './resolveCargoFolder'
 import type { RustCommandEnd } from './runRustCommand'
 import {
+  type CargoCommandDependencies,
+  cargoMetadataSchemaOf,
   collectCargoWorkspaceMembers,
-  resolveCanonicalWorkspaceManifest,
+  resolvePackageFolder,
+  metadataTimeoutSentence,
   resolveRustDeclaredStops,
   runCargoMetadataCommand,
 } from './rustCargoShared'
-
-/** Lines rustup writes while it installs a toolchain a repository pins (`info: syncing channel updates…`, `info: downloading component…`). */
-const RUSTUP_INSTALL_LINE =
-  /\b(?:syncing channel|downloading|installing component)\b/i
+import {
+  cargoFolderAdvice,
+  findRustStopOwners,
+  ownerOfRustFile,
+  type RustCargoWorkspace,
+  type RustPackageFolder,
+  type RustStopDependency,
+  suggestCargoFolder,
+} from './rustFileOwners'
 
 const cargoTargetSchema = z.object({
   name: z.string().min(1),
@@ -46,19 +55,10 @@ const cargoTargetSchema = z.object({
   src_path: z.string().min(1),
 })
 
-const cargoPackageSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  manifest_path: z.string().min(1),
-  targets: z.array(cargoTargetSchema),
-})
+const cargoMetadataSchema = cargoMetadataSchemaOf(cargoTargetSchema)
 
-const cargoMetadataSchema = z.object({
-  packages: z.array(cargoPackageSchema),
-  workspace_members: z.array(z.string()),
-  target_directory: z.string().min(1),
-  workspace_root: z.string().min(1),
-})
+/** One package of the answer. */
+type CargoPackage = z.infer<typeof cargoMetadataSchema>['packages'][number]
 
 /** One verified Rust stop location bound to its canonical realpath and checked SHA-256 hash. */
 export type CheckedRustStop = {
@@ -78,10 +78,14 @@ export type CheckedRustStop = {
 /** Resolved Cargo workspace target and verified `.rs` sources ready for `cargo test --no-run`. */
 export type RustTestExecutionPlan = {
   workspace: string
+  /** The canonical folder every Cargo and rustc command of the run works in: the repository root, or the declared `cargoFolder`. */
+  cargoRoot: string
+  /** The features the declaration asks for; empty without one. */
+  cargoFeatures: CargoFeatureSelection
   packageId: string
   packageName: string
   packageRoot: string
-  /** Canonical path of the package's `Cargo.toml`, which {@link assertTargetRunsLibtest} reads before the build, after the build and again before the binary's `--list`. */
+  /** The `Cargo.toml` in the package's canonical folder, which {@link assertTargetRunsLibtest} reads before the build, after the build and again before the binary's `--list`. */
   manifestPath: string
   targetDirectory: string
   target: {
@@ -96,16 +100,14 @@ export type RustTestExecutionPlan = {
   }
   testName: string
   stops: CheckedRustStop[]
-  /** Names of the workspace packages that own the test file or a declared stop. Cargo compiles each with full debug information, so a project that turns debug information off (`[profile.test] debug = false`) still binds its stops. */
+  /** Names of the packages that own the test file or a declared stop. Cargo compiles each with full debug information, so a project that turns debug information off (`[profile.test] debug = false`) still binds its stops. */
   debugInfoPackages: string[]
+  /** The packages outside the workspace that hold stops. A project that optimizes its dependencies (`[profile.dev.package."*"]`) means them too, so Cargo compiles these without optimization, as it compiles a member; the build tells whether the target compiles them at all. */
+  stopDependencies: RustStopDependency[]
 }
 
 /** Dependencies injectable into {@link planRustTestExecution}. */
-type PlanRustTestDependencies = {
-  spawner?: BuildSpawner
-  clock?: BuildClock
-  env?: NodeJS.ProcessEnv
-}
+type PlanRustTestDependencies = CargoCommandDependencies
 
 /** Builds a structured `RUST_TEST_SOURCE_REFUSED` error with `details.reason` and `sideEffects: 'none'`. */
 function rustSourceRefusal(
@@ -139,10 +141,10 @@ function metadataTimeout(
   stderrTail: readonly string[],
   cleanupConfirmed: boolean,
 ): StudyError {
-  const isInstalling = stderrTail.some((line) => RUSTUP_INSTALL_LINE.test(line))
+  const isInstalling = isRustupInstalling(stderrTail)
   return new StudyError(
     'RUST_TEST_BUILD_FAILED',
-    `cargo metadata did not finish within ${RUST_TEST_METADATA_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s, so nothing was built or run. When the repository pins a Rust toolchain (rust-toolchain.toml) that rustup has not installed yet, rustup downloads it during this first Cargo call. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs the pinned toolchain, then start the run again.`,
+    `${metadataTimeoutSentence(isInstalling)} When the repository pins a Rust toolchain (rust-toolchain.toml) that rustup has not installed yet, rustup downloads it during this first Cargo call. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs the pinned toolchain, then start the run again.`,
     undefined,
     undefined,
     undefined,
@@ -173,11 +175,9 @@ function supportedTargetKind(
   return undefined
 }
 
-type ResolvedPackage = {
+type ResolvedPackage = RustPackageFolder & {
   id: string
-  name: string
-  root: string
-  /** Canonical path of the package's `Cargo.toml`, inside the workspace. */
+  /** The `Cargo.toml` in the package's canonical folder. */
   manifestPath: string
   targets: Array<{
     kind: 'lib' | 'bin' | 'test'
@@ -203,7 +203,7 @@ function assertMetadataExited(end: RustCommandEnd): void {
       undefined,
       { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
     )
-  if (end.ending === 'timeout')
+  if (end.ending === 'timeout' || end.ending === 'silent')
     throw metadataTimeout(end.stderrTail, end.treeEnded)
   if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
     throw rustSourceRefusal(
@@ -214,19 +214,19 @@ function assertMetadataExited(end: RustCommandEnd): void {
 }
 
 /**
- * Runs `cargo metadata --no-deps --format-version 1` in the workspace and parses its JSON.
+ * Runs `cargo metadata --no-deps --format-version 1` in the folder of the run's Cargo and parses its JSON.
  * @returns The parsed metadata.
  * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`; `timeout` with `stage: 'metadata'`, {@link metadataTimeout}) or `RUST_TEST_SOURCE_REFUSED` (`metadata-failed`, naming Cargo's last stderr line).
  * @example (await readCargoMetadata('/repo', 'cargo', signal, deps)).workspace_members // => ['path+file:///repo/crates/types#fallow-types@0.1.0']
  */
 async function readCargoMetadata(
-  workspaceRoot: string,
+  cargoRoot: string,
   cargoExecutable: string,
   signal: AbortSignal,
   deps: PlanRustTestDependencies,
 ): Promise<z.infer<typeof cargoMetadataSchema>> {
   const { end, stdoutLines } = await runCargoMetadataCommand(
-    workspaceRoot,
+    cargoRoot,
     cargoExecutable,
     signal,
     deps,
@@ -256,15 +256,15 @@ async function readCargoMetadata(
  * @example (await resolveMember(pkg, '/repo'))?.root // => '/repo/crates/types'
  */
 async function resolveMember(
-  pkg: z.infer<typeof cargoPackageSchema>,
+  pkg: CargoPackage,
   workspaceRoot: string,
 ): Promise<ResolvedPackage | undefined> {
-  const manifestReal = await resolveCanonicalWorkspaceManifest(
+  const place = await resolvePackageFolder(
     pkg.name,
     pkg.manifest_path,
     workspaceRoot,
   )
-  if (!manifestReal) return undefined
+  if (!place) return undefined
   const targets: ResolvedPackage['targets'] = []
   // Examples, benches and build scripts are no test targets; a target outside the workspace is never compiled for a stop.
   for (const target of pkg.targets) {
@@ -274,24 +274,22 @@ async function resolveMember(
     if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath)) continue
     targets.push({ kind, name: target.name, srcRealPath })
   }
-  return {
-    id: pkg.id,
-    name: pkg.name,
-    root: dirname(manifestReal),
-    manifestPath: manifestReal,
-    targets,
-  }
+  return { id: pkg.id, name: pkg.name, ...place, targets }
 }
 
 /** Parses workspace packages from `cargo metadata` and canonicalizes their manifest folders and target `src_path` entries. */
 async function readWorkspacePackages(
   workspaceRoot: string,
+  cargoRoot: string,
   cargoExecutable: string,
   signal: AbortSignal,
   deps: PlanRustTestDependencies,
-): Promise<{ packages: ResolvedPackage[]; targetDirectory: string }> {
+): Promise<{
+  packages: ResolvedPackage[]
+  targetDirectory: string
+}> {
   const metadata = await readCargoMetadata(
-    workspaceRoot,
+    cargoRoot,
     cargoExecutable,
     signal,
     deps,
@@ -300,57 +298,59 @@ async function readWorkspacePackages(
 }
 
 /**
- * Finds the workspace package a source file belongs to: the member whose folder holds the file, the deepest one when members nest.
- * @param packages - The workspace members read from `cargo metadata`.
- * @param fileRealPath - Canonical path of a `.rs` file inside the workspace.
- * @returns The owning member, or `undefined` when no member's folder holds the file.
- * @example owningPackage(packages, '/repo/crates/types/src/lib.rs')?.name // => 'fallow-types'
+ * Selects the workspace package the test file belongs to ({@link ownerOfRustFile}), and refuses a declared package that is another one.
+ * Called by {@link planRustTestExecution}.
+ * @param cargoWorkspace - The run's workspace.
+ * @param packages - Its packages with their targets.
+ * @param testFileRealPath - The canonical path of the test file.
+ * @param configuration - The declared test file and package.
+ * @returns The package.
+ * @throws `RUST_TEST_SOURCE_REFUSED`: `outside-package` for a file of no member, with the `cargoFolder` to declare when another Cargo workspace of the repository holds it, or for a file outside the declared package; `package-not-found` for a declared package the workspace does not have.
  */
-function owningPackage(
-  packages: readonly ResolvedPackage[],
-  fileRealPath: string,
-): ResolvedPackage | undefined {
-  return packages
-    .filter((pkg) => isInsideFolder(pkg.root, fileRealPath))
-    .toSorted((first, second) => second.root.length - first.root.length)[0]
-}
-
-/** Selects the owning Cargo workspace package for `testFileRealPath`, honoring an explicit `package` field when provided. */
-function selectPackage(
+async function selectPackage(
+  cargoWorkspace: RustCargoWorkspace,
   packages: readonly ResolvedPackage[],
   testFileRealPath: string,
-  declaredPackage: string | undefined,
-  declaredTestFile: string,
-): ResolvedPackage {
-  if (declaredPackage !== undefined) {
-    const named = packages.find((pkg) => pkg.name === declaredPackage)
-    if (!named)
-      throw rustSourceRefusal(
-        'package-not-found',
-        `Cargo workspace has no member package named "${declaredPackage}".`,
-        {
-          package: declaredPackage,
-          availablePackages: packages
-            .map((pkg) => pkg.name)
-            .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES),
-        },
-      )
-    if (!isInsideFolder(named.root, testFileRealPath))
-      throw rustSourceRefusal(
-        'outside-package',
-        `Test file "${declaredTestFile}" does not lie inside package "${declaredPackage}".`,
-        { package: declaredPackage, path: declaredTestFile },
-      )
-    return named
-  }
-  const deepest = owningPackage(packages, testFileRealPath)
-  if (!deepest)
+  configuration: Pick<RustTestConfiguration, 'testFile' | 'package'>,
+): Promise<ResolvedPackage> {
+  const { testFile, package: declared } = configuration
+  const owner = await ownerOfRustFile(
+    cargoWorkspace.workspaceRoot,
+    packages,
+    testFileRealPath,
+  )
+  // Before the declared package is looked up, so a package of another workspace gets this answer too.
+  if (!owner) {
+    const cargoFolder = await suggestCargoFolder(
+      cargoWorkspace,
+      testFileRealPath,
+    )
     throw rustSourceRefusal(
       'outside-package',
-      `Test file "${declaredTestFile}" does not belong to any Cargo workspace member.`,
-      { path: declaredTestFile },
+      `Test file "${testFile}" does not belong to any Cargo workspace member.${cargoFolderAdvice(cargoFolder)}`,
+      {
+        path: testFile,
+        ...(cargoFolder === undefined ? {} : { cargoFolder }),
+      },
     )
-  return deepest
+  }
+  if (declared === undefined || owner.name === declared) return owner
+  if (packages.some(({ name }) => name === declared))
+    throw rustSourceRefusal(
+      'outside-package',
+      `Test file "${testFile}" does not lie inside package "${declared}".`,
+      { package: declared, path: testFile },
+    )
+  throw rustSourceRefusal(
+    'package-not-found',
+    `Cargo workspace has no member package named "${declared}".`,
+    {
+      package: declared,
+      availablePackages: packages
+        .map(({ name }) => name)
+        .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES),
+    },
+  )
 }
 
 /**
@@ -587,17 +587,32 @@ export async function planRustTestExecution(
       ),
   )
   assertOneStopPerLine(stops, refuse)
+  const cargoRoot = await resolveCargoFolder(
+    workspaceRoot,
+    configuration.cargoFolder,
+    rustSourceRefusal,
+  )
   const { packages, targetDirectory } = await readWorkspacePackages(
     workspaceRoot,
+    cargoRoot,
     cargoExecutable,
     signal,
     deps,
   )
-  const pkg = selectPackage(
+  const cargoWorkspace: RustCargoWorkspace = {
+    workspaceRoot,
+    cargoRoot,
+    members: packages,
+    cargoExecutable,
+    signal,
+    deps,
+    refuse: rustSourceRefusal,
+  }
+  const pkg = await selectPackage(
+    cargoWorkspace,
     packages,
     testFile.realPath,
-    configuration.package,
-    configuration.testFile,
+    configuration,
   )
   const target = selectTarget(
     pkg,
@@ -614,20 +629,11 @@ export async function planRustTestExecution(
     },
     'before-build',
   )
-  const debugInfoPackages = new Set([pkg.name])
-  for (const stop of stops) {
-    const owner = owningPackage(packages, stop.realPath)
-    // A stop outside every workspace member is code Cargo does not compile for this workspace, so its line could never bind.
-    if (!owner)
-      throw rustSourceRefusal(
-        'outside-package',
-        `Stop ${stop.index} source "${stop.declaredPath}" does not belong to any Cargo workspace member.`,
-        { path: stop.declaredPath },
-      )
-    debugInfoPackages.add(owner.name)
-  }
+  const owners = await findRustStopOwners(cargoWorkspace, pkg.name, stops)
   return {
     workspace: workspaceRoot,
+    cargoRoot,
+    cargoFeatures: pickCargoFeatures(configuration),
     packageId: pkg.id,
     packageName: pkg.name,
     packageRoot: pkg.root,
@@ -637,6 +643,6 @@ export async function planRustTestExecution(
     testFile,
     testName: configuration.testName,
     stops,
-    debugInfoPackages: [...debugInfoPackages],
+    ...owners,
   }
 }

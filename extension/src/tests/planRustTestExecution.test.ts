@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { RUST_TEST_METADATA_TIMEOUT_MS } from '../constants'
+import {
+  RUST_BUILD_SILENCE_TIMEOUT_MS,
+  RUST_TEST_METADATA_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
@@ -286,6 +289,43 @@ test('a failing cargo metadata is refused naming its last stderr line', async (c
   assert.match(failure.message, /failed to parse manifest/)
 })
 
+// protects=rustup's install of a pinned toolchain is not cut off after seconds, which would leave half a toolchain that every later Cargo call refuses; fails_when=the short limit of `cargo metadata` counts while rustup writes that it installs
+test('a cargo metadata during which rustup installs the pinned toolchain gets the time of a build', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const clock = createLibraryClock()
+  let finish: (() => void) | undefined
+  const cargo = createRustSpawner(workspace, {
+    metadata: (control) => {
+      control.stderr(
+        "info: syncing channel updates for '1.101.0-aarch64-apple-darwin'\n",
+      )
+      finish = (): void => {
+        control.stdout(`${workspace.metadataJson()}\n`)
+        control.exit(0)
+      }
+    },
+  })
+  const planning = planRustTestExecution(
+    workspace.root,
+    'cargo',
+    rustConfiguration(workspace),
+    new AbortController().signal,
+    { spawner: cargo.spawner, clock, env: {} },
+  )
+  await waitUntil(() => finish !== undefined, 'cargo metadata started', 5_000)
+
+  // Act
+  await clock.advance(RUST_TEST_METADATA_TIMEOUT_MS)
+  await clock.advance(200_000)
+  finish?.()
+  const plan = await planning
+
+  // Assert
+  assert.equal(plan.packageName, 'fallow-types')
+  assert.deepEqual(cargo.signals, [])
+})
+
 // protects=a cargo metadata that runs out of time (rustup installing the pinned toolchain) says to run `cargo metadata` once in the terminal, reports a build timeout at the metadata stage, and keeps rustup's download lines (A3); fails_when=the timeout reads as a declaration error or loses rustup's lines; no_claim=rustup's real output
 test('a cargo metadata that times out while rustup downloads says to install the toolchain first', async (context) => {
   // Arrange
@@ -311,7 +351,9 @@ test('a cargo metadata that times out while rustup downloads says to install the
   )
 
   // Act
+  // rustup has written nothing for as long as a build may be silent.
   await clock.advance(RUST_TEST_METADATA_TIMEOUT_MS)
+  await clock.advance(RUST_BUILD_SILENCE_TIMEOUT_MS)
   const failure = await planning
 
   // Assert

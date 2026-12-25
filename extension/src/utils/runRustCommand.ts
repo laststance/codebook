@@ -8,6 +8,7 @@ import { cancellationOf } from './cancellationOf'
 import { createBuildOutputTail } from './createBuildOutputTail'
 import { createBuildSpawner } from './createBuildSpawner'
 import { endBuildTree } from './endBuildTree'
+import { stripTerminalControls } from './stripTerminalControls'
 
 /** Default production clock for Rust process timeouts and kill grace windows. */
 const rustProcessClock: BuildClock = {
@@ -41,6 +42,10 @@ export type RunRustCommandOptions = Omit<BuildSpawnRequest, 'onOutput'> & {
   maxStdoutBytes: number
   /** Invoked synchronously for each complete `\n`-delimited stdout line (without trailing `\r`/`\n`). */
   onStdoutLine(line: string): void
+  /** Ends the command with `silent` once neither channel wrote anything for this long, asked again whenever that time is over; without it only {@link RunRustCommandOptions.timeoutMs} counts. */
+  silenceLimitMs?(): number
+  /** Reads each raw stderr chunk first and gives back what the tail keeps of it, and at the end what is left. */
+  stderrReader?: { read(text: string): string; end(): string }
   spawner?: BuildSpawner
   clock?: BuildClock
 }
@@ -48,11 +53,11 @@ export type RunRustCommandOptions = Omit<BuildSpawnRequest, 'onOutput'> & {
 /** Structured outcome of a channel-separated bounded Rust CLI command (`cargo metadata`, `cargo test --no-run`, `<exe> --list`). */
 export type RustCommandEnd = {
   /** `stdout-limit` also for a command that exited while its leftover tree went on writing past a bound; `exit` then keeps that exit. */
-  ending: 'exited' | 'timeout' | 'cancelled' | 'stdout-limit'
+  ending: 'exited' | 'timeout' | 'silent' | 'cancelled' | 'stdout-limit'
   exit: BuildProcessExit | undefined
   /** Whether no member of the command's process tree remained running when the wait ended. */
   treeEnded: boolean
-  /** Masked tail lines from stderr (never mixed with stdout JSON records). */
+  /** Masked tail lines from stderr (never mixed with stdout JSON records), without color codes. */
   stderrTail: string[]
 }
 
@@ -145,6 +150,30 @@ function endingAfterCleanup(
 }
 
 /**
+ * Waits until a command has written nothing for the given time.
+ * Called by {@link runRustCommand} for a build, in the race of everything that ends it.
+ * @param limitMs - The longest silence, which what the command wrote may have changed.
+ * @param lastOutputAtMs - When the command last wrote, by the same clock.
+ * @param clock - The command's clock.
+ * @param ended - Aborted once the race is over, which ends the wait without an answer of its own.
+ * @example await silenceOf(() => 300_000, () => lastOutputAtMs, clock, budget.signal) // => 'silent'
+ */
+async function silenceOf(
+  limitMs: () => number,
+  lastOutputAtMs: () => number,
+  clock: BuildClock,
+  ended: AbortSignal,
+): Promise<'silent'> {
+  while (!ended.aborted) {
+    const leftMs = lastOutputAtMs() + limitMs() - clock.nowMs()
+    if (leftMs <= 0) break
+    // What the command writes meanwhile moves the end, so the wait looks again.
+    await clock.delay(leftMs, ended)
+  }
+  return 'silent'
+}
+
+/**
  * Runs one Rust toolchain or test-listing command in a detached process group with strict pre-spawn cancellation, channel-separated stdout line framing, masked stderr tail capture, and confirmed process-tree teardown.
  *
  * Why it exists: `runBuildProcess` merges stdout/stderr into a single masked tail and spawns before checking an already-aborted signal; Cargo JSON artifact discovery and `--list --format terse` need uncorrupted stdout framing plus strict cancellation before spawn.
@@ -192,14 +221,16 @@ export async function runRustCommand(
     options.onStdoutLine,
     hitLimit,
   )
+  let lastOutputAtMs = clock.nowMs()
   const proc = spawner({
     executable: options.executable,
     arguments: options.arguments,
     cwd: options.cwd,
     environment: options.environment,
     onOutput(text, channel) {
+      if (text) lastOutputAtMs = clock.nowMs()
       if (channel === 'stdout') framer.push(text)
-      else stderr.push(text, 'stderr')
+      else stderr.push(options.stderrReader?.read(text) ?? text, 'stderr')
     },
   })
   const budget = new AbortController()
@@ -216,17 +247,34 @@ export async function runRustCommand(
         .then(() => 'timeout' as const),
       cancellation.cancelled,
       limitExceeded,
+      ...(options.silenceLimitMs === undefined
+        ? []
+        : [
+            silenceOf(
+              options.silenceLimitMs,
+              () => lastOutputAtMs,
+              clock,
+              budget.signal,
+            ),
+          ]),
     ])
+    // The race is over: its timers must not outlive it while the tree is ended.
+    budget.abort()
     const treeEnded =
       ending === 'exited' && proc.isTreeGone()
         ? true
         : await endBuildTree(proc, clock)
     if (ending === 'exited') framer.finish()
+    stderr.push(options.stderrReader?.end() ?? '', 'stderr')
     return {
       ending: endingAfterCleanup(ending, framer.hasOverflowed()),
       exit,
       treeEnded,
-      stderrTail: stderr.finish(),
+      // A project can make Cargo color its output everywhere, and an error message quotes these lines.
+      stderrTail: stderr
+        .finish()
+        .map(stripTerminalControls)
+        .filter((line) => line.trim() !== ''),
     }
   } finally {
     budget.abort()

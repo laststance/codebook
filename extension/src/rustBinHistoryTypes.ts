@@ -30,8 +30,10 @@ export type RustBinHistorySummary = {
   title?: string
   /** Declared or resolved Cargo package name. */
   packageName?: string
-  /** Declared or resolved Cargo binary name. */
+  /** Declared or resolved Cargo binary name; an example's name too, once the journal holds its target. */
   binName?: string
+  /** The declared example, for a run of one. */
+  exampleName?: string
   /** Repository-relative working directory (`"."` or subpath). */
   cwd: string
   /** Number of positional CLI arguments passed in memory (raw values are never persisted). */

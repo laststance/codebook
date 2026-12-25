@@ -2,7 +2,6 @@ import {
   NODE_SERVER_HISTORY_LIMIT_BYTES,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   RUST_TEST_HISTORY_DIRECTORY,
-  RUST_TEST_HISTORY_FORMAT_VERSION,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import {
@@ -36,6 +35,7 @@ import {
 import {
   citableRustRunEvent as citableRustTestEvent,
   findRustTargetAndEnd,
+  rustHistoryHeaderFormatOf,
 } from './utils/rustHistoryShared'
 
 /**
@@ -114,7 +114,7 @@ export const rustTestStorageDescriptor: HistoryStorageDescriptor<RustTestHistory
     ),
     stampHeader: (input) => ({
       ...input,
-      formatVersion: RUST_TEST_HISTORY_FORMAT_VERSION,
+      formatVersion: rustHistoryHeaderFormatOf(input),
     }),
     parseHeader: (value) => rustTestHistoryHeaderSchema.parse(value),
     parseSeal: (value) => rustTestHistorySealSchema.parse(value),

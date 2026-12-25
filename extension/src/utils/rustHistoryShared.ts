@@ -4,6 +4,10 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   MAX_EXPLANATION_CHARS,
   NODE_SERVER_HISTORY_MAX_STOPS,
+  RUST_CARGO_OPTIONS_HISTORY_FORMAT_VERSION,
+  RUST_FEATURE_NAME_LIMIT_CHARS,
+  RUST_HISTORY_FORMAT_VERSION,
+  RUST_MAX_FEATURES,
   RUST_TEST_TOOL_VERSION_LIMIT_CHARS,
 } from '../constants'
 import { citableRunEvidenceEvent } from '../nodeRunStorageParts'
@@ -15,6 +19,10 @@ import {
   type NodeServerSealReason,
 } from '../nodeServerHistorySchemas'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
+import {
+  type RustCargoOptions,
+  rustCargoOptionFields,
+} from '../rustCargoOptionSchemas'
 import { repositoryHashSchema, repositoryPathSchema } from '../sourceSchemas'
 
 import { cutTextToLength } from './cutTextToLength'
@@ -25,6 +33,7 @@ import {
   type NodeServerCaptureFacts,
 } from './evaluateNodeServerCapture'
 import { readRepositoryRevision } from './readRepositoryRevision'
+import { recordedPath } from './recordedPath'
 import type { CitableEvent } from './recordingJournalScan'
 import { redactSecretText } from './redactSecretText'
 import type { CauseRoots } from './sanitizeCause'
@@ -225,6 +234,86 @@ type RustCommonCaptureReasonCodes = {
   captureBudgetExhausted: string
   outputTruncated: string
 }
+
+/** The declared Cargo options as a header may hold them; a declaration without them leaves no field. */
+export const rustCargoOptionHeaderFields = {
+  cargoFolder: rustCargoOptionFields.cargoFolder,
+  /** Each feature as it was recorded; a masked one (`[masked]`) is no feature name any more. */
+  features: z
+    .array(z.string().min(1).max(RUST_FEATURE_NAME_LIMIT_CHARS))
+    .min(1)
+    .max(RUST_MAX_FEATURES)
+    .optional(),
+  allFeatures: z.literal(true).optional(),
+  noDefaultFeatures: z.literal(true).optional(),
+}
+
+/** What decides a Rust header's format: the declared Cargo options and, in a `rust-bin` header, the declared example. */
+type RustHeaderOptions = {
+  cargoFolder?: string
+  features?: readonly string[]
+  allFeatures?: true
+  noDefaultFeatures?: true
+  declaredExample?: string
+}
+
+/**
+ * Keeps the Cargo options a declaration uses, for the header: the folder as every path is recorded ({@link recordedPath}), and each feature by the same rule, since a test's header is written before the planner or Cargo has seen either.
+ * Called by {@link buildRustTestHistoryHeader} and {@link buildRustBinHistoryHeader}.
+ * @param options - The declaration's options.
+ * @param hideRoots - Hides the private roots of a text, frozen for the run.
+ * @example recordedCargoOptions({ cargoFolder: 'vendor/aube', allFeatures: false }, (text) => text) // => { cargoFolder: 'vendor/aube' }
+ */
+export function recordedCargoOptions(
+  options: RustCargoOptions,
+  hideRoots: (text: string) => string,
+): Omit<RustHeaderOptions, 'declaredExample' | 'features'> & {
+  features?: string[]
+} {
+  const recordedFeature = (feature: string): string =>
+    cutTextToLength(
+      recordedPath(feature, hideRoots),
+      RUST_FEATURE_NAME_LIMIT_CHARS,
+    )
+  return {
+    ...(options.cargoFolder === undefined
+      ? {}
+      : { cargoFolder: recordedPath(options.cargoFolder, hideRoots) }),
+    ...(options.features
+      ? { features: options.features.map(recordedFeature) }
+      : {}),
+    ...(options.allFeatures ? { allFeatures: true } : {}),
+    ...(options.noDefaultFeatures ? { noDefaultFeatures: true } : {}),
+  }
+}
+
+/**
+ * Gives the format of a Rust header: 2 when it names a Cargo folder, features or an example, else 1, so a version that knows no such field still reads every history without one and leaves the others alone.
+ * Called by both storage descriptors when they stamp a header and by both header schemas when they read one.
+ * @example rustHistoryHeaderFormatOf({ features: ['runtime'] }) // => 2
+ */
+export function rustHistoryHeaderFormatOf(header: RustHeaderOptions): 1 | 2 {
+  const usesOptions = [
+    header.cargoFolder,
+    header.features,
+    header.allFeatures,
+    header.noDefaultFeatures,
+    header.declaredExample,
+  ].some((option) => option !== undefined)
+  return usesOptions
+    ? RUST_CARGO_OPTIONS_HISTORY_FORMAT_VERSION
+    : RUST_HISTORY_FORMAT_VERSION
+}
+
+/** The `formatVersion` of either Rust header; {@link rustHistoryHeaderFormatOf} says which of the two a header has. */
+export const rustHistoryHeaderFormatSchema = z.union([
+  z.literal(RUST_HISTORY_FORMAT_VERSION),
+  z.literal(RUST_CARGO_OPTIONS_HISTORY_FORMAT_VERSION),
+])
+
+/** What a header says whose format and options disagree. */
+export const RUST_HEADER_FORMAT_ISSUE =
+  'Rust history format 2 belongs to a declaration with a Cargo folder, features or an example, and only to it.'
 
 /**
  * Builds the schema of a failed run's recorded cause: a known code and a known reason word, never a message, so no private path can reach the file.

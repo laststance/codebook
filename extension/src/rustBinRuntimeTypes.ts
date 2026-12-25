@@ -2,6 +2,7 @@ import type { StudyError } from './errors'
 import type { ConfirmedLldbRunState } from './lldbRunTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
+import type { CargoFeatureSelection } from './rustCargoOptionSchemas'
 import type {
   RustTestCapture,
   RustTestHeldPause,
@@ -31,7 +32,13 @@ export type RustBinOutcome = {
 export type RustBinRunQuestion = {
   runId: string
   packageName: string
+  /** Whether {@link RustBinRunQuestion.binName} is a binary or an example. */
+  kind: 'bin' | 'example'
   binName: string
+  /** The declared folder Cargo runs in, when it is not the repository root. */
+  cargoFolder?: string
+  /** The declared features. */
+  cargoFeatures: CargoFeatureSelection
   /** Verified repository-relative working directory (`"."` or relative folder path). */
   cwd: string
   /** Redacted, boundary-preserving modal preview clause from {@link formatRustBinArgsForModal}. */
@@ -105,8 +112,12 @@ export type RustBinView = {
   state: RustBinState
   /** Resolved Cargo package name once planning completes. */
   packageName?: string
-  /** Resolved Cargo `[[bin]]` target name once planning completes. */
+  /** Resolved Cargo `[[bin]]` or example target name once planning completes. */
   binName?: string
+  /** Set for a run of an example. */
+  targetKind?: 'example'
+  /** Where the Cargo build stands while it runs, such as `Compiling 143 of 390`. */
+  buildState?: string
   /** Repository-relative working directory (`"."` or subpath). */
   cwd: string
   /** Number of CLI arguments passed in memory (raw values are never persisted or exposed in replay headers). */

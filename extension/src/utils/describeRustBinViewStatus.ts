@@ -25,7 +25,7 @@ const RUST_BIN_STATE_WORDS: Record<Exclude<RustBinState, 'ended'>, string> = {
 export function describeRustBinViewStatus(
   view: Pick<
     RustBinView,
-    'state' | 'pause' | 'stops' | 'outcome' | 'runFailure'
+    'state' | 'pause' | 'stops' | 'outcome' | 'runFailure' | 'buildState'
   >,
 ): string {
   return describeRustCommonViewStatus(view, RUST_BIN_STATE_WORDS, () =>

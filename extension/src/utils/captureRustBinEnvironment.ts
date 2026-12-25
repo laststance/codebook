@@ -39,6 +39,7 @@ import {
   type RustRunnerRecord,
   shortenRustCapturePaths,
 } from './rustRunnerRecordShared'
+import { assertCargoFolderUnchanged } from './sealCargoFolder'
 import { systemErrorCode } from './systemErrorCode'
 import type { DirectoryIdentity } from './verifyRustBinCwd'
 
@@ -513,7 +514,7 @@ async function compileBinRecorder(
   const compile = await compileRustEnvironmentRecorder(
     {
       rustcExecutable: input.rustcExecutable,
-      workspace: input.plan.workspace,
+      workspace: input.plan.cargoRoot,
       folder,
       signal: input.signal,
     },
@@ -571,7 +572,7 @@ async function recordCargoBinRun(
       `${CATCH_ALL_RUNNER_KEY}=${runner}`,
       '--',
     ],
-    cwd: input.plan.workspace,
+    cwd: input.plan.cargoRoot,
     environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
     signal: input.signal,
@@ -608,7 +609,7 @@ async function recordCargoBinRun(
 /**
  * Captures the exact runtime environment Cargo provides to `cargo run` for the compiled Rust binary, executing ONLY Codebook's compiled recorder and never the binary itself.
  *
- * Why it exists: runs `cargo run` in `plan.workspace` (matching `cargo metadata` and `cargo build` so the exact same `.cargo/config.toml` hierarchy applies) using `--config target.<hostTriple>.runner=[<recorder>,<recordPath>]`, resolves relative `argv[0]` against `record.cwd`, preserves `DYLD_FALLBACK_LIBRARY_PATH` under macOS SIP, and tracks private-folder cleanup explicitly.
+ * Why it exists: runs `cargo run` in `plan.cargoRoot` (matching `cargo metadata` and `cargo build` so the exact same `.cargo/config.toml` hierarchy applies) using `--config target.<hostTriple>.runner=[<recorder>,<recordPath>]`, resolves relative `argv[0]` against `record.cwd`, preserves `DYLD_FALLBACK_LIBRARY_PATH` under macOS SIP, and tracks private-folder cleanup explicitly.
  * Called by {@link buildAndVerifyRustBinBinary}.
  *
  * @param input - Cargo/rustc executables, sealed plan, build selection args, canonical binary path, and abort signal.
@@ -697,13 +698,19 @@ export async function captureRustBinEnvironment(
     const recorder = await compileBinRecorder(input, folder, paths, deps)
     // Re-check Cargo config immediately after recorder compilation so a config edit during `rustc` cannot select another runner or target.
     await assertSafeRustBinCargoConfig(
-      input.plan.workspace,
+      input.plan.cargoRoot,
       input.plan.hostTriple,
       {
         env: deps.env,
         homeDirectory: deps.homeDirectory,
         stage: 'post-build',
       },
+    )
+    // The last look before Cargo reads the manifests again: `cargo run` would rebuild, and run the build scripts of, a project that changed since the learner agreed.
+    await assertCargoFolderUnchanged(
+      input.plan.workspace,
+      input.plan.cargoFolderSeal,
+      'post-build',
     )
     const accepted = await recordCargoBinRun(
       input,

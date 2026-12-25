@@ -8,7 +8,9 @@ import type { PauseIdentity } from '../../runtimeSupport/pauseGate'
 import type { RustTestConfiguration } from '../../rustTestConfigSchemas'
 import type { RustTestHistorySink } from '../../rustTestHistorySink'
 import type { RustTestCapture, RustTestState } from '../../rustTestRuntimeTypes'
+import type { BuildSpawner } from '../../utils/buildProcessTypes'
 import type { RustToolProbe } from '../../utils/resolveRustToolchain'
+import type { CauseRoots } from '../../utils/sanitizeCause'
 import type {
   RustDebuggerStop,
   RustLldbLaunchInput,
@@ -203,6 +205,9 @@ function terminalEditor() {
  * @param options.configuration - Overrides of the declaration (two stops by default: line 18 and line 5).
  * @param options.runClass - The run class to construct: {@link OwnedRustTestRun} by default, or one a test loaded with a held dependency.
  * @param options.history - The history the run tells what happened; none by default.
+ * @param options.privateRoots - The folders the run hides; none by default.
+ * @param options.hasRootManifest - Whether the repository root holds a `Cargo.toml`; it does by default.
+ * @param options.wrapSpawner - Puts another spawner before the fake Cargo, for a test that starts one command for real.
  */
 export function rustTestRunHarness(
   workspace: RustWorkspace,
@@ -215,6 +220,9 @@ export function rustTestRunHarness(
     configuration?: Partial<RustTestConfiguration>
     runClass?: typeof OwnedRustTestRun
     history?: RustTestHistorySink
+    privateRoots?: CauseRoots
+    hasRootManifest?: boolean
+    wrapSpawner?: (fake: BuildSpawner) => BuildSpawner
   } = {},
 ) {
   const cargo = createRustSpawner(workspace, options.scripts, {
@@ -258,9 +266,9 @@ export function rustTestRunHarness(
       platform: 'darwin',
       home: '/Users/learner',
       env: {},
-      fileExists: async () => true,
+      fileExists: async () => options.hasRootManifest ?? true,
     },
-    spawner: cargo.spawner,
+    spawner: options.wrapSpawner?.(cargo.spawner) ?? cargo.spawner,
     buildClock,
     runClock: {
       now: clock.now,
@@ -277,6 +285,7 @@ export function rustTestRunHarness(
       ],
     }),
     ...(options.history ? { history: options.history } : {}),
+    ...(options.privateRoots ? { privateRoots: options.privateRoots } : {}),
   })
   run.onDidChange(() => {
     const { state } = run.view()
