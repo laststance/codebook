@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { startDeepWikiReader } from '../dist/deepWikiReader.js'
+import { explainerScript } from '../skills/codebook/explainer-patterns.mjs'
 import {
   prepareWikiStage,
   publishWiki,
@@ -26,6 +27,7 @@ import {
 import { readerDomCommandOptions } from './utils/readerDomCommandOptions.mjs'
 import { readerDomFlowText } from './utils/readerDomFlowText.mjs'
 import { readerDomSessionName } from './utils/readerDomSessionName.mjs'
+import { FIGURES_PAGE, FIGURE_SOURCES } from './utils/wikiFigureSample.mjs'
 
 /** What the check expects of its cases: `verify` that all pass, `red` that at least one fails (a new case shown failing before its fix). */
 const mode = process.argv[2] ?? 'verify'
@@ -112,6 +114,8 @@ const otherHostReferences = (origin) =>
   `<p><img id="own-image" src="../${OWN_IMAGE}" alt="The Wiki's own image"><img src="${origin}/image.png" alt="Another host's image"><img src="//${origin.slice('http://'.length)}/protocol-relative.png" alt="A protocol-relative image"></p><iframe title="Another host's frame" src="${origin}/frame.html"></iframe><link rel="stylesheet" href="${origin}/style.css"><audio src="${origin}/sound.mp3" preload="auto"></audio><p style="background:url(${origin}/background.png)">A background of another host</p>`
 /** How long the check waits on {@link PAGE_WITH_FOREIGN_EDITOR_LINKS} before it reads the page: past the second after which its refresh would move the page. */
 const REFRESH_WAIT_MS = 2_500
+/** How long the check leaves the figures alone before it reads them again: nothing in them may start by itself. */
+const FIGURE_REST_MS = 1_000
 /** A script file written into the Wiki folder after the publish and named by its manifest, as no publisher writes it; when it runs, it notes itself in `window.contentScriptRuns`. */
 const PLANTED_SCRIPT_FILE = 'assets/planted.js'
 /** The text of {@link PLANTED_SCRIPT_FILE}. */
@@ -375,6 +379,8 @@ function sampleManifest(projectRoot, sources) {
         sources: [{ path: 'src/a.ts', line: 1 }],
         outline: READER_IDS.map((id) => ({ id, label: `Section ${id}` })),
       })),
+      // One figure of each Explainer Pattern.
+      FIGURES_PAGE,
     ],
     assets: [OWN_IMAGE],
     excludedPaths: [],
@@ -478,6 +484,7 @@ async function publishSampleWiki() {
       (_unused, index) => `  "field${index + 1}": ${index + 1},`,
     ).join('\n'),
     'src/a.ts': 'export const value = 1\n',
+    ...FIGURE_SOURCES,
   }
   try {
     const sources = []
@@ -664,6 +671,7 @@ async function publishWikiFromCrlfShell() {
       'publish-wiki.mjs',
       'render-wiki.mjs',
       'render-wiki-diagrams.mjs',
+      'explainer-patterns.mjs',
       'reader-shell.html',
     ]) {
       const text = await readFile(
@@ -2842,6 +2850,469 @@ async function check(page, options, collected) {
       },
     )
   }
+  /** Opens the page with figures and gives what the steps below read of it. @example await openFigures(1280) */
+  const openFigures = (width) => openWiki(width, 800, options.figuresPage)
+  /** Reads a figure as it stands: what is lit, what its live line says and which control has the focus. @example await figureState('decision-table') */
+  const figureState = (kind) =>
+    page.evaluate((name) => {
+      const figure = document.querySelector(`figure[data-explainer=${name}]`)
+      const textOf = (element) =>
+        element ? element.textContent.replace(/\s+/g, ' ').trim() : null
+      const isShown = (element) =>
+        element.checkVisibility({ visibilityProperty: true })
+      return {
+        litLines: [...figure.querySelectorAll('.xp-line.xp-lit')]
+          .filter(isShown)
+          .map((line) => Number(line.dataset.line)),
+        litRow: textOf(figure.querySelector('tr.xp-lit a')),
+        litStep: textOf(figure.querySelector('.xp-step.xp-lit .xp-words')),
+        shownPlace: [...figure.querySelectorAll('.xp-panel .xp-at a')]
+          .filter(isShown)
+          .map(textOf)
+          .join(),
+        said: textOf(figure.querySelector('[data-said]')),
+        focused: textOf(document.activeElement),
+      }
+    }, kind)
+  /** Reads what never may differ between two ways of operating a figure or two motion settings. @example await motionOf() */
+  const motionOf = () =>
+    page.evaluate(() => ({
+      running: document.getAnimations().length,
+      transitions: [
+        ...document.querySelectorAll('figure[data-explainer] *'),
+      ].filter(
+        (element) =>
+          getComputedStyle(element).transitionDuration !== '0s' ||
+          getComputedStyle(element).animationName !== 'none',
+      ).length,
+    }))
+  /** What the working examples of the pinned Explainer Pattern page light for the same presses: the row of a table by its two answers, the lines of a tour's steps, the first step of a pressed file and the lines of the callouts. */
+  const EXAMPLE = {
+    rows: {
+      'yes yes': 'auth.config.ts:12',
+      'yes no': 'auth.config.ts:13',
+      'no yes': 'auth.config.ts:15',
+      'no no': 'auth.config.ts:17',
+    },
+    steps: [
+      'app/ui/search.tsx:29',
+      'app/ui/search.tsx:10',
+      'app/ui/search.tsx:18',
+      'app/dashboard/invoices/page.tsx:25',
+      'app/dashboard/invoices/page.tsx:36',
+      'app/ui/invoices/table.tsx:15',
+      'app/lib/data.ts:129',
+      'app/lib/data.ts:154',
+    ],
+    files: {
+      'app/ui/search.tsx': 'app/ui/search.tsx:29',
+      'app/dashboard/invoices/page.tsx': 'app/dashboard/invoices/page.tsx:25',
+      'app/ui/invoices/table.tsx': 'app/ui/invoices/table.tsx:15',
+      'app/lib/data.ts': 'app/lib/data.ts:129',
+    },
+    callouts: [11, 12, 16, 18, 19],
+  }
+  /** Reads the text of every element a selector finds. @example await textsOf('button.xp-file') // => ['app/ui/search.tsx', …] */
+  const textsOf = (selector) =>
+    page.evaluate(
+      (found) =>
+        [...document.querySelectorAll(found)].map(
+          (element) => element.textContent,
+        ),
+      selector,
+    )
+  /** Presses a control of a figure with the pointer or, once it has the focus, with a key. @example await press('[data-move="1"]', 'Enter') */
+  const press = async (selector, key) => {
+    // Forced, because the browser CLI holds a control with aria-disabled back, and a learner's press at the end of a tour is one of the cases.
+    if (!key) return page.click(selector, { force: true })
+    await page.focus(selector)
+    await page.keyboard.press(key)
+  }
+  /** Operates the three figures from their first state and gives what each press lit. @example await operateFigures('Enter') */
+  const operateFigures = async (key) => {
+    const table = 'figure[data-explainer=decision-table]'
+    const tour = 'figure[data-explainer=code-step-tour]'
+    const notes = 'figure[data-explainer=numbered-callouts]'
+    const seen = {
+      rows: {},
+      steps: [],
+      files: {},
+      chosenSteps: [],
+      callouts: [],
+    }
+    const readRow = async () => {
+      const answers = (
+        await textsOf(`${table} button[data-condition] > :last-child`)
+      ).join(' ')
+      seen.rows[answers] = (await figureState('decision-table')).litRow
+    }
+    // Two conditions: each combination once, back to the first.
+    await readRow()
+    for (const condition of [1, 0, 1, 0]) {
+      await press(`${table} button[data-condition="${condition}"]`, key)
+      await readRow()
+    }
+    seen.saidRow = (await figureState('decision-table')).said
+    // Next to the last step, and once more past it.
+    seen.steps.push((await figureState('code-step-tour')).shownPlace)
+    for (let step = 1; step < 8; step += 1) {
+      await press(`${tour} [data-move="1"]`, key)
+      seen.steps.push((await figureState('code-step-tour')).shownPlace)
+    }
+    await press(`${tour} [data-move="1"]`, key)
+    seen.pastTheEnd = await figureState('code-step-tour')
+    await press(`${tour} [data-move="-1"]`, key)
+    seen.back = await figureState('code-step-tour')
+    // Each file, then the fourth step.
+    const files = await textsOf(`${tour} button.xp-file`)
+    for (const [index, file] of files.entries()) {
+      await press(`${tour} ol > li:nth-child(${index + 1}) > .xp-file`, key)
+      seen.files[file] = (await figureState('code-step-tour')).shownPlace
+    }
+    await press(`${tour} [data-step="3"] button`, key)
+    seen.chosenStep = await figureState('code-step-tour')
+    for (let index = 0; index < 5; index += 1) {
+      await press(`${notes} li:nth-child(${index + 1}) button`, key)
+      seen.callouts.push(...(await figureState('numbered-callouts')).litLines)
+    }
+    seen.lastCallout = await figureState('numbered-callouts')
+    // A second press puts the line out.
+    await press(`${notes} li:nth-child(5) button`, key)
+    seen.unlit = await figureState('numbered-callouts')
+    return seen
+  }
+  /** What operating the figures has to show, whatever pressed them. @example figureChecks(await operateFigures()).doesEachCaseLightItsRow // => true */
+  const figureChecks = (seen) => ({
+    doesEachCaseLightItsRow:
+      JSON.stringify(Object.entries(seen.rows).sort()) ===
+      JSON.stringify(Object.entries(EXAMPLE.rows).sort()),
+    isTheRowSaid: seen.saidRow === 'The page opens.',
+    doesNextWalkEveryStep:
+      JSON.stringify(seen.steps) === JSON.stringify(EXAMPLE.steps),
+    doesTheEndStay:
+      seen.pastTheEnd.shownPlace === EXAMPLE.steps.at(-1) &&
+      seen.pastTheEnd.said ===
+        'Step 8 of 8: returns the rows, fetchFilteredInvoices to InvoicesTable',
+    doesBackGoBack: seen.back.shownPlace === EXAMPLE.steps.at(-2),
+    doesAFileOpenItsFirstStep:
+      JSON.stringify(seen.files) === JSON.stringify(EXAMPLE.files),
+    doesAStepOpen:
+      seen.chosenStep.shownPlace === EXAMPLE.steps[3] &&
+      JSON.stringify(seen.chosenStep.litLines) === '[25]' &&
+      seen.chosenStep.litStep === '4 asks for the page count :25',
+    doesEachReasonLightItsLine:
+      JSON.stringify(seen.callouts) === JSON.stringify(EXAMPLE.callouts),
+    isTheLineSaid: seen.lastCallout.said === 'Line 19 is lit.',
+    doesASecondPressPutTheLineOut:
+      seen.unlit.litLines.length === 0 && seen.unlit.said === 'No line is lit.',
+  })
+  const operateFiguresWithThePointer = async () => {
+    // Arrange
+    await openFigures(1280)
+    const atRest = {
+      table: await figureState('decision-table'),
+      tour: await figureState('code-step-tour'),
+      callouts: await figureState('numbered-callouts'),
+    }
+    await page.waitForTimeout(options.figureRestMs)
+    const later = await figureState('code-step-tour')
+    // Act
+    const seen = await operateFigures()
+    const motion = await motionOf()
+    // Assert
+    record(
+      'the pointer operates a Decision Table, a Code Step Tour and Numbered Callouts as the working examples of the Explainer Pattern page do: each case lights its row, Next, Back, a file and a step show their lines, and each reason lights its line, while nothing moves or starts by itself',
+      { atRest, seen, motion },
+      {
+        ...figureChecks(seen),
+        isTheFirstCaseLit: atRest.table.litRow === 'auth.config.ts:12',
+        isTheFirstStepShown: atRest.tour.shownPlace === EXAMPLE.steps[0],
+        isNoCalloutLit: atRest.callouts.litLines.length === 0,
+        isNothingSaidBeforeAPress:
+          atRest.table.said === '' && atRest.tour.said === '',
+        doesNothingStartByItself:
+          JSON.stringify(later) === JSON.stringify(atRest.tour),
+        doesNothingMove: motion.running === 0 && motion.transitions === 0,
+      },
+    )
+  }
+  const operateFiguresWithTheKeyboard = async () => {
+    // Arrange: motion is reduced, as a learner may have set it.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await openFigures(1280)
+    // Act: the order of the tab stops, then the same operations by Enter and by Space.
+    await page.focus('.source-files summary')
+    const stops = []
+    for (let stop = 0; stop < 60; stop += 1) {
+      await page.keyboard.press('Tab')
+      const reached = await page.evaluate(() => {
+        const element = document.activeElement
+        const figure = element.closest('figure[data-explainer]')
+        const style = getComputedStyle(element)
+        return figure
+          ? {
+              kind: figure.dataset.explainer,
+              name: element.textContent.replace(/\s+/g, ' ').trim(),
+              hasRing:
+                style.outlineStyle === 'solid' && style.outlineWidth === '2px',
+            }
+          : null
+      })
+      if (reached) stops.push(reached)
+    }
+    const namesOf = (kind) =>
+      stops.filter((stop) => stop.kind === kind).map((stop) => stop.name)
+    const byEnter = await operateFigures('Enter')
+    await openFigures(1280)
+    const bySpace = await operateFigures('Space')
+    const motion = await motionOf()
+    await page.emulateMedia({ reducedMotion: null })
+    // Assert
+    record(
+      'the keyboard operates the three figures by Enter and by Space with reduced motion as the pointer does, reaches their controls and links in reading order with a visible focus ring, and keeps the focus on the pressed control, also at the end of a tour',
+      { stops, byEnter, bySpace, motion },
+      {
+        ...figureChecks(byEnter),
+        doesSpaceDoTheSame:
+          JSON.stringify(bySpace.rows) === JSON.stringify(byEnter.rows) &&
+          JSON.stringify(bySpace.steps) === JSON.stringify(byEnter.steps) &&
+          JSON.stringify(bySpace.files) === JSON.stringify(byEnter.files) &&
+          JSON.stringify(bySpace.callouts) === JSON.stringify(byEnter.callouts),
+        isTheTableInOrder:
+          namesOf('decision-table').join(' | ') ===
+          'auth.config.ts:10 | auth.config.ts:9 | Page under /dashboard: yes | Signed in: yes | auth.config.ts:12 | auth.config.ts:13 | auth.config.ts:15 | auth.config.ts:17',
+        isTheTourInOrder:
+          namesOf('code-step-tour').join(' | ') ===
+          'User | Search | Page | InvoicesTable | fetchFilteredInvoices | PostgreSQL | app/ui/search.tsx | 1 types a letter :29 User to Search | 2 waits 300 ms :10 in Search | 3 changes the URL :18 Search to Page | app/dashboard/invoices/page.tsx | 4 asks for the page count :25 Page to fetchFilteredInvoices | 5 passes query :36 Page to InvoicesTable | app/ui/invoices/table.tsx | 6 asks for six rows :15 InvoicesTable to fetchFilteredInvoices | app/lib/data.ts | 7 SELECT :129 fetchFilteredInvoices to PostgreSQL | 8 returns the rows :154 fetchFilteredInvoices to InvoicesTable | Back | Next | app/ui/search.tsx:29',
+        areTheCalloutsInOrder:
+          namesOf('numbered-callouts').length === 11 &&
+          namesOf('numbered-callouts')[1] === '1 Copies the current URL.' &&
+          namesOf('numbered-callouts')[2] === 'line 11',
+        hasEveryStopARing: stops.every((stop) => stop.hasRing),
+        doesTheFocusStayAtTheEnd: byEnter.pastTheEnd.focused === 'Next',
+        doesTheFocusStayOnAStep:
+          byEnter.chosenStep.focused ===
+          '4 asks for the page count :25 Page to fetchFilteredInvoices',
+        doesNothingMove: motion.running === 0 && motion.transitions === 0,
+      },
+    )
+  }
+  const readFiguresWithoutTheirScript = async () => {
+    // Arrange: a reader that does not know the figures' script, as an older Codebook: its policy lacks that hash and keeps the shell's.
+    const refusals = []
+    const note = (message) => {
+      if (/Content Security Policy/.test(message.text()))
+        refusals.push(message.text())
+    }
+    page.on('console', note)
+    const address = `${options.url}${options.figuresPage}`
+    await page.route(address, async (route) => {
+      const response = await route.fetch()
+      const headers = response.headers()
+      await route.fulfill({
+        response,
+        headers: {
+          ...headers,
+          'content-security-policy': headers['content-security-policy'].replace(
+            ` 'sha256-${options.figureScriptHash}'`,
+            '',
+          ),
+        },
+      })
+    })
+    // Act
+    await openFigures(1280)
+    const shown = await page.evaluate(() => {
+      const isShown = (element) =>
+        element.checkVisibility({ visibilityProperty: true })
+      const all = (selector) => [
+        ...document.querySelectorAll(`figure[data-explainer] ${selector}`),
+      ]
+      return {
+        buttons: all('button').filter(isShown).length,
+        rows: all('tr[data-when]').filter(isShown).length,
+        steps: all('[data-step]').filter(isShown).length,
+        codeLines: all('.xp-line').filter(isShown).length,
+        reasons: all('.xp-notes li').filter(isShown).length,
+        points: all('figcaption p').filter(isShown).length,
+        stillSentences: all('.xp-still')
+          .filter(isShown)
+          .map((element) => element.textContent),
+        links: all('a').filter(isShown).length,
+      }
+    })
+    await page.click('button#theme-toggle')
+    const theme = await page.evaluate(
+      () => document.documentElement.dataset.theme,
+    )
+    await page.screenshot({ path: `${options.output}/figures-no-script.png` })
+    await page.unroute(address)
+    page.off('console', note)
+    // Assert
+    record(
+      'a reader that does not know the script of the figures refuses it and still shows the first state of each: every case, every step, the code of the first step, every reason, every link and a sentence that says how to operate them, with no button that does nothing, while the theme button works',
+      { shown, theme, refusals },
+      {
+        isTheScriptRefused: refusals.length === 1,
+        isNoDeadButton: shown.buttons === 0,
+        isEveryCaseShown: shown.rows === 4,
+        isEveryStepShown: shown.steps === 8,
+        // Five lines around the first step's line and the ten lines of the callouts.
+        isTheFirstCodeShown: shown.codeLines === 15,
+        isEveryReasonShown: shown.reasons === 5,
+        isEveryAnswerShown: shown.points === 3,
+        doesEachFigureSayHow:
+          shown.stillSentences.length === 3 &&
+          shown.stillSentences.every(
+            (sentence) =>
+              sentence ===
+              'To operate this figure, open this Wiki with the newest Codebook.',
+          ),
+        isEveryLinkShown: shown.links === 19,
+        doesThemeButtonWork: theme === 'dark',
+      },
+    )
+  }
+  const layOutFigures = async () => {
+    const measured = {}
+    // Act: the widths of the product's desktop baseline and the narrowest reader with three columns, in both themes, each figure in a later state than its first.
+    for (const width of [1600, 1280, 720])
+      for (const theme of ['light', 'dark']) {
+        await openFigures(width)
+        if (theme === 'dark') await page.click('button#theme-toggle')
+        await page.click('figure button[data-condition="1"]')
+        await page.click('figure [data-step="5"] button')
+        await page.click('figure .xp-notes li:nth-child(4) button')
+        measured[`${width} ${theme}`] = await page.evaluate(() => {
+          const article = document.querySelector('.wiki-article')
+          const right =
+            article.getBoundingClientRect().left + article.clientWidth
+          const contrastOf = (element, over) => {
+            const channels = (colour) => {
+              const context = document.createElement('canvas').getContext('2d')
+              context.fillStyle = colour
+              context.fillRect(0, 0, 1, 1)
+              return [...context.getImageData(0, 0, 1, 1).data]
+            }
+            const luminance = ([red, green, blue]) =>
+              [red, green, blue]
+                .map((value) => value / 255)
+                .map((value) =>
+                  value <= 0.04045
+                    ? value / 12.92
+                    : ((value + 0.055) / 1.055) ** 2.4,
+                )
+                .reduce(
+                  (sum, value, index) =>
+                    sum + value * [0.2126, 0.7152, 0.0722][index],
+                  0,
+                )
+            // The lit tint is part transparent: it is laid over the page's own colour first.
+            const page = document.createElement('canvas').getContext('2d')
+            for (const colour of over) {
+              page.fillStyle = colour
+              page.fillRect(0, 0, 1, 1)
+            }
+            const [one, other] = [
+              luminance(channels(getComputedStyle(element).color)),
+              luminance([...page.getImageData(0, 0, 1, 1).data]),
+            ]
+            return (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05)
+          }
+          const ground = getComputedStyle(document.body).backgroundColor
+          const lit = document.querySelector('.xp-step.xp-lit')
+          const row = document.querySelector('tr.xp-lit td')
+          return {
+            articleOverflowPx: article.scrollWidth - article.clientWidth,
+            figuresPastTheArticle: [
+              ...document.querySelectorAll('figure[data-explainer] *'),
+            ].filter(
+              (element) =>
+                element.checkVisibility({ visibilityProperty: true }) &&
+                !element.closest('.xp-scroll') &&
+                element.getBoundingClientRect().right > right + 1,
+            ).length,
+            litStepContrast: contrastOf(lit.querySelector('.xp-words > span'), [
+              ground,
+              getComputedStyle(lit).backgroundColor,
+            ]),
+            litRowContrast: contrastOf(row, [
+              ground,
+              getComputedStyle(row.parentElement).backgroundColor,
+            ]),
+            aheadContrast: contrastOf(
+              document.querySelector('.xp-ahead .xp-words > span'),
+              [ground],
+            ),
+          }
+        })
+        await page.evaluate(() =>
+          document
+            .querySelector('figure[data-explainer=code-step-tour]')
+            .scrollIntoView(),
+        )
+        await page.screenshot({
+          path: `${options.output}/figures-${width}-${theme}.png`,
+        })
+      }
+    const layouts = Object.values(measured)
+    // Assert
+    record(
+      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead keep a contrast of at least 4.5',
+      measured,
+      {
+        doesNothingOverflow: layouts.every(
+          (layout) =>
+            layout.articleOverflowPx <= 0 && layout.figuresPastTheArticle === 0,
+        ),
+        isEveryWordReadable: layouts.every(
+          (layout) =>
+            Math.min(
+              layout.litStepContrast,
+              layout.litRowContrast,
+              layout.aheadContrast,
+            ) >= 4.5,
+        ),
+      },
+    )
+  }
+  const openOlderPagesBesideFigures = async () => {
+    // Arrange: pages of this Wiki without a figure, as this publisher prints them and in the shell of 0.2.29.0.
+    const read = {}
+    const refusals = []
+    const note = (message) => {
+      if (/Content Security Policy/.test(message.text()))
+        refusals.push(message.text())
+    }
+    page.on('console', note)
+    // Act
+    for (const pagePath of ['index.html', options.pageInTheShellOf02290]) {
+      await openWiki(1280, 800, pagePath)
+      await page.click('button#theme-toggle')
+      read[pagePath] = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        inlineScripts: document.querySelectorAll('script:not([src])').length,
+        figureParts: document.querySelectorAll(
+          '[class*="xp-"], [data-explainer]',
+        ).length,
+      }))
+    }
+    page.off('console', note)
+    // Assert
+    record(
+      'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
+      { read, refusals },
+      {
+        areThemesWorking: Object.values(read).every(
+          (entry) => entry.theme === 'dark',
+        ),
+        hasOnlyTheShellScript: Object.values(read).every(
+          (entry) => entry.inlineScripts === 1 && entry.figureParts === 0,
+        ),
+        isNothingRefused: refusals.length === 0,
+      },
+    )
+  }
   // Each step leaves the page as the next one needs it: the three 1200 px steps of the rail share one load, and so do the two steps after the conflict at 960 px; a step of the reading column loads the page itself, because it asks a question.
   const stepsOfAPage = [
     measureEntryInRow,
@@ -2888,6 +3359,11 @@ async function check(page, options, collected) {
     usePagesWithOtherHostReferences,
     useAntigravityServedPage,
     useWikiPublishedFromCrlfShell,
+    operateFiguresWithThePointer,
+    operateFiguresWithTheKeyboard,
+    readFiguresWithoutTheirScript,
+    layOutFigures,
+    openOlderPagesBesideFigures,
   ])
     await step()
 }
@@ -3049,6 +3525,12 @@ try {
         join(wiki.outputDirectory, PAGES_WITH_OTHER_HOST_REFERENCES.thisShell),
       ).href,
       refreshWaitMs: REFRESH_WAIT_MS,
+      figuresPage: FIGURES_PAGE.path,
+      // As a policy names the script; the check takes it out of the policy to stand for a reader that does not know it.
+      figureScriptHash: createHash('sha256')
+        .update(explainerScript())
+        .digest('base64'),
+      figureRestMs: FIGURE_REST_MS,
       // The same chapter as a file of the Wiki folder, as a learner opens it without Codebook.
       offlinePageWithContentScript: pathToFileURL(
         join(wiki.outputDirectory, PAGE_WITH_CONTENT_SCRIPT),
