@@ -205,7 +205,7 @@ test('a run on a full study library is refused before the application receives a
   assert.equal(started.record.error?.code, 'PREREQUISITE_MISSING')
   assert.equal(
     started.record.error?.message,
-    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
+    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
   )
   assert.equal(started.record.prepared, false)
   // No runtime was acquired, so nothing was prepared and no click reached the application.
@@ -278,7 +278,7 @@ test('a run whose recording slots alone are used up still prepares and reports i
   assert.equal(recording.status, 'failed')
   assert.equal(
     recording.reason,
-    'Recording unavailable before input: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording from Saved studies in the Study workspace, before starting another session. Existing recordings were kept.',
+    'Recording unavailable before input: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording in the Learning Library, before starting another session. Existing recordings were kept.',
   )
 })
 
@@ -973,7 +973,7 @@ test('in a WSL remote window the first full-library refusal names no removal', a
   )
   assert.equal(
     atMaximum.record.error?.message,
-    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose a study in Saved studies and open Remove by hand to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.',
+    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose Delete Saved Study… on a study’s row in the Learning Library to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.',
   )
 })
 

@@ -15,6 +15,7 @@ import {
   CHROME_EXTENSION_PROFILE,
   NEXT_APP_SELECTION_RULE,
   EXPO_WEB_APP_SELECTION_RULE,
+  OPEN_SAVED_REPLAY_HELP,
   REACT_SCRIPTS_APP_SELECTION_RULE,
   NODE_SCRIPT_PROFILE,
   RUST_BIN_PROFILE,
@@ -649,7 +650,12 @@ export function createProtocol(service: StudyService): McpServer {
       inputSchema: explainNodeHistorySchema,
       annotations: { ...mutation, idempotentHint: false },
     },
-    (input) => toolResult(service, () => service.explainNodeHistory(input)),
+    (input) =>
+      toolResult(service, async () => ({
+        ...(await service.explainNodeHistory(input)),
+        // The question after a save is often to open the replay, which no tool does.
+        openReplay: OPEN_SAVED_REPLAY_HELP,
+      })),
   )
   server.registerTool(
     'codebook_reveal',
@@ -664,8 +670,7 @@ export function createProtocol(service: StudyService): McpServer {
   server.registerTool(
     'codebook_playback',
     {
-      description:
-        'Open/play/pause/seek a saved browser recording (the repository-browser profile) without executing its application; the learner opens a test replay of the node-test profile from Saved studies or Open replay, and its study id is refused with PLAYBACK_PROFILE_UNSUPPORTED. Copy studyId and expectedRevision from current-instance discovery/playback. Seek requires positionMs and pauses; stale concurrent controls are rejected. Responses distinguish requested and confirmed positions. Same-study Open preserves position/clock unless retrying an interrupted or failed load. Read state after response loss.',
+      description: `Open/play/pause/seek a saved browser recording (the repository-browser profile) without executing its application; the study id of any other replay (a test, script, server, program or extension run) is refused with PLAYBACK_PROFILE_UNSUPPORTED. ${OPEN_SAVED_REPLAY_HELP} Copy studyId and expectedRevision from current-instance discovery/playback. Seek requires positionMs and pauses; stale concurrent controls are rejected. Responses distinguish requested and confirmed positions. Same-study Open preserves position/clock unless retrying an interrupted or failed load. Read state after response loss.`,
       inputSchema: playbackToolSchema,
       annotations: mutation,
     },

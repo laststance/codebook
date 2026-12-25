@@ -24,8 +24,8 @@ const FULL_LIBRARY_SENTENCES: Record<
 > = {
   run: {
     available: {
-      belowMaximum: `Study library is full. Increase ${SETTING} in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.`,
-      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies. Delete a saved study from Saved studies in the Study workspace before starting another run. Only the learner can delete a saved study; an editor agent cannot. Existing learning was kept.`,
+      belowMaximum: `Study library is full. Increase ${SETTING} in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.`,
+      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies. Delete a saved study in the Learning Library before starting another run. Only the learner can delete a saved study; an editor agent cannot. Existing learning was kept.`,
     },
     'trash-refused': {
       belowMaximum: `Study library is full. Increase ${SETTING} in Settings before starting another run; this editor could not move a saved study to the ${TRASH} in this session. Only the learner can change the setting; an editor agent cannot. Existing learning was kept.`,
@@ -33,13 +33,13 @@ const FULL_LIBRARY_SENTENCES: Record<
     },
     'no-trash': {
       belowMaximum: `Study library is full. Increase ${SETTING} in Settings before starting another run; this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can change the setting; an editor agent cannot. Existing learning was kept.`,
-      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose a study in Saved studies and open Remove by hand to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.`,
+      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose Delete Saved Study… on a study’s row in the Learning Library to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.`,
     },
   },
   save: {
     available: {
-      belowMaximum: `Study library is full. Increase ${SETTING} in Settings, or delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.`,
-      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies. Delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.`,
+      belowMaximum: `Study library is full. Increase ${SETTING} in Settings, or delete a saved study in the Learning Library, then retry storage. Existing learning was kept.`,
+      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies. Delete a saved study in the Learning Library, then retry storage. Existing learning was kept.`,
     },
     'trash-refused': {
       belowMaximum: `Study library is full. Increase ${SETTING} in Settings, then retry storage; this editor could not move a saved study to the ${TRASH} in this session. Existing learning was kept.`,
@@ -47,13 +47,13 @@ const FULL_LIBRARY_SENTENCES: Record<
     },
     'no-trash': {
       belowMaximum: `Study library is full. Increase ${SETTING} in Settings, then retry storage; this window has no Trash, so Codebook cannot delete a saved study here. Existing learning was kept.`,
-      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Choose a study in Saved studies and open Remove by hand to list its files; remove them, then retry storage. Existing learning was kept.`,
+      atMaximum: `Study library is full at its maximum of ${MAX_SAVED_STUDIES} saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Choose Delete Saved Study… on a study’s row in the Learning Library to list its files; remove them, then retry storage. Existing learning was kept.`,
     },
   },
   recording: {
     available: {
-      belowMaximum: `Recording library is full. Increase ${SETTING} in Settings, or delete a saved study that has a recording from Saved studies in the Study workspace, before starting another session. Existing recordings were kept.`,
-      atMaximum: `Recording library is full at its maximum of ${MAX_SAVED_STUDIES} recordings. Delete a saved study that has a recording from Saved studies in the Study workspace before starting another session. Existing recordings were kept.`,
+      belowMaximum: `Recording library is full. Increase ${SETTING} in Settings, or delete a saved study that has a recording in the Learning Library, before starting another session. Existing recordings were kept.`,
+      atMaximum: `Recording library is full at its maximum of ${MAX_SAVED_STUDIES} recordings. Delete a saved study that has a recording in the Learning Library before starting another session. Existing recordings were kept.`,
     },
     'trash-refused': {
       belowMaximum: `Recording library is full. Increase ${SETTING} in Settings before starting another session; this editor could not move a saved study to the ${TRASH} in this session. Existing recordings were kept.`,
@@ -61,7 +61,7 @@ const FULL_LIBRARY_SENTENCES: Record<
     },
     'no-trash': {
       belowMaximum: `Recording library is full. Increase ${SETTING} in Settings before starting another session; this window has no Trash, so Codebook cannot delete a saved study here. Existing recordings were kept.`,
-      atMaximum: `Recording library is full at its maximum of ${MAX_SAVED_STUDIES} recordings, and this window has no Trash, so Codebook cannot delete a saved study here. Choose a study that has a recording in Saved studies and open Remove by hand to list its files; remove them before starting another session. Existing recordings were kept.`,
+      atMaximum: `Recording library is full at its maximum of ${MAX_SAVED_STUDIES} recordings, and this window has no Trash, so Codebook cannot delete a saved study here. Choose Delete Saved Study… on the row of a study with a recording in the Learning Library to list its files; remove them before starting another session. Existing recordings were kept.`,
     },
   },
 }
@@ -74,7 +74,7 @@ const FULL_LIBRARY_SENTENCES: Record<
  * @param removal - Whether this window can remove a saved study; the delete remedy is named only while it is `available`, and a window without a Trash is told apart from a Trash that refused.
  * @returns The sentence shown to the learner and the editor agent.
  * @example
- * fullLibraryMessage('run', 64) // => 'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
+ * fullLibraryMessage('run', 64) // => 'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
  * fullLibraryMessage('save', 64, 'no-trash') // => 'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, then retry storage; this window has no Trash, so Codebook cannot delete a saved study here. Existing learning was kept.'
  * fullLibraryMessage('run', 256, 'trash-refused') // => 'Study library is full at its maximum of 256 saved studies, and this editor could not move a saved study to the Trash in this session, so no saved study can be deleted here. Existing learning was kept.'
  */

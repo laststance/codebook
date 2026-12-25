@@ -3,6 +3,7 @@ import {
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
   NODE_SERVER_MISSING_LIST_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
 } from './constants'
 import { citableEventsHelp } from './utils/citableEventsHelp'
 
@@ -105,7 +106,7 @@ const EXTENSION_SAVE_CODE_HELP: Record<
     meaning: 'A newer Codebook recorded the history.',
     evidenceKept: 'All of it, unchanged on disk.',
     action:
-      'Tell the learner to update Codebook; Saved studies lists the replay once this version can read it.',
+      'Tell the learner to update Codebook; the Learning Library opens the replay once this version can read it.',
     retryHelps: true,
     listedIn: 'saved-studies-listing',
   },
@@ -137,7 +138,8 @@ export function chromeExtensionSaveHelp() {
       `${citableEventsHelp('chromeExtension.historyUri', 'every captured stop (with the context its step has to name) and the result')} A pause you want to cite stands in /events too; one entry in full is its own resource.`,
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite every stop you explained (with its sourceHash and context), a pause you rely on, and the result.',
       'Read the run resource again: chromeExtension.learningCoverage and chromeExtension.learningMissing say what the material still lacks; add it and save again with the revision the answer names.',
-      'Claim a saved replay only when chromeExtension.learningCoverage is complete and chromeExtension.captureMissing is an empty list; then tell the learner that Open replay or Saved studies opens it.',
+      'Claim a saved replay only when chromeExtension.learningCoverage is complete and chromeExtension.captureMissing is an empty list.',
+      OPEN_SAVED_REPLAY_HELP,
     ],
     references: [
       {
@@ -154,7 +156,7 @@ export function chromeExtensionSaveHelp() {
     ],
     verdicts: {
       saved:
-        'The history is sealed: it is listed in Saved studies and opens as an Extension replay.',
+        'The history is sealed: the Learning Library lists it and opens it as an Extension replay.',
       captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
       learningComplete:
         'learningCoverage is complete: the material cites every captured stop that was reached and the result. learningMissing lists what it still lacks.',
@@ -190,7 +192,7 @@ export function chromeExtensionSaveHelp() {
         meaning:
           'The study library is full ("Study library is full…"): a new run is refused at codebook_start, and a save into a full library is refused; existing learning is kept.',
         action:
-          'Only the learner can raise Codebook: Saved Study Limit or delete a saved study from Saved studies; an editor agent cannot. Retry after the learner made room.',
+          'Only the learner can raise Codebook: Saved Study Limit or delete a saved study in the Learning Library; an editor agent cannot. Retry after the learner made room.',
         retryHelps: true,
       },
     ],

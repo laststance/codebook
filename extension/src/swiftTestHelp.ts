@@ -4,6 +4,7 @@ import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
   LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_RUN_TIMEOUT_MS,
   SWIFT_COMMAND_RECORD_TIMEOUT_MS,
   SWIFT_REPLAY_MAX_ELEMENTS,
@@ -37,7 +38,7 @@ function swiftTestSaveHelp() {
       citableEventsHelp('swiftTest.historyUri', 'every stop and the end'),
       'Call codebook_explain_node_history with expectedRevision 0 (or the current revision), citing every explained stop (with its sourceHash), the end, and any output you rely on (with its channel).',
       "Say that the replay is saved only when swiftTest.learningCoverage is complete and swiftTest.captureMissing is empty; else name each missing part. Never mark the learner's understanding.",
-      'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
+      `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
   }
 }

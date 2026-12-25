@@ -18,6 +18,7 @@ import {
   NODE_SCRIPT_RUN_TIMEOUT_MS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
   START_OPTIONS_API,
@@ -174,6 +175,7 @@ function nodeScriptSaveHelp() {
       citableEventsHelp('nodeScript.historyUri', 'every stop and the end'),
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite every stop you explained, the end, and optionally the output.',
       'Claim a saved replay only on complete coverage: the run resource reports learningCoverage complete and captureMissing an empty list. A partial run (stops never reached, stopped, limit) saves with its missing stops named. A script that ended before its first stop (for example Cannot find module) is kept too: its output and end are the observed result, and its declared stops are named never reached; only a run that never started leaves no history.',
+      OPEN_SAVED_REPLAY_HELP,
     ],
     example: {
       tool: 'codebook_explain_node_history',

@@ -1473,7 +1473,7 @@ test('what is left of a saved study whose archive alone was removed by hand stay
   assert.equal(readOfTheStudy, 'Error: Study archive is unavailable.')
   assert.equal(
     recordingWhileListed,
-    'Error: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording from Saved studies in the Study workspace, before starting another session. Existing recordings were kept.',
+    'Error: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording in the Learning Library, before starting another session. Existing recordings were kept.',
   )
   assert.deepEqual(listedAfterRemoval, [])
   assert.equal(recordingAfterRemoval, 'admitted')

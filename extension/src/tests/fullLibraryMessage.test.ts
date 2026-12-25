@@ -13,15 +13,15 @@ test('a full library below the maximum limit names the setting first and then th
   // Arrange / Act / Assert
   assert.equal(
     fullLibraryMessage('run', 64),
-    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
+    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
   )
   assert.equal(
     fullLibraryMessage('save', 255),
-    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.',
+    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, then retry storage. Existing learning was kept.',
   )
   assert.equal(
     fullLibraryMessage('recording', 1),
-    'Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording from Saved studies in the Study workspace, before starting another session. Existing recordings were kept.',
+    'Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording in the Learning Library, before starting another session. Existing recordings were kept.',
   )
 })
 
@@ -29,15 +29,15 @@ test('a full library at the maximum limit of 256 names only the removal of a sav
   // Arrange / Act / Assert
   assert.equal(
     fullLibraryMessage('run', 256),
-    'Study library is full at its maximum of 256 saved studies. Delete a saved study from Saved studies in the Study workspace before starting another run. Only the learner can delete a saved study; an editor agent cannot. Existing learning was kept.',
+    'Study library is full at its maximum of 256 saved studies. Delete a saved study in the Learning Library before starting another run. Only the learner can delete a saved study; an editor agent cannot. Existing learning was kept.',
   )
   assert.equal(
     fullLibraryMessage('save', 256),
-    'Study library is full at its maximum of 256 saved studies. Delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.',
+    'Study library is full at its maximum of 256 saved studies. Delete a saved study in the Learning Library, then retry storage. Existing learning was kept.',
   )
   assert.equal(
     fullLibraryMessage('recording', 256),
-    'Recording library is full at its maximum of 256 recordings. Delete a saved study that has a recording from Saved studies in the Study workspace before starting another session. Existing recordings were kept.',
+    'Recording library is full at its maximum of 256 recordings. Delete a saved study that has a recording in the Learning Library before starting another session. Existing recordings were kept.',
   )
 })
 
@@ -116,7 +116,7 @@ test('a save or a recording refused by a full library in a window without a Tras
   )
   assert.equal(
     fullLibraryMessage('save', 256, 'no-trash'),
-    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Choose a study in Saved studies and open Remove by hand to list its files; remove them, then retry storage. Existing learning was kept.',
+    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Choose Delete Saved Study… on a study’s row in the Learning Library to list its files; remove them, then retry storage. Existing learning was kept.',
   )
   assert.equal(
     fullLibraryMessage('recording', 64, 'no-trash'),
@@ -124,6 +124,6 @@ test('a save or a recording refused by a full library in a window without a Tras
   )
   assert.equal(
     fullLibraryMessage('recording', 256, 'no-trash'),
-    'Recording library is full at its maximum of 256 recordings, and this window has no Trash, so Codebook cannot delete a saved study here. Choose a study that has a recording in Saved studies and open Remove by hand to list its files; remove them before starting another session. Existing recordings were kept.',
+    'Recording library is full at its maximum of 256 recordings, and this window has no Trash, so Codebook cannot delete a saved study here. Choose Delete Saved Study… on the row of a study with a recording in the Learning Library to list its files; remove them before starting another session. Existing recordings were kept.',
   )
 })

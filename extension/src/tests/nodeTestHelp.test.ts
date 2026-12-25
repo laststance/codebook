@@ -133,7 +133,7 @@ test('the node-test help routes a bun-test start to Bun readiness and the bunTes
   )
 })
 
-// Value: protects=the walkthrough's order of calls from status to the learner's Open replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
+// Value: protects=the walkthrough's order of calls from status to the learner's own open of the replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
 test('the node-test help’s walkthrough names every call in order', async () => {
   // Arrange
   const { body } = await servedNodeTestHelp()
@@ -149,7 +149,8 @@ test('the node-test help’s walkthrough names every call in order', async () =>
     'nodeTest.historyUri: its citableEvents',
     'codebook_explain_node_history',
     'nodeTest.learningCoverage complete',
-    'Save learning replay and Open replay',
+    'Save learning replay in the status bar',
+    'the Learning Library',
   ]
 
   // Act

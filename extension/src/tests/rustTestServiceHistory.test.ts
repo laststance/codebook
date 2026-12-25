@@ -901,7 +901,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   )
   assert.match(
     help.walkthrough[8] ?? '',
-    /^9\. Tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the Learning Library opens it\./,
+    /^9\. Tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay, and how they open it \(see save\)\./,
   )
   assert.equal(
     help.save.requires,

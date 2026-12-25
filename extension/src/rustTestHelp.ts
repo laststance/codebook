@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_RUN_TIMEOUT_MS,
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
@@ -55,7 +56,7 @@ function rustTestSaveHelp() {
       'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that cite every stop you explained (with its sourceHash), the end, and the output you rely on (with its channel). Cite only entries these lists name; a step citing anything else is refused with INVALID_REFERENCE.',
       "Claim a saved replay only when rustTest.learningCoverage is complete and rustTest.captureMissing is empty; otherwise name each missing part in the learner's words. The save stores your explanation only and never marks the learner's understanding.",
       "A Rust test run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustTest.history (sealed) with rustTest.learningCoverage and rustTest.captureMissing, not from those two fields.",
-      'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
+      `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
     example: {
       tool: 'codebook_explain_node_history',
@@ -118,7 +119,7 @@ export function rustTestHelp() {
       "6. When the run reads `ended`, `rustTest.verdict.outcome` is `passed`, `failed`, `ignored` or `unverified`, with the exit code; `rustTest.outputTail` holds the last lines the test wrote, as it wrote them, with secrets masked, private folders shown as `<workspace>` or `~`, color and other terminal sequences left out (a colored line that shows a secret reads `[masked]` as a whole), backslashes and control characters escaped; no line is cut: a line longer than 4,096 characters reads `[line not shown: longer than 4,096 characters]`, and a line the run was stopped or failed in reads `[line not shown: unfinished when the run ended]`. A failed test is the test failing, not an error of the run. `unverified` means the output did not confirm the test's own result.",
       '7. After the verdict (or once the run reads `stopped` or `failed`), read `rustTest.history` and `rustTest.historyIssue` in the run resource: `unavailable` or `failed` means nothing of this run was saved, so tell the learner the cause and keep the explanation in the chat. Otherwise read the recorded run at `rustTest.historyUri`: its `citableEvents` list every stop and the end, its `/events` also the output, and `/events/<sequence>` gives one entry in full.',
       "8. Explain the recorded run with `codebook_explain_node_history` (see save): its steps cite only what the history lists, each stop you explained with its `sourceHash`, the output lines you rely on with their `channel`, and the end. Then read the run again: claim a saved replay only when `rustTest.learningCoverage` is `complete` and `rustTest.captureMissing` is empty, and otherwise name each missing part in the learner's words. Never mark or claim the learner's understanding.",
-      '9. Tell the learner that **Save learning replay** in the status bar keeps the replay and that the Learning Library opens it. Then call `codebook_stop`: it ends the run, and the output stays in its terminal until the next run or a replay takes the column. Do not call `codebook_explain` for this run.',
+      '9. Tell the learner that **Save learning replay** in the status bar keeps the replay, and how they open it (see save). Then call `codebook_stop`: it ends the run, and the output stays in its terminal until the next run or a replay takes the column. Do not call `codebook_explain` for this run.',
     ],
     save: rustTestSaveHelp(),
     configurationExample: {

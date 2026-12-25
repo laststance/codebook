@@ -474,7 +474,7 @@ test('an agent’s codebook_playback open of a test replay is refused and change
     assert.equal(refusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
     assert.equal(
       refusal.message,
-      `codebook_playback cannot control study ${history.studyId}: it is a node-test replay, which the learner opens from Saved studies or Open replay.`,
+      `codebook_playback cannot control study ${history.studyId}: it is a node-test replay. Only the learner opens the replay: when they ask you to, name the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette).`,
     )
     assert.equal(harness.postedMessages().length, before.messages)
     assert.equal(harness.viewFocusCommands.length, before.focusCommands)

@@ -34,6 +34,7 @@ import {
   INVALID_SAVED_STUDY_LIMIT_MESSAGE,
   MAX_EVENTS,
   MAX_RETAINED_EVENT_BYTES,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   ACTIVE_TIMEOUT_MS,
   API_VERSION,
@@ -103,10 +104,12 @@ import {
   type LearningSummary,
 } from './learningSummarySchemas'
 import type { LldbRunPause } from './lldbRunTypes'
-import type {
-  NodeHistoryProfile,
-  NodeHistoryRepository,
-  ResolvedNodeHistory,
+import {
+  isNodeHistoryProfile,
+  NODE_HISTORY_PROFILES,
+  type NodeHistoryProfile,
+  type NodeHistoryRepository,
+  type ResolvedNodeHistory,
 } from './nodeHistoryRepository'
 import {
   nodeScriptConfigSchema,
@@ -2662,18 +2665,19 @@ export class StudyService {
 
   /**
    * Routes a typed historical control to the workspace's shared controller, never to a live runtime operation; the handler of `codebook_playback`.
-   * A test replay's study id is refused before anything else is checked or loaded: the browser replay's controller cannot present a test history, and the learner opens one from Saved studies or Open replay.
+   * The study id of every other replay is refused before anything else is checked or loaded: the browser replay's controller cannot present it, and the learner opens it ({@link OPEN_SAVED_REPLAY_HELP}).
    * @param input - The control with its study id and expected revision.
    * @returns The playback state after the control.
-   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a test replay; what {@link playbackRefusal} words for a refused control.
+   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording; what {@link playbackRefusal} words for a refused control.
    * @example service.playback({...identity,action:'pause',expectedRevision:2})
    */
   playback(input: PlaybackCommand) {
     this.assertMutable(input.instanceId)
-    if (this.isTestReplay(input.studyId))
+    const replayProfile = this.nonBrowserReplayProfile(input.studyId)
+    if (replayProfile)
       throw new StudyError(
         'PLAYBACK_PROFILE_UNSUPPORTED',
-        `codebook_playback cannot control study ${input.studyId}: it is a node-test replay, which the learner opens from Saved studies or Open replay.`,
+        `codebook_playback cannot control study ${input.studyId}: it is a ${replayProfile} replay. ${OPEN_SAVED_REPLAY_HELP}`,
       )
     this.presentationController?.assertPresentationIdle()
     if (!this.playbackController)
@@ -2706,23 +2710,27 @@ export class StudyService {
   }
 
   /**
-   * Says whether a study id names a test replay: a node-test run of this service, or a test history the store listed; read by {@link playback} before any other check.
+   * Finds the kind of a replay that is no browser recording: a run of this window, or a history one of the stores listed or holds; read by {@link playback} before any other check.
    * @param studyId - The study id an agent sent.
-   * @returns `true` for a test replay's study id.
-   * @example this.isTestReplay(`${service.instanceId}_${record.id}`) // => true for a node-test run
+   * @returns The replay's profile; `undefined` for a browser recording and for an id nothing here knows.
+   * @example this.nonBrowserReplayProfile(`${service.instanceId}_${record.id}`) // => 'bash-script'
    */
-  private isTestReplay(studyId: string): boolean {
-    return (
-      [...this.records.values()].some(
-        (record) =>
-          record.profile === NODE_TEST_PROFILE &&
-          `${this.instanceId}_${record.id}` === studyId,
-      ) ||
-      Boolean(
-        this.nodeHistoryStore?.isListedHistory(studyId) ||
-        this.nodeHistoryStore?.holdsHistoryFolder(studyId),
-      )
+  private nonBrowserReplayProfile(
+    studyId: string,
+  ): NodeHistoryProfile | undefined {
+    const run = [...this.records.values()].find(
+      (record) => `${this.instanceId}_${record.id}` === studyId,
     )
+    if (run) return isNodeHistoryProfile(run.profile) ? run.profile : undefined
+    return NODE_HISTORY_PROFILES.find((profile) => {
+      const store =
+        profile === NODE_TEST_PROFILE
+          ? this.nodeHistoryStore
+          : this.nodeHistoryRepository?.storeFor(profile).store
+      return (
+        store?.isListedHistory(studyId) || store?.holdsHistoryFolder(studyId)
+      )
+    })
   }
 
   /**

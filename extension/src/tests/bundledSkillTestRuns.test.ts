@@ -109,7 +109,7 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
   assert.match(
     skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the Learning Library opens it\. Saving stores your explanation only and never marks the learner's understanding/,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens it\. Saving stores your explanation only and never marks the learner's understanding/,
   )
   assert.match(
     skill,
@@ -300,8 +300,8 @@ test('the bundled skill has the chat say that a failing test did not pass, with 
   assert.match(skill, /say that the replay holds the failing run/)
 })
 
-// Value: protects=the learner pointed to Save learning replay and Open replay in the status bar, and the chat not driving a test replay through codebook_playback; fails_when=the chat promises to open the replay itself or sends codebook_playback a test replay; why_new=C49-2's controls and X2's refusal (C49-7); seam=none; no_claim=the status bar item's states (NodeLearningSave tests)
-test('the bundled skill points the learner to Save learning replay and Open replay in the status bar and leaves the test replay to the learner', async () => {
+// Value: protects=the learner pointed to Save learning replay in the status bar and to the Learning Library, and the chat not driving a test replay through codebook_playback; fails_when=the chat promises to open the replay itself or sends codebook_playback a test replay; why_new=C49-2's controls and X2's refusal (C49-7); seam=none; no_claim=the status bar item's states (NodeLearningSave tests)
+test('the bundled skill points the learner to Save learning replay in the status bar and to the Learning Library, and leaves the test replay to the learner', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
@@ -310,7 +310,7 @@ test('the bundled skill points the learner to Save learning replay and Open repl
   // Assert
   assert.match(
     skill,
-    /\*\*Save learning replay\*\* and \*\*Open replay\*\* are in the status bar/,
+    /\*\*Save learning replay\*\* is in the status bar and that the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens the test replay/,
   )
   assert.match(
     skill,

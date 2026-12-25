@@ -68,7 +68,7 @@ function sealFailedIssue(
       code: 'HISTORY_SEAL_FAILED',
       message,
       preserved:
-        'The run is stopped; what was recorded stays on disk and opens read-only from Saved studies when it can be read.',
+        'The run is stopped; what was recorded stays on disk and opens read-only from the Learning Library when it can be read.',
       next: 'Do not claim saved learning and do not stop again; tell the learner the save failed.',
     }
   return {

@@ -78,7 +78,7 @@ export function projectChromeExtensionHistory(
           code: 'HISTORY_SEAL_FAILED',
           message: recorder.failure ?? 'The history could not be sealed.',
           preserved:
-            'The run is stopped; what was recorded stays on disk and opens read-only from Saved studies when it can be read.',
+            'The run is stopped; what was recorded stays on disk and opens read-only from the Learning Library when it can be read.',
           next: 'Do not claim a saved replay; tell the learner the recording failed.',
         }
       : appendFailure

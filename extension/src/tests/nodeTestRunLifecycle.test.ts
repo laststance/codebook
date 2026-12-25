@@ -913,7 +913,7 @@ test('codebook_playback refuses a test replay’s study before the presentation 
     assert.equal(runRefusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
     assert.equal(
       runRefusal.message,
-      `codebook_playback cannot control study ${runStudyId}: it is a node-test replay, which the learner opens from Saved studies or Open replay.`,
+      `codebook_playback cannot control study ${runStudyId}: it is a node-test replay. Only the learner opens the replay: when they ask you to, name the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette).`,
     )
     assert.ok(listedRefusal instanceof StudyError)
     assert.equal(listedRefusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
@@ -1153,7 +1153,7 @@ test('a test run stopped before its history began offers no read-history and fre
 
 /** The sentence the node-test profile and its refusal give while the saved studies fill the limit, with the Trash available. */
 const FULL_STORAGE_REMEDY =
-  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
+  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
 
 // Value: protects=codebook_status reading the node-test profile as not ready while the saved studies fill the Saved Study Limit (77 of 64), with a missing sentence naming the count, the limit and the remedy, and the browser profile unaffected; fails_when=the profile reads ready with no missing entry so the agent spends its preparation on a start that is refused, or the sentence names neither the count nor the limit; why_new=status ignored the saved-study capacity for the test profile (F92, D7); seam=the history store's limit and library count are injected; no_claim=the setting's lookup in the editor
 test('codebook_status reads the node-test profile as not ready, naming the count and the limit, while the saved studies fill the limit', async () => {

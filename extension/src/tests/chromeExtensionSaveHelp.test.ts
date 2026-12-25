@@ -109,7 +109,7 @@ test('the chrome-extension help publishes the save section', () => {
   const help = chromeExtensionHelp()
 
   // Assert
-  assert.equal(help.save.route.length, 5)
+  assert.equal(help.save.route.length, 6)
 })
 
 // Value: protects=AC3: the packaged help, every file of the skill (SKILL.md and its references) and the MCP instruction text carry none of the old refusal phrases, and the help and the skill's references/test-extension-script-runs.md carry the new save route; fails_when=an old phrase returns in any of them or the route text leaves the help or that reference; no_claim=README, CHANGELOG and the live label (checked elsewhere)

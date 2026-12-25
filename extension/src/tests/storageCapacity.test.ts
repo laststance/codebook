@@ -116,7 +116,7 @@ test('two windows admitted for the last free place both start, and the study sav
   assert.equal(secondAdmitted, true)
   assert.equal(
     secondSave,
-    'Error: Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.',
+    'Error: Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, then retry storage. Existing learning was kept.',
   )
   assert.equal((await library.list()).length, 2)
 })
@@ -328,7 +328,7 @@ test('saving a new study into a full library still reports the limit setting and
   // Act / Assert
   await assert.rejects(library.saveStudy(second.study), {
     message:
-      'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, then retry storage. Existing learning was kept.',
+      'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, then retry storage. Existing learning was kept.',
   })
   assert.deepEqual(await library.readStudy(first.study.id), first.study)
 })
