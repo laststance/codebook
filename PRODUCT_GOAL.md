@@ -1,9 +1,9 @@
 # Product goal
 
-Goal version: 19\
+Goal version: 20\
 Owner: Raphtalia\
 Initial design approved: 2026-09-18\
-Product direction: D030–D036 (2026-09-26: synchronized replay, skill-driven DeepWiki, desktop and shortcut contracts, adopted v9 visual target); target operating systems (2026-10-05); approved PNG moved out of retired docs folder (2026-11-03; outcomes unchanged); Devin Desktop as third supported editor and nine more final-acceptance projects, P10–P18 (owner, 2026-11-22); Antigravity as fourth supported editor and Rust as supported language, with four Rust final-acceptance projects, P19–P22 (owner, 2026-12-02); Claude Code extension as second standard chat in VS Code (owner, 2026-12-02, version 14); wording compressed for agents' reading cost, every outcome, contract and acceptance rule unchanged (owner, 2026-12-05, version 15); default editor layout changed to side-by-side (Application left, source right), read-only output terminal in Application's place for runs without a browser page, bottom panel kept from reopening on debug attach, and manual layout choices preserved across runs (owner, 2026-12-10, version 16; overrides only Application-above-source stacking in v9 PNG, image bytes unchanged); Swift as supported language (owner, 2026-12-24, version 17); Bash as supported language (owner, 2026-12-24, version 18); P05's Expo and React Native Examples required on phone simulator, and P16 set to `drizzle-orm/`, `drizzle-zod/` and `integration-tests/` because its repository no longer has Examples (owner, 2026-12-25, version 19)
+Product direction: D030–D036 (2026-09-26: synchronized replay, skill-driven DeepWiki, desktop and shortcut contracts, adopted v9 visual target); target operating systems (2026-10-05); approved PNG moved out of retired docs folder (2026-11-03; outcomes unchanged); Devin Desktop as third supported editor and nine more final-acceptance projects, P10–P18 (owner, 2026-11-22); Antigravity as fourth supported editor and Rust as supported language, with four Rust final-acceptance projects, P19–P22 (owner, 2026-12-02); Claude Code extension as second standard chat in VS Code (owner, 2026-12-02, version 14); wording compressed for agents' reading cost, every outcome, contract and acceptance rule unchanged (owner, 2026-12-05, version 15); default editor layout changed to side-by-side (Application left, source right), read-only output terminal in Application's place for runs without a browser page, bottom panel kept from reopening on debug attach, and manual layout choices preserved across runs (owner, 2026-12-10, version 16; overrides only Application-above-source stacking in v9 PNG, image bytes unchanged); Swift as supported language (owner, 2026-12-24, version 17); Bash as supported language (owner, 2026-12-24, version 18); P05's Expo and React Native Examples required on phone simulator, and P16 set to `drizzle-orm/`, `drizzle-zod/` and `integration-tests/` because its repository no longer has Examples (owner, 2026-12-25, version 19); fifty Explainer Patterns in Learning summary and LLM Wiki, DeepWiki as floor instead of whole target, measured comparison with DeepWiki, and recorded values in Learning summary where explanation needs them (owner, 2026-12-26, version 20)
 
 File owns Codebook's outcomes, feature contracts, design target and acceptance. Specifies outcomes, not implementation. Every section is normative. Read `## Final acceptance protocol` and archived [skill][skill-plan] and [Wiki-generation][gen-skill] plans when their work is selected. Active cycle Issue holds implementation state and evidence ([AGENTS.md](AGENTS.md#where-things-live)). Historical evidence and external references are reference material. These requirements live here; Issue may repeat one but is never its only place.
 
@@ -21,8 +21,8 @@ Codebook helps learner understand AI-written code, unfamiliar work codebases and
 | Feature | The learner | Result and relationship |
 | --- | --- | --- |
 | Live code explanation | asks editor's standard AI chat to explain real code path; AI operates real app and debugger, pauses in actual source, explains and continues. | In Copilot Chat, Claude Code extension, Cursor Agent, Devin Local or Antigravity's Agent panel, with application/browser, native source editor and native debugger as execution context. No Wiki needed. |
-| Learning replay / time-travel debugging | saves explained session, then repeatedly plays, seeks backward/forward and revisits its recorded execution. | Application video, executing source and native-debugger history stay synchronized; learning summary replaces chat area; library opens replays ([contract](#contract-learning-replay)). |
-| LLM Wiki / DeepWiki | has editor AI create/update codebase's DeepWiki with carefully authored skill; reads it, asks repository questions, follows source links into local editor. | DeepWiki's full experience with local/configurable output, independent of live explanation, debug MCP, application browser and replay; skill-driven agent owns generation quality ([contract](#contract-llm-wiki)). |
+| Learning replay / time-travel debugging | saves explained session, then repeatedly plays, seeks backward/forward and revisits its recorded execution. | Application video, executing source and native-debugger history stay synchronized; learning summary replaces chat area and explains with [Explainer Patterns](#contract-explainer-patterns); library opens replays ([contract](#contract-learning-replay)). |
+| LLM Wiki / DeepWiki | has editor AI create/update codebase's DeepWiki with carefully authored skill; reads it, asks repository questions, follows source links into local editor. | DeepWiki's full experience, explained with [Explainer Patterns](#contract-explainer-patterns), with local/configurable output, independent of live explanation, debug MCP, application browser and replay; skill-driven agent owns generation quality ([contract](#contract-llm-wiki)). |
 
 ```mermaid
 flowchart LR
@@ -30,9 +30,9 @@ flowchart LR
   Live --> Explain[Grounded code-path explanation]
   Explain --> Save[Save as learning replay]
   Save --> Replay[Synchronized video + executed source + native debugger history]
-  Replay --> Summary[Learning summary + sequence diagram]
+  Replay --> Summary[Learning summary + sequence diagram + Explainer Patterns]
   Repo --> Wiki[Editor AI + DeepWiki generation skill]
-  Wiki --> Site[Browser-readable DeepWiki site]
+  Wiki --> Site[Browser-readable DeepWiki site + Explainer Patterns]
   Site --> Links[Source deep links to the current editor]
 ```
 
@@ -57,9 +57,9 @@ IDs stay stable for historical evidence. Active: **G01–G07 and G10–G12**. G0
 | ID | Required outcome | Evidence before verification |
 | --- | --- | --- |
 | G01 | One natural chat request drives meaningful code path in real opened project through application/runtime operations, debugger stops, grounded explanations and continuation to observed result. | Scenario and required causal links frozen before execution; standard chat AI completes flow with no prepared answers or manual wiring at any pause. |
-| G02 | Reproduce DeepWiki itself for opened codebase through editor AI's generation skill. | [Wiki verification](#wiki-verification). |
+| G02 | Reproduce DeepWiki itself for opened codebase through editor AI's generation skill, and make it understood faster with Explainer Patterns. | [Wiki verification](#wiki-verification); [explainer acceptance](#explainer-acceptance). |
 | G03 | Explanations and replay use correct target, source/version, pause generation and observed runtime facts. Native debugger views inspect live values during execution and recorded values during replay. | AC-LIVE; [replay contract](#contract-learning-replay). |
-| G04 | Save explained session as synchronized learning replay/time-travel debugging, with processing summary, sequence diagram and explanations. | [Replay acceptance](#replay-acceptance). |
+| G04 | Save explained session as synchronized learning replay/time-travel debugging, with processing summary, sequence diagram, Explainer Patterns and explanations. | [Replay acceptance](#replay-acceptance); [explainer acceptance](#explainer-acceptance). |
 | G05 | Learner owns saved learning material and explicit understanding/progress decisions. | AC-LEARNING. |
 | G06 | Extension-owned MCP/native-debugger services support live explanation and synchronized learning replay; independent DeepWiki uses editor agent's source/file capabilities and generation skill. | Actual external-chat runtime/replay use in each host, with target/source identity, lifecycle/error handling and recovery. Wiki transport: [skill-first generation](#skill-first-generation-architecture). |
 | G07 | One coherent UI design supports live explanation, learning library/replay and independent Wiki entry points. | AC-ENTRY, AC-DESKTOP, AC-SHORTCUTS. |
@@ -86,7 +86,7 @@ Track installed-file ownership, originating extension/skill version and content 
 
 - Route by feature. Live/replay uses Codebook's MCP capabilities and starts with `codebook_status` (workspace, instance, current capabilities), disclosing unavailable connection. Route Wiki request before requiring `codebook_status`, to shared generation guidance and agent's normal workspace read/write capabilities, with no live run, debugger or debug-MCP connection; unavailable runtime MCP never blocks it.
 - Follow feature's public usage instructions and current state; for live/replay tools, refer to MCP descriptions and public help instead of copying their contracts.
-- Live: source inspection, application operation, actual pauses/values in native debugger, chat explanation, continuation, synchronized learning replay. Wiki: [generation skill][gen-skill] inspects repository, generates/updates full documentation, diagrams/citations and Q&A context, then validates quality. Thin entry may delegate detail within same versioned distribution; every host uses one procedure.
+- Live: source inspection, application operation, actual pauses/values in native debugger, chat explanation, continuation, synchronized learning replay with fitting [Explainer Patterns](#contract-explainer-patterns). Wiki: [generation skill][gen-skill] inspects repository, generates/updates full documentation, diagrams/citations and Q&A context, then validates quality. Thin entry may delegate detail within same versioned distribution; every host uses one procedure.
 - Distinguish observed facts, source reasoning and unverified boundaries. Take continuation arguments from current execution state; never guess or reuse stale ones.
 - Leave understanding checks to learner; AI never completes them for learner.
 - State missing connections, unavailable capabilities and unmet prerequisites accurately; general source commentary is no successful Codebook execution or observation.
@@ -102,7 +102,7 @@ Specification, upstream documentation and registration metadata are not implemen
 ## Product constraints
 
 - **Architecture B** for live execution and replay: extension owns runtime state, immutable evidence and recording correspondence; editor chat AI reasons and explains through API. Wiki is [skill-first](#skill-first-generation-architecture) (D033).
-- Standard chat is live explanation surface; native source editors and debugger views serve live and recorded source/value inspection. Codebook's custom runtime-value display (duplicate values panel, Variables/Watch clone) is retired; historical value inspection is not.
+- Standard chat is live explanation surface; native source editors and debugger views serve live and recorded source/value inspection. Codebook's custom runtime-value display (duplicate values panel, Variables/Watch clone) is retired; historical value inspection is not, nor are recorded values that [explanation in Learning summary](#truth) needs (version 20).
 - Remove active cart demo project, its packaged copies/assets, launch entry points and fixture-specific product instructions. Historical reports stay historical evidence; source history is no supported target. Small isolated unit-test inputs may test mechanisms but never replace real-project trials or ship as demo application.
 - Chat, summaries, diagrams and Wiki pages distinguish observations, source-based reasoning and unknown boundaries; source-derived documentation is no evidence of executed behavior.
 - Preserve source/version context; disclose missing, truncated, redacted, partial or stale evidence. Learning and saved replay stay available without original chat.
@@ -118,8 +118,8 @@ Specification, upstream documentation and registration metadata are not implemen
 
 1. Freeze before results: final source revision; distributed VSIX/version/SHA-256; common skill body/version/hash; registration/setup and guide revisions; host/OS/chat/debugger/browser identities and supported dependency versions; target revisions; scenarios, natural questions/objectives and observable criteria. Bundled cart target is gone from source, build and package paths.
 2. Per host, standard `/codebook` chat and public onboarding complete meaningful real-project code paths with required causal boundaries; native debugger/source inspection and truthful failures, with no custom values panel.
-3. Saved as replays, those explanations pass [replay acceptance](#replay-acceptance).
-4. Repository's independently generated DeepWiki passes [Wiki verification](#wiki-verification).
+3. Saved as replays, those explanations pass [replay acceptance](#replay-acceptance) and [explainer acceptance](#explainer-acceptance).
+4. Repository's independently generated DeepWiki passes [Wiki verification](#wiki-verification) and [explainer acceptance](#explainer-acceptance).
 5. Feature screens and entry point match [Design target](#design-target) at D034, including focus, keyboard/theme/reduced-motion behavior and preservation of unrelated work; [shortcut acceptance](#shortcut-acceptance) (D035) passes. Switching among retired theme variants is no acceptance step.
 6. [Stage 1](#stage-1-main-agent-practical-validation) completes every project/host/use-case row of [twenty-two projects](#required-projects) through normal installed use.
 7. [Stage 2](#stage-2-independent-junior-developer-reviewers-one-per-project) passes every required assessment ([verdicts](#verdicts-and-evidence)).
@@ -139,7 +139,7 @@ Historical protocols and cycles keep criteria of their time and never override c
 
 Learning replay lets learner repeatedly inspect how application behavior matches code that executed and runtime state at that moment. It is saved from real code-path explanation in standard Copilot Chat, Claude Code extension, Cursor Agent, Devin Local or Antigravity's Agent panel while AI operates actual project and debugger. Its center is synchronized playback and time-travel debugging; summary supports it.
 
-Screen keeps live composition: recorded application, historical executed source in native source editor and historical values/call stacks in standard debugger. Chat area becomes **learning summary** (processing summary, saved explanation, sequence diagram): Codebook-owned replay surface, not replacement chat client or change to native chat internals. Activity Bar entry opens learning library and selected replay. Document-like reader with small video thumbnail and source links never replaces synchronized source/debugger history. Native debugger is inspection surface, live and in replay.
+Screen keeps live composition: recorded application, historical executed source in native source editor and historical values/call stacks in standard debugger. Chat area becomes **learning summary** (processing summary, saved explanation, sequence diagram, [Explainer Patterns](#contract-explainer-patterns)): Codebook-owned replay surface, not replacement chat client or change to native chat internals. Activity Bar entry opens learning library and selected replay. Document-like reader with small video thumbnail and source links never replaces synchronized source/debugger history. Native debugger is inspection surface, live and in replay.
 
 #### Desktop layout and summary visibility
 
@@ -172,8 +172,9 @@ Video/source/runtime capture starts early enough to keep session; later save can
 | Question and source identity | Natural question, project/revision, actual source hashes, session identity, capture time; dirty source identified, never shown as commit. |
 | Processing summary | Purpose, main steps, inputs/results and important branches of actual explained path; unobserved outcomes identified. |
 | Sequence diagram | Participating UI/components/services/functions and ordered interactions; meaningful steps link to their source, explanation and recorded moment. Observed interactions, source-derived relationships and unknown boundaries stay distinct; stack alone cannot prove every async arrow. |
+| Explainer Patterns | Those that answer question, under [their contract](#contract-explainer-patterns); saved with replay and readable without original chat. |
 | Saved explanation | Meaningful-stop explanations, source anchors and supporting evidence, readable after original chat closes. |
-| Execution recording | Application frames where applicable, ordered actions/pauses, historical source, durable values/scopes/stack sufficient for native debugger replay; never persist live debugger handles or reuse them as durable values. |
+| Execution recording | Application frames where applicable, ordered actions/pauses, historical source, durable values/scopes/stack sufficient for native debugger replay, and source text, line counts, call-stack samples and durations where [Explainer Pattern](#truth) of answer needs them; never persist live debugger handles or reuse them as durable values. |
 | Learner state | Selected moment/playhead, reading context, explicitly marked understanding/progress; execution success or saving never marks understanding. |
 | Limitations | Partial/interrupted capture, unavailable/redacted facts, skew, source drift; failures stay inspectable. |
 
@@ -195,19 +196,20 @@ Per host, with real project and natural question, explain real code path through
 4. Understanding is marked only by explicit learner action; after editor restart, progress, saved playhead and its source/debugger context return, and drift never replaces recorded state with current values/files.
 5. Controlled interval with video and no source/debugger history shows 4A in playback, direct seeking and repeated traversal; required absent evidence still prevents PASS.
 6. Partial, skewed, truncated or unavailable evidence keeps accurate labels and source/time identity; Wiki generation/update leaves replay and progress unchanged.
+7. Explainer Patterns of summary keep to shared playhead and to [their truth rules](#truth).
 
 Record native operation as video, extract and inspect frames for temporal correspondence and motion, and bind evidence to source/package/host/theme/viewport identity. Static screenshot, generated image, source-link-only reader or video plus summary without native historical inspection does not verify this feature.
 
 ## Contract: LLM Wiki
 
-"LLM Wiki" is feature name. **Its final product target is to reproduce DeepWiki itself: repository documentation, reader/navigation, diagrams, source citations and repository question answering.** At owner's explicit request DeepWiki is reference product, not loose style label.
+"LLM Wiki" is feature name. **It reproduces DeepWiki itself: repository documentation, reader/navigation, diagrams, source citations and repository question answering.** That is floor; [Explainer Patterns](#contract-explainer-patterns) on top make same code understood with less reading (version 20). At owner's explicit request DeepWiki is reference product, not loose style label.
 
-### DeepWiki is the acceptance target
+### DeepWiki is the floor
 
 Reference: real [DeepWiki repository reader](https://deepwiki.com/microsoft/vscode), inspected read-only on 2026-09-26 (no question, upload or indexing request sent): repository header, indexing context, hierarchical chapter navigation, substantial article with relevant-source disclosure and inline citations, on-page outline, diagrams and anchored repository-question composer. [Official description](https://docs.devin.ai/work-with-devin/deepwiki) names generated architecture documentation, source links and code-grounded Q&A as core functions. Required fidelity:
 
 - Complete, coherent repository-wide chapter hierarchy from actual source: overview, architecture, major subsystems and modules/responsibilities, important code paths and processing relationships, supporting concepts, with source-cited explanations and diagrams where they clarify code. Single chat answer, page about one recorded session or disconnected source excerpts is insufficient.
-- DeepWiki's reading/navigation hierarchy, content density, relevant-source disclosure, inline file/location citations, page outline and diagrams. Specification image visibly names **DeepWiki reproduction** as its target.
+- DeepWiki's reading/navigation hierarchy, content density (detail may open on demand, none is dropped), relevant-source disclosure, inline file/location citations, page outline and diagrams. Specification image visibly names **DeepWiki reproduction** as its target.
 - Working repository Q&A in reader, with source-grounded answers and usable citations; drawn question box is no functional proof. Model/agent prerequisites stay visible; reading continues without them.
 - Accepted Codebook additions stay: local/configurable output, explicit chat/browser-button updates, independent lifecycle and citations into user's matching local VS Code, Cursor, Devin Desktop or Antigravity checkout. Source and output stay local under configured agent's normal setup; indexing in hosted DeepWiki service is not required.
 
@@ -215,7 +217,7 @@ Codebook's source links and local generation are deliberate adaptations. Referen
 
 ### Skill-first generation architecture
 
-Under D033, primary generator is **editor's AI agent following carefully authored DeepWiki generation skill**: it reads opened codebase and writes/updates Wiki's files and content. Skill defines source exploration, chapter planning, explanatory depth, diagram construction, file/line citations, cross-links, output structure, update handling and quality checks; [generation-skill plan][gen-skill] owns this quality contract. `/codebook` delegates Wiki work to it ([routing](#bundled-thin-skill-and-explicit-chat-entry)).
+Under D033, primary generator is **editor's AI agent following carefully authored DeepWiki generation skill**: it reads opened codebase and writes/updates Wiki's files and content. Skill defines source exploration, chapter planning, explanatory depth, diagram construction, Explainer Pattern choice, file/line citations, cross-links, output structure, update handling and quality checks; [generation-skill plan][gen-skill] owns this quality contract. `/codebook` delegates Wiki work to it ([routing](#bundled-thin-skill-and-explicit-chat-entry)).
 
 Extension supplies output configuration, update/open actions, source deep links and understandable state. Update/status/source-opening transport between reader and agent is supporting infrastructure: it never requires runtime/debug MCP or replaces generation skill; no large MCP Wiki engine is required; thin bridge may start skill and return status/results. Interactive Q&A uses configured agent/provider with source context, with no live-debugger or learning dependency.
 
@@ -235,7 +237,7 @@ Generation, updating and browsing need no live explanation, debugger session, ap
 | Source changed | Flag possibly outdated content against current included source set (additions, edits, deletions) and show last generation/update context; never present old pages as current. Detection/indexing is implementation choice. |
 | Update from chat | Natural request such as "Update the LLM Wiki for this project" starts update without launching application or debugger. |
 | Update from UI | Owner choice **3A**: **Update LLM Wiki** button beside browser Wiki's freshness state hands off to correct project's editor/agent and starts same skill update, with no retyped instruction. Site stays readable while editor is absent or updating. |
-| Update processing | Re-read current source; refresh affected explanations, diagrams, navigation and citations, including removed/renamed files and stale pages. Full regeneration is acceptable; no incremental indexing engine is prescribed. |
+| Update processing | Re-read current source; refresh affected explanations, diagrams, Explainer Patterns, navigation and citations, including removed/renamed files and stale pages. Full regeneration is acceptable; no incremental indexing engine is prescribed. |
 | Success / failure | Progress and clear result; coherent published result. Failure/cancellation keeps last usable output with accurate freshness; never report success while stale pages survive unnoticed. |
 
 Updates come only from explicit chat or button requests; automatic background regeneration is not required. Model/provider orchestration, dependency tracking and publication mechanics are engineering decisions; costs and prerequisites stay visible in normal setup. Generated output and excluded/sensitive paths never feed ingestion recursively. Record included source scope and revision/content identity so freshness and citations can be checked. Private code and generated pages stay local unless user separately authorizes publishing them.
@@ -248,7 +250,55 @@ One generated site may be opened from any supported editor. Its durable static p
 
 ### Wiki verification
 
-Per host, with no runtime/replay prerequisite and debug MCP unavailable, normal editor AI uses shared generation skill (identity verified) on real opened project. Verify every rule of this contract against reference and accepted image: navigate several chapters, ask real repository question and follow citations to correct editor, checking actual browser-to-editor activation and source selection (plain source text or clickable-looking label proves no deep link). Mutation controls (additions/edits/deletions, failure/cancellation, manual-file conflicts) use isolated owned copies; required real-project trials preserve owner work. Saved replay/debug history and learner progress stay intact. Reader follows [Design target](#design-target) and [shortcut contract](#contract-keyboard-shortcuts) at D034; [working loop](AGENTS.md#working-loop) requires actual image inspection and applicable acceptance evidence.
+Per host, with no runtime/replay prerequisite and debug MCP unavailable, normal editor AI uses shared generation skill (identity verified) on real opened project. Verify every rule of this contract against reference and accepted image: navigate several chapters, ask real repository question and follow citations to correct editor, checking actual browser-to-editor activation and source selection (plain source text or clickable-looking label proves no deep link). Mutation controls (additions/edits/deletions, failure/cancellation, manual-file conflicts) use isolated owned copies; required real-project trials preserve owner work. Saved replay/debug history and learner progress stay intact. Reader follows [Design target](#design-target) and [shortcut contract](#contract-keyboard-shortcuts) at D034; [working loop](AGENTS.md#working-loop) requires actual image inspection and applicable acceptance evidence. Its Explainer Patterns pass [explainer acceptance](#explainer-acceptance).
+
+## Contract: Explainer Patterns
+
+Learning summary and LLM Wiki explain with fifty **Explainer Patterns**, Flowchart and Sequence Diagram among them, each where it fits (owner, 2026-12-26, version 20). **Direction: code understood 3,000 times faster than with DeepWiki, at low cognitive load.** Number is direction, never pass line; [explainer acceptance](#explainer-acceptance) is pass line. Standard chats keep their own display.
+
+### The fifty patterns
+
+Definition, use and working example of each: [Explainer Pattern](https://ryota-murakami.github.io/explainer/), pinned at [`ryota-murakami/explainer@2bc48f5`](https://github.com/ryota-murakami/explainer/blob/2bc48f51574e518621b2de4554d8f48eb3e1ee96/index.html) (`index.html`, 154,208 bytes, SHA-256 `0ba08c25bfa702a9984b006a3a09e21208abf8f5b52d0ab36ead2b69d29ce494`). Skill, UI, code and documents use these names. Page's examples show how pattern works; their content is never copied into explanation. Where page's definition or example differs from [Truth](#truth), Truth rules: API Playground answers from its labeled model, and recorded-execution pattern offers only inputs, conditions and moments that replay recorded.
+
+| Group | From source: Wiki and Learning summary (27) | From recorded execution: Learning summary only (12) | Small model: Wiki and Learning summary, labeled (11) |
+| --- | --- | --- | --- |
+| Operate (触って確かめる) | Parsons Problem, Quiz | Place Your Bets, Scenario Switch | API Playground, Live Figure, Reactive Document, Simulation, Micro-world, Puzzle It Out |
+| Time (時間を追う) | Scene Player, Code Step Tour, Scrollytelling | State Machine Replay, Time Scrubber, Trace Table, Call Stack + Heap Diagram, 運搬型 (`carry`), Flow Dots, 動作イメージ (`operation-state-chain`) | — |
+| Structure (構造をつかむ) | Flowchart, Sequence Diagram, Stack Diagram, Semantic Zoom, Component Tree, UI → Code Map, Annotated File Tree, Call Tree, Dependency Structure Matrix | — | State Space Graph |
+| Compare (比べる) | Before / After Toggle, Literate Diff, Comparison Matrix, Decision Table | — | Side-by-side Mechanism, Small Multiples, Marble Diagram |
+| Read (コードを読む) | Numbered Callouts, Linked Highlighting, Pseudocode, Details on Demand, Variable Level of Detail, Type Expansion, Faded Worked Example, Railroad Diagram | — | Byte Layout |
+| Measure (量を測る) | Treemap | Flame Graph, Trace Waterfall, Code Heatmap | — |
+
+### Choice and writing
+
+- Every standard chat can produce all fifty. Page or replay uses only patterns that answer its question: count is never target, unused pattern never gap in that page. Flowchart or Sequence Diagram stays right choice where it answers soonest. Replay keeps its required [sequence diagram](#capture-and-saved-learning-artifact).
+- Answer comes first, except where pattern asks learner to answer before showing it. Each figure makes one point and carries its labels inside; prose beside figure adds to it instead of restating it (figure's text alternative and required [saved content](#capture-and-saved-learning-artifact) are no repetition); detail opens on demand; learner sets pace and nothing starts moving by itself.
+- Shorter reading comes from shorter route to answer, never from dropped content: DeepWiki's coverage and depth [stay](#deepwiki-is-the-floor).
+
+### Truth
+
+- **From source:** participants, steps, rows and relationships cite their source: Learning summary cites source text saved with replay, at version that executed, also for files where run never stopped; Wiki cites its indexed version; Before / After Toggle and Literate Diff cite both versions they compare. Inferred parts are labeled as source reasoning.
+- **From recorded execution:** draws recorded facts alone, each linked to its recorded moment or, for total or sample, to recorded interval it covers. Shown value, order and time come from recording itself, never from chat's text. Activating fact moves shared playhead there; Time Scrubber is that playhead, never second clock. Every value, identity, order, duration and count shown needs its own recorded evidence (few stops make no Flame Graph), and time spent at debugger stop never counts as duration of code. Where evidence is missing, pattern is left out or its gap reads **Not recorded at this moment**. Wiki never uses these patterns.
+- **Small model:** says on screen, throughout interaction, that it is not real execution; names source it is built from, what it simplifies and which inputs it accepts. It runs no project code, sends no request and changes no project file, application, recorded history or learner progress.
+- **Values:** Learning summary may show recorded values that its explanation needs. Inspecting all variables, watches, scopes, members and stacks stays in native debugger: no variable browser, search or complete list.
+- **Learner:** Quiz, Parsons Problem, Place Your Bets, Puzzle It Out and Faded Worked Example respond at once with reason. Answers and scores are never saved and never mark understanding.
+
+### Surfaces
+
+- Pattern looks and works same in Wiki and Learning summary, whichever standard chat wrote it: at D034 and in narrow summary, by keyboard, in all four editor themes and Wiki's light and dark, with readable contrast, reduced motion and text that says what figure shows.
+- Patterns work offline. Generated content never runs script of its own. Where Codebook's own script cannot run, figure's first state and its text stay readable.
+- Pattern whose cited source changed is outdated with its page; **Update LLM Wiki** refreshes it. Wikis and replays saved before version 20 stay readable.
+
+### Explainer acceptance
+
+1. **Comparison with DeepWiki**, for every required project that DeepWiki has indexed (on 2026-12-26 all but P01, P06, P08, P09 and P11). Before anyone reads, freeze at least ten questions about repository (Wiki) and at least ten about code path of one saved replay (Learning summary), every question answerable from source alone, their answers checked against source and execution, one related process with its answer for each set, both revisions and counting procedure; questions hold at both revisions. Fresh readers, besides Stage 2's reviewers, each read one side only: DeepWiki, or Codebook output of one host, with separate reader and verdict per host. Both sides get same questions, instructions and language, and AI readers same model; each reader stops when every question is answered and quotes passage or figure behind each answer; answer without one counts as wrong. Main agent checks quotes; grader sees answers alone and does not know side. Per set, Codebook passes when its reader:
+   - answers at least 90% correctly, and no fewer than DeepWiki's reader;
+   - read at most half as many words, counting everything shown on way to answers: prose, figure text, opened details and question-box answers;
+   - then gets only source of related process, which neither side showed them, and explains it correctly against frozen answer; words of that source are not counted.
+2. **People.** Raphtalia compares reading time and effort on projects of their choice; neither is worse than with DeepWiki. AI reader's time proves nothing about people.
+3. **All fifty.** Across required projects together, each pattern appears at least once, written by ordinary standard chat about real project (Time Scrubber: Codebook's own playhead). Request may name pattern. Check on screen what pattern has: its interaction, its citations or recorded evidence and, for recorded execution, its missing-evidence state. Hand-written data proves renderer only. Each standard chat writes at least one pattern of each of three materials; for G11 this sample is that chat's required evidence, and report names patterns each chat wrote.
+4. **Choice.** For each used pattern reviewer names question it answers. Choice fails where reviewer can name simpler figure that answers sooner, or question left to prose that fitting pattern would answer sooner.
+5. **Truth.** Missing evidence, model label, unsaved answers, absent variable browser and blocked script of generated content are each checked on screen, in Wiki and Learning summary where they apply.
 
 ## Contract: keyboard shortcuts
 
@@ -282,7 +332,7 @@ Status: owner approved on 2026-09-26 (D036); corrected iteration 8 is adopted un
 
 **This is the product's visual target. Open the actual PNG and inspect it with an image-viewing tool.** Read required contracts in full and record entry and verification receipts, this inspection included, in active cycle Issue ([Mandatory entry](AGENTS.md#mandatory-entry), [Working loop](AGENTS.md#working-loop)). Image header's "Review candidate" predates adoption; approval and D036 set its status, and its bytes are unchanged since. GStack design discovery uses this section. Read [behavioral design][design] before runtime/capture/replay changes and [state/interaction review][review] before UI implementation.
 
-Sheet is specification board of one design family with separate feature screens, not one screen with every feature. Host-owned VS Code, Cursor, Devin Desktop and Antigravity chrome uses each editor's native UI. Sample values, filenames, line numbers and timestamps are illustrative: neither pixel-exact native requirements nor execution evidence. **Version 16 side-by-side override (owner, 2026-12-10):** regions 1 and 2 place Application view (or, for non-page runs, the run's read-only editor-area output terminal) on the **left** and executed/recorded source on the **right** instead of stacking Application above source, and keep the bottom panel closed on debug attach; every other hierarchy, control and interaction in the v9 PNG, and its bytes/SHA-256 below, stay unchanged.
+Sheet is specification board of one design family with separate feature screens, not one screen with every feature. Host-owned VS Code, Cursor, Devin Desktop and Antigravity chrome uses each editor's native UI. Sample values, filenames, line numbers and timestamps are illustrative: neither pixel-exact native requirements nor execution evidence. **Version 16 side-by-side override (owner, 2026-12-10):** regions 1 and 2 place Application view (or, for non-page runs, the run's read-only editor-area output terminal) on the **left** and executed/recorded source on the **right** instead of stacking Application above source, and keep the bottom panel closed on debug attach; every other hierarchy, control and interaction in the v9 PNG, and its bytes/SHA-256 below, stay unchanged. **Version 20 (owner, 2026-12-26):** [Explainer Patterns](#contract-explainer-patterns) stand inside region 2's Learning summary and region 3's article; PNG draws none beyond its diagrams and stays unchanged.
 
 ### Required visible outcomes
 
@@ -327,7 +377,7 @@ GStack evaluated all seven design passes; owner answered **採用する。修正
 
 ### Inspected references
 
-Native editor surfaces follow [VS Code Views](https://code.visualstudio.com/api/ux-guidelines/views) and [Webviews](https://code.visualstudio.com/api/ux-guidelines/webviews): Activity Bar exposes navigation rather than directly launching webview; Codebook actions use appropriate view controls; native editor vocabulary rules over generic marketing typography. D033 [DeepWiki reference](#deepwiki-is-the-acceptance-target) had reader typography Geist 16px/24px body, 22px/30px headings, text `#333333`, background `#F8F7F6` (generated raster is no CSS measurement). Local source links replace hosted destinations; hosted publishing/promotional actions are outside this local product requirement.
+Native editor surfaces follow [VS Code Views](https://code.visualstudio.com/api/ux-guidelines/views) and [Webviews](https://code.visualstudio.com/api/ux-guidelines/webviews): Activity Bar exposes navigation rather than directly launching webview; Codebook actions use appropriate view controls; native editor vocabulary rules over generic marketing typography. D033 [DeepWiki reference](#deepwiki-is-the-floor) had reader typography Geist 16px/24px body, 22px/30px headings, text `#333333`, background `#F8F7F6` (generated raster is no CSS measurement). Local source links replace hosted destinations; hosted publishing/promotional actions are outside this local product requirement.
 
 | Field | Value |
 | --- | --- |
@@ -337,7 +387,7 @@ Native editor surfaces follow [VS Code Views](https://code.visualstudio.com/api/
 
 ## Product acceptance map
 
-Map covers G01–G07 and G10–G12 (G08/G09 retired) and defines outcomes; linked contracts control details; active cycle Issue records implementation, proof and next actions. Keep all 13 rows when updating it.
+Map covers G01–G07 and G10–G12 (G08/G09 retired) and defines outcomes; linked contracts control details; active cycle Issue records implementation, proof and next actions. Keep all 14 rows when updating it.
 
 ### Observable completion checks
 
@@ -348,8 +398,9 @@ Map covers G01–G07 and G10–G12 (G08/G09 retired) and defines outcomes; linke
 | AC-REPLAY | G03, G04, G06, G07, G11 | [Shared historical moment](#shared-historical-moment) and [replay acceptance](#replay-acceptance) (D032, 5A). | 2 |
 | AC-GAPS | G03, G04 | [Partial history](#partial-history-approved-choice-4a), also under direct seeking and repeated traversal. Required positive-flow history gaps still fail acceptance; negative-control pass only proves truthful handling. | 2 timeline/caption |
 | AC-LEARNING | G05 | Learner state, summary and sequence of [saved artifact](#capture-and-saved-learning-artifact) and [replay acceptance](#replay-acceptance) 3–4. AI execution, save or Wiki update never marks understanding or rewrites past learning; Wiki generation needs no learner ledger; source changes signal review without erasing history. | 2 summary |
-| AC-WIKI | G02, G06, G11, G12 | [DeepWiki fidelity](#deepwiki-is-the-acceptance-target) through shared [generation skill][gen-skill], with runtime/debug MCP unavailable ([Wiki verification](#wiki-verification)). Outline, stub Q&A or generic Markdown viewer cannot pass. | 3 |
+| AC-WIKI | G02, G06, G11, G12 | [DeepWiki fidelity](#deepwiki-is-the-floor) through shared [generation skill][gen-skill], with runtime/debug MCP unavailable ([Wiki verification](#wiki-verification)). Outline, stub Q&A or generic Markdown viewer cannot pass. | 3 |
 | AC-WIKI-UPDATE | G02, G11 | [Output, generation and update](#output-generation-and-update), including 3A. | 3 update/output |
+| AC-EXPLAINERS | G02, G04, G05, G11 | [Explainer Patterns](#contract-explainer-patterns) in Learning summary and Wiki, passing [explainer acceptance](#explainer-acceptance). Drawn figure, renderer test or count of patterns alone cannot pass. | 2 summary, 3 article |
 | AC-SOURCE-LINKS | G02, G03, G11 | [Deep links to source](#deep-links-to-source). Replay citations keep recorded-source context; reading return restores originating location; reading stays usable if opening editor fails. [Behavioral design][design]. | 2/3 source references |
 | AC-ENTRY | G07, G11 | Left Activity Bar icon leads to learning library/replay and independent Wiki, distinct screens of one coherent design. Unrelated editor groups, focus and reading state survive; old theme-selection/product flows are removed. [Behavioral design][design], [review][review]. | 1–3 |
 | AC-DESKTOP | G07, G11 | D034 layout rules in every supported editor and Wiki browser, with usable controls/text and summary collapse/open keeping learning context. Record actual host/display/window/theme/zoom. | all |
@@ -428,6 +479,7 @@ Central question: does normal use make this project's code easier to understand,
 | Learning replay, partial history (4A) | [Replay acceptance](#replay-acceptance) with controlled gap; that negative control never excuses absent required history in positive workflow. |
 | Saved learning navigation | Traverse summary, sequence steps, explanation, source and recorded moments, keeping replay/citation/reading context; explicit understanding checks persist as **reviewer test progress**, never Raphtalia's understanding or acceptance. |
 | Independent DeepWiki | [Wiki verification](#wiki-verification). |
+| Explainer Patterns | [Explainer acceptance](#explainer-acceptance) 4 and 5 in Learning summary and Wiki of this project and host. Its 1 to 3 are campaign checks on frozen candidate, with their own readers and Raphtalia, never part of one reviewer's row. |
 | Feature screens | Via Activity Bar entry and learning library: live chat, D032 replay composition and independent Wiki access against design, keeping focus, reading context, historical debug selection and playhead. |
 | Restart and recovery | After normal restart: `/codebook` discovery/invocation, same loaded guidance identity and, for live/replay, valid or publicly re-established MCP connection to correct window/repository/instance, which chat AI confirms via `codebook_status`. Saved learning (summary/diagram/selection/progress, paused replay) and, independently, Wiki reopen before any corrective seeking or hidden repair. Exercise required interruption/recovery and unrelated-target cases; record every failure and explicit recovery. |
 | Shortcut discovery (D035) | [Shortcut acceptance](#shortcut-acceptance) in both editors and generated Wiki. |
@@ -449,7 +501,7 @@ Unattempted row is NOT RUN; attempt issues PASS, FAIL or BLOCKED (not PASS). Dis
 - pinned target revision, question and objective, setup prerequisites, source/build revision and other frozen identities (Final acceptance 1), actually loaded skill/setup and public connection identities;
 - stage/operator, actual operations, timestamps, host order and assistance;
 - processing followed, pause identities, observed actions/stops/values/state/arguments/call stacks, source/runtime correspondence;
-- replay (synchronized history, repeated seeking, summary/sequence, learner-owned test progress), Wiki generation/update and browser-to-editor links, feature-screen usability, with stable sanitized evidence references;
+- replay (synchronized history, repeated seeking, summary/sequence, Explainer Patterns used, learner-owned test progress), Wiki generation/update and browser-to-editor links, feature-screen usability, with stable sanitized evidence references;
 - stuck points, support needed, misleading explanations, errors/help, unknowns and unverified items, videos/inspected frames, cleanup;
 - verdict per host/use case and report link.
 
