@@ -14,9 +14,22 @@ import {
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
+import { writeExtensionHistoryFor } from './utils/extensionWorkspaceHarness'
+import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
+import { writeServerHistory } from './utils/sealedServerHistory'
+import { repositoryOf } from './utils/serverWorkspaceHarness'
 import { saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
 
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
+
+/** An Extension run of one stop in its popup, for a replay. */
+const EXTENSION_RUN = [
+  { at: 10, type: 'frame', kind: 'stream', salt: 'a' },
+  { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+  { at: 101, type: 'capture', pauseId: 'p1', stopIndex: 1, context: 'page' },
+  { at: 200, type: 'close', pauseId: 'p1' },
+  { at: 300, type: 'result' },
+] as const
 
 /** Makes a window with the learner's `dw` open and a saved test replay. */
 async function windowWithReplay(): Promise<{ harness: Harness; key: string }> {
@@ -266,3 +279,70 @@ for (const [where, leaveReplay] of [
       await harness.close()
     }
   })
+
+for (const kind of [
+  'test replay',
+  'server replay',
+  'script replay',
+  'Extension replay',
+  'browser replay',
+] as const)
+  // protects=the bottom panel of a replay never closes, and its controls come 1.5 s late, because the new Application pane has no page yet that could answer how high it is (measured in VS Code 1.151.1); fails_when=the pane is asked before anything wrote its page.
+  test(`the bottom panel a ${kind} opens beside a new Application is known as the replay’s, and goes at the next run`, async (context) => {
+    // Arrange
+    const harness = await recordedReaderHarness(true, true)
+    try {
+      await harness.reader.close()
+      harness.acknowledgeContext()
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1300 }] })
+      harness.focusMutableDraft('dw', 1)
+      const repository = repositoryOf(harness),
+        workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+      const keyOf = {
+        'test replay': async (): Promise<string> =>
+          `node-test:${(await saveTwoStopNodeHistory(harness.service.nodeHistoryStore!)).studyId}`,
+        'server replay': async (): Promise<string> =>
+          `node-server:${(await writeServerHistory(repository, { workspaceKey })).header.studyId}`,
+        'script replay': async (): Promise<string> =>
+          `node-script:${(await runScriptHistory(context, { declaredStops: 1, hits: [0] }, repository)).studyId}`,
+        'Extension replay': async (): Promise<string> =>
+          `chrome-extension:${(await writeExtensionHistoryFor(harness, EXTENSION_RUN)).studyId}`,
+        'browser replay': async (): Promise<string> =>
+          `browser:${harness.studyId}`,
+      }
+      const key = await keyOf[kind]()
+
+      // Act
+      await openReplayWithItsPanel(harness, key)
+      const heightDuringReplay = harness.bottomPanelHeightPx()
+      goBackToChat(harness)
+      await harness.reader.makeWayForRun(false)
+
+      // Assert
+      assert.equal(heightDuringReplay, 260)
+      assert.equal(harness.bottomPanelHeightPx(), 0)
+    } finally {
+      await harness.close()
+    }
+  })
+
+// protects=a replay's controls wait for a pane that has no page and so cannot answer.
+test('a pane without a page holds the replay’s controls up for no moment', async () => {
+  // Arrange
+  const { harness, key } = await windowWithReplay()
+  try {
+    await openReplayWithItsPanel(harness, key)
+    await harness.editor.commands.executeCommand('workbench.action.closePanel')
+    harness.reader['app']!.webview.html = ''
+    const askedAtMs = performance.now()
+
+    // Act
+    await harness.reader['replayPanel'].reveal(async () => undefined)
+
+    // Assert
+    assert.equal(performance.now() - askedAtMs < 100, true)
+  } finally {
+    await harness.close()
+  }
+})

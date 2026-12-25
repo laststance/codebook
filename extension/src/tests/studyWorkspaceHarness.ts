@@ -3649,6 +3649,8 @@ export async function workspaceHarness(
             return true
           }
           if (message.type === 'codebook-focus') {
+            // The answer is a script's of the page: a pane nobody wrote a page for takes the question and stays silent (measured in VS Code 1.151.1).
+            if (!value.webview.html) return true
             if (message.phase === 'prepare' || message.phase === 'inspect')
               emit({
                 type: 'codebook-focus-receipt',

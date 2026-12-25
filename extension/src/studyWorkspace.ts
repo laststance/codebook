@@ -1751,7 +1751,8 @@ export class StudyWorkspace {
   /** Whether a replay opened the bottom panel for its controls, so the next run may close it. */
   private readonly replayPanel = new ReplayBottomPanel({
     isShown: () => Boolean(this.moments?.visible),
-    hasPane: () => Boolean(this.app?.visible),
+    // Only a page can answer: a pane nobody wrote one for ({@link giveNewPaneItsPage}) is not asked.
+    hasPane: () => Boolean(this.app?.visible && this.app.webview.html),
     readPaneHeight: async () =>
       this.app && readWebviewHeight(this.app, PANE_HEIGHT_READ_TIMEOUT_MS),
     hasKeptClaim: () =>
@@ -17127,12 +17128,29 @@ export class StudyWorkspace {
   }
 
   /**
-   * Gives the left column to a replay that is being shown, from the output of a run that is over; called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
+   * Gives the left column to a replay that is being shown, from the output of a run that is over, and a page to its new pane ({@link giveNewPaneItsPage}); called by {@link open} once the replay's Application has its place, and by {@link showLearningSummary} for a replay that stood already.
    * @param isReplay - Whether it is a replay that is shown; a live run's or the Study's own panes leave the output alone.
    * @example await this.giveColumnToShownReplay(this.summaryComposition)
    */
   private async giveColumnToShownReplay(isReplay: boolean): Promise<void> {
-    if (isReplay) await this.keptOutputs.closeAll()
+    if (!isReplay) return
+    this.giveNewPaneItsPage()
+    await this.keptOutputs.closeAll()
+  }
+
+  /**
+   * Writes the loading page into an Application pane that has no page yet; called by {@link giveColumnToShownReplay} as soon as a replay's pane has its place.
+   * Why: the replay's own page is written only once its history is read, after the bottom panel came. The panel's proof asks the pane above for its height before that ({@link replayPanel}), and an empty pane cannot answer: the controls came 1.5 s late, and the panel stayed open after the replay (measured in VS Code 1.151.1). Written this early, the page loads while the rest of the replay is arranged.
+   * A pane that stood already keeps its page, whose script answers as well. {@link lastApplicationKey} is left alone, so the replay's page replaces this one.
+   * @example this.giveNewPaneItsPage() // the pane reads "Loading selected observation…" until the replay's output comes
+   */
+  private giveNewPaneItsPage(): void {
+    if (!this.app || this.app.webview.html) return
+    this.app.webview.html = this.applicationHtml({
+      ...this.message(),
+      nodeHistoryApplication: undefined,
+      loading: true,
+    })
   }
 
   /**
