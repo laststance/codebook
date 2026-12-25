@@ -11,7 +11,9 @@ import {
   FAKE_SCRIPT_SESSION_ID,
   FAKE_SCRIPT_THREAD_ID,
 } from './utils/fakeNodeScriptRuntime'
+import { openServerRepository } from './utils/nodeServerHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
+import { debuggerCapture } from './utils/serverRunCapture'
 
 before(async () => {
   await realProcessStart(process.pid)
@@ -134,6 +136,47 @@ test('the run resource carries the nodeScript block with the names the help docu
   assert.equal(paused.nodeScript.historyIssue.code, 'HISTORY_UNAVAILABLE')
   assert.equal(ended.nodeScript.end.kind, 'exited')
   assert.equal(ended.nodeScript.end.exitCode, 3)
+})
+
+// protects=a chat that ends a script run is told to save what it explained, with the events a step cites; fails_when=the stop's answer lacks beforeAnswering or explainArguments for a script; no_claim=the other kinds of runs (beforeAnswering tests)
+test('stopping a script run at its first stop asks the chat to save an explanation before it answers', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  harness.service.nodeServerHistoryStartBoundMs = 60_000
+  harness.service.nodeHistoryRepository = repository
+  harness.service.nodeHistoryStore = repository.testHistories
+  const { service, record, run } = await startFakeScriptRun(harness)
+  run.pauseAt(0, { total: 3 })
+  record.nodeScript?.history?.sink.stop(
+    20,
+    { declaredStopIndex: 0 },
+    1,
+    debuggerCapture({ line: 2 }),
+  )
+
+  // Act
+  const { state } = await service.stopForTool({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+
+  // Assert
+  assert.match(
+    state.beforeAnswering ?? '',
+    /^The learner can replay this run, but nothing explains its stops yet\./,
+  )
+  assert.deepEqual(state.explainArguments, {
+    studyId: `${service.instanceId}_${record.id}`,
+    expectedRevision: 0,
+    content: {
+      steps: [
+        { reference: { type: 'stop', sequence: 2 } },
+        { reference: { type: 'end', sequence: 3 } },
+      ],
+    },
+  })
 })
 
 // protects=a script that ended by itself, even with a nonzero exit, reads ended with no error and the service releases the run; fails_when=the exit becomes the run's error or the record stays unreleased (the next start answers BUSY); no_claim=the real exit

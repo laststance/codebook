@@ -1236,6 +1236,60 @@ test('a node-test start refused for full saved-study storage answers a typed PRE
   }
 })
 
+// Value: protects=a chat that ends a test run with codebook_stop is told to save what it explained, with the events of the history a step cites; fails_when=beforeAnswering or explainArguments is missing, counts stops instead of naming events, or stays once everything is explained; why_new=a chat answered well and saved nothing (Devin Local, 2026-12-25); no_claim=the other kinds of runs (beforeAnswering tests)
+test('stopping a Node test run asks the chat to save an explanation of its stops and its result before it answers, until all are explained', async () => {
+  // Arrange
+  const run = await testRunHarness({ stops: 2 })
+  try {
+    const { record } = await run.start()
+    await continueCurrentPause(run.service, record)
+    await continueCurrentPause(run.service, record)
+    const ids = { instanceId: run.service.instanceId, runId: record.id }
+
+    // Act
+    const { state } = await run.service.stopForTool(ids)
+    const steps = state.explainArguments?.content.steps ?? []
+    const history = await run.service.nodeHistoryStore!.read(state.studyId)
+    await run.service.explainNodeHistory({
+      studyId: state.studyId,
+      expectedRevision: 0,
+      content: materialCiting(
+        history.entries.flatMap(
+          (entry): Parameters<typeof materialCiting>[0] =>
+            entry.type === 'stop'
+              ? [
+                  {
+                    type: 'stop' as const,
+                    sequence: entry.sequence,
+                    sourceHash: entry.source.hash,
+                  },
+                ]
+              : entry.type === 'result'
+                ? [{ type: 'result' as const, sequence: entry.sequence }]
+                : [],
+        ),
+      ),
+    })
+    const explained = run.service.state(record)
+
+    // Assert
+    assert.match(
+      state.beforeAnswering ?? '',
+      /^The learner can replay this run, but nothing explains its stops yet\. Save what you told them now with codebook_explain_node_history \(a step for events \d+, \d+ and \d+, /,
+    )
+    assert.deepEqual(
+      steps.map(({ reference }) => [reference.type, reference.sequence]),
+      history.entries
+        .filter(({ type }) => type === 'stop' || type === 'result')
+        .map(({ type, sequence }) => [type, sequence]),
+    )
+    assert.equal(explained.nodeTest?.learningCoverage, 'complete')
+    assert.equal('beforeAnswering' in explained, false)
+  } finally {
+    await run.harness.close()
+  }
+})
+
 // Value: protects=the run resource's nextActions for a test history sealed with no entry (stopped before the first stop): no save-node-learning, because nothing is left to explain or save; fails_when=the action is offered for an empty history, so the agent asks the learner for a Save item that does not show; why_new=nextActions offered save-node-learning for any history whose coverage was not complete (F71); seam=the owned run is a fake whose first stop a stop cancels; no_claim=the Save item's visibility in the status bar (nodeLearningSave tests)
 test('a test history sealed with no entry does not offer save-node-learning', async () => {
   // Arrange
@@ -1262,6 +1316,7 @@ test('a test history sealed with no entry does not offer save-node-learning', as
     // Assert
     assert.equal(record.nodeHistoryEntryCount, 0)
     assert.equal(state.nextActions.includes('save-node-learning'), false)
+    assert.equal('beforeAnswering' in state, false)
   } finally {
     await run.harness.close()
   }

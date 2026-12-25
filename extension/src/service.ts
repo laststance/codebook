@@ -269,6 +269,7 @@ import {
   type SignInRunFacts,
 } from './utils/describeSignInRequiredDetails'
 import { boundedText, integerField } from './utils/eventFieldReaders'
+import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
 import {
   explanationPlace,
   type ExplanationPlace,
@@ -381,6 +382,7 @@ import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { thrownMessage } from './utils/thrownMessage'
+import { unexplainedTestEvents } from './utils/unexplainedTestEvents'
 import { vitestSearchField } from './utils/vitestSearchField'
 import { waitForNextRunState } from './utils/waitForNextRunState'
 import { waitWithin } from './utils/waitWithin'
@@ -5539,6 +5541,49 @@ export class StudyService {
     }
   }
 
+  /**
+   * Tells the chat to save its explanation before it answers, once a run's history is sealed and while a stop of it has none.
+   * Called by {@link StudyService.state}, so the answer of `codebook_stop` and the run resource both say it.
+   * @param record - The run, of any kind that is saved from its history.
+   * @param nextActions - The run's next actions; only one that offers the save can still be explained.
+   * @returns `beforeAnswering` and `explainArguments`, or nothing.
+   * @example this.explanationDueOf(record, ['save-node-learning', 'read-history'])?.beforeAnswering // => 'The learner can replay this run, but …'
+   */
+  private explanationDueOf(
+    record: StudyRecord,
+    nextActions: readonly string[],
+  ): ReturnType<typeof explainBeforeAnswering> {
+    if (!nextActions.includes('save-node-learning')) return undefined
+    const studyId = `${this.instanceId}_${record.id}`
+    if (record.nodeLearning)
+      return explainBeforeAnswering({
+        studyId,
+        materialRevision: record.nodeLearning.materialRevision,
+        coverage: record.nodeLearning.coverage,
+        missing: unexplainedTestEvents(record.nodeLearning),
+      })
+    // A run has the block of its own kind only.
+    const own = [
+      record.nodeServer,
+      record.nodeScript,
+      record.rustTest,
+      record.rustBin,
+      record.swiftTest,
+      record.bashScript,
+      record.chromeExtension,
+    ].find((kind) => kind?.history)
+    const summary = own?.history?.sealed?.summary
+    return (
+      summary &&
+      explainBeforeAnswering({
+        studyId,
+        materialRevision: summary.materialRevision,
+        coverage: summary.learningCoverage,
+        missing: summary.learningMissing,
+      })
+    )
+  }
+
   /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
   state(record: StudyRecord) {
     const { runtime, runtimeOutcome } = this.shownRuntimeOf(record)
@@ -5832,6 +5877,7 @@ export class StudyService {
           : undefined,
       activeTimeoutMs: ACTIVE_TIMEOUT_MS,
       nextActions,
+      ...this.explanationDueOf(record, nextActions),
       participants,
       operation: record.action?.receipt,
       // A version 3 run lists each declared operation's progress; the other runs list the receipts of their actions.
