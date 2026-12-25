@@ -259,6 +259,7 @@ import {
   staticPageNotReadyRefusal,
   staticPageOutsidePackageRefusal,
 } from './staticPageRefusals'
+import type { TypingCounter, TypingProgress } from './typeKeyByKey'
 import { afterOperationOf } from './utils/afterOperationOf'
 import { answerSourceOf } from './utils/answerSourceOf'
 import { ApiEntryGate } from './utils/apiEntryGate'
@@ -664,6 +665,7 @@ import {
 } from './utils/stopTurnRules'
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
+import { typedFieldChangedNote } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
@@ -1196,6 +1198,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** The stops whose breakpoint was requested: a version 3 stop is armed in its operation's turn, never earlier. */
   private readonly armedStops = new Set<PreparedStop>()
   private operationFailure?: OperationFailure
+  /** How far the latest text typed key by key got, for the pauses of its operation ({@link typedCharactersAt}). */
+  private typing?: { operationIndex: number; progress: TypingProgress }
+  /** When the page or the server last went on after a pause, on the clock of `performance.now()`; a typing counts its pace from it. */
+  private lastResumeAtMs = Number.NEGATIVE_INFINITY
+  /** How many pauses of the page the runtime reported: a key sent around one may have been dropped by the paused page. */
+  private pagePauseCount = 0
   /** The next operation while the run refused it unsent and takes it again with another selector ({@link reopenRefusedOperation}). */
   private operationRefused?: OperationRefused
   /** Which profile a version 3 run opened, once admitted ({@link admitSession}): the learner's saved session or a fresh one. */
@@ -12931,6 +12939,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const participant = this.participants[name]
     participant.pauseObservedAtMs = this.evidence.elapsedMs()
     participant.runtimePaused = true
+    this.notePagePause(name)
     if (name === 'browser') this.lastBrowserPause = event
     const isInstrumentation = event.reason === 'instrumentation'
     this.stampApiPauseReceipt(name, isInstrumentation)
@@ -14411,6 +14420,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       sleep: (delayMs) =>
         sleep(delayMs, undefined, { signal: this.abort.signal }),
       isPagePaused: () => this.browserIsPaused(),
+      isHeld: () =>
+        this.browserIsPaused() ||
+        this.participants.server.runtimePaused === true,
+      lastResumeAtMs: () => this.lastResumeAtMs,
+      pagePauseCount: () => this.pagePauseCount,
       readClickPoint: async (selector) => {
         const scrolled = await this.scrollTargetIntoView(selector)
         const target = await this.readConditions([], selector)
@@ -14517,6 +14531,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         })
         this.logOperation(index, 'info', `sending (${operation.kind})`)
       },
+      typing: (progress: TypingProgress): void => {
+        this.typing = { operationIndex: index, progress }
+        this.noteTypedCharacters(record, progress.received)
+      },
       acknowledged: (): void => {
         this.moveForward(record, { ack: 'yes' })
         this.operation!.inputAcknowledged = true
@@ -14525,6 +14543,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       },
       valueChecked: (passed: boolean): void => {
         this.moveForward(record, { valueCheck: passed ? 'passed' : 'failed' })
+        // Only a typed text goes on after a failed check: every key arrived, and the app wrote something else into the field, or moved on.
+        if (!passed && operation.kind === 'text' && operation.typing)
+          this.conditionNotes.add(typedFieldChangedNote(index, operation.title))
         this.logOperation(
           index,
           'info',
@@ -16334,6 +16355,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (name === 'browser') this.lastBrowserPause = undefined
   }
 
+  /**
+   * Counts a pause of the page, called by {@link onCdpPaused}, so a text typed key by key can tell a key the paused page dropped.
+   * @param name - The participant whose runtime paused; only the browser's pauses count.
+   * @example this.notePagePause('browser') // pagePauseCount grows by one
+   */
+  private notePagePause(name: Participant): void {
+    if (name === 'browser') this.pagePauseCount += 1
+  }
+
   /** Matches each CDP resume to its own captured generation; a queued next stop cannot resume unobserved. A resume of a pause no debugger stop announced is not a continuation: {@link retireUnannouncedPause} retires it (and the transient browser pause of a run without browser stops is retired here), journaling its place and duration. The resume of a pause nothing holds (an instrumentation pause, a pause from before the action) is journaled when that pause was, otherwise counted. @example this.onCdpResumed('server') */
   private onCdpResumed(name: Participant): void {
     if (this.cleaning) return
@@ -16354,6 +16384,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     participant.pauseObservedAtMs = undefined
     participant.pauseJournaled = undefined
     participant.runtimePaused = undefined
+    this.lastResumeAtMs = performance.now()
     this.notePageResume(name)
     // The runtime's own instrumentation pause ended; it never was a stop of this run. Its resume is journaled only when its pause was, so both stay under the cap.
     if (participant.instrumentationPaused) {
@@ -17333,6 +17364,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The pause's own receipt is the earlier of its two channels: the inspector's pause can come before the adapter's `stopped`.
     const pauseReceipt = this.pauseReceiptOf(stoppedEvent, stopped.event)
     const pageRequests = await this.pageRequestsAt(pauseReceipt.wallMs)
+    const typed = await this.typedCharactersAt(stop)
     current()
     // A required value that could not be read does not end the run: the pause stands with its other values, and this one says why it is missing.
     const facts = {
@@ -17396,6 +17428,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         isModuleEvaluation,
       ),
       ...pageRequests,
+      ...typed,
       // The stop paused before the browser drew anything of the requested page, so its image is absent and owed by no one (format 27).
       ...(this.captures[phase]?.status === 'absent' &&
       this.captures[phase]?.error === SERVER_STOP_PAGE_NOT_DRAWN_TEXT
@@ -17526,6 +17559,63 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ),
       }
     })
+  }
+
+  /**
+   * Raises how many characters of a typed text the page received, on the operation's record; the number never goes back.
+   * @param record - The operation's record.
+   * @param received - The characters the page has.
+   * @example this.noteTypedCharacters(record, 3)
+   */
+  private noteTypedCharacters(record: OperationRecord, received: number): void {
+    record.typedCharacters = Math.max(record.typedCharacters ?? 0, received)
+  }
+
+  /**
+   * Says how many characters of its operation's typed text the page had received at a pause, called by {@link inspect}.
+   * The key under way when the page paused is asked of the page's own counter, which answers while it is paused: the pause may stand in that key's handler, or a timer paused the page before the key came.
+   * @param stop - The stop that paused.
+   * @returns `{ typedCharacters }`; an empty object for a stop of another operation, for one without `typing`, and when the page did not answer.
+   * @example await this.typedCharactersAt(stop) // { typedCharacters: 2 } while the second key's handler is paused
+   */
+  private async typedCharactersAt(
+    stop: PreparedStop,
+  ): Promise<Pick<ConfiguredRuntimeSnapshot, 'typedCharacters'>> {
+    const typing = this.typing
+    if (!typing || afterOperationOf(stop) !== typing.operationIndex) return {}
+    const { received, underWay } = typing.progress
+    const count = underWay && (await this.typingCounterNow(underWay.counter))
+    if (underWay && count === undefined) return {}
+    const typedCharacters =
+      received + (underWay && count !== underWay.before ? 1 : 0)
+    this.noteTypedCharacters(
+      this.operationRecords[typing.operationIndex - 1]!,
+      typedCharacters,
+    )
+    return { typedCharacters }
+  }
+
+  /**
+   * Reads one of the page's own input counters, also while the page is paused; called by {@link typedCharactersAt}.
+   * @param counter - The event type.
+   * @returns The count, or `undefined` when the page did not answer in time.
+   * @example await this.typingCounterNow('keydown') // 2
+   */
+  private async typingCounterNow(
+    counter: TypingCounter,
+  ): Promise<number | undefined> {
+    const answer = await this.participants.browser.cdp
+      ?.requestQuietly(
+        'Runtime.evaluate',
+        {
+          expression: `performance.eventCounts.get(${JSON.stringify(counter)})`,
+          returnByValue: true,
+        },
+        PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+      )
+      .catch(() => undefined)
+    const count: unknown = answer?.result?.value
+    return typeof count === 'number' ? count : undefined
   }
 
   /**

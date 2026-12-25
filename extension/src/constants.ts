@@ -10,6 +10,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.69 is additive: a `text` operation of configuration version 3 may declare `typing: { everyMs }` (30 to 1,000), and its text is then typed key by key at that pace (key down, `keypress`, `beforeinput`, `input`, key up) instead of inserted at once: up to 40 characters and 10 s, never a secret, no line break. A pause holds the typing. At a stop of such an operation the observation holds `typedCharacters` (how many characters the page had received) and `typedSoFar` says it in words; `operations[i].typedCharacters` counts on. A field that reads something else once everything was typed reads `valueCheck` `failed` and the run goes on. Such a study is saved as study format 32.
  * 1.68 is additive: a `repository-browser` run goes on without what it declared and did not get, as long as nothing it says becomes untrue. A required value that cannot be read leaves its stop paused, with the reason in `unavailableValues`; an operation before the last whose own `after` does not hold in time is `done` with `afterNotMet`, and the run is `ready` for the next one; a stop an acknowledged operation (configuration version 3) does not reach while nothing is paused is listed in `stopsNotReached` (`declaredIndex`, `afterOperation`, `stop`, `reason`, and for a server render, route handler or API stop the facts of `serverRender`), and the run checks the operation's `after` and its result. `unmetDeclarations` holds one sentence for each, and the outcome is then at most `partial`; `terminalReference` and `save-learning-summary` are offered all the same once the result was observed. A value a proxy reports for its own property is captured and named by its index in `reportedByProxy`. A stop the debugger cannot place during an earlier pause is given up the same way, in a `repository-browser` and in a `node-test` run (`nodeTest.stopsNotReached`: `declaredIndex`, `stop`, `reason`), and the run goes on to the stop after it or to its end. A declared result that is not seen after the last operation ends the run as `completed` with `finalOutcome` `not-demonstrated`, the last picture and `afterNotMet` on that operation, instead of `failed` with `OPERATION_AFTER_NOT_MET`. The first or the last picture of the page that comes too late, and a picture the Application pane does not show in time, cost that picture alone (`captures[].error`; `terminalReference` needs the last one). An operation refused for its target before anything was sent leaves the run `ready` with `operationRefused` (`operationIndex`, `code`, `reason`, `path`, `message`, `sent`, `next`), and `codebook_action` takes `correctedSelector` for it; a run with the saved session and an ask-learner operation end as before. A control with `opacity: 0` is operated, and counts as visible, when a click at its middle meets it or its label. Such a study is saved as study format 31, such a test history with header 7. `SERVER_STOP_NOT_REACHED` stays for the entry render, a program that stood paused elsewhere and a Pages stop whose resumed hits reached the limit.
  * 1.67 is additive: a server stop (`participant: "server"`, configuration version 3, `afterOperation` 1 or more) of a `vite-dev` run without `apiServer` pauses server code the Vite dev server runs in its own process (a server function, a form action, a load function, an API route, a module they call). Its pause carries `apiRequest`: attributed with `basis: "server-request"` when the code serves a request the page sent after the operation, known by a one-time header, else unattributed with `basis: "timing"`; its study is saved as format 30. An app whose server code runs elsewhere (Nitro's worker thread, workerd) is refused with `VITE_UNSUPPORTED` and `details.reason: "server-code-outside-vite"`; 1.66 and older refuse every such stop.
  * 1.66 is additive: `rust-test` and `rust-bin` accept `cargoFolder` (the folder below the repository root Cargo runs in), `features`, `allFeatures` and `noDefaultFeatures`, and `rust-bin` accepts `example` in place of `bin`; a stop may stand in a package of the repository that the chosen target compiles as a path dependency or through a `[patch]` in use, whatever Cargo workspace it belongs to; while Cargo builds, the `rustTest` or `rustBin` block of the run resource holds `buildState` (`Compiling 143 of 390`), and `rustBin.targetKind` reads `example` for a run of one. `RUST_TEST_SOURCE_REFUSED` and `RUST_BIN_SOURCE_REFUSED` add the reason `cargo-folder-invalid`, and `RUST_TEST_BUILD_FAILED` and `RUST_BIN_BUILD_FAILED` add `required-features` with `details.features`, the list to declare (Cargo judges the features; a binary's `required-features` were a reason of `RUST_BIN_SOURCE_REFUSED` before); `breakpoint-unbound` names in `details.stops[].package` a package Cargo did not compile; `outside-package` and a package that was not found name `details.cargoFolder` when the code belongs to another Cargo workspace of the repository. `RUST_BIN_FAILED` adds `cargo-folder-changed`: the folder Cargo runs in or a `Cargo.toml` changed while the learner was asked. Of the declared `args` of `rust-bin` and `node-script`, only a value whose flag's name or own shape says secret still reads `[masked]`; every other one now reads plainly in values, output and replays. It also changes a time limit: a Cargo build may take 20 minutes in all and is ended after 5 minutes in which Cargo wrote nothing (before: 180 s for a test, 300 s for a binary), `timeout` names which in `details.limit` with `details.buildState`, and a Rust run may take 30 minutes in all (before: 10).
@@ -3465,6 +3466,15 @@ export const OPERATION_SETTLE_QUIET_MS = 500
 export const OPERATION_SETTLE_BOUND_MS = 10_000
 /** How often the settle wait reads the page's `readyState` and its last navigation time. */
 export const OPERATION_SETTLE_POLL_MS = 50
+/** The shortest and the longest pace of a text that is typed key by key: from a fast typist's to one key a second. */
+export const TYPING_PACE_MIN_MS = 30
+export const TYPING_PACE_MAX_MS = 1_000
+/** The most characters one operation types key by key. */
+export const TYPING_CHARACTER_LIMIT = 40
+/** The longest one typing may last at its pace: half the time an operation has until its stop or its acknowledgement ({@link ACTIVE_TIMEOUT_MS}), so the other half is left for what the last key causes. */
+export const TYPING_DURATION_LIMIT_MS = 10_000
+/** The API that types a text key by key (`typing` of a `text` operation). */
+export const TYPED_TEXT_MINIMUM_API = '1.69'
 /** The first extension version that offers the node-server profile, for the profile entry of `codebook_status`. */
 export const NODE_SERVER_MINIMUM_EXTENSION_VERSION = '0.2.51'
 /** The longest sanitized failure cause a node-server event and its Output entry keep; the run resource keeps the error whole (up to {@link MAX_UI_TEXT_CHARS}). */
@@ -3651,6 +3661,8 @@ export const DEV_SERVER_STUDY_VERSION = 29
 export const VITE_SERVER_STUDY_VERSION = 30
 /** The format of a study that holds something the run declared and did not get, or got by another way (API 1.68): a required value no debugger read gave (at an observation the run went on from), a stop its operation did not reach (`stopsNotReached`), an operation whose own `after` did not hold in time (`afterNotMet`), or a value a proxy reported for its property (`reportedByProxy`). It wins over every other format and keeps every field and rule of the format the same study takes without them (formats 6 to 29), plus `declaredIndex` on every observation, because a stop that was not reached leaves a gap in the declared order. A study that holds none of them keeps its earlier format; the suffix `.study.v31.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const UNMET_DECLARATION_STUDY_VERSION = 31
+/** The format of a study whose run types a text key by key (API 1.69, {@link declaresTypedText}): it wins over every other format from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it (formats 7 to 31), plus `typedCharacters` on an observation and an operation, and `declaredIndex` on every observation as format 31. The suffix `.study.v32.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const TYPED_TEXT_STUDY_VERSION = 32
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -3681,7 +3693,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = UNMET_DECLARATION_STUDY_VERSION
+export const READABLE_STUDY_VERSION = TYPED_TEXT_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -3693,6 +3705,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: TYPED_TEXT_STUDY_VERSION,
+    format: 'v32',
+    archiveSuffix: '.study.v32.json',
+    metadataSuffix: '.study.meta.v32.json',
+  },
   {
     version: UNMET_DECLARATION_STUDY_VERSION,
     format: 'v31',

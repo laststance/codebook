@@ -13,13 +13,13 @@ import {
   PRESS_STUDY_VERSION,
   REVERSE_PROXY_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
-  UNMET_DECLARATION_STUDY_VERSION,
 } from '../constants'
 
 import { afterOperationOf } from './afterOperationOf'
 import type { configuredStops } from './configuredStops'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
+import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import {
   baseStudyFormatOf,
   effectiveEvidenceFormatOf,
@@ -509,8 +509,8 @@ export function assertObservationFormatFields(
   assertPageRequestsFormat(study)
   assertPageDrawnFormat(study)
   if (!usesServerRenderEvidence(study)) {
-    // Format 31 names the stop of every observation (assertUnmetDeclarations asks for it).
-    const mayNameStops = study.version === UNMET_DECLARATION_STUDY_VERSION
+    // Formats 31 and 32 name the stop of every observation (assertUnmetDeclarations asks for it).
+    const mayNameStops = mayHoldUnmetDeclarations(study.version)
     const hasNewField =
       study.firstExecutionObserved !== undefined ||
       (!mayNameStops &&

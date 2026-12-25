@@ -17,6 +17,11 @@ import {
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
   type PressRefusalReason,
+  TYPED_TEXT_MINIMUM_API,
+  TYPING_CHARACTER_LIMIT,
+  TYPING_DURATION_LIMIT_MS,
+  TYPING_PACE_MAX_MS,
+  TYPING_PACE_MIN_MS,
   UNMET_DECLARATION_MINIMUM_API,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
@@ -305,11 +310,31 @@ export function operationsHelp() {
     operationsDeclare: {
       anchor: 'codebook://help/repository-browser#declare-operations',
       kinds: [
-        'text: { kind: "text", title, selector, text } types text into a text-like input, a textarea or a number input. Or { kind: "text", title, selector, secret: "ask-learner" } for a secret, with no text. Exactly one of text and secret.',
+        'text: { kind: "text", title, selector, text } puts the whole text into a text-like input, a textarea or a number input at once: one insertion with one input event and no key events. Add typing to type it key by key (see typing). Or { kind: "text", title, selector, secret: "ask-learner" } for a secret, with no text. Exactly one of text and secret.',
         'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A custom select (shadcn, Base UI and the like) is no native select: drive it with click operations, one to open it and one for its option.',
         'click: { kind: "click", title, selector } presses the one visible enabled target at its centre.',
       ],
       limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
+      typing: {
+        minimumApi: TYPED_TEXT_MINIMUM_API,
+        whenToUse:
+          'For every question about what happens while somebody types: a debounce, a throttle, an autocomplete, a request that the next key cancels, a check on each key. One operation types the whole text. Never split it into several text or press operations: they are one to two seconds apart.',
+        field: `Beside text: typing: { everyMs }, one key every everyMs ms (${TYPING_PACE_MIN_MS} to ${TYPING_PACE_MAX_MS}). Choose it from the source: shorter than the app's delay to have the next key arrive in time, longer to have each key work through.`,
+        example: {
+          kind: 'text',
+          title: 'Type the search term',
+          selector: '#search',
+          text: 'jacket',
+          typing: { everyMs: 120 },
+        },
+        limits: `1 to ${TYPING_CHARACTER_LIMIT} characters and ${TYPING_DURATION_LIMIT_MS / 1000} s in all, no line break or tab (press sends those keys), no secret, and no number input (CONTROL_KIND_NOT_SUPPORTED). Text is not composed with an input method (IME).`,
+        events:
+          'Each character is a real key press: keydown, keypress, beforeinput, input, keyup. A character without a key on a US keyboard is inserted alone, with beforeinput and input. A capital letter carries the Shift flag without a Shift key event.',
+        atAStop:
+          'Each stop pauses once: at the first key that reaches it, or at a timer or an answer after a key. No key is sent while a participant is paused; after your continuation the rest comes at the same pace. typedCharacters and typedSoFar of the observation say how much the page had received: say it in the explanation. The clock of the page goes on during a pause, so a timer the app had set can run right after the continuation: for a debounce, put the stop into the callback of the timer, not into the input handler.',
+        progress:
+          'operations[i].typedCharacters counts the characters the page received. When the app rewrites the field or leaves it after the last key, valueCheck reads failed, conditionNotes says so and the run goes on. When the field loses the focus before the last key, the typing ends with INPUT_NOT_ACCEPTED and sent "sent".',
+      },
       fieldStates:
         'In a condition\'s selector [value="…"], [checked] and [selected] ask what a form field holds now, not its HTML attribute (API 1.63), and conditionNotes in the run resource names each condition compared so. A field that reads as a secret (type password, or its name, id or autocomplete) is never compared. A condition of kind attribute reads the attribute itself, which typing does not change.',
       afterOperation:

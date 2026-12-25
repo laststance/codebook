@@ -511,6 +511,8 @@ export type OperationRecord = {
   afterNotMet?: string
   /** The selector the operation was sent to in place of its declared one, after the run had refused the declared one unsent ({@link OperationRefused}, API 1.68). Its kind, title, text, option and key stay as declared. */
   correctedSelector?: string
+  /** Only for a `text` operation with `typing` (API 1.69): how many characters of its text the page has received so far. */
+  typedCharacters?: number
 }
 /** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
 export type OperationRefused = {

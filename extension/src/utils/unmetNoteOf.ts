@@ -2,6 +2,7 @@ import type { ConfiguredStudy } from '../configuredStudySchemas'
 
 import { configuredStops } from './configuredStops'
 import { canonicalInspectionKey } from './format28Fields'
+import { typedFieldChangedNote } from './typedTextWords'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** Ends a reason with a period, unless it has one. @example asSentence('condition 1 not-visible') // => 'condition 1 not-visible.' */
@@ -12,7 +13,7 @@ function asSentence(reason: string): string {
 /**
  * Says at a moment of the Study pane and the replay what the run declared and did not get there, and which values a proxy reported.
  *
- * Why it exists: the run went on without them (API 1.68), so the learner must see that something was asked for and is missing, not a stop that looks complete. A required value belongs to its own stop; an operation's unmet `after` or corrected target and a stop that was not reached belong to no pause, so the last moment names them. Called by {@link StudyWorkspace} for each moment, live and saved.
+ * Why it exists: the run went on without them (API 1.68), so the learner must see that something was asked for and is missing, not a stop that looks complete. A required value belongs to its own stop; an operation's unmet `after`, corrected target or changed field and a stop that was not reached belong to no pause, so the last moment names them. Called by {@link StudyWorkspace} for each moment, live and saved.
  *
  * @param observation - The moment's observation.
  * @param study - Its study.
@@ -37,6 +38,10 @@ export function unmetNoteOf(
       : [
           `Operation ${record.index} (${record.title}) was sent to ${record.correctedSelector}, because Codebook had refused its declared target before anything was sent`,
         ]),
+    // Only a typed text goes on after its field read something else.
+    ...(record.typedCharacters !== undefined && record.valueCheck === 'failed'
+      ? [typedFieldChangedNote(record.index, record.title)]
+      : []),
     ...(record.afterNotMet === undefined ? [] : [record.afterNotMet]),
   ])
   const sentences = [

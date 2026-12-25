@@ -136,6 +136,8 @@ export interface StudyViewMessage {
     pageRequestsSentence?: string
     /** What the run declared and did not get at this moment ({@link unmetNoteOf}). */
     unmetSentence?: string
+    /** How much of a text typed key by key the page had received at this moment ({@link typedSoFarOf}). */
+    typedSoFar?: string
     at: string
     elapsedMs?: number
   }[]
@@ -784,7 +786,7 @@ function studyClient(
     return { places, lineCount: lineEnds.length }
   }
   /**
-   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"); every other kind is its word alone.
+   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"), a text typed key by key its pace ("text, one key every 120 ms"); every other kind is its word alone.
    * Called by {@link createOperationMark}.
    * @param mark - The operation.
    * @returns The kind phrase.
@@ -793,9 +795,12 @@ function studyClient(
   const operationKindPhrase = (
     mark: Pick<
       NonNullable<StudyViewMessage['recording']>['operations'][number],
-      'kind' | 'key'
+      'kind' | 'key' | 'typing'
     >,
-  ): string => (mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`)
+  ): string => {
+    if (mark.typing !== undefined) return `${mark.kind}, ${mark.typing}`
+    return mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`
+  }
   /**
    * Builds one operation mark: a button with the operation's number (a cross and the word failed for a failed one, a question mark for one not finished), its tooltip and its accessible name.
    * @param mark - The operation.
@@ -1186,6 +1191,16 @@ function studyClient(
       : `\n${options.pageRequests.label}${sentence}`
   }
   /**
+   * The line of how much of a text typed key by key the page had received at the selected moment.
+   * @param message - The Study message.
+   * @returns `\\n` and the sentence after `Typed so far: ` for a moment inside such an operation, else an empty string.
+   * @example selectedTypedLine(message) // => "\\nTyped so far: Operation 1 (Type the term): the page had received …"
+   */
+  const selectedTypedLine = (message: StudyViewMessage): string => {
+    const sentence = selectedMoment(message)?.typedSoFar
+    return sentence ? `\nTyped so far: ${oneLine(sentence)}` : ''
+  }
+  /**
    * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
    * @param message - The Study message.
    * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
@@ -1206,7 +1221,7 @@ function studyClient(
     message: StudyViewMessage,
     momentLine: string,
   ): string =>
-    `${oneLine(momentLine)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
+    `${oneLine(momentLine)}${selectedTypedLine(message)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
   /**
    * Builds the pieces of a pause name as spans the stylesheet shrinks by priority when the pane is narrow: the state and the attribution never shrink, the name shrinks late, the path first, cut in the middle so the file and line stay.
    * @param name - The pause's name pieces.

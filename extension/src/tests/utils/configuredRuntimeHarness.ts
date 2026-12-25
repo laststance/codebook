@@ -543,6 +543,15 @@ export async function configuredRuntimeHarness(
         pausesAfterKeyDown?: boolean
         focus?: PressFocusDescription
       }
+      /**
+       * How the stand-in page takes the one text of the run that is typed key by key, whose stop pauses it at the key `pausesAtKey` (default 1, one-based).
+       * `pausesFromTimer` pauses it from a timer just before that key arrives, so the key is acknowledged and lost; `losesFocusAfterKey` moves the focus away after that many keys.
+       */
+      typing?: {
+        pausesAtKey?: number
+        pausesFromTimer?: boolean
+        losesFocusAfterKey?: number
+      }
       /** The configuration's `signInPaths`. */
       signInPaths?: string[]
       /** The configuration's `session: "fresh"`. */
@@ -1478,6 +1487,35 @@ export async function configuredRuntimeHarness(
       ? { ready: true }
       : { ready: false, failure: { conditionIndex: 0, reason: 'not-visible' } }
   }
+  /** The page's counters of the trusted key events it handled, as `performance.eventCounts` keeps them. */
+  const typedEvents = { keydown: 0, keyup: 0, beforeinput: 0 }
+  let hasTypingPaused = false
+  /** Answers one key event of a text typed key by key: the first key down counts as the operation's input, a paused page drops the event, and the stop pauses once, inside the handler of its key or just before the key arrives. */
+  const answerTypedKey = async (
+    type: string,
+    key: string | undefined,
+  ): Promise<unknown> => {
+    if (typedEvents.keydown === 0 && type === 'keyDown' && !hasTypingPaused)
+      inputsSeen++
+    const typing = operationsOption?.typing
+    const isStopKey =
+      type === 'keyDown' &&
+      typedEvents.keydown + 1 === (typing?.pausesAtKey ?? 1) &&
+      !hasTypingPaused &&
+      stopPausesLatestInput()
+    if (isStopKey) hasTypingPaused = true
+    if (isStopKey && typing?.pausesFromTimer) emitFirstStopOfLatestInput()
+    if (isPageDebuggerPaused || (isStopKey && typing?.pausesFromTimer)) {
+      lostKeys.push({ type, key })
+      return {}
+    }
+    typedEvents[type === 'keyDown' ? 'keydown' : 'keyup'] += 1
+    if (isStopKey) {
+      emitFirstStopOfLatestInput()
+      await holdInputUntilContinued()
+    }
+    return {}
+  }
   /** Answers one key event of a press: a keyDown counts as the operation's input; the event named by `holdOn` pauses inside the page's handler when a stop follows. */
   const answerKeyEvent = async (
     type: string,
@@ -1566,6 +1604,17 @@ export async function configuredRuntimeHarness(
         multiple: control?.multiple ?? false,
         isContentEditable: false,
         isFocused: true,
+      }
+    if (declaration.includes('readTypingTarget'))
+      return {
+        isFocused:
+          typedEvents.keydown <
+          (operationsOption?.typing?.losesFocusAfterKey ?? Infinity),
+        type: control?.type ?? 'text',
+        name: control?.name ?? '',
+        id: control?.id ?? '',
+        autocomplete: control?.autocomplete ?? '',
+        counts: { ...typedEvents },
       }
     if (declaration.includes('checkSelectOption')) {
       const option = control?.options?.find(
@@ -2003,6 +2052,11 @@ export async function configuredRuntimeHarness(
           return { result: { value: pageEvaluation(parameters.expression) } }
         }
       }
+      const counter = /^performance\.eventCounts\.get\("(\w+)"\)$/.exec(
+        parameters?.expression ?? '',
+      )?.[1]
+      if (counter === 'keydown' || counter === 'beforeinput')
+        return { result: { value: typedEvents[counter] } }
       if (method === 'Runtime.evaluate')
         return { result: { value: pageEvaluation(parameters?.expression) } }
       if (method === 'Page.navigate') {
@@ -2190,7 +2244,9 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Input.dispatchKeyEvent') {
         keys.push({ type: parameters?.type, key: parameters?.key })
-        return answerKeyEvent(String(parameters?.type), parameters?.key)
+        return operationsOption?.typing
+          ? answerTypedKey(String(parameters?.type), parameters?.key)
+          : answerKeyEvent(String(parameters?.type), parameters?.key)
       }
       if (method === 'Input.dispatchMouseEvent') {
         mouse.push({ type: parameters?.type, timeout })

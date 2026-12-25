@@ -30,6 +30,8 @@ type RepositoryInputProgress = {
     selector: string,
     passwordControl: boolean,
   ): Promise<void> | void
+  /** Writes the text itself in place of the one insertion, for a text that is typed key by key ({@link typeKeyByKey}). Receives the control's remote object id. */
+  write?(objectId: string): Promise<void>
   /** How long the page may take to answer the text insertion; a learning stop declared in the control's `input` handler holds the answer until it is continued. Omitted: the channel's default. */
   insertTimeoutMs?: number
 }
@@ -125,11 +127,13 @@ export async function writeTextInput(
     await progress?.beforeInsert?.(objectId)
     assertCurrent()
     progress?.inserting(true)
-    await cdp.request(
-      'Input.insertText',
-      { text: input.text },
-      progress?.insertTimeoutMs,
-    )
+    if (progress?.write) await progress.write(objectId)
+    else
+      await cdp.request(
+        'Input.insertText',
+        { text: input.text },
+        progress?.insertTimeoutMs,
+      )
     progress?.inserting(false)
     assertCurrent()
     await inspect('verify')

@@ -11,6 +11,7 @@ import {
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
 
+import { NEVER_HELD } from './utils/neverHeld'
 import {
   closeRealChrome,
   openRealChromePage,
@@ -71,6 +72,7 @@ function portOf(
     origins: () => [page.origin],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: isPaused,
     sleep: (delayMs): Promise<void> => delay(delayMs),
     readClickPoint: async () => ({ x: 0, y: 0 }),

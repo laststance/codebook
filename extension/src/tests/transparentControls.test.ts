@@ -11,6 +11,7 @@ import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { configuredDomExpression } from '../utils/configuredDomExpression'
 import { writeTextInput } from '../utils/prepareRepositoryInputs'
 
+import { NEVER_HELD } from './utils/neverHeld'
 import {
   closeRealChrome,
   openRealChromePage,
@@ -58,6 +59,7 @@ function portOf(page: RealChromePage): OperationPort {
     origins: () => [page.origin],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: (delayMs): Promise<void> => delay(delayMs),
     readClickPoint: async (selector) => {

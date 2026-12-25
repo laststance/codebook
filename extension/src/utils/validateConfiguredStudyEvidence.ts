@@ -9,7 +9,6 @@ import {
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
-  UNMET_DECLARATION_STUDY_VERSION,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -17,6 +16,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { afterOperationOf } from './afterOperationOf'
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
+import { assertTypedCharacters } from './assertTypedCharacters'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
@@ -33,6 +33,7 @@ import { isResultReferable } from './isResultReferable'
 import { isSavedBindingReceiptAtStop } from './isSavedBindingReceiptAtStop'
 import { isSavedSourceAtStop } from './isSavedSourceAtStop'
 import { legacyStudyFormatOfConfiguration } from './legacyStudyFormatOfConfiguration'
+import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import { stopOfObservation } from './stopOfObservation'
 import {
   baseStudyFormatOf,
@@ -103,9 +104,9 @@ function assertObservationFacts(
     throw new Error(
       'Configured captured facts differ from declared inspections.',
     )
-  // Format 31 keeps a run that went on without a required value; its outcome is judged by assertUnmetDeclarations.
+  // Formats 31 and 32 keep a run that went on without a required value; its outcome is judged by assertUnmetDeclarations.
   const requiresFacts =
-    study.version !== UNMET_DECLARATION_STUDY_VERSION &&
+    !mayHoldUnmetDeclarations(study.version) &&
     (study.finalOutcome === 'demonstrated' ||
       Boolean(study.operation?.afterVerified) ||
       continuedIndex >= index)
@@ -183,8 +184,8 @@ function assertObservationFactsAndInterpretations(
 function assertFormatOfDeclaration(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): void {
-  // Format 31 holds what a run went on without, whatever its configuration declares: it wins over both.
-  if (study.version === UNMET_DECLARATION_STUDY_VERSION) return
+  // Format 32 (a typed text) and format 31 (what a run went on without) win over both, whatever else the configuration declares.
+  if (mayHoldUnmetDeclarations(study.version)) return
   const hasViteServerStop = declaresViteServerStop(study.configuration)
   if ((study.version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
     throw new Error(
@@ -204,8 +205,9 @@ export function validateConfiguredStudyEvidence(
 ): void {
   const configuration = study.configuration
   assertFormatOfDeclaration(study)
+  assertTypedCharacters(study)
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Formats 28 to 31 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29 and 30 hold version 3 only.
+  // Formats 28 to 32 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(

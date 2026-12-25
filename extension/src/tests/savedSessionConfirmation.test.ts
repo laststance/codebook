@@ -18,6 +18,7 @@ import { startServer } from '../server'
 import { configuredServiceHarness } from './utils/configuredServiceHarness'
 import { ControlledOperationsRuntime } from './utils/controlledOperationsRuntime'
 import { defer } from './utils/defer'
+import { NEVER_HELD } from './utils/neverHeld'
 
 const OPERATION_ACTION = 'repository-operation'
 
@@ -719,6 +720,7 @@ test('the confirmation facts read a press like a click and send no press selecto
     origins: () => ['http://127.0.0.1:1'],
     assertCurrent: (): void => {},
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => false,
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),

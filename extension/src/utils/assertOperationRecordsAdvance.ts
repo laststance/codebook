@@ -53,7 +53,7 @@ function isWaitingAgain(
 }
 
 /**
- * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time, and never takes back an acknowledgement or a check.
+ * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time, and never takes back an acknowledgement, a check or a typed character.
  * Called by {@link assertStudyCheckpoint} for every checkpoint of a study that keeps operations.
  * @param prior - The records of the accepted checkpoint, if it had any.
  * @param next - The records of the new checkpoint.
@@ -77,6 +77,7 @@ export function assertOperationRecordsAdvance(
       EFFECT_RANK[after.effect] < EFFECT_RANK[before.effect] ||
       isUnmetAfterChanged(before, after) ||
       (before.atMs !== undefined && after.atMs !== before.atMs) ||
+      (after.typedCharacters ?? 0) < (before.typedCharacters ?? 0) ||
       (before.ack === 'yes' && after.ack !== 'yes') ||
       (before.valueCheck !== 'pending' &&
         after.valueCheck !== before.valueCheck)

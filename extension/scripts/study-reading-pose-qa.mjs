@@ -779,11 +779,16 @@ async function check(page, options, collected) {
       names[3] ===
         'Operation 4 of 4, click, Create Invoice, not sent, not finished',
   })
-  // Cycle 0101: a press mark names its key beside its kind in the tooltip and the accessible name; its visible number is unchanged.
+  // Cycle 0101: a press mark names its key beside its kind in the tooltip and the accessible name; its visible number is unchanged. A text typed key by key names its pace the same way (API 1.69).
   await render(
     operationReplay(0, {
       operations: [
-        fourMarks[0],
+        {
+          ...fourMarks[0],
+          kind: 'text',
+          title: 'Type the term',
+          typing: 'one key every 120 ms, 2 of 4 characters typed',
+        },
         {
           index: 2,
           total: 4,
@@ -798,13 +803,26 @@ async function check(page, options, collected) {
       ],
     }),
   )
-  const pressMark = await page.evaluate(() => {
-    const mark = document.querySelector('[data-operation-mark="2"]')
-    return {
-      name: mark.getAttribute('aria-label'),
-      tooltip: mark.title,
-      text: mark.textContent,
-    }
+  const [typedMark, pressMark] = await page.evaluate(() =>
+    ['1', '2'].map((index) => {
+      const mark = document.querySelector(`[data-operation-mark="${index}"]`)
+      return {
+        name: mark.getAttribute('aria-label'),
+        tooltip: mark.title,
+        text: mark.textContent,
+      }
+    }),
+  )
+  // Protects from: a replayed text that was typed key by key looking like one inserted at once, or a stopped typing like a whole one.
+  cases.push({
+    name: 'a mark of a text typed key by key names its pace and how far it came',
+    actual: typedMark,
+    passed:
+      typedMark.name ===
+        'Operation 1 of 4, text, one key every 120 ms, 2 of 4 characters typed, Type the term, at 1.00 s, done' &&
+      typedMark.tooltip ===
+        '1 · text, one key every 120 ms, 2 of 4 characters typed · Type the term' &&
+      typedMark.text === '1',
   })
   // protects=a replayed press is read and hovered with the key that was sent; fails_when=the mark names only "press", so the learner cannot tell which key ran; no_claim=how a real screen reader speaks the name, or that the host projects the key (stand-ins: the Study message the host posts)
   cases.push({
@@ -1493,6 +1511,29 @@ async function check(page, options, collected) {
         line.announcement ===
           'Selected stop: After operation 4 · Server action · app/lib/actions.ts:12',
     ),
+  })
+  // A stop in the middle of a text typed key by key (API 1.69): what the page had received stands between the moment's name and its page requests.
+  const typedSoFar =
+    'Operation 4 (Type the term): the page had received “ca” of “cats”, one key every 120 ms.'
+  await render({
+    ...requestReplay(0, postObserved),
+    moments: requestMoments(postObserved).map((moment) => ({
+      ...moment,
+      typedSoFar,
+    })),
+  })
+  const typedLine = await readRequestLine()
+  // Protects from: a learner who sees a stop in the middle of a typing and is not told what had been typed.
+  cases.push({
+    name: 'a moment in the middle of a typing says on its own line what had been typed, above the page requests',
+    actual: typedLine,
+    passed:
+      typedLine.lines.length === 3 &&
+      typedLine.lines[1] ===
+        'Typed so far: Operation 4 (Type the term): the page had received “ca” of “cats”, one key every 120 ms.' &&
+      typedLine.lines[2].startsWith('Page requests: ') &&
+      typedLine.ownLineBelow &&
+      typedLine.wrapsInside,
   })
   // The history branch: the same study read without its recording, at a moment whose pause recorded no fact.
   await page.setViewportSize({ width: 960, height: 640 })

@@ -55,6 +55,8 @@ import {
   VITE_SERVER_STUDY_VERSION,
   STOP_ANSWER_SINCE_API_1_63_HELP,
   START_OPTIONS_API,
+  TYPED_TEXT_MINIMUM_API,
+  TYPED_TEXT_STUDY_VERSION,
   UNMET_DECLARATION_MINIMUM_API,
   UNMET_DECLARATION_STUDY_VERSION,
   VITEST_3_MINIMUM_API,
@@ -129,6 +131,7 @@ import {
 } from './utils/readTestHistoryEvents'
 import { secondsText } from './utils/secondsText'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
+import { typedSoFarOf } from './utils/typedTextWords'
 import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
 import { viteHelp } from './viteHelp'
 
@@ -551,7 +554,7 @@ export async function readResource(
         "Publish a new complete article revision containing the exact saved studyId/observationId/sourceHash link. Copy studyId from the terminal run resource and observationId from that resource's observations[].id; a debugger runtimeRunId is not a saved Study identity. Its default learning identity and full citation context stay the same. Open the linked observation or recording; replay after shutdown through the discovered recordingUri and playbackUri.",
       ],
       recovery: `Source drift, an existing Next lock, ambiguous target or missing source-map binding reject the attempt. Keep its partial evidence. ${OPEN_CITED_SOURCE_HELP} codebook_start leaves a saved replay by itself; if the reader shows saved history or Recording during a run that needs its live app, use codebook_return_current with the current presentation reader revision; saved evidence remains. Correct the prerequisite and explicitly start a new run only when you intend another execution. Cancellation releases owned resources and preserves raw tabs, drafts and user breakpoints. Never rerun application input to repair saved history or recording. Only the learner removes a saved study, in the Study workspace; an agent reports a full library and never deletes files.`,
-      retainedFormats: `Configured Study v3-v31 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open; or format ${DEV_SERVER_STUDY_VERSION} when the configuration declares devServer, which a Codebook older than API ${START_OPTIONS_API} does not open; or format ${VITE_SERVER_STUDY_VERSION} when a server stop lies in code the Vite dev server runs, which a Codebook older than API ${VITE_SERVER_STOP_MINIMUM_API} does not open; or format ${UNMET_DECLARATION_STUDY_VERSION} when the run went on without something it had declared or a proxy reported a value, which a Codebook older than API ${UNMET_DECLARATION_MINIMUM_API} does not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
+      retainedFormats: `Configured Study v3-v32 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open; or format ${DEV_SERVER_STUDY_VERSION} when the configuration declares devServer, which a Codebook older than API ${START_OPTIONS_API} does not open; or format ${VITE_SERVER_STUDY_VERSION} when a server stop lies in code the Vite dev server runs, which a Codebook older than API ${VITE_SERVER_STOP_MINIMUM_API} does not open; or format ${UNMET_DECLARATION_STUDY_VERSION} when the run went on without something it had declared or a proxy reported a value, which a Codebook older than API ${UNMET_DECLARATION_MINIMUM_API} does not open; or format ${TYPED_TEXT_STUDY_VERSION} when an operation declares typing, which a Codebook older than API ${TYPED_TEXT_MINIMUM_API} does not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
     })
   const profileHelp = uri.endsWith(WHOLE_HELP_SUFFIX)
     ? PROFILE_HELP_RESOURCES.get(uri.slice(0, -WHOLE_HELP_SUFFIX.length))
@@ -876,6 +879,8 @@ export async function readResource(
         elapsedMs: snapshot.elapsedMs,
         // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
         ...pauseLabelOf(snapshot),
+        // Only at a pause of a text typed key by key: how much of it the page had received.
+        ...typedSoFarOf(snapshot, record.definition),
         // Only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
         ...(boundPlace?.place && { place: boundPlace.place }),
         // The position the debugger bound and paused at; it lies on the declared line or a later line the stop's binding rule accepts, and may differ from the requested column.

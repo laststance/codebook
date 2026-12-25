@@ -11,6 +11,8 @@ import { PRESS_RELEASE_TIMEOUT_MS } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { describePressRefusal } from '../utils/describePressRefusal'
 
+import { NEVER_HELD } from './utils/neverHeld'
+
 /** What the fake page reports of the focused element: the body, which takes keys. */
 const BODY_READING = {
   ready: true,
@@ -67,6 +69,7 @@ function portOf(
       if (state.isCancelled?.()) throw new Error('The run was cancelled.')
     },
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
+    ...NEVER_HELD,
     isPagePaused: () => state.isPaused(),
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),
