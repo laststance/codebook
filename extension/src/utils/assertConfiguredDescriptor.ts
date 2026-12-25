@@ -1,10 +1,9 @@
 import type { ConfiguredDescriptor } from '../configuredStudySchemas'
-import { REPOSITORY_SOURCE_LIMIT_BYTES } from '../constants'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { citationContext } from './citationContext'
 import { configuredStops } from './configuredStops'
+import { isIntactSource } from './isIntactSource'
 import { takenStopPosition } from './takenStopPosition'
 
 /**
@@ -70,11 +69,7 @@ export function assertCitedSourceStops(
   if (sources.size !== descriptor.sources.length)
     throw new Error('Configured descriptor has duplicate source paths.')
   for (const source of sources.values()) {
-    if (
-      Buffer.byteLength(source.text) > REPOSITORY_SOURCE_LIMIT_BYTES ||
-      sha256(source.text) !== source.hash ||
-      source.text.split(/\r\n|\r|\n/).length !== source.lineCount
-    )
+    if (!isIntactSource(source))
       throw new Error('Configured descriptor source bytes changed.')
   }
   for (const anchor of descriptor.anchors) {

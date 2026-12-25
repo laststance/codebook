@@ -2,7 +2,6 @@ import {
   BOOK_INPUT_LIMIT_BYTES,
   BOOK_REVISION_LIMIT_BYTES,
   BOOK_SCHEMA_VERSION_V2,
-  REPOSITORY_SOURCE_LIMIT_BYTES,
 } from '../constants'
 import {
   repositoryBookSchema,
@@ -12,6 +11,7 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { bookIntentDigest } from './bookIntentDigest'
+import { isIntactSource } from './isIntactSource'
 
 /** Verifies every retained revision before reads or replacement, preventing fallback and rebinding through edited JSON. @example validateRepositoryBook(value, workspaceKey, bookId) */
 export function validateRepositoryBook(
@@ -71,11 +71,7 @@ export function validateRepositoryBook(
       )
     // Copied source is authoritative even when the current workspace has drifted.
     for (const source of revision.sources) {
-      if (
-        Buffer.byteLength(source.text) > REPOSITORY_SOURCE_LIMIT_BYTES ||
-        sha256(source.text) !== source.hash ||
-        source.text.split(/\r\n|\r|\n/).length !== source.lineCount
-      )
+      if (!isIntactSource(source))
         throw new Error(`Retained source bytes changed: ${source.path}`)
       const checks = revision.sourceChecks.filter(
         (check) => check.path === source.path && check.hash === source.hash,

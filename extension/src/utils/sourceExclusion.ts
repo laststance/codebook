@@ -8,11 +8,14 @@ import { repositoryPathSchema } from '../repositorySchemas'
 
 import { COMPONENT_SOURCE_EXTENSIONS } from './componentScriptLines'
 import { isNamedForSecrets } from './isNamedForSecrets'
+import { shellKindOfPath } from './isShellSource'
 
 /** Optional policy switches for {@link sourceExclusion}. */
 interface SourceExclusionOptions {
   /** Whether to admit single-file component extensions (`.svelte`, `.vue`, `.astro`). Defaults to `false` so runtime Next.js Pages server-bundle citation checks stay unchanged. */
   includeComponents?: boolean
+  /** Whether to admit `.sh` and `.bash`, which a `bash-script` run pauses; the source catalog alone asks for them. A Bash file without an extension reads `unsupported-extension` here, since its first line decides ({@link isShellSource}). */
+  includeShell?: boolean
 }
 
 const excludedDirectories: ReadonlySet<string> = new Set(
@@ -188,7 +191,8 @@ export function sourceExclusion(
   const extension = extname(name)
   if (
     !sourceExtensions.has(extension) &&
-    !(options?.includeComponents && componentExtensions.has(extension))
+    !(options?.includeComponents && componentExtensions.has(extension)) &&
+    !(options?.includeShell && shellKindOfPath(name) === 'yes')
   )
     return 'unsupported-extension'
   return undefined

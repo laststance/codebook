@@ -300,17 +300,19 @@ test('code that handles secrets stays a source of the Wiki', () => {
   assert.deepEqual([...kinds], ['source'])
 })
 
-// Value: protects=live explanations accept only the sources of languages Codebook can run; fails_when=a script becomes citable for a run Codebook cannot make; no_claim=the message of the refusal
-test('sources of live explanations do not gain shell files', () => {
+// Value: protects=live explanations accept only the sources of languages Codebook can run; fails_when=Python becomes citable for a run Codebook cannot make, or a file without an extension is taken for Bash unread; no_claim=the message of the refusal
+test('sources of live explanations gain Bash files by extension, and no other script', () => {
   // Act
   const exclusions = ['sounds/synth.py', 'scripts/build.sh', 'scripts/dw']
-    // The switch of the live source catalog.
-    .map((path) => sourceExclusion(path, { includeComponents: true }))
+    // The switches of the live source catalog.
+    .map((path) =>
+      sourceExclusion(path, { includeComponents: true, includeShell: true }),
+    )
 
   // Assert
   assert.deepEqual(exclusions, [
     'unsupported-extension',
-    'unsupported-extension',
+    undefined,
     'unsupported-extension',
   ])
 })
