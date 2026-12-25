@@ -216,6 +216,39 @@ test('closing the output of a run that is over gives the learner’s columns the
   }
 })
 
+// protects=the learner's 900 beside 400 px comes back in the shares of the run's three columns, because a replay took the output's column.
+test('the learner’s columns have their widths again once a replay that took the output’s column closes', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const saved = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    harness.acknowledgeContext()
+    readerSeams(harness).stopOwnTimer()
+    harness.useNativeLayout({
+      orientation: 0,
+      groups: [{ size: 900 }, { size: 400 }],
+    })
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusMutableDraft('schema.ts', 2)
+    harness.closeDisposedPanelTabsLater()
+    await runThatPrinted(harness)
+    await harness.reader.savedReplays.open(`node-test:${saved.studyId}`)
+    const firstTabOfReplay = columns(harness)[0]
+
+    // Act
+    await harness.reader.close()
+
+    // Assert
+    assert.deepEqual(firstTabOfReplay, ['codebook · Application'])
+    assert.equal(harness.groups.length, 2)
+    assert.deepEqual(widths(harness), [900, 400])
+  } finally {
+    await harness.close()
+  }
+})
+
 for (const kind of ['browser replay', 'test replay'] as const)
   // protects=a replay opened after a run stands beside or behind that run's output.
   test(`a ${kind} opened from the Learning Library takes the column of a finished run’s output`, async () => {

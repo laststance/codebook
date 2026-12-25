@@ -397,7 +397,6 @@ import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import type { StudyRemovalAvailability } from './utils/fullLibraryMessage'
 import { groupAwaitingPaneTab } from './utils/groupAwaitingPaneTab'
 import { groupCreatedAtColumn } from './utils/groupCreatedAtColumn'
-import { hasChangedColumnWidths } from './utils/hasChangedColumnWidths'
 import { hasGroupAtMinimumSize } from './utils/hasGroupAtMinimumSize'
 import { holdsEditorTab } from './utils/holdsEditorTab'
 import {
@@ -415,6 +414,7 @@ import { isChatEditorTabInput } from './utils/isChatEditorTabInput'
 import { isCodebookPaneViewType } from './utils/isCodebookPaneViewType'
 import { isCollapsedEditorGroup } from './utils/isCollapsedEditorGroup'
 import { isCollapsedEditorLayout } from './utils/isCollapsedEditorLayout'
+import { isColumnExpandedByEditor } from './utils/isColumnExpandedByEditor'
 import { isCurrentRunRememberedWhileClosed } from './utils/isCurrentRunRememberedWhileClosed'
 import { isDiffTabOfDocument } from './utils/isDiffTabOfDocument'
 import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
@@ -1712,6 +1712,12 @@ export class StudyWorkspace {
   private readonly unlockedReusedApplicationGroups = new Set<symbol>()
   /** Tracked identities of groups proven to belong to the main editor part so output-terminal grid measurement never borrows a floating editor window even beside a Chat group. */
   private readonly knownMainEditorGroupIdentities = new Set<symbol>()
+  /** The latest run's output column that came beside two or more columns, with the main editor's grid before it and with it; an Application that takes the column gives that earlier grid back at its end ({@link noteLayoutBeforeAdoption}). */
+  private latestOutputColumn?: {
+    readonly identity: symbol
+    readonly layoutBefore: unknown
+    readonly layoutWithColumn: unknown
+  }
   /** An empty column of Codebook's that is the main editor's only group, which no close removes, and may be locked: an earlier window's ({@link retireProvenLeftoverGroup}, {@link noteLoneColumnOfRecord}) or this window's own ({@link retireEmptyOwnedGroup}); a run's output takes it ({@link placeOutputColumn}). */
   private loneLeftover?: symbol
   /** The output terminals of runs that are over; each stands until the learner closes it, or the next run or a replay takes the left column. */
@@ -14493,7 +14499,10 @@ export class StudyWorkspace {
         // The chat that had the keyboard before this pause gets it back; without one the learner is told once where the keyboard is. A render that was asked for with the keyboard is the learner's choice of the source: no return follows it, and the chat's record ends.
         if (preserveFocus && !existingView)
           await this.settleKeyboardAtPause(takesPausedFocus)
-        await this.giveLayoutOfBeforeRevealBack(beforeReveal, !existingView)
+        await this.giveLayoutOfBeforeRevealBack(
+          beforeReveal,
+          existingView ? undefined : targetColumn,
+        )
         if (this.closing || lifetime !== this.lifetime) return
         // Retain accepted placement before cancellation, while observation/source/value commits still require the current intent.
         this.sourceGroup =
@@ -15107,22 +15116,27 @@ export class StudyWorkspace {
 
   /**
    * Gives the Study panes the sizes back that they had before a source reveal; called by {@link renderSelection} once the source is shown.
-   * Columns side by side do not tell that the area was hidden, so their widths before and after are compared: a study chosen in the Learning Library under a maximized bottom panel left the source wide and the two other panes at their minimum of 220 px, and the layout read as confirmed.
+   * Columns side by side do not tell that the area was hidden, so the widths tell what the editor did ({@link isColumnExpandedByEditor}): a study chosen in the Learning Library under a maximized bottom panel left the source wide and the two other panes at their minimum of 220 px, and the layout read as confirmed. Any other change of the widths is the learner's, who dragged a sash meanwhile.
    * @param before - What {@link studyLayoutBeforeReveal} read; `undefined` without an arranged Study layout.
-   * @param hasShownSource - Whether a document was shown; an update of the one that stands reveals nothing.
-   * @example await this.giveLayoutOfBeforeRevealBack(beforeReveal, true) // 220 | 660 | 220 becomes 385 | 385 | 330 again
+   * @param shownColumn - The column a document was shown in; `undefined` for an update of the one that stands, which reveals nothing.
+   * @example await this.giveLayoutOfBeforeRevealBack(beforeReveal, 2) // 220 | 660 | 220 becomes 385 | 385 | 330 again
    */
   private async giveLayoutOfBeforeRevealBack(
     before: Awaited<ReturnType<StudyWorkspace['studyLayoutBeforeReveal']>>,
-    hasShownSource: boolean,
+    shownColumn: vscode.ViewColumn | undefined,
   ): Promise<void> {
     if (!before) return
     if (before.isAreaHidden) return this.reapplyConfirmedLayout(before.receipt)
-    if (!hasShownSource || !this.isLayoutStillArranged(before.receipt)) return
+    if (!shownColumn || !this.isLayoutStillArranged(before.receipt)) return
     const after = await this.readEditorLayout()
     // The editor answers for the part that has the focus; only the Study's own columns are compared and set.
     if (
-      hasChangedColumnWidths(before.layout, after, before.receipt.signature) &&
+      isColumnExpandedByEditor({
+        before: before.layout,
+        after,
+        confirmed: before.receipt.signature,
+        column: shownColumn,
+      }) &&
       this.isLayoutStillArranged(before.receipt)
     )
       await this.executeEditorCommand('vscode.setEditorLayout', before.layout)
@@ -16165,11 +16179,10 @@ export class StudyWorkspace {
     return group ? { group, identity } : undefined
   }
 
-  /** Reads the main editor grid, enforces generation and unchanged-group guards, and optionally records the pre-open layout. */
+  /** Reads the main editor grid and enforces generation and unchanged-group guards. */
   private async readVerifiedMainEditorGrid(
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
-    recordLayoutBeforeOpen: boolean,
   ): Promise<{
     readonly grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>
     readonly onlyEditorPart: boolean
@@ -16178,8 +16191,6 @@ export class StudyWorkspace {
     assertCurrent()
     grid.assertUnchanged()
     const onlyEditorPart = this.isOnlyEditorPart(grid.groups.length)
-    if (recordLayoutBeforeOpen)
-      this.noteLayoutBeforeOpen(grid.layout, grid.groups)
     return { grid, onlyEditorPart }
   }
 
@@ -16380,6 +16391,27 @@ export class StudyWorkspace {
     return appTookKeyboard || destinationTookKeyboard
   }
 
+  /**
+   * Notes what a Close gives back when the Application takes a run's output column: the learner's columns as they were before the output came, not as the run left them; called by {@link adoptOutputTerminalGroupForApplication}.
+   * Why: the output's own end gives those widths back as its column goes ({@link giveColumnsOfBeforeOutputBack}), but here the column stays and becomes the Application's, so the learner's 900 beside 400 px came back in the shares of the run's three columns.
+   * A grid the learner changed since the output came is theirs, and is noted as it is.
+   * @param identity - The output's column.
+   * @param grid - The main editor as it was just measured, with that column in front.
+   * @example this.noteLayoutBeforeAdoption(terminalGroup.identity, grid)
+   */
+  private noteLayoutBeforeAdoption(
+    identity: symbol,
+    grid: { layout: unknown; groups: readonly vscode.TabGroup[] },
+  ): void {
+    const column = this.latestOutputColumn
+    if (
+      column?.identity === identity &&
+      isProportionalEditorLayout(column.layoutWithColumn, grid.layout)
+    )
+      this.noteLayoutBeforeOpen(column.layoutBefore, grid.groups.slice(1))
+    else this.noteLayoutBeforeOpen(grid.layout, grid.groups)
+  }
+
   /** Adopts an active non-page run's Column 1 output-terminal group as the Study Application group instead of inserting a second left column and displacing the output terminal; a column that moved meanwhile is no refusal, the Application then opens in a column of its own. */
   private async adoptOutputTerminalGroupForApplication(
     terminalGroup: {
@@ -16411,8 +16443,8 @@ export class StudyWorkspace {
     const { grid, onlyEditorPart } = await this.readVerifiedMainEditorGrid(
       signal,
       assertCurrent,
-      true,
     )
+    this.noteLayoutBeforeAdoption(terminalGroup.identity, grid)
     // The output's column moved while it was measured: the Application gets a column of its own, and an ended output's column goes with its terminal.
     if (
       this.editorGroupIdentities.get(grid.groups[0]!) !== terminalGroup.identity
@@ -18453,6 +18485,13 @@ export class StudyWorkspace {
     // Another editor part answered, or the editor nothing: that grid is not the column's.
     if (groupCount !== state.mainGroupCount) return
     state.layoutWithColumn = layout
+    this.latestOutputColumn = state.layoutBefore
+      ? {
+          identity: state.identity,
+          layoutBefore: state.layoutBefore,
+          layoutWithColumn: layout,
+        }
+      : undefined
     this.recordGroupsAt(
       [
         state.identity,
