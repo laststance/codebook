@@ -492,7 +492,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private readonly confirmAbort = new AbortController()
   /** Private-root hider alone, used for confirmation modal previews where non-secret positional args must stay readable to the learner. */
   private readonly privateRootHider: (text: string) => string
-  /** Pre-spawn CLI argument mask (present ONLY when CLI `args` are declared so zero-arg runs never incur `knownValues` 1-second output buffering). */
+  /** Pre-spawn CLI argument mask (present ONLY when CLI `args` hold a secret, so other runs never incur `knownValues` 1-second output buffering). */
   private readonly argMask?: CliArgKnownValueMask
   /** Synchronous text masker covering both CLI `args` (when present) and fixed Bun secret forms (`bunScriptHoldToken` + all `BUN_SCRIPT_BOOTSTRAP` spellings) for views, captures, errors, and events. */
   private readonly textMask?: CliArgKnownValueMask
@@ -576,11 +576,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.bunScriptHoldToken = isBunScript
       ? randomBytes(16).toString('hex')
       : undefined
-    // Keep `argMask` (which enables `knownValues` 1-second output buffering) strictly for runs with CLI `args`, so zero-arg Bun runs preserve immediate output ordering across pauses while `launchNodeServer`'s streaming `fixedValues` and `textMask` still mask the hold token and all bootstrap forms everywhere.
+    // Keep `argMask` (which enables `knownValues` 1-second output buffering) strictly for runs with a secret among their CLI `args`, so other Bun runs preserve immediate output ordering across pauses while `launchNodeServer`'s streaming `fixedValues` and `textMask` still mask the hold token and all bootstrap forms everywhere.
     this.argMask = createCliArgKnownValueMask(
       this.privateRootHider,
       input.configuration.args ?? [],
-      input.workspace,
       (bytes) => this.recordFromCore('node-server.output-withheld', { bytes }),
     )
     this.fixedSecretValues = new Set(

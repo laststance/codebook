@@ -605,8 +605,7 @@ test(
     context.after(() => repository.dispose())
     const known = createCliArgKnownValueMask(
       (text) => text,
-      ['demo5832'],
-      undefined,
+      ['--token', 'demo5832'],
       () => undefined,
     )
 

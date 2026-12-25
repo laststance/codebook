@@ -104,11 +104,7 @@ export class OwnedRustBinRun
         runProfile: 'rust-bin',
         runTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
         sanitizeText: (hideRoots) =>
-          createRustBinArgSanitizer(
-            hideRoots,
-            deps.configuration.args,
-            deps.workspace,
-          ),
+          createRustBinArgSanitizer(hideRoots, deps.configuration.args),
       },
       'preparing',
     )
