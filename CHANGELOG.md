@@ -25,7 +25,7 @@ Cycle 0196 ([Issue #496](https://github.com/laststance/codebook/issues/496)), a 
 
 - **A line that names a secret goes to the model without its values** when it answers a Wiki question: every quoted text, template and number on it is masked, also in comments; in settings files and shell scripts, everything behind the name. A value on another line than its name can still be sent.
 - **When a file is left out of the Wiki, the answer that read it and every later one** are no longer shown or told to the model. Your next question starts anew.
-- **A condition on a typed text holds.** `input[value="Buy milk"]` after a text operation asked for the HTML attribute, which typing never changes, and the run ended there. It is compared with what the field holds now, and so are `[checked]` and `[selected]`; the run says so.
+- **A condition on a typed text holds.** `input[value="Buy milk"]` after a text operation asked for the HTML attribute, which typing never changes, and the run ended there. It is compared with what the field holds now, and so are `[checked]` and `[selected]`; the run says so. A field that reads as a secret is never compared that way.
 - **Devin Desktop follows Codebook's guidance again.** The bundled skill had grown longer than Devin passes to its chat (about 10,000 characters), so the chat could answer with commands of its own. The skill (`1.1.11`) is half as long now and says that a question is answered from a Codebook run.
 - **A slow Chrome is not a missing Chrome.** On a busy machine the status told you to set `codebook.chromeExecutable` although the path was right. It now says that Chrome did not answer in time, and names a Chrome without the permission to run.
 
