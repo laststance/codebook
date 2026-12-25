@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "9ea7c482b66d55510c610fe998607f7eead0ff5c",
+  "sourceRevision": "234d7fd1306dbd316e4fe08bf1317dfff2088cc2",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "651314f89e05cffd454c2da4d4dffc3dbe279fc15b97b3895cede01c7803512a"
+    "sha256": "a443d1eae84656157c48d8af907e579a761c14fcb5c316331cf8f435f3b2ea0a"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -12,28 +12,28 @@
     "maxCrap": 30
   },
   "producers": {
-    "node": "24.23.0",
+    "node": "24.24.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
     "fallow": "3.59.1"
   },
   "settings": {
-    ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
+    ".node-version": "c4ade2e66069e99fbaf073fd79df2ce24302e5f5965423bcf5ed04e1022f91d4",
     "extension/.c8rc.json": "87d2f590037f32bb0e8b281eceeac6116fd22abf372cca1e58166c9a425ad150",
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-20",
-    "tests": 18966,
-    "passed": 18939,
+    "recordedOn": "2026-12-25",
+    "tests": 19458,
+    "passed": 19431,
     "failed": 0,
     "cancelled": 0,
     "skipped": 13,
     "todo": 14,
-    "coverageFiles": 1772,
-    "coverageSha256": "f04bb89ea26c367aeb2ea6afb9547019dc2308b3e18d951fd06f2f3b0c390d4b",
-    "suiteLogSha256": "3ce0e93671c11f8d0afca334e41d5588a9d42070dcf893c8619310d7563168da",
-    "baselineEntries": 194
+    "coverageFiles": 1943,
+    "coverageSha256": "46b4ce7dab86e0563882b9662eed1473b199af00f7afb15e87aaea8da03b96a8",
+    "suiteLogSha256": "24408e39ce61c623a5ed1e9164c49b251461d448229f8f25c4d85fc23e2624fe",
+    "baselineEntries": 190
   },
   "droppedFixedFindings": [
     {
@@ -457,6 +457,40 @@
         }
       },
       "reason": "The retake for Fallow 3.59.1 on 9ea7c482b finds the critical complexity, critical CRAP, and one high CRAP finding of src/cursorSkillDeployment.ts fixed and drops its complexity refactoring target (35 -> 34 targets; 0 added) after Cycle 0189 (v0.2.188.0, db2097405) extracted multi-file sibling-reference helpers into src/utils/skillReference*.ts (static baseline updated identically). Scoring against the prior 3.59.0 baseline exited 0 with 0 regressions; baseline entries move from 197 to 194."
+    },
+    {
+      "on": "2026-12-25",
+      "cycle": "0197",
+      "file": "src/extension.ts",
+      "before": {
+        "complexity_moderate": {
+          "count": 2
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "after": {
+        "complexity_moderate": {
+          "count": 2
+        }
+      },
+      "reason": "The retake for Node 24.24.0 on 234d7fd13 finds the moderate CRAP finding of src/extension.ts gone. Its source and tests changed in Cycles 0191 to 0196 after the previous baseline was taken on 9ea7c482b. Scoring against the prior baseline exited 0 with 0 remaining findings."
+    },
+    {
+      "on": "2026-12-25",
+      "cycle": "0197",
+      "file": "src/utils/answerDeepWikiQuestion.ts",
+      "before": {
+        "complexity_moderate": {
+          "count": 2
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "after": {},
+      "reason": "The retake for Node 24.24.0 on 234d7fd13 finds answerDeepWikiQuestionWithPrompt and parseStructuredModelObject under every limit after Cycle 0196 (v0.2.194.0, b4e24c6b9) rewrote the Wiki question and moved the parser to its own file; the static baseline drops the same two functions. Baseline entries move from 194 to 190 and refactoring targets from 34 to 35, which gate nothing."
     }
   ]
 }
