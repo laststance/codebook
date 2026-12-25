@@ -61,7 +61,7 @@ export function bashScriptHelp() {
       io: 'input',
     }),
     summary:
-      "Runs one Bash script of the repository once, with its arguments, in a folder of the repository, and with the Bash its first line names. After the learner confirms, Codebook's own `codebook-bash` debugger pauses it at the declared lines, in the script and in the files it sources, also inside `$( … )`, pipelines, subshells and background jobs. Its output, its exit code and `$?` stay as they are without the debugger. Codebook writes nothing into the repository; the script does whatever it does.",
+      "Runs one Bash script of the repository once, with its arguments, in a folder of the repository, and with the Bash its first line names. After the learner confirms, Codebook's own `codebook-bash` debugger pauses it at the declared lines, in the script and in the files it sources, also inside `$( … )`, pipelines, subshells, background jobs and coprocesses. Its output, its exit code and `$?` stay as they are without the debugger. Codebook writes nothing into the repository; the script does whatever it does.",
     prerequisites: [
       'macOS or Linux, with the Bash the script names: 3.2 (the /bin/bash of macOS) or later. No debugger extension and no installation is needed. macOS is verified; Linux is not yet. Windows is not supported in this version.',
       'A trusted workspace.',

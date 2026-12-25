@@ -29,6 +29,7 @@ const KEYWORDS: ReadonlySet<string> = new Set([
   'until',
   'do',
   'time',
+  'coproc',
   '!',
   '{',
 ])
@@ -643,9 +644,14 @@ function withTestOfText(parts: readonly BashWord[]): BashWord[] {
   )
 }
 
-/** The words behind `if`, `then`, `!`, `{` and the like. */
+/** The words behind `if`, `then`, `!`, `{` and the like, and behind the name in `coproc NAME { …`. */
 function ownWords(words: readonly BashWord[]): readonly BashWord[] {
-  const start = words.findIndex(({ form }) => !KEYWORDS.has(form))
+  const start = words.findIndex(({ form }, index) => {
+    const isCoprocName =
+      words[index - 1]?.form === 'coproc' &&
+      KEYWORDS.has(words[index + 1]?.form ?? '')
+    return !KEYWORDS.has(form) && !isCoprocName
+  })
   return start === -1 ? [] : words.slice(start)
 }
 

@@ -150,7 +150,7 @@ function assertPausingLine(stop: CheckedRustStop, text: string): void {
   const lines = scanBashLines(text)
   // A reading that did not end clean says nothing; the run tells.
   if (!lines) return
-  const why = describeBashLine(stop.line, lines[stop.line - 1])
+  const why = describeBashLine(stop.line, lines)
   if (why)
     throw refusal(
       'stop-line',

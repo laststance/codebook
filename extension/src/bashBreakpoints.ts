@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -8,6 +7,7 @@ import {
   BashSourceReads,
   type BashStopDoubt,
   readBashFile,
+  realPathOf,
 } from './bashSourceReads'
 import type { BashFileReport, BashStopReport } from './pausedBashShell'
 import { sha256 } from './runtimeSupport/utils/sha256'
@@ -27,6 +27,8 @@ type PlacedBreakpoint = {
   readonly lastLine: number
   /** The first command the line paused with; the line's other commands do not pause. */
   command?: string
+  /** Whether it has paused, with that command or in a trap handler: it is not lost because other code runs under its number later. */
+  hasPaused?: boolean
 }
 
 /** A Bash file with its lines read once. */
@@ -147,15 +149,6 @@ function namesFunction(text: string, name: string | undefined): boolean {
   )
 }
 
-/** The real path of an existing file. */
-function realPathOf(path: string): string | undefined {
-  try {
-    return realpathSync(path)
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * The breakpoints of one Bash run and the rule that says whether a reported line is one of them.
  *
@@ -233,7 +226,7 @@ export class BashBreakpoints {
     if (!source) return 'The file cannot be read.'
     if (!source.lines) return { line, firstLine: line, lastLine: line }
     const scanned = source.lines[line - 1]
-    const refusal = describeBashLine(line, scanned)
+    const refusal = describeBashLine(line, source.lines)
     if (refusal || scanned?.kind !== 'command')
       return `Codebook cannot pause here: ${refusal ?? 'no command'}.`
     return { line, firstLine: line, lastLine: scanned.lastLine }
@@ -281,9 +274,8 @@ export class BashBreakpoints {
       return [{ path, line, doubt: 'text-changed' }]
     const { frames, isInHandler } = this.callersOf(report, files)
     if (!this.isItsCommand(placed, path, report, isInHandler))
-      return placed.command === undefined
-        ? [{ path, line, doubt: 'other-command' }]
-        : []
+      return placed.hasPaused ? [] : [{ path, line, doubt: 'other-command' }]
+    placed.hasPaused = true
     return {
       breakpointId: placed.id,
       path,
@@ -555,9 +547,7 @@ export class BashBreakpoints {
     return candidates.flatMap((path) => {
       const placed = this.placedOn(path, line)
       if (!placed) return []
-      // A line that has paused is not lost because other code runs under its number later.
-      const isOtherCode =
-        placed.command !== undefined && MAY_BE_ELSEWHERE.has(doubt)
+      const isOtherCode = placed.hasPaused && MAY_BE_ELSEWHERE.has(doubt)
       return isOtherCode ? [] : [{ path, line: placed.line, doubt }]
     })
   }

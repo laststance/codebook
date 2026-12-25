@@ -39,10 +39,10 @@ export type BashFrameFile =
 /** Devices and descriptors (`/dev/fd/63` of a `source <( … )`) name another thing in Codebook's process. */
 const NO_REPOSITORY_FILE = /^\/(?:dev|proc)\//
 
-/** The real path of an existing file. */
-function realPathOf(path: string): string | undefined {
+/** The real path of an existing file, as the disk spells it: macOS opens `lib.sh` for the name `Lib.sh` too, and the plain `realpathSync` keeps that name. */
+export function realPathOf(path: string): string | undefined {
   try {
-    return realpathSync(path)
+    return realpathSync.native(path)
   } catch {
     return undefined
   }

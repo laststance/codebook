@@ -10,7 +10,7 @@ function judge(text: string): string[] {
   assert.ok(lines, 'the reading did not end clean')
   return lines.map((line, index) => {
     if (line.kind !== 'command')
-      return describeBashLine(index + 1, line) ?? 'no sentence'
+      return describeBashLine(index + 1, lines) ?? 'no sentence'
     return line.lastLine === index + 1 ? 'ok' : `ok-${line.lastLine}`
   })
 }
@@ -123,6 +123,65 @@ test('the lines of a here-document belong to the command that reads it', () => {
   ])
 })
 
+// "Use line 4" led to the next refusal: only the keyword done stands there.
+test('the text a loop reads at its end names no line that is refused too', () => {
+  // Arrange
+  const script = [
+    'while read -r name; do',
+    '  echo "$name"',
+    'done <<END',
+    'ada',
+    'END',
+    'echo last',
+  ].join('\n')
+
+  // Act
+  const judged = judge(script)
+
+  // Assert
+  assert.deepEqual(judged, [
+    'ok',
+    'ok',
+    'line 3 holds only a keyword such as fi, done, else or a bracket, which Bash does not run as a command. Use a line that holds a command',
+    'line 4 is text of the here-document that the command on line 3 reads. Use a line that holds a command',
+    'line 5 is text of the here-document that the command on line 3 reads. Use a line that holds a command',
+    'ok',
+  ])
+})
+
+// Bash runs the commands of a coprocess in a shell of its own and names no command for the line that only opens it.
+test('a line that opens a coprocess holds a stop only with a command behind it', () => {
+  // Arrange
+  const script = [
+    'coproc cat',
+    'coproc READER { cat; }',
+    'coproc READER {',
+    '  cat',
+    '}',
+    'coproc (',
+    '  cat',
+    ')',
+  ].join('\n')
+
+  // Act
+  const lines = scanBashLines(script)
+
+  // Assert
+  assert.deepEqual(
+    lines?.map(({ kind }) => kind),
+    [
+      'command',
+      'command',
+      'none',
+      'command',
+      'none',
+      'none',
+      'command',
+      'none',
+    ],
+  )
+})
+
 // Bash counts the commands inside from the bracket's last line on, so a stop there would pause somewhere else.
 test('lines inside a $( … ) of several lines are refused, and the lines below it are checked by their text', () => {
   // Arrange
@@ -142,7 +201,7 @@ test('lines inside a $( … ) of several lines are refused, and the lines below 
 
   // Assert
   assert.equal(
-    describeBashLine(3, lines?.[2]),
+    describeBashLine(3, lines ?? []),
     'line 3 stands inside the $( … ) or <( … ) of several lines that begins with the command on line 1, where Bash gives wrong line numbers. Use line 1, or a line of a function that is called there',
   )
   assert.deepEqual(

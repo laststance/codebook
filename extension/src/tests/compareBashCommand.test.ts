@@ -26,6 +26,9 @@ const PRINTED: ReadonlyArray<[rows: string[], command: string]> = [
   [["awk '{ print \\", "  $1 }' file"], "awk '{ print \\\n  $1 }' file"],
   [['case "$a" in x*) echo star ;; esac'], 'case "$a" in '],
   [['text="$(', '  echo inner', ')"'], 'text="$(\n  echo inner\n)"'],
+  [['coproc cat'], 'cat'],
+  [['coproc READER { read -r x; cat; }'], 'read -r x'],
+  [['coproc READER while read -r x; do'], 'read -r x'],
 ]
 
 // A stop on any of these lines would never pause if Bash's own spelling of the command counted as another command.

@@ -64,9 +64,9 @@ const COMMAND_LEADERS: ReadonlySet<string> = new Set([
 ])
 const FUNCTION_NAME_LINE =
   /^(?:function\s+[^\s()]+(?:\s*\(\s*\))?|[^\s()=$'"]+\s*\(\s*\))\s*[{(]?$/
-/** A keyword at the start of a line that holds no command itself. */
+/** A keyword at the start of a line that holds no command itself; Bash runs what stands behind `coproc`, or `coproc NAME {`, as a command of its own. */
 const LEADING_KEYWORD =
-  /^(?:then|do|else|if|elif|while|until|time|in|!|\{|\(|;;&|;;|;&|;)(?=[\s;(]|$)\s*/
+  /^(?:then|do|else|if|elif|while|until|time|coproc(?:\s+\w+(?=\s+[{(]))?|in|!|\{|\(|;;&|;;|;&|;)(?=[\s;(]|$)\s*/
 const CLOSING_KEYWORD = /^(?:fi|done|esac|\}|\))(?=[\s;)&|<>]|$)/
 /** `>&2` and `&>`, whose `&` joins no command. */
 const DESCRIPTOR_COPY = /[<>]&[\d-]+|&>/g

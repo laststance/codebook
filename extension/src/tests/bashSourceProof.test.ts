@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -755,6 +756,64 @@ for (const bash of BASHES) {
       assert.deepEqual(run.shown, [['say lib.sh:2', '"echo hello"']])
       assert.equal(run.stdout, 'hello\n')
       assert.equal(run.console, '')
+    },
+  )
+
+  // An ignored signal, or one with its default again, has no handler that could have read another file; only one of the spellings was known.
+  for (const ignoring of [
+    'trap "" INT',
+    `trap -- '' INT`,
+    'trap -- "" INT',
+    'trap -- - INT',
+  ])
+    test(
+      `${bash.label}: a file of a relative name is shown after ${ignoring}`,
+      { skip: bash.skip },
+      async (context) => {
+        // Act
+        const run = await shownPauses(context, {
+          bash: bash.path,
+          files: {
+            'run.sh': ['#!/bin/bash', ignoring, '. ./lib.sh', 'say'],
+            'lib.sh': ['say() {', '  echo hello', '}'],
+          },
+          breakpoints: { 'lib.sh': [2] },
+        })
+
+        // Assert
+        assert.deepEqual(run.shown, [['say lib.sh:2', '"echo hello"']])
+        assert.equal(run.stdout, 'hello\n')
+        assert.equal(run.console, '')
+      },
+    )
+
+  // The function ran past its breakpoint, and nothing said why: the file was looked for under the name the script wrote.
+  test(
+    `${bash.label}: a file pauses that the script names in other letter case than the disk`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const probe = await folderWith({ 'lib.sh': '' })
+      const isOneFile = existsSync(probe.at('Lib.sh'))
+      await probe.dispose()
+      if (!isOneFile) {
+        context.skip('this disk holds Lib.sh and lib.sh as two files')
+        return
+      }
+
+      // Act
+      const run = await shownPauses(context, {
+        bash: bash.path,
+        files: {
+          'run.sh': ['#!/bin/bash', '. "$PWD/Lib.sh"', 'say'],
+          'lib.sh': ['say() {', '  echo hello', '}'],
+        },
+        breakpoints: { 'lib.sh': [2] },
+      })
+
+      // Assert
+      assert.deepEqual(run.shown, [['say lib.sh:2', '"echo hello"']])
+      assert.equal(run.stdout, 'hello\n')
     },
   )
 

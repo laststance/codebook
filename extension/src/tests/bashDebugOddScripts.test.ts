@@ -253,6 +253,81 @@ ${line}
     },
   )
 
+  // Newer versions name the interrupted command all through a handler, so only the first command of the line was taken for its own.
+  test(
+    `${bash.label}: a line of an EXIT handler that has paused is not reported as lost at its next command`,
+    { skip: bash.skip },
+    async (context) => {
+      // Arrange
+      const { folder, dispose } = await folderWith({
+        'run.sh':
+          '#!/bin/bash\ncleanup() { rm -f part; echo bye; }\ntrap cleanup EXIT\necho work\n',
+      })
+      context.after(() => dispose())
+
+      // Act
+      const run = await runUnderDebugger({
+        bash: bash.path,
+        folder,
+        script: 'run.sh',
+        breakpoints: { 'run.sh': [2] },
+      })
+
+      // Assert
+      assert.equal(run.stops[0], 'cleanup run.sh:2')
+      assert.equal(run.stdout, 'work\nbye\n')
+      assert.equal(run.console, '')
+    },
+  )
+
+  // Bash names the command behind `coproc`, which was taken for another one than the line's.
+  test(
+    `${bash.label}: the commands of a coprocess pause`,
+    {
+      skip:
+        bash.skip ||
+        (bashVersionOf(bash.path).startsWith('3.') &&
+          'Bash 3.2 has no coprocess'),
+    },
+    async (context) => {
+      // Arrange
+      const files = {
+        'run.sh': [
+          '#!/bin/bash',
+          'coproc cat',
+          'echo one >&"${COPROC[1]}"; read -r answer <&"${COPROC[0]}"; echo "$answer"',
+          'eval "exec ${COPROC[1]}>&-"; wait',
+          'coproc READER { read -r line; echo "got $line"; }',
+          'echo two >&"${READER[1]}"; read -r answer <&"${READER[0]}"; echo "$answer"',
+          '',
+        ].join('\n'),
+      }
+      const alone = await folderWith(files)
+      const paused = await folderWith(files)
+      context.after(() => Promise.all([alone.dispose(), paused.dispose()]))
+      const run = { bash: bash.path, script: 'run.sh' }
+
+      // Act
+      const plain = await runPlainly({ ...run, folder: alone.folder })
+      const debugged = await runUnderDebugger({
+        ...run,
+        folder: paused.folder,
+        breakpoints: { 'run.sh': [2, 5] },
+      })
+
+      // Assert
+      assert.deepEqual(debugged.stops, [
+        'main run.sh:2 in a subshell',
+        'main run.sh:5 in a subshell',
+      ])
+      assert.equal(plain.stdout, 'one\ngot two\n')
+      assert.equal(debugged.stdout, plain.stdout)
+      assert.equal(debugged.stderr, plain.stderr)
+      assert.equal(debugged.exitCode, plain.exitCode)
+      assert.equal(debugged.console, '')
+    },
+  )
+
   // "Another command ran under this line's number" about the line's own command took the stop away.
   test(
     `${bash.label}: every line of a script with odd commands pauses`,

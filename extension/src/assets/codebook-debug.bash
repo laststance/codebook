@@ -230,7 +230,8 @@ __codebook_ask_reading() {
 # EXIT), so nobody sees what the handler reads. A handler for EXIT alone runs when everything else is over.
 __codebook_note_trap() {
   case $__codebook_text in
-    trap|'trap -p'*|'trap -l'*|'trap - '*|"trap '' "*) ;;
+    # Bash prints the empty handler with the quotes the script wrote.
+    trap|'trap -p'*|'trap -l'*|'trap - '*|'trap -- - '*|"trap '' "*|"trap -- '' "*|'trap "" '*|'trap -- "" '*) ;;
     trap*[[:space:]]EXIT|trap*[[:space:]]0) __codebook_handlers="$__codebook_handlers$__codebook_newline$__codebook_text" ;;
     *) __codebook_handlers="${__codebook_newline}any" ;;
   esac
