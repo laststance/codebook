@@ -359,20 +359,29 @@ export class BashBreakpoints {
     const callers = report.frames.slice(1)
     let isInHandler = false
     const frames = callers.map((caller, index): LocatedBashFrame => {
-      const frame = { name: caller.name, line: caller.line }
+      const { name, line } = caller
       const called = report.frames[index]?.name ?? ''
       const own = this.fileOf(report, caller)
       const path = 'doubt' in own || !files.holds(own) ? undefined : own.path
-      // Bash numbers the line of a trap handler's call by the handler's own text.
-      const isHandler = this.isHandlerCall(report, called, caller.line, path)
+      const isHandler = this.isHandlerCall(report, called, line, path)
       isInHandler ||= isHandler
-      const isCertain =
-        path !== undefined &&
-        !isHandler &&
-        (!mayRepeatLines(report) || this.callsOn(path, caller.line, called))
-      return isCertain ? { ...frame, path } : frame
+      // Bash numbers the line of a trap handler's call by the handler's own text.
+      if (path === undefined || isHandler) return { name, line }
+      return this.isCertainCall(report, path, line, called)
+        ? { name, line, path }
+        : { name, line }
     })
     return { frames, isInHandler }
+  }
+
+  /** Whether a function was certainly called on a line of a file. */
+  private isCertainCall(
+    report: BashStopReport,
+    path: string,
+    line: number,
+    called: string,
+  ): boolean {
+    return !mayRepeatLines(report) || this.callsOn(path, line, called)
   }
 
   /** What was read under the name of a frame's file; the outermost frame is the script's own. */
