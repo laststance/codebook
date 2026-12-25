@@ -19,23 +19,29 @@ import {
 import { renderWikiPages } from '../../skills/codebook/render-wiki.mjs'
 
 /**
- * Reads the reader's page file limit from the extension's constants source, not from `dist`: the package lane rebuilds `dist` while its tests run, so a script test that imports it fails at random (Cycle 0046 row 1160, Cycle 0047 row 105).
- * Called once by the tests of the renderer's page size limit, which hold the renderer's own number equal to it.
- * @returns `WIKI_PAGE_FILE_LIMIT_BYTES` as `extension/src/constants.ts` writes it, or `NaN` when the file no longer writes it as one number.
- * @example await readerPageFileLimit() // => 2097152
+ * Reads one of the reader's file limits from the extension's constants source, not from `dist`: the package lane rebuilds `dist` while its tests run, so a script test that imports it fails at random (Cycle 0046 row 1160, Cycle 0047 row 105).
+ * Called once for each limit by the tests of this file, which hold the publisher's own number equal to it.
+ * @param {string} name - The constant's name.
+ * @returns The number as `extension/src/constants.ts` writes it, or `NaN` when the file no longer writes it as one number.
+ * @example await readerFileLimit('WIKI_PAGE_FILE_LIMIT_BYTES') // => 2097152
  */
-async function readerPageFileLimit() {
+async function readerFileLimit(name) {
   const constants = await readFile(
     new URL('../../src/constants.ts', import.meta.url),
     'utf8',
   )
-  const written = /^export const WIKI_PAGE_FILE_LIMIT_BYTES = ([\d_]+)$/m.exec(
+  const written = new RegExp(`^export const ${name} = ([\\d_]+)$`, 'm').exec(
     constants,
   )?.[1]
   return Number(written?.replaceAll('_', '') ?? Number.NaN)
 }
 
-const WIKI_PAGE_FILE_LIMIT_BYTES = await readerPageFileLimit()
+const WIKI_PAGE_FILE_LIMIT_BYTES = await readerFileLimit(
+  'WIKI_PAGE_FILE_LIMIT_BYTES',
+)
+const WIKI_METADATA_FILE_LIMIT_BYTES = await readerFileLimit(
+  'WIKI_METADATA_FILE_LIMIT_BYTES',
+)
 
 /**
  * Writes the one source of a test project and answers the Wiki manifest of one overview page whose article is a heading and a paragraph of the given number of letters `a`; each letter is one byte of the rendered page.
@@ -366,6 +372,51 @@ test('a page whose text holds CRLF line ends is rendered with LF line ends only'
         preformattedText: 'one\ntwo\nthree\nfour\nfive',
       },
     )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=the learner's Wiki after an update whose pages together hold more than the extension reads of a manifest: no reader would open it and no update could start from it; fails_when=the publisher finishes a manifest or a record above WIKI_METADATA_FILE_LIMIT_BYTES, writes a page of such a Wiki, or its number and the extension's part; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:532); seam=one long field of the manifest stands for the text of many pages
+test('a Wiki whose finished manifest is larger than the reader opens is refused before anything is written, in the preview and in the publish', async () => {
+  // Arrange: a manifest whose one long text alone takes the limit.
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-manifest-limit-')),
+  )
+  try {
+    const outputDirectory = join(root, '.codebook/wiki')
+    const manifest = await overviewOfLetters(root, 3)
+    const { stage } = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory,
+    })
+    manifest.generated.workingTree = 'a'.repeat(WIKI_METADATA_FILE_LIMIT_BYTES)
+    await writeFile(join(stage, 'codebook-wiki.json'), JSON.stringify(manifest))
+    const before = await readdir(stage)
+
+    // Act
+    const refusals = []
+    for (const renderOnly of [true, false])
+      refusals.push(
+        await publishWiki({
+          projectRoot: root,
+          outputDirectory,
+          stageDirectory: stage,
+          renderOnly,
+        }).then(
+          () => 'published',
+          (error) => error.message,
+        ),
+      )
+
+    // Assert
+    assert.equal(WIKI_METADATA_FILE_LIMIT_BYTES, 67_108_864)
+    for (const refusal of refusals)
+      assert.match(
+        refusal,
+        /^The finished codebook-wiki\.json of this Wiki would hold 671\d{5} bytes, more than the 67108864 bytes \(64 MiB\) Codebook reads, so nothing was written\./,
+      )
+    assert.deepEqual(await readdir(stage), before)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
