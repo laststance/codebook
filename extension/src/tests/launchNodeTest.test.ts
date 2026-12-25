@@ -770,14 +770,14 @@ test(
   'a Node test logging faster than its history can be saved fails capture instead of buffering the whole log in memory',
   { timeout: 60_000 },
   async () => {
-    // Arrange: 12 MiB of output while the first durable history write is still pending.
+    // Arrange: 9 MiB of output, more than the 8 MiB history limit, while the first durable history write is still pending. It comes in lines, as a log does: one endless word costs the secret redaction four times as long.
     const workspace = await mkdtemp(
       join(tmpdir(), 'codebook-node-output-flood-'),
     )
     const program = join(workspace, 'runner.cjs')
     await writeFile(
       program,
-      "process.stdout.write('x'.repeat(12 * 1024 * 1024)); process.stdout.write('END'); process.exitCode = 0;\n",
+      "process.stdout.write(('x'.repeat(79) + '\\n').repeat(118_000)); process.stdout.write('END'); process.exitCode = 0;\n",
     )
     const launch = {
       vitestRoot: workspace,
