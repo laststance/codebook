@@ -79,12 +79,12 @@ export class ReplayBottomPanel {
   }
 
   /**
-   * Decides whose the panel is as the editor first shows its view in this window.
-   * @param isBroughtBack - Whether the editor asked for the view as the window came back, not later for a click of the learner. The panel is then the replay's only when a replay had opened it before the reload: a learner who had it open themselves keeps it.
+   * Decides whose the panel is as the editor first shows its view in this window: the replay's only when a replay had opened it before the reload, so a learner who had it open themselves keeps it.
+   * Why no clock tells a reload's panel from a later click of the learner: a busy machine asks for the view many seconds after the reload. The kept claim ends instead with the first run or replay that finds the view hidden ({@link isStillReplays}, {@link reveal}).
    */
-  noteFirstShown(isBroughtBack: boolean): void {
+  noteFirstShown(): void {
     if (this.isRevealing) return
-    this.isRestored = isBroughtBack && this.host.hasKeptClaim()
+    this.isRestored = this.host.hasKeptClaim()
     if (!this.isRestored) this.forget()
   }
 
@@ -108,7 +108,12 @@ export class ReplayBottomPanel {
   async isStillReplays(): Promise<boolean> {
     if (this.isRestored) return this.host.isShown()
     const opened = this.openedHeightPx
-    if (opened === undefined || !this.host.isShown()) return false
+    if (!this.host.isShown()) {
+      // The reload did not bring the panel back: one the learner opens later is theirs.
+      this.host.keepClaim(false)
+      return false
+    }
+    if (opened === undefined) return false
     const now = await this.host.readPaneHeight()
     if (this.openedHeightPx !== opened) return false
     if (

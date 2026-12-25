@@ -164,7 +164,7 @@ test('a replay’s panel that a window reload brings back is still the replay’
 
   // Act
   await show(540)()
-  panel.noteFirstShown(true)
+  panel.noteFirstShown()
 
   // Assert
   assert.equal(await panel.isStillReplays(), true)
@@ -176,7 +176,7 @@ for (const [learner, arrange] of [
     async () => {
       const { panel, show } = panelUnderPane()
       await show(540)()
-      panel.noteFirstShown(true)
+      panel.noteFirstShown()
       return panel
     },
   ],
@@ -188,17 +188,18 @@ for (const [learner, arrange] of [
       await before.panel.isStillReplays()
       const { panel, show } = panelUnderPane(before.kept)
       await show(480)()
-      panel.noteFirstShown(true)
+      panel.noteFirstShown()
       return panel
     },
   ],
   [
-    'opens with a click after the reload',
+    'opens after a run found it hidden',
     async () => {
       const { kept } = await windowWithReplaysPanel()
       const { panel, show } = panelUnderPane(kept)
+      await panel.isStillReplays()
       await show(540)()
-      panel.noteFirstShown(false)
+      panel.noteFirstShown()
       return panel
     },
   ],
@@ -208,7 +209,7 @@ for (const [learner, arrange] of [
       const { kept } = await windowWithReplaysPanel()
       const { panel, show } = panelUnderPane(kept)
       await show(540)()
-      panel.noteFirstShown(true)
+      panel.noteFirstShown()
       panel.yieldRestored()
       return panel
     },

@@ -89,7 +89,6 @@ import {
   REPOSITORY_SOURCE_SCHEME,
   NO_STUDY_ITEM_ID,
   REPOSITORY_BROWSER_PROFILE,
-  RESTORED_VIEW_RESOLVE_MS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_MIN_EDITOR_GROUP_COUNT,
   REPOSITORY_READER_DEBOUNCE_MS,
@@ -17009,9 +17008,10 @@ export class StudyWorkspace {
       const command = await this.chatFocusCommand()
       return command ? [command] : 'unknown'
     }
-    return this.summaryView && !this.summaryView.visible
-      ? [FOCUS_SECONDARY_SIDE_BAR_COMMAND]
-      : 'unknown'
+    // After a window reload the editor has not asked for the summary yet, which it does as soon as it shows it: something else is in front of that bar.
+    return this.summaryView?.visible
+      ? 'unknown'
+      : [FOCUS_SECONDARY_SIDE_BAR_COMMAND]
   }
 
   /**
@@ -25298,7 +25298,6 @@ export class StudyWorkspace {
         { webviewOptions: { retainContextWhenHidden: true } },
       ),
     )
-    const momentsOfferedAtMs = performance.now()
     this.disposables.push(
       vscode.window.registerWebviewViewProvider(
         'codebook.observedMoments',
@@ -25306,11 +25305,7 @@ export class StudyWorkspace {
           resolveWebviewView: async (view) => {
             this.moments = view
             this.momentsReportsKeyboard = false
-            this.replayPanel.noteFirstShown(
-              view.visible &&
-                performance.now() - momentsOfferedAtMs <
-                  RESTORED_VIEW_RESOLVE_MS,
-            )
+            this.replayPanel.noteFirstShown()
             view.webview.options = {
               enableScripts: true,
               localResourceRoots: [],

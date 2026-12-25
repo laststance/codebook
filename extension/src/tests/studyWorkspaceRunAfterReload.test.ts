@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { REPLAY_PANEL_CLAIM_KEY, RESTORED_VIEW_RESOLVE_MS } from '../constants'
+import { REPLAY_PANEL_CLAIM_KEY } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
@@ -80,45 +80,50 @@ test('a run after a replay in a reloaded window puts its output into the empty c
 })
 
 // protects=a replay's bottom panel that the reload brought back takes a third of the window from the run, although nobody opened it in this window (seen natively).
-test('a replay’s bottom panel that the reload brought back closes when a run starts', async () => {
-  // Arrange
-  const { harness, key } = await windowAfterReload()
-  harness.applicationGroupMarkers.set(REPLAY_PANEL_CLAIM_KEY, true)
-  try {
-    await showPanel(harness)
-    const heightAfterReload = harness.bottomPanelHeightPx()
-    await openReplayThenAsk(harness, key)
+for (const isReplayOpenedAgain of [true, false])
+  test(`a replay’s bottom panel that the reload brought back closes when a run starts, ${isReplayOpenedAgain ? 'after the learner opened the replay again' : 'also when no replay was opened since'}`, async () => {
+    // Arrange
+    const { harness, key } = await windowAfterReload()
+    harness.applicationGroupMarkers.set(REPLAY_PANEL_CLAIM_KEY, true)
+    try {
+      await showPanel(harness)
+      const heightAfterReload = harness.bottomPanelHeightPx()
+      if (isReplayOpenedAgain) await openReplayThenAsk(harness, key)
+      else harness.focusChatInSecondarySideBar()
 
-    // Act
-    await harness.reader.makeWayForRun(false)
+      // Act
+      await harness.reader.makeWayForRun(false)
 
-    // Assert
-    assert.equal(heightAfterReload, 260)
-    assert.equal(harness.bottomPanelHeightPx(), 0)
-  } finally {
-    await harness.close()
-  }
-})
+      // Assert
+      assert.equal(heightAfterReload, 260)
+      assert.equal(harness.bottomPanelHeightPx(), 0)
+      // The question came from the chat, which keeps the keyboard.
+      assert.equal(
+        harness.commands.at(
+          harness.commands.lastIndexOf('workbench.action.closePanel') + 1,
+        ),
+        'workbench.action.focusAuxiliaryBar',
+      )
+    } finally {
+      await harness.close()
+    }
+  })
 
-for (const [when, isBroughtBack] of [
-  ['opened before the reload', true],
-  ['opened after the reload', false],
+for (const when of [
+  'opened before the reload',
+  'opened after a run found it closed',
 ] as const)
   // protects=a panel the learner opened closes with the run, or goes on showing the ended replay with its title and its exit code (seen natively).
-  test(`a bottom panel the learner ${when} stays during a run and shows no ended replay`, async (context) => {
+  test(`a bottom panel the learner ${when} stays during a run and shows no ended replay`, async () => {
     // Arrange
     const { harness, key } = await windowAfterReload()
     try {
-      // The learner's click comes long after the editor asked for the views it brings back.
-      const now = performance.now()
-      if (!isBroughtBack)
-        context.mock.method(
-          performance,
-          'now',
-          () => now + RESTORED_VIEW_RESOLVE_MS + 1_000,
-        )
+      if (when === 'opened after a run found it closed') {
+        // The replay's panel was open before the reload, and the editor did not bring it back.
+        harness.applicationGroupMarkers.set(REPLAY_PANEL_CLAIM_KEY, true)
+        await harness.reader.makeWayForRun(false)
+      }
       await showPanel(harness)
-      context.mock.restoreAll()
       await openReplayThenAsk(harness, key)
       const duringReplay = harness.playbackPanelMessages.at(-1)
 
