@@ -5,9 +5,15 @@ import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 
 const TERMINAL_READY_TIMEOUT_MS = 8_000
 
-/** Minimal native editor API needed by {@link RunOutputTerminal} and {@link NodeTestOutputTerminal}. */
+/** Minimal native editor API needed by {@link RunOutputTerminal} and {@link NodeTestOutputTerminal}; the window's focus is absent in plain-Node tests, where a refused output column is not asked for again. */
 export type OutputTerminalEditor = Pick<typeof vscode, 'EventEmitter'> & {
-  window: Pick<typeof vscode.window, 'createTerminal'>
+  window: Pick<typeof vscode.window, 'createTerminal'> &
+    Partial<
+      Pick<
+        typeof vscode.window,
+        'state' | 'onDidChangeWindowState' | 'tabGroups'
+      >
+    >
 }
 
 /**

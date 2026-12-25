@@ -1052,6 +1052,7 @@ export function activate(
         openArticle: (selection) => repository().open(selection),
         repositoryWikiOpen: () => Boolean(repositoryReader?.panelOpen()),
         repositoryWikiActive: () => Boolean(repositoryReader?.panelActive()),
+        closesLeftoversAtStart: true,
       },
       [...unsavedStudies],
     )

@@ -6463,6 +6463,8 @@ export async function workspaceHarness(
         front.viewType.endsWith('codebook.repositoryWiki')
       )
     },
+    // The extension's activation asks for it; a test sets it before `createReader` to model the start of a window.
+    closesLeftoversAtStart: false,
   }
   /**
    * Gives a value the way the editor's `Memento` keeps it: as JSON, so a Date becomes its text, a Map becomes an empty object and a function disappears, where `structuredClone` would keep them.

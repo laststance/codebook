@@ -1310,6 +1310,16 @@ export const STUDY_LAYOUT_STABLE_MISMATCH_MS = 750
 export const EDITOR_GROUP_MINIMUM_HEIGHT_PX = 70
 /** The width VS Code and Cursor give an editor group at least (their `DEFAULT_EDITOR_MIN_DIMENSIONS`, 220 × 70 px). Used by {@link hasGroupAtMinimumSize} and {@link spaceGroupsAtOneSize} to keep horizontal splits from collapsing a neighbour on activation. */
 export const EDITOR_GROUP_MINIMUM_WIDTH_PX = 220
+/** How long a run waits after its window has the focus before it asks again for the output column the editor refused ({@link ProcessOutputTerminalSlot}): the focus the learner's click gives settles first. */
+export const RUN_OUTPUT_RETRY_DELAY_MS = 500
+/** How many refusals of a run's output column, each in a window that had the focus, make {@link ProcessOutputTerminalSlot} show the output without a reserved column. */
+export const RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT = 2
+/** How much of a run's output {@link OutputBacklog} keeps while no terminal shows it; the terminal says when the beginning was left out. */
+export const RUN_OUTPUT_BACKLOG_MAX_CHARS = 200_000
+/** How long the editor's tabs and groups must stay as they are before {@link StudyWorkspace} writes the record of its own groups at the new grid: a run's start and a replay's entry change them several times within a second and write the record themselves. */
+export const GRID_RECORD_SETTLE_MS = 1_500
+/** The most two editor columns may differ in width for the editor to treat them as evenly spaced and space them evenly again when one comes or goes (`areViewsDistributed`, VS Code 1.151.1); read by {@link columnsWithoutFirst}. */
+export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
 /**
  * The tab input classes of editors besides `TabInputText` and `TabInputWebview`, by the names under which both editors' extension hosts export them on `vscode` (a diff, a custom editor, a notebook and its diff, a terminal in the editor area); a host that exports one of them not is asked for it in vain and skips it. A group that holds such a tab belongs to a part with editors, not to a chat part (Cycle 0046 row 689).
  * Each name must be an export of the editor's API types (`@types/vscode`), so a misspelled name fails the type check instead of being skipped as a missing export (Cycle 0046 T7). The import of those types is erased from the emitted module, which is also loaded where the editor's API does not exist.

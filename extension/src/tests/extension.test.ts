@@ -339,6 +339,61 @@ test('the retired Select Presentation command is neither contributed to the Comm
   }
 })
 
+// protects=the empty column of an earlier window stays after an editor restart because nothing asks the reader to close it; fails_when=activation makes its reader without `closesLeftoversAtStart`; no_claim=the close itself (studyWorkspaceLeftoverAtStart.test.ts)
+test('activation asks its Study reader to close the empty columns an earlier window left', async () => {
+  // Arrange
+  const projectRoot = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-leftovers-at-start-')),
+  )
+  const asked: unknown[] = []
+  const boundary = await loadModule<typeof ExtensionModule>(
+    resolve(__dirname, '../extension.js'),
+    {
+      vscode: {
+        commands: {
+          registerCommand: () => ({ dispose(): void {} }),
+        },
+        workspace: {
+          getConfiguration: () => ({ get: () => '.codebook/wiki' }),
+          onDidChangeWorkspaceFolders: () => ({ dispose(): void {} }),
+        },
+      },
+      './environment': { requireWorkspace: () => projectRoot },
+      './repositoryReader': {
+        RepositoryReader: class {
+          async dispose(): Promise<void> {}
+        },
+      },
+      './studyWorkspace': {
+        StudyWorkspace: class {
+          constructor(
+            _context: unknown,
+            controls: { closesLeftoversAtStart?: boolean },
+          ) {
+            asked.push(controls.closesLeftoversAtStart)
+          }
+          async dispose(): Promise<void> {}
+        },
+      },
+    },
+  )
+  try {
+    // Act
+    boundary.activate({
+      extensionPath: resolve(__dirname, '../..'),
+      globalStorageUri: { fsPath: projectRoot },
+      subscriptions: [],
+      workspaceState: { get: () => undefined, update: async () => {} },
+    })
+
+    // Assert
+    assert.deepEqual(asked, [true])
+  } finally {
+    await boundary.deactivate()
+    await removeTestFolder(projectRoot)
+  }
+})
+
 // Value: protects=? in Codebook's three native views, their title-bar ? control and the Command Palette entry reaching the Keyboard shortcuts list; fails_when=activation no longer registers `codebook.showKeyboardShortcuts`, so all three routes end in "command not found" while the manifest still offers them; why_new=Cycle 0108 hosted review (the native checks proved it, no unit test did); seam=vscode.commands.registerCommand stub
 test('activation registers Keyboard shortcuts, so ? in the views, the title control and the Command Palette entry open the list', async () => {
   // Arrange

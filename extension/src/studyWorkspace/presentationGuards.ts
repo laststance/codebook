@@ -1761,6 +1761,7 @@ export class PresentationGuards {
    */
   private noteSessionWentOn(sessionId: string): void {
     this.host.sessionsWentOnAtMs.set(sessionId, performance.now())
+    this.host.confirmStopPreviews()
     this.doubtStopOf(sessionId)
     // A session that goes on ends its stop, so its next stop gets a keyboard hand-over of its own.
     this.host.stopHandOver.disarm(sessionId)
@@ -1773,6 +1774,9 @@ export class PresentationGuards {
    * @example onWillStopSession: () => this.forgetSession(session.id)
    */
   private forgetSession(sessionId: string): void {
+    // Asked before the ledger forgets the session.
+    this.host.confirmStopPreviews()
+    this.host.forgetTabsAtStop(sessionId)
     this.host.followedSessions.delete(sessionId)
     this.host.announcedStops.delete(sessionId)
     this.storedStops.forget(sessionId)
@@ -1801,6 +1805,7 @@ export class PresentationGuards {
     })
     // Before the editor opens the stop's file: a kept Application pane in front can be covered by it (Cycle 0134 D22).
     this.host.noteApplicationFrontAtStop(sessionId)
+    this.host.noteTabsAtStop(sessionId)
     if (this.isLearnersStopFromEditor(stop.reason))
       this.host.keyboardOutsideEditors = undefined
     // The stop waits for the keyboard hand-over, which the editor's report of its frame resolves; a stop whose adapter asked to keep the focus never does.
@@ -1901,8 +1906,10 @@ export class PresentationGuards {
     this.host.learnerChoseEditorAtFrame = false
     this.previewTabOfFrame = this.previewTabInFront()
     // The first frame of a session that stopped behind the kept view counts even when the editor shows it late (no stop came with it).
-    if (isStackFrameItem(item))
+    if (isStackFrameItem(item)) {
       this.host.noteStopFileCoveringApplication(item.session)
+      this.host.noteStopPreview(item.session)
+    }
     if (this.host.frameCameWithStop) this.judgeKeyboardAtPauseBegin()
     else if (isStackFrameItem(item)) this.host.leavePauseToLearner()
     else this.judgeKeyboardAtPauseEnd()

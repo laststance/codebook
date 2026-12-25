@@ -63,6 +63,7 @@ import {
   NODE_HISTORY_TRANSITION_BOUND_MS,
   PANE_TOOK_CHOSEN_EDITOR_FOCUS_MESSAGE,
   EDITOR_FOCUS_PASS_DELAY_MS,
+  GRID_RECORD_SETTLE_MS,
   STOP_OWN_FOCUS_BOUND_MS,
   PAUSED_SOURCE_MOVE_ATTEMPTS,
   PRESENTATION_FOCUS_COMMAND_PROBE_MS,
@@ -280,6 +281,7 @@ import {
   type ReplayOpenDiagnosticIdentity,
 } from './studyWorkspace/replayOpening'
 import { createReplayOpeningHost } from './studyWorkspace/replayOpeningHost'
+import { RunStopPreviews } from './studyWorkspace/runStopPreviews'
 import {
   NO_SOURCE_SHOW_ECHO,
   SourceShowEcho,
@@ -328,6 +330,8 @@ import { capturedSourceDeclaredPath } from './utils/capturedSourceDeclaredPath'
 import { capturedSourceUriPath } from './utils/capturedSourceUriPath'
 import { captureStudy, type CapturedStudyRaw } from './utils/captureStudy'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { columnsAfterChange } from './utils/columnsAfterChange'
+import { columnsWithoutFirst } from './utils/columnsWithoutFirst'
 import {
   commitStudyCheckpoint,
   PreservedCheckpointPairError,
@@ -829,6 +833,10 @@ interface OutputTerminalRetirementState {
   unlockRetryScheduled?: boolean
   /** Whether a single delayed tab/group close retirement listener pair is currently scheduled for this column. */
   delayedRetireScheduled?: boolean
+  /** The main editor's grid before this column was added beside two or more columns, whose widths come back once it is gone ({@link StudyWorkspace.giveColumnsOfBeforeOutputBack}). */
+  readonly layoutBefore?: unknown
+  /** The grid with this column in it, once the column was complete ({@link StudyWorkspace.noteOutputColumn}). */
+  layoutWithColumn?: unknown
 }
 
 /** Mutable ownership record tracked across output-terminal finalization inside and outside the layout queue. */
@@ -864,6 +872,8 @@ interface OutputTerminalRetirementResult {
   restoreFocus?: ReturnType<StudyWorkspace['createPreparationFocusRestore']>
   keepTracking: boolean
 }
+/** An earlier window's record, or what is left of it after a close: its layout is then the editor's own answer. */
+type RecordedGrid = Omit<RecordedStudyGroups, 'layout'> & { layout: unknown }
 type WorkspaceContext = Pick<
   vscode.ExtensionContext,
   'extensionPath' | 'subscriptions'
@@ -1481,6 +1491,14 @@ export class StudyWorkspace {
   private readonly sessionsWentOnAtMs = new Map<string, number>()
   /** The debug sessions that started while this reader existed and have not ended, whose adapter's messages it therefore sees ({@link followStopsOf}); {@link forgetSession} takes a session out when it ends. A session that started before the reader has none to tell a stop from a selected frame. */
   private readonly followedSessions = new Set<string>()
+  /** Waits for the groups to settle before the record follows them ({@link scheduleRecordOfGrid}). */
+  private recordOfGridTimer?: NodeJS.Timeout
+  /** The preview tabs the editor's debugger opened for the stops of Codebook's runs; {@link closeRunPreviewColumn} takes away the column they stand in alone once a replay shows. */
+  private readonly runStopPreviews = new RunStopPreviews(
+    (tab) =>
+      tab.input instanceof vscode.TabInputText ? tab.input.uri : undefined,
+    (group) => this.editorGroupIdentities.get(group),
+  )
   /** Whether the stack frame the editor reports now came with a stop of the debugger, which can open the paused file with the keyboard when its focus preference is enabled; `false` for a frame the learner selected in the Call Stack view and for one the editor brought to the front later by itself, whose file the editor opens without the keyboard, and while no frame is reported. Set by {@link judgeKeyboardAtStackItemChange}. */
   private frameCameWithStop = false
   /** Whether the learner gave a sign of working in the active text editor since the editor reported a frame whose file it opened without the keyboard ({@link noteLearnersSignAtFrame}): a pane or the captured source that covers that editor then takes the keyboard as at a stop. `false` at every new stack item ({@link judgeKeyboardAtStackItemChange}). */
@@ -1579,8 +1597,12 @@ export class StudyWorkspace {
   /** Keeps a newly confirmed layout and lets the Application group record follow it ({@link recordStudyGroups}, finding 599); every arrangement, Return, Restore and reentry that confirms a layout writes it here. */
   private set layoutReceipt(receipt: StudyWorkspace['confirmedLayoutReceipt']) {
     this.confirmedLayoutReceipt = receipt
+    // A dropped receipt leaves the widths standing: the column change that dropped it still asks who chose them.
+    if (receipt) this.confirmedColumns = JSON.parse(receipt.signature)
     this.recordStudyGroups()
   }
+  /** The main layout Codebook confirmed last, kept when {@link layoutReceipt} is dropped and until {@link close}; {@link shareColumnsAfterChange} tells by it whether the learner sized the columns since. */
+  private confirmedColumns: unknown
   private readonly presentationReceipts = new PresentationReceipts(
     createPresentationReceiptsHost(this),
   )
@@ -1629,6 +1651,8 @@ export class StudyWorkspace {
   private readonly unlockedReusedApplicationGroups = new Set<symbol>()
   /** Tracked identities of groups proven to belong to the main editor part so output-terminal grid measurement never borrows a floating editor window even beside a Chat group. */
   private readonly knownMainEditorGroupIdentities = new Set<symbol>()
+  /** The earlier window's proven leftover that was the main editor's only group and so stayed, empty and locked ({@link retireProvenLeftoverGroup}); a run's output takes it ({@link placeOutputColumn}). */
+  private loneLeftover?: symbol
   /** Empty right-hand stop-destination groups created by `createOutputTerminalStopDestination` whose main-editor membership transfers to their fresh replacement identity when Cursor replaces wrappers on first file open. */
   private readonly outputTerminalStopDestinationIdentities = new Set<symbol>()
   /** Borrowed Column-2+ text editor focused during main-editor grid measurement beside an owned Column-1 output terminal so `retainForeignTabFocus` recognizes it across column shifts and returns keyboard focus to Cursor Agent chat. */
@@ -1853,6 +1877,8 @@ export class StudyWorkspace {
       repositoryWikiOpen?(): boolean
       /** Tells whether the Wiki reader's panel is the active editor; a Wiki tab the editor names while its panel is not active stands under another editor part's chat input (row 680). */
       repositoryWikiActive?(): boolean
+      /** `true` for the reader the extension's activation makes: it closes the empty groups an earlier window left as it is made ({@link retireLeftoversAtStart}). */
+      closesLeftoversAtStart?: boolean
     },
     /** The archives the reader this one replaces could not save ({@link releaseUnsavedStudies}); this reader shows "History not saved: …" for those of its library and writes them at Retry storage / refresh. */
     handedOverArchives: readonly UnsavedStudyArchive[] = [],
@@ -1864,6 +1890,7 @@ export class StudyWorkspace {
     this.installReaders()
     // Activation constructs the reader before this host creates any pane, so every Codebook pane in the window now is an earlier host's.
     this.rememberInheritedPanes()
+    void this.retireLeftoversAtStart()
   }
 
   /** Forwards to {@link PresentationReceipts.studyLayout}, where this member's body moved (Cycle 0094 task 13). */
@@ -7018,7 +7045,7 @@ export class StudyWorkspace {
       this.installReaders()
       // A first entry that is refused before anything was arranged closes the Application pane it created.
       let createsApp = firstOpen && !this.app
-      if (this.liveComposition || this.summaryComposition)
+      if (this.liveComposition || this.summaryComposition) {
         await this.prepareApplicationGroup(
           signal,
           retiredContextGroup,
@@ -7036,7 +7063,8 @@ export class StudyWorkspace {
           forAgent,
           this.entryPlacesSourceDestination(forAgent, origin),
         )
-      else createsApp = await this.createEntryApplication(signal, firstOpen)
+        await this.closeRunPreviewColumn(signal)
+      } else createsApp = await this.createEntryApplication(signal, firstOpen)
       if (createsApp) unarrangedApp = this.app
       await this.settleInitialApp(signal, lifetime)
       // A learner move after failed entry releases our unfinished placement, even when the same app panel survives.
@@ -7449,6 +7477,105 @@ export class StudyWorkspace {
       signal?.throwIfAborted()
     }
     return waited
+  }
+
+  /**
+   * Closes the column in which only files stand that the debugger opened for the last run's stops, once a replay's Application has its group; called by {@link open}.
+   * Why: the recorded source stands in the column beside the Application, so a live file in a third column showed the same source twice, each in a third of the window (Cycle 0195's `cursor-bash-replay.png`).
+   * A file the learner opened, kept, pinned or edited ends that ({@link RunStopPreviews}), and so do a column that was there before the stop, another tab in it, a session still paused in it, a live composition, and an editor that keeps emptied groups.
+   * @param signal - The entry's cancellation.
+   * @throws When the entry was cancelled or superseded, or the main editor cannot be measured; an editor's refusal of the close is told on the layout line.
+   * @example await this.closeRunPreviewColumn(signal) // Application | Captured-dw | dw becomes Application | Captured-dw
+   */
+  private async closeRunPreviewColumn(
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    if (!this.summaryComposition || !this.runPreviewColumn()) return
+    await this.withLayout(signal, async (_lifetime, assertCurrent) => {
+      const grid = await this.readMainEditorGrid(signal, assertCurrent)
+      assertCurrent()
+      // Read again after the wait: the learner may have worked in the file meanwhile.
+      const column = this.runPreviewColumn(),
+        identity = column && this.editorGroupIdentities.get(column),
+        owned = this.applicationGroup
+      if (!column || !identity || !owned || !grid.groups.includes(column))
+        return
+      await this.whilePlacing(async () => {
+        await this.closeGroupAsIssuedRemoval(column, identity, {
+          refusal:
+            'The editor kept the column of the last run’s stopped file open.',
+          pending: 'removal of the column of the last run’s stopped file',
+        }).catch((error: unknown) => this.report('layout', error))
+        assertCurrent()
+        if (this.findTabGroupByIdentity(identity)) return
+        const layout = await this.executeEditorCommand<unknown>(
+          'vscode.getEditorLayout',
+        )
+        assertCurrent()
+        this.rememberApplicationGroup(
+          owned.identity,
+          await this.shareColumnsAfterChange(
+            grid.layout,
+            layout,
+            assertCurrent,
+          ),
+          grid.groups.length - 1,
+        )
+      })
+    })
+  }
+
+  /**
+   * Finds the main editor's column, behind the Application's and the recorded source's, that the editor added for a run's stop and whose tabs are all such stops' files nobody took over; asked by {@link closeRunPreviewColumn}.
+   * @returns The group; `undefined` without one, without an Application in its own group, and while the editor keeps emptied groups.
+   * @example this.runPreviewColumn()?.viewColumn // => 3
+   */
+  private runPreviewColumn(): vscode.TabGroup | undefined {
+    const mainGroups = this.liveOwnedApplicationGroup()?.count ?? 0
+    if (!this.closesEmptyEditorGroups()) return undefined
+    return vscode.window.tabGroups.all.find(
+      (group) =>
+        group.viewColumn >
+          STUDY_PRESENTATIONS['study-workspace'].sourceColumn &&
+        group.viewColumn <= mainGroups &&
+        this.runStopPreviews.isRunColumn(group) &&
+        !group.tabs.some((tab) => this.isPausedIn(tab)),
+    )
+  }
+
+  /** Says whether a debug session is still paused in a tab's file; asked by {@link runPreviewColumn}. @example this.isPausedIn(dwTab) // => false once the run went on or ended */
+  private isPausedIn(tab: vscode.Tab): boolean {
+    const { input } = tab
+    return (
+      input instanceof vscode.TabInputText &&
+      [...this.followedSessions].some((sessionId) =>
+        this.stopHandOver.showsPausedFileOf(sessionId, input.uri),
+      )
+    )
+  }
+
+  /**
+   * Closes a group and its tabs as Codebook's own change, so the groups behind it keep their identities ({@link issuedApplicationColumnShift}); called by {@link closeRunPreviewColumn} and {@link closeNonSoleEmptyOutputTerminalGroup}.
+   * @param group - The group; its tabs have nothing to save.
+   * @param identity - Its identity.
+   * @param reason - What a refusal and an unreported removal say ({@link closeKnownNativeGroup}).
+   * @throws When the editor refuses the close or never reports it.
+   * @example await this.closeGroupAsIssuedRemoval(column, identity, { refusal: 'The editor kept the column open.', pending: 'column removal' })
+   */
+  private async closeGroupAsIssuedRemoval(
+    group: vscode.TabGroup,
+    identity: symbol,
+    reason: Parameters<StudyWorkspace['closeKnownNativeGroup']>[2],
+  ): Promise<void> {
+    const previous = this.applicationGroupChange
+    const removal = { kind: 'remove' as const, identity }
+    this.applicationGroupChange = removal
+    try {
+      await this.closeKnownNativeGroup(group, identity, reason)
+    } finally {
+      if (this.applicationGroupChange === removal)
+        this.applicationGroupChange = previous
+    }
   }
 
   /**
@@ -8764,6 +8891,7 @@ export class StudyWorkspace {
       this.citationKey = undefined
       for (const watcher of this.citationWatchers.splice(0)) watcher.dispose()
       this.layoutReceipt = undefined
+      this.confirmedColumns = undefined
       this.enlargedLayoutReceipt = undefined
       this.repositoryLayoutOrigin = undefined
       this.repositoryLayoutRestored = undefined
@@ -9185,6 +9313,42 @@ export class StudyWorkspace {
       this.declaredRunStopFiles().has(canonicalFsPath(covering.uri.fsPath))
     )
       this.leftoverStopTabUris.add(covering.uri.toString())
+  }
+
+  /**
+   * Keeps which files were open when a debug session's stop was read, before the editor opens the stop's file ({@link RunStopPreviews.noteStop}); called by the stop tracker ({@link PresentationGuards}) for every `stopped` event.
+   * @param sessionId - The session that stopped.
+   * @example this.noteTabsAtStop('bash-run')
+   */
+  private noteTabsAtStop(sessionId: string): void {
+    this.runStopPreviews.noteStop(sessionId, vscode.window.tabGroups.all)
+  }
+
+  /**
+   * Notes the preview the editor's debugger opened for a stop ({@link RunStopPreviews.noteFrame}), so a replay opened after the run can take away its column ({@link closeRunPreviewColumn}); called by the stop tracker ({@link PresentationGuards}) when the editor reports a frame, which it does after it opened the file.
+   * @param stoppedSession - The session whose frame the editor reported.
+   * @example this.noteStopPreview(stoppedSession) // scripts/dw, open nowhere before the stop
+   */
+  private noteStopPreview(
+    stoppedSession: Pick<vscode.DebugSession, 'id'>,
+  ): void {
+    this.runStopPreviews.noteFrame(
+      stoppedSession.id,
+      vscode.window.tabGroups.all,
+      (uri) => this.stopHandOver.showsPausedFileOf(stoppedSession.id, uri),
+    )
+  }
+
+  /** Lets the noted previews take the stop ledger's verdict while it has one ({@link RunStopPreviews.confirm}); called at every tab change, when a session goes on and when it ends. @example this.confirmStopPreviews() */
+  private confirmStopPreviews(): void {
+    this.runStopPreviews.confirm((sessionId) =>
+      codebookStopLedger.isCodebookCausedStop(sessionId),
+    )
+  }
+
+  /** Drops what {@link noteTabsAtStop} kept for a debug session that ended; called by the stop tracker ({@link PresentationGuards}). @param sessionId - The session. @example this.forgetTabsAtStop('bash-run') */
+  private forgetTabsAtStop(sessionId: string): void {
+    this.runStopPreviews.forgetSession(sessionId)
   }
 
   /**
@@ -9881,7 +10045,21 @@ export class StudyWorkspace {
     await this.releaseApplicationGroup().catch((error: unknown) =>
       this.report('layout', error),
     )
+    await this.giveColumnsOfBeforeRunBack()
     if (heldKeyboard) await this.settleKeyboardAfterRunClosedPane()
+  }
+
+  /**
+   * Gives the learner's columns the widths they had before a run placed its Application, once that run ended without an open Study; called by {@link closeApplicationPaneOfEndedRun}, as {@link close} does for a Study ({@link giveLayoutOfBeforeOpenBack}).
+   * A run or a Study that began meanwhile owns the layout, and its own end gives it back.
+   * @example await this.giveColumnsOfBeforeRunBack() // 1080 | 220 becomes 900 | 400
+   */
+  private async giveColumnsOfBeforeRunBack(): Promise<void> {
+    await this.withRetirementQueue(async () => {
+      if (this.opened || this.app || this.applicationPreparations.size) return
+      this.confirmedColumns = undefined
+      await this.giveLayoutOfBeforeOpenBack()
+    }).catch(() => undefined)
   }
 
   /**
@@ -15714,13 +15892,18 @@ export class StudyWorkspace {
     let grid = await this.readMainEditorGrid(signal, assertCurrent)
     assertCurrent()
     grid.assertUnchanged()
+    const measuredLayout = grid.layout
     // A cancelled source copy can leave the new App alive; finish only that retained preparation on explicit retry.
     if (await this.retireSourceDerivedGroup(grid.groups, assertCurrent)) {
       grid = await this.readMainEditorGrid(signal, assertCurrent)
       assertCurrent()
       grid.assertUnchanged()
     }
-    this.rememberRetainedApplication(owned, retained, grid)
+    // The closed Study pane's width went to the source alone.
+    const layout = await this.whilePlacing(() =>
+      this.shareColumnsAfterChange(measuredLayout, grid.layout, assertCurrent),
+    )
+    this.rememberRetainedApplication(owned, retained, { ...grid, layout })
     return {
       panel: retained,
       restoreFocus: await this.prepareRetainedStopFileDestination(
@@ -16088,7 +16271,11 @@ export class StudyWorkspace {
       this.rememberPreparedApplication(
         appResult.panel,
         terminalGroup.identity,
-        destination.layout,
+        await this.shareColumnsAfterChange(
+          grid.layout,
+          destination.layout,
+          assertCurrent,
+        ),
         destination.count,
       )
       this.rememberApplicationGroupMarker(terminalGroup.identity)
@@ -16159,21 +16346,53 @@ export class StudyWorkspace {
   ): Promise<OutputTerminalPlacement> {
     // An unfocused window is refused at once, also while another arrangement holds the queue.
     this.assertFocusedForOutputTerminal()
+    // The earlier window's empty columns go before the new one comes: beside them it would be the third or the fourth.
+    const leftovers = await this.retireLeftoversBeforeOutput(signal)
     const turn = createKeptTurn()
     signal?.addEventListener('abort', turn.end, { once: true })
-    return new Promise((resolve, reject) => {
+    const reserved = new Promise<OutputTerminalPlacement>((resolve, reject) => {
       this.withLayout(signal, async (lifetime, assertCurrent) => {
         resolve(
-          await this.reserveOutputTerminalPlace(turn, signal, {
-            lifetime,
-            assertCurrent,
-          }),
+          await this.reserveOutputTerminalPlace(
+            turn,
+            signal,
+            { lifetime, assertCurrent },
+            leftovers,
+          ),
         )
         await turn.keep(assertCurrent, PRESENTATION_READY_TIMEOUT_MS)
       })
         .catch(reject)
         .finally(() => signal?.removeEventListener('abort', turn.end))
     })
+    return reserved.catch(async (error: unknown) => {
+      // Without a place no finalization gives the keyboard back that closing the leftovers took.
+      await leftovers
+        .chatReturn?.(true, undefined, 'leftoverProof')
+        .catch(() => false)
+      throw error
+    })
+  }
+
+  /**
+   * Retires the earlier window's proven leftover groups before a run's output column is placed ({@link retireLeftoversBeforePreparation}); called by {@link prepareOutputTerminalPlace}.
+   * Why: a restart restores no pane, so the Application's locked column stays empty; the output then stood beside it, and the stopped source in a third column (Cycle 0195's Cursor stills).
+   * An editor that refuses the close is told on the layout line and ends nothing: the run goes on beside the empty column.
+   * @param signal - Cancellation of the reservation.
+   * @returns What {@link retireLeftoversBeforePreparation} answers.
+   * @throws The signal's reason when the run was cancelled.
+   * @example const { proofKeptKeyboard, chatReturn } = await this.retireLeftoversBeforeOutput(signal)
+   */
+  private async retireLeftoversBeforeOutput(
+    signal: AbortSignal | undefined,
+  ): ReturnType<StudyWorkspace['retireLeftoversBeforePreparation']> {
+    try {
+      return await this.retireLeftoversBeforePreparation(signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      this.report('layout', error)
+      return { proofKeptKeyboard: false, chatReturn: undefined }
+    }
   }
 
   /** Refuses a reservation of {@link prepareOutputTerminalPlace} while another window has the focus. @throws The sentence that names the window to focus. @example this.assertFocusedForOutputTerminal() */
@@ -16190,6 +16409,7 @@ export class StudyWorkspace {
    * @param turn - The reservation's kept turn, in which the place is completed.
    * @param signal - Cancellation of the reservation.
    * @param queued - The turn's reader lifetime, and the check that rejects once a newer navigation owns the layout.
+   * @param leftovers - What {@link retireLeftoversBeforeOutput} did to the keyboard: the return it owes, or that the main editor keeps it.
    * @returns The reserved place.
    * @throws When the work window is unfocused or left-group creation fails.
    * @example const placement = await this.reserveOutputTerminalPlace(turn, signal, { lifetime, assertCurrent })
@@ -16198,6 +16418,9 @@ export class StudyWorkspace {
     turn: KeptTurn,
     signal: AbortSignal | undefined,
     queued: { lifetime: number; assertCurrent: () => void },
+    leftovers: Awaited<
+      ReturnType<StudyWorkspace['retireLeftoversBeforeOutput']>
+    >,
   ): Promise<OutputTerminalPlacement> {
     const { assertCurrent } = queued
     this.assertFocusedForOutputTerminal()
@@ -16205,7 +16428,7 @@ export class StudyWorkspace {
     const returnFocus = this.captureApplicationPreparationReturn(
       undefined,
       undefined,
-      undefined,
+      leftovers.chatReturn,
     )
     const claimTookKeyboard = await this.claimStudyApplicationGroup(
       signal,
@@ -16226,10 +16449,9 @@ export class StudyWorkspace {
     const onlyEditorPart = !this.hasSeparateOutputTerminalEditorPart(
       grid.groups.length,
     )
-    const originals = this.snapshotTabGroupOrigins()
-    const allocated = await this.allocateOutputTerminalGroup(
-      grid.groups.length,
-      originals,
+    const allocated = await this.placeOutputColumn(
+      grid,
+      onlyEditorPart,
       signal,
       assertCurrent,
     )
@@ -16238,9 +16460,10 @@ export class StudyWorkspace {
       reused: false,
       openedWithMultipleGroups: vscode.window.tabGroups.all.length > 1,
       onlyEditorPart,
-      mainGroupCount:
-        grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
-      sourceFocusTookKeyboard: allocated.sourceFocusTookKeyboard,
+      mainGroupCount: allocated.mainGroupCount,
+      layoutBefore: allocated.layoutBefore,
+      sourceFocusTookKeyboard:
+        allocated.tookKeyboard || leftovers.proofKeptKeyboard,
       returnFocus,
       priorTerminalCounts: new Map<string, number>(),
       expectedTerminalLabel: undefined as string | undefined,
@@ -16255,6 +16478,95 @@ export class StudyWorkspace {
       turn,
       vscode.ViewColumn.One,
       state,
+    )
+  }
+
+  /**
+   * Gives a run's output its column at the left: the earlier window's lone leftover ({@link loneLeftover}), or a new group beside the main editor's others; called by {@link reserveOutputTerminalPlace} for a run that takes no open Application's group.
+   * The lone leftover is used where it stands, because no close removes a window's only group: beside a new column it would stay empty and locked, and VS Code would open the stopped source in a third one.
+   * @param grid - The main editor as {@link readMainEditorGrid} just measured it.
+   * @param onlyEditorPart - Whether the main editor is the only editor part.
+   * @param signal - Cancellation of the reservation.
+   * @param assertCurrent - The queue's check that the reservation is still current.
+   * @returns The unlocked group, the main editor's group count with it, whether the keyboard was taken, and the grid of before where its widths are owed back.
+   * @throws What {@link allocateOutputTerminalGroup} and the unlock throw.
+   * @example const { identity, mainGroupCount } = await this.placeOutputColumn(grid, true, signal, assertCurrent) // => a new group, 2
+   */
+  private async placeOutputColumn(
+    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    onlyEditorPart: boolean,
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<{
+    identity: symbol
+    mainGroupCount: number
+    tookKeyboard: boolean
+    layoutBefore?: unknown
+  }> {
+    const leftover = this.loneLeftoverOf(grid.groups)
+    if (leftover) {
+      const tookKeyboard = await this.whilePlacing(() =>
+        this.unlockGroupWithRollback(
+          leftover,
+          false,
+          signal,
+          assertCurrent,
+          !onlyEditorPart,
+        ),
+      )
+      this.loneLeftover = undefined
+      this.ownedOutputTerminalGroups.set(leftover, undefined)
+      return { identity: leftover, mainGroupCount: 1, tookKeyboard }
+    }
+    const allocated = await this.allocateOutputTerminalGroup(
+      grid.groups.length,
+      this.snapshotTabGroupOrigins(),
+      signal,
+      assertCurrent,
+    )
+    const placed = {
+      identity: allocated.identity,
+      mainGroupCount:
+        grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
+      tookKeyboard: allocated.sourceFocusTookKeyboard,
+    }
+    // One group gave the new one half of its width, and gets it back by itself.
+    if (grid.groups.length < 2) return placed
+    await this.shareColumnsWithOutput(grid.layout, assertCurrent)
+    return { ...placed, layoutBefore: grid.layout }
+  }
+
+  /**
+   * Finds the earlier window's leftover that {@link retireProvenLeftoverGroup} kept because it is the main editor's only group; asked by {@link placeOutputColumn}.
+   * @param groups - The main editor's groups now.
+   * @returns That group's identity while it is still the only one and empty; `undefined` otherwise.
+   * @example this.loneLeftoverOf(grid.groups) // => undefined once the learner opened a file in it
+   */
+  private loneLeftoverOf(
+    groups: readonly vscode.TabGroup[],
+  ): symbol | undefined {
+    const [group, ...others] = groups
+    if (!group || others.length || group.tabs.length) return undefined
+    const identity = this.editorGroupIdentities.get(group)
+    return identity === this.loneLeftover ? identity : undefined
+  }
+
+  /**
+   * Shares the widths of a grid Codebook arranged with the output column that just came beside it; called by {@link placeOutputColumn}. A grid Codebook never arranged is the learner's, whose columns keep what the editor gave them.
+   * @param before - The grid before the column.
+   * @param assertCurrent - The queue's check that the reservation is still current.
+   * @throws What `assertCurrent` throws.
+   * @example await this.shareColumnsWithOutput(grid.layout, assertCurrent) // 227 | 455 | 398 | 220 becomes 325 each
+   */
+  private async shareColumnsWithOutput(
+    before: unknown,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (!this.confirmedColumns) return
+    const after = await this.readEditorLayout()
+    assertCurrent()
+    await this.whilePlacing(() =>
+      this.shareColumnsAfterChange(before, after, assertCurrent),
     )
   }
 
@@ -17706,6 +18018,7 @@ export class StudyWorkspace {
         signal,
         assertCurrent,
       )
+      await this.noteOutputColumn(state, assertCurrent)
       state.finalized = true
       const assertPlaced = this.retainPresentationPlacement(
         'finalizeOutputTerminalGroup/assertPlaced',
@@ -17722,6 +18035,190 @@ export class StudyWorkspace {
     } finally {
       endPlacing()
     }
+  }
+
+  /**
+   * Keeps the grid a run's own output column stands in, and records the column for the next window as an Application's is ({@link recordStudyGroups}): the editor restores no output terminal after a restart, only the column, empty and locked; called by {@link finalizeOutputTerminalInLayout} once the column and the group for stop files stand.
+   * @param state - The reservation; one that shares the Application's group is left alone, whose group has its own record.
+   * @param assertCurrent - The queue's check that the reservation is still current.
+   * @throws What `assertCurrent` throws.
+   * @example await this.noteOutputColumn(state, assertCurrent) // records { version: 1, column: 1, groupCount: 2, … }
+   */
+  private async noteOutputColumn(
+    state: OutputTerminalFinalizationState,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (state.reused) return
+    const layout = await this.readEditorLayout()
+    assertCurrent()
+    const groupCount = editorLayoutGroupCount(layout)
+    // Another editor part answered, or the editor nothing: that grid is not the column's.
+    if (groupCount !== state.mainGroupCount) return
+    state.layoutWithColumn = layout
+    this.recordGroupsAt(
+      [
+        state.identity,
+        ...this.recordedStudyGroups.filter(
+          (recorded) => recorded !== state.identity,
+        ),
+      ],
+      layout,
+      groupCount,
+    )
+  }
+
+  /**
+   * Writes the record of groups Codebook created at a grid the editor just answered; called by {@link noteOutputColumn} and {@link followGridWithRecord}, whose grids no {@link layoutReceipt} describes. A group that is gone is left out.
+   * @param identities - The groups to name.
+   * @param layout - The main editor's grid.
+   * @param groupCount - Its group count.
+   * @example this.recordGroupsAt([outputColumn], layout, 2) // => { version: 1, column: 1, groupCount: 2, … }
+   */
+  private recordGroupsAt(
+    identities: readonly symbol[],
+    layout: unknown,
+    groupCount: number,
+  ): void {
+    const standing = identities.flatMap((identity) => {
+      const column = this.findTabGroupByIdentity(identity)?.viewColumn
+      return column === undefined ? [] : [{ identity, column }]
+    })
+    if (!standing.length) return
+    this.recordedStudyGroups = standing.map(({ identity }) => identity)
+    // The record never rejects and is not awaited, so its caller keeps its timing.
+    void this.writeApplicationGroupMarker(
+      toApplicationGroupMarker(
+        this.applicationGroupMarkerWriter,
+        standing.map(({ column }) => column),
+        groupCount,
+        layout,
+      ),
+    )
+  }
+
+  /**
+   * Lets the record of Codebook's groups follow a grid the learner changed: the next window proves a leftover only in the grid the record describes, and a dragged sash or a group opened later left the empty column standing after a restart. The groups are named by their identities, so none but Codebook's own is ever written; called a moment after a change of the tabs or groups ({@link scheduleRecordOfGrid}), as a dragged sash has no event of its own.
+   * The record goes once none of its groups stands. The grid is left unwritten while Codebook arranges it (its confirmation writes it), while a group is enlarged, and when the answer is not proved to be the main editor's.
+   * @returns Once the record is written, or at once when Codebook has no group in this window; never rejects.
+   * @example await this.followGridWithRecord() // => { version: 1, column: 1, groupCount: 3, … } after the learner split the source's column
+   */
+  private async followGridWithRecord(): Promise<void> {
+    if (!this.recordedStudyGroups.length || this.arrangesOrEnlarges()) return
+    // The learner closed the panes, and the editor the columns they left: another empty column in their place is not Codebook's.
+    if (
+      !this.recordedStudyGroups.some((identity) =>
+        this.findTabGroupByIdentity(identity),
+      )
+    )
+      return this.clearApplicationGroupMarker()
+    const groups = vscode.window.tabGroups.all.map((group) => ({
+      group,
+      column: group.viewColumn,
+    }))
+    const layout = await this.readEditorLayout()
+    const groupCount = editorLayoutGroupCount(layout)
+    if (
+      groupCount === undefined ||
+      hasGroupAtMinimumSize(layout) ||
+      this.arrangesOrEnlarges() ||
+      !this.sameEditorGroups(groups, vscode.window.tabGroups.all) ||
+      !this.listsOnlyMainGroups(groupCount)
+    )
+      return
+    this.recordGroupsAt(this.recordedStudyGroups, layout, groupCount)
+  }
+
+  /** Says whether the grid is Codebook's to change now, or shows an enlarged group; asked by {@link followGridWithRecord}. @example this.arrangesOrEnlarges() // => true while a run's column is placed */
+  private arrangesOrEnlarges(): boolean {
+    return (
+      this.disposed ||
+      this.closing ||
+      this.isArrangingPresentation() ||
+      this.hasActiveEnlargeOrRead()
+    )
+  }
+
+  /**
+   * Says whether the editor lists no group beyond a measured grid's but chats, so the layout read answered for the main editor and not for a floating window of files; asked by {@link isLeftoverAt} and {@link followGridWithRecord}.
+   * @param groupCount - The groups the layout read counted.
+   * @returns `true` when every listed group is one of them, or holds only chats.
+   * @example this.listsOnlyMainGroups(2) // => false beside VS Code's floating window that shows readme.md
+   */
+  private listsOnlyMainGroups(groupCount: number): boolean {
+    return (
+      vscode.window.tabGroups.all.length === groupCount ||
+      this.holdsOnlyChatsBeyond(groupCount)
+    )
+  }
+
+  /**
+   * Asks for one {@link followGridWithRecord} once the tabs and groups have settled; called by their two listeners at every change.
+   * @example this.scheduleRecordOfGrid()
+   */
+  private scheduleRecordOfGrid(): void {
+    if (!this.recordedStudyGroups.length) return
+    clearTimeout(this.recordOfGridTimer)
+    this.recordOfGridTimer = setTimeout(
+      () => void this.followGridWithRecord(),
+      GRID_RECORD_SETTLE_MS,
+    )
+    this.recordOfGridTimer.unref()
+  }
+
+  /**
+   * Settles what a run's output column leaves behind once it is gone: the widths of the columns beside it and its place in the record; called by {@link finishOwnedOutputTerminalRetirement} inside the retirement queue. A column that still stands (the learner's tab, or an Application, is in it) keeps both.
+   * @param state - The reservation whose column was retired.
+   * @example await this.settleColumnsWithoutOutput(state)
+   */
+  private async settleColumnsWithoutOutput(
+    state: OutputTerminalRetirementState,
+  ): Promise<void> {
+    if (this.findTabGroupByIdentity(state.identity)) return
+    await this.giveColumnsOfBeforeOutputBack(state)
+    this.forgetOutputColumn(state.identity)
+  }
+
+  /**
+   * Gives the columns beside a run's output the widths they had before it; called by {@link settleColumnsWithoutOutput}. The editor takes the new column's width from its neighbours and gives it to one of them when it goes, so the learner's 900 beside 400 px came back as 1,080 beside 220.
+   * Only a grid that is exactly what the editor makes of the one with the column ({@link columnsWithoutFirst}) is set: every other one was changed since, and is the learner's.
+   * @param state - The reservation whose column is gone.
+   * @example await this.giveColumnsOfBeforeOutputBack(state) // 1080 | 220 becomes 900 | 400
+   */
+  private async giveColumnsOfBeforeOutputBack({
+    layoutBefore,
+    layoutWithColumn,
+  }: OutputTerminalRetirementState): Promise<void> {
+    if (!layoutBefore || !layoutWithColumn) return
+    const layout = await this.readEditorLayout()
+    if (
+      !isSameEditorLayoutShape(layoutBefore, layout) ||
+      isProportionalEditorLayout(layoutBefore, layout) ||
+      !isProportionalEditorLayout(columnsWithoutFirst(layoutWithColumn), layout)
+    )
+      return
+    const widths = toPixelEditorLayout(layoutBefore, layout)
+    if (!widths) return
+    await this.executeEditorCommand('vscode.setEditorLayout', widths).then(
+      undefined,
+      () => undefined,
+    )
+  }
+
+  /**
+   * Takes a run's output column that is gone out of the record, and writes the record again for the Study's groups when their confirmed layout still stands; called by {@link settleColumnsWithoutOutput}.
+   * @param identity - The column's identity.
+   * @example this.forgetOutputColumn(state.identity)
+   */
+  private forgetOutputColumn(identity: symbol): void {
+    if (!this.recordedStudyGroups.includes(identity)) return
+    // Neither write rejects nor is awaited; the later one wins.
+    void this.forgetRecordedGroup(identity)
+    const receipt = this.layoutReceipt
+    if (
+      receipt &&
+      this.sameEditorGroups(receipt.groups, vscode.window.tabGroups.all)
+    )
+      this.recordStudyGroups()
   }
 
   /**
@@ -18145,21 +18642,10 @@ export class StudyWorkspace {
   ): Promise<void> {
     const current = this.findTabGroupByIdentity(identity)
     if (!current || current.tabs.length > 0) return
-    const previous = this.applicationGroupChange
-    const removal: NonNullable<StudyWorkspace['applicationGroupChange']> = {
-      kind: 'remove',
-      identity,
-    }
-    this.applicationGroupChange = removal
-    try {
-      await this.closeKnownNativeGroup(current, identity, {
-        refusal: 'The editor refused to retire an empty Codebook group.',
-        pending: 'owned Codebook group removal',
-      })
-    } finally {
-      if (this.applicationGroupChange === removal)
-        this.applicationGroupChange = previous
-    }
+    await this.closeGroupAsIssuedRemoval(current, identity, {
+      refusal: 'The editor refused to retire an empty Codebook group.',
+      pending: 'owned Codebook group removal',
+    })
   }
 
   /** Closes an empty owned output-terminal group directly via `tabGroups.close` without stealing focus, unlocking a sole surviving main group before rotating its identity. */
@@ -18311,8 +18797,15 @@ export class StudyWorkspace {
     const lifetimeBefore = this.lifetime
     let keepTracking = false
     try {
-      const outcome = await this.withRetirementQueue((assertNotDisposed) =>
-        this.retireOwnedOutputTerminalGroup(state, assertNotDisposed),
+      const outcome = await this.withRetirementQueue(
+        async (assertNotDisposed) => {
+          const retired = await this.retireOwnedOutputTerminalGroup(
+            state,
+            assertNotDisposed,
+          )
+          await this.settleColumnsWithoutOutput(state)
+          return retired
+        },
       ).catch(() => this.handleRetirementQueueFailure(state))
       keepTracking = outcome.keepTracking
       if (
@@ -18492,6 +18985,11 @@ export class StudyWorkspace {
           this.assertLifetime(lifetime)
           assertPlaced()
         })
+      // The editor halved the first column for the new one and gave a closed column's width to one neighbour.
+      layout = await this.shareColumnsAfterChange(grid.layout, layout, () => {
+        this.assertLifetime(lifetime)
+        assertPlaced()
+      })
       // A row the new group left at the minimum height would be expanded by its first activation, the focus return among them (row 691).
       layout = await this.stackRowsLeftAtMinimum(layout, lifetime, assertPlaced)
       const expectedCount =
@@ -20206,7 +20704,17 @@ export class StudyWorkspace {
       throw new Error(
         'The dedicated Application layout could not be confirmed.',
       )
-    this.rememberApplicationGroup(identity, layout, expectedCount)
+    this.rememberApplicationGroup(
+      identity,
+      layout,
+      expectedCount,
+      // The learner's own widths were kept: Restore still gives the two columns one width.
+      columnsAfterChange({
+        confirmed: undefined,
+        before: layout,
+        after: layout,
+      }) ?? layout,
+    )
     // Preparation's verified move is still our initial placement; only a later manual move releases that receipt at Open.
     if (this.initialAppPlacement?.panel === panel)
       this.initialAppPlacement.column = panel.viewColumn
@@ -20227,7 +20735,7 @@ export class StudyWorkspace {
 
   /**
    * Writes the record of the groups Codebook created that a reload would leave empty, at the main layout it confirmed last ({@link layoutReceipt}): every group the record names that stands in that layout, the Study Context's created group and the created Source group, each by its column there, with that layout's group count and the layout itself (finding 599). {@link layoutReceipt} calls it for every confirmed layout, {@link rememberApplicationGroupMarker} once a reservation claims the Application's group and {@link rememberCreatedContextGroup} once the Context's created group is known.
-   * A confirmed layout that holds a group Codebook created writes the record, with or without a reservation; one in which none stands removes this reader's record, so the record never outlives the groups it names, and writes nothing for a reader without one. A layout the learner changed without a confirmation is never written: the proof after a reload then fails.
+   * A confirmed layout that holds a group Codebook created writes the record, with or without a reservation; one in which none stands removes this reader's record, so the record never outlives the groups it names, and writes nothing for a reader without one. A layout the learner changed without a confirmation is written by {@link followGridWithRecord}, for the same groups.
    * @example this.recordStudyGroups() // => { version: 2, columns: [2, 3], groupCount: 3, … } once a Study Open beside one learner group created the Source and Context groups
    */
   private recordStudyGroups(): void {
@@ -20329,6 +20837,181 @@ export class StudyWorkspace {
   }
 
   /**
+   * Closes the empty groups an earlier window of this workspace created and recorded, as soon as this window starts: after a restart no pane comes back, and the Application's locked column stayed empty until the learner opened a Study, a third of the window wide. Called by the constructor, for the reader the extension's `activate` makes (`closesLeftoversAtStart`).
+   * It proves each group as every later entry does ({@link isApplicationGroupMarkerProven}) but runs no focus command, so the keyboard stays where the learner has it: `tabGroups.close` closes an empty group whatever its lock, and the editor moves the focus only when it was in that group or nowhere (VS Code 1.151.1 and Cursor 3.36.4, `doRemoveEmptyGroup`). What it cannot prove so stays, unsaid, for the next entry ({@link retireLeftoverApplicationGroup}).
+   * @returns Once the groups are gone, or at once when nothing is recorded; never rejects.
+   * @example void this.retireLeftoversAtStart() // => [empty, dw] becomes [dw]
+   */
+  private async retireLeftoversAtStart(): Promise<void> {
+    const record = this.controls.closesLeftoversAtStart
+      ? this.earlierWindowsRecord()
+      : undefined
+    if (!record) return
+    await this.withLayout(undefined, (_lifetime, assertCurrent) =>
+      this.whilePlacing(() =>
+        this.closeRecordedEmptyGroups(record, (): void => {
+          assertCurrent()
+          // An entry or a run that began meanwhile proves the leftovers itself.
+          if (this.opened || this.applicationGroup)
+            throw new Error('Codebook opened before the leftovers were closed.')
+        }),
+      ),
+    ).catch((error: unknown) =>
+      this.diagnostics?.log({
+        surface: 'layout:leftover-at-start',
+        cause: sanitizeCause(error, this.privateRoots()),
+      }),
+    )
+  }
+
+  /**
+   * Reads the record an earlier window of this workspace left of the groups it created; asked by {@link retireLeftoversAtStart} and {@link retireLeftoverApplicationGroup}.
+   * @returns The record; `undefined` without one, for this reader's own (its groups are still known to it), and for an open reader, whose cold entry tried the proof already.
+   * @example this.earlierWindowsRecord()?.columns // => [1]
+   */
+  private earlierWindowsRecord(): RecordedStudyGroups | undefined {
+    const record = parseRecordedStudyGroups(
+      this.context.workspaceState.get<unknown>(APPLICATION_GROUP_MARKER_KEY),
+    )
+    return !record ||
+      record.writer === this.applicationGroupMarkerWriter ||
+      this.opened
+      ? undefined
+      : record
+  }
+
+  /**
+   * Closes the recorded groups that are empty, from the first column to the last, and keeps the record for those that are not; the body of {@link retireLeftoversAtStart}.
+   * The first column goes first because the Application's has the lock: where every group is a leftover, the one the editor must keep is then the source's, which has none. A leftover that is the window's only group loses its lock instead: with it, VS Code opens the learner's next file in a column beside the empty one.
+   * @param record - The earlier window's record.
+   * @param assertCurrent - Throws once this reader closed or another entry owns the leftovers.
+   * @throws What `assertCurrent` throws, and an editor's refusal of a close; the record then goes with the groups that are gone.
+   * @example await this.closeRecordedEmptyGroups({ writer, columns: [1, 2], groupCount: 2, layout }, assertCurrent) // closes column 1
+   */
+  private async closeRecordedEmptyGroups(
+    record: RecordedStudyGroups,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    let grid: RecordedGrid | undefined = record,
+      hasChanged = false
+    try {
+      while (grid) {
+        const column = this.recordedEmptyColumn(grid)
+        if (column === undefined || !(await this.isLeftoverAt(grid, column)))
+          break
+        assertCurrent()
+        hasChanged = true
+        grid = await this.closeRecordedColumn(grid, column)
+      }
+      if (grid && (await this.isLoneLeftover(grid))) {
+        assertCurrent()
+        hasChanged = true
+        grid = undefined
+        await this.executeEditorCommand('workbench.action.unlockEditorGroup')
+      }
+    } finally {
+      // The record describes a grid that is gone: it goes on for the groups that hold a tab, or goes.
+      if (hasChanged)
+        await this.writeApplicationGroupMarker(
+          grid?.columns.length
+            ? toApplicationGroupMarker(
+                grid.writer,
+                grid.columns,
+                grid.groupCount,
+                grid.layout,
+              )
+            : undefined,
+        )
+    }
+  }
+
+  /**
+   * Names the first recorded column without a tab; asked by {@link closeRecordedEmptyGroups} before each close.
+   * @param grid - The record, or what is left of it after a close.
+   * @returns The column; `undefined` when each recorded group holds a tab, and for the window's only group, which no close removes.
+   * @example this.recordedEmptyColumn({ writer, columns: [1, 2], groupCount: 2, layout }) // => 1
+   */
+  private recordedEmptyColumn(grid: RecordedGrid): number | undefined {
+    if (grid.groupCount < 2) return undefined
+    return grid.columns
+      .toSorted((left, right) => left - right)
+      .find(
+        (column) =>
+          vscode.window.tabGroups.all.find(
+            (group) => group.viewColumn === column,
+          )?.tabs.length === 0,
+      )
+  }
+
+  /**
+   * Says whether the window's only group is a proven leftover whose lock Codebook may take off; asked by {@link closeRecordedEmptyGroups} once no other column is left to close.
+   * The unlock command acts on the group the editor names active, which is that one only where the main editor is the only editor part: in Cursor it could reach the Agent chat's, and Cursor opens a file in a locked only group anyway (3.30.14).
+   * @param grid - The record, or what is left of it after a close.
+   * @returns `true` for such a group; `false` in Cursor, beside other groups, and for one with a tab.
+   * @example await this.isLoneLeftover({ writer, columns: [1], groupCount: 1, layout }) // => true in VS Code
+   */
+  private async isLoneLeftover(grid: RecordedGrid): Promise<boolean> {
+    return (
+      grid.groupCount === 1 &&
+      grid.columns.includes(1) &&
+      this.isOnlyEditorPart(1) &&
+      (await this.isLeftoverAt(grid, 1))
+    )
+  }
+
+  /**
+   * Proves a recorded column without any command that moves the keyboard; asked by {@link closeRecordedEmptyGroups} right before it closes the column.
+   * The layout read answers for the editor part that has the focus, so the editor may list no group beyond the record's but chats: VS Code's floating window of files then proves nothing. Cursor answers for the part that is no chat (`activeNonChatPart`, 3.36.4).
+   * @param grid - The grid the column must stand in.
+   * @param column - The column.
+   * @returns `true` for a group without a tab at that column of exactly that grid.
+   * @example await this.isLeftoverAt(record, 1) // => false once the learner resized the columns
+   */
+  private async isLeftoverAt(
+    grid: RecordedGrid,
+    column: number,
+  ): Promise<boolean> {
+    const layout = await this.readEditorLayout()
+    const group = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === column,
+    )
+    return (
+      group !== undefined &&
+      isApplicationGroupMarkerProven({ ...grid, column }, group, layout) &&
+      this.listsOnlyMainGroups(grid.groupCount)
+    )
+  }
+
+  /**
+   * Closes one proven column and reads what is left of the record; the step of {@link closeRecordedEmptyGroups}.
+   * @param grid - The grid the column stands in.
+   * @param column - The proven column.
+   * @returns The record of the grid the close left, its later columns one lower; `undefined` when the editor's answer is not that grid.
+   * @throws When the editor refuses the close or never reports it ({@link closeLeftoverAsIssuedRemoval}).
+   * @example await this.closeRecordedColumn({ writer, columns: [1, 3], groupCount: 3, layout }, 1) // => { writer, columns: [2], groupCount: 2, layout: … }
+   */
+  private async closeRecordedColumn(
+    grid: RecordedGrid,
+    column: number,
+  ): Promise<RecordedGrid | undefined> {
+    const { all } = vscode.window.tabGroups
+    const group = all.find((candidate) => candidate.viewColumn === column)
+    if (!group) return undefined
+    await this.closeLeftoverAsIssuedRemoval(group, all.length, undefined)
+    const layout = await this.readEditorLayout()
+    const groupCount = grid.groupCount - 1
+    if (editorLayoutGroupCount(layout) !== groupCount) return undefined
+    return {
+      writer: grid.writer,
+      columns: grid.columns
+        .filter((recorded) => recorded !== column)
+        .map((recorded) => (recorded > column ? recorded - 1 : recorded)),
+      groupCount,
+      layout,
+    }
+  }
+
+  /**
    * Retires the leftover groups an earlier window of this workspace created, recorded and left behind after Developer: Reload Window or a quit and relaunch of the editor, which restore the same grid (findings 590 and 599): the Application's group, the Study Context's created group and the created Source group the record names; {@link closeLeftoverTabs} calls it in every cold path before any leftover tab closes, whose group an editor that removes emptied groups would take away from the recorded grid (rows 599 and 608), and {@link prepareApplicationGroup} before a closed reader's first Application allocation (row 609); so {@link ensureApp} never places the Application in a proven leftover. An unproven leftover at column 1 can receive the pane of a cold Study select; the next reservation moves the pane into a group of its own ({@link watchGroupLeftByApplication}, row 626). A group that holds only the earlier session's leftover tabs (its restored captured source, a dead pane) is retired with them. A proof whose focus command took the keyboard is reported; a caller that captures focus afterwards gives the chat its keyboard back first.
    * Only {@link isApplicationGroupMarkerProven} authorizes each retirement; without that proof no group is unlocked or closed, and the record is kept. A version-1 record of a 0.2.30 candidate names the Application's group alone and is proved as before ({@link parseRecordedStudyGroups}).
    * A retirement that throws after a proof's focus command took the keyboard returns no answer, so its callers' give-backs never run: the tab that had the keyboard (a chat of another editor part) gets it back here, inside the layout queue, before the error escapes, and the learner is told once that the groups were not closed ({@link CHAT_KEYBOARD_RETURNED_MESSAGES}' `refusedLeftoverProof`, Cycle 0046 OCR1-2). That happens only while the entry still owns the window ({@link isLayoutEntryCurrent}): a cancelled, superseded or closed entry refused nothing, and a give-back would move the keyboard a newer entry, the Close or the learner holds (Cycle 0046 P2OCR1-1).
@@ -20340,16 +21023,8 @@ export class StudyWorkspace {
   private async retireLeftoverApplicationGroup(
     signal: AbortSignal | undefined,
   ): Promise<LeftoverProofKeyboard | undefined> {
-    const record = parseRecordedStudyGroups(
-      this.context.workspaceState.get<unknown>(APPLICATION_GROUP_MARKER_KEY),
-    )
-    // No record, this reader's own record (its groups are still known to it), or an open reader, whose cold entry tried the proof already: nothing is retired.
-    if (
-      !record ||
-      record.writer === this.applicationGroupMarkerWriter ||
-      this.opened
-    )
-      return undefined
+    const record = this.earlierWindowsRecord()
+    if (!record) return undefined
     const leftovers = recordedLeftoverGroups(
       record.columns,
       vscode.window.tabGroups.all,
@@ -20642,15 +21317,18 @@ export class StudyWorkspace {
     // Layout reads answer for the part that has the keyboard (a focused chat part answers for itself), and the editor unlocks only the active group: a group at the record's column that is not yet that group takes the keyboard before the proof.
     if (focusCommand) await this.executeEditorCommand(focusCommand)
     assertCurrent()
-    if (!(await this.provenLeftoverGroup(marker))) return undefined
+    const proven = await this.provenLeftoverGroup(marker)
+    if (!proven) return undefined
     // The main editor's only group is kept whatever closes it, so the proven leftover stays where it is with its lock: unlocked, Cursor 3.30.14 would close it once the Application's new group comes above it (Cycle 0133 D12). An entry that adds no group above it takes the lock off only while the Application registers there ({@link ensureAppInQueue}).
-    if (marker.groupCount === 1)
+    if (marker.groupCount === 1) {
+      this.loneLeftover = this.editorGroupIdentities.get(proven)
       return {
         groupCount: 1,
         layout: await this.executeEditorCommand<unknown>(
           'vscode.getEditorLayout',
         ),
       }
+    }
     await this.executeEditorCommand('workbench.action.unlockEditorGroup')
     const group = await this.provenLeftoverGroup(marker)
     if (!group)
@@ -21722,6 +22400,39 @@ export class StudyWorkspace {
   }
 
   /**
+   * Gives the main editor's columns their widths after Codebook added or closed one ({@link columnsAfterChange}); called by {@link reserveApplicationGroup}, {@link adoptOutputTerminalGroupForApplication}, {@link completeApplicationPreparation}, {@link placeOutputColumn} and {@link closeRunPreviewColumn}, each inside the layout queue and with the main editor measured.
+   * An editor that refuses the widths keeps its own: they are no reason to end a run or a replay.
+   * @param before - The grid measured right before the change.
+   * @param after - The grid the editor made of it.
+   * @param assertPlaced - Refuses when the entry or the placement changed, after the layout command and after its read.
+   * @returns The layout the editor answers then; `after` when its widths stay.
+   * @throws What `assertPlaced` throws.
+   * @example layout = await this.shareColumnsAfterChange(grid.layout, layout, assertPlaced) // 227 | 1073 becomes 650 | 650
+   */
+  private async shareColumnsAfterChange(
+    before: unknown,
+    after: unknown,
+    assertPlaced: () => void,
+  ): Promise<unknown> {
+    const shared = columnsAfterChange({
+      confirmed: this.confirmedColumns,
+      before,
+      after,
+    })
+    if (!shared) return after
+    await this.executeEditorCommand('vscode.setEditorLayout', shared).then(
+      undefined,
+      () => undefined,
+    )
+    assertPlaced()
+    const read = await this.executeEditorCommand<unknown>(
+      'vscode.getEditorLayout',
+    )
+    assertPlaced()
+    return read
+  }
+
+  /**
    * Checks panel/group retention for {@link prepareApplicationGroup}; each caller decides whether a pending allocation is admissible at its layout boundary.
    * @param owned - The current App owner read synchronously by the caller, without an intervening await.
    * @returns The retained panel, or undefined when explicit preparation must finish its placement.
@@ -21884,7 +22595,10 @@ export class StudyWorkspace {
           this.report('layout', error),
         )
         const created = new Set([
-          ...this.recordedStudyGroups,
+          // An output column takes its lock along ({@link retireOwnedOutputTerminalsAtClose}).
+          ...this.recordedStudyGroups.filter(
+            (recorded) => !this.ownedOutputTerminalGroups.has(recorded),
+          ),
           this.readerCreatedContextGroup,
           this.sourceDerivedGroup?.identity,
         ])
@@ -23924,6 +24638,7 @@ export class StudyWorkspace {
         this.observeEditorGroups(event)
         this.noteActiveMainGroup()
         this.bindPendingContextCreation()
+        this.scheduleRecordOfGrid()
         this.publishAfterTabChange()
       }),
     )
@@ -23931,6 +24646,8 @@ export class StudyWorkspace {
       vscode.window.tabGroups.onDidChangeTabs((event) => {
         this.notePlacementTabEvent(event)
         this.noteClosedOutputTerminalTabs(event)
+        this.confirmStopPreviews()
+        this.runStopPreviews.forgetClosed(vscode.window.tabGroups.all)
         // The recorded groups follow the tabs that leave with a tab event only (Cursor 3.30.14's Close All Editors, Cycle 0133 D12).
         this.presentationGuards.noteObservedGroupTabs()
         // A click on a tab of another group can arrive as a tab event before its group event.
@@ -23953,6 +24670,7 @@ export class StudyWorkspace {
           }
         // VS Code can deliver the new tab without replacing its group wrapper; no focus event is required to bind its creation.
         this.bindPendingContextCreation()
+        this.scheduleRecordOfGrid()
         this.publishAfterTabChange()
       }),
     )
