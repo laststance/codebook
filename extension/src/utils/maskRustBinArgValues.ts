@@ -5,13 +5,14 @@ import { isSecretArgumentName } from './isSecretArgumentName'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskRunSecrets } from './maskRunSecrets'
 import { redactSecretText } from './redactSecretText'
+import { splitAtOptionNames } from './splitAtOptionNames'
 
 /** The name of a flag or of a value: `token`, `api-key`, `db.password`. One grammar for every form below, so a flag that is known with `=` is known without it too. */
 const NAME = '[A-Za-z0-9_][\\w.-]*'
 
-/** Matches a name with the sign that gives it a value, anywhere in an argument: `--token=abc`, `--env=API_KEY=abc`, `X-Api-Key: abc`, `{"token":"abc"}`, `password[]=abc`. The two colons of a Rust path (`session::restores`) give none. In front, it keeps the one dash of a flag with an attached value (`-Dpassword=abc`), or the sign before a parameter of an address. */
+/** Matches a name with the sign that gives it a value, anywhere in an argument: `--token=abc`, `--env=API_KEY=abc`, `X-Api-Key: abc`, `{"token":"abc"}`, `password[]=abc`. In front, it keeps the sign of a flag, or that before a parameter of an address. */
 const NAMED_VALUE = new RegExp(
-  `(^-(?!-)|[?&])?(${NAME})[^\\w\\s=:]{0,4}[ \\t]*(?:=|:(?!:))[ \\t]*`,
+  `((?<![\\w.-])(?:--?|/)|[?&])?(${NAME})[^\\w\\s=:]{0,4}[ \\t]*(=|:+)`,
   'g',
 )
 
@@ -25,16 +26,16 @@ const FLAG_BEFORE_VALUE = new RegExp(
 const STANDALONE_FLAG = new RegExp(`^--?(?!no-)(${NAME})$`)
 
 /** Matches a one-letter flag with its value attached: `-kVALUE`. */
-const ATTACHED_VALUE = /^-[A-Za-z](.+)$/s
+const ATTACHED_VALUE = /^-[A-Za-z](\S+)/
 
 /** Matches the value of an address's parameter, which its next parameter or its fragment ends. */
 const PARAMETER_VALUE = /^[^&#\s]*/
 
-/** Matches a value in quotes, whose end is certain. */
-const QUOTED_VALUE = /^(["'])(.*?)\1/s
+/** Matches a value that begins with a quote and ends with its closing one, which an outer command can have escaped (`\"a b\"`). */
+const QUOTED_VALUE = /^\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|\\(["']).*?\\\1)(?!\w)/s
 
-/** Matches the first word of a command's rest, without quotes. */
-const FIRST_WORD = /^["']*([^\s"']+)/
+/** Matches a word as a shell reads it: up to the first blank that is neither escaped nor in quotes. Quotes around an option are those of the command around it. */
+const SHELL_WORD = /^(?:\\.|"(?:\\.|(?!\s-)[^"\\])*"|'(?:(?!\s-)[^'])*'|\S)+/s
 
 /** What stands between the signs that divide names from values in an argument: `Bearer` and `abc` in `Bearer abc`, the password an address holds before its `@`. */
 const PIECE = /[^\s=:,;&?"'`{}()[\]<>@]+/g
@@ -49,53 +50,92 @@ function piecesOf(text: string): string[] {
   )
 }
 
-/** Says whether a name counts secrets instead of holding one: its last word stands in the plural, and its value is a whole number. @example countsSecrets('max-tokens', '4096') // => true */
+/** Says whether a name counts secrets instead of holding one: its last word stands in the plural, and its value begins with a whole number. @example countsSecrets('max-tokens', '4096') // => true */
 function countsSecrets(name: string, value: string): boolean {
   return (
-    /^\d+$/.test(value) &&
+    /^\d+(?!\S)/.test(value) &&
     /s$/i.test(name) &&
     isSecretArgumentName(name.slice(0, -1))
   )
 }
 
-/** Says whether the name before a sign announces a secret, also behind the letter of a flag it is attached to (`-Dpassword`). */
-function isSecretBeforeSign(name: string, sign: string): boolean {
+/** Says whether a name with the sign before it announces a secret, also behind the letter of a flag it is attached to (`-Dpassword`). */
+function isSecretBeforeSign(name: string, mark: string): boolean {
   return (
     isSecretArgumentName(name) ||
-    (sign === '-' && isSecretArgumentName(name.slice(1)))
+    (mark === '-' && isSecretArgumentName(name.slice(1)))
   )
 }
 
-/** Gives the value after a name's sign. Where it ends depends on the program, so it goes on to the argument's end; only an address says where its parameter ends. */
-function valueAfterSign(rest: string, sign: string): string {
-  const isParameter = sign === '?' || sign === '&'
-  return isParameter ? (PARAMETER_VALUE.exec(rest)?.[0] ?? '') : rest
+/** Says whether two colons divide the parts of a Rust path (`session::restores`). Behind the sign of a flag, or a name no Rust item can have, they begin a value (`--password::abc`). */
+function isRustPath(name: string, mark: string, sign: string): boolean {
+  return sign.length > 1 && mark === '' && /^\w+$/.test(name)
 }
 
-/** Gives what stands in the quotes a value begins with; empty without them. @example textInQuotes('"abc"}') // => 'abc' */
-function textInQuotes(value: string): string {
-  return QUOTED_VALUE.exec(value)?.[2] ?? ''
+/** Gives the word a command goes on with, its quotes included; empty where a blank stands first. @example wordOf('"a b" --fast') // => '"a b"' */
+function wordOf(rest: string): string {
+  return (QUOTED_VALUE.exec(rest) ?? SHELL_WORD.exec(rest))?.[0] ?? ''
 }
 
-/** Lists what follows each secret name in an argument. @example textsAfterNames('--env=API_KEY=abcd') // => ['abcd', '', 'abcd'] */
+/**
+ * Gives the value that begins in an argument, up to where its end is certain: its closing quote, the next parameter of an address, or, in an argument that holds a whole command, the end of the word. Elsewhere only the program knows the end, and the value goes on to the end of the argument.
+ * @param rest - What follows the sign of the name.
+ * @param mark - What stands before the name.
+ * @param before - What stands before that; a word there says that the argument is a command.
+ * @example valueIn('abc --fast', '--', 'run ') // => 'abc'
+ */
+function valueIn(rest: string, mark: string, before: string): string {
+  if (/[?&]/.test(mark)) return PARAMETER_VALUE.exec(rest)?.[0] ?? ''
+  const isCommand = /\S\s/.test(before)
+  const word = isCommand || QUOTED_VALUE.test(rest) ? wordOf(rest) : ''
+  return word || rest
+}
+
+/** Lists the texts a value is known by: as it stands, as a shell hands it on, without the signs around it, and its longer pieces. @example formsOf('"a b";') // => ['"a b";', 'a b;', 'a b'] */
+function formsOf(text: string): string[] {
+  const value = text.trim()
+  return [
+    value,
+    value.replace(/\\(.)|["']/gs, '$1'),
+    value.replace(/^["'`([{]+|["'`)\]};,]+$/g, ''),
+    ...piecesOf(value),
+  ]
+}
+
+/** Lists the texts to mask of a value that may hold more than the secret: every word but the names of options, which the learner must see. @example textsOfValue('=abcd --delete-all src/lib') // => ['abcd', 'abcd', 'abcd', 'abcd', '', 'src/lib'] */
+function textsOfValue(text: string): string[] {
+  const [first = '', ...rest] = splitAtOptionNames(text)
+  const behindOptions = rest.filter((_, index) => index % 2 === 1)
+  const value = first.replace(/^[=:]/, '')
+  return [
+    // Quotes and commas right before an option belong to the command.
+    ...formsOf(rest.length > 0 ? value.replace(/["'`([{,\s]+$/, '') : value),
+    ...behindOptions.flatMap((part) => [
+      /^[=:]+(\S+)/.exec(part)?.[1] ?? '',
+      ...piecesOf(part),
+    ]),
+  ]
+}
+
+/** Lists what follows each secret name in an argument. @example textsAfterNames('run --token=abc --fast') // => ['abc', 'abc', 'abc'] */
 function textsAfterNames(arg: string): string[] {
   return [...arg.matchAll(NAMED_VALUE)].flatMap((match) => {
-    const [matched, sign = '', name = ''] = match
-    const value = valueAfterSign(arg.slice(match.index + matched.length), sign)
-    if (!isSecretBeforeSign(name, sign) || countsSecrets(name, value)) return []
-    return [value, textInQuotes(value), ...piecesOf(value)]
+    const [matched, mark = '', name = '', sign = ''] = match
+    if (isRustPath(name, mark, sign) || !isSecretBeforeSign(name, mark))
+      return []
+    const rest = arg.slice(match.index + matched.length)
+    const value = valueIn(rest, mark, arg.slice(0, match.index))
+    return countsSecrets(name, value) ? [] : textsOfValue(`=${value}`)
   })
 }
 
-/** Lists what follows each secret flag of a command that is one argument: the next word, and all of the rest where quotes or backslashes leave the word's end open. @example textsAfterFlags('run --token abcd --fast') // => ['abcd'] */
+/** Lists what follows each secret flag of a command that is one argument: the next word. @example textsAfterFlags('run --token abc --fast') // => ['abc', 'abc', 'abc'] */
 function textsAfterFlags(arg: string): string[] {
   return [...arg.matchAll(FLAG_BEFORE_VALUE)].flatMap((match) => {
     const [matched, name = ''] = match
-    const rest = arg.slice(match.index + matched.length)
-    const word = FIRST_WORD.exec(rest)?.[1] ?? ''
+    const word = wordOf(arg.slice(match.index + matched.length))
     if (!isSecretArgumentName(name) || countsSecrets(name, word)) return []
-    if (!/["'\\]/.test(rest)) return [word]
-    return [word, textInQuotes(rest), rest, ...piecesOf(rest)]
+    return textsOfValue(word)
   })
 }
 
@@ -112,22 +152,29 @@ function shapedPieces(arg: string): string[] {
 }
 
 /**
- * Lists every text of one argument that must not be shown: the argument itself when a secret flag stands before it, and each secret in it by itself, because a program takes it out of the argument (`--env=API_KEY=abc`, `Authorization: Bearer abc`). What stands around a secret stays readable, such as the host of a database address: the learner agrees to it.
+ * Lists every text of one argument that must not be shown: the argument itself when a secret flag stands before it, and each secret in it by itself, because a program takes it out of the argument (`--env=API_KEY=abc`, `Authorization: Bearer abc`). What stands around a secret stays readable, such as the host of a database address or the options of a command: the learner agrees to it.
  * Called by {@link secretArgumentValues}.
  * @param arg - The argument.
  * @param secretFlag - The name of the secret flag before it; empty without one.
- * @example secretTextsOf('Authorization: Bearer abcd', '') // => ['Bearer abcd', '', 'Bearer', 'abcd']
+ * @example secretTextsOf('--token=abcd', '') // => ['abcd', 'abcd', 'abcd', 'abcd']
  */
 function secretTextsOf(arg: string, secretFlag: string): string[] {
   const texts = [...textsAfterNames(arg), ...textsAfterFlags(arg)]
   if (hasSecretShape(arg)) {
     const pieces = shapedPieces(arg)
-    // Whole only when no piece says by itself where the secret is.
-    texts.push(...(pieces.length > 0 ? pieces : [arg]))
+    // A whole word only when no piece says by itself where the secret is.
+    texts.push(
+      ...(pieces.length > 0
+        ? pieces
+        : arg.split(/\s+/).filter((word) => hasSecretShape(word))),
+    )
   }
-  // After `--token`, even `--key=abc` is a value: the program may take it whole, or what follows its sign.
-  if (secretFlag && !countsSecrets(secretFlag, arg))
-    texts.push(arg, arg.slice(arg.search(/[=:]/) + 1), ...piecesOf(arg))
+  // After `--token`, the program may take `ada:abc` whole, or what follows its sign.
+  if (secretFlag && !countsSecrets(secretFlag, arg)) {
+    const [first = ''] = splitAtOptionNames(arg)
+    const behindSign = first.slice(first.search(/[=:]/) + 1).trim()
+    texts.push(...textsOfValue(arg), behindSign)
+  }
   return texts
 }
 

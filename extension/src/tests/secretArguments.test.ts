@@ -145,6 +145,98 @@ test('a secret parameter of an address ends where the address ends it', () => {
   assert.equal(shown(['--password=abcd&efgh'], 'abcd&efgh'), '[masked]')
 })
 
+// protects=the learner who allows a command sees each of its options, whatever stands before them; fails_when=the mask of a secret goes on over the option behind it, so `--delete-all` is allowed unseen
+test('the confirmation shows every option behind a secret in a command', () => {
+  // Act / Assert — each way a value can end
+  assert.equal(
+    asked(['watch', '-x', 'run -- --token=plain-word --delete-all']),
+    '["watch", "-x", "run -- --token=[masked] --delete-all"]',
+  )
+  assert.equal(
+    asked(['run --token="plain two" --delete-all']),
+    '["run --token=[masked] [masked] --delete-all"]',
+  )
+  assert.equal(
+    asked(["run --token='plain two' --delete-all"]),
+    '["run --token=[masked] [masked] --delete-all"]',
+  )
+  assert.equal(
+    asked(['run --token=plain\\ two --delete-all']),
+    '["run --token=[masked] [masked] --delete-all"]',
+  )
+  assert.equal(
+    asked(['run --token plain-word --name "x y" --delete-all']),
+    '["run --token [masked] --name \\"x y\\" --delete-all"]',
+  )
+  assert.equal(
+    asked(['curl -H "Authorization: Bearer plain-word" --delete-all']),
+    '["curl -H \\"Authorization: [masked] [masked]\\" --delete-all"]',
+  )
+  // An empty value is not the option behind it.
+  assert.equal(
+    asked(['run --token= --delete-all']),
+    '["run --token= --delete-all"]',
+  )
+  // Where only the program knows the end, the options still stand there.
+  assert.equal(
+    asked(['API_KEY=plain-word rm -rf src']),
+    '["API_KEY=[masked] [masked] -rf src"]',
+  )
+  assert.equal(
+    asked(['["x","--token=plain-word","--delete-all"]']),
+    '["[\\"x\\",\\"--token=[masked]\\",\\"--delete-all\\"]"]',
+  )
+})
+
+// protects=no option and no word of a command disappears by the value of another argument; fails_when=a flag's name, or a part of it, equals a secret and is masked with it, or several hidden words read as one
+test('the confirmation keeps the names of options whole and shows how many words are hidden', () => {
+  // Act / Assert
+  assert.equal(
+    asked(['--token=delete', '--delete-all']),
+    '["--token=[masked]", "--delete-all"]',
+  )
+  assert.equal(
+    asked(['--token', '--delete-all', '-rf']),
+    '["--token", "--delete-all", "-rf"]',
+  )
+  assert.equal(
+    asked(['--token', 'plain-word --delete-all']),
+    '["--token", "[masked] --delete-all"]',
+  )
+  assert.equal(
+    asked(['API_KEY=plain-word delete everything']),
+    '["API_KEY=[masked] [masked] [masked]"]',
+  )
+  // The words are hidden all the same.
+  assert.equal(
+    shown(['--password=plain word --fast'], 'as plain word'),
+    'as [masked]',
+  )
+})
+
+// protects=a secret whose value begins with a colon is hidden like any other; fails_when=the two colons of a Rust path spare the flag before them
+test('two colons behind a flag begin its value, and in a Rust path they do not', () => {
+  for (const flag of [
+    '--password',
+    '-password',
+    '/password',
+    '--user-token',
+    'X-Api-Key',
+    'run -Dpassword',
+  ]) {
+    assert.equal(asked([`${flag}::plain-word`]), `["${flag}::[masked]"]`, flag)
+    assert.equal(
+      shown([`${flag}::plain-word`], 'got plain-word'),
+      'got [masked]',
+      flag,
+    )
+  }
+  assert.equal(
+    asked(['--test', 'auth::session::restores']),
+    '["--test", "auth::session::restores"]',
+  )
+})
+
 // protects=a base64 key is hidden although it holds slashes, and the path of a file is not; fails_when=a slash ends the run a key is known by, or folders with short names and numbers read as a key
 test('a random key with slashes is hidden and a path is not', () => {
   // Arrange — the keys are built here, so that no secret scan reads them in this file.

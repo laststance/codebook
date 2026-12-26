@@ -330,14 +330,14 @@ test('createRustBinArgSanitizer masks a secret that stands inside an argument, a
   )
 })
 
-test('formatRustBinArgsForModal hides the value of a secret flag after -- as every other surface does, and createRustBinArgSanitizer masks root-hidden secret values', () => {
+test('formatRustBinArgsForModal shows an option behind a secret flag after --, and createRustBinArgSanitizer masks root-hidden secret values', () => {
   // Arrange
   const hideRoots = (text: string) =>
     text
       .replaceAll('/Users/dev/repo', '<workspace>')
       .replaceAll('/Users/dev', '~')
 
-  // Act — whether `--token` after `--` is a flag depends on the program that gets it
+  // Act — the name of an option is never taken for the value of the flag before it
   const modalAfterDashDash = formatRustBinArgsForModal(
     ['--', '--token', '--delete-all', '/Users/dev/repo/file.txt'],
     hideRoots,
@@ -353,7 +353,7 @@ test('formatRustBinArgsForModal hides the value of a secret flag after -- as eve
   // Assert
   assert.equal(
     modalAfterDashDash,
-    ', 4 arguments ["--", "--token", [masked], "<workspace>/file.txt"]',
+    ', 4 arguments ["--", "--token", "--delete-all", "<workspace>/file.txt"]',
   )
   assert.equal(
     sanitizeRootHidden(
