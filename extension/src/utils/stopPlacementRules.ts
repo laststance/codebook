@@ -24,6 +24,7 @@ import type {
 } from './configuredBrowserRunHelpers'
 import { sourceLineOf } from './configuredBrowserRunHelpers'
 import { isAnnouncedScriptOf } from './isAnnouncedScriptOf'
+import { isFrameAtPosition } from './isFrameAtPosition'
 import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import { isModuleInAnotherLayer } from './isModuleInAnotherLayer'
 import { isPauseInScript } from './isPauseInScript'
@@ -630,4 +631,45 @@ export function isLibraryModuleIn(
       scriptUrl,
     )
   )
+}
+
+/**
+ * Names how a server stop's paused frame may take the place of its bound place, for {@link attributeFramePlace}, before the pause's breakpoint ids are read.
+ * @param stop - The paused server stop, already bound.
+ * @param frame - The debugger's top stack frame, if it reported one.
+ * @param bound - Where the debugger reported the stop's breakpoint.
+ * @returns
+ * - `breakpoint.frame-column-attributed` with the frame's place, for a frame in the stop's file on the bound line at another column
+ * - `breakpoint.frame-place-attributed` with the frame's place, for a frame in the stop's file on an earlier line that the stop's rule accepts ({@link PreparedStop.acceptsBoundLine}, which refuses every line before the declared one)
+ * - `undefined` for no frame, a frame at the bound place or in another file, a line after the bound one, and a line the rule refuses
+ * @example
+ * frameAttributionOf(stop, frame, { line: 22, column: 24 }) // { entry: 'breakpoint.frame-place-attributed', place: { line: 18, column: 5 } } for a stop declared at 17:3
+ */
+export function frameAttributionOf(
+  stop: PreparedStop,
+  frame: DebugProtocol.StackFrame | undefined,
+  bound: { line: number; column: number },
+):
+  | {
+      entry:
+        | 'breakpoint.frame-column-attributed'
+        | 'breakpoint.frame-place-attributed'
+      place: { line: number; column: number }
+    }
+  | undefined {
+  // Kept apart: a failed predicate narrows `frame` to never.
+  const place = frame && { line: frame.line, column: frame.column }
+  // Compared at its own place, a frame can differ only by its file: one in another file is never attributed, and one at the bound place needs nothing.
+  if (
+    !place ||
+    !isFrameAtPosition(frame, stop.bundle.sourcePath, place) ||
+    isBoundAt(stop, place)
+  )
+    return undefined
+  if (place.line === bound.line)
+    return { entry: 'breakpoint.frame-column-attributed', place }
+  // An earlier line is the stop's place only where its rule accepts it: the rule refuses every line before the declared one, which ran before the stop's statement.
+  return place.line < bound.line && stop.acceptsBoundLine(place.line)
+    ? { entry: 'breakpoint.frame-place-attributed', place }
+    : undefined
 }

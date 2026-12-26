@@ -406,7 +406,6 @@ import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
 import { isBrowserOnEntryRoute } from './utils/isBrowserOnEntryRoute'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { isEntryAnswerFailure } from './utils/isEntryAnswerFailure'
-import { isFrameAtPosition } from './utils/isFrameAtPosition'
 import type { GeneratedPosition } from './utils/isGeneratedPositionBefore'
 import { isHotUpdateScriptUrl } from './utils/isHotUpdateScriptUrl'
 import { isInsideFolder } from './utils/isInsideFolder'
@@ -626,6 +625,7 @@ import {
   boundAt,
   boundColumnIn,
   breakLocationsOnTheWayTo,
+  frameAttributionOf,
   hasLaterCodeLine,
   hasPausableColumn,
   hasTopFrameInScriptOf,
@@ -17122,7 +17122,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const bound = stop.bound
     // Only a server stop in its own file qualifies; a library stop already compares by line.
     if (stop.participant !== 'server' || stop.library || !bound) return
-    const attribution = this.frameAttributionOf(stop, frame, bound)
+    const attribution = frameAttributionOf(stop, frame, bound)
     const owned = attribution && this.ownedHitOf(stop)
     // A frame no case attributes, a missing attribution, or ids that name another breakpoint keep the refusal.
     if (!attribution || !owned) return
@@ -17135,47 +17135,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     })
     // The frame's place is recorded like any binding: an earlier stop declared on another line of the file must not hold it already.
     this.bindBoundPlace(stop, attribution.place)
-  }
-
-  /**
-   * Names how a server stop's paused frame may take the place of its bound place, for {@link attributeFramePlace}, before the pause's breakpoint ids are read.
-   * @param stop - The paused server stop, already bound.
-   * @param frame - The debugger's top stack frame, if it reported one.
-   * @param bound - Where the debugger reported the stop's breakpoint.
-   * @returns
-   * - `breakpoint.frame-column-attributed` with the frame's place, for a frame in the stop's file on the bound line at another column
-   * - `breakpoint.frame-place-attributed` with the frame's place, for a frame in the stop's file on an earlier line that the stop's rule accepts ({@link PreparedStop.acceptsBoundLine}, which refuses every line before the declared one)
-   * - `undefined` for no frame, a frame at the bound place or in another file, a line after the bound one, and a line the rule refuses
-   * @example
-   * this.frameAttributionOf(stop, frame, { line: 22, column: 24 }) // { entry: 'breakpoint.frame-place-attributed', place: { line: 18, column: 5 } } for a stop declared at 17:3
-   */
-  private frameAttributionOf(
-    stop: PreparedStop,
-    frame: DebugProtocol.StackFrame | undefined,
-    bound: { line: number; column: number },
-  ):
-    | {
-        entry:
-          | 'breakpoint.frame-column-attributed'
-          | 'breakpoint.frame-place-attributed'
-        place: { line: number; column: number }
-      }
-    | undefined {
-    // Kept apart: a failed predicate narrows `frame` to never.
-    const place = frame && { line: frame.line, column: frame.column }
-    // Compared at its own place, a frame can differ only by its file: one in another file is never attributed, and one at the bound place needs nothing.
-    if (
-      !place ||
-      !isFrameAtPosition(frame, stop.bundle.sourcePath, place) ||
-      isBoundAt(stop, place)
-    )
-      return undefined
-    if (place.line === bound.line)
-      return { entry: 'breakpoint.frame-column-attributed', place }
-    // An earlier line is the stop's place only where its rule accepts it: the rule refuses every line before the declared one, which ran before the stop's statement.
-    return place.line < bound.line && stop.acceptsBoundLine(place.line)
-      ? { entry: 'breakpoint.frame-place-attributed', place }
-      : undefined
   }
 
   /**
