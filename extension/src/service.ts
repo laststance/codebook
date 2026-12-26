@@ -155,6 +155,9 @@ import type {
 import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
 import { drawnFigureOf } from './replayFigures/drawnFigureOf'
+import { figuresOfSummary } from './replayFigures/figuresOfSummary'
+import { recordedStopsOfStudy } from './replayFigures/recordedStopsOfStudy'
+import type { SavedRecord } from './replayFigures/savedExplainers'
 import type { RepositoryBookStore } from './repositoryBook'
 import {
   canonicalizePressKeys,
@@ -498,6 +501,8 @@ export interface Explanation {
   /** Codebook's own place of the stop, present when the debugger bound it on another line than declared; taken from the snapshot and the declared stop, never from {@link Explanation.agentInterpretation}. */
   boundPlace?: ExplanationPlace
   learningSummary?: LearningSummary
+  /** The records of the figures {@link Explanation.learningSummary} is saved with ({@link figuresOfSummary}). */
+  explainers?: readonly SavedRecord[]
   agentInterpretation: string
   createdAt: string
   learnerUnderstandingChanged: false
@@ -506,6 +511,8 @@ export interface Explanation {
 interface ExplanationReceipt {
   explanationUri: string
   valuePaths: string[]
+  /** What each figure of the saved learning summary now shows, so that the chat checks its words against the recorded values. */
+  explainers?: ReturnType<typeof drawnFigureOf>[]
 }
 /** What the service keeps of a node-server run beside the fields every run has. */
 interface NodeServerRecordState {
@@ -759,6 +766,8 @@ interface StudyRecordState {
       result: Promise<ExplanationReceipt>
       /** Set while the key's explanation carries a learning summary and is still being saved: until its save ends, nobody can say whether the study gets a summary. */
       isSavingLearningSummary?: boolean
+      /** The explanation itself, from its acceptance on and unless its save fails: a later learning summary keeps the figures of this one, also when it is sent while this one is being saved. */
+      explanation?: Explanation
     }
   >
   sourceReveals: Set<Promise<void>>
@@ -4122,6 +4131,7 @@ export class StudyService {
       valuePaths,
       input.interpretation,
       learningSummary,
+      input.explainers,
     ])
     const previous = record.explanationKeys.get(input.key)
     if (previous) {
@@ -4203,6 +4213,7 @@ export class StudyService {
           'Learning result requires this run’s verified after frame.',
         )
     }
+    const figures = this.summaryFiguresOf(record, input)
     const captured = new Map<string, ConfiguredFactValue>(
       Object.entries(snapshot.values),
     )
@@ -4243,6 +4254,7 @@ export class StudyService {
       capturedFacts,
       ...(movedPlace && { boundPlace: movedPlace }),
       learningSummary,
+      ...figures.saved,
       agentInterpretation: input.interpretation,
       createdAt: new Date(this.now()).toISOString(),
       learnerUnderstandingChanged: false,
@@ -4270,6 +4282,7 @@ export class StudyService {
         return projectReceipt({
           explanationUri: this.uri(record.id, `explanations/${explanation.id}`),
           valuePaths,
+          ...figures.answered,
         })
       } catch (error) {
         throw this.explanationFailure(record, error)
@@ -4277,14 +4290,68 @@ export class StudyService {
     })
     const accepted: NonNullable<
       ReturnType<StudyRecord['explanationKeys']['get']>
-    > = { signature, result, isSavingLearningSummary: Boolean(learningSummary) }
+    > = {
+      signature,
+      result,
+      isSavingLearningSummary: Boolean(learningSummary),
+      explanation,
+    }
     record.explanationKeys.set(input.key, accepted)
     // Saved or failed, the key's explanation is no longer being written.
     const saveEnded = (): void => {
       accepted.isSavingLearningSummary = false
     }
-    void result.then(saveEnded, saveEnded)
+    void result.then(saveEnded, () => {
+      saveEnded()
+      delete accepted.explanation
+    })
     return result
+  }
+
+  /**
+   * Finds the figures a learning summary is saved with and checks them against the run's stops so far ({@link figuresOfSummary}); called by {@link StudyService.explain} before it reserves a key.
+   * What the learner typed in secret is hidden in the records and in the stops first, as the saved study hides it: a figure that needs such a value is refused now and not found empty in the replay, so a state or a guess never rests on it.
+   * @param record - The run.
+   * @param input - The call, whose `explainers` left out keeps the figures of the run's last summary.
+   * @returns What the explanation is saved with and what the chat is answered; nothing in either for a call without figures.
+   * @throws What {@link figuresOfSummary} throws.
+   * @example this.summaryFiguresOf(record, input).answered.explainers // => [{ id: 'price', shows: ['stop 1 (typed): amount = "120"'] }]
+   */
+  private summaryFiguresOf(
+    record: StudyRecord,
+    input: Pick<ExplainInput, 'explainers' | 'learningSummary'>,
+  ): {
+    saved: Pick<Explanation, 'explainers'>
+    answered: Pick<ExplanationReceipt, 'explainers'>
+  } {
+    const { definition, runtime } = record
+    const secrets = this.learnerSecretsOfRuns()
+    const offered = maskLearnerSecretData(input.explainers, secrets)
+    const figures = figuresOfSummary(offered, {
+      hasSummary: input.learningSummary !== undefined,
+      earlier: [...record.explanationKeys.values()].findLast(
+        (accepted) => accepted.explanation?.learningSummary,
+      )?.explanation?.explainers,
+      stopsOf: () => {
+        if (!definition || !runtime) return []
+        const stops = recordedStopsOfStudy(
+          definition.configuration,
+          runtime.view().snapshots,
+        )
+        // The executed text only proves which variable a stop reads and is never shown; a mask in it would move the places it is asked about.
+        return maskLearnerSecretData(stops, secrets).map((stop, index) => ({
+          ...stop,
+          sourceText: stops[index]?.sourceText,
+        }))
+      },
+      maskText: (text) => this.maskLearnerSecretsInText(text),
+    })
+    return figures
+      ? {
+          saved: { explainers: figures.records },
+          answered: { explainers: figures.drawn },
+        }
+      : { saved: {}, answered: {} }
   }
 
   /**

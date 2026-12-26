@@ -63,7 +63,7 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   >
   memo: ServerApplicationMemo
 } {
@@ -136,7 +136,7 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
  * @param selected - The event the replay is going to, else the selected one, as the transport and the event list read it.
  * @param isPending - Whether the replay is still on its way to that event.
  * @returns What {@link projectReplayFigures} returns.
- * @example projectServerFigures(input, stop, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 3'
+ * @example projectServerFigures(input, stop, false).replayFigures?.states[0]?.now // => 'At row 1 of 3'
  */
 function projectServerFigures(
   { replay: { shownModel: model }, figures }: ServerReplayViewsInput,

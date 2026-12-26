@@ -36,7 +36,7 @@ type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 
 /** What the pane was told last of the first figure: where it stands, and its rows' words. */
 const shownFigure = (harness: Harness) => {
-  const view = lastView(harness)?.nodeHistoryFigures
+  const view = lastView(harness)?.replayFigures
   const [figure] = view?.figures ?? []
   const [state] = view?.states ?? []
   return {
@@ -82,7 +82,7 @@ const pressAndHold = async (
     READER_RESULT_BOUND_MS,
   )
   return {
-    state: lastView(harness)?.nodeHistoryFigures?.states[0],
+    state: lastView(harness)?.replayFigures?.states[0],
     end: (): void =>
       held.reject(
         new Error('Historical debugger presentation was superseded.'),
@@ -191,7 +191,7 @@ test('a figure saved while its server replay is open appears there, and the chat
     const { studyId } = header
     const [first, second] = sequences.stops
     await openServerReplay(harness, studyId)
-    const before = lastView(harness)?.nodeHistoryFigures
+    const before = lastView(harness)?.replayFigures
 
     // Act
     const answer = await harness.service.explainNodeHistory({
@@ -265,7 +265,7 @@ test('Next of a server replay’s figure pressed twice before the first move arr
     })
     await openServerReplay(harness, studyId)
     assert.equal(shownFigure(harness).now, 'At row 1 of 4')
-    const next = () => lastView(harness)?.nodeHistoryFigures?.states[0]?.next
+    const next = () => lastView(harness)?.replayFigures?.states[0]?.next
 
     // Act
     const first = await pressAndHold(harness, studyId, next())
@@ -354,7 +354,7 @@ test('the answer to a save has a typed secret masked in its figures before anyth
 /** What the pane shows of the explanation: its text and the title of its figure, which each save of these tests names alike. */
 const shownExplanation = (harness: Harness) => ({
   text: lastView(harness)?.nodeHistoryLearningSummary?.content.summary,
-  figure: lastView(harness)?.nodeHistoryFigures?.figures[0]?.title,
+  figure: lastView(harness)?.replayFigures?.figures[0]?.title,
 })
 /** Saves an explanation whose text and figure have one name. */
 const explainAs = (

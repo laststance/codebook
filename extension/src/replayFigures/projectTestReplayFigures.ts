@@ -13,7 +13,7 @@ type ReplayEvent = NodeTestHistoryIndex['entries'][number]
  * @param selected - The selected event.
  * @param isPending - Whether the replay is on its way to another event.
  * @returns What {@link projectReplayFigures} returns.
- * @example projectTestReplayFigures(figures, history.entries, history.entries[2], false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 3'
+ * @example projectTestReplayFigures(figures, history.entries, history.entries[2], false).replayFigures?.states[0]?.now // => 'At row 1 of 3'
  */
 export function projectTestReplayFigures(
   figures: readonly SavedFigure[] | undefined,

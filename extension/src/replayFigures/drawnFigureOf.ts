@@ -16,7 +16,7 @@ function linesOf(figure: SavedFigure, maskText: MaskText): string[] {
 }
 /**
  * Says in plain text what a figure shows, for the answer to the chat that saved it: only there can the author see whether the sentences fit the recorded values.
- * Called by {@link StudyService.explainNodeHistory} for each figure of a save.
+ * Called by {@link StudyService.explainNodeHistory} and {@link figuresOfSummary} for each figure of a save.
  * @param figure - The figure with the whole values Codebook read.
  * @param maskText - What hides a secret of the learner in each whole value ({@link MaskText}).
  * @returns Its id and one line for each row or step.

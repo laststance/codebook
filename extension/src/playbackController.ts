@@ -4,6 +4,7 @@ import {
 } from './constants'
 import type { PlaybackCommand } from './playbackSchemas'
 import type { RecordingContext, RecordingIndex } from './recordingSchemas'
+import type { SavedFigure } from './replayFigures/resolveExplainer'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { leavesStopForNoStop } from './utils/leavesStopForNoStop'
 import { projectHistoricalTimeline } from './utils/projectHistoricalTimeline'
@@ -22,12 +23,15 @@ export interface PlaybackData {
   context?: RecordingContext
   contextHash?: string
   contextReason?: string
+  /** The figures of the context's learning summary with their recorded values. */
+  figures?: readonly SavedFigure[]
   preferredPositionMs?: number
 }
 export interface PlaybackBundle {
   studyId: string
   contextHash?: string
   context?: RecordingContext
+  figures?: PlaybackData['figures']
   projection: ReturnType<typeof projectRecording>
   image?: Buffer
 }
@@ -603,6 +607,7 @@ export class PlaybackController {
             studyId: request.studyId,
             contextHash: data.contextHash,
             context: data.context,
+            figures: data.figures,
             projection,
             image,
           }

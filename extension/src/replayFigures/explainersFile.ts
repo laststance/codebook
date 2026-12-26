@@ -23,6 +23,8 @@ type ExplainedRevision = {
   materialHash: string
 }
 
+/** The records of a file of figures, whichever replay it stands beside. */
+export const savedRecordsSchema = z.array(savedRecordSchema)
 /**
  * The file beside a history's learning material that holds the figures of one revision of it. A newer Codebook's file may have more fields, and its records are kept as they are.
  * An older Codebook knows no such file and shows the replay with its explanation alone.
@@ -32,7 +34,7 @@ const explainersFileSchema = z.looseObject({
   studyId: studyIdSchema,
   revision: z.number().int().positive(),
   materialHash: repositoryHashSchema,
-  records: z.array(savedRecordSchema),
+  records: savedRecordsSchema,
 })
 /** Bounds the file: the records and what names their study and revision. */
 const EXPLAINERS_FILE_LIMIT_BYTES = REPLAY_FIGURE_LIMITS.bytes + 4_096

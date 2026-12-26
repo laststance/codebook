@@ -7,7 +7,7 @@ import {
   readExplainerRecord,
   REPLAY_FIGURE_LIMITS,
 } from '../replayFigures/explainerRecords'
-import { explainNodeHistorySchema } from '../schemas'
+import { explainNodeHistorySchema, explainSchema } from '../schemas'
 
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
@@ -59,17 +59,17 @@ test('the reference names how many figures and values a replay takes', async () 
 })
 
 // Value: protects=every chat's tool list from the formats of figures, which stand in the reference; fails_when=the save tool's schema grows a field of a kind; why_new=Cycle 0199, "The tool's schema stays small"; seam=none
-test('the save tool describes its figures as a list of records and no more', () => {
+test('both save tools describe their figures as a list of records and no more', () => {
   // Act
-  const { properties } = z.toJSONSchema(explainNodeHistorySchema, {
-    io: 'input',
-  })
-  const schema = properties?.explainers
+  const [schema, browserSchema] = [explainNodeHistorySchema, explainSchema].map(
+    (tool) => z.toJSONSchema(tool, { io: 'input' }).properties?.explainers,
+  )
 
   // Assert
+  assert.deepEqual(browserSchema, schema)
   assert.deepEqual(schema, {
     description:
-      "Optional figures of the saved explanation (Explainer Patterns), drawn from this history's recorded values: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. Leave it out to keep the figures the replay has; [] takes them away.",
+      "Optional figures of the saved explanation (Explainer Patterns), drawn from the recorded values of this run: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. They are saved with the content or the learningSummary of the same call. Leave the field out to keep the figures the replay has; [] takes them away.",
     maxItems: 24,
     type: 'array',
     items: {
@@ -95,6 +95,6 @@ test('SKILL.md sends the chat to the formats of recorded figures before it saves
   // Assert
   assert.equal(
     line,
-    '**Figures in a saved explanation.** Before you save a run (except `repository-browser`), read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
+    '**Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
   )
 })

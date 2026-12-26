@@ -62,7 +62,7 @@ import { recordedStopsOf } from './replayFigures/recordedStops'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
 import {
   checkedExplainers,
-  figureOfSavedRecord,
+  figuresOfSavedRecords,
   refusalAfterWrite,
   type SavedExplainers,
   type SavedRecord,
@@ -1423,9 +1423,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       history.entries,
       this.citableEventsOf(history),
     )
-    return saved.records.map((record) =>
-      figureOfSavedRecord(record, saved.version, stops),
-    )
+    return figuresOfSavedRecords(saved.records, stops, saved.version)
   }
 
   /** Atomically saves an agent-authored Node explanation at an expected revision without changing learner progress or execution evidence.

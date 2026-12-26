@@ -19,6 +19,10 @@ import {
 } from '../learningLibrary'
 import type { RecordingContext } from '../recordingSchemas'
 import type { RecordingStore } from '../recordingStore'
+import {
+  addSummaryFigures,
+  keepSummaryFigures,
+} from '../replayFigures/studyFiguresFile'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { StudyRecord, StudyService } from '../service'
@@ -441,6 +445,34 @@ function isAlreadyCommittedRevision(
   return isDeepStrictEqual(normalizedArchive, priorArchive)
 }
 
+/** Names the explanations whose learning summaries the given studies hold: the archive and the recording's context can hold different ones when a context could not be saved. Called by {@link executeAtomicCheckpointCommit}. @example summaryIdsOf(priorArchive, undefined) // => ['3f0c…'] */
+const summaryIdsOf = (
+  ...studies: (Pick<RetainedStudy, 'learningSummary'> | undefined)[]
+): string[] =>
+  studies.flatMap((study) => study?.learningSummary?.explanationId ?? [])
+
+/**
+ * Writes the figures of the checkpoint's learning summary before its archive is published ({@link addSummaryFigures}).
+ * Called by {@link executeAtomicCheckpointCommit} under the storage lock.
+ * @param kept - The explanations whose summaries stand on disk until then.
+ * @example await addFiguresOfSummary(library, raw, summaryIdsOf(priorArchive), secrets)
+ */
+async function addFiguresOfSummary(
+  library: LearningLibrary,
+  { id: studyId, summaryExplanation }: CapturedStudyRaw,
+  kept: readonly string[],
+  secrets: ReadonlySet<string>,
+): Promise<void> {
+  if (!summaryExplanation?.explainers) return
+  const { id: explanationId, explainers: records } = summaryExplanation
+  await addSummaryFigures(
+    library.figuresPath(studyId),
+    { studyId, explanationId, records },
+    kept,
+    secrets,
+  )
+}
+
 /** Runs the lock-held retry loop for {@link commitStudyCheckpoint} inside real `LearningLibrary.prototype.saveStudy`. */
 async function executeAtomicCheckpointCommit(options: {
   library: LearningLibrary
@@ -522,6 +554,12 @@ async function executeAtomicCheckpointCommit(options: {
             checkpointRevision,
             secrets: secretSnapshot.secrets,
           })
+          await addFiguresOfSummary(
+            library,
+            raw,
+            summaryIdsOf(priorArchive, previousContext?.context.study),
+            secretSnapshot.secrets,
+          )
           const recordingDir = record.recording?.directory
           // Barrier 1: flush staged files in learningDirectory (and real recording directory when touched).
           await syncDirectory(library.directory)
@@ -548,6 +586,14 @@ async function executeAtomicCheckpointCommit(options: {
           await writeCommitPointer(library.directory, pointer)
           // Barriers 3 & 4: materialize canonical renames, sync, unlink pointer, sync.
           await materializeCommitPointerUnderLock(library.directory, pointer)
+          await keepSummaryFigures(
+            library.figuresPath(raw.id),
+            raw.id,
+            summaryIdsOf(
+              committedArchive,
+              (contextOutcome.savedContext ?? previousContext)?.context.study,
+            ),
+          )
           await removeWriterRecordsOfSealedRecordings(
             library.directory,
             committedArchive,

@@ -26,6 +26,22 @@ export type SavedExplainers = {
   records: readonly SavedRecord[]
 }
 
+/**
+ * Draws the records of a replay that opens, or of a summary that was just accepted, each from the recording.
+ * Called by {@link NodeHistoryStore.readFigures}, {@link LearningLibrary.readFigures} and {@link figuresOfSummary}.
+ * @param records - The records in the order the chat wrote them.
+ * @param stops - The recording's stops ({@link recordedStopsOf}, {@link recordedStopsOfStudy}).
+ * @param version - The version the records carry; a chat's own have this Codebook's.
+ * @returns The figures in the same order; a record that cannot be drawn gives a notice in its place.
+ * @example figuresOfSavedRecords(records, stops)[0]?.kind // => 'trace-table'
+ */
+export const figuresOfSavedRecords = (
+  records: readonly SavedRecord[],
+  stops: readonly RecordedStop[],
+  version: number = EXPLAINER_RECORDS_VERSION,
+): SavedFigure[] =>
+  records.map((record) => figureOfSavedRecord(record, version, stops))
+
 /** How many problems one refusal names; the rest are counted. */
 const NAMED_PROBLEMS = 20
 

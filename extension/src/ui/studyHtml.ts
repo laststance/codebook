@@ -227,8 +227,8 @@ export interface StudyViewMessage {
   nodeHistoryScrollToken?: number
   /** The test replay's learning material for the one summary renderer, each referenced step with its event (Design 5). */
   nodeHistoryLearningSummary?: NodeLearningSummaryProjection
-  /** The figures saved with that explanation, with the values read from the history, and where the playhead stands in each. */
-  nodeHistoryFigures?: ReplayFiguresView
+  /** The figures saved with the explanation of the shown replay, of either family, with the values read from its recording, and where the playhead stands in each. */
+  replayFigures?: ReplayFiguresView
   /** The host's sentence for the last test replay move it refused or that failed, so the shared transport's status line reads it with the summary hidden too (DS-G); absent once a move commits. */
   nodeHistoryRefusal?: string
   contentTab?: 'overview' | 'live' | 'recording'
@@ -289,7 +289,7 @@ export function studyHtml(kind: 'context' | 'moments'): string {
 <p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
 
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden><h2 id="learning-title"></h2><p id="learning-question" class="muted"></p><p id="learning-summary"></p><p class="muted">Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.</p><div id="learning-sequence"></div><div id="learning-step" hidden><h3 id="learning-step-heading"></h3><p id="learning-step-explanation"></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden><h2 id="learning-title"></h2><p id="learning-question" class="muted"></p><p id="learning-summary"></p><p class="muted">Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.</p><div id="learning-sequence"></div><div id="learning-figures"></div><div id="learning-step" hidden><h3 id="learning-step-heading"></h3><p id="learning-step-explanation"></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
 <div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
@@ -384,6 +384,12 @@ function studyClient(
     if (!found) throw new Error(`Missing reader element ${id}`)
     return found
   }
+  /** Gives the figures of the summary a pane shows: each kind of replay has a pane of its own, and the one without a summary shows none. @example figuresWith(undefined, message) // => undefined */
+  const figuresWith = (
+    summary: object | undefined,
+    message: StudyViewMessage,
+  ): StudyViewMessage['replayFigures'] =>
+    summary ? message.replayFigures : undefined
   const send = (message: object): void =>
     api.postMessage({ ...message, revision: current?.revision })
   const button = (action: string) =>
@@ -681,15 +687,31 @@ function studyClient(
           (value) => value.stepId === stepId,
         )?.elapsedMs
       : undefined
+  /** Says whether a control stands for a moment of a browser recording; asked by the page's click handler before {@link seekToMarkedMoment}. @example isMarkedMoment(button) // => true for a button with data-recorded-ms="1250.5" */
+  const isMarkedMoment = ({ dataset }: HTMLElement): boolean =>
+    Boolean(dataset.operationMark || dataset.summaryStep || dataset.recordedMs)
+  /** Says whether a control that selects a moment stands at the selected one already, so its press sends nothing; asked by the page's click handler. @example isIdleMoment(button) // => true for aria-disabled="true" */
+  const isIdleMoment = (control: HTMLElement): boolean =>
+    Boolean(
+      control.dataset.nodeHistorySequence || control.dataset.recordedMs,
+    ) && control.getAttribute('aria-disabled') === 'true'
+  /** Moves a browser replay that is ready to the recorded time a figure's press carries; called by {@link seekToMarkedMoment}. @example seekToRecordedMs(1250.5) */
+  const seekToRecordedMs = (recordedMs: number): void => {
+    if (current?.recording?.readiness === 'ready') playback('seek', recordedMs)
+  }
   /**
-   * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position; called by the page's click handler.
-   * @param target - The clicked button, carrying `data-operation-mark` or `data-summary-step`.
+   * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position, and a press in a figure to the recorded time it carries; called by the page's click handler.
+   * @param target - The clicked button, carrying `data-operation-mark`, `data-summary-step` or `data-recorded-ms`.
    * @example seekToMarkedMoment(button) // a button with data-operation-mark="3" moves to operation 3
    */
   const seekToMarkedMoment = (target: HTMLElement): void => {
     // An operation mark, or a summary step linked to one, moves the replay to that operation's moment.
     if (target.dataset.operationMark) {
       seekToOperation(Number(target.dataset.operationMark))
+      return
+    }
+    if (target.dataset.recordedMs) {
+      seekToRecordedMs(Number(target.dataset.recordedMs))
       return
     }
     const position = readySummaryStepPosition(target.dataset.summaryStep)
@@ -1438,12 +1460,8 @@ function studyClient(
         : null
     if (!target || (target instanceof HTMLButtonElement && target.disabled))
       return
-    // The selected event's control and the Inspect of a stop already shown in the native debugger stay focusable, and send nothing.
-    if (
-      target.dataset.nodeHistorySequence &&
-      target.getAttribute('aria-disabled') === 'true'
-    )
-      return
+    // The selected event's control, a figure's row at the playhead and the Inspect of a stop already shown in the native debugger stay focusable, and send nothing.
+    if (isIdleMoment(target)) return
     if (target.dataset.nodeHistorySequence && current?.nodeHistory) {
       // A summary step's action selects its event and that step (DS21); an Inspect selects the stop in the native debugger.
       send(
@@ -1463,8 +1481,8 @@ function studyClient(
                 : {}),
             },
       )
-    } else if (target.dataset.operationMark || target.dataset.summaryStep)
-      // An operation mark or a Learning summary step moves the replay to the moment it stands for.
+    } else if (isMarkedMoment(target))
+      // An operation mark, a Learning summary step or a figure's press moves the replay to the moment it stands for.
       seekToMarkedMoment(target)
     else if (
       target.dataset.presentation === 'restore' ||
@@ -3126,10 +3144,17 @@ function studyClient(
       focusSummaryStart()
     },
   )
-  const showFigures = installFigures(element('node-learning-figures'), {
-    keyboardControl,
-    moveFocusOf,
-  })
+  // The presses of a browser recording carry the recorded time they seek to; those of every other replay an event.
+  const showBrowserFigures = installFigures(
+      element('learning-figures'),
+      'recordedMs',
+      { keyboardControl, moveFocusOf },
+    ),
+    showHistoryFigures = installFigures(
+      element('node-learning-figures'),
+      'nodeHistorySequence',
+      { keyboardControl, moveFocusOf },
+    )
   /**
    * Says whether a control lost the focus without the learner taking it off inside the pane: the editor took it when the learner left the pane at that control, or the page took it by disabling the control or by taking it out. Read by {@link keptFocusHolder}.
    * @param control - The control that held the focus.
@@ -4302,7 +4327,7 @@ function studyClient(
     renderTestReplayStepHeading(message, section, learning)
     renderNodeStepCheck(message, section, learning)
     // The host sends figures only with their explanation, so a message without one keeps none of an earlier replay; the block above hides both together.
-    showFigures(message.nodeHistoryFigures)
+    showHistoryFigures(figuresWith(learning, message))
     if (!learning) {
       // A message without material keeps no earlier replay's diagram or steps in the page, hidden or not.
       renderKeys.delete('node-learning-sequence')
@@ -5719,6 +5744,7 @@ function studyClient(
     const learning = recording?.learningSummary
     element('learning-material').hidden = !learning
     element('learning-unavailable').hidden = !recording || Boolean(learning)
+    showBrowserFigures(figuresWith(learning, message))
     if (learning) {
       text('learning-title', learning.content.title)
       // The title is clamped to two lines in a narrow summary; its tooltip keeps the whole sentence.

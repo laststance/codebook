@@ -32,8 +32,8 @@ const recordId = z
   )
 /** What a refusal says of a value that can be no stop; the bounds of a number would read as a count of stops. */
 const NO_STOP_NUMBER =
-  "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
-/** The sequence of a recorded stop, as the history's `citableEvents` names it. */
+  "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it, or in a browser run the number of the pause."
+/** The sequence of a recorded stop, as the history's `citableEvents` names it; in a browser run the number of the pause, 1 for the first ({@link recordedStopsOfStudy}). */
 export const stopSequence = z
   .number({
     // A field that is not there is missing, as every other one ({@link readExplainerRecord}).

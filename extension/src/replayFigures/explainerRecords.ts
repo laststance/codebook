@@ -20,7 +20,7 @@ const RECORD_SCHEMAS = new Map<string, z.ZodType<ExplainerRecord>>([
 ])
 
 /**
- * The `explainers` argument of `codebook_explain_node_history`: a list of records and no more, so the tool list of a chat carries no format. The formats stand in the skill's `references/explainer-recorded.md`; {@link checkedExplainers} reads each record.
+ * The `explainers` argument of `codebook_explain_node_history` and of `codebook_explain`: a list of records and no more, so the tool list of a chat carries no format. The formats stand in the skill's `references/explainer-recorded.md`; {@link checkedExplainers} reads each record.
  * The four fields every record has are named, because some models send an object without declared fields empty.
  */
 export const explainersInputSchema = z
@@ -35,7 +35,7 @@ export const explainersInputSchema = z
   .max(REPLAY_FIGURE_LIMITS.records)
   .optional()
   .describe(
-    "Optional figures of the saved explanation (Explainer Patterns), drawn from this history's recorded values: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. Leave it out to keep the figures the replay has; [] takes them away.",
+    "Optional figures of the saved explanation (Explainer Patterns), drawn from the recorded values of this run: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. They are saved with the content or the learningSummary of the same call. Leave the field out to keep the figures the replay has; [] takes them away.",
   )
 
 /** The words of a type a field must have, for {@link sentenceOfIssue}. */

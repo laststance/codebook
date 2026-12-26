@@ -2044,6 +2044,8 @@ export class ReplayOpening {
       this.host.report('playback-context', error)
     }
     signal.throwIfAborted()
+    const figures = await this.readRecordingFigures(context)
+    signal.throwIfAborted()
     const definition = context
       ? { ...context.study, captures: [] }
       : this.host.selectedArchive?.id === studyId
@@ -2073,7 +2075,35 @@ export class ReplayOpening {
     signal.throwIfAborted()
     await this.host.ensureReplayViewport(signal)
     signal.throwIfAborted()
-    return { index, context, contextHash, contextReason, preferredPositionMs }
+    return {
+      ...{ index, context, contextHash, contextReason, figures },
+      preferredPositionMs,
+    }
+  }
+
+  /**
+   * Reads the figures of a recording's learning summary; asked by {@link loadPlayback}. Figures that cannot be read are told in the reader, and the replay opens without them.
+   * @param context - The recording's saved context.
+   * @returns The figures with their recorded values; none without a context.
+   * @example await this.readRecordingFigures(context) // => [{ kind: 'trace-table', … }]
+   */
+  private async readRecordingFigures(
+    context: PlaybackData['context'],
+  ): Promise<PlaybackData['figures']> {
+    if (!context || !this.host.library) return undefined
+    try {
+      return await this.host.library.readFigures(context.study)
+    } catch (error) {
+      // What is wrong with the recording itself stays on screen.
+      if (!this.host.errors.has('playback-context'))
+        this.host.report(
+          'playback-context',
+          new Error(
+            `The figures of this replay cannot be read: ${String(error)}`,
+          ),
+        )
+      return undefined
+    }
   }
 
   /**

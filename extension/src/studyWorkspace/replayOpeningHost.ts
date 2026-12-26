@@ -122,6 +122,7 @@ export interface ReplayOpeningHost {
   readonly activeArchive: StudyWorkspace['activeArchive']
   selectedArchive: StudyWorkspace['selectedArchive']
   readonly recordings: StudyWorkspace['recordings']
+  readonly library: StudyWorkspace['library']
   readonly readSavedArchive: StudyWorkspace['readSavedArchive']
   readonly recordingRevealedByEntry: StudyWorkspace['recordingRevealedByEntry']
   readonly ensureReplayViewport: StudyWorkspace['ensureReplayViewport']
@@ -562,6 +563,9 @@ export function createReplayOpeningHost(
     },
     get recordings() {
       return workspace['recordings']
+    },
+    get library() {
+      return workspace['library']
     },
     readSavedArchive: (...args) => workspace['readSavedArchive'](...args),
     get recordingRevealedByEntry() {
