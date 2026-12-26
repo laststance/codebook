@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { EXPLAINER_FAMILIES } from '../../skills/codebook/explainer-families.mjs'
+
 // Read as text and never imported: loading the script publishes a Wiki, starts its reader and opens a browser.
 const scriptUrl = new URL('../wiki-reader-dom-qa.mjs', import.meta.url)
 
@@ -48,6 +50,7 @@ test('the Wiki reader DOM check measures the open control and its states, the ro
     'in the Wiki reader at 701 px, the narrowest window whose right rail is a row, the output block keeps Change location on one line, the outline is at least 160 px wide, the open control keeps its label on one line, and the row ends inside the rail and the page',
     'in the Wiki reader at 720 px the room the article and the composer keep for focus rings moves nothing: every part of the reading column stands where it stands without the room, at rest it is drawn the same, and an open answer leaves it so',
     'in the Wiki reader at 720 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the conversation with its buttons and a citation, and the connection line',
+    'in the Wiki reader at 590 px a reader far up in a long article sees the question field and its button without scrolling, also below an answer, keeps the place in the article while typing and asking, and the article keeps the larger part of the window until a question is asked',
     'in the Wiki reader at 1200 px the open control names the file and the line it opens under a link that holds the label alone and is described by them, keeps the colon and the line number on one line, and is no wider than the right rail, and neither the rail nor the chapter list scrolls sideways for an entry that cannot break',
     'the open control of the right rail answers the pointer on its label and on its target with a fill and a link-coloured border, without a transition, darkens while pressed, follows its link from a press on the target, and its keyboard focus ring lies inside the whole block',
     'in the Wiki reader at 1200 px the keyboard focus ring of a chapter link, of an outline link and of the Change location link is whole: no side of it lies outside the column that scrolls',
@@ -83,11 +86,14 @@ test('the Wiki reader DOM check measures the open control and its states, the ro
     'a published overview and chapter served by Antigravity IDE label the right-rail entry Open in Antigravity on one line without rail overflow in Chrome’s accessibility tree and bind right-rail, relevant-source, authored inline, update and settings links to antigravity-ide://laststance.codebook/',
     'a page the publisher rendered from a reader shell with CRLF line endings, as a Windows checkout holds it, runs its theme button under the reader and opened from disk',
     'a page opened from disk whose content carries an event attribute and a javascript: link runs neither, while the shell’s theme button works and the page says it is an offline copy',
+    'the field above the chapter list finds headings of all pages by the keyboard: the / key opens it and keeps the reading place, a hit is one line below its page, arrows reach it with a visible ring and never behind the field, Enter in the field opens the section of the first hit, the Enter that ends a Japanese word opens nothing, a first sentence is shown where it is the reason, Escape clears, the key types a / in the question field and stands in the list of shortcuts, and before any script the chapter list is all there is',
+    'the field above the chapter list finds headings by the keyboard on a page opened from disk, and opens the section in its own file',
     'the pointer operates a Decision Table, a Code Step Tour and Numbered Callouts as the working examples of the Explainer Pattern page do: each case lights its row, Next, Back, a file and a step show their lines, and each reason lights its line, while nothing moves or starts by itself',
     'the keyboard operates the three figures by Enter and by Space with reduced motion as the pointer does, reaches their controls and links in reading order with a visible focus ring, and keeps the focus on the pressed control, also at the end of a tour',
     'a reader that does not know the script of the figures refuses it and still shows the first state of each: every case, every step, the code of the first step, every reason, every link and a sentence that says how to operate them, with no button that does nothing, while the theme button works',
     'a figure whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls, and the two figures beside it still start',
-    'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
+    'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, the reader itself does not move with its article, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
+    'a flow of three columns, a flow whose own grid leads an arrow behind a node and a sequence of four parts stand whole in the article at 1300 and 1600 px in the light and the dark theme: nothing scrolls sideways, no arrow passes behind a node it neither leaves nor reaches, the words stay inside their boxes at 13 px, and code a chat marked with backticks is shown as code',
     'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
   ])
 })
@@ -116,7 +122,7 @@ test('the Wiki reader DOM check loads its flow from a file without eval, and rea
   ])
   assert.deepEqual(productImports, [
     '../dist/deepWikiReader.js',
-    '../skills/codebook/explainer-patterns.mjs',
+    '../skills/codebook/explainer-families.mjs',
     '../skills/codebook/publish-wiki.mjs',
   ])
 })
@@ -150,6 +156,7 @@ test('the Wiki reader DOM check runs the steps of a page a second time on the sa
     'measureEntryInRow',
     'measureNarrowestRow',
     'measureReadingColumnInRow',
+    'measureQuestionFieldInOneColumn',
     'measureEntryInColumn',
     'measureEntryStates',
     'measureRingsInColumns',
@@ -261,4 +268,42 @@ test('the Wiki reader DOM check removes the temporary projects it already publis
     (await readdir(temporary)).filter((name) => name.startsWith('codebook-')),
     [],
   )
+})
+
+// Value: protects=the measured cases of each family of figures; fails_when=a case of a family is removed or renamed without notice, or a family of the list brings no cases; why_new=Cycle 0211 (each family brings its cases in a file of its own); seam=none
+test('the Wiki reader DOM check runs the cases of every family of figures, each from its own file', async () => {
+  // Arrange: the first family's cases stand in the script itself.
+  const script = await readFile(scriptUrl, 'utf8')
+  const files = {
+    'explainer-models.mjs': 'smallModels.mjs',
+  }
+
+  // Act
+  const caseNames = {}
+  for (const [module, file] of Object.entries(files))
+    caseNames[module] = [
+      ...(
+        await readFile(
+          new URL(`../wiki-figures/${file}`, import.meta.url),
+          'utf8',
+        )
+      ).matchAll(/^ {4}record\(\n {6}'([^'\n]+)',$/gm),
+    ].map(([, name]) => name)
+
+  // Assert
+  assert.deepEqual(
+    ['explainer-lines.mjs', ...Object.keys(files)],
+    EXPLAINER_FAMILIES.map(({ module }) => module),
+  )
+  for (const file of Object.values(files))
+    assert.ok(script.includes(`'./wiki-figures/${file}'`), file)
+  assert.deepEqual(caseNames, {
+    'explainer-models.mjs': [
+      'the pointer operates the five small models: each slider, each button in a sentence and Reset give the sentence that the rule gives for the shown inputs, the figures of the cases follow, the clock of a Simulation runs only after Run and stops at Pause and at its end, and every model says all the time that it is not real execution',
+      'the keyboard operates the small models with reduced motion as the pointer does: every control is reached in reading order with a visible focus ring, the arrow keys, Home, End and typed numbers give the sentence of the rule, a number an input does not take changes nothing and is answered with the ones it takes, Run shows the end at once, and the focus stays on its control',
+      'a reader that does not know the script of the small models refuses it and still shows the first state of each: its label, its inputs as text, its sentence, its drawing, what it is built from and a sentence that says how to operate it, with no control that does nothing',
+      'a small model whose printed words are not what its record gives, as a hand-edited page may hold it, stays as printed without controls while the others start, and one that cannot be calculated for an input keeps its last state and says why',
+      'the five small models keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, their fields show whole numbers, their words keep a contrast of at least 4.5, also on a filled mark, and the label of a model stays in view while the reader scrolls through its figure',
+    ],
+  })
 })

@@ -7,7 +7,7 @@ import {
   readExplainerRecord,
   REPLAY_FIGURE_LIMITS,
 } from '../replayFigures/explainerRecords'
-import { explainNodeHistorySchema } from '../schemas'
+import { explainNodeHistorySchema, explainSchema } from '../schemas'
 
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
@@ -23,22 +23,30 @@ async function shownRecords(): Promise<Record<string, unknown>[]> {
 test('every kind this version draws in a replay stands in the reference with an example that a save reads', async () => {
   // Act
   const records = await shownRecords()
-  const read = records.map((record) => readExplainerRecord(record, 1))
-  const drawnKinds = readExplainerRecord({ id: 'x', kind: 'none' }, 1)
+  const read = records.map((record) => readExplainerRecord(record, 2))
+  const drawnKinds = readExplainerRecord({ id: 'x', kind: 'none' }, 2)
 
   // Assert
   assert.deepEqual(
     records.map(({ kind }) => kind),
-    ['trace-table', 'carry'],
+    [
+      'trace-table',
+      'carry',
+      'state-machine-replay',
+      'place-your-bets',
+      'scenario-switch',
+      'operation-state-chain',
+      'flow-dots',
+    ],
   )
   assert.deepEqual(
     read.map(({ status }) => status),
-    ['known', 'known'],
+    ['known', 'known', 'known', 'known', 'known', 'known', 'known'],
   )
   assert.deepEqual(drawnKinds, {
     status: 'wrong',
     problems: [
-      'kind: “none” is no figure of a saved replay; it draws trace-table, carry.',
+      'kind: “none” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain, flow-dots.',
     ],
   })
 })
@@ -59,17 +67,17 @@ test('the reference names how many figures and values a replay takes', async () 
 })
 
 // Value: protects=every chat's tool list from the formats of figures, which stand in the reference; fails_when=the save tool's schema grows a field of a kind; why_new=Cycle 0199, "The tool's schema stays small"; seam=none
-test('the save tool describes its figures as a list of records and no more', () => {
+test('both save tools describe their figures as a list of records and no more', () => {
   // Act
-  const { properties } = z.toJSONSchema(explainNodeHistorySchema, {
-    io: 'input',
-  })
-  const schema = properties?.explainers
+  const [schema, browserSchema] = [explainNodeHistorySchema, explainSchema].map(
+    (tool) => z.toJSONSchema(tool, { io: 'input' }).properties?.explainers,
+  )
 
   // Assert
+  assert.deepEqual(browserSchema, schema)
   assert.deepEqual(schema, {
     description:
-      "Optional figures of the saved explanation (Explainer Patterns), drawn from this history's recorded values: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. Leave it out to keep the figures the replay has; [] takes them away.",
+      "Optional figures of the saved explanation (Explainer Patterns), drawn from the recorded values of this run: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. They are saved with the content or the learningSummary of the same call. Leave the field out to keep the figures the replay has; [] takes them away.",
     maxItems: 24,
     type: 'array',
     items: {
@@ -95,6 +103,22 @@ test('SKILL.md sends the chat to the formats of recorded figures before it saves
   // Assert
   assert.equal(
     line,
-    '**Figures in a saved explanation.** Before you save a run (except `repository-browser`), read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
+    '**Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
+  )
+})
+
+// Value: protects=the learner who asked to guess first and reads the answer in the chat's own message, or in a title; fails_when=the reference no longer tells the chat to keep both free of it; why_new=Cycle 0213, seen natively in Cursor: the chat wrote the recorded values below its questions; seam=none; no_claim=what a chat makes of it (native check)
+test('the reference tells a chat to keep the answer of a question out of its words and its message', async () => {
+  // Act
+  const text = await readBundledSkillFile('references/explainer-recorded.md')
+
+  // Assert
+  assert.match(
+    text,
+    /Ask in words that do not hold the answer: the title and the question of the explanation, `title` and `question` stand there before the guess\./,
+  )
+  assert.match(
+    text,
+    /do not write the answer in your message before they have guessed/,
   )
 })

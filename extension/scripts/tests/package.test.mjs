@@ -21,6 +21,10 @@ import { inspect } from 'node:util'
 
 import { ZipFile } from 'yazl'
 
+import {
+  EXPLAINER_MODULES,
+  EXPLAINER_REFERENCES,
+} from '../../skills/codebook/explainer-families.mjs'
 import { buildPackage } from '../utils/buildPackage.mjs'
 import { loadBuiltExtension } from '../utils/loadBuiltExtension.mjs'
 import { COMPILED_DIRECTORIES } from '../utils/packageConstants.mjs'
@@ -107,9 +111,9 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
-  assert.equal(checked.extension.version, '0.2.197')
-  assert.equal(checked.extension.apiVersion, '1.69')
-  assert.equal(checked.entries, 52)
+  assert.equal(checked.extension.version, '0.2.198')
+  assert.equal(checked.extension.apiVersion, '1.71')
+  assert.equal(checked.entries, 59)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -150,7 +154,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "baselineTierOff\.js"\)/,
   )
   assert.ok(original.has('extension/dist/baselineTierOff.js'))
-  assert.equal(receipt.dependencies.length, 17)
+  assert.equal(receipt.dependencies.length, 18)
   assert.deepEqual(
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),
@@ -160,7 +164,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     'browser-and-server-runs.md',
     'test-extension-script-runs.md',
     'deepwiki.md',
-    'explainer-patterns.md',
+    ...EXPLAINER_REFERENCES,
     'explainer-recorded.md',
   ])
     assert.deepEqual(
@@ -188,12 +192,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
       join(repository, 'extension/skills/codebook/render-wiki-diagrams.mjs'),
     ),
   )
-  assert.deepEqual(
-    original.get('extension/skills/codebook/explainer-patterns.mjs'),
-    await readFile(
-      join(repository, 'extension/skills/codebook/explainer-patterns.mjs'),
-    ),
-  )
+  for (const module of EXPLAINER_MODULES)
+    assert.deepEqual(
+      original.get(`extension/skills/codebook/${module}`),
+      await readFile(join(repository, 'extension/skills/codebook', module)),
+      module,
+    )
   assert.deepEqual(
     original.get('extension/skills/codebook/reader-shell.html'),
     await readFile(

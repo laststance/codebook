@@ -24,6 +24,10 @@ import {
   PRIVATE_FILE_MODE,
   SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES,
 } from './constants'
+import {
+  WIKI_FIGURE_MODULES,
+  WIKI_FIGURE_REFERENCES,
+} from './explainerFamilies'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { describeRefusedLinkBack } from './utils/describeRefusedLinkBack'
 import {
@@ -117,19 +121,20 @@ const WIKI_PUBLISHER_RELATIVE_PATH = join(
 /** The skill folder of an installation, the folder that holds the entry, the Wiki publisher and the `references` folder, by its path inside the installation. */
 const SKILL_FOLDER_RELATIVE_PATH = join('skills', 'codebook')
 const WIKI_PUBLISHER_PATH_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
-/** The reference files of the bundled skill, by their path inside the skill folder that holds the publisher, written with `/` on every system ({@link referencePathIn}): the entry routes each kind of request to one and sends the chat to that folder, so setup and reconnect refuse an installation that lacks one ({@link refusalOfSkillReferences}), and the receipt names them in this form, never as full paths ({@link packageSkill}), so an older window leaves a newer window's copy only while the files that copy's receipt names are usable ({@link isRecordedInstallationUnusable}). */
+/** The reference files of the bundled skill, by their path inside the skill folder that holds the publisher, written with `/` on every system ({@link referencePathIn}): the entry routes each kind of request to one and sends the chat to that folder, so setup and reconnect refuse an installation that lacks one ({@link refusalOfSkillReferences}); those about figures come from the publisher's own list ({@link WIKI_FIGURE_REFERENCES}), and the receipt names them in this form, never as full paths ({@link packageSkill}), so an older window leaves a newer window's copy only while the files that copy's receipt names are usable ({@link isRecordedInstallationUnusable}). */
 const SKILL_REFERENCE_RELATIVE_PATHS = [
   'browser-and-server-runs.md',
   'test-extension-script-runs.md',
   'deepwiki.md',
-  'explainer-patterns.md',
+  ...WIKI_FIGURE_REFERENCES,
   'explainer-recorded.md',
 ].map((name) => `references/${name}`)
 /** The files the Wiki publisher loads when it runs, by their path inside the installation: its own modules, the page shell it prints into, and the extension's reading of source files. A test holds the list equal to what the publisher's modules import. Without one of them every Wiki update fails, so setup and reconnect refuse such an installation as they refuse one without the publisher ({@link assertPublisherIsWhole}). */
 const WIKI_PUBLISHER_PART_RELATIVE_PATHS = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
-  'skills/codebook/explainer-patterns.mjs',
+  'skills/codebook/second-look.mjs',
+  ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',
 ]

@@ -226,6 +226,8 @@ import {
   type NodeHistoryMomentInput,
 } from './replayDebuggerSlot'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { HeldExplanation } from './replayFigures/heldExplanation'
+import { projectBrowserReplayFigures } from './replayFigures/projectBrowserReplayFigures'
 import { projectTestReplayFigures } from './replayFigures/projectTestReplayFigures'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
 import type {
@@ -581,7 +583,12 @@ const actionSchema = z.enum([
   'retry',
   'reload-recording',
   'show-variables',
+  'show-explanation',
 ])
+/** The pane each Read action of {@link StudyWorkspace.action} reads. */
+const PANE_OF_READ_ACTION: Partial<
+  Record<z.infer<typeof actionSchema>, 'app' | 'source' | 'context'>
+> = { 'read-app': 'app', 'read-source': 'source', 'read-context': 'context' }
 /** When {@link StudyWorkspace} offers Cursor's learner the Move View step for the Learning summary: after the summary was shown, or after Show Variables put Run and Debug in its place. */
 type SummaryPlacementOccasion = 'summary-shown' | 'summary-displaced'
 /** What the Move View offer says on each occasion. */
@@ -666,6 +673,8 @@ type NodeHistorySelectionOptions = {
   keepOpenWithoutDebugger?: boolean
   /** Retry: a debugger the learner stopped is neither refused nor restarted; the moment commits beside it with no stop in the debugger. */
   keepStoppedDebugger?: boolean
+  /** The open's landing selection and a Retry, which shows a moment again: the learner went nowhere, so their stored place stays as it is. */
+  keepSavedPlace?: boolean
 }
 const nodeHistoryProfileSchema = z.enum(NODE_HISTORY_PROFILES)
 
@@ -1227,6 +1236,8 @@ export class StudyWorkspace {
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
   /** The figures of that explanation with the values read from the history; they change only with it. */
   private selectedNodeHistoryFigures?: readonly SavedFigure[]
+  /** Whether the explanation of the shown replay, of either family, waits behind the questions it asks first; begun again by each open. */
+  private readonly heldExplanation = new HeldExplanation()
   /** The learner's per-step understanding checks of the shown replay: their file's decisions, saves in flight and failures. */
   private readonly stepUnderstanding = new StepUnderstandingSessions(
     () => {
@@ -7344,6 +7355,11 @@ export class StudyWorkspace {
         sourcePlacement = reentryReceipt
       else if (reentry === undefined && this.applicationGroup)
         sourcePlacement = reentryReceipt
+      await this.prepareSourceColumnOfStandingReplay(
+        signal,
+        { firstOpen, compositionChanged },
+        this.replayOpening.sourceReturnOfEntry(origin, forAgent),
+      )
       await this.renderSelection(
         true,
         (origin === 'study' && !this.loading && !this.sourceReady()) ||
@@ -7853,9 +7869,10 @@ export class StudyWorkspace {
 
   /**
    * Waits for this recording's work window before native preparation and again before Summary, and ends at once when a run's lease left the recording during this wait ({@link recordingRunLeaseDepartures}); {@link open} preserves the existing bounded recovery.
+   * The entry of a chat's open waits until the learner comes back, however long that takes ({@link ReplayOpening.windowWaitMs}); the focus is never taken.
    * @param signal - The recorded entry's cancellation, including Close and a newer selection.
    * @param lifetime - The reader opening that must still own the wait.
-   * @throws The existing presentation-unavailable notice after the unchanged ten-second bound, or the caller's cancellation/lifetime failure.
+   * @throws The existing presentation-unavailable notice after the unchanged ten-second bound of every other entry, or the caller's cancellation/lifetime failure.
    * @example await this.waitForRecordingWindow(signal, lifetime)
    */
   private async waitForRecordingWindow(
@@ -7864,6 +7881,7 @@ export class StudyWorkspace {
   ): Promise<void> {
     // Only a lease during this wait counts: an earlier one served the entry it ended, and a test replay's entry, which holds no recording, waits its full bound (Cycle 0162 ship review pass 3).
     const departuresAtStart = this.recordingRunLeaseDepartures
+    const waitMs = this.replayOpening.windowWaitMs(signal)
     if (!vscode.window.state.focused)
       await waitUntil(
         () => {
@@ -7876,8 +7894,10 @@ export class StudyWorkspace {
           )
         },
         'Codebook work window focus',
-        RECORDING_WINDOW_FOCUS_WAIT_MS,
+        waitMs,
         signal,
+        // A wait that can last for hours looks as seldom as the reader's own timer.
+        waitMs === Infinity ? STUDY_REFRESH_INTERVAL_MS : undefined,
       ).catch(() => {
         signal?.throwIfAborted()
         this.assertLifetime(lifetime)
@@ -8215,11 +8235,15 @@ export class StudyWorkspace {
       // The learner's Return supersedes every test replay entry still waiting for its turn (Cycle 0052 task 12).
       this.supersedeReplayEntries()
       await this.returnCurrentSelection()
+      await this.renewReceiptOfReturnedSource('learner')
     }
     if (action === 'source') {
       // A test replay's source is its recorded-source slot; the Study's own selection shows no article source (F156), so Focus source fronts the slot (F383).
       if (this.testReplayHoldsComposition()) await this.focusNodeSourceSlot()
-      else await this.renderSelection(false)
+      else {
+        await this.renderSelection(false)
+        await this.renewReceiptOfReturnedSource('learner')
+      }
     }
     if (action === 'focus-app') await this.focusApplication(fromPane)
     if (action === 'focus-context') {
@@ -8228,9 +8252,8 @@ export class StudyWorkspace {
       else if (!this.contextPanel && !this.liveComposition) await this.open()
       else this.revealPane(this.contextPanel, undefined, false)
     }
-    if (action === 'read-app') await this.readStudyPane('app')
-    if (action === 'read-source') await this.readStudyPane('source')
-    if (action === 'read-context') await this.readStudyPane('context')
+    const readPane = PANE_OF_READ_ACTION[action]
+    if (readPane) await this.readStudyPane(readPane)
     if (action === 'enlarge-app') {
       if (!this.app)
         throw new Error('Open an application observation before enlarging it.')
@@ -8251,6 +8274,10 @@ export class StudyWorkspace {
       } finally {
         this.isShowingNativeVariables = false
       }
+    }
+    if (action === 'show-explanation') {
+      this.heldExplanation.show(this.shownReplayFigures())
+      this.publish()
     }
     if (action === 'arrange') await this.restoreLayoutOfControl(fromPane)
     if (action === 'current-file') {
@@ -8405,6 +8432,7 @@ export class StudyWorkspace {
           await this.requestNodeHistoryEvent(history, sequence, {
             keepOpenWithoutDebugger: true,
             keepStoppedDebugger: true,
+            keepSavedPlace: true,
             publish: false,
           })
         } catch (error) {
@@ -8459,7 +8487,12 @@ export class StudyWorkspace {
         error instanceof StudyError ? error.causeDetail : String(error),
       )
       // A refusal the presentation reason already shows (the status line outside the controls) is not told a second time as an error row; both are retired together by {@link retireRefusalLines} (F400).
-      if (isShownRefusal(this.presentationReason, cause)) this.publish()
+      // The state's own reason stands on that line too, in the learner's words ({@link PresentationReceipts.presentationForLearner}).
+      if (
+        isShownRefusal(this.presentationReason, cause) ||
+        isShownRefusal(this.presentationState().reason, cause)
+      )
+        this.publish()
       else this.report('layout', new Error(cause))
     }
   }
@@ -11098,20 +11131,14 @@ export class StudyWorkspace {
           // A learner's Open replay that waited behind a move that failed presents the committed moment again, queued while the controller still serves requests.
           this.replayOpening.retryLearnerOpenAfterFailure()
         },
-        save: async (bundle) => {
+        save: async (bundle, isOwnOpening = false) => {
           // The first position save of a shown recording also carries the selection write that showing it started, so a settled playback has both on disk.
           await Promise.all([
             this.shownRecordingSelectionSaved,
             // A position save that was still queued must not write the playback file of a study that went to the Trash.
             this.isStudyLeavingLibrary(bundle.studyId)
               ? Promise.resolve()
-              : this.recordings!.savePreference({
-                  version: 1,
-                  workspaceKey: key,
-                  studyId: bundle.studyId,
-                  contextHash: bundle.contextHash,
-                  positionMs: bundle.projection.positionMs,
-                }),
+              : this.savePlaybackPlace(key, bundle, isOwnOpening),
           ])
         },
       })
@@ -12251,6 +12278,19 @@ export class StudyWorkspace {
   }
 
   /**
+   * Names the study of the replay the learner looks at or is opening, of any kind; asked by {@link openReplayForChat} before and after its waits, so that a chat's older open leaves a newer choice alone.
+   * @returns The study id; `undefined` while no replay is shown.
+   * @example workspace.shownReplayStudyId() // => 'i1_r2' from the moment the learner opens a test replay
+   */
+  shownReplayStudyId(): string | undefined {
+    if (this.pendingNodeHistoryStudyId !== undefined)
+      return this.pendingNodeHistoryStudyId
+    return this.recordingActive
+      ? this.selection.studyId
+      : this.selectedNodeHistory?.header.studyId
+  }
+
+  /**
    * Supersedes every replay entry under way, of either family: a newer entry's ticket replaces theirs, and the cancellation their waits listen to aborts, so one waiting for the work window's focus ends at once (Cycle 0052 tasks 12 and 40). The one place that cancels them: called before the first wait of each new entry ({@link SavedReplays.open}, {@link openLearningReplay}, {@link openNodeHistoryFromHost}), by the learner's and the agent's Return, by {@link close}, and by a run that starts ({@link makeWayForRun}).
    * @returns The new ticket, which the caller holds as its entry when it is one, and compares with {@link replayEntryRequest} after each wait.
    * @example const entry = this.supersedeReplayEntries()
@@ -12860,6 +12900,44 @@ export class StudyWorkspace {
   }
 
   /**
+   * Stores where a browser recording stands as the recording watched last, and a place the learner went to beside its study too. The place Codebook opened it at itself goes without the hash of its context, so that a later open tells it from one the learner went to ({@link ReplayOpening.loadPlayback}); every version reads both.
+   * Called by the playback controller's saves.
+   * @param workspaceKey - The workspace the preference belongs to.
+   * @param bundle - The shown moment.
+   * @param isOwnOpening - Whether the learner has not moved the recording since it opened.
+   * @example await this.savePlaybackPlace(key, bundle, false)
+   */
+  private savePlaybackPlace(
+    workspaceKey: string,
+    { studyId, contextHash, projection }: PlaybackBundle,
+    isOwnOpening: boolean,
+  ): Promise<void> {
+    return this.recordings!.savePreference(
+      {
+        version: 1,
+        workspaceKey,
+        studyId,
+        ...(isOwnOpening ? {} : { contextHash }),
+        positionMs: projection.positionMs,
+      },
+      !isOwnOpening,
+    )
+  }
+
+  /**
+   * Gives the figures of the replay the panes show: those of the browser recording, else those of the selected history. Read by {@link message} and by the `show-explanation` action.
+   * @param bundle - The recording's moment that the message shows, which can still be on its way to the controller: its explanation is held back from its first message on.
+   * @example this.shownReplayFigures()?.length // => 3
+   */
+  private shownReplayFigures(
+    bundle = this.playback?.bundle(),
+  ): readonly SavedFigure[] | undefined {
+    return this.browserReplayShown()
+      ? bundle?.figures
+      : this.selectedNodeHistory && this.selectedNodeHistoryFigures
+  }
+
+  /**
    * Projects a selected test replay's three views for the Study message: the Application pane's recorded output, the Study section's lines and the learning material for the one summary renderer; called by {@link message}, so the message's own projection gains no branch (EN14).
    * The output is read once per opened history ({@link indexNodeTestOutput}); the Application view's generation changes only when the shown moment does, so its document is updated once per change.
    * @param history - The selected test replay, all its entries; absent when none is selected.
@@ -12875,7 +12953,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     if (!history) return {}
     const serverReplay = this.selectedServerReplay
@@ -12973,7 +13051,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     const { views, memo } = projectServerReplayViews({
       replay,
@@ -13008,7 +13086,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
-    | 'nodeHistoryFigures'
+    | 'replayFigures'
   > {
     const { views, memo } = projectExtensionReplayViews({
       replay,
@@ -13777,7 +13855,7 @@ export class StudyWorkspace {
       model: browserReplay
         ? projectPlaybackStudy(projectionInput, bundle)
         : projectStudy(projectionInput),
-      presentation: this.presentationState(),
+      presentation: this.presentationReceipts.presentationForLearner(),
       contentTab: browserReplay ? 'recording' : this.selection.tab,
       repositoryReturnAvailable: Boolean(
         this.controls.returnToRepository &&
@@ -13878,6 +13956,8 @@ export class StudyWorkspace {
               : {}),
           },
       ...nodeViews,
+      ...projectBrowserReplayFigures(browserReplay, bundle, playbackState),
+      ...this.heldExplanation.fieldFor(this.shownReplayFigures(bundle)),
       ...(selectedNodeHistory && this.nodeHistoryOpenToken !== undefined
         ? { nodeHistoryScrollToken: this.nodeHistoryOpenToken }
         : {}),
@@ -15094,7 +15174,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render.
+   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render, and {@link prepareSourceColumnOfStandingReplay} before the first render of a replay that takes over standing panes.
    *
    * A recording's new Application group does this when it is allocated ({@link ReplayOpening.ensureReplayViewport}). An Application that stands already (a live run's pane, or the recording's own after the learner closed only the source tab) needs it each time the source is shown again, as a live run's reuse of the kept pane does ({@link prepareRetainedStopFileDestination}).
    * Nothing is run while this recording's source stands in an editor, when the render would refuse to place it ({@link admitsRecordedSourceReturn}), without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
@@ -15122,6 +15202,28 @@ export class StudyWorkspace {
         return
     }
     await this.prepareDestinationBesideRetainedApplication(signal)
+  }
+
+  /**
+   * Makes a column for the source of a browser replay that takes over a replay's standing panes; called by {@link open} before its first render.
+   * Why: a test replay's source can be alone in its column, which closes with the replay. Beside Cursor's Agent part the next show then opened in the Application's column, in front of the recorded application (Cycle 0200 task 5d).
+   * @param signal - The entry's cancellation.
+   * @param entry - Whether the entry is a first open or changes the composition; either prepares its own columns.
+   * @param recordedSourceReturn - How the entry returns the source ({@link ReplayOpening.sourceReturnOfEntry}).
+   * @throws What {@link prepareRecordedSourceDestination} throws.
+   * @example await this.prepareSourceColumnOfStandingReplay(signal, { firstOpen: false, compositionChanged: false }, 'learner')
+   */
+  private async prepareSourceColumnOfStandingReplay(
+    signal: AbortSignal | undefined,
+    entry: { firstOpen: boolean; compositionChanged: boolean },
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): Promise<void> {
+    if (entry.firstOpen || entry.compositionChanged || !this.recordingActive)
+      return
+    await this.prepareRecordedSourceDestination(
+      signal ?? new AbortController().signal,
+      recordedSourceReturn,
+    )
   }
 
   /**
@@ -28288,6 +28390,20 @@ export class StudyWorkspace {
   ): void {
     owned.layout = layout
     this.groupSizesBeforeExpand = undefined
+    this.errors.delete('layout')
+    this.writeMeasuredReceipt(layout, panes)
+  }
+
+  /**
+   * Writes the receipt of an arrangement that stands, from a layout just measured; called by {@link adoptManualApplicationLayout} and {@link renewReceiptOfStandingPanes}.
+   * @param layout - The measured layout of the main editor.
+   * @param panes - The Study panes as they stand now.
+   * @example this.writeMeasuredReceipt(layout, this.studyPanePositions())
+   */
+  private writeMeasuredReceipt(
+    layout: unknown,
+    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+  ): void {
     this.layoutReceipt = {
       mode: 'study',
       signature: JSON.stringify(layout),
@@ -28297,8 +28413,68 @@ export class StudyWorkspace {
       })),
       panes,
     }
-    this.errors.delete('layout')
     this.publish()
+  }
+
+  /**
+   * Gives the panes that stand now a layout receipt of their own, when the receipt still speaks of the panes before Codebook changed them itself: a browser replay took over a test replay's panes, or a pane or source that had been closed came back.
+   * Why: an entry into a standing composition arranges nothing, so the receipt of the panes before it stayed, and the Learning summary told a layout that stands right as wrong for as long as the replay was open (Cycle 0200 task 5d).
+   * Called by {@link arrange} for such an entry, inside the layout queue, and by {@link renewReceiptOfReturnedSource}. It moves and resizes nothing. A pane outside its column, an enlarged pane and a layout that cannot be measured keep the receipt, so nothing is confirmed that nobody checked.
+   * @param readLayout - Measures the main editor.
+   * @param assertCurrent - Throws when the entry is no longer the current one.
+   * @throws What `assertCurrent` throws; a failed measurement leaves the receipt as it is.
+   * @example await this.renewReceiptOfStandingPanes(() => this.readPassivePresentationLayout(), assertCurrent)
+   */
+  private async renewReceiptOfStandingPanes(
+    readLayout: () => Promise<unknown>,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (
+      this.hasActiveEnlargeOrRead() ||
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    // The replay opens without its receipt too: the summary then says that the layout is not confirmed.
+    const layout = await readLayout().catch(() => undefined)
+    assertCurrent()
+    if (
+      editorLayoutGroupCount(layout) === undefined ||
+      isCollapsedEditorLayout(layout) ||
+      // The learner may have moved a pane while the editor answered.
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    const owned = this.reusableOwnedApplicationGroup()
+    // The Application's own record of the grid follows when it speaks of these columns; a column the learner added is theirs.
+    if (owned && this.hasOpenLayoutCount(layout, owned.count))
+      owned.layout = layout
+    // A line about the layout stays: this very display may have told it (a tab that the editor did not close).
+    this.writeMeasuredReceipt(layout, this.studyPanePositions())
+  }
+
+  /**
+   * Renews the receipt after Codebook showed a source again that the learner asked for, whose old column had closed with the source's tab.
+   * Called by {@link ReplayOpening.presentPlayback} once a moment's source is shown, and by {@link action} after **Focus source** and **Return to current pause**: none of them opens the reader, so nothing arranges the panes after the show.
+   * It measures without taking the keyboard: the learner may be pressing a step in the Learning Outline.
+   * @param recordedSourceReturn - How the show was asked for; only `learner` renews, so a moment that nobody asked for never confirms columns the learner changed while it loaded.
+   * @param signal - The presentation's cancellation; omitted for a control of the learner's.
+   * @example await this.renewReceiptOfReturnedSource('learner', signal) // after Open replay of a replay whose source tab the learner had closed
+   */
+  private async renewReceiptOfReturnedSource(
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (
+      recordedSourceReturn !== 'learner' ||
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    await this.withLayout(signal, async (_lifetime, assertCurrent) =>
+      this.renewReceiptOfStandingPanes(
+        () => this.readPassivePresentationLayout(),
+        assertCurrent,
+      ),
+    )
   }
 
   /** Returns the active non-parked Application group when its live Application webview still sits in that native group; otherwise `undefined`. */
@@ -28646,10 +28822,15 @@ export class StudyWorkspace {
       if (ownedOnly) {
         const receipt = this.layoutReceipt
         if (!receipt || receipt.mode === mode) {
+          await this.renewReceiptOfStandingPanes(
+            async () =>
+              (await this.readMainEditorGrid(signal, assertCurrent)).layout,
+            assertCurrent,
+          )
           await this.maybeReconcileRetainedStudyEntry(
             mode,
             preserveManualLayout,
-            receipt,
+            this.layoutReceipt,
             assertCurrent,
           )
           return
@@ -32910,7 +33091,7 @@ export class StudyWorkspace {
   /**
    * Selects one moment of a test replay on every surface in the browser replay's order (EN8); called by {@link requestNodeHistoryEvent}, which the Study pane's moves, step actions and Inspect, Play, seeks and the replay's open call.
    *
-   * (1) Every surface leaves the earlier moment at once: the replay debugger shows no stop and the recorded-source slot drops the earlier stop's line, label and text ({@link leaveNodeHistoryMoment}); (2) the slot's bytes for this moment are confirmed in its document ({@link showNodeSourceSlot}); (3) the debugger is presented at the slot ({@link presentNodeHistoryMoment}); (4) the slot's line and label, the Study position and the Application view commit together; the reader position is written after the commit. Every step re-checks that no newer selection took over.
+   * (1) Every surface leaves the earlier moment at once: the replay debugger shows no stop and the recorded-source slot drops the earlier stop's line, label and text ({@link leaveNodeHistoryMoment}); (2) the slot's bytes for this moment are confirmed in its document ({@link showNodeSourceSlot}); (3) the debugger is presented at the slot ({@link presentNodeHistoryMoment}); (4) the slot's line and label, the Study position and the Application view commit together; the reader position is written after the commit, unless nobody asked for the moment (`keepSavedPlace`). Every step re-checks that no newer selection took over.
    * The selection commits the step it shows with its moment ({@link nextNodeHistoryStepId}): a refused, failed or superseded selection leaves the learner's chosen step as it was.
    * @param history - The selected test replay.
    * @param sequence - The event to select.
@@ -32927,6 +33108,7 @@ export class StudyWorkspace {
       stepChoice,
       keepOpenWithoutDebugger = false,
       keepStoppedDebugger = false,
+      keepSavedPlace,
       isCurrent,
     }: NodeHistorySelectionOptions = {},
   ): Promise<void> {
@@ -33057,7 +33239,7 @@ export class StudyWorkspace {
       this.nodeHistoryPlaybackController?.select(entry.sequence)
     if (publish) this.publish()
     // The reader position is written after the commit and never awaited, so a slow or stuck write holds neither the shown moment nor Play back (F197).
-    this.queueNodeHistoryPositionWrite(history, entry.sequence)
+    this.queueNodeHistoryPositionWrite(history, entry.sequence, keepSavedPlace)
   }
 
   /**
@@ -33256,12 +33438,15 @@ export class StudyWorkspace {
    * A failed write goes to the `history-position` row; the next position is written again.
    * @param history - The selected test replay.
    * @param sequence - The committed moment.
+   * @param keepSavedPlace - `true` for a moment nobody asked for ({@link NodeHistorySelectionOptions}): what is stored is the place the learner went to, so nothing is written.
    * @example this.queueNodeHistoryPositionWrite(history, 4)
    */
   private queueNodeHistoryPositionWrite(
     history: NodeTestHistoryIndex,
     sequence: number,
+    keepSavedPlace = false,
   ): void {
+    if (keepSavedPlace) return
     const studyId = history.header.studyId
     const profile = this.selectedNodeHistoryProfile()
     const key = this.studyFilesKey(studyId, profile)
@@ -33589,6 +33774,23 @@ export class StudyWorkspace {
     this.nodeSourceSlotHeld = undefined
     this.decorateNodeSourceSlot()
     this.sourceChanges.fire(slot.uri)
+  }
+
+  /**
+   * Shows a replay that stands before its first event: the recorded-source slot opens with the line that nothing is recorded there, so the source keeps its column beside the application, and no stop is selected.
+   * Called by {@link ReplayOpening.openNodeHistory} for a replay whose first event already holds the answer to a question of its explanation.
+   * @param history - The history that opens.
+   * @example await this.showNodeHistoryStart(history)
+   */
+  private async showNodeHistoryStart(
+    history: NodeTestHistoryIndex,
+  ): Promise<void> {
+    await this.showNodeSourceSlot(
+      history,
+      undefined,
+      this.selectedNodeHistoryRequest,
+    )
+    this.decorateNodeSourceSlot(true)
   }
 
   /**

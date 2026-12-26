@@ -120,7 +120,7 @@ test('a test replay recorded with a value from a masked place shows it masked on
     await openServerReplay(harness, studyId)
     const inspections = harness.historicalDebugPresentations.at(-1)?.inspections
     const view = lastView(harness)
-    const [figure] = view?.nodeHistoryFigures?.figures ?? []
+    const [figure] = view?.replayFigures?.figures ?? []
 
     const shownStop = view?.nodeHistory?.entries.find(
       ({ sequence }) => sequence === 2,

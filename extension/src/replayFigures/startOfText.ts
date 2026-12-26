@@ -1,7 +1,14 @@
 import { cutToSavedTextLimit } from '../utils/cutToSavedTextLimit'
 
-/** The most characters a figure shows of one value, less in the narrow columns of a table; the native debugger holds the whole text at that moment. */
-export const SHOWN_VALUE_CHARS = { 'trace-table': 80, carry: 200 }
+/** The most characters a figure shows of one value, less in the narrow columns of a table and in the line that names a scenario's condition; the native debugger holds the whole text at that moment. */
+export const SHOWN_VALUE_CHARS = {
+  'trace-table': 80,
+  carry: 200,
+  'scenario-switch': 200,
+  'operation-state-chain': 200,
+  'state-machine-replay': 200,
+  condition: 80,
+}
 /** The most characters a figure shows of a type's name. */
 export const SHOWN_TYPE_CHARS = 60
 

@@ -10,6 +10,8 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.70 is additive: a node-server configuration accepts `request.headers`, `env`, `additionalRequests` (up to seven, each its own `http-request`, the next one also while an earlier one is open; also beside `signIn`), `carries` on one of them (the cookies of earlier answers, with the number of a request when only its answer is waited for, or a token one of them holds), `signIn.token` for a sign-in that answers a token, and `afterRequest` on a stop; the run resource gains `nodeServer.requests` (each with the state of its attempt: `not-sent`, `prepared`, `written`, `headers`, `ended` or `broken`), `nodeServer.nextRequest` (with `waitsForRequest` while it needs an earlier answer), `nodeServer.stopsHitByOtherRequests`, `carried` on a request that took something along, `pause.requestNumber` or `pause.openRequests`, and the receipt of such a run's action `requestNumber`. A response reads `headers` (a fixed list, `SHOWN_RESPONSE_HEADERS`) and, while the server has not ended it, `stillOpen` with what has arrived: the run reads `responded` 2 s of running time after its headers, where 1.69 answered `REQUEST_TIMEOUT` after 30 s. A run with several requests of which one may change data asks the learner once, for the whole list, before the first goes out. `REQUEST_VALUE_MISSING` is a new request failure: the answer a request needs a token from holds none, so it was not sent. `citableEvents` of a history's own page name the request of each event. A history of a run with one of the new fields has header format 8 (9 with `signIn`), whose events name their request; `SERVER_HISTORY_REQUEST_NOT_SENT` is a new partial reason.
  * 1.69 is additive: a `text` operation of configuration version 3 may declare `typing: { everyMs }` (30 to 1,000), and its text is then typed key by key at that pace (key down, `keypress`, `beforeinput`, `input`, key up) instead of inserted at once: up to 40 characters and 10 s, never a secret, no line break. A pause holds the typing. At a stop of such an operation the observation holds `typedCharacters` (how many characters the page had received) and `typedSoFar` says it in words; `operations[i].typedCharacters` counts on. A field that reads something else once everything was typed reads `valueCheck` `failed` and the run goes on. Such a study is saved as study format 32.
  * 1.68 is additive: a `repository-browser` run goes on without what it declared and did not get, as long as nothing it says becomes untrue. A required value that cannot be read leaves its stop paused, with the reason in `unavailableValues`; an operation before the last whose own `after` does not hold in time is `done` with `afterNotMet`, and the run is `ready` for the next one; a stop an acknowledged operation (configuration version 3) does not reach while nothing is paused is listed in `stopsNotReached` (`declaredIndex`, `afterOperation`, `stop`, `reason`, and for a server render, route handler or API stop the facts of `serverRender`), and the run checks the operation's `after` and its result. `unmetDeclarations` holds one sentence for each, and the outcome is then at most `partial`; `terminalReference` and `save-learning-summary` are offered all the same once the result was observed. A value a proxy reports for its own property is captured and named by its index in `reportedByProxy`. A stop the debugger cannot place during an earlier pause is given up the same way, in a `repository-browser` and in a `node-test` run (`nodeTest.stopsNotReached`: `declaredIndex`, `stop`, `reason`), and the run goes on to the stop after it or to its end. A declared result that is not seen after the last operation ends the run as `completed` with `finalOutcome` `not-demonstrated`, the last picture and `afterNotMet` on that operation, instead of `failed` with `OPERATION_AFTER_NOT_MET`. The first or the last picture of the page that comes too late, and a picture the Application pane does not show in time, cost that picture alone (`captures[].error`; `terminalReference` needs the last one). An operation refused for its target before anything was sent leaves the run `ready` with `operationRefused` (`operationIndex`, `code`, `reason`, `path`, `message`, `sent`, `next`), and `codebook_action` takes `correctedSelector` for it; a run with the saved session and an ask-learner operation end as before. A control with `opacity: 0` is operated, and counts as visible, when a click at its middle meets it or its label. Such a study is saved as study format 31, such a test history with header 7. `SERVER_STOP_NOT_REACHED` stays for the entry render, a program that stood paused elsewhere and a Pages stop whose resumed hits reached the limit.
  * 1.67 is additive: a server stop (`participant: "server"`, configuration version 3, `afterOperation` 1 or more) of a `vite-dev` run without `apiServer` pauses server code the Vite dev server runs in its own process (a server function, a form action, a load function, an API route, a module they call). Its pause carries `apiRequest`: attributed with `basis: "server-request"` when the code serves a request the page sent after the operation, known by a one-time header, else unattributed with `basis: "timing"`; its study is saved as format 30. An app whose server code runs elsewhere (Nitro's worker thread, workerd) is refused with `VITE_UNSUPPORTED` and `details.reason: "server-code-outside-vite"`, a stop in a file whose path holds a space with `details.reason: "server-stop-path-with-space"`; 1.66 and older refuse every such stop.
@@ -76,7 +78,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.69'
+export const API_VERSION = '1.71'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -570,7 +572,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.197'
+export const EXTENSION_VERSION = '0.2.198'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -998,6 +1000,10 @@ export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
 // Where the agent server keeps each instance's connection descriptor and each run's raw evidence, below the extension's global storage.
 export const AGENT_STORAGE_DIRECTORY = 'agent'
 export const CONNECTION_DESCRIPTOR_SUFFIX = '.connection.json'
+/** The end of the name of the file with which a window says that it runs no Codebook server because AI chat is not set up for its folder ({@link setIdleMark}); the window's process id stands before it. */
+export const IDLE_WINDOW_MARK_SUFFIX = '.idle.json'
+/** How often a bridge that answers for a window without a server looks whether there is one now ({@link serveIdleWindow}): often enough that the chat's next question after the setup finds it, seldom enough for a session that never sets Codebook up. */
+export const IDLE_WINDOW_LOOK_INTERVAL_MS = 1_000
 /** The setting that bounds the saved studies and recordings, as the editor's configuration events name it. */
 export const SAVED_STUDY_LIMIT_SETTING = 'codebook.savedStudyLimit'
 export const INVALID_SAVED_STUDY_LIMIT_MESSAGE = `Set Codebook: Saved Study Limit (codebook.savedStudyLimit) to an integer from 1 to ${MAX_SAVED_STUDIES}. Existing learning was kept.`
@@ -1641,6 +1647,8 @@ export const MAX_RECORDING_METADATA_FILES = 8
 export const MAX_RECORDING_INVENTORY_RESCANS = 3
 export const RECORDING_SAMPLE_INTERVAL_MS = 50
 export const RECORDING_FRAME_PAGE_SIZE = 100
+/** How many saved browser recordings one page of the library names to a chat ({@link readLibraryPage}): with the longest titles the page stays under {@link CHAT_ANSWER_LIMIT_BYTES}. */
+export const SAVED_LIBRARY_PAGE_SIZE = 8
 export const MAX_RECORDING_DIMENSION_PX = 4_096
 export const PNG_HEADER_BYTES = 24
 export const PNG_WIDTH_OFFSET = 16
@@ -1794,6 +1802,12 @@ export const WIKI_PAGE_GUIDE_LINK_QUERY_CHARS = 2_048
 /** The sources each page offers in a Wiki route request at first; the number doubles while every page still fits {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES}. */
 export const WIKI_PAGE_ROUTE_FIRST_SOURCES = 4
 export const WIKI_CONTEXT_LINE_LIMIT = 80
+/** The most UTF-8 bytes of the lines a Wiki question brings of its chosen files once each has its first {@link WIKI_CONTEXT_LINE_LIMIT} lines: six files of some hundred lines are then read whole. */
+export const WIKI_WIDER_EXCERPTS_LIMIT_BYTES = 65_536
+/** The same once the model asked to read more, below {@link WIKI_EXCERPTS_LIMIT_BYTES} with room for definitions. */
+export const WIKI_WANTED_EXCERPTS_LIMIT_BYTES = 98_304
+/** The most lines a Wiki question brings of a file that does not fit whole. */
+export const WIKI_CONTEXT_WIDER_LINE_LIMIT = 320
 /** The most lines one code unit (a declaration with its brace block, and the comment above it when that fits) may bring into a Wiki question's excerpt of a long file: half of {@link WIKI_CONTEXT_LINE_LIMIT}, so one unit never fills an excerpt. Cycle 0122 (F3): a matching doc comment reached the model without the function it documents, and the answer called that function's behavior unknown. */
 export const WIKI_CONTEXT_UNIT_LINE_LIMIT = 40
 /** The fewest lines of a function too long for a whole unit that a Wiki question's excerpt takes as its head (the declaration line and the lines after it, up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT}); a head that cannot get this many lines in the budget left is not taken, and the anchor line stays alone. Cycle 0123 (F3, Issue #316): P06's 44-line `pasteItem` fell back to scattered lines, and the answer called what a paste creates undeterminable. */
@@ -1821,6 +1835,28 @@ export const WIKI_DEFINITION_FILE_LIMIT = 3
 /** The most names one sentence under a Wiki answer lists before it counts the rest. */
 export const WIKI_READING_NOTE_NAME_LIMIT = 5
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
+/** The most files, places and names a Wiki question's model may ask to read before it answers; it may ask once. */
+export const WIKI_WANTED_READING_LIMIT = 4
+/** The most lines of one place a Wiki question's model asks to read: four of them fit beside what it read before. */
+export const WIKI_WANTED_PLACE_LINE_LIMIT = 200
+/** The most files a word brings that a Wiki question's model asks to read and no file declares. */
+export const WIKI_WANTED_WORD_FILE_LIMIT = 2
+/** How often in one question a model may ask to read more: a second look is for what the first one showed to be elsewhere. */
+export const WIKI_WANTED_READING_ROUNDS = 2
+/** The most words of a Wiki question that are listed with the files holding them, the files listed for each, and the shortest word. */
+export const WIKI_RARE_WORD_LIMIT = 8
+export const WIKI_RARE_WORD_FILE_LIMIT = 4
+export const WIKI_RARE_WORD_MIN_CHARS = 3
+/** The largest share of the code files that may hold a word which still says where to look. */
+export const WIKI_RARE_WORD_SHARE = 0.06
+/** How long a Wiki question may have run when its model is still offered to read more: a slow model (Cursor's took 148 s for one request) would else pass {@link WIKI_TURN_LIMIT_MS}. */
+export const WIKI_READING_OFFER_LIMIT_MS = 120_000
+/** The smallest request, in UTF-8 bytes, in which a Wiki question's model may ask to read more; a model that takes less has no room for it. */
+export const WIKI_READING_PROMPT_MIN_BYTES = 32_768
+/** The most UTF-8 bytes of the list of files a Wiki question's model may ask to read. */
+export const WIKI_READABLE_PATHS_LIMIT_BYTES = 8_192
+/** The words a Wiki answer aims for; a reader leaves a longer one unread. */
+export const WIKI_ANSWER_TARGET_WORDS = 120
 /** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
 /**
@@ -1867,51 +1903,6 @@ export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 export const WIKI_SENTENCE_MIN_WORDS = 2
 /** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
 export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
-/** The figures this Codebook draws in a Wiki page: each kind with its fields, and for a field that holds cited lines the fields of those. The publisher's `explainer-patterns.mjs` lists the same, which imports no constant of the extension; a test draws each kind with every field and compares. */
-export const WIKI_FIGURE_FIELDS = new Map<
-  unknown,
-  Readonly<Record<string, readonly string[]>>
->([
-  [
-    'decision-table',
-    {
-      conditions: ['id', 'label', 'path', 'line', 'has'],
-      rows: ['when', 'result', 'path', 'line', 'has', 'inferred'],
-    },
-  ],
-  [
-    'code-step-tour',
-    {
-      parts: ['id', 'label', 'path', 'line', 'has'],
-      steps: [
-        'from',
-        'to',
-        'label',
-        'path',
-        'line',
-        'has',
-        'endLine',
-        'text',
-        'otherPath',
-        'inferred',
-      ],
-    },
-  ],
-  [
-    'numbered-callouts',
-    {
-      code: ['path', 'line', 'endLine'],
-      callouts: ['line', 'has', 'text', 'inferred'],
-    },
-  ],
-])
-/** The fields every figure of a Wiki page has, beside those of its kind ({@link WIKI_FIGURE_FIELDS}). */
-export const WIKI_FIGURE_COMMON_FIELDS: readonly string[] = [
-  'id',
-  'kind',
-  'title',
-  'point',
-]
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -1931,14 +1922,20 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
   // The shell since Cycle 0055 3b: its offline note names Codebook: Open LLM Wiki in Browser.
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
+  // The shell since Cycle 0214: a field above the chapter list finds the headings of all pages.
+  'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
 ]
 /**
- * The SHA-256 hashes (base64) of the inline script a published page with figures carries after the shell's own (`explainerScript` of `explainer-patterns.mjs`): the Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}.
+ * The SHA-256 hashes (base64) of the inline scripts a published page with figures carries after the shell's own, one for each family of `explainer-families.mjs` that the page needs. The Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}; each works without the others. A new family adds one line.
  * A changed script adds its hash here and older ones stay, so the figures of Wikis published earlier stay operable. To stop a script found unsafe later, take its hash off this list: the reader then refuses it, its pages show each figure's first state with a sentence that names the newest Codebook, and the next update of the Wiki prints them with the current script.
  */
 export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
+  // The same three since Cycle 0200.
+  'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
+  // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
+  'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
@@ -1993,7 +1990,8 @@ export const WIKI_CONVERSATION_STYLE = [
   '.wiki-conversation-bar button{font-size:.75rem;border:0;background:none;color:var(--muted,#625f59);padding:.2rem .3rem;border-radius:4px;cursor:pointer}.wiki-conversation-bar button:hover{color:var(--text,CanvasText);text-decoration:underline}',
   '.wiki-conversation-fold::before{content:"▶";font-size:.7em;margin-right:.4em}.wiki-conversation-fold[aria-expanded=true]::before{content:"▼"}',
   '.wiki-turns{overflow:auto;min-height:0;padding:5px;margin:0 -5px;scroll-padding:6px;overflow-wrap:anywhere;border-radius:4px}.wiki-turns:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:-2px}',
-  '@media(max-width:700px){.wiki-turns{max-height:60vh}}',
+  // In one column the page scrolls as a whole: the field stays at the lower edge, so a reader far up in a long article can ask at once. What the keyboard focuses in the article comes to stand above it; a padding of the page itself would move the page while the learner types.
+  '@media(max-width:700px){.wiki-article :is(a,button,input,summary,[tabindex]){scroll-margin-bottom:7rem}.composer{position:sticky;bottom:0;z-index:2}.wiki-turns{max-height:45vh}}',
   '.wiki-turn{padding:.5rem 0}.wiki-turn+.wiki-turn{border-top:1px solid var(--border,#d8d5cf)}',
   '.wiki-question{font-weight:650;margin:0;white-space:pre-wrap}',
   '.wiki-turn-state{margin:.25rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-turn-state:empty{margin:0}.wiki-turn[data-state=failed] .wiki-turn-state{color:var(--changed,#8a3a1c)}',
@@ -2002,7 +2000,8 @@ export const WIKI_CONVERSATION_STYLE = [
   '.wiki-answer code{font-size:.9em;background:var(--panel-2,#efeeec);border-radius:3px;padding:.05em .25em}.wiki-answer pre{overflow:auto;padding:.5rem .7rem;background:var(--panel-2,#efeeec);border-radius:6px;white-space:pre}.wiki-answer pre code{background:none;padding:0}',
   '.wiki-answer table{border-collapse:collapse;font-size:.95em;display:block;overflow:auto}.wiki-answer th,.wiki-answer td{border-bottom:1px solid var(--border,#d8d5cf);padding:.25rem .8rem .25rem 0;text-align:left;vertical-align:top}',
   '.wiki-chip{font-size:.8em;white-space:nowrap;text-decoration:none;border:1px solid var(--border,#d8d5cf);border-radius:4px;padding:0 .3em;background:var(--panel,#fff)}.wiki-chip:hover{border-color:var(--link,LinkText)}',
-  '.wiki-sources,.wiki-notes{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty{margin:0}.wiki-notes{color:var(--muted,#625f59)}',
+  '.wiki-sources,.wiki-notes,.wiki-gaps{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty,.wiki-gaps:empty{margin:0}.wiki-notes,.wiki-gaps{color:var(--muted,#625f59)}',
+  '.wiki-basis{margin:.4rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-basis>summary{width:fit-content;border-radius:4px}.wiki-basis>summary:hover{color:var(--text,CanvasText)}.wiki-basis>summary:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:2px}',
 ].join('')
 /** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
 export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
@@ -3153,6 +3152,10 @@ export const NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE =
 export const NODE_SERVER_FAILED_STOPS_NAMING_PID = 2
 /** How many characters of the run id a state-changing request's confirmation modal shows, enough to tell two modals left on screen apart. */
 export const NODE_SERVER_MODAL_RUN_ID_CHARS = 8
+/** The longest path one request shows in the confirmation that lists several (UTF-16 units, the cut's mark included): eight requests have to fit one dialog. */
+export const NODE_SERVER_LISTED_PATH_LIMIT_CHARS = 160
+/** The longest value one header shows there; every header is named, however many there are. */
+export const NODE_SERVER_LISTED_HEADER_VALUE_LIMIT_CHARS = 60
 /** The lowest port a node-server declaration may name: a lower one needs privileges a development server does not run with, and Codebook never raises them. */
 export const NODE_SERVER_PORT_MIN = 1_024
 /** The highest TCP port. */
@@ -3163,6 +3166,22 @@ export const NODE_SERVER_PORT_MAX = TCP_PORT_MAX
 export const NODE_SERVER_REQUEST_PATH_LIMIT_CHARS = 2_048
 /** The largest request body, in UTF-8 bytes, a node-server declaration may send. */
 export const NODE_SERVER_REQUEST_BODY_LIMIT_BYTES = 16_384
+/** The API that first accepts `request.headers`, `env`, `additionalRequests` and `afterRequest` in a node-server declaration, and reports a response that is still open instead of a timeout (Cycle 0205). */
+export const SERVER_REQUESTS_API = '1.70'
+/** The most requests one node-server run sends: `request` and its `additionalRequests`. The server's request context names each one (`REQUEST_VALUE` in `runtimeSupport/requestContextHolder.ts`, which cannot import this file). */
+export const NODE_SERVER_REQUEST_LIMIT = 8
+/** The most headers one declared request may name. */
+export const NODE_SERVER_REQUEST_HEADER_LIMIT = 16
+/** The longest name of a declared request header. */
+export const NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS = 64
+/** The longest value of a declared request header, and of a response header the run shows. */
+export const NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS = 1_024
+/** The longest declared name, dots included, of the JSON property that holds a token a later request carries. */
+export const NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS = 128
+/** The shortest token a later request carries: a shorter one cannot be masked without hiding ordinary words, as for a typed password ({@link NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS}). */
+export const NODE_SERVER_CARRIED_TOKEN_MIN_CHARS = 8
+/** How long, in running time, a response whose headers arrived may take to end before the run reports it as still open. An ordinary answer ends within milliseconds of its headers, and a page whose late parts take a second still arrives whole; a stream is reported after this instead of at {@link NODE_SERVER_REQUEST_TIMEOUT_MS}. */
+export const NODE_SERVER_RESPONSE_SETTLE_MS = 2_000
 /** The most non-secret fields a node-server `signIn` declaration may send beside its one secret field. */
 export const NODE_SERVER_SIGN_IN_FIELDS_MAX = 8
 /** The longest key, and the longest value, of one non-secret `signIn` field. */
@@ -3233,6 +3252,10 @@ export const STEP_UNDERSTANDING_MAX_DECISIONS = 1_000
 export const STEP_UNDERSTANDING_NODE_FILE = 'step-understanding.json'
 /** The suffix after a browser recording's study id in the library directory: its step-understanding file, a sidecar owned with the study. */
 export const STEP_UNDERSTANDING_STUDY_SUFFIX = '.steps.v1.json'
+/** The suffix after a browser recording's study id in the library directory: the figures of its learning summary, a sidecar owned with the study. A Codebook that does not know it opens the study without its figures, and leaves the file when it removes the study. */
+export const STUDY_FIGURES_SUFFIX = '.explainers.v1.json'
+/** The suffix after a browser recording's study id in the library directory: where the learner left its replay, a sidecar owned with the study; {@link PLAYBACK_PREFERENCE_FILE} holds only the recording watched last. An earlier Codebook knows no such file. */
+export const PLAYBACK_PLACE_SUFFIX = '.place.v1.json'
 export const NODE_TEST_LEARNING_MATERIAL_VERSION = 1
 export const NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES =
   LEARNING_SUMMARY_LIMITS.bytes
@@ -3333,6 +3356,10 @@ export const NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION = 5
 export const NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION = 6
 /** Header {@link NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
 export const NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION = 7
+/** The `formatVersion` of a node-server history header whose configuration declares request headers, `env`, `additionalRequests`, `afterRequest` or `signIn.token` (API 1.70), whatever its loader. Its journal names the request of every request, answer and stop entry, and what a request carried of earlier answers. An older version does not list such a history and keeps its files. */
+export const NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION = 8
+/** Header {@link NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION} for a configuration that also declares `signIn`. */
+export const NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION = 9
 /** The most entries one node-server history holds, `source` and `end` included. */
 export const NODE_SERVER_HISTORY_MAX_ENTRIES = 10_000
 /** The largest journal of a node-server history. */
@@ -3345,6 +3372,11 @@ export const NODE_SERVER_HISTORY_MAX_STOPS = NODE_SERVER_REQUEST_CAPTURE_LIMIT
 export const NODE_SERVER_OUTPUT_BUDGET_ENTRIES = 2_000
 /** Output bytes one node-server history keeps before one `output-truncated` entry replaces the rest. */
 export const NODE_SERVER_OUTPUT_BUDGET_BYTES = 2_097_152
+/** How much server output waits in memory while a run may still learn a value to mask ({@link HeldServerHistory}): twice what a history keeps ({@link NODE_SERVER_OUTPUT_BUDGET_BYTES}), because a mask shortens it and the history's own cut is what says that some is missing. */
+export const NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS =
+  2 * NODE_SERVER_OUTPUT_BUDGET_BYTES
+/** How many output entries a history that waited may write at once before neighbouring ones are joined over a longer time ({@link joinHeldOutput}), and before the rest is cut as at the output's budget: each takes about 10 ms on a busy disk, and the seal behind them has {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS}. */
+export const NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT = 200
 /** Journal bytes kept free of output for the request, sources, stops, terminal entry and `end`. */
 export const NODE_SERVER_STRUCTURAL_HEADROOM_BYTES = 1_048_576
 /** Journal entries kept free of output for the request, sources, stops, terminal entry and `end`. */
@@ -3489,7 +3521,7 @@ export const NODE_SERVER_EVENT_BODY_LIMIT_BYTES = 4_096
 export const NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS = 256
 /** The longest repository path or redirect location a node-server event keeps. */
 export const NODE_SERVER_EVENT_PATH_LIMIT_CHARS = 512
-/** The methods of a declared request that change the repository's data; each needs the learner's confirmation before it is sent (D6). */
+/** The methods of a declared request that change the repository's data; each needs the learner's confirmation before it is sent (D6), also as the value of a method-override header ({@link mayChangeData}). */
 export const NODE_SERVER_STATE_CHANGING_METHODS = [
   'POST',
   'PUT',
@@ -4214,9 +4246,9 @@ export const OWNED_APPLICATION_LOOPBACK_HOSTS = [
   '127.0.0.1',
   '[::1]',
 ] as const
-/** The most environment variables a `devServer` declaration may set. */
+/** The most environment variables a `devServer` or a `node-server` declaration may set. */
 export const DEV_SERVER_ENV_LIMIT = 16
-/** The longest value of one `devServer.env` variable. */
+/** The longest value of one declared environment variable. */
 export const DEV_SERVER_ENV_VALUE_LIMIT_CHARS = 1_024
 /** The longest `devServer.command`. */
 export const DEV_SERVER_COMMAND_LIMIT_CHARS = 512
@@ -4604,6 +4636,8 @@ export const RECORDING_WINDOW_FOCUS_WAIT_MS = 10_000
 /** How long the status bar's Open replay command waits for its load to end, so that it can show a failed load's reason as a notification: the wait for the window's focus and one owned replay settle. A load still running then is left to finish without a notice. */
 export const OPEN_REPLAY_RESULT_WAIT_MS =
   RECORDING_WINDOW_FOCUS_WAIT_MS + PRESENTATION_SETTLE_CEILING_MS
+/** How long an open of a run's replay waits for the editor to write what the ended run recorded ({@link openReplayForChat}). With {@link OPEN_REPLAY_RESULT_WAIT_MS} after it the call stays under the 60 s after which an MCP client gives a call up by default. */
+export const REPLAY_SAVE_WAIT_MS = 10_000
 /** How long the reader waits, after the Learning summary's view was hidden while its document held the keyboard focus, for that document's report that it lost the focus. The report travels from the webview and can arrive after the editor's visibility event: when it comes (the learner opened another view or part), nothing is done; when it does not, the focus is still in the hidden webview and goes to the active editor group. */
 export const SUMMARY_FOCUS_RELEASE_WAIT_MS = 300
 /** How long after the window's focus event a pointer press in a pane Codebook serves into the editor (a Study pane, the Repository Wiki pane) still counts as the press the learner returned to the pane with. The editor reports the focus and the press of one click a few milliseconds apart, in an order the pane cannot rely on; a press on the pane's background that comes later is the learner's own choice to take the focus off a control. */
@@ -4836,6 +4870,7 @@ export const NODE_SERVER_HISTORY_REASON_CODES = {
   noResponseStopped: 'SERVER_HISTORY_NO_RESPONSE_STOPPED',
   noResponseExited: 'SERVER_HISTORY_NO_RESPONSE_EXITED',
   noResponseRunFailed: 'SERVER_HISTORY_NO_RESPONSE_RUN_FAILED',
+  requestNotSent: 'SERVER_HISTORY_REQUEST_NOT_SENT',
   stopNotReached: 'SERVER_HISTORY_STOP_NOT_REACHED',
   snapshotMissing: 'SERVER_HISTORY_SNAPSHOT_MISSING',
   sourceUnavailable: 'SERVER_HISTORY_SOURCE_UNAVAILABLE',

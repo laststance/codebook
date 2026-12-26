@@ -1,18 +1,27 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** The files of the bundled Codebook skill, by their path inside `skills/codebook`: the entry every chat loads, then the references it routes to. */
-export const BUNDLED_SKILL_FILES = [
-  'SKILL.md',
+import { WIKI_FIGURE_REFERENCES } from '../../explainerFamilies'
+
+/** One file of the bundled Codebook skill, named by its path inside `skills/codebook`. */
+export type BundledSkillFile = 'SKILL.md' | `references/${string}.md`
+
+/** The reference files of the bundled skill in the order the setup writes them into its receipt; `skillStructure.test.ts` writes them down by hand, so no other test repeats the list. */
+export const SKILL_REFERENCES: readonly `references/${string}.md`[] = [
   'references/browser-and-server-runs.md',
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
-  'references/explainer-patterns.md',
+  ...WIKI_FIGURE_REFERENCES.map(
+    (name) => `references/${name.replace(/\.md$/, '')}.md` as const,
+  ),
   'references/explainer-recorded.md',
-] as const
+]
 
-/** One file of the bundled Codebook skill, named by its path inside `skills/codebook`. */
-export type BundledSkillFile = (typeof BUNDLED_SKILL_FILES)[number]
+/** The files of the bundled Codebook skill, by their path inside `skills/codebook`: the entry every chat loads, then the references it routes to. */
+export const BUNDLED_SKILL_FILES: readonly BundledSkillFile[] = [
+  'SKILL.md',
+  ...SKILL_REFERENCES,
+]
 
 /** What begins a block of its own in Markdown, so it does not go on the line before: a list item, a table row, a heading, a quotation or a fence. */
 const BLOCK_START = /^\s*(?:[-*+>] |\d+\. |#+ |\||```)/

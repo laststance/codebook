@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   antigravityFileText,
@@ -1744,6 +1745,35 @@ test('a server that Antigravity setup alone started is stopped again when anothe
   assert.equal(failure, REMOVED_ELSEWHERE_SENTENCE)
   assert.deepEqual(window.openServerFolders(), [])
   assert.equal(window.savedSetup(), undefined)
+})
+
+// Value: protects=a chat of a window whose setup failed and was taken back being told at once that AI chat is not set up there; fails_when=the window leaves its mark only when the server stops, while the setup that failed is still saved, so the bridge waits 15 seconds and answers nothing; no_claim=the bridge's answer (claudeMcpBridgeIdleWindow.test.ts)
+test('a window whose failed Antigravity setup is taken back says again that AI chat is not set up there', async (context) => {
+  // Arrange
+  const window = await editorWindow(context, 'antigravity', {
+    setUpAnswers: [READY],
+  })
+  const agentFolder = join(window.storageRoot, 'agent')
+  let releaseClear = (): void => undefined
+  // Act
+  const setUp = runSetUpWhileSaving(window, () => {
+    window.removeSkillElsewhere()
+    releaseClear = window.holdNextStateWrite()
+  })
+  await waitUntil(
+    () => window.waitingStateWrites() === 2,
+    'the clear of the saved setup, after the server stopped',
+  )
+  // What the stop itself says about the window is out by then.
+  await delay(100)
+  releaseClear()
+  await setUp
+  // Assert
+  await waitUntil(
+    async () =>
+      (await readdir(agentFolder)).includes(`${process.pid}.idle.json`),
+    'the mark of the window without a setup',
+  )
 })
 
 // Value: protects=the learner whose editor storage refuses the setup's save: the command ends with the storage's failure and the agent server this setup alone started is stopped again, since nothing was saved for it; fails_when=the failed save leaves the setup's own server running; no_claim=the storage's real failures (a stand-in rejects the write)

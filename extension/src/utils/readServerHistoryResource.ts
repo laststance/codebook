@@ -5,6 +5,7 @@ import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
 
+import { isResponseStillOpen } from './isResponseStillOpen'
 import { maskSavedServerEntries } from './maskSavedServerEntries'
 import { maskSavedServerHeader } from './maskSavedServerHeader'
 import {
@@ -15,6 +16,45 @@ import {
   type NodeRunResourceProfile,
 } from './readNodeRunHistoryResource'
 import { rehydrateNodeServerEntries } from './rehydrateServerStopSnapshot'
+
+/** The request an entry names, in a history that names them. */
+function requestNumberField(entry: { requestNumber?: number }): {
+  requestNumber?: number
+} {
+  return entry.requestNumber === undefined
+    ? {}
+    : { requestNumber: entry.requestNumber }
+}
+
+/** A response in its lean form; a stream reads as one in every saved format. */
+function leanResponse(
+  entry: Extract<NodeServerHistoryEntry, { type: 'response' }>,
+): LeanRunEvent {
+  return {
+    sequence: entry.sequence,
+    type: entry.type,
+    elapsedMs: entry.elapsedMs,
+    ...requestNumberField(entry),
+    status: entry.status,
+    contentType: entry.contentType,
+    ...(entry.headers ? { headers: entry.headers } : {}),
+    bodyBytes: entry.bodyBytes,
+    readCut: entry.readCut,
+    ...(isResponseStillOpen(entry) ? { stillOpen: true } : {}),
+  }
+}
+
+/** A stop in its lean form, with the request it belongs to or the ones that were out. */
+function leanStop(
+  entry: Extract<NodeServerHistoryEntry, { type: 'stop' }>,
+): LeanRunEvent {
+  return {
+    ...leanEvidenceEvent(entry),
+    ...(entry.attribution ? { attribution: entry.attribution } : {}),
+    ...requestNumberField(entry),
+    ...(entry.openRequests ? { openRequests: entry.openRequests } : {}),
+  }
+}
 
 /**
  * Reduces one journal entry to its lean, citable form, or to nothing for an entry no learning step may cite (`source`, `end`, the send marks and `output-truncated`).
@@ -33,20 +73,14 @@ function leanServerEvent(
         type: entry.type,
         elapsedMs: entry.elapsedMs,
         attempt: entry.attempt,
+        ...requestNumberField(entry),
         method: entry.method,
         path: entry.path,
+        ...(entry.carried ? { carried: entry.carried } : {}),
         bodyBytes: entry.bodyBytes,
       }
     case 'response':
-      return {
-        sequence: entry.sequence,
-        type: entry.type,
-        elapsedMs: entry.elapsedMs,
-        status: entry.status,
-        contentType: entry.contentType,
-        bodyBytes: entry.bodyBytes,
-        readCut: entry.readCut,
-      }
+      return leanResponse(entry)
     case 'sign-in':
       return {
         sequence: entry.sequence,
@@ -64,10 +98,12 @@ function leanServerEvent(
         sequence: entry.sequence,
         type: entry.type,
         elapsedMs: entry.elapsedMs,
+        ...requestNumberField(entry),
         code: entry.code,
         message: entry.message,
       }
     case 'stop':
+      return leanStop(entry)
     case 'output':
       return leanEvidenceEvent(entry)
     default:

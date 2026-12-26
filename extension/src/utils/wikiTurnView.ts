@@ -2,7 +2,10 @@ import { posix } from 'node:path'
 
 import { WIKI_EXCLUDED_TURN_NOTE } from '../constants'
 
-import { describeWikiReading } from './describeWikiReading'
+import {
+  describeChangedSources,
+  describeWikiReading,
+} from './describeWikiReading'
 import type { WikiCitation, WikiTurn } from './storedWikiConversation'
 import { wikiCitationUri } from './wikiCitationUri'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
@@ -24,8 +27,12 @@ export type WikiTurnView = {
   blocks: WikiBlock[]
   /** The cited files, each with its lines. */
   sources: { path: string; lines: WikiLineLink[] }[]
-  /** What the answer was written from and without. */
+  /** What the learner has to know before they rely on the answer. */
   notes: string[]
+  /** What the answer was written without, which the page shows with the cited files on demand. */
+  gaps: string[]
+  /** What the page shows in place of both until the learner opens them; empty when there is neither. */
+  basis: string
   /** Why there is no answer, or where the question waits. */
   note?: string
 }
@@ -97,8 +104,18 @@ function notesOf(turn: WikiTurn, citationCount: number): string[] {
     ...(citationCount > 0
       ? []
       : ['This answer names no source line. Check it before you rely on it.']),
-    ...describeWikiReading(turn.readSources, turn.notSeen),
+    ...describeChangedSources(turn.notSeen),
   ]
+}
+
+/** Names in a few words what stands behind an answer: how many files it cites, and that something was not read. Called by {@link wikiTurnViewOf}. @example basisOf(2, 1) // => '2 sources · what was not read' */
+function basisOf(sourceCount: number, gapCount: number): string {
+  return [
+    ...(sourceCount
+      ? [`${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`]
+      : []),
+    ...(gapCount ? ['what was not read'] : []),
+  ].join(' · ')
 }
 
 /**
@@ -122,16 +139,23 @@ export function wikiTurnViewOf(
       blocks: [],
       sources: [],
       notes: [],
+      gaps: [],
+      basis: '',
       note: WIKI_EXCLUDED_TURN_NOTE,
     }
+  const sources = citedSourcesOf(citations, viewer)
+  const gaps =
+    state === 'done' ? describeWikiReading(turn.readSources, turn.notSeen) : []
   return {
     ...base,
     ...(state === 'running'
       ? { phase, elapsedMs: Math.max(0, viewer.now - Date.parse(turn.askedAt)) }
       : {}),
     blocks: wikiMarkdownBlocks(turn.text, citationLinksOf(turn, viewer)),
-    sources: citedSourcesOf(citations, viewer),
+    sources,
     notes: notesOf(turn, citations.length),
+    gaps,
+    basis: basisOf(sources.length, gaps.length),
     ...(note === undefined ? {} : { note }),
   }
 }

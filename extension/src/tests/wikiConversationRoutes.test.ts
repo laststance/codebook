@@ -291,6 +291,8 @@ test('after a file is excluded, the answer that read it and every later one are 
     blocks: [],
     sources: [],
     notes: [],
+    gaps: [],
+    basis: '',
     note: 'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.',
   })
   assert.deepEqual(
@@ -501,8 +503,9 @@ test('an answer without a citation says that it names no source line', async (co
   assert.deepEqual(turn.sources, [])
   assert.deepEqual(turn.notes, [
     'This answer names no source line. Check it before you rely on it.',
-    'Read in part: a.ts, 1 of 2 lines.',
   ])
+  assert.deepEqual(turn.gaps, ['Read in part: a.ts, 1 of 2 lines.'])
+  assert.equal(turn.basis, 'what was not read')
 })
 
 // Bug: a turn that never ended kept a test asking until the whole suite was stopped, and nothing said what it waited for.

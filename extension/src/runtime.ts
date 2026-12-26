@@ -95,7 +95,9 @@ import type {
   SwiftToolchainStatus,
 } from './swiftTestRuntimeTypes'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
+import type { CarriedKind } from './utils/carriedValues'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
+import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type {
@@ -113,6 +115,7 @@ import type { ApiProcessState } from './utils/readApiProcessState'
 import type { ReadinessEntryRequest } from './utils/readinessEntryRecord'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
+import type { RequestAttemptState } from './utils/requestAttemptState'
 import type { CauseRoots } from './utils/sanitizeCause'
 import type { NodeTestVitestSearch } from './utils/searchRepositoryVitest'
 
@@ -182,12 +185,22 @@ export type NodeServerCapture = {
   /** Milliseconds since the run's launch. */
   capturedAtMs: number
   /**
-   * How the hit was tied to the declared request, a live field of the capture that no saved format holds:
-   * - `request`: the stopped work runs in the declared request's own async context, which its `x-codebook-request` header gives the server's preload or bootstrap
+   * How the hit was tied to the declared request, a live field of the capture that only the saved formats of a run with declared headers, variables or several requests hold:
+   * - `request`: the stopped work runs in a declared request's own async context, which its `x-codebook-request` header gives the server's preload or bootstrap
    * - `timing`: the context could not decide (no context in the server process, no request of the run met yet, or no answer from the runtime), so the stop counts as the request's because it arrived while the request was out
    */
   attribution: 'request' | 'timing'
+  /** The declared request the hit belongs to, from 1; present only for a run with several requests, and absent there when nobody can tell ({@link NodeServerCapture.openRequests}). */
+  requestNumber?: number
+  /** The requests that were out when a hit arrived whose context could not decide between them; present only then. */
+  openRequests?: number[]
 }
+
+/** Which request a captured hit belongs to, and how that is known: the part of a {@link NodeServerCapture} the run decides before the values are read. */
+export type NodeServerStopCause = Pick<
+  NodeServerCapture,
+  'attribution' | 'requestNumber' | 'openRequests'
+>
 
 /** The current pause at a declared stop inside the request window, with the identity a continuation copies; `generation` is the run-wide pause generation. */
 export type NodeServerPause = PauseIdentity & {
@@ -214,6 +227,10 @@ export type NodeServerSentRequest = {
   method: string
   path: string
   bodyBytes: number
+  /** The declared headers; absent when the request declares none. */
+  headers?: Record<string, string>
+  /** What it took from earlier answers, in words and never with a value; absent when it took nothing. */
+  carried?: CarriedKind[]
   /** The loopback address the bytes went to, as `127.0.0.1:<port>` or `[::1]:<port>`. */
   address: string
   /** Milliseconds since the run's launch. */
@@ -224,13 +241,18 @@ export type NodeServerSentRequest = {
 export type NodeServerResponse = {
   status: number
   contentType?: string
+  /** The response headers that answer a question by themselves (`content-language`, `etag`, `retry-after`), a closed list ({@link SHOWN_RESPONSE_HEADERS}), masked; absent when the server sent none of them. Never a cookie, and none of an application's own `x-…`. */
+  headers?: Record<string, string>
   /** The shown body, redacted: up to its first 8,192 bytes as UTF-8 text (cut at a code point with `… <n> more bytes`; invalid UTF-8 as U+FFFD with `(not valid UTF-8)`), or `(binary, <n> bytes)`. */
   body: string
   bodyBytes: number
-  /** True when the read stopped at 1 MiB and the socket was destroyed (`(cut at 1 MiB)`). */
+  /** True when the read did not reach the body's end: it stopped at 1 MiB and the socket was destroyed (`(cut at 1 MiB)`), or the response is {@link NodeServerResponse.stillOpen}. */
   readCut: boolean
+  /** Present while the server has not ended the response (a stream): `body` and `bodyBytes` are what has arrived so far. */
+  stillOpen?: true
   /** A redirect's `Location` as a same-origin path, or `(another origin)`; redirects are never followed. */
   location?: string
+  /** Milliseconds from the request to the end of its response; for one that is still open, to its headers. */
   elapsedMs: number
 }
 
@@ -241,6 +263,7 @@ export type NodeServerRequestFailure = {
     | 'REQUEST_FAILED'
     | 'REQUEST_TIMEOUT'
     | 'NODE_SERVER_SIGN_IN_FAILED'
+    | 'REQUEST_VALUE_MISSING'
     | 'LISTENER_NOT_OWNED'
     | 'PORT_OWNER_UNKNOWN'
   >
@@ -256,6 +279,22 @@ export type NodeServerSignInView = {
   status?: number
 }
 
+/** One declared request of a run with several, as the run resource lists it. */
+export type NodeServerRequestView = {
+  /** Its place in the declaration, from 1: `request`, then `additionalRequests`. */
+  number: number
+  method: string
+  path: string
+  /** `not-sent`, or where its attempt stands: `prepared` (its connection is checked, no byte left), `written` (no answer yet), `headers` (its response is open), `ended` or `broken` ({@link RequestAttemptState}). */
+  state: 'not-sent' | RequestAttemptState
+  sentAtMs?: number
+  /** What it took from earlier answers ({@link NodeServerSentRequest.carried}). */
+  carried?: CarriedKind[]
+  /** Its answer; absent for the request sent last, whose answer is {@link NodeServerView.response}. */
+  response?: NodeServerResponse
+  failure?: NodeServerRequestFailure
+}
+
 /** What a node-server run shows the service: its state, stops, current or held pause, request, response or failure, and captures. */
 export type NodeServerView = {
   state: NodeServerState
@@ -268,6 +307,8 @@ export type NodeServerView = {
   stopsHitAtStart: number[]
   /** Zero-based indices of declared stops the sign-in request reached; Codebook resumed them without capturing. Present only for a run with `signIn`. */
   stopsHitDuringSignIn?: number[]
+  /** Zero-based indices of declared stops that work of another request than their `afterRequest` reached; Codebook continued them without capturing. Present only for a run with several requests. */
+  stopsHitByOtherRequests?: number[]
   /** The sign-in's progress; present only for a run with `signIn`. */
   signIn?: NodeServerSignInView
   /** Zero-based indices of declared stops hit during the request, in hit order. */
@@ -276,9 +317,19 @@ export type NodeServerView = {
   pauseGeneration: number
   pause?: NodeServerPause
   heldPause?: NodeServerHeldPause
+  /** The request sent last, with its response or failure below; {@link NodeServerView.requests} lists every one of a run with several. */
   request?: NodeServerSentRequest
   response?: NodeServerResponse
   requestFailure?: NodeServerRequestFailure
+  /** Every declared request of a run with `additionalRequests`, in the order of the declaration. */
+  requests?: NodeServerRequestView[]
+  /** What the next `http-request` sends, for the learner to hear before it goes out; present only while a run with declared headers, variables or several requests has one left. */
+  nextRequest?: DeclaredRequestSummary & {
+    number: number
+    of: number
+    /** The earlier request it waits for: its first byte has not left, or its answer holds what this one carries. `http-request` is no next action meanwhile. */
+    waitsForRequest?: number
+  }
   captures: NodeServerCapture[]
   /** True once a request hit more than 16 captures: the owned breakpoints were retired and the request went on uncaptured. */
   captureBudgetExhausted: boolean
@@ -301,7 +352,7 @@ export interface NodeServerRuntime {
   elapsedSinceLaunchMs(): number
   /** Calls the listener after every change of {@link NodeServerRuntime.view}. */
   onDidChange(listener: () => void): { dispose(): void }
-  /** Sends the declared request once; resolves once its bytes went to the owned listener (the response arrives in the view). Throws `RUN_NOT_READY`, `REQUEST_ALREADY_SENT`, `LEARNER_PAUSED`, or `LISTENER_NOT_OWNED` with zero bytes sent. With `signIn` the learner's typed `secret` is required and the first bytes are the sign-in request; the declared request follows by itself. */
+  /** Sends the next declared request once; resolves once its bytes went to the owned listener (the response arrives in the view). Throws `RUN_NOT_READY`, `REQUEST_ALREADY_SENT` (none is left), `LEARNER_PAUSED`, or `LISTENER_NOT_OWNED` with zero bytes sent. With `signIn` the learner's typed `secret` is required and the first bytes are the sign-in request; the declared request follows by itself. */
   sendRequest(key: string, options?: { secret?: string }): Promise<void>
   /** The secrets the learner typed for this run's sign-in and the session cookie forms it learned, in memory only; every sink that stores or serves run data masks them. Present only on a run with `signIn`. */
   readonly learnerSecrets?: ReadonlySet<string>

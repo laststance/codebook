@@ -166,8 +166,12 @@ export interface NodeServerDebugger {
   /**
    * Opens or closes the causal window of the declared request, so the editor tells a stop of the request from the learner's.
    * `signIn` marks a window that opens for the sign-in request: a stop that arrives in it is reported as arrived during the sign-in ({@link NodeServerDebuggerPause.inSignInAtStop}).
+   * `betweenRequests` marks one that stays open while no request is out, in a run that has another one to send: late work of an earlier request still reads as that request's by its context, and nothing counts by timing.
    */
-  setRequestWindow(open: boolean, options?: { signIn: boolean }): void
+  setRequestWindow(
+    open: boolean,
+    options?: { signIn: boolean; betweenRequests?: boolean },
+  ): void
   /** Reads an owned pause's declared inspections, its source hash and the redacted snapshot; refuses a pause that was resumed meanwhile. */
   capture(
     pause: NodeServerDebuggerPause,

@@ -103,6 +103,9 @@ test('the sign-in body holds the typed password and the declared request follows
     'verifyPeer',
     'beforeWrite',
     'signal',
+    'onHead',
+    'settledPart',
+    'settledRevision',
     'sanitize',
     'cookie',
     'onSetCookie',
@@ -398,6 +401,31 @@ test('a session cookie rotated by the declared response joins the mask set', asy
   )
 })
 
+// protects=the password and the session of a signed-in run in a body that is still arriving; fails_when=the part of an open response shown to the chat, or kept when the run is stopped, ends inside one of them; no_claim=the bytes of a real stream (openResponseBody.test.ts, nodeServerSeveralRequests.test.ts)
+test('an open response of a signed-in run shows no beginning of the password or the session', async () => {
+  // Arrange
+  const harness = await signingIn()
+  answerSignIn(harness)
+  await declaredRequestSent(harness)
+  const declared = harness.sender.exchanges[1]
+  assert.ok(declared?.settledPart)
+  // Act
+  const beforeItsHeaders = declared.settledPart('welcome back\n')
+  declared.onSetCookie?.([])
+  const inThePassword = declared.settledPart(
+    `welcome\nword ${SECRET.slice(0, 7)}`,
+  )
+  const inTheSession = declared.settledPart(
+    `welcome\nsession ${COOKIE_VALUE.slice(0, 9)}`,
+  )
+  const whole = declared.settledPart(`welcome\nword ${SECRET} end\n`)
+  // Assert
+  assert.equal(beforeItsHeaders, '')
+  assert.equal(inThePassword, 'welcome\nword ')
+  assert.equal(inTheSession, 'welcome\nsession ')
+  assert.equal(whole, 'welcome\nword [masked] end\n')
+})
+
 // protects=the real run reads signIn awaiting-learner while the editor's box is open and none again once it closed; fails_when=setSignInAwaiting does not move the real run's signIn state; no_claim=the editor box itself
 test('the run reads awaiting-learner while the password box is open and none after', async () => {
   // Arrange
@@ -479,6 +507,39 @@ test('output printed before the declared response headers is held and a rotated 
   assert.equal(harness.server.droppedHeld, 0)
   assert.match(output.published.join(''), /^new session \[masked\] padding/)
   assert.doesNotMatch(output.published.join(''), new RegExp(ROTATED_VALUE))
+})
+
+// protects=a session the declared answer renews, at a stop that shows it before that answer says what it is; fails_when=the stop is saved at once with the new value; no_claim=what the chat reads at that stop
+test('a stop that shows the renewed session before the declared answer is saved with it masked', async () => {
+  // Arrange
+  const history = recordingHistory()
+  const harness = await signingIn({
+    ...SIGN_IN_OPTIONS,
+    history: history.sink,
+    capture: () => ({
+      path: 'src/routes/users.ts',
+      line: 14,
+      sourceHash: 'cited-hash',
+      facts: [{ path: 'renewed', mode: 'value', display: ROTATED_VALUE }],
+      unavailable: [],
+      snapshot: { version: 1, frames: [], variables: [], limitations: [] },
+    }),
+  })
+  answerSignIn(harness)
+  await declaredRequestSent(harness)
+  harness.debug.pause({
+    declaredStopIndex: 0,
+    location: { path: 'src/routes/users.ts', line: 14 },
+    inRequestWindowAtStop: true,
+    inSignInAtStop: false,
+  })
+  await until(harness, (view) => view.state === 'paused')
+  // Act
+  harness.sender.exchanges[1]?.onSetCookie?.([`sid=${ROTATED_VALUE}; Path=/`])
+  // Assert
+  const stops = history.log.filter(([name]) => name === 'stop')
+  assert.equal(stops.length, 1)
+  assert.equal(JSON.stringify(stops).includes(ROTATED_VALUE), false)
 })
 
 // protects=a declared request that resets before its headers drops the held output and journals its bytes as output-withheld; fails_when=the held output is released after the reset or the withheld event is missing; no_claim=the launcher's stream plumbing; the real mask stage is wired to a fake server by hand
@@ -578,6 +639,8 @@ test('a stop whose fact display and frame name hold the typed password reads [ma
   // Act
   harness.debug.hit(0)
   const paused = await until(harness, (current) => current.state === 'paused')
+  // The history takes the stop once the declared answer said which values the session has.
+  harness.sender.exchanges[1]?.onSetCookie?.([])
   // Assert
   assert.deepEqual(paused.captures[0]?.facts, {
     'value:body.password': '[masked]',

@@ -6,6 +6,17 @@ import type {
 } from './buildServerReplayModel'
 import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
+import { isResponseStillOpen } from './isResponseStillOpen'
+import { hadItsTurn } from './readRequestAttempts'
+import {
+  carriedOf,
+  declaredHeadersOf,
+  declaredRequestsOf,
+  hasSeveralRequests,
+  requestSuffixOf,
+  responseHeadersOf,
+  terminalOfRequest,
+} from './serverReplayRequests'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /**
@@ -69,6 +80,16 @@ export const NODE_SERVER_REPLAY_TEXT = {
   /** The fixed response region before the response entry. */
   noResponseYet: 'No response recorded yet at this moment.',
   emptyBody: 'Response body is empty.',
+  /** Follows the state line of a response that had not ended. */
+  stillOpen: ' · still open',
+  /** A moment after the headers of a response arrived and before the event that holds its body. */
+  bodyStillArriving:
+    'The body was still arriving at this moment. The response event holds what arrived.',
+  /** The same moment of a response whose connection broke, or whose recording ended. */
+  bodyNeverRecorded:
+    'The body was still arriving at this moment. What arrived was not recorded.',
+  /** A stop that several requests may have reached: their numbers stand before it. */
+  oneOfSeveral: 'Codebook cannot tell which of them reached this stop.',
   /** Why Open answers a server replay another window is still recording. */
   stillRecording:
     'This server replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
@@ -120,13 +141,18 @@ export function describeServerSummaryFailure(cause: string): string {
  */
 export function describeServerResponseState(input: {
   reached: boolean
-  response?: { status: number; contentType: string | null }
+  response?: {
+    status: number
+    contentType: string | null
+    /** Whether it had not ended when it was recorded. */
+    stillOpen?: boolean
+  }
   failureCode?: string
   noResponseReason?: string
 }): string {
   if (!input.reached) return NODE_SERVER_REPLAY_TEXT.noResponseYet
   if (input.response)
-    return `Response ${input.response.status} · ${input.response.contentType ?? 'no content type'}`
+    return `Response ${input.response.status} · ${input.response.contentType ?? 'no content type'}${input.response.stillOpen ? NODE_SERVER_REPLAY_TEXT.stillOpen : ''}`
   if (input.failureCode) return `Request failed: ${input.failureCode}`
   return (
     input.noResponseReason ??
@@ -186,6 +212,23 @@ export function describeServerRowStatus(
 }
 
 /**
+ * Words the answer of a history of one request for its Saved studies row.
+ * Called by {@link describeServerReplayRow}.
+ * @param summary - The history's summary.
+ * @returns ` → <status>` (with `, still open` for a stream), ` → <code>`, the failed sign-in, ` → no response`, or nothing for a history still recorded or unread.
+ * @example describeRowAnswer({ responseStatus: 200, responseStillOpen: true }) // => ' → 200, still open'
+ */
+function describeRowAnswer(summary: NodeServerHistorySummary): string {
+  if (summary.responseStatus !== undefined)
+    return ` → ${summary.responseStatus}${summary.responseStillOpen ? ', still open' : ''}`
+  if (summary.requestFailureCode) return ` → ${summary.requestFailureCode}`
+  if (summary.signInLine) return ` → ${summary.signInLine}`
+  return summary.verification === 'verified' && summary.status !== 'recording'
+    ? ' → no response'
+    : ''
+}
+
+/**
  * Words one Saved studies row of a server history: it leads with the saved learning title (else the question), then `Server replay · <METHOD> <path> → <status>` (or `→ <code>`, or `→ Sign-in failed at <path> (<code>)` when no request followed a sign-in), then its status, so two replays of one route are told apart by what they explain.
  * Called by the Study workspace for each server history of the library and by the removal and open notices that name one.
  * @param summary - The history's summary as the library reads it.
@@ -195,23 +238,25 @@ export function describeServerRowStatus(
 export function describeServerReplayRow(
   summary: NodeServerHistorySummary,
 ): string {
-  const answer =
-    summary.responseStatus !== undefined
-      ? ` → ${summary.responseStatus}`
-      : summary.requestFailureCode
-        ? ` → ${summary.requestFailureCode}`
-        : summary.signInLine
-          ? ` → ${summary.signInLine}`
-          : summary.verification === 'verified' &&
-              summary.status !== 'recording'
-            ? ' → no response'
-            : ''
-  // A run that answered after signing in keeps its sign-in line beside the answer.
+  const answer = describeRowAnswer(summary)
+  // A run that answered after signing in keeps its sign-in line beside the answer; in a history of several requests no answer ever is the sign-in's.
+  const hasOwnLine =
+    summary.requests !== undefined ||
+    (answer !== '' && !answer.includes(summary.signInLine ?? ''))
   const signedIn =
-    summary.signInLine && answer && !answer.includes(summary.signInLine)
-      ? ` · ${summary.signInLine}`
-      : ''
-  return `${summary.title ?? summary.question} · Server replay · ${summary.requestLine}${answer}${signedIn} · ${describeServerRowStatus(summary)}`
+    summary.signInLine && hasOwnLine ? ` · ${summary.signInLine}` : ''
+  // A history of several requests lists each with its own answer.
+  const requests = summary.requests
+    ? summary.requests
+        .map((request) => `${request.requestLine} → ${request.answer}`)
+        .join(' · ')
+    : `${summary.requestLine}${answer}`
+  return `${summary.title ?? summary.question} · Server replay · ${requests}${signedIn} · ${describeServerRowStatus(summary)}`
+}
+
+/** Joins the texts that exist, one per line. @example joinLines(undefined, 'body') // => 'body' */
+function joinLines(...texts: ReadonlyArray<string | undefined>): string {
+  return texts.filter((text) => text !== undefined).join('\n')
 }
 
 /** The words of one event in the Study pane's event list: its heading and its body. */
@@ -233,6 +278,13 @@ function describeServerStopOf(
     event.hit,
     model.repeatedStops.has(event.declaredStopIndex),
   )
+}
+
+/** Words the head of a recorded response: `Response <status>`, and whether it had not ended. @example describeResponseHeadline(stream) // => 'Response 200 · still open' */
+function describeResponseHeadline(
+  event: Extract<ServerReplayEvent, { type: 'response' }>,
+): string {
+  return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${event.status}${isResponseStillOpen(event) ? NODE_SERVER_REPLAY_TEXT.stillOpen : ''}`
 }
 
 /**
@@ -277,22 +329,24 @@ export function describeServerPosition(
   model: Pick<ServerReplayModel, 'repeatedStops'> &
     Partial<Pick<ServerReplayModel, 'header'>>,
 ): string {
+  // In a replay of several requests every moment of one names it.
   const time = `${formatEventSeconds(event.elapsedMs)} s`
+  const place = `${requestSuffixOf(event, model)} · ${time}`
   switch (event.type) {
     case 'sign-in':
       return `${describeSignInHeadline(event)} · ${time}`
     case 'request':
-      return `${NODE_SERVER_REPLAY_TEXT.eventRequest} · ${time}`
+      return `${NODE_SERVER_REPLAY_TEXT.eventRequest}${place}`
     case 'request-withdrawn':
       return `Request not sent: ${event.code} · ${time}`
     case 'output':
       return `${NODE_SERVER_REPLAY_TEXT.eventOutput} · ${time}`
     case 'stop':
-      return `${describeServerStopOf(event, model)} · ${time}`
+      return `${describeServerStopOf(event, model)}${place}`
     case 'response':
-      return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${event.status} · ${time}`
+      return `${describeResponseHeadline(event)}${place}`
     case 'request-failed':
-      return `Request failed: ${event.code} · ${time}`
+      return `Request failed: ${event.code}${place}`
     case 'end':
       return `${describeRunEndHeadline(event, model.header?.profile)} · ${time}`
   }
@@ -307,23 +361,25 @@ export function describeServerPosition(
  */
 export function describeServerStepAction(
   event: ServerReplayEvent,
-  model: Pick<ServerReplayModel, 'repeatedStops'>,
+  model: Pick<ServerReplayModel, 'repeatedStops'> &
+    Partial<Pick<ServerReplayModel, 'header'>>,
 ): string {
   const time = `${formatEventSeconds(event.elapsedMs)} s`
+  const place = `${requestSuffixOf(event, model)} · ${time}`
   switch (event.type) {
     case 'stop':
-      return `Inspect ${describeServerStopOf(event, model)} · ${time}`
+      return `Inspect ${describeServerStopOf(event, model)}${place}`
     case 'sign-in':
       return `Show sign-in · ${time}`
     case 'request':
     case 'request-withdrawn':
-      return `Show request · ${time}`
+      return `Show request${place}`
     case 'output':
       return `Show output · ${time}`
     case 'response':
-      return `Show response · ${time}`
+      return `Show response${place}`
     case 'request-failed':
-      return `Show request failure · ${time}`
+      return `Show request failure${place}`
     case 'end':
       return `Show end · ${time}`
   }
@@ -370,14 +426,54 @@ export function describeServerAnswer(
   terminal: ServerReplayModel['terminal'],
   profile: ServerReplayModel['header']['profile'] = 'node-server',
 ): string {
-  if (terminal?.type === 'response')
-    return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${terminal.status}`
+  if (terminal?.type === 'response') return describeResponseHeadline(terminal)
   // A script, Rust test, Rust binary, Swift test or Bash script replay answers with how its run ended.
   if (terminal?.type === 'end') return describeRunEndHeadline(terminal, profile)
   if (terminal?.type === 'sign-in')
     return `Sign-in failed: ${terminal.code ?? 'unknown'}`
   if (terminal) return `Request failed: ${terminal.code}`
   return NO_ANSWER_WORDS[profile]
+}
+
+/**
+ * Words how every request of a server replay was answered, for its status line.
+ * Called by {@link projectServerSection}.
+ * @param model - The replay model.
+ * @returns For one request (and for every other profile) what {@link describeServerAnswer} says; for several, each request with its answer or that it was not sent, and why when the run ended by itself; after a failed sign-in that alone.
+ * @example describeServerAnswers(model) // => 'Request 1: Response 200 · still open; request 2: Response 503'
+ */
+export function describeServerAnswers(model: ServerReplayModel): string {
+  if (!hasSeveralRequests(model))
+    return describeServerAnswer(model.terminal, model.header.profile)
+  if (model.terminal?.type === 'sign-in')
+    return `${describeServerAnswer(model.terminal)}, so no request was sent`
+  return listByRequest(
+    declaredRequestsOf(model).map((_request, index) => index + 1),
+    (requestNumber) =>
+      hadItsTurn(model.attempts, requestNumber)
+        ? describeServerAnswer(terminalOfRequest(model, requestNumber))
+        : `not sent${model.earlyEnd ? `, ${model.earlyEnd}` : ''}`,
+  )
+}
+
+/**
+ * Words one thing of several requests in one line, each behind its number.
+ * Called by {@link describeServerAnswers} and, for a stop several requests may have reached, by {@link projectServerApplication}.
+ * @param requestNumbers - The requests.
+ * @param describe - Words the thing for one of them.
+ * @returns The line.
+ * @example listByRequest([1, 2], () => 'Response 200') // => 'Request 1: Response 200; request 2: Response 200'
+ */
+export function listByRequest(
+  requestNumbers: readonly number[],
+  describe: (requestNumber: number) => string,
+): string {
+  return requestNumbers
+    .map(
+      (requestNumber, index) =>
+        `${index === 0 ? 'Request' : 'request'} ${requestNumber}: ${describe(requestNumber)}`,
+    )
+    .join('; ')
 }
 
 /**
@@ -394,6 +490,7 @@ export function describeServerEventRow(
     Partial<Pick<ServerReplayModel, 'header'>>,
 ): ServerReplayEventRow {
   const time = `${formatEventSeconds(event.elapsedMs)} s`
+  const place = `${requestSuffixOf(event, model)} · ${time}`
   switch (event.type) {
     case 'sign-in':
       return {
@@ -402,8 +499,12 @@ export function describeServerEventRow(
       }
     case 'request':
       return {
-        heading: `${NODE_SERVER_REPLAY_TEXT.eventRequest} · ${time}`,
-        body: `${event.method} ${event.path}`,
+        heading: `${NODE_SERVER_REPLAY_TEXT.eventRequest}${place}`,
+        body: joinLines(
+          `${event.method} ${event.path}`,
+          carriedOf(event),
+          declaredHeadersOf(model, event.requestNumber),
+        ),
       }
     case 'request-withdrawn':
       return {
@@ -417,7 +518,7 @@ export function describeServerEventRow(
       }
     case 'stop':
       return {
-        heading: `${describeServerStopOf(event, model)} · ${event.source.path}:${event.source.line}:${event.source.column} · ${time}`,
+        heading: `${describeServerStopOf(event, model)} · ${event.source.path}:${event.source.line}:${event.source.column}${place}`,
         body: [
           event.frame.name,
           ...Object.entries(event.facts).map(([name, value]) =>
@@ -429,12 +530,12 @@ export function describeServerEventRow(
       }
     case 'response':
       return {
-        heading: `${NODE_SERVER_REPLAY_TEXT.eventResult} ${event.status} · ${event.contentType ?? 'no content type'} · ${time}`,
-        body: event.body,
+        heading: `${describeResponseHeadline(event)} · ${event.contentType ?? 'no content type'}${place}`,
+        body: joinLines(responseHeadersOf(event), event.body),
       }
     case 'request-failed':
       return {
-        heading: `Request failed: ${event.code} · ${time}`,
+        heading: `Request failed: ${event.code}${place}`,
         body: event.message,
       }
     case 'end':

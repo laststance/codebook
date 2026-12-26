@@ -15,7 +15,6 @@ import {
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   BASH_SCRIPT_HISTORY_DIRECTORY,
   BASH_SCRIPT_HISTORY_FORMAT_VERSION,
-  EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import { buildNodeRunLearningCodec } from './nodeRunStorageParts'
@@ -23,6 +22,7 @@ import {
   nodeScriptLearningMaterialContentSchema,
   nodeScriptLearningMaterialSchema,
 } from './nodeScriptLearningSchemas'
+import { assertKnownHistoryFormat } from './utils/assertKnownHistoryFormat'
 import { evaluateBashScriptCapture } from './utils/evaluateBashScriptCapture'
 import {
   acceptBashScriptEntry,
@@ -92,9 +92,7 @@ function endFields(
  * @example parseHeader({ ...header, formatVersion: 2 }) // throws 'Recorded by a newer Codebook; update Codebook to open it.'
  */
 function parseHeader(value: unknown): BashScriptHistoryHeader {
-  const format: unknown = Reflect.get(Object(value), 'formatVersion')
-  if (typeof format === 'number' && format > BASH_SCRIPT_HISTORY_FORMAT_VERSION)
-    throw new Error(EXTENSION_HISTORY_FORMAT_NEWER_TEXT)
+  assertKnownHistoryFormat(value, BASH_SCRIPT_HISTORY_FORMAT_VERSION)
   return bashScriptHistoryHeaderSchema.parse(value)
 }
 

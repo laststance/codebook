@@ -27,7 +27,7 @@ const STANDING_FACTS: Record<
 }
 
 /** The control that shows the captured source again where the learner reads the reason (each was observed to confirm the layout again in the workspace harness). */
-const SHOW_AGAIN: Record<CapturedSourceView, string> = {
+export const SHOW_AGAIN: Readonly<Record<CapturedSourceView, string>> = {
   recording: 'Use Reload saved recording in Playback details to show it again.',
   live: 'Use Return to current pause to show it again.',
   study: 'Use Focus source to show it again.',

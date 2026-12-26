@@ -2448,3 +2448,34 @@ test("a learner's retrying reveal of a recording whose reload failed with no com
   assert.equal(player.controller.state().mode, 'playing')
   await player.controller.dispose()
 })
+
+// Value: protects=the learner whose chat asks a question about a recording that Codebook had opened at the answer, in the same window; fails_when=the next open prefers the place Codebook chose the first time, or no longer prefers one the learner moved to; why_new=Cycle 0213: the controller remembers every shown position; seam=none
+test('an open goes back to a place the learner moved to, and not to one Codebook chose itself', async () => {
+  // Arrange
+  const data = playbackFixture()
+  let ownOpeningMs = 100
+  const player = playbackHarness({
+    load: async () => ({
+      ...data,
+      preferredPositionMs: ownOpeningMs,
+      isOwnOpening: true,
+    }),
+  })
+  const reopen = async (): Promise<number | undefined> => {
+    player.controller.leave()
+    player.open()
+    await player.controller.settle()
+    return player.controller.state().presentedMs
+  }
+
+  // Act
+  const first = await reopen()
+  ownOpeningMs = 0
+  const second = await reopen()
+  player.seek(150)
+  await player.controller.settle()
+  const third = await reopen()
+
+  // Assert
+  assert.deepEqual([first, second, third], [100, 0, 150])
+})

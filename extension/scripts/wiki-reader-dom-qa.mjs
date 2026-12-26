@@ -18,16 +18,25 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import { startDeepWikiReader } from '../dist/deepWikiReader.js'
-import { explainerScript } from '../skills/codebook/explainer-patterns.mjs'
+import {
+  EXPLAINER_FAMILIES,
+  EXPLAINER_MODULES,
+} from '../skills/codebook/explainer-families.mjs'
 import {
   prepareWikiStage,
   publishWiki,
 } from '../skills/codebook/publish-wiki.mjs'
 
+import { figureFlowText } from './utils/figureFlowText.mjs'
 import { readerDomCommandOptions } from './utils/readerDomCommandOptions.mjs'
 import { readerDomFlowText } from './utils/readerDomFlowText.mjs'
 import { readerDomSessionName } from './utils/readerDomSessionName.mjs'
-import { FIGURES_PAGE, FIGURE_SOURCES } from './utils/wikiFigureSample.mjs'
+import {
+  DIAGRAMS_PAGE,
+  FIGURES_PAGE,
+  FIGURE_SOURCES,
+} from './utils/wikiFigureSample.mjs'
+import { smallModels } from './wiki-figures/smallModels.mjs'
 
 /** What the check expects of its cases: `verify` that all pass, `red` that at least one fails (a new case shown failing before its fix). */
 const mode = process.argv[2] ?? 'verify'
@@ -114,6 +123,15 @@ const otherHostReferences = (origin) =>
   `<p><img id="own-image" src="../${OWN_IMAGE}" alt="The Wiki's own image"><img src="${origin}/image.png" alt="Another host's image"><img src="//${origin.slice('http://'.length)}/protocol-relative.png" alt="A protocol-relative image"></p><iframe title="Another host's frame" src="${origin}/frame.html"></iframe><link rel="stylesheet" href="${origin}/style.css"><audio src="${origin}/sound.mp3" preload="auto"></audio><p style="background:url(${origin}/background.png)">A background of another host</p>`
 /** How long the check waits on {@link PAGE_WITH_FOREIGN_EDITOR_LINKS} before it reads the page: past the second after which its refresh would move the page. */
 const REFRESH_WAIT_MS = 2_500
+/** The sample page and the cases of each family of figures but the first, whose cases stand in this script, by the family's module. A new family adds one line and its file in `wiki-figures`. */
+const FIGURE_FAMILIES = { 'explainer-models.mjs': smallModels }
+/** The hash of the script of a family, as a policy names it. @example figureScriptHashOf('explainer-models.mjs') // => 'Ry1iZvPU…=' */
+const figureScriptHashOf = (module) =>
+  createHash('sha256')
+    .update(
+      EXPLAINER_FAMILIES.find((family) => family.module === module).script(),
+    )
+    .digest('base64')
 /** How long the check leaves the figures alone before it reads them again: nothing in them may start by itself. */
 const FIGURE_REST_MS = 1_000
 /** A script file written into the Wiki folder after the publish and named by its manifest, as no publisher writes it; when it runs, it notes itself in `window.contentScriptRuns`. */
@@ -184,6 +202,8 @@ const READER_IDS = [
   'qa-form',
   'qa-input',
   'qa-response',
+  'codebook-heading-query',
+  'codebook-heading-hits',
   'codebook-open-target',
   'codebook-update-status',
   'shortcut-title',
@@ -351,10 +371,10 @@ function sampleManifest(projectRoot, sources) {
         section: 'Guide',
         contentHtml:
           path === PACKAGE_MANIFEST_PAGES.asPublished
-            ? `<h2 id="scripts">Its scripts</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
-            : '<h2 id="scripts">Its scripts</h2><p>Explained from source.</p>',
+            ? `<h2 id="scripts">The package manifest</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
+            : '<h2 id="scripts">The package manifest</h2><p>Explained from source.</p>',
         sources: [PACKAGE_MANIFEST, { path: 'src/a.ts', line: 1 }],
-        outline: [{ id: 'scripts', label: 'Its scripts' }],
+        outline: [{ id: 'scripts', label: 'The package manifest' }],
       })),
       ...chapterTitles.map((title, index) => ({
         path: `pages/chapter-${index + 1}.html`,
@@ -379,8 +399,10 @@ function sampleManifest(projectRoot, sources) {
         sources: [{ path: 'src/a.ts', line: 1 }],
         outline: READER_IDS.map((id) => ({ id, label: `Section ${id}` })),
       })),
-      // One figure of each Explainer Pattern.
+      // One figure of each Explainer Pattern drawn from source, one of each small model, and flows and a sequence of the diagram renderer.
       FIGURES_PAGE,
+      ...Object.values(FIGURE_FAMILIES).map((family) => family.page),
+      DIAGRAMS_PAGE,
     ],
     assets: [OWN_IMAGE],
     excludedPaths: [],
@@ -485,6 +507,10 @@ async function publishSampleWiki() {
     ).join('\n'),
     'src/a.ts': 'export const value = 1\n',
     ...FIGURE_SOURCES,
+    ...Object.assign(
+      {},
+      ...Object.values(FIGURE_FAMILIES).map(({ sources }) => sources),
+    ),
   }
   try {
     const sources = []
@@ -671,7 +697,8 @@ async function publishWikiFromCrlfShell() {
       'publish-wiki.mjs',
       'render-wiki.mjs',
       'render-wiki-diagrams.mjs',
-      'explainer-patterns.mjs',
+      'second-look.mjs',
+      ...EXPLAINER_MODULES,
       'reader-shell.html',
     ]) {
       const text = await readFile(
@@ -1224,6 +1251,8 @@ async function check(page, options, collected) {
     )
     await page.fill('#qa-input', options.question)
     await page.click('#qa-form button[type=submit]')
+    // The cited files open on demand.
+    await page.click('.wiki-basis > summary')
     await page.waitForSelector('.wiki-sources a')
     await page.mouse.move(0, 0)
     const ringsWithAnAnswer = await ringsOf(
@@ -1231,6 +1260,7 @@ async function check(page, options, collected) {
         ['foldConversation', '.wiki-conversation-fold'],
         ['clearConversation', '.wiki-conversation-clear'],
         ['conversation', '.wiki-turns'],
+        ['sourcesOnDemand', '.wiki-basis > summary'],
         ['answerCitation', '.wiki-sources a'],
         ['answerCitationScrolledToTheBottom', '.wiki-sources a', 'bottom'],
         ['askCodebookWithAnAnswer', '#qa-form button[type=submit]'],
@@ -1350,6 +1380,73 @@ async function check(page, options, collected) {
       'in the Wiki reader at 720 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the conversation with its buttons and a citation, and the connection line',
       measured.rings,
       ringChecks(measured.rings),
+    )
+  }
+  /** Reads whether the question field and its button are in view, and how much of the window the composer takes. @example (await composerInView()).isFieldInView // => true */
+  const composerInView = () =>
+    page.evaluate(() => {
+      const isInView = (selector) => {
+        const box = document.querySelector(selector).getBoundingClientRect()
+        const middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2]
+        return (
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          document.elementFromPoint(...middle)?.closest(selector) !== null
+        )
+      }
+      const composer = document
+        .querySelector('.composer')
+        .getBoundingClientRect()
+      return {
+        isFieldInView: isInView('#qa-input'),
+        isButtonInView: isInView('#qa-form button[type=submit]'),
+        composerShare: composer.height / innerHeight,
+        pageHeights: document.documentElement.scrollHeight / innerHeight,
+        scrollY: Math.round(scrollY),
+      }
+    })
+  const measureQuestionFieldInOneColumn = async () => {
+    // Arrange: the overview at 590 px, the width of the reader in an editor column, where the page scrolls as a whole.
+    await openWiki(590, 700)
+    await clearConversation()
+    // Act
+    const atTheTop = await composerInView()
+    await page.evaluate(() => {
+      document.querySelector('#part-9').scrollIntoView({ block: 'start' })
+    })
+    const inTheMiddle = await composerInView()
+    await page.screenshot({
+      path: `${options.output}/wiki-question-field-590.png`,
+    })
+    // Typed and sent with the keyboard, as a learner does who reads on in the middle of the article.
+    await page.click('#qa-input')
+    await page.keyboard.type(options.question)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('.wiki-basis > summary')
+    const withAnAnswer = await composerInView()
+    await page.screenshot({
+      path: `${options.output}/wiki-question-answer-590.png`,
+    })
+    await clearConversation()
+    // Assert
+    record(
+      'in the Wiki reader at 590 px a reader far up in a long article sees the question field and its button without scrolling, also below an answer, keeps the place in the article while typing and asking, and the article keeps the larger part of the window until a question is asked',
+      { atTheTop, inTheMiddle, withAnAnswer },
+      {
+        isArticleLongerThanTheWindow: atTheTop.pageHeights > 3,
+        isInViewAtTheTop: atTheTop.isFieldInView && atTheTop.isButtonInView,
+        isInViewInTheMiddle:
+          inTheMiddle.scrollY > 700 &&
+          inTheMiddle.isFieldInView &&
+          inTheMiddle.isButtonInView,
+        isInViewBelowAnAnswer:
+          withAnAnswer.isFieldInView && withAnAnswer.isButtonInView,
+        doesThePlaceInTheArticleStay:
+          withAnAnswer.scrollY === inTheMiddle.scrollY,
+        doesTheArticleKeepTheLargerPart: inTheMiddle.composerShare < 0.25,
+        doesAnAnswerLeaveTheArticleInSight: withAnAnswer.composerShare < 0.75,
+      },
     )
   }
   const measureEntryInColumn = async () => {
@@ -2850,6 +2947,216 @@ async function check(page, options, collected) {
       },
     )
   }
+  /** What the field above the chapter list shows: its words, its status, the links it found, the chapter list and what has the focus. @example (await foundHeadings()).links // => ['Drawings', 'What value decides'] */
+  const foundHeadings = () =>
+    page.evaluate(() => {
+      const isShown = (element) => element.getClientRects().length > 0
+      const column = document.querySelector('.chapters')
+      const right = column.getBoundingClientRect().left + column.clientWidth
+      const links = [
+        ...document.querySelectorAll('#codebook-heading-hits a'),
+      ].filter(isShown)
+      return {
+        words: document.querySelector('#codebook-heading-query').value,
+        status: document.querySelector('.heading-status').textContent,
+        links: links.map((link) => link.textContent),
+        sentences: [...document.querySelectorAll('.hit-sentence')]
+          .filter(isShown)
+          .map((sentence) => sentence.textContent),
+        isChapterListShown: isShown(document.querySelector('.chapter-list')),
+        focus:
+          document.activeElement.id ||
+          document.activeElement.textContent.trim(),
+        doesNothingOverflow:
+          column.scrollWidth <= column.clientWidth &&
+          links.every(
+            (link) => link.getBoundingClientRect().right <= right + 1,
+          ),
+        address: location.pathname.split('/').at(-1) + location.hash,
+      }
+    })
+  /** Uses the field as a reader does who never touches the pointer, on the page that is open. @returns What it showed after each step. */
+  const findByKeyboard = async () => {
+    // Act: the key from the page, words of a heading, down to the hit and back to the field, then a word of a first sentence, words nobody wrote, and the empty field again.
+    await page.evaluate(() => document.activeElement.blur())
+    const scrolledTo = await page.evaluate(
+      () => document.querySelector('.wiki-article').scrollTop,
+    )
+    await page.keyboard.press('/')
+    const opened = await foundHeadings()
+    await page.keyboard.type('VALUE decides')
+    const found = await foundHeadings()
+    // The Enter that ends the input of a Japanese word, as Safari sends it.
+    const isWordEnterTaken = await page.evaluate(() => {
+      const enter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      })
+      return !document.activeElement.dispatchEvent(enter)
+    })
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    const onHit = await foundHeadings()
+    const ring = await page.evaluate(() => {
+      const style = getComputedStyle(document.activeElement)
+      return `${style.outlineStyle} ${style.outlineWidth}`
+    })
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowUp')
+    const backInField = await foundHeadings()
+    await page.fill('#codebook-heading-query', 'figure draws')
+    const bySentence = await foundHeadings()
+    // More hits than the column shows: down through them and up again, below the field that stays in view.
+    await page.fill('#codebook-heading-query', 'e')
+    const longList = { hits: 0, behindTheField: [] }
+    for (const key of ['ArrowDown', 'ArrowUp'])
+      for (let press = 0; press < 25; press += 1) {
+        await page.keyboard.press(key)
+        const reached = await page.evaluate(() => {
+          const field = document.querySelector('.heading-search')
+          const link = document.activeElement
+          return {
+            words: link.textContent,
+            isHidden:
+              link.localName === 'a' &&
+              link.getBoundingClientRect().top <
+                field.getBoundingClientRect().bottom - 1,
+          }
+        })
+        longList.hits += 1
+        if (reached.isHidden) longList.behindTheField.push(reached.words)
+      }
+    await page.fill('#codebook-heading-query', 'zebra crossing')
+    const nothing = await foundHeadings()
+    await page.keyboard.press('Escape')
+    const cleared = await foundHeadings()
+    const isScrollKept =
+      scrolledTo ===
+      (await page.evaluate(
+        () => document.querySelector('.wiki-article').scrollTop,
+      ))
+    await page.keyboard.type('value decides')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => location.hash === '#drawings')
+    const arrived = await foundHeadings()
+    return {
+      opened,
+      found,
+      isWordEnterTaken,
+      longList,
+      onHit,
+      ring,
+      backInField,
+      bySentence,
+      nothing,
+      cleared,
+      isScrollKept,
+      arrived,
+    }
+  }
+  /** What {@link findByKeyboard} has to show, served and opened from disk alike. */
+  const findingChecks = (seen) => ({
+    doesTheKeyOpenTheField:
+      seen.opened.focus === 'codebook-heading-query' &&
+      seen.opened.words === '',
+    isAHeadingFoundWithoutCase:
+      seen.found.status === '1 match' &&
+      seen.found.links.join('|') === 'Drawings|What value decides' &&
+      !seen.found.isChapterListShown,
+    doArrowsReachTheHitAndTheField:
+      seen.onHit.focus === 'What value decides' &&
+      seen.ring === 'solid 2px' &&
+      seen.backInField.focus === 'codebook-heading-query',
+    isAFirstSentenceShownWhereItIsTheReason:
+      seen.bySentence.links.includes('Sentences') &&
+      seen.bySentence.sentences.join('|') === 'Each figure draws one answer.',
+    isNothingFoundSaid:
+      seen.nothing.status === 'No heading matches.' &&
+      seen.nothing.links.length === 0 &&
+      seen.nothing.isChapterListShown,
+    doesEscapeClear:
+      seen.cleared.words === '' &&
+      seen.cleared.status === '' &&
+      seen.cleared.focus === 'codebook-heading-query' &&
+      seen.cleared.isChapterListShown,
+    isTheReadingPlaceKept: seen.isScrollKept,
+    doesNothingOverflow: Object.values(seen).every(
+      (step) => step.doesNothingOverflow !== false,
+    ),
+    doesEnterOpenTheSection: seen.arrived.address === 'diagrams.html#drawings',
+    doesTheEnterOfAWordOpenNothing: !seen.isWordEnterTaken,
+    isNoHitBehindTheField:
+      seen.longList.hits === 50 && seen.longList.behindTheField.length === 0,
+  })
+  const findHeadings = async () => {
+    // Arrange: the overview as the reader serves it, and what its published file shows before any script runs.
+    await openWiki(1200, 720)
+    const asPublished = await page.evaluate((text) => {
+      const own = new DOMParser().parseFromString(text, 'text/html')
+      return {
+        isFieldHidden: own.querySelector('.heading-search').hidden,
+        isListHidden: own.querySelector('#codebook-heading-hits').hidden,
+        isChapterListHidden: own.querySelector('.chapter-list').hidden,
+      }
+    }, options.chaptersAsPublished)
+    // Act
+    const served = await findByKeyboard()
+    await openWiki(1200, 720)
+    await page.focus('#qa-input')
+    await page.keyboard.type('a/b')
+    const inTheQuestion = await page.evaluate(() => ({
+      words: document.querySelector('#qa-input').value,
+      focus: document.activeElement.id,
+    }))
+    await page.fill('#qa-input', '')
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press('?')
+    const listed = await page.evaluate(() =>
+      [...document.querySelectorAll('.shortcut-row')].map(
+        (row) =>
+          `${row.querySelector('span').textContent} ${row.querySelector('kbd').textContent}`,
+      ),
+    )
+    await page.keyboard.press('Escape')
+    // Assert
+    record(
+      'the field above the chapter list finds headings of all pages by the keyboard: the / key opens it and keeps the reading place, a hit is one line below its page, arrows reach it with a visible ring and never behind the field, Enter in the field opens the section of the first hit, the Enter that ends a Japanese word opens nothing, a first sentence is shown where it is the reason, Escape clears, the key types a / in the question field and stands in the list of shortcuts, and before any script the chapter list is all there is',
+      { asPublished, served, inTheQuestion, listed },
+      {
+        ...findingChecks(served),
+        isOnlyTheChapterListThereWithoutTheScript:
+          asPublished.isFieldHidden &&
+          asPublished.isListHidden &&
+          !asPublished.isChapterListHidden,
+        doesTheQuestionFieldKeepTheKey:
+          inTheQuestion.words === 'a/b' && inTheQuestion.focus === 'qa-input',
+        isTheKeyListed: listed.includes('Find a heading /'),
+      },
+    )
+  }
+  const findHeadingsOffline = async () => {
+    // Arrange: a chapter opened from disk, where the page's own script and policy are all there is; the hit lies in another file of the folder.
+    await page.setViewportSize({ width: 1200, height: 720 })
+    await page.goto(options.offlinePageWithContentScript)
+    // Act
+    const seen = await findByKeyboard()
+    await page.goto(options.offlinePageWithContentScript)
+    await page.click('button#theme-toggle')
+    await page.fill('#codebook-heading-query', 'value')
+    await page.screenshot({ path: `${options.output}/found-headings-dark.png` })
+    // Assert
+    record(
+      'the field above the chapter list finds headings by the keyboard on a page opened from disk, and opens the section in its own file',
+      seen,
+      {
+        ...findingChecks(seen),
+        isOpenedFromDisk:
+          (await page.evaluate(() => location.protocol)) === 'file:',
+      },
+    )
+  }
   /** Opens the page with figures and gives what the steps below read of it. @example await openFigures(1280) */
   const openFigures = (width) => openWiki(width, 800, options.figuresPage)
   /** Reads a figure as it stands: what is lit, what its live line says and which control has the focus. @example await figureState('decision-table') */
@@ -3282,6 +3589,9 @@ async function check(page, options, collected) {
           const row = document.querySelector('tr.xp-lit td')
           return {
             articleOverflowPx: article.scrollWidth - article.clientWidth,
+            // From 700 px on only the article moves, never the whole reader.
+            windowOverflowPx:
+              document.documentElement.scrollHeight - innerHeight,
             figuresPastTheArticle: [
               ...document.querySelectorAll('figure[data-explainer] *'),
             ].filter(
@@ -3334,12 +3644,15 @@ async function check(page, options, collected) {
     const layouts = Object.values(measured)
     // Assert
     record(
-      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
+      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, the reader itself does not move with its article, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
       measured,
       {
         doesNothingOverflow: layouts.every(
           (layout) =>
             layout.articleOverflowPx <= 0 && layout.figuresPastTheArticle === 0,
+        ),
+        doesTheReaderStay: layouts.every(
+          (layout) => layout.windowOverflowPx <= 0,
         ),
         isEveryWordReadable: layouts.every(
           (layout) =>
@@ -3350,6 +3663,106 @@ async function check(page, options, collected) {
               layout.lineNumberContrast,
             ) >= 4.5,
         ),
+      },
+    )
+  }
+  const layOutDrawings = async () => {
+    const measured = {}
+    // Act: the narrowest ordinary desktop window, in which a third column stood outside the article, and a wide one.
+    for (const width of [1300, 1600])
+      for (const theme of ['light', 'dark']) {
+        await openWiki(width, 850, options.diagramsPage)
+        if (theme === 'dark') await page.click('button#theme-toggle')
+        measured[`${width} ${theme}`] = await page.evaluate(() => {
+          /** Where a drawing's box lies in the window, 1 px smaller on each side, so a shared edge covers nothing. */
+          const insideOf = (element) => {
+            const { left, right, top, bottom } = element.getBoundingClientRect()
+            return {
+              left: left + 1,
+              right: right - 1,
+              top: top + 1,
+              bottom: bottom - 1,
+            }
+          }
+          const holds = (box, { x, y }) =>
+            x > box.left && x < box.right && y > box.top && y < box.bottom
+          return [...document.querySelectorAll('.codebook-diagram')].map(
+            (figure) => {
+              const canvas = figure.querySelector('.diagram-canvas')
+              const nodes = [...figure.querySelectorAll('[data-node-id]')]
+              const arrows = [...figure.querySelectorAll('[data-edge-id]')]
+              const passedNodesOf = (arrow) => {
+                const path = arrow.querySelector('path')
+                const matrix = path.getScreenCTM()
+                const points = Array.from({ length: 49 }, (_unused, index) =>
+                  path
+                    .getPointAtLength(
+                      (path.getTotalLength() * (index + 1)) / 50,
+                    )
+                    .matrixTransform(matrix),
+                )
+                return nodes.filter(
+                  (node) =>
+                    node.dataset.nodeId !== arrow.dataset.from &&
+                    node.dataset.nodeId !== arrow.dataset.to &&
+                    points.some((point) =>
+                      holds(insideOf(node.querySelector('rect')), point),
+                    ),
+                ).length
+              }
+              const isTextInItsBox = (group) => {
+                const box = group.querySelector('rect').getBoundingClientRect()
+                const text = group.querySelector('text').getBoundingClientRect()
+                return text.left >= box.left && text.right <= box.right
+              }
+              return {
+                id: figure.id,
+                hiddenPx: canvas.scrollWidth - canvas.clientWidth,
+                nodesBehindArrows: arrows.reduce(
+                  (sum, arrow) => sum + passedNodesOf(arrow),
+                  0,
+                ),
+                textsWiderThanTheirBox: [...nodes, ...arrows].filter(
+                  (group) => !isTextInItsBox(group),
+                ).length,
+                fontSizes: [
+                  ...new Set(
+                    [...figure.querySelectorAll('text')].map(
+                      (text) => getComputedStyle(text).fontSize,
+                    ),
+                  ),
+                ].join(),
+                caption: figure.querySelector('figcaption').innerHTML,
+              }
+            },
+          )
+        })
+        await page.screenshot({
+          path: `${options.output}/drawings-${width}-${theme}.png`,
+          fullPage: false,
+        })
+      }
+    const drawings = Object.values(measured).flat()
+    // Assert
+    record(
+      'a flow of three columns, a flow whose own grid leads an arrow behind a node and a sequence of four parts stand whole in the article at 1300 and 1600 px in the light and the dark theme: nothing scrolls sideways, no arrow passes behind a node it neither leaves nor reaches, the words stay inside their boxes at 13 px, and code a chat marked with backticks is shown as code',
+      { measured, heading: await page.innerHTML('#drawings') },
+      {
+        areAllDrawn: drawings.length === 12,
+        doesNothingScroll: drawings.every(({ hiddenPx }) => hiddenPx <= 0),
+        isNoArrowHidden: drawings.every(
+          ({ nodesBehindArrows }) => nodesBehindArrows === 0,
+        ),
+        areWordsInTheirBoxes: drawings.every(
+          ({ textsWiderThanTheirBox, fontSizes }) =>
+            textsWiderThanTheirBox === 0 && fontSizes === '13px',
+        ),
+        isCodeShownAsCode:
+          drawings.every(
+            ({ caption }) => caption === 'Only <code>value</code> decides.',
+          ) &&
+          (await page.innerHTML('#drawings')) ===
+            'What <code>value</code> decides',
       },
     )
   }
@@ -3395,6 +3808,7 @@ async function check(page, options, collected) {
     measureEntryInRow,
     measureNarrowestRow,
     measureReadingColumnInRow,
+    measureQuestionFieldInOneColumn,
     measureEntryInColumn,
     measureEntryStates,
     measureRingsInColumns,
@@ -3429,6 +3843,8 @@ async function check(page, options, collected) {
     usePagePublishedWithReaderIdsTwice,
     usePageWithContentScript,
     useOfflinePageWithContentScript,
+    findHeadings,
+    findHeadingsOffline,
     usePageWithPlantedScript,
     usePagesPointingAtAPlantedScriptFile,
     usePageWithForeignEditorLinks,
@@ -3441,6 +3857,7 @@ async function check(page, options, collected) {
     readFiguresWithoutTheirScript,
     startFiguresBesideABrokenOne,
     layOutFigures,
+    layOutDrawings,
     openOlderPagesBesideFigures,
   ])
     await step()
@@ -3605,14 +4022,17 @@ try {
       refreshWaitMs: REFRESH_WAIT_MS,
       figuresPage: FIGURES_PAGE.path,
       // As a policy names the script; the check takes it out of the policy to stand for a reader that does not know it.
-      figureScriptHash: createHash('sha256')
-        .update(explainerScript())
-        .digest('base64'),
+      figureScriptHash: figureScriptHashOf('explainer-lines.mjs'),
+      diagramsPage: DIAGRAMS_PAGE.path,
       figureRestMs: FIGURE_REST_MS,
       // The same chapter as a file of the Wiki folder, as a learner opens it without Codebook.
       offlinePageWithContentScript: pathToFileURL(
         join(wiki.outputDirectory, PAGE_WITH_CONTENT_SCRIPT),
       ).href,
+      // The column of the chapters as the published file holds it, which no script has touched.
+      chaptersAsPublished: /<nav class="chapters"[^]*?<\/nav>/.exec(
+        await readFile(join(wiki.outputDirectory, 'index.html'), 'utf8'),
+      )[0],
       crlfShellUrl: crlfReader.url,
       crlfShellFile: pathToFileURL(join(crlfWiki.outputDirectory, 'index.html'))
         .href,
@@ -3624,6 +4044,24 @@ try {
     report,
     flowReportOf(await command(['run-code', `--filename=${flowPath}`], 'flow')),
   )
+  for (const [module, family] of Object.entries(FIGURE_FAMILIES)) {
+    const label = `flow-${module.replace('.mjs', '')}`
+    await writeFile(
+      `${output}/${label}.js`,
+      figureFlowText(family.check, {
+        url: new URL('.', reader.url).href,
+        output,
+        page: family.page.path,
+        scriptHash: figureScriptHashOf(module),
+        figureRestMs: FIGURE_REST_MS,
+      }),
+    )
+    const { cases, errors } = flowReportOf(
+      await command(['run-code', `--filename=${output}/${label}.js`], label),
+    )
+    report.cases.push(...cases)
+    report.errors.push(...errors)
+  }
   assertExpectedOutcome(report)
 } finally {
   // The report is kept and each owned resource released on its own, also after a failed assertion or browser call.

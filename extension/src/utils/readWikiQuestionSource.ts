@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { WIKI_SOURCE_LIMIT_BYTES } from '../constants'
 
+import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
 import { isScriptFirstLine } from './isScriptFirstLine'
 import { losslessTextOf } from './losslessTextOf'
 import { readWikiRegularFile } from './readWikiRegularFile'
@@ -34,7 +35,11 @@ export async function readWikiQuestionSource(
   projectRoot: string,
   source: { path: string; sha256: string },
 ): Promise<WikiQuestionSourceRead> {
-  const place = await wikiSourceAt(projectRoot, source.path)
+  const place = await wikiSourceAt(
+    projectRoot,
+    source.path,
+    indexedWikiSourceKindOf,
+  )
   if (!place)
     throw new Error('The Wiki source resolves outside the opened project.')
   if (place.kind === 'excluded') return { kind: 'skip' }

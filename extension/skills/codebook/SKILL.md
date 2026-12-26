@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
 metadata:
-  version: "1.1.14"
+  version: "1.1.15"
 ---
 
 # Codebook
@@ -10,7 +10,7 @@ metadata:
 Use this skill for the user's request in the current editor workspace. First route the request:
 
 - **DeepWiki generation, update, reading or repository questions:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. Use normal editor-agent workspace capabilities. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
-- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, identify the missing capability and direct the user to **Codebook: Set Up AI Chat**. A generic source explanation is not an observed Codebook result.
+- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**. A generic source explanation is not an observed Codebook result.
 
 **Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal, and do not send requests with your own commands (`curl`), also when that looks quicker. When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
 
@@ -47,11 +47,11 @@ End a run only with `codebook_stop`: never kill processes or remove build locks.
 **Saved steps stand alone.** A saved explanation of any run must be readable after the chat closes. Every value you named in chat as deciding the outcome (a threshold, a code, an id, a limit) appears in a saved step or the summary, with where it comes from (the cited entry, or the source file and line). A claim you took from reading source, in the repository or a library, rather than from a recorded entry is its own step with evidence `source-derived`, citing the nearest recorded entry;
 never fold it into an `observed` step. An `observed` step states only what its cited entry shows. Before you call the save tool, reread your chat answer: each number, code or limit it used to explain why the outcome happened must already be in the summary or a step you are saving; add the missing ones first.
 
-**Figures in a saved explanation.** Before you save a run (except `repository-browser`), read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.
+**Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.
 
-**Facts, inference, unknown.** Keep directly observed facts, source-based inferences and unverified points apart in the answer. Claim a saved study or replay only as the reference of its kind says. When the learner asks you to open a saved replay, name the way: the **Learning Library** (Codebook's icon in the Activity Bar) or **Codebook: Open Saved Replay…**; `codebook_playback` opens browser recordings only, and no tool opens another replay. Use connection identifiers only in tool arguments;
-do not repeat credentials, endpoints or temporary instance IDs in chat prose. The learner alone decides whether an understanding check is complete; never mark one on their behalf.
+**Facts, inference, unknown.** Keep observed facts, source-based inferences and unverified points apart. Claim a saved study or replay only as its kind's reference says. Asked to open a replay: a browser run's needs one `codebook_playback` call after `codebook_stop` (from API 1.71: `instanceId`, `runId`, `action: "open"`). No tool opens another; name the way: the **Learning Library** (Codebook's icon in the Activity Bar) or **Codebook: Open Saved Replay…**. Use connection identifiers only in tool arguments;
+put no credentials, endpoints or instance IDs in chat. The learner alone decides whether an understanding check is complete; never mark one for them.
 
 ## DeepWiki generation and update
 
-Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates, which answer some questions sooner than a paragraph. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
+Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you plan or refresh pages, read `references/explainer-patterns.md` whole too: figures the reader operates (a small model: `references/explainer-models.md`). Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.

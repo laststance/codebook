@@ -16,9 +16,13 @@ import {
   NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION,
+  NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   NODE_SERVER_PROFILE,
+  NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS,
+  NODE_SERVER_REQUEST_LIMIT,
   NODE_SERVER_RESPONSE_BODY_LIMIT_CHARS,
   BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   NODE_SERVER_STOP_UNAVAILABLE_LIMIT,
@@ -32,6 +36,7 @@ import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { repositoryHashSchema } from './sourceSchemas'
 import { nodeServerHistoryHeaderFormatOf } from './utils/nodeServerHistoryHeaderFormat'
+import { SHOWN_RESPONSE_HEADERS } from './utils/shownResponseHeadersOf'
 
 /** The fields every entry of a node run's journal (server or script) carries: its consecutive `sequence` and the `elapsedMs` since launch. */
 export const nodeRunEntryBase = {
@@ -40,6 +45,13 @@ export const nodeRunEntryBase = {
 }
 const base = nodeRunEntryBase
 const attempt = z.number().int().positive()
+/** Which declared request an entry belongs to, from 1; written only in the journals whose header format names requests ({@link headerFormatNamesRequests}), where every request, answer and failure has it. */
+const requestNumber = z
+  .number()
+  .int()
+  .min(1)
+  .max(NODE_SERVER_REQUEST_LIMIT)
+  .optional()
 const repositoryPath = z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS)
 
 /** The declared stops a node run's header lists (server or script): a repository path and a line, at least one and at most the run's capture limit. */
@@ -71,7 +83,7 @@ export const nodeRunSourceHashesSchema = z
  */
 export const nodeServerHistoryHeaderSchema = z
   .strictObject({
-    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both, 6 for `nodeOptions` or a TypeScript entry on plain Node and 7 for that with `signIn`.
+    // Header 1 is a history saved before recorded caller locations; all are read, new ones write 2, 3 when the run declared `signIn`, 4 for `loader: "bun"` and 5 for both, 6 for `nodeOptions` or a TypeScript entry on plain Node and 7 for that with `signIn`, 8 for request headers, `env` or several requests and 9 for those with `signIn`.
     formatVersion: z.union([
       z.literal(NODE_SERVER_HISTORY_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
@@ -80,6 +92,8 @@ export const nodeServerHistoryHeaderSchema = z
       z.literal(NODE_SERVER_HISTORY_BUN_SIGN_IN_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_NODE_START_HEADER_FORMAT_VERSION),
       z.literal(NODE_SERVER_HISTORY_NODE_START_SIGN_IN_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_REQUESTS_HEADER_FORMAT_VERSION),
+      z.literal(NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION),
     ]),
     profile: z.literal(NODE_SERVER_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -110,7 +124,7 @@ export const nodeServerHistoryHeaderSchema = z
       (value.formatVersion === NODE_SERVER_HISTORY_FORMAT_VERSION &&
         nodeServerHistoryHeaderFormatOf(value.configuration) ===
           NODE_SERVER_HISTORY_HEADER_FORMAT_VERSION),
-    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, 6 to one with nodeOptions or a TypeScript entry on plain Node and 7 to that with signIn, and only to them.',
+    'Node server history format 3 belongs to a configuration with signIn, 4 to one with loader bun and 5 to both, 6 to one with nodeOptions or a TypeScript entry on plain Node and 7 to that with signIn, 8 to one with request headers, env or several requests and 9 to that with signIn, and only to them.',
   )
 
 const stopSource = z.strictObject({
@@ -176,6 +190,17 @@ export const nodeRunStopEntrySchema = z.strictObject({
   debuggerSnapshot: replayDebugSnapshotSchema,
 })
 
+/** A stop entry of a server's journal: a node run's, and in a journal that names requests which one the hit belongs to, or which ones were out when nobody can tell. */
+const nodeServerStopEntrySchema = nodeRunStopEntrySchema.extend({
+  attribution: z.enum(['request', 'timing']).optional(),
+  requestNumber,
+  openRequests: z
+    .array(z.number().int().min(1).max(NODE_SERVER_REQUEST_LIMIT))
+    .min(2)
+    .max(NODE_SERVER_REQUEST_LIMIT)
+    .optional(),
+})
+
 /** The entry that says the output budget was spent: later output was not recorded. */
 export const nodeRunOutputTruncatedEntrySchema = z.strictObject({
   type: z.literal('output-truncated'),
@@ -206,6 +231,21 @@ const nodeServerSignInEntrySchema = z
     'A sign-in entry names a code when it failed, and only then.',
   )
 
+/** What a response says before its body: its status, its type and, in a journal that names requests, the headers that answer a question by themselves. */
+const responseHead = {
+  headers: z
+    .partialRecord(
+      z.enum(SHOWN_RESPONSE_HEADERS),
+      z.string().max(NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS),
+    )
+    .optional(),
+  status: z.number().int().min(100).max(599),
+  contentType: z
+    .string()
+    .max(NODE_SERVER_HISTORY_CONTENT_TYPE_LIMIT_CHARS)
+    .nullable(),
+}
+
 /** One entry of a node-server journal; each carries its journal `sequence` and `elapsedMs` since launch. */
 export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
   nodeRunOutputEntrySchema,
@@ -213,6 +253,13 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
     type: z.literal('request'),
     ...base,
     attempt,
+    requestNumber,
+    // What the request took from earlier answers, never with a value; only in a journal that names requests.
+    carried: z
+      .array(z.enum(['cookies', 'token']))
+      .min(1)
+      .max(2)
+      .optional(),
     method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
     path: z.string().min(1).max(NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS),
     bodyBytes: z.number().int().nonnegative(),
@@ -226,15 +273,21 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('request-sent'), ...base, attempt }),
   nodeRunSourceEntrySchema,
-  nodeRunStopEntrySchema,
+  nodeServerStopEntrySchema,
+  // The moment the status and headers arrived, before the body is over; only in a journal that names requests.
+  z.strictObject({
+    type: z.literal('response-started'),
+    ...base,
+    requestNumber: z.number().int().min(1).max(NODE_SERVER_REQUEST_LIMIT),
+    ...responseHead,
+  }),
   z.strictObject({
     type: z.literal('response'),
     ...base,
-    status: z.number().int().min(100).max(599),
-    contentType: z
-      .string()
-      .max(NODE_SERVER_HISTORY_CONTENT_TYPE_LIMIT_CHARS)
-      .nullable(),
+    requestNumber,
+    ...responseHead,
+    // The run ended before the server ended the response; only in a journal that names requests.
+    stillOpen: z.literal(true).optional(),
     body: z.string().max(NODE_SERVER_RESPONSE_BODY_LIMIT_CHARS),
     bodyBytes: z.number().int().nonnegative(),
     readCut: z.boolean(),
@@ -247,6 +300,7 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('request-failed'),
     ...base,
+    requestNumber,
     code: z.string().min(1).max(NODE_SERVER_HISTORY_CODE_LIMIT_CHARS),
     message: z.string().max(NODE_SERVER_HISTORY_MESSAGE_LIMIT_CHARS),
   }),
@@ -289,7 +343,7 @@ export type NodeServerSourceEntry = Extract<
 export type NodeRunEvidenceEntryInput =
   | Omit<z.infer<typeof nodeRunOutputEntrySchema>, 'sequence'>
   | Omit<z.infer<typeof nodeRunSourceEntrySchema>, 'sequence'>
-  | Omit<z.infer<typeof nodeRunStopEntrySchema>, 'sequence'>
+  | Omit<z.infer<typeof nodeServerStopEntrySchema>, 'sequence'>
   | Omit<z.infer<typeof nodeRunOutputTruncatedEntrySchema>, 'sequence'>
 /** A journal entry before its sequence is assigned, as the writer accepts it. */
 export type NodeServerHistoryEntryInput =

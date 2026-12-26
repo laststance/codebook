@@ -28,14 +28,33 @@ function listOf(names: readonly string[], count = names.length): string {
 }
 
 /**
- * Says under an answer what it was written from: the files the model saw in part, the names it did not see defined, and the files that are newer than the Wiki.
+ * Says that an answer was written without files that are newer than the Wiki, and what to do about it.
+ * Why apart from {@link describeWikiReading}: this one can make the answer wrong, so it stands under the answer without a press.
+ * Called by {@link wikiTurnViewOf} for each answer.
+ * @param notSeen - What the answer was written without.
+ * @returns One sentence, or none when every file is as the Wiki indexed it.
+ * @example describeChangedSources({ names: [], withheldNames: [], changedPaths: ['src/a.ts'], droppedMarks: 0 }) // => ['Not read, because it changed after this Wiki was made: src/a.ts. Update LLM Wiki before you rely on this answer.']
+ */
+export function describeChangedSources({
+  changedPaths,
+  changedCount,
+}: WikiNotSeen): string[] {
+  return changedPaths.length
+    ? [
+        `Not read, because it changed after this Wiki was made: ${listOf(changedPaths, changedCount)}. Update LLM Wiki before you rely on this answer.`,
+      ]
+    : []
+}
+
+/**
+ * Says what an answer was written without: the lines of its files the model was not sent, the names it did not see defined, the values that are withheld and the citations that were taken out.
  *
- * Why: the model sees at most some lines of each file, and a learner can judge an answer only when they know which part was read.
- * Called by the Wiki reader for each answer it shows.
+ * Why: the model sees a part of a long file, and a learner can judge an answer only when they can find out which part.
+ * Called by {@link wikiTurnViewOf} for each answer; the page shows these sentences on demand.
  *
  * @param readSources - The files the answer was written from.
  * @param notSeen - What it was written without.
- * @returns One sentence per thing the learner should know; an empty list for an answer from whole, current files.
+ * @returns One sentence per thing; an empty list for an answer from whole files.
  * @example
  * describeWikiReading([{ path: 'src/BashResult.tsx', sha256, shown: 82, total: 131 }], { names: ['LIMIT'], withheldNames: [], changedPaths: [], droppedMarks: 0 })
  * // => ['Read in part: BashResult.tsx, 82 of 131 lines.', 'No definition read for: LIMIT.']
@@ -57,18 +76,13 @@ export function describeWikiReading(
       (source) =>
         `${nameOf(source.path)}, ${source.shown} of ${source.total} lines`,
     )
-  const { names, withheldNames, changedPaths, droppedMarks } = notSeen
+  const { names, withheldNames, droppedMarks } = notSeen
   return [
     ...(partly.length ? [`Read in part: ${partly.join('; ')}.`] : []),
     ...(names.length ? [`No definition read for: ${listOf(names)}.`] : []),
     ...(withheldNames.length
       ? [
           `Not sent, because the line names a secret: the values on the line of ${listOf(withheldNames)}. A value on another line than its name can still be sent.`,
-        ]
-      : []),
-    ...(changedPaths.length
-      ? [
-          `Not read, because it changed after this Wiki was made: ${listOf(changedPaths, notSeen.changedCount)}. Update LLM Wiki before you rely on this answer.`,
         ]
       : []),
     ...(droppedMarks > 0

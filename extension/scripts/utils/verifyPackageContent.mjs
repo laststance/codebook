@@ -4,6 +4,11 @@ import { isBuiltin } from 'node:module'
 
 import { parseStringPromise } from 'xml2js'
 
+import {
+  EXPLAINER_MODULES,
+  EXPLAINER_REFERENCES,
+} from '../../skills/codebook/explainer-families.mjs'
+
 import { PACKAGE_MANIFEST_PATH } from './packageConstants.mjs'
 import { verifyBundledSkillFiles } from './verifyBundledSkillFiles.mjs'
 
@@ -33,12 +38,13 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/references/browser-and-server-runs.md',
   'skills/codebook/references/test-extension-script-runs.md',
   'skills/codebook/references/deepwiki.md',
-  'skills/codebook/references/explainer-patterns.md',
+  ...EXPLAINER_REFERENCES.map((name) => `skills/codebook/references/${name}`),
   'skills/codebook/references/explainer-recorded.md',
   'skills/codebook/publish-wiki.mjs',
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
-  'skills/codebook/explainer-patterns.mjs',
+  'skills/codebook/second-look.mjs',
+  ...EXPLAINER_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'THIRD_PARTY_NOTICES.md',
 ]

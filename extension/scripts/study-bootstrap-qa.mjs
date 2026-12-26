@@ -5359,6 +5359,85 @@ async function check(page, options, collected) {
       await page.screenshot({
         path: `${options.output}/saved-learning-sequence.png`,
       })
+      // The figure of a browser recording stands at times: a gap at 2.00 s, then its second step at 4.00 s.
+      const browserFigures = []
+      for (const positionMs of [2000, 4000]) {
+        await publish({
+          ...learning,
+          recording: { ...learning.recording, presentedMs: positionMs },
+          replayFigures: options.browserFigures[positionMs],
+        })
+        await page.evaluate(() => {
+          window.sent = []
+        })
+        // Forced: the step the replay stands at is aria-disabled, which the browser CLI would wait for although a learner can press it.
+        await page
+          .locator('#learning-figures .figure-press')
+          .nth(1)
+          .click({ force: true })
+        browserFigures.push(
+          await page.evaluate(() => ({
+            now: document.querySelector('#learning-figures .figure-now')
+              .textContent,
+            lit: document.querySelectorAll('#learning-figures .figure-lit')
+              .length,
+            sent: window.sent
+              .filter((entry) => entry.type === 'playback')
+              .map((entry) => [entry.action, entry.positionMs]),
+            inHistoryPlace: document.querySelectorAll(
+              '#node-learning-figures .replay-figure',
+            ).length,
+          })),
+        )
+      }
+      // The replay is on its way to 4.00 s: a second press still counts, but not before the recording was read.
+      const underWay = []
+      for (const range of [learning.recording.range, undefined]) {
+        await publish({
+          ...learning,
+          recording: {
+            ...learning.recording,
+            ...{ range, readiness: 'loading', cleared: true },
+            ...{ presentedMs: 2000, requestedMs: 4000 },
+          },
+          replayFigures: options.browserFigures.underWay,
+        })
+        await page.evaluate(() => {
+          window.sent = []
+        })
+        await page.locator('#learning-figures .figure-press').first().click()
+        underWay.push(
+          await page.evaluate(() =>
+            window.sent
+              .filter((entry) => entry.type === 'playback')
+              .map((entry) => [entry.action, entry.positionMs]),
+          ),
+        )
+      }
+      await publish(learning)
+      const afterFigures = await page
+        .locator('#learning-figures .replay-figure')
+        .count()
+      // Value: protects=the learner of a browser recording, whose playhead is a time: a press in a figure seeks the recording there, and the step the replay stands at sends nothing; fails_when=the figure stands in the place of another replay's, its press sends an event of a history, a press made while the replay is still on its way is dropped without a word, or a summary without figures keeps the last ones; why_new=Cycle 0209, and the second press of the review of 0.2.198; seam=the views come from the product's projection of written values; no_claim=how the host answers a seek (browserStudyFigures.test.ts)
+      cases.push({
+        name: 'a step of a browser recording’s figure seeks the recording to its recorded time, and is lit there',
+        actual: { browserFigures, underWay, afterFigures },
+        passed:
+          JSON.stringify({ browserFigures, underWay, afterFigures }) ===
+          JSON.stringify({
+            browserFigures: [
+              {
+                now: 'Not recorded at this moment · after step 1',
+                lit: 0,
+                sent: [['seek', 4000]],
+                inHistoryPlace: 0,
+              },
+              { now: 'At step 2 of 2', lit: 1, sent: [], inHistoryPlace: 0 },
+            ],
+            underWay: [[['seek', 1000]], []],
+            afterFigures: 0,
+          }),
+      })
       const wideLearning = JSON.parse(JSON.stringify(learning))
       wideLearning.recording.learningSummary.content.participants = Array.from(
         { length: 8 },
@@ -13058,7 +13137,7 @@ async function check(page, options, collected) {
         await page.emulateMedia({ reducedMotion: 'reduce' })
         const at = (sequence, mode = 'paused') => {
           const message = regionTwoAt(sequence, {
-            nodeHistoryFigures: options.replayFigures[sequence],
+            replayFigures: options.replayFigures[sequence],
           })
           return {
             ...message,
@@ -13202,7 +13281,7 @@ async function check(page, options, collected) {
         for (const width of [300, 400, 480]) {
           await page.setViewportSize({ width, height: 900 })
           await publish(
-            regionTwoAt(4, { nodeHistoryFigures: options.replayFigures[4] }),
+            regionTwoAt(4, { replayFigures: options.replayFigures[4] }),
           )
           // The table's place in the tab order is measured in the frame after its size changed.
           await page.waitForFunction(() => {
@@ -13264,7 +13343,7 @@ async function check(page, options, collected) {
         const savedAgain = (order, changes = {}) => {
           const { figures, states } = options.replayFigures[2]
           return regionTwoAt(2, {
-            nodeHistoryFigures: {
+            replayFigures: {
               figures: order.map((index) => ({
                 ...figures[index],
                 ...changes[index],
@@ -13383,7 +13462,7 @@ async function check(page, options, collected) {
               )
           }, colours)
           await publish(
-            regionTwoAt(2, { nodeHistoryFigures: options.replayFigures[2] }),
+            regionTwoAt(2, { replayFigures: options.replayFigures[2] }),
           )
         }
         /** Reads the pixels painted in a part of the viewport: red, green, blue and alpha of each. */
@@ -13498,6 +13577,837 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who asks what state a thing is in: the drawing lights the recorded state and the arrow that led there, also when the thing comes back to an earlier state, and nothing in a gap; fails_when=an arrow or a state stays lit after the moment left, the way back up is not drawn, a press on a state moves the replay elsewhere than to its first stop, or the drawing widens a narrow summary; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a State Machine Replay lights the state and the arrow of the replay’s moment',
+      async () => {
+        await freshPane('context')
+        const showAt = (sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.stateMachine[sequence],
+            }),
+          )
+        const readMachine = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            const placesOf = (selector, name) =>
+              Array.from(figure.querySelectorAll(selector)).flatMap(
+                (element, index) =>
+                  element.classList.contains(name) ? [index] : [],
+              )
+            return {
+              litStates: placesOf('.figure-state', 'figure-lit'),
+              statesAhead: placesOf('.figure-state', 'figure-ahead'),
+              litArrows: Array.from(
+                figure.querySelectorAll('.figure-machine svg'),
+                (side) => side.querySelectorAll('.figure-lit').length,
+              ),
+              litEvents: placesOf('li', 'figure-lit'),
+              now: figure.querySelector('.figure-now').textContent,
+            }
+          })
+        await showAt(2)
+        const atOpen = await readMachine()
+        await clearSent()
+        await page.locator('.figure-state').nth(2).click()
+        const byState = await nodeRequests()
+        await showAt(3)
+        const inGap = await readMachine()
+        // A long state stands whole at its own event; a screen reader finds it there at any moment.
+        const readWhole = () =>
+          page.evaluate(() =>
+            Array.from(document.querySelectorAll('.figure-whole'), (whole) => [
+              whole.closest('li').querySelector('.figure-press').textContent,
+              whole.textContent,
+              whole.getBoundingClientRect().height > 1,
+            ]),
+          )
+        await showAt(4)
+        const wholeAtClose = await readWhole()
+        // Tall enough that the transport covers nothing of the figure.
+        await page.setViewportSize({ width: 300, height: 1600 })
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/state-machine-long-300.png`,
+        })
+        await page.setViewportSize({ width: 300, height: 900 })
+        await showAt(5)
+        const wholeLater = await readWhole()
+        const backAgain = await readMachine()
+        const words = await page.evaluate(() => {
+          const drawing = document.querySelector('.figure-machine')
+          return {
+            isDrawingHidden: drawing.getAttribute('aria-hidden') === 'true',
+            tabStops: drawing.querySelectorAll('button, [tabindex]').length,
+            changes: Array.from(
+              document.querySelectorAll('.figure-change'),
+              (change) => change.textContent,
+            ),
+          }
+        })
+        const overflows = []
+        for (const width of [300, 480]) {
+          await page.setViewportSize({ width, height: 900 })
+          overflows.push(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+          )
+          await page.locator('#node-learning-figures').screenshot({
+            path: `${options.output}/state-machine-${width}.png`,
+          })
+        }
+        const actual = {
+          atOpen,
+          byState,
+          inGap,
+          wholeAtClose,
+          wholeLater,
+          backAgain,
+          words,
+          overflows,
+        }
+        cases.push({
+          name: 'a State Machine Replay lights the state of the replay’s moment and the arrow that led there, down and back up, and none in a gap; a press on a state goes to its first stop, and a long state stands whole at its own event',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              atOpen: {
+                litStates: [1],
+                statesAhead: [2],
+                // The left side holds the ways back up, the right side the ways down.
+                litArrows: [0, 1],
+                litEvents: [1],
+                now: 'At event 2 of 5',
+              },
+              byState: [{ type: 'node-history-event', sequence: 4 }],
+              inGap: {
+                litStates: [],
+                statesAhead: [2],
+                litArrows: [0, 0],
+                litEvents: [],
+                now: 'Not recorded at this moment · after event 3',
+              },
+              wholeAtClose: [
+                [
+                  'server stops 0.40 s · socket.ts:40',
+                  "'closed, because the server went away and the phone lost its network'",
+                  true,
+                ],
+              ],
+              wholeLater: [
+                [
+                  'server stops 0.40 s · socket.ts:40',
+                  "'closed, because the server went away and the phone lost its network'",
+                  false,
+                ],
+              ],
+              backAgain: {
+                litStates: [0],
+                statesAhead: [],
+                litArrows: [1, 0],
+                litEvents: [4],
+                now: 'At event 5 of 5',
+              },
+              words: {
+                isDrawingHidden: true,
+                tabStops: 0,
+                changes: [
+                  "is 'connecting'",
+                  "'connecting' → 'open'",
+                  'Not recorded at this moment',
+                  "is 'closed, because the server went away a…",
+                  "'closed, because the server went away a… → 'connecting'",
+                ],
+              },
+              overflows: [0, 0],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who guesses first: neither the recorded value nor its reason is shown before they chose, both come at once after it, and the guess stays in the page alone; fails_when=the answer stands in the page before the guess, the guess is sent to the host or lost when the replay moves on, the reader loses the keyboard's place, or the recorded moment cannot be reached; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=what a screen reader says
+    await regionTwoCase(
+      'a Place Your Bets figure asks before it shows the recorded value',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.placeYourBets[sequence],
+            }),
+          )
+        const readFigure = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            return {
+              text: figure.innerText
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean),
+              marks: Array.from(
+                figure.querySelectorAll('.figure-choices button'),
+                (choice) => choice.dataset.mark ?? '',
+              ),
+              focused: document.activeElement?.firstChild?.textContent,
+              isLit: figure.querySelector('.figure-lit') !== null,
+            }
+          })
+        await showAt(1)
+        await clearSent()
+        const { focused: _, ...before } = await readFigure()
+        const choice = page.locator('.figure-choices button')
+        await choice.nth(2).press('Enter')
+        await showAt(2)
+        const wrong = await readFigure()
+        const sentByGuess = await page.evaluate(
+          () =>
+            window.sent.filter((message) => message.type !== 'rendered').length,
+        )
+        await clearSent()
+        await page
+          .getByRole('button', { name: /See it in the replay/ })
+          .press('Enter')
+        const byAnswer = await nodeRequests()
+        await showAt(4)
+        const isLitThere = (await readFigure()).isLit
+        await page.locator('#node-learning-bets').screenshot({
+          path: `${options.output}/place-your-bets-300.png`,
+        })
+        await page.getByRole('button', { name: 'Guess again' }).press('Enter')
+        const again = await readFigure()
+        await choice.nth(1).click()
+        const right = await page.locator('.replay-figure [role=status]')
+        const actual = {
+          before,
+          wrong,
+          sentByGuess,
+          byAnswer,
+          isLitThere,
+          again: { marks: again.marks, focused: again.focused },
+          right: await right.textContent(),
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'a Place Your Bets figure shows neither its answer nor its reason before the guess, both after it, sends no guess, and leads to the recorded moment',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              before: {
+                text: [
+                  'How many rows come back',
+                  'How many rows does the query return?',
+                  '0',
+                  '6',
+                  '12',
+                  'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
+                ],
+                marks: ['', '', ''],
+                isLit: false,
+              },
+              wrong: {
+                text: [
+                  'How many rows come back',
+                  'How many rows does the query return?',
+                  '0',
+                  '6',
+                  'recorded',
+                  '12',
+                  'your guess',
+                  'Not this time. The recording holds 6. The query asks for six rows, not for all.',
+                  'See it in the replay',
+                  '0.40 s · socket.ts:40',
+                  '6',
+                  'rows.length',
+                  'Guess again',
+                  'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
+                ],
+                marks: ['', 'recorded', 'your guess'],
+                focused: '12',
+                isLit: false,
+              },
+              sentByGuess: 0,
+              byAnswer: [{ type: 'node-history-event', sequence: 4 }],
+              isLitThere: true,
+              again: { marks: ['', '', ''], focused: '0' },
+              right:
+                'Right. The recording holds 6. The query asks for six rows, not for all.',
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
+    /** Reads the parts of the summary the learner sees, in the order of the page, and what else of it is told. */
+    const askingPane = (pane) =>
+      page.evaluate((prefix) => {
+        const ids = [
+          `${prefix}-question`,
+          `${prefix}-bets`,
+          `${prefix}-summary`,
+          `${prefix}-sequence`,
+          `${prefix}-figures`,
+          'node-learning-steps-details',
+          'node-history-step-heading',
+          'node-history-position',
+          'node-history-explanation',
+          'node-step',
+          'node-history-events-details',
+          'learning-step',
+          'interpretation-section',
+          'later-annotations',
+        ]
+        const shown = [
+          ...ids.map((id) => document.getElementById(id)),
+          ...document.querySelectorAll('[data-action=show-explanation]'),
+        ].filter(
+          (element) =>
+            element.checkVisibility() &&
+            (element.textContent !== '' || element.childElementCount > 0),
+        )
+        const { activeElement } = document
+        return {
+          parts: shown
+            .sort((a, b) =>
+              a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+                ? -1
+                : 1,
+            )
+            .map((element) => element.id || element.textContent),
+          figures: Array.from(document.querySelectorAll('.replay-figure'))
+            .filter((figure) => figure.checkVisibility())
+            .map((figure) => figure.dataset.figure),
+          told: document.getElementById('explanation-status').textContent,
+          focused:
+            activeElement === document.body
+              ? ''
+              : activeElement.id || activeElement.firstChild?.textContent,
+        }
+      }, pane)
+    /** Gives the actions the pane asked the host for. */
+    const askedActions = () =>
+      page.evaluate(() =>
+        window.sent
+          .filter(({ type }) => type === 'action')
+          .map(({ action }) => action),
+      )
+    // Value: protects=the learner who asked to guess first: until they answered, nothing in the summary tells the recorded value, and then the explanation opens without moving what they read; fails_when=the summary, a step, another figure or the event list stands open beside a question, the first of two answers opens it, the page jumps or the keyboard moves at the last one, or a screen reader hears another order than the page shows; why_new=Cycle 0213, seen natively in Cursor: summary and sequence told the answer above the question; seam=the views come from the product's projection of written values, the host's answers are published by hand; no_claim=where the replay opens (studyWorkspaceHeldExplanation.test.ts)
+    await regionTwoCase(
+      'an explanation that asks first waits behind its questions',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence, explanationHeld) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.asking[sequence],
+              ...(explanationHeld ? { explanationHeld } : {}),
+            }),
+          )
+        await showAt(4, true)
+        await clearSent()
+        const held = await askingPane('node-learning')
+        const spoken = await page.locator('#node-history').ariaSnapshot()
+        await page.screenshot({
+          path: `${options.output}/held-explanation-300.png`,
+        })
+        const question = page.locator('.replay-figure .figure-choices')
+        await question.nth(0).locator('button').nth(1).press('Enter')
+        const afterFirst = await askedActions()
+        const last = question.nth(1).locator('button').nth(0)
+        await last.press('Enter')
+        const afterLast = await askedActions()
+        const topBefore = (await last.boundingBox()).y
+        await showAt(4, false)
+        const topAfter = (await last.boundingBox()).y
+        const open = await askingPane('node-learning')
+        await page.screenshot({
+          path: `${options.output}/opened-explanation-300.png`,
+        })
+        const actual = {
+          held,
+          isToldEarly: [
+            'reads the rows',
+            'Read the rows',
+            'The query reads',
+            'All six come',
+            'Events (5)',
+          ].filter((words) => spoken.includes(words)),
+          isQuestionBeforeControl:
+            spoken.indexOf('How many rows does the query return?') <
+              spoken.indexOf('Show the explanation') &&
+            spoken.indexOf('Which month comes first?') <
+              spoken.indexOf('Show the explanation'),
+          afterFirst,
+          afterLast,
+          movedPx: Math.round(topAfter - topBefore),
+          open,
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'an explanation that asks shows its questions alone, for a screen reader too, opens by itself after the last answer and moves neither the page nor the keyboard',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              held: {
+                parts: [
+                  'node-learning-question',
+                  'node-learning-bets',
+                  'Show the explanation',
+                  'node-history-position',
+                ],
+                figures: ['rows', 'order'],
+                told: '',
+                focused: '',
+              },
+              isToldEarly: [],
+              isQuestionBeforeControl: true,
+              afterFirst: [],
+              afterLast: ['show-explanation'],
+              movedPx: 0,
+              open: {
+                parts: [
+                  'node-learning-question',
+                  'node-learning-bets',
+                  'node-learning-summary',
+                  'node-learning-sequence',
+                  'node-learning-figures',
+                  'node-learning-steps-details',
+                  'node-history-step-heading',
+                  'node-history-position',
+                  'node-history-explanation',
+                  'node-step',
+                  'node-history-events-details',
+                ],
+                figures: ['rows', 'order', 'reads'],
+                told: 'The explanation is open below.',
+                focused: "'Dec'",
+              },
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who does not want to guess, and the one whose chat adds a question while they read; fails_when=the explanation needs more than one press, the press loses the keyboard, a new question leaves the keyboard inside a hidden part, or a replay without a question is announced as opened; why_new=Cycle 0213; seam=the host's answers are published by hand; no_claim=what a screen reader says
+    await regionTwoCase(
+      'one press shows an explanation that waits, and the keyboard goes along',
+      async () => {
+        await freshPane('context')
+        const control = page.getByRole('button', {
+          name: 'Show the explanation',
+        })
+        await publish(
+          regionTwoAt(1, {
+            replayFigures: options.asking[1],
+            explanationHeld: true,
+          }),
+        )
+        await clearSent()
+        await control.press('Enter')
+        const asked = await askedActions()
+        await publish(regionTwoAt(1, { replayFigures: options.asking[1] }))
+        const byPress = await askingPane('node-learning')
+        const region = await page.evaluate(() => {
+          const explanation = document.getElementById(
+            'node-learning-explanation',
+          )
+          return [
+            explanation.getAttribute('role'),
+            explanation.getAttribute('aria-label'),
+          ]
+        })
+        await page.locator('#node-learning-steps-summary').focus()
+        await publish(
+          regionTwoAt(1, {
+            replayFigures: options.asking[1],
+            explanationHeld: true,
+          }),
+        )
+        const byNewQuestion = await askingPane('node-learning')
+        await publish(regionTwoAt(1))
+        const withoutQuestion = await askingPane('node-learning')
+        const actual = {
+          asked,
+          byPress: [byPress.focused, byPress.told],
+          region,
+          byNewQuestion: [byNewQuestion.focused, byNewQuestion.told],
+          withoutQuestion: [
+            withoutQuestion.told,
+            withoutQuestion.parts.includes('node-learning-summary'),
+            withoutQuestion.parts.includes('node-learning-bets'),
+          ],
+        }
+        cases.push({
+          name: 'one press opens an explanation that waits and takes the keyboard there, a new question takes it back to that control, and a replay without a question says nothing of it',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              asked: ['show-explanation'],
+              byPress: [
+                'node-learning-explanation',
+                'The explanation is open below.',
+              ],
+              region: ['region', 'Explanation'],
+              byNewQuestion: ['Show the explanation', ''],
+              withoutQuestion: ['', true, false],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner of a browser recording, whose summary has parts of its own: the step's block, the agent's interpretation and the notes added later; fails_when=one of them stands open beside the question; why_new=Cycle 0213; seam=the views come from the product's projection of written values
+    await regionTwoCase(
+      'the explanation of a browser recording waits behind its question',
+      async () => {
+        await freshPane('context', { width: 300, height: 900 })
+        const showRecording = (extra) => {
+          const message = browserReplayAt({
+            replayFigures: options.asking[4],
+            ...extra,
+          })
+          message.recording.learningSummary = {
+            content: {
+              ...c51Content,
+              steps: c51Content.steps.map(({ reference: _, ...step }) => step),
+            },
+            positions: [{ stepId: 'rows', elapsedMs: 5000 }],
+          }
+          message.recording.laterInterpretations = [
+            { text: 'Six rows came back.', availableMs: null },
+          ]
+          return publish(message)
+        }
+        await showRecording({ explanationHeld: true })
+        await clearSent()
+        const held = await askingPane('learning')
+        for (const figure of [0, 1])
+          await page
+            .locator('#learning-bets .figure-choices')
+            .nth(figure)
+            .locator('button')
+            .first()
+            .click()
+        const asked = await askedActions()
+        await showRecording({})
+        const open = await askingPane('learning')
+        // The empty place of another kind of replay stands in this pane too.
+        const ownParts = ({ parts }) =>
+          parts.filter((part) => !part.startsWith('node-history'))
+        const actual = { held: ownParts(held), asked, open: ownParts(open) }
+        cases.push({
+          name: 'the summary, steps, interpretations and later notes of a browser recording wait behind its questions',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              held: [
+                'learning-question',
+                'learning-bets',
+                'Show the explanation',
+              ],
+              asked: ['show-explanation'],
+              open: [
+                'learning-question',
+                'learning-bets',
+                'learning-summary',
+                'learning-sequence',
+                'learning-figures',
+                'interpretation-section',
+                'later-annotations',
+              ],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who compares a failure with the good way: a button shows the other scenario without moving the replay, and the figure turns to the scenario the replay comes to; fails_when=both scenarios are shown at once, a button moves the replay, the figure stays at a scenario the replay left, or the keyboard's place is lost when it turns; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a Scenario Switch shows one scenario at a time and follows the replay',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence, view = sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.scenarioSwitch[view],
+            }),
+          )
+        const readFigure = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            const items = Array.from(figure.querySelectorAll('li')).filter(
+              (item) => item.getClientRects().length > 0,
+            )
+            return {
+              pressed: figure.querySelector(
+                '.figure-scenarios [aria-pressed=true]',
+              ).textContent,
+              given: Array.from(figure.querySelectorAll('code'))
+                .filter((given) => given.getClientRects().length > 0)
+                .map((given) => given.textContent),
+              lines: items.map(
+                (item) =>
+                  item.querySelector('.figure-value, .figure-gap')?.textContent,
+              ),
+              lit: items.flatMap((item, index) =>
+                item.classList.contains('figure-lit') ? [index] : [],
+              ),
+              now: figure.querySelector('.figure-now').textContent,
+              focused: document.activeElement?.firstChild?.textContent,
+            }
+          })
+        await showAt(2)
+        const { focused: _, ...first } = await readFigure()
+        await clearSent()
+        await page
+          .getByRole('button', { name: 'nobody has this name' })
+          .press('Enter')
+        const byButton = await nodeRequests()
+        await showAt(2)
+        // The same moment is shown again, as after a hidden pane: the reader's choice stays.
+        await showAt(2, 'again')
+        await showAt(2)
+        const turned = await readFigure()
+        // The keyboard stands on a line of the scenario the replay then leaves.
+        await page.getByRole('button', { name: 'user exists' }).click()
+        await page.getByRole('button', { name: /asks for the user/ }).focus()
+        await showAt(4)
+        const followed = await readFigure()
+        await showAt(5)
+        await clearSent()
+        await page
+          .getByRole('button', { name: /asks for the user/ })
+          .press('Enter')
+        const byLine = await nodeRequests()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/scenario-switch-300.png`,
+        })
+        const actual = {
+          first,
+          byButton,
+          turned,
+          followed,
+          byLine,
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'a Scenario Switch shows the scenario the reader or the replay turns to, tells a line without a stop, moves nothing by itself and keeps the keyboard’s place',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              first: {
+                pressed: 'user exists',
+                given: ["name = 'ada'"],
+                lines: [
+                  "'ada'",
+                  'true (another value than in another scenario)',
+                ],
+                lit: [1],
+                now: 'At line 2 of “user exists”',
+              },
+              byButton: [],
+              turned: {
+                pressed: 'nobody has this name',
+                given: ["name = 'bob'"],
+                lines: ["'bob'", 'No stop was recorded here'],
+                lit: [],
+                now: 'At line 2 of “user exists”',
+                focused: 'nobody has this name',
+              },
+              followed: {
+                pressed: 'nobody has this name',
+                given: ["name = 'bob'"],
+                lines: ["'bob'", 'No stop was recorded here'],
+                lit: [0],
+                now: 'At line 1 of “nobody has this name”',
+                focused: 'nobody has this name',
+              },
+              byLine: [{ type: 'node-history-event', sequence: 4 }],
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who reads what calls do to one thing: the operations and the states stand in one column, the state of the replay's moment is lit, and a press on it moves the replay; fails_when=a new member is told by its weight alone, a state behind a gap looks as if its call had changed nothing, a state without a record looks empty, or long members widen a narrow summary; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a 動作イメージ figure stands at the replay’s moment and leads to each state',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        await publish(
+          regionTwoAt(4, { replayFigures: options.operationStateChain[4] }),
+        )
+        const drawn = await page.evaluate(() => {
+          const figure = document.querySelector('.replay-figure')
+          return {
+            now: figure.querySelector('.figure-now').textContent,
+            lit: Array.from(figure.querySelectorAll('li')).map((item) =>
+              item.classList.contains('figure-lit'),
+            ),
+            states: Array.from(
+              figure.querySelectorAll('.figure-chips'),
+              (chips) => Array.from(chips.children, (chip) => chip.textContent),
+            ),
+            operations: Array.from(
+              figure.querySelectorAll('.figure-press'),
+              (press) => press.textContent,
+            ),
+            notCompared: Array.from(
+              figure.querySelectorAll('li > small'),
+              (sentence) => sentence.textContent,
+            ),
+            overflowPx:
+              document.documentElement.scrollWidth - window.innerWidth,
+          }
+        })
+        await clearSent()
+        await page
+          .locator('.figure-chips')
+          .nth(1)
+          .click({ position: { x: 4, y: 4 } })
+        const byState = await nodeRequests()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/operation-state-chain-300.png`,
+        })
+        const actual = { ...drawn, byState }
+        cases.push({
+          name: 'a 動作イメージ figure lights the state of the replay’s moment, says which members are new and which state is not recorded, and a press on a state moves the replay there',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              now: 'At state 4 of 4',
+              lit: [false, false, false, true],
+              states: [
+                ["'/'"],
+                ["'/'", "'/products/a-very-long-address-that-has… (new)"],
+                ['Not recorded at this moment'],
+                ["'/'", "'/new'", 'and 2 more'],
+              ],
+              operations: [
+                '0.10 s · socket.ts:10',
+                "↓ push('/products/…') 0.20 s · socket.ts:20",
+                '↓ back() 0.30 s · socket.ts:30',
+                "↓ push('/new') 0.40 s · socket.ts:40",
+              ],
+              notCompared: ['Not compared with the state before.'],
+              overflowPx: 0,
+              byState: [{ type: 'node-history-event', sequence: 2 }],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who asks which way most of it goes: every line holds dots in proportion to its recorded count, and they move only while the reader lets them; fails_when=a line holds more dots than it has room for or none for a small count, the dots move by themselves or against reduced motion, or a press does not lead to the recorded moment; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a Flow Dots figure draws the recorded counts and moves its dots only on request',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        await publish(regionTwoAt(4, { replayFigures: options.flowDots[4] }))
+        const movingDots = () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector('.replay-figure')
+                .getAnimations({ subtree: true })
+                .filter((animation) => animation.playState === 'running')
+                .length,
+          )
+        const drawn = await page.evaluate(() => {
+          const figure = document.querySelector('.replay-figure')
+          return {
+            now: figure.querySelector('.figure-now').textContent,
+            ways: Array.from(figure.querySelectorAll('li'), (way) => {
+              const line = way.querySelector('.figure-line')
+              const room = line.getBoundingClientRect().right
+              const dots = Array.from(line.querySelectorAll('i'))
+              return {
+                ends: way.querySelector('.figure-ends').innerText.split('\n'),
+                count: way.querySelector('.figure-change').textContent,
+                dots: dots.length,
+                isLess: dots.some((dot) =>
+                  dot.classList.contains('figure-less'),
+                ),
+                fits: dots.every(
+                  (dot) => dot.getBoundingClientRect().right <= room,
+                ),
+              }
+            }),
+            overflowPx:
+              document.documentElement.scrollWidth - window.innerWidth,
+          }
+        })
+        const still = await movingDots()
+        const run = page.getByRole('button', { name: 'Let it flow' })
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await run.press('Enter')
+        const flowing = await movingDots()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/flow-dots-300.png`,
+        })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        const reduced = {
+          moving: await movingDots(),
+          isButtonShown: await run.isVisible(),
+        }
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await run.press('Enter')
+        const stopped = await movingDots()
+        await clearSent()
+        await publish(regionTwoAt(5, { replayFigures: options.flowDots[5] }))
+        await clearSent()
+        await page.locator('.figure-press').first().press('Enter')
+        const byWay = await nodeRequests()
+        await page.emulateMedia({ reducedMotion: null })
+        const actual = { ...drawn, still, flowing, reduced, stopped, byWay }
+        cases.push({
+          name: 'a Flow Dots figure draws dots in proportion to the recorded counts inside its lines, moves them only while the reader lets them and never under reduced motion',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              now: 'At ways 1, 2 and 3 of 3',
+              ways: [
+                {
+                  ends: ['app', 'cache'],
+                  count: 'requests: 80',
+                  dots: 20,
+                  isLess: false,
+                  fits: true,
+                },
+                {
+                  ends: ['cache', 'database'],
+                  count: 'requests: 19',
+                  dots: 5,
+                  isLess: false,
+                  fits: true,
+                },
+                {
+                  ends: ['database', 'archive'],
+                  count: 'requests: 1',
+                  dots: 1,
+                  isLess: true,
+                  fits: true,
+                },
+              ],
+              overflowPx: 0,
+              still: 0,
+              flowing: 26,
+              reduced: { moving: 0, isButtonShown: false },
+              stopped: 0,
+              byWay: [{ type: 'node-history-event', sequence: 4 }],
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -13525,6 +14435,8 @@ function wikiShellPage(shell) {
     OUTPUT_LABEL: '.codebook/wiki',
     NAVIGATION:
       '<ul><li><a href="index.html" aria-current="page">Overview</a></li></ul>',
+    // The headings the search of a Wiki lists; wiki-reader-dom-qa.mjs checks it.
+    HEADINGS: '',
     SOURCES: '<li>src/a.ts</li>',
     ARTICLE: '<h2 id="rendering">Rendering</h2><p>How a page is rendered.</p>',
     UPDATE: '#update',
@@ -13750,7 +14662,228 @@ const replayFigureViews = Object.fromEntries(
       selected,
       shownStop: [2, 4].includes(selected) ? selected : undefined,
       isPending: false,
-    }).nodeHistoryFigures,
+    }).replayFigures,
+  ]),
+)
+/** Projects figures at each of the replay's five events; a stop stands at every event but the third, where nothing is recorded. */
+const viewsAtEachEvent = (...figures) =>
+  Object.fromEntries(
+    [1, 2, 3, 4, 5].map((selected) => [
+      selected,
+      projectReplayFigures(figures, {
+        events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
+        selected,
+        shownStop: selected === 3 ? undefined : selected,
+        isPending: false,
+      }).replayFigures,
+    ]),
+  )
+/** Names the moment of an event of that replay. */
+const momentAt = (sequence) => ({
+  stop: sequence,
+  moment: sequence,
+  time: `0.${sequence}0 s`,
+  place: `socket.ts:${sequence}0`,
+  wholePlace: `reconnect · app/lib/socket.ts:${sequence}0`,
+})
+/** A connection that opens, closes and dials again, as {@link NodeHistoryStore.readFigures} gives it; its third look does not hold the state. */
+const stateMachineViews = viewsAtEachEvent({
+  kind: 'state-machine-replay',
+  id: 'connection',
+  title: 'What state the connection is in',
+  point: 'A closed connection dials again.',
+  fact: 'socket.status',
+  states: [
+    "'connecting'",
+    "'open'",
+    "'closed, because the server went away and the phone lost its network'",
+  ],
+  events: [
+    { ...momentAt(1), label: 'dials', state: 0 },
+    { ...momentAt(2), label: 'server answers', state: 1 },
+    { ...momentAt(3), label: 'waits' },
+    { ...momentAt(4), label: 'server stops', state: 2 },
+    { ...momentAt(5), label: 'timer ends', state: 0 },
+  ],
+})
+/** A question about the row count that the fourth event recorded. */
+const rowsQuestion = {
+  kind: 'place-your-bets',
+  id: 'rows',
+  title: 'How many rows come back',
+  point: 'The query asks for six rows, not for all.',
+  question: 'How many rows does the query return?',
+  fact: 'rows.length',
+  choices: ['0', '6', '12'],
+  recorded: 1,
+  answer: momentAt(4),
+}
+const placeYourBetsViews = viewsAtEachEvent(rowsQuestion)
+/** Two questions with another figure between them, as an author can write them: the answers stand in that figure too. */
+const askingViews = viewsAtEachEvent(
+  rowsQuestion,
+  {
+    kind: 'flow-dots',
+    id: 'reads',
+    title: 'Where the rows come from',
+    point: 'All six come from the database.',
+    unit: 'rows',
+    perDot: 1,
+    ways: [
+      {
+        ...momentAt(4),
+        from: 'database',
+        to: 'query',
+        fact: 'rows.length',
+        count: '6',
+        dots: 6,
+      },
+      {
+        ...momentAt(4),
+        from: 'cache',
+        to: 'query',
+        fact: 'cached.length',
+        count: '0',
+        dots: 0,
+      },
+    ],
+  },
+  {
+    ...rowsQuestion,
+    id: 'order',
+    title: 'In which order they come',
+    point: 'The query sorts them.',
+    question: 'Which month comes first?',
+    fact: 'rows[0].month',
+    choices: ["'Dec'", "'Jan'"],
+  },
+)
+/** Two sign-ins of one run: the first at the events 1 and 2, the second at 4 alone; the fifth event is a stop of neither. */
+const signInFigure = {
+  kind: 'scenario-switch',
+  id: 'sign-in',
+  title: 'Signing in',
+  point: 'Only a user who exists gets a session.',
+  lines: [
+    { label: 'asks for the user', fact: 'name', place: 'socket.ts:10' },
+    { label: 'creates a session', fact: 'created', place: 'socket.ts:20' },
+  ],
+  scenarios: [
+    {
+      label: 'user exists',
+      given: { stop: 1, fact: 'name', cell: { text: "'ada'", scope: 'Local' } },
+      passes: [
+        { ...momentAt(1), line: 0, cell: { text: "'ada'", scope: 'Local' } },
+        {
+          ...momentAt(2),
+          line: 1,
+          cell: { text: 'true', scope: 'Local', isChanged: true },
+        },
+      ],
+    },
+    {
+      label: 'nobody has this name',
+      given: { stop: 4, fact: 'name', cell: { text: "'bob'", scope: 'Local' } },
+      passes: [
+        { ...momentAt(4), line: 0, cell: { text: "'bob'", scope: 'Local' } },
+      ],
+    },
+  ],
+}
+const scenarioSwitchViews = {
+  ...viewsAtEachEvent(signInFigure),
+  again: projectReplayFigures([signInFigure], {
+    events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
+    selected: 2,
+    shownStop: 2,
+    isPending: true,
+  }).replayFigures,
+}
+/** The entries of a browser history after each call; the third event holds none. */
+const operationStateChainViews = viewsAtEachEvent({
+  kind: 'operation-state-chain',
+  id: 'history',
+  title: 'What push does after back',
+  point: 'The entry ahead is gone.',
+  fact: 'router.entries',
+  states: [
+    {
+      ...momentAt(1),
+      cell: { text: "(1) ['/']", scope: 'Local' },
+      members: [{ text: "'/'" }],
+    },
+    {
+      ...momentAt(2),
+      operation: "push('/products/…')",
+      cell: { text: '(2) [{…}, {…}]', scope: 'Local' },
+      members: [
+        { text: "'/'" },
+        {
+          text: "'/products/a-very-long-address-that-has-to-wrap'",
+          isNew: true,
+        },
+      ],
+    },
+    { ...momentAt(3), operation: 'back()', cell: { isGap: true } },
+    {
+      ...momentAt(4),
+      operation: "push('/new')",
+      cell: { text: '(4) [{…}, {…}]', scope: 'Local' },
+      members: [{ text: "'/'" }, { text: "'/new'" }],
+      more: 2,
+      notCompared: 'compared with the state before',
+      note: 'The product page is gone.',
+    },
+  ],
+})
+/** The counts of a cache that the fourth event recorded. */
+const flowDotsViews = viewsAtEachEvent({
+  kind: 'flow-dots',
+  id: 'cache',
+  title: 'What reaches the database',
+  point: 'One request in four goes past the cache.',
+  unit: 'requests',
+  perDot: 4,
+  ways: [
+    { from: 'app', to: 'cache', fact: 'stats.asked', count: '80', dots: 20 },
+    {
+      from: 'cache',
+      to: 'database',
+      label: 'not stored yet',
+      fact: 'stats.missed',
+      count: '19',
+      dots: 5,
+    },
+    {
+      from: 'database',
+      to: 'archive',
+      fact: 'stats.archived',
+      count: '1',
+      dots: 0,
+    },
+  ].map((way) => ({ ...momentAt(4), ...way })),
+})
+/** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s. */
+const browserFigure = {
+  ...replayFigures[1],
+  steps: replayFigures[1].steps.map((step, index) => ({
+    ...step,
+    stop: index + 1,
+    moment: [1000, 4000][index],
+  })),
+}
+/** That figure at a position between its stops, at the second one, and on the way there. */
+const browserFigureViews = Object.fromEntries(
+  [
+    [2000, { selected: 2000, isPending: false }],
+    [4000, { selected: 4000, shownStop: 4000, isPending: false }],
+    ['underWay', { selected: 4000, shownStop: 4000, isPending: true }],
+  ].map(([name, playhead]) => [
+    name,
+    projectReplayFigures([browserFigure], {
+      events: [1000, 2000, 4000].map((sequence) => ({ sequence })),
+      ...playhead,
+    }).replayFigures,
   ]),
 )
 
@@ -13799,6 +14932,13 @@ try {
       testReplayViews,
       serverReplayViews,
       replayFigures: replayFigureViews,
+      browserFigures: browserFigureViews,
+      stateMachine: stateMachineViews,
+      placeYourBets: placeYourBetsViews,
+      asking: askingViews,
+      scenarioSwitch: scenarioSwitchViews,
+      operationStateChain: operationStateChainViews,
+      flowDots: flowDotsViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

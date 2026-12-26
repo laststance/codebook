@@ -13,9 +13,12 @@ import { secretLineRangesOf } from './secretLineRangesOf'
 import { secretNamesIn } from './secretNamesIn'
 import { secretValueStartOf, type ValueStart } from './secretValueStartOf'
 import { lineAt } from './sourcePlaces'
+import { yamlSecretRangesOf } from './yamlSecretRangesOf'
 
 /** Code in which `#` begins a comment, scripts without an extension among it. */
 const HASH_COMMENT_PATH = /(?:\.(?:py|rb|php)|(?:^|\/)[^./]+)$/i
+/** Settings whose values can stand on the lines below their name. */
+const YAML_PATH = /\.ya?ml$/i
 
 /** The mask of a hidden part, with the line ends the part held, so every line keeps its number. @example hiddenText('a\nb') // => '[masked]\n' */
 function hiddenText(hidden: string): string {
@@ -108,6 +111,12 @@ export function secretRangesOf(
     isCode: language === 'names' || language === 'opaque',
     hasHashComments: HASH_COMMENT_PATH.test(path),
   })
+  if (YAML_PATH.test(path))
+    return joinedRanges([
+      ...known,
+      ...onNamedLines,
+      ...yamlSecretRangesOf(text, names),
+    ])
   const onOtherLines =
     language === 'writing'
       ? []

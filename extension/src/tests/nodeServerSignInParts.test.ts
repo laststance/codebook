@@ -3,8 +3,9 @@ import { test } from 'node:test'
 
 import { applySetCookies, cookieHeaderOf } from '../utils/applySetCookies'
 import { buildSignInBody } from '../utils/buildSignInBody'
+import { CarriedValues } from '../utils/carriedValues'
 import { cookieMaskValues } from '../utils/cookieMaskValues'
-import { signInOutcomeOf } from '../utils/signInOutcomeOf'
+import { signInProblemOf } from '../utils/signInProblemOf'
 
 const NOW_MS = Date.parse('2026-11-06T00:00:00Z')
 
@@ -330,6 +331,184 @@ test('mask values skip pure-digit values and keep letter-and-digit ones', () => 
   assert.deepEqual(masked, ['k3J9xQ2mV8aZ'])
 })
 
+// protects=short cookies that look like words: they are masked in their own run, and Codebook's own words and the declared paths stay readable; fails_when=a value under eight characters is taken, a declared word is masked, or one of them reaches the mask of the whole window; no_claim=what a server stores in a cookie
+test('a carried cookie of letters or digits alone is given for the mask of its run, unless the declaration names it', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'GET', path: '/dashboard' },
+    additionalRequests: [
+      { method: 'GET', path: '/cart', carries: { cookies: true } },
+    ],
+  })
+  // Act
+  const learned = values.takeCookies(
+    1,
+    [
+      'last=dashboard; Path=/',
+      'theme=system; Path=/',
+      'guest=quietriver; Path=/',
+      'cart=90417253; Path=/',
+      'sid=k3J9xQ2mV8aZ; Path=/',
+    ],
+    '/dashboard',
+  )
+  // Assert
+  assert.deepEqual(learned, {
+    secrets: ['k3J9xQ2mV8aZ'],
+    words: ['quietriver', '90417253'],
+  })
+})
+
+// protects=whose cookies a request sends follows from the declaration, whichever answer arrives first; fails_when=a guest that answers before the login takes the session's place; no_claim=the order in which a server answers
+test('a request that names the login carries the session of the login, whether the login or a guest is answered first', () => {
+  // Arrange
+  const declaration = {
+    request: { method: 'POST' as const, path: '/login' },
+    additionalRequests: [
+      { method: 'GET' as const, path: '/shop' },
+      { method: 'GET' as const, path: '/me', carries: { cookies: 1 } },
+      { method: 'GET' as const, path: '/shop/cart', carries: { cookies: 2 } },
+      {
+        method: 'GET' as const,
+        path: '/orders',
+        carries: { cookies: true as const },
+      },
+    ],
+  }
+  const answers: Parameters<CarriedValues['takeCookies']>[] = [
+    [1, ['sid=session-1; Path=/'], '/login'],
+    [2, ['sid=guest-2; Path=/'], '/shop'],
+  ]
+
+  // Act
+  const sent = [answers, answers.toReversed()].map((order) => {
+    const values = new CarriedValues(declaration)
+    for (const answer of order) values.takeCookies(...answer)
+    return [3, 4, 5].map((number) => values.headersFor(number).cookie)
+  })
+
+  // Assert
+  const expected = ['sid=session-1', 'sid=guest-2', 'sid=session-1']
+  assert.deepEqual(sent, [expected, expected])
+})
+
+// protects=a request with `cookies: true` waits until it is known whose cookies it carries, and no longer; fails_when=it goes out while the first client's answer is out, or waits for another visitor's; no_claim=a server that never answers
+test("a request that carries the run's cookies waits for the first client's answer and not for a later visitor's", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  const isOut = { hasHeaders: false, isOut: true }
+  const hasAnswered = { hasHeaders: true, isOut: false }
+
+  // Act
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+  const whileLoginIsOut = values.answerToWaitFor(3, [isOut, hasAnswered])
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  const whileVisitorIsOut = values.answerToWaitFor(3, [hasAnswered, isOut])
+
+  // Assert
+  assert.equal(whileLoginIsOut, 1)
+  assert.equal(whileVisitorIsOut, undefined)
+})
+
+// protects=the session stays the run's own once a request carried it; fails_when=a logout hands the next request a visitor's cookies, or a client before it takes the place; no_claim=what the server does with an ended session
+test("after a logout the next request carries no visitor's cookies", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'POST', path: '/logout', carries: { cookies: true } },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+
+  // Act
+  const logout = values.headersFor(3)
+  values.takeCookies(3, ['sid=; Path=/; Max-Age=0'], '/logout')
+  const afterLogout = values.headersFor(4)
+
+  // Assert
+  assert.equal(logout.cookie, 'sid=session-1')
+  assert.equal(afterLogout.cookie, undefined)
+})
+
+// protects=the session's place also when the logout named the login by its number; fails_when=the next request goes on as a visitor because the login has no cookie left; no_claim=what the server does with an ended session
+test("after a logout that names the login the next request carries no visitor's cookies either", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'POST', path: '/logout', carries: { cookies: 1 } },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+
+  // Act
+  const logout = values.headersFor(3)
+  values.takeCookies(3, ['sid=; Path=/; Max-Age=0'], '/logout')
+  const afterLogout = values.headersFor(4)
+
+  // Assert
+  assert.equal(logout.cookie, 'sid=session-1')
+  assert.equal(afterLogout.cookie, undefined)
+})
+
+// protects=a login behind a page that sets no cookie is the run's session; fails_when=the first request takes the place although it has nothing to send; no_claim=a page that sets a cookie of its own
+test('the first client that has a cookie is the one the run goes on as', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'GET', path: '/' },
+    additionalRequests: [
+      { method: 'POST', path: '/login' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+
+  // Act
+  values.takeCookies(1, [], '/')
+  values.takeCookies(2, ['sid=session-2; Path=/'], '/login')
+
+  // Assert
+  assert.equal(values.headersFor(3).cookie, 'sid=session-2')
+})
+
+// protects=a visitor's cookie is masked though no request of the run carries it; fails_when=only the values of the run's own session are masked; no_claim=a value under 8 characters
+test('the cookie of another visitor is masked too, also one that reads like a word', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=k3J9xQ2mV8aZ; Path=/'], '/login')
+
+  // Act
+  const learned = values.takeCookies(
+    2,
+    ['guest=quietriver; Path=/', 'cart=p7R4wT1nB6cY; Path=/'],
+    '/shop',
+  )
+
+  // Assert
+  assert.deepEqual(learned, {
+    secrets: ['k3J9xQ2mV8aZ', 'p7R4wT1nB6cY'],
+    words: ['quietriver'],
+  })
+})
+
 // protects=a quoted cookie value is masked with and without its quotes and split unquoted; fails_when=only the quoted form is kept or the signature stays unmasked; no_claim=server quoting rules
 test('mask values cover a quoted cookie value both quoted and unquoted', () => {
   // Arrange
@@ -345,29 +524,28 @@ test('mask values cover a quoted cookie value both quoted and unquoted', () => {
   ])
 })
 
-// protects=sign-in is judged by status and cookie; fails_when=a redirect, error or cookie-less 2xx counts as signed in; no_claim=the server's real status for wrong passwords
-test('sign-in outcome is signed-in only for 2xx with a cookie to send', () => {
+// protects=a sign-in counts only when the server accepted it and gave something to send; fails_when=a redirect, an error or a 2xx without a session counts as signed in, or the reason is lost; no_claim=the server's real status for wrong passwords
+test('a sign-in has a problem for every status but 2xx, and for a 2xx that gives no session', () => {
   // Arrange
-  const withCookie = applySetCookies(['sid=abcdef'], NOW_MS)
-  const withoutCookie = applySetCookies([], NOW_MS)
+  const noCookie = {
+    reason: 'no-session-cookie',
+    what: 'without a session cookie',
+  } as const
   // Act
-  const outcomes = {
-    ok: signInOutcomeOf(200, withCookie),
-    created: signInOutcomeOf(204, withCookie),
-    noCookie: signInOutcomeOf(200, withoutCookie),
-    redirect: signInOutcomeOf(302, withCookie),
-    unauthorized: signInOutcomeOf(401, withCookie),
-    tooMany: signInOutcomeOf(429, withCookie),
-    serverError: signInOutcomeOf(500, withCookie),
-  }
+  const problems = [200, 204, 302, 401, 500].map((status) =>
+    signInProblemOf(status, undefined),
+  )
+  const withoutSession = signInProblemOf(200, noCookie)
   // Assert
-  assert.deepEqual(outcomes, {
-    ok: { kind: 'signed-in' },
-    created: { kind: 'signed-in' },
-    noCookie: { kind: 'failed', reason: 'no-session-cookie' },
-    redirect: { kind: 'failed', reason: 'rejected' },
-    unauthorized: { kind: 'failed', reason: 'rejected' },
-    tooMany: { kind: 'failed', reason: 'rejected' },
-    serverError: { kind: 'failed', reason: 'rejected' },
+  assert.deepEqual(problems, [
+    undefined,
+    undefined,
+    { reason: 'rejected', words: 'was refused with HTTP 302' },
+    { reason: 'rejected', words: 'was refused with HTTP 401' },
+    { reason: 'rejected', words: 'was refused with HTTP 500' },
+  ])
+  assert.deepEqual(withoutSession, {
+    reason: 'no-session-cookie',
+    words: 'answered HTTP 200 without a session cookie',
   })
 })

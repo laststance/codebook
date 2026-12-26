@@ -3858,10 +3858,7 @@ test('the Study pane says the recorded source is opening, not missing, while a t
       whileOpening,
       'The recorded source is opening in its native pane.',
     )
-    assert.equal(
-      shownByPane,
-      'The recorded source is opening in its native pane.',
-    )
+    assert.equal(shownByPane, 'The recorded source is opening.')
   } finally {
     release()
     await harness.close()

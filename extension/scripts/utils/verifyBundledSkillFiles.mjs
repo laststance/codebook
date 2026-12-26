@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 
+import { EXPLAINER_REFERENCES } from '../../skills/codebook/explainer-families.mjs'
+
 import {
   SKILL_ENTRY_MAX_BYTES,
   SKILL_REFERENCE_MAX_BYTES,
@@ -12,6 +14,8 @@ const CANONICAL_FRONT_MATTER =
   /^---\nname: codebook\ndescription: [^\n]+\nmetadata:\n  version: "\d+\.\d+\.\d+"\n---\n/
 /** The folder of the skill's reference files, as the entry writes it before a reference's name. */
 const REFERENCE_FOLDER = 'references/'
+/** The reference file that lists the patterns: its table names the file of each family, so the entry has to name this one alone. */
+const PATTERNS_REFERENCE = `${REFERENCE_FOLDER}explainer-patterns.md`
 /** Every `references/` the entry writes as a folder name of its own: not the end of a longer word or folder name (`preferences/`, `~/Library/Preferences/`, `cross-references/`) and not a folder deeper in a path (`docs/references/`). An `_` before it opens Markdown emphasis (`_references/missing.md_`), so that one counts. */
 const WRITTEN_REFERENCE_FOLDER = /(?<![A-Za-z0-9/-])references\//g
 /** A packaged reference file of the skill, by its archive name; group 1 is its path as the entry names it (`references/deepwiki.md`). */
@@ -87,7 +91,7 @@ function readNamedReferences(entry) {
 /**
  * Checks the bundled Codebook skill of a VSIX: a short entry holding the setup's publisher placeholder plus the reference files it names, each by a backticked token equal to its whole path, each within its size limit, none empty, none holding connection-like material or a setup placeholder.
  *
- * Why: every `/codebook` chat loads `SKILL.md` and reads a reference only when a request needs it, so a reference the entry does not name is never read, a name with no file sends the chat to a missing file, and a file over its limit is read only in part. Called by {@link verifyPackageContent} before its closed-inventory check, so a refusal names the skill file instead of only "extra entries".
+ * Why: every `/codebook` chat loads `SKILL.md` and reads a reference only when a request needs it, so a reference that neither the entry nor, for a family of figures, the list of patterns names is never read, a name with no file sends the chat to a missing file, and a file over its limit is read only in part. Called by {@link verifyPackageContent} before its closed-inventory check, so a refusal names the skill file instead of only "extra entries".
  * Every check refuses through {@link requireSkillFile}, whose message is a fixed sentence and the file's path: `check-package.mjs` prints the error into the CI log, so a matched placeholder, a refused credential or a name read from the entry would reach it.
  * @param entries - The archive's entries by name (`extension/...`), as {@link readVsixEntries} returns them.
  * @throws An assertion error that names the file and the kind of refusal (over the limit, a missing, loose or unnamed reference, an empty file, connection material or a placeholder), never the file's text.
@@ -142,10 +146,20 @@ export function verifyBundledSkillFiles(entries) {
     SKILL_ENTRY,
     'unknownReference',
   )
+  // A family's file is named where the chat chooses its pattern.
+  const familyNames = readNamedReferences(
+    packaged.get(PATTERNS_REFERENCE)?.toString('utf8') ?? '',
+  ).names.filter((name) =>
+    EXPLAINER_REFERENCES.includes(name.slice(REFERENCE_FOLDER.length)),
+  )
   for (const [name, content] of packaged) {
     const path = `${SKILL_FOLDER}/${name}`
     // A file with no name: no chat is ever told to read it.
-    requireSkillFile(names.includes(name), path, 'unnamedReference')
+    requireSkillFile(
+      names.includes(name) || familyNames.includes(name),
+      path,
+      'unnamedReference',
+    )
     requireSkillFile(
       content.length <= SKILL_REFERENCE_MAX_BYTES,
       path,

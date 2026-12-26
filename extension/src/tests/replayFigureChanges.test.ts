@@ -13,6 +13,7 @@ import { columnOver } from './utils/drawnValues'
 import {
   citableEventsOf,
   debuggerStateOf,
+  recordedStopEntry,
   stopsAtMarks,
   type WrittenScope,
   type WrittenVariable,
@@ -69,6 +70,82 @@ test('a variable of one block is no change of the variable of that name in the n
   assert.deepEqual(draft, {})
 })
 
+// Value: protects=the learner from a change between the locals of two functions that share a name: the debugger gives both one name and the same scopes; fails_when=the name and the scopes are enough for one function, in a table, in the draft a chat gets, or for functions without braces; or two lines of one function lose their mark because a block, an object or a call with a callback stands between them; why_new=final check of 0.2.197: two nested poll(i) read 7 and a changed 1; seam=none
+test('a local of one function is no change of the local of another function with its name in the same file', () => {
+  // Arrange
+  const nested = [
+    'function first() {',
+    '  function poll(i) {',
+    '    /*one*/ wait(i)',
+    '    const row = { id: i, rest: rows.map((entry) => entry.id) }',
+    '    if (row.id) {',
+    '      i++',
+    '      /*inner*/ wait(i)',
+    '    }',
+    '    i++',
+    '    const next = (row) => read(row)',
+    '    /*again*/ wait(next(i))',
+    '  }',
+    '  poll(7)',
+    '}',
+    'function second() {',
+    '  function poll(i) {',
+    '    /*other*/ wait(i)',
+    '  }',
+    '  poll(1)',
+    '}',
+  ]
+  const local = (i: string) => ({ values: { i }, scopes: inPoll([], { i }) })
+  const twoFunctions = stopsAtMarks(nested, [
+    { at: 'one', ...local('7') },
+    { at: 'other', ...local('1') },
+  ])
+  const oneFunction = stopsAtMarks(nested, [
+    { at: 'one', ...local('7') },
+    { at: 'inner', ...local('8') },
+    { at: 'again', ...local('9') },
+  ])
+  const withoutBraces = stopsAtMarks(
+    [
+      'if (isFast) {',
+      '  const poll = (i) =>',
+      '    /*fast*/ wait(i)',
+      '  poll(7)',
+      '} else {',
+      '  const poll = (i) =>',
+      '    /*slow*/ wait(i)',
+      '  poll(1)',
+      '}',
+    ],
+    [
+      { at: 'fast', ...local('7') },
+      { at: 'slow', ...local('1') },
+    ],
+  )
+
+  // Act and assert
+  assert.deepEqual(columnOver('i', twoFunctions), ['7', '1'])
+  assert.deepEqual(
+    figureDraftOf(twoFunctions, citableEventsOf(twoFunctions)),
+    {},
+  )
+  assert.deepEqual(columnOver('i', withoutBraces), ['7', '1'])
+  assert.deepEqual(columnOver('i', oneFunction), ['7', '8*', '9*'])
+})
+
+// Value: protects=the learner from a mark nobody can prove; fails_when=two lines of a recording that holds no text of its file count as one function by their name; why_new=final check of 0.2.197; seam=none
+test('without the text of the file only stops at one line prove one function', () => {
+  // Arrange
+  const at = (sequence: number, line: number, i: string) =>
+    recordedStopEntry(sequence, { line, scopes: inPoll([], { i }) })
+
+  // Act
+  const column = columnOver('i', [at(2, 9, '7'), at(3, 9, '8'), at(5, 14, '9')])
+
+  // Assert
+  assert.deepEqual(column, ['7', '8*', '9'])
+})
+
 // Value: protects=the learner who follows a loop, for whom the bold value is what the table is there for; fails_when=the check for one variable takes two lines of one loop body for two blocks, or a brace in a text or a comment for the end of one; why_new=0.2.196 hosted review; seam=none
 test('a variable of a loop is marked as changed at each stop that shows it changed, on whichever line of the body', () => {
   // Arrange: between the two stops a block opens and closes, and braces stand in a text, a comment and an object.
@@ -108,6 +185,35 @@ test('a variable of a loop is marked as changed at each stop that shows it chang
   // Assert
   assert.deepEqual(total, ['0', '5*', '6*', '2*', '7*', '8*'])
   assert.deepEqual(counter, ['0', '0', '0', '1*', '1', '1'])
+})
+
+// Value: protects=the learner from a change that nobody saw: the debugger lists a getter as `(...)` until it is opened; fails_when=a getter opened at one stop alone marks its object as changed, or hides a change of a member beside it; why_new=review of 0.2.198; seam=none
+test('a getter that was opened at one stop alone is no change of its object, and a member beside it that changed is one', () => {
+  // Arrange
+  const lines = [
+    'function poll(order) {',
+    '  /*before*/ wait(order)',
+    '  /*after*/ wait(order)',
+    '}',
+  ]
+  const orderOf = (count: string, total: string): WrittenScope[] =>
+    inPoll([], { order: { value: '{…}', members: { count, total } } })
+  const orderAt = (before: WrittenScope[], after: WrittenScope[]) =>
+    columnOver(
+      'order',
+      stopsAtMarks(lines, [
+        { at: 'before', scopes: before },
+        { at: 'after', scopes: after },
+      ]),
+    )
+
+  // Act
+  const openedLater = orderAt(orderOf('1', '(...)'), orderOf('1', '42'))
+  const changedBeside = orderAt(orderOf('1', '(...)'), orderOf('2', '42'))
+
+  // Assert
+  assert.deepEqual(openedLater, ['{…}', '{…}'])
+  assert.deepEqual(changedBeside, ['{…}', '{…}*'])
 })
 
 // Value: protects=the learner of a function whose variable changes inside its blocks; fails_when=a variable of the function itself, or of the code around it, counts as another one in each block, or because the debugger state had no room for the whole scope; why_new=0.2.196 hosted review; seam=none

@@ -365,3 +365,197 @@ test('the confirmation says unspecified content type for a typeless body and bou
   assert.ok((shown[1]?.detail ?? '').includes(`3 bytes of ${'x'.repeat(256)}.`))
   assert.ok(!(shown[1]?.detail ?? '').includes('x'.repeat(257)))
 })
+
+// protects=the learner reads what one request carries: its headers and the variables the server runs with, never the body; fails_when=one of them is missing, the body is shown, or a token in the path is; no_claim=how the editor draws the modal
+test('the confirmation of one request names its headers and the variables of the server, and masks its path', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  // Act
+  await createStateChangingRequestAsker(show)(
+    {
+      runId: 'run-1',
+      method: 'POST',
+      path: '/orders?code=example',
+      contentType: 'application/json',
+      body: '{"card":"4242"}',
+      headers: { 'idempotency-key': 'order-1' },
+      env: { STREAM_LIMIT: '1' },
+    },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.equal(
+    shown[0]?.message,
+    "Send POST /orders?code=[masked] to the repository's server?",
+  )
+  assert.match(
+    shown[0]?.detail ?? '',
+    /It carries these headers: idempotency-key: order-1\. The request body is 15 bytes of application\/json\. The server was started with STREAM_LIMIT=1\./,
+  )
+  assert.equal(shown[0]?.detail.includes('4242'), false)
+})
+
+const LISTED_REQUESTS = [
+  { method: 'GET', path: '/items' },
+  {
+    method: 'POST',
+    path: '/items?code=example',
+    contentType: 'application/json',
+    body: '{"card":"4242"}',
+    headers: { 'idempotency-key': 'order-1' },
+  },
+  { method: 'DELETE', path: '/items/7' },
+] as const
+
+// protects=the learner agrees to the whole list before anything is sent, and sees in it every request that may change data; fails_when=a request is missing or unmarked, a body or a token is shown, or the list is asked about request by request; no_claim=how the editor draws the modal
+test('the confirmation of a run with several requests lists every one and marks those that may change data', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  // Act
+  const confirmed = await createStateChangingRequestAsker(show)(
+    {
+      runId: 'run-1',
+      ...LISTED_REQUESTS[0],
+      requests: LISTED_REQUESTS,
+      env: { STREAM_LIMIT: '1' },
+    },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.equal(confirmed, true)
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0]?.message, "Send 3 requests to the repository's server?")
+  assert.ok(
+    shown[0]?.detail.includes(
+      [
+        '1. GET /items',
+        '2. POST /items?code=[masked] · may change data · body of 15 bytes (application/json) · idempotency-key: order-1',
+        '3. DELETE /items/7 · may change data',
+      ].join('\n'),
+    ),
+    shown[0]?.detail,
+  )
+  assert.match(
+    shown[0]?.detail ?? '',
+    /The server was started with STREAM_LIMIT=1\. The server uses the repository's own configured database, so these requests may change its data\./,
+  )
+  assert.equal(shown[0]?.detail.includes('4242'), false)
+})
+
+// protects=a list of eight requests stays readable: a long path or header is cut and says so, and what may change data still stands before the cut; fails_when=one request fills the dialog, or its cut hides that it changes data; no_claim=the dialog's size on a given screen
+test('a long path or header of a listed request is cut in the confirmation, after the words that it may change data', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const request = {
+    method: 'PUT',
+    path: `/${'p'.repeat(2_000)}`,
+    headers: { 'x-note': 'n'.repeat(1_000) },
+  } as const
+  // Act
+  await createStateChangingRequestAsker(show)(
+    { runId: 'run-1', ...request, requests: [request, LISTED_REQUESTS[0]] },
+    new AbortController().signal,
+  )
+  // Assert
+  const line = shown[0]?.detail
+    .split('\n')
+    .find((candidate) => candidate.startsWith('1. '))
+  assert.match(
+    line ?? '',
+    /^1\. PUT \/p+… \[cut\] · may change data · x-note: n+… \[cut\]$/,
+  )
+  assert.ok((line ?? '').length < 400)
+})
+
+// protects=one answer covers every header of every listed request, so the learner reads each name; fails_when=long values push a later header out of the dialog, such as one that turns the request into a DELETE; no_claim=the whole text of a long value
+test('the confirmation of a list names every header, however long the ones before it are', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const request = {
+    method: 'POST',
+    path: '/users/7',
+    headers: {
+      accept: 'a'.repeat(500),
+      'accept-language': 'b'.repeat(500),
+      referer: 'c'.repeat(500),
+      'x-http-method-override': 'DELETE',
+    },
+  } as const
+  // Act
+  await createStateChangingRequestAsker(show)(
+    { runId: 'run-1', ...request, requests: [request, LISTED_REQUESTS[0]] },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.match(
+    shown[0]?.detail ?? '',
+    /accept: a+… \[cut\]; accept-language: b+… \[cut\]; referer: c+… \[cut\]; x-http-method-override: DELETE/,
+  )
+})
+
+// protects=the learner reads that a list begins with a sign-in, and that the password is typed next; fails_when=the sign-in is not named; no_claim=the password box
+test('the confirmation of a list behind a sign-in names the sign-in first', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  // Act
+  await createStateChangingRequestAsker(show)(
+    {
+      runId: 'run-1',
+      ...LISTED_REQUESTS[0],
+      requests: LISTED_REQUESTS,
+      signInPath: '/login',
+    },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.equal(
+    shown[0]?.message,
+    "Sign in with POST /login, then send 3 requests to the repository's server?",
+  )
+  assert.match(
+    shown[0]?.detail ?? '',
+    /Codebook will send POST \/login once to sign in, with the password you type next, then each of these requests once with the session it gets, in this order/,
+  )
+})
+
+// protects=an answer to one list never stands for another; fails_when=a list with one request changed joins the dialog of the first; no_claim=a retry of the same list, which joins it
+test('two lists that differ in a later request ask in their own dialogs', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const ask = createStateChangingRequestAsker(show)
+  const question = { runId: 'run-1', ...LISTED_REQUESTS[0] }
+  const { signal } = new AbortController()
+  // Act
+  await Promise.all([
+    ask({ ...question, requests: LISTED_REQUESTS.slice(0, 2) }, signal),
+    ask({ ...question, requests: LISTED_REQUESTS }, signal),
+  ])
+  // Assert
+  assert.equal(shown.length, 2)
+})
+
+// protects=the learner reads that a listed request goes out with a cookie or a token of an earlier answer; fails_when=the list hides that a request acts for the client of the first one; no_claim=the value, which nobody has yet
+test('the confirmation of a list names what a request takes from an earlier answer', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const requests = [
+    { method: 'POST', path: '/token' },
+    {
+      method: 'GET',
+      path: '/items',
+      carries: { cookies: true, token: { request: 1, field: 'token' } },
+    },
+  ] as const
+  // Act
+  await createStateChangingRequestAsker(show)(
+    { runId: 'run-1', ...requests[0], requests },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.ok(
+    shown[0]?.detail.includes(
+      '2. GET /items · with the cookies of earlier answers · with the token request 1 answers\n',
+    ),
+    shown[0]?.detail,
+  )
+})

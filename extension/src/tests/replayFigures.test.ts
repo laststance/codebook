@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { StudyError } from '../errors'
 import { drawnFigureOf } from '../replayFigures/drawnFigureOf'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import { recordedStopsOf } from '../replayFigures/recordedStops'
@@ -13,23 +12,35 @@ import {
   type SavedRecord,
 } from '../replayFigures/savedExplainers'
 import { buildBashStopSnapshot } from '../utils/buildBashStopSnapshot'
-import { maskStopInspections } from '../utils/maskStopInspections'
 
 import {
   citableEventsOf,
   debuggerStateOf,
   recordedStopEntry,
+  textOfFunction,
   type RecordedStopEntry,
   type WrittenVariable,
 } from './utils/recordedStopEntry'
-
-const NO_FIGURES: SavedExplainers = { version: 1, records: [] }
+import {
+  figureFrom,
+  NO_FIGURES,
+  refusalOf,
+  stopsOf,
+} from './utils/replayFigureOf'
 
 /** Three stops of one function: the first knows no `delay` yet, the third inspected `tries` and holds `delay` as a variable. */
 const POLL_STOPS = [
-  recordedStopEntry(3, { values: { tries: '1' } }),
-  recordedStopEntry(5, { line: 12, values: { tries: '2', delay: '200' } }),
+  recordedStopEntry(3, {
+    sourceText: textOfFunction('poll'),
+    values: { tries: '1' },
+  }),
+  recordedStopEntry(5, {
+    sourceText: textOfFunction('poll'),
+    line: 12,
+    values: { tries: '2', delay: '200' },
+  }),
   recordedStopEntry(8, {
+    sourceText: textOfFunction('poll'),
     line: 12,
     values: { tries: '3', delay: '400' },
     scopes: [['Local: poll', { url: { value: "'/feed'", type: 'string' } }]],
@@ -51,29 +62,18 @@ const RETRIES: SavedRecord = {
   ],
 }
 
-/** Reads the stops of a history as the store does, which masks what they inspected when it reads the journal. */
-const stopsOf = (stops: readonly RecordedStopEntry[]) =>
-  recordedStopsOf(stops.map(maskStopInspections), citableEventsOf(stops))
 /** Draws one record from the given stops, as an opened replay does. */
 const drawnFrom = (
   record: SavedRecord,
   stops: readonly RecordedStopEntry[] = POLL_STOPS,
   version = 1,
-): SavedFigure => figureOfSavedRecord(record, version, stopsOf(stops))
+): SavedFigure => figureFrom(record, stops, version)
 /** Gives the refusal of a save with the given records, or 'saved'. */
-function answerOf(
+const answerOf = (
   records: readonly SavedRecord[],
   stops: readonly RecordedStopEntry[] = POLL_STOPS,
   kept = NO_FIGURES,
-): string {
-  try {
-    checkedExplainers(records, stopsOf(stops), kept)
-    return 'saved'
-  } catch (error) {
-    assert.ok(error instanceof StudyError)
-    return error.message
-  }
-}
+): string => refusalOf(records, stops, kept)
 /** Lists the shown texts of a Trace Table, row by row, with `·` for a gap and `*` behind a changed value. */
 const textsOf = (figure: SavedFigure): string[][] =>
   figure.kind === 'trace-table'
@@ -223,7 +223,7 @@ test('one refusal names every wrong place of every record and what each stop hol
       '- “retries” title: is empty.',
       '- “retries” point: is missing.',
       '- “retries” steps: has 0 items; at least 2 are needed.',
-      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry.',
+      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain, flow-dots.',
       '- explainers[1].id: “retries” is the id of two figures.',
     ].join('\n'),
   )
@@ -241,7 +241,7 @@ test('what can be no stop is refused by saying what a stop number is', () => {
 
   // Assert
   const sentence =
-    "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
+    "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it, or in a browser run the number of the pause."
   assert.equal(
     answer,
     [
@@ -387,6 +387,103 @@ test('a name that stands for several values is refused with the names that tell 
       figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
     ['7', '50'],
   )
+})
+
+// Value: protects=the learner from the value of an outer variable under the name of the inner one: in the source `item.id` means the block's item; fails_when=the outer object's id is drawn because the recording holds none of the inner one, or a gap for the inner one is called recorded; or an inner variable that holds the value is no longer read; why_new=final check of 0.2.197: a carry figure showed 900 of the function's item; seam=none
+test('a path whose name an inner variable hides is asked for by the name of the variable that is meant', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [
+        ['Block: poll', { item: { value: '{…}', unavailable: 'Too deep.' } }],
+        [
+          'Local: poll',
+          { item: { value: '{id: 900}', members: { id: '900' } } },
+        ],
+      ],
+    }),
+    recordedStopEntry(5, {
+      scopes: [
+        ['Block: poll', { item: { value: '{id: 7}', members: { id: '7' } } }],
+        ['Local: poll', { item: { value: '{…}', unavailable: 'Too deep.' } }],
+      ],
+    }),
+  ]
+  const record = (fact: string, gap: boolean): SavedRecord => ({
+    id: 'item',
+    kind: 'carry',
+    title: 'Which item',
+    point: 'The inner one.',
+    steps: [
+      { stop: 3, fact, label: 'first', ...(gap ? { gap } : {}) },
+      { stop: 5, fact: 'item.id', label: 'second' },
+      { stop: 5, fact: 'item @ Block: poll.id', label: 'third' },
+    ],
+  })
+  const askedFor =
+    '1 place in the figures (explainers) must be corrected:\n- “item” steps[0]: “item.id” is the name of 2 values at stop 3. Name one of them: item @ Block: poll, item @ Local: poll.'
+
+  // Act and assert
+  assert.equal(answerOf([record('item.id', false)], stops), askedFor)
+  assert.equal(answerOf([record('item.id', true)], stops), askedFor)
+  const figure = drawnFrom(
+    {
+      ...record('item @ Local: poll.id', false),
+      steps: [
+        { stop: 3, fact: 'item @ Block: poll.id', label: 'inner', gap: true },
+        { stop: 3, fact: 'item @ Local: poll.id', label: 'outer' },
+        { stop: 5, fact: 'item.id', label: 'second' },
+      ],
+    },
+    stops,
+  )
+  assert.deepEqual(
+    figure.kind === 'carry' &&
+      figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
+    ['gap', '900', '7'],
+  )
+})
+
+// Value: protects=the learner of an object whose value is computed: js-debug writes a getter as (...) and keeps what it gave below it; fails_when=the figure shows the dots as the value, a change of the computed value is not marked, or a getter that gave nothing reads as recorded; why_new=final check of 0.2.197; seam=the snapshot has the form captureReplayDebugSnapshotInternals.test.ts records
+test('a getter shows the value it gave, and one that gave none is a gap', () => {
+  // Arrange
+  const orderOf = (total: string) => ({
+    value: '{lines: Array(2)}',
+    members: {
+      total: { value: '(...)', type: 'function', members: { total } },
+      tax: {
+        value: '(...)',
+        type: 'function',
+        unavailable: 'Historical variable count limit reached.',
+      },
+    },
+  })
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [['Local: poll', { order: orderOf('42') }]],
+    }),
+    recordedStopEntry(5, {
+      scopes: [['Local: poll', { order: orderOf('50') }]],
+    }),
+  ]
+  const table = (fact: string) => ({
+    ...RETRIES,
+    columns: [{ label: 'value', fact }],
+    rows: [{ stop: 3 }, { stop: 5 }],
+  })
+
+  // Act
+  const figure = drawnFrom(table('order.total'), stops)
+  const refusal = answerOf([table('order.tax')], stops)
+  const names = answerOf([table('order.sum')], stops)
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), ['42', '50*'])
+  assert.match(
+    refusal,
+    /the value of “order\.tax” was not recorded at stop 3\. Mark it as a gap\./,
+  )
+  assert.match(names, /“order” holds total\./)
 })
 
 // Value: protects=a chat that mistyped one part of a path; fails_when=the refusal lists the frame's names instead of what stands inside the object, or says a limit of the recording was a mistake of the path, as of an array of which only the first elements were recorded; why_new=Cycle 0199, 0.2.196 review; seam=none
@@ -584,6 +681,37 @@ test('an array that changes its elements and keeps its size is marked as changed
   ])
 })
 
+// Value: protects=the learner who follows an object from stop to stop; fails_when=a row whose object reads `{…}` as the one above is not in bold although an amount inside it changed, or is in bold where nothing proves a change; why_new=review of 0.2.198, one rule for what two recorded values prove; seam=none
+test('a row is marked as changed for a change inside an object that reads alike', () => {
+  // Arrange
+  const orderOf = (amount: string) => ({
+    value: '{item: {…}}',
+    members: { item: { value: '{…}', members: { amount } } },
+  })
+  const stops = ['1', '1', '2'].map((amount, index) =>
+    recordedStopEntry(index + 3, {
+      scopes: [['Local', { order: orderOf(amount) }]],
+    }),
+  )
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'order', fact: 'order' }],
+      rows: [{ stop: 3 }, { stop: 4 }, { stop: 5 }],
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), [
+    '{item: {…}}',
+    '{item: {…}}',
+    '{item: {…}}*',
+  ])
+})
+
 // Value: protects=the learner of a replay whose value found no room, was too long or could not be read, in any language; fails_when=what a snapshot writes in place of such a value is drawn as the program's, in bold as a change, or its gap is refused; why_new=0.2.196 review, Codebook's own stand-ins; seam=the Bash state is built by the recorder, the other languages' texts are the ones their recorders write
 test('a value that was not recorded reads Not recorded at this moment in every language, and is no change', () => {
   // Arrange: the second stop's other values take every character a Bash stop records together.
@@ -747,6 +875,7 @@ test('no change is marked between two functions without a name, nor between two 
   ) =>
     recordedStopEntry(sequence, {
       ...{ functionName, path, line },
+      sourceText: textOfFunction('main'),
       values: { x: String(sequence) },
     })
   const stops = [
@@ -823,7 +952,7 @@ test('a long value is shown to the page and the chat by its first 80 characters 
       selected: undefined,
       shownStop: undefined,
       isPending: false,
-    }).nodeHistoryFigures?.figures ?? []
+    }).replayFigures?.figures ?? []
   const [toChat, carryToChat] = figures.map((figure) =>
     drawnFigureOf(figure, (text) => text),
   )
@@ -883,10 +1012,10 @@ test('a record only a newer Codebook draws says so in its place, and a known one
   const kind = drawnFrom(
     { id: 'hot', kind: 'flame-graph', title: 'Hot code', point: 7 },
     POLL_STOPS,
-    2,
+    3,
   )
-  const field = drawnFrom({ ...RETRIES, unit: 'ms' }, POLL_STOPS, 2)
-  const known = drawnFrom(RETRIES, POLL_STOPS, 2)
+  const field = drawnFrom({ ...RETRIES, unit: 'ms' }, POLL_STOPS, 3)
+  const known = drawnFrom(RETRIES, POLL_STOPS, 3)
 
   // Assert
   assert.deepEqual(kind, {
@@ -939,7 +1068,7 @@ test('a saved record that no longer fits its recording shows a notice and no val
         recordedStopsOf(POLL_STOPS, withdrawn),
         NO_FIGURES,
       ),
-    /“retries” rows\[0\]\.stop: stop 3 is attributed to no test, so no figure may cite it \(Bun entered a second test\)\./,
+    /“retries” rows\[0\]\.stop: stop 3 is attributed to no test \(Bun entered a second test\), so no figure may cite it\./,
   )
 })
 
@@ -947,7 +1076,7 @@ test('a saved record that no longer fits its recording shows a notice and no val
 test('a newer Codebook’s record may come back unchanged and keeps its version, and nothing else unknown passes', () => {
   // Arrange
   const newer = { id: 'hot', kind: 'flame-graph', title: 'Hot code' }
-  const kept: SavedExplainers = { version: 2, records: [newer, RETRIES] }
+  const kept: SavedExplainers = { version: 3, records: [newer, RETRIES] }
 
   // Act
   const saved = checkedExplainers(
@@ -963,9 +1092,9 @@ test('a newer Codebook’s record may come back unchanged and keeps its version,
   const withoutIt = checkedExplainers([RETRIES], stopsOf(POLL_STOPS), kept)
 
   // Assert
-  assert.deepEqual(saved, { version: 2, records: [newer, RETRIES] })
+  assert.deepEqual(saved, { version: 3, records: [newer, RETRIES] })
   assert.match(changed, /“hot” kind: “flame-graph” is no figure of a saved/)
-  assert.equal(withoutIt.version, 1)
+  assert.equal(withoutIt.version, 2)
 })
 
 // Value: protects=the editor's window from a replay with thousands of drawn values; fails_when=the bounds of one record are the only ones; why_new=Cycle 0199, conditions of the outside review; seam=none

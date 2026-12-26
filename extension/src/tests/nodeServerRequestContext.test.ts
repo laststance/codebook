@@ -59,9 +59,11 @@ function stopRecordingHistory(
     withdrawRequest: () => undefined,
     markRequestSent: () => undefined,
     output: () => undefined,
+    cutOutput: () => undefined,
     stop: (_elapsedMs, pause): void => {
       stopsWritten.push(pause.declaredStopIndex)
     },
+    startResponse: () => undefined,
     response: () => undefined,
     failRequest: () => undefined,
     markCaptureBudgetExhausted: () => undefined,

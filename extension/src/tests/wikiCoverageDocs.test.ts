@@ -8,8 +8,15 @@ import {
   WIKI_CONTEXT_LINE_LIMIT,
   WIKI_CONTEXT_NAMED_HEAD_IDENTIFIER_COUNT,
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
+  WIKI_CONTEXT_WIDER_LINE_LIMIT,
   WIKI_CONTEXT_WINDOW_LEAD_LINES,
   WIKI_CONTEXT_WINDOW_TRAIL_LINES,
+  WIKI_READING_OFFER_LIMIT_MS,
+  WIKI_READING_PROMPT_MIN_BYTES,
+  WIKI_WANTED_PLACE_LINE_LIMIT,
+  WIKI_WANTED_READING_LIMIT,
+  WIKI_WANTED_READING_ROUNDS,
+  WIKI_WIDER_EXCERPTS_LIMIT_BYTES,
 } from '../constants'
 
 import {
@@ -311,7 +318,7 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   // Assert
   assert.ok(
     skill.includes(
-      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a figure on every page (flow, sequence or an Explainer Pattern), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself gives a page about three diagrams and 2,500–7,000 characters, so aim above them. The sentences of a figure count as explanation, its code does not. Choose a figure by its page's question, never for a number.",
+      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a figure on every page (flow, sequence or an Explainer Pattern), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki's pages hold 2,500–7,000 characters. Reach its depth with more questions answered, never with longer sentences. The sentences of a figure count as explanation, its code does not. Choose a figure by its page's question, never for a number.",
     ),
   )
   assert.ok(
@@ -344,7 +351,7 @@ test('the README says that an answer names files by path, links each sentence to
   )
   assert.ok(
     readme.includes(
-      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer the list of all cited lines and what the model did not see. A citation of a line the model was not sent, also inside a range of lines, is left out and counted there, and the rest of the answer stays; an answer that names no source line says so.',
+      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer one line such as `2 sources · what was not read` opens the list of all cited lines and what the model did not see. A file that changed after the Wiki was made, and an answer that names no source line, are named under the answer without a press. A citation of a line the model was not sent, also inside a range of lines, is left out and counted among what was not read, and the rest of the answer stays; one that the model closes with one bracket, or in which it puts each place in brackets of its own, is a link all the same.',
     ),
   )
 })
@@ -357,7 +364,7 @@ test('the README says that the values of names of secrets do not leave for the m
   // Assert
   assert.ok(
     readme.includes(
-      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too. A value on another line than its name can still be sent.',
+      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too, in a YAML file also the value that its structure gives to such a name on other lines, and what stands beside `name: DB_PASSWORD` in the same item. A YAML file that names a secret and cannot be read as YAML, such as a Helm template, goes without the values of all its lines. A value on another line than its name can still be sent in other files.',
     ),
   )
   assert.ok(
@@ -375,9 +382,34 @@ test('the README says how a question on a large Wiki is routed through its pages
   // Assert
   assert.ok(
     readme.includes(
-      "On a Wiki that cites more than six unchanged source files, a question that names none of them by path is answered in two requests: the editor model first picks up to six source files from the Wiki's own pages (each page's title, the start of its first paragraph and the files it cites in its source list, its diagrams or the source links of its text) and from up to six files that no page cites but whose names or lines match the question's words (a Wiki without such pages offers the files with their first lines instead), and names the code identifiers that mark the answering lines, so a question worded in another language than the code can still reach the code that answers it; then it answers from those lines, and in a long file the lines that hold those identifiers are chosen before lines that only match the question's words. When a large Wiki's pages and files do not all fit in that first request, each page lists fewer of its files, those whose names or lines best match the question's words first (among files that match equally, its code before its examples, tests and documentation), down to one file and then its title with that one file alone, so every page stays offered; only when even that does not fit are pages left out, the pages that cite the best matches kept first and otherwise the first pages in the Wiki's order. In Cursor each of the two `cursor-agent` requests may run for up to 5 minutes before the page reports `Cursor Agent timed out answering the Wiki question. Retry or use editor chat.`",
+      "On a Wiki that cites more than six unchanged source files, a question that names none of them by path is answered in two requests: the editor model first picks up to six source files from the Wiki's own pages (each page's title, the start of its first paragraph and the files it cites in its source list, its diagrams or the source links of its text) and from up to six files that no page cites but whose names or lines match the question's words (a Wiki without such pages offers the files with their first lines instead), and names the code identifiers that mark the answering lines, so a question worded in another language than the code can still reach the code that answers it; then it answers from those lines, and in a long file the lines that hold those identifiers are chosen before lines that only match the question's words. When a large Wiki's pages and files do not all fit in that first request, each page lists fewer of its files, those whose names or lines best match the question's words first (among files that match equally, its code before its examples, tests and documentation), down to one file and then its title with that one file alone, so every page stays offered; only when even that does not fit are pages left out, the pages that cite the best matches kept first and otherwise the first pages in the Wiki's order. In Cursor each `cursor-agent` request may run for up to 5 minutes before the page reports `Cursor Agent timed out answering the Wiki question. Retry or use editor chat.`",
     ),
   )
+})
+
+// Bug: the answer said that omitted lines kept it from the point, and nothing told the learner how much of a file a question reads.
+test('the README says how much of a file a question reads and when the model may ask for more, with the numbers of the product', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'Each chosen file goes to the model whole as long as the files together take at most 64 KB; of a file that does not fit it gets up to 320 lines, those chosen as described above and the ones around them.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'it asks for up to four files, places such as `src/a.ts:120-200` (200 lines at most), functions or words, and Codebook sends them before the answer is written: at most twice for a question, not once the question has run for two minutes, and not to a model that takes less than 32 KB.',
+    ),
+  )
+  assert.equal(WIKI_WIDER_EXCERPTS_LIMIT_BYTES, 65_536)
+  assert.equal(WIKI_CONTEXT_WIDER_LINE_LIMIT, 320)
+  assert.equal(WIKI_WANTED_READING_LIMIT, 4)
+  assert.equal(WIKI_WANTED_PLACE_LINE_LIMIT, 200)
+  assert.equal(WIKI_WANTED_READING_ROUNDS, 2)
+  assert.equal(WIKI_READING_OFFER_LIMIT_MS, 120_000)
+  assert.equal(WIKI_READING_PROMPT_MIN_BYTES, 32_768)
 })
 
 // Value: protects=the learner's README telling that a Wiki answer reads a long file's matching comments together with the code they describe: a matching line brings the whole function, method, class or object it documents or declares, with its body and the comment above it, within the 40-line unit cap, without pushing out the three best matches or a line of a route identifier, and the README's two numbers are the product's constants; fails_when=the README is silent on the rule, names another excerpt size or unit cap, or the constants move away from the 80 and 40 lines, the two-anchor minimum, the two lead and four trail lines and the one identifier a named head counts that the README states; why_new=Cycle 0122 F3 (hypothesis A, criterion 5) and its review round (hard-coded expectation; the identifier reservation); Cycle 0124 F3 (Issue #318) moved the sentence's end to the long-function windows, the whole-name match and their two-anchor minimum, and its /ship pass to the windows' four trail lines, the named functions' order and the half count; seam=none; no_claim=that the excerpt rule finds every declaration in every formatting style
@@ -700,6 +732,174 @@ test('the bundled skill and the README document .svelte, .vue, and .astro SFC so
   assert.ok(
     readme.includes(
       'In single-file components (`.svelte`, `.vue`, `.astro`), browser Q&A scopes declared names, declaration priority, code-unit extraction and local import resolution to Astro frontmatter and executable `<script>` blocks (ignoring `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks) while preserving exact 1-based physical file line numbers across frontmatter and multiple `<script>` blocks.',
+    ),
+  )
+})
+
+// Value: protects=a figure is chosen by the question of its page, in a plan that stands before the script that fills the pages; fails_when=step 3 loses the question, the soonest answer, the meeting of two mechanisms or the sentence that puts the script after the plan; why_new=Cycle 0210: a chat drew the same kind of figure on all 30 pages of a measured Wiki, and a fact that crossed three pages cost its reader 1,780 words; seam=none; no_claim=that a chat model follows the plan
+test('the bundled skill asks for a plan with each page’s question and soonest answer before any script, and one section where two mechanisms meet', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      '**Soonest answer:** the pattern that answers this question soonest, by the table of `references/explainer-patterns.md`. Decide it page by page from the shape of the code. When all pages come out with one kind of figure, you have not decided yet.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      '**Where two mechanisms meet** (one wraps, calls, replaces or goes around the other): one section, on one page, says what passes through both and what goes around one of them, the calls each of them makes on its own included. Its heading names both, and the other pages link to it (`page.html#section-id`) instead of telling it again.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      "Then write the pages, or the script that fills them, from this file: headings, text and figures are the plan's data for each page, and no section, heading or figure comes from the script for all of them.",
+    ),
+  )
+})
+
+// Value: protects=a reader is not told at every paragraph that a Wiki comes from source; fails_when=the skill asks for a label of source-derived statements again, or no longer asks to name reasoning; why_new=Cycle 0210: “Label statements as source-derived” made a chat start all 180 paragraphs and captions with it; seam=none; no_claim=that no chat writes the label
+test('the bundled skill asks for no label of source-derived statements, only for reasoning to be named as reasoning', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.equal(skill.includes('Label statements as source-derived'), false)
+  assert.ok(
+    skill.includes(
+      'Everything in a Wiki comes from source, so no sentence says so: never open one with “Source-derived”. Only where a statement goes beyond its cited lines (why somebody wrote it, what a library does with it), say there that it is reasoning.',
+    ),
+  )
+})
+
+// Value: protects=a learner who changes the source of a library knows whether an example of the same repository shows the change; fails_when=the skill no longer asks what the examples run and for the line that decides it; why_new=Cycle 0210: no page of a measured Wiki said it, and its reader gave up after 39 searches; seam=none; no_claim=that the line a chat cites is the one that decides
+test('the bundled skill asks the overview of a repository’s examples to say whether they run this checkout or a published version', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      "Where the repository holds examples, demos or templates of itself, their overview says what they run: this checkout, or a published version of it. Cite the line that decides it (the version in an example's manifest, a workspace or alias setting, a script address), so that a reader who changes the source knows whether an example shows the change.",
+    ),
+  )
+})
+
+// Value: protects=the learner's README says what Codebook does for a wide diagram and for code in backticks, and what the refusal of a publish asks to look at again; fails_when=the README loses one of these sentences while the publisher still does it; why_new=Cycle 0210; seam=none; no_claim=the drawing itself (wikiDiagramLayout.test.mjs)
+test('the README says that a diagram wider than the article is laid out anew, that backticks show as code, and what the publish check asks to look at twice', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'A flow that is wider than the article, or whose arrow would pass behind a part and read as two arrows, is laid out anew with the same parts and arrows, so that it fits an article in a window of 1300 pixels; a sequence diagram of up to six participants fits it too.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "Code that the editor AI marked with Markdown's backticks is shown as code.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'The refusal that shows the chapter tree also names, for a second look, the pages whose flow diagram has no branch, once three or more pages draw one, and words that more than half of all paragraphs and captions start with; the editor AI may publish them as they are.',
+    ),
+  )
+})
+
+// Value: protects=a page's headings are written in the plan, as facts, before a script can bring one frame for all pages, and the chat knows the refusal of a frame; fails_when=the skill loses the headings of the plan with their reason, or the sentence about the refusal; why_new=Cycle 0212: a chat planned each page and then gave all 30 the same six headings, and its reader opened every section of a page to find one answer; seam=none; no_claim=that a chat model follows it
+test('the bundled skill asks for each page’s headings in the plan, as facts, and names the refusal of a heading that three pages share', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      '**Headings:** one for each section, stating the fact it holds (`A full queue refuses the job`), never the name of a point of this plan. They stand here, before the script, because a script that brings its own headings gives every page the same ones, and a reader, who chooses by headings alone, then opens every section.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      "The renderer refuses a heading or an outline entry that you write on three or more pages, also when only the page's title or the number of a part (`Part 2:`) differs, except above a list of links, and a Wiki whose pages cite none of the repository's automation files. An update is not held to what the published Wiki had already.",
+    ),
+  )
+})
+
+// Value: protects=a newcomer learns what runs on a pull request, a push or a release; fails_when=the skill no longer names the automation as a part of the source index and the plan, or no longer says that a list by code extension leaves it out; why_new=Cycle 0212: a chat indexed files by their code extension and left the workflows out, two others indexed them and cited none; seam=none; no_claim=what a page says of them
+test('the bundled skill counts the automation of a repository’s host among the sources to read and the chapters to plan', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      'and the automation that checks, builds and publishes the repository on its host, also in a hidden folder (`.github/workflows/`, `.gitlab-ci.yml`, `Jenkinsfile`): a list of files made by code extension leaves it out.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      'the automation (what starts each run, what it does, when it is skipped)',
+    ),
+  )
+})
+
+// Value: protects=the learner's README names the two refusals and what an update is not asked for; fails_when=the README loses a sentence while the publisher still refuses; why_new=Cycle 0212; seam=none; no_claim=the refusals themselves (renderWikiHeadings.test.mjs, renderWikiAutomation.test.mjs)
+test('the README says that a Wiki is refused for a heading three pages share and for automation no page cites, and what an update is not refused for', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      "A repository of any size gets no Wiki with one heading on three or more pages, compared without case, the page's title and the number of a part (`Part 2:`), in the articles or their outlines; only a heading above a list of links may repeat. An update is refused only for headings it writes itself, not for those its pages had already, and not for automation that no page of the published Wiki cited.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'It also refuses such a Wiki when none of its pages cites the automation that a host runs for your repository',
+    ),
+  )
+})
+
+// Value: protects=a chat reads the functions it explains and not a list of their first lines, and knows what the publisher's second look asks and where an answer belongs; fails_when=the skill loses the sentence about reading whole files, what the look asks, or `leftOut`; why_new=Cycle 0214: a chat wrote 30 pages from the first 18 matching lines of each file, and half of its Wiki's answers missed a step or a part of a condition; seam=none; no_claim=that a chat model reads them
+test('the bundled skill asks for whole files behind each explained behavior and says what the second look at the source wants', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      'Read the files whose behavior a page will explain whole: a list of their first lines, or of matches of a pattern, leaves out the condition in the middle and the `catch` at the end, which are what readers ask about.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      'Tell what happens in which order with every step between, what decides with all its parts, and what fails, when, and who learns of it: in the section whose heading asks for it, or in a new one, with the link in the sentence, list item or table row that tells it: a row of links answers nothing.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      "Give a place no reader needs a reason of its own, of at most 200 characters, in the manifest's `leftOut`",
+    ),
+  )
+})
+
+// Value: protects=the learner's README says what the second look asks, what it does not judge, and how to find a heading; fails_when=the README loses one of these sentences while the publisher or the page still does it; why_new=Cycle 0214; seam=none; no_claim=the look (secondLook.test.mjs) and the field (wiki-reader-dom-qa.mjs)
+test('the README describes the second look at the source and the field that finds a heading', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'it names up to 120 lines where the code and the workflows that the pages explain decide something, catch a failure or start a run, and of which no page tells beside a link, spread over their files. An update is asked only about files that changed since the published Wiki, at most 40 lines, unless it writes more than half of the pages anew.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Press `/` outside a text field to go there, the arrow keys to reach a hit, Enter to open the first hit or the chosen link, and Esc to clear the field.',
     ),
   )
 })

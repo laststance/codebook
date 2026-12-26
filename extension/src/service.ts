@@ -59,7 +59,6 @@ import {
   NODE_SERVER_ACTION,
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
-  NODE_SERVER_STATE_CHANGING_METHODS,
   NODE_TEST_MINIMUM_EXTENSION_VERSION,
   NODE_TEST_PROFILE,
   NODE_TEST_READINESS_NOTE,
@@ -74,6 +73,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
   RETIRED_PRESENTATION_REFUSAL,
+  SAVED_REPLAY_ROUTE,
   SEAL_RETRY_DELAY_MS,
   SELECTABLE_PRESENTATION_MODE,
   PRESENTATION_MODE_IDS,
@@ -146,7 +146,7 @@ import type {
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import type { PlaybackController } from './playbackController'
-import type { PlaybackCommand } from './playbackSchemas'
+import type { PlaybackCommand, PlaybackRequest } from './playbackSchemas'
 import type {
   PresentationCommand,
   ReturnCurrentCommand,
@@ -154,6 +154,9 @@ import type {
 import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
 import { drawnFigureOf } from './replayFigures/drawnFigureOf'
+import { figuresOfSummary } from './replayFigures/figuresOfSummary'
+import { recordedStopsOfStudy } from './replayFigures/recordedStopsOfStudy'
+import type { SavedRecord } from './replayFigures/savedExplainers'
 import type { RepositoryBookStore } from './repositoryBook'
 import {
   canonicalizePressKeys,
@@ -279,6 +282,8 @@ import {
   describeTestRunGaps,
   reasonAfterGaps,
 } from './utils/describeTestRunGaps'
+import { describeUnconfirmedRequests } from './utils/describeUnconfirmedRequests'
+import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
 import { boundedText, integerField } from './utils/eventFieldReaders'
 import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
 import {
@@ -323,6 +328,8 @@ import { nextNodeServerState } from './utils/nextNodeServerState'
 import { nextRustBinState } from './utils/nextRustBinState'
 import { nextRustTestState } from './utils/nextRustTestState'
 import { nextSwiftTestState } from './utils/nextSwiftTestState'
+import { nodeServerQuestionsOf } from './utils/nodeServerQuestionsOf'
+import { nodeServerRequestRefusalOf } from './utils/nodeServerRequestRefusalOf'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
@@ -509,6 +516,8 @@ export interface Explanation {
   /** Codebook's own place of the stop, present when the debugger bound it on another line than declared; taken from the snapshot and the declared stop, never from {@link Explanation.agentInterpretation}. */
   boundPlace?: ExplanationPlace
   learningSummary?: LearningSummary
+  /** The records of the figures {@link Explanation.learningSummary} is saved with ({@link figuresOfSummary}). */
+  explainers?: readonly SavedRecord[]
   agentInterpretation: string
   createdAt: string
   learnerUnderstandingChanged: false
@@ -517,6 +526,15 @@ export interface Explanation {
 interface ExplanationReceipt {
   explanationUri: string
   valuePaths: string[]
+  /** What each figure of the saved learning summary now shows, so that the chat checks its words against the recorded values. */
+  explainers?: ReturnType<typeof drawnFigureOf>[]
+}
+/** The run and the declared request its next `http-request` sends. */
+type NextNodeServerRequest = {
+  run: NodeServerRuntime
+  configuration: NodeServerConfiguration
+  /** The request's place in the declaration, from 1. */
+  number: number
 }
 /** What the service keeps of a node-server run beside the fields every run has. */
 interface NodeServerRecordState {
@@ -527,7 +545,7 @@ interface NodeServerRecordState {
     configurationHash: string
     descriptor: ConfiguredDescriptor
   }
-  /** The key of the request that went to the server; another key is refused as `REQUEST_ALREADY_SENT`. */
+  /** The key of the request that went to the server last; once no declared request is left, another key is refused as `REQUEST_ALREADY_SENT`. */
   sentKey?: string
   /** The request being confirmed by the learner or handed to the run, so a repeat of its key joins it and another key waits for it. */
   pendingRequest?: {
@@ -537,6 +555,8 @@ interface NodeServerRecordState {
   }
   /** Whether the editor asks the learner to confirm the request, or for the sign-in password. */
   isAsking?: boolean
+  /** Whether the learner confirmed the whole list of a run with several requests, so no later one asks again. */
+  hasConfirmedList?: boolean
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The failures already written to the Output channel (by code), so one failure is written once. */
@@ -770,6 +790,8 @@ interface StudyRecordState {
       result: Promise<ExplanationReceipt>
       /** Set while the key's explanation carries a learning summary and is still being saved: until its save ends, nobody can say whether the study gets a summary. */
       isSavingLearningSummary?: boolean
+      /** The explanation itself, from its acceptance on and unless its save fails: a later learning summary keeps the figures of this one, also when it is sent while this one is being saved. */
+      explanation?: Explanation
     }
   >
   sourceReveals: Set<Promise<void>>
@@ -1584,6 +1606,7 @@ export class StudyService {
     | 'replayControlAccepted'
     | 'markAgentRecordingOpen'
     | 'publishLearningSave'
+    | 'shownReplayStudyId'
   >
   repository?: RepositoryBookStore
   /** The saved-session store that answers `savedSession` in {@link StudyService.status}; set by the extension at start. */
@@ -2393,7 +2416,7 @@ export class StudyService {
                 'limit is the current Saved Study Limit setting: a new study is admitted while savedStudies (the studies saved now) is below it. maximum, like limits.slots, is the highest value that setting accepts, not the current limit.',
             },
             instructions:
-              'Saved recordings survive server/runtime exit. Discover their study IDs using libraryUri; current-instance URIs and playback revisions must be copied, not guessed. Playback never starts, clicks or continues a run.',
+              'Saved recordings survive server/runtime exit. Open the replay of a run of this window with codebook_playback, action open and its runId, and nothing else; an earlier recording with its studyId from libraryUri, which lists the newest first. Playback never starts, clicks or continues a run.',
           }
         : undefined,
       presentation: this.presentationController
@@ -2729,19 +2752,14 @@ export class StudyService {
   /**
    * Routes a typed historical control to the workspace's shared controller, never to a live runtime operation; the handler of `codebook_playback`.
    * The study id of every other replay is refused before anything else is checked or loaded: the browser replay's controller cannot present it, and the learner opens it ({@link OPEN_SAVED_REPLAY_HELP}).
-   * @param input - The control with its study id and expected revision.
-   * @returns The playback state after the control.
-   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording; what {@link playbackRefusal} words for a refused control.
-   * @example service.playback({...identity,action:'pause',expectedRevision:2})
+   * @param request - The control; an open may leave out its revision and name a run in place of its study ({@link playbackCommandOf}).
+   * @returns The playback state after the control. An open's load still runs: {@link openReplayForChat} waits for it.
+   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording; `NOT_FOUND` or `BUSY` for a run this window does not know or that has not ended; what {@link playbackRefusal} words for a refused control.
+   * @example service.playback({instanceId,runId,action:'open'})
+   * @example service.playback({instanceId,studyId,action:'pause',expectedRevision:2})
    */
-  playback(input: PlaybackCommand) {
-    this.assertMutable(input.instanceId)
-    const replayProfile = this.nonBrowserReplayProfile(input.studyId)
-    if (replayProfile)
-      throw new StudyError(
-        'PLAYBACK_PROFILE_UNSUPPORTED',
-        `codebook_playback cannot control study ${input.studyId}: it is a ${replayProfile} replay. ${OPEN_SAVED_REPLAY_HELP}`,
-      )
+  playback(request: PlaybackRequest) {
+    const input = this.playbackCommandOf(request)
     this.presentationController?.assertPresentationIdle()
     if (!this.playbackController)
       throw new StudyError(
@@ -2773,7 +2791,85 @@ export class StudyService {
   }
 
   /**
-   * Finds the kind of a replay that is no browser recording: a run of this window, or a history one of the stores listed or holds; read by {@link playback} before any other check.
+   * Admits a control and completes an open, which leaves to Codebook what a chat had to look up in the saved library and the playback state: the study it names ({@link replayToOpen}) and the revision of this moment. Called by {@link playback} for every control.
+   * An open needs no revision of its own: it changes no position the agent decided on, and an agent that reads the revision right before its open has the same one.
+   * @param request - The control as the agent sent it.
+   * @returns The command of the playback controller; every control but an open is returned as sent.
+   * @throws What {@link replayToOpen} refuses; for another control the refusal of {@link assertBrowserReplay}.
+   * @example this.playbackCommandOf({instanceId,runId,action:'open'}) // => { action: 'open', studyId: `${instanceId}_${runId}`, expectedRevision: 4 }
+   */
+  private playbackCommandOf(request: PlaybackRequest): PlaybackCommand {
+    if (request.action !== 'open') {
+      this.assertMutable(request.instanceId)
+      this.assertBrowserReplay(request.studyId)
+      return request
+    }
+    return {
+      action: 'open',
+      studyId: this.replayToOpen(request).studyId,
+      expectedRevision:
+        request.expectedRevision ??
+        this.playbackController?.state().revision ??
+        0,
+    }
+  }
+
+  /**
+   * Finds the replay an open names, by its run or by its study, and refuses one that cannot open now, before anything on the screen is touched; called by {@link playback} and, before its waits, by {@link openReplayForChat}.
+   * Both names meet the same rules: the library a chat reads names a run of this window by its study.
+   * @param request - The open; the schema lets none through without a run or a study.
+   * @returns The study id, and the run when this window knows it.
+   * @throws `NOT_FOUND` for a run this window does not know, naming the library; `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording, whether its run ended or not; `BUSY` for a browser run that has not ended.
+   * @example service.replayToOpen({instanceId,runId,action:'open'}).studyId // => '0f…_7c…'
+   */
+  replayToOpen({
+    instanceId,
+    studyId,
+    runId,
+  }: Extract<PlaybackRequest, { action: 'open' }>): {
+    studyId: string
+    record?: StudyRecord
+  } {
+    this.assertMutable(instanceId)
+    const named = studyId ?? `${this.instanceId}_${runId}`
+    const record = this.runOfStudy(named)
+    if (studyId === undefined && !record)
+      throw new StudyError(
+        'NOT_FOUND',
+        'No run with that identity exists in this instance.',
+        undefined,
+        `Read codebook://${this.instanceId}/library: it lists the saved browser recordings of this workspace, also those of earlier windows, the newest first. Send the studyId of one. The replay of a run without a page is opened by the learner: name ${SAVED_REPLAY_ROUTE}.`,
+      )
+    this.assertBrowserReplay(named)
+    if (record && !record.stopped)
+      throw new StudyError(
+        'BUSY',
+        'This run has not ended, so its replay is not saved yet.',
+        undefined,
+        'End it with codebook_stop, then send the open again.',
+      )
+    return { studyId: named, record }
+  }
+
+  /** Finds the run of this window that a study id names; none for a study of an earlier window. @example this.runOfStudy(`${service.instanceId}_${record.id}`) // => record */
+  private runOfStudy(studyId: string): StudyRecord | undefined {
+    return [...this.records.values()].find(
+      (record) => `${this.instanceId}_${record.id}` === studyId,
+    )
+  }
+
+  /** Refuses a control of a replay without a browser recording, which the learner opens; called by {@link playbackCommandOf} and {@link replayToOpen} before they check anything else of it. @throws `PLAYBACK_PROFILE_UNSUPPORTED`, naming its kind. @example this.assertBrowserReplay(studyId) */
+  private assertBrowserReplay(studyId: string): void {
+    const profile = this.nonBrowserReplayProfile(studyId)
+    if (profile)
+      throw new StudyError(
+        'PLAYBACK_PROFILE_UNSUPPORTED',
+        `codebook_playback cannot control study ${studyId}: it is a ${profile} replay. ${OPEN_SAVED_REPLAY_HELP}`,
+      )
+  }
+
+  /**
+   * Finds the kind of a replay that is no browser recording: a run of this window, or a history one of the stores listed or holds; read by {@link assertBrowserReplay}.
    * @param studyId - The study id an agent sent.
    * @returns The replay's profile; `undefined` for a browser recording and for an id nothing here knows.
    * @example this.nonBrowserReplayProfile(`${service.instanceId}_${record.id}`) // => 'bash-script'
@@ -2781,9 +2877,7 @@ export class StudyService {
   private nonBrowserReplayProfile(
     studyId: string,
   ): NodeHistoryProfile | undefined {
-    const run = [...this.records.values()].find(
-      (record) => `${this.instanceId}_${record.id}` === studyId,
-    )
+    const run = this.runOfStudy(studyId)
     if (run) return isNodeHistoryProfile(run.profile) ? run.profile : undefined
     return NODE_HISTORY_PROFILES.find((profile) => {
       const store =
@@ -4084,6 +4178,7 @@ export class StudyService {
       valuePaths,
       input.interpretation,
       learningSummary,
+      input.explainers,
     ])
     const previous = record.explanationKeys.get(input.key)
     if (previous) {
@@ -4165,6 +4260,7 @@ export class StudyService {
           describeRefusedResultStep(index + 1, step),
         )
     }
+    const figures = this.summaryFiguresOf(record, input)
     const captured = new Map<string, ConfiguredFactValue>(
       Object.entries(snapshot.values),
     )
@@ -4205,6 +4301,7 @@ export class StudyService {
       capturedFacts,
       ...(movedPlace && { boundPlace: movedPlace }),
       learningSummary,
+      ...figures.saved,
       agentInterpretation: input.interpretation,
       createdAt: new Date(this.now()).toISOString(),
       learnerUnderstandingChanged: false,
@@ -4232,6 +4329,7 @@ export class StudyService {
         return projectReceipt({
           explanationUri: this.uri(record.id, `explanations/${explanation.id}`),
           valuePaths,
+          ...figures.answered,
         })
       } catch (error) {
         throw this.explanationFailure(record, error)
@@ -4239,14 +4337,68 @@ export class StudyService {
     })
     const accepted: NonNullable<
       ReturnType<StudyRecord['explanationKeys']['get']>
-    > = { signature, result, isSavingLearningSummary: Boolean(learningSummary) }
+    > = {
+      signature,
+      result,
+      isSavingLearningSummary: Boolean(learningSummary),
+      explanation,
+    }
     record.explanationKeys.set(input.key, accepted)
     // Saved or failed, the key's explanation is no longer being written.
     const saveEnded = (): void => {
       accepted.isSavingLearningSummary = false
     }
-    void result.then(saveEnded, saveEnded)
+    void result.then(saveEnded, () => {
+      saveEnded()
+      delete accepted.explanation
+    })
     return result
+  }
+
+  /**
+   * Finds the figures a learning summary is saved with and checks them against the run's stops so far ({@link figuresOfSummary}); called by {@link StudyService.explain} before it reserves a key.
+   * What the learner typed in secret is hidden in the records and in the stops first, as the saved study hides it: a figure that needs such a value is refused now and not found empty in the replay, so a state or a guess never rests on it.
+   * @param record - The run.
+   * @param input - The call, whose `explainers` left out keeps the figures of the run's last summary.
+   * @returns What the explanation is saved with and what the chat is answered; nothing in either for a call without figures.
+   * @throws What {@link figuresOfSummary} throws.
+   * @example this.summaryFiguresOf(record, input).answered.explainers // => [{ id: 'price', shows: ['stop 1 (typed): amount = "120"'] }]
+   */
+  private summaryFiguresOf(
+    record: StudyRecord,
+    input: Pick<ExplainInput, 'explainers' | 'learningSummary'>,
+  ): {
+    saved: Pick<Explanation, 'explainers'>
+    answered: Pick<ExplanationReceipt, 'explainers'>
+  } {
+    const { definition, runtime } = record
+    const secrets = this.learnerSecretsOfRuns()
+    const offered = maskLearnerSecretData(input.explainers, secrets)
+    const figures = figuresOfSummary(offered, {
+      summary: input.learningSummary,
+      earlier: [...record.explanationKeys.values()].findLast(
+        (accepted) => accepted.explanation?.learningSummary,
+      )?.explanation?.explainers,
+      stopsOf: () => {
+        if (!definition || !runtime) return []
+        const stops = recordedStopsOfStudy(
+          definition.configuration,
+          runtime.view().snapshots,
+        )
+        // The executed text only proves which variable a stop reads and is never shown; a mask in it would move the places it is asked about.
+        return maskLearnerSecretData(stops, secrets).map((stop, index) => ({
+          ...stop,
+          sourceText: stops[index]?.sourceText,
+        }))
+      },
+      maskText: (text) => this.maskLearnerSecretsInText(text),
+    })
+    return figures
+      ? {
+          saved: { explainers: figures.records },
+          answered: { explainers: figures.drawn },
+        }
+      : { saved: {}, answered: {} }
   }
 
   /**
@@ -4388,8 +4540,11 @@ export class StudyService {
             serverStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              nodeServerLearningMaterialContentSchema.parse(content),
-              explainers,
+              nodeServerLearningMaterialContentSchema.parse(
+                // The chat may have read a carried value at the stop that made it, before the answer said what it is.
+                this.maskLearnerSecretsInData(content),
+              ),
+              this.maskLearnerSecretsInData(explainers),
             ),
         )
         await this.refreshNodeServerSummary(studyId)
@@ -4449,8 +4604,10 @@ export class StudyService {
       : {
           ...material,
           explainers: figures.map((figure) =>
-            drawnFigureOf(figure, (text) =>
-              this.maskLearnerSecretsInText(text),
+            drawnFigureOf(
+              figure,
+              (text) => this.maskLearnerSecretsInText(text),
+              material.content,
             ),
           ),
         }
@@ -6530,7 +6687,45 @@ export class StudyService {
       studyOutcome,
       recording,
       recordedStudyOutcome,
+      ...this.replayOpeningOf(
+        record,
+        historyOutcome.status,
+        recording.contextStatus,
+      ),
     }
+  }
+
+  /**
+   * Gives the run resource and the answer of `codebook_stop` the ready call that opens the run's replay, once there is one to open; read by {@link state}.
+   * @param record - The run.
+   * @param historyStatus - What became of the run's saved study.
+   * @param contextStatus - What became of the recording's saved source and values, without which no recording opens.
+   * @returns `openReplayArguments` for an ended browser run whose recording is saved, or still being written, which the open waits for ({@link openReplayForChat}); nothing for every other run, whose replay the learner opens ({@link OPEN_SAVED_REPLAY_HELP}).
+   * @example this.replayOpeningOf(record, 'pending', 'pending') // => { openReplayArguments: { instanceId, runId, action: 'open' } }
+   */
+  private replayOpeningOf(
+    record: StudyRecord,
+    historyStatus: string,
+    contextStatus: string | undefined,
+  ): { openReplayArguments?: PlaybackRequest } {
+    const hasReplay =
+      contextStatus === 'saved' ||
+      historyStatus === 'pending' ||
+      contextStatus === 'pending'
+    const canOpen =
+      record.profile === REPOSITORY_BROWSER_PROFILE &&
+      record.stopped &&
+      record.recording !== undefined &&
+      this.playbackController !== undefined
+    return canOpen && hasReplay
+      ? {
+          openReplayArguments: {
+            instanceId: this.instanceId,
+            runId: record.id,
+            action: 'open',
+          },
+        }
+      : {}
   }
 
   /**
@@ -7069,14 +7264,21 @@ export class StudyService {
   }
 
   /**
-   * Releases a node-server run whose request ended (`responded` or `request-failed`) when the whole-run deadline passes, without an error; called by {@link StudyService.expireAtDeadline}.
+   * Releases a node-server run whose requests were all answered or failed when the whole-run deadline passes, without an error; an earlier request that still waits for its headers is on its way, whatever the last one reads. Called by {@link StudyService.expireAtDeadline}.
    * @param record - The run whose deadline passed.
    * @returns `true` when the run is such a server run (its release was started); `false` otherwise, so the deadline error applies.
    * @example this.endNodeServerAtDeadline(record) // => true for a responded server run
    */
   private endNodeServerAtDeadline(record: StudyRecord): boolean {
-    const state = record.nodeServer?.run?.view().state
-    if (state !== 'responded' && state !== 'request-failed') return false
+    const view = record.nodeServer?.run?.view()
+    if (view?.state !== 'responded' && view?.state !== 'request-failed')
+      return false
+    if (
+      view.requests?.some(
+        ({ state }) => state === 'prepared' || state === 'written',
+      )
+    )
+      return false
     void this.stopRecord(record).catch((error) => {
       this.failByRelease(record, error)
     })
@@ -9160,8 +9362,8 @@ export class StudyService {
   }
 
   /**
-   * Sends the declared request of a node-server run once: replays the receipt of a repeated key, refuses what the run's state refuses, asks the learner to confirm a POST, PUT, PATCH or DELETE (D6), then hands the key to the run.
-   * The refusals come in this order: the stored receipt of the same key and action (also after a lost response); `LEARNER_PAUSED`; `REQUEST_ALREADY_SENT` (another key once sent); `RUN_NOT_READY`.
+   * Sends the next declared request of a node-server run once: replays the receipt of a repeated key, refuses what the run's state refuses, asks the learner to confirm a POST, PUT, PATCH or DELETE (D6), then hands the key to the run.
+   * The refusals come in this order: the stored receipt of the same key and action (also after a lost response); `LEARNER_PAUSED`; `REQUEST_ALREADY_SENT` (another key once every declared request was sent); `RUN_NOT_READY`.
    * @param record - The node-server run.
    * @param input - The action as the tool received it.
    * @returns The receipt, once the run accepted the request; the original receipt for a repeat.
@@ -9200,41 +9402,25 @@ export class StudyService {
    * Refuses a node-server request the run's state does not admit, in the order the contract names them; called before the confirmation and again after the learner answered it, since the run can have changed meanwhile.
    * @param record - The node-server run.
    * @param action - The action the call named.
-   * @throws `LEARNER_PAUSED` while a pause Codebook does not own holds the server; `REQUEST_ALREADY_SENT` once a request went out; `RUN_NOT_READY` while the run is not `ready`, is ending or is past its deadline; `BUSY` for an action this profile does not offer.
+   * @throws `LEARNER_PAUSED` while a pause Codebook does not own holds the server; `REQUEST_ALREADY_SENT` once every declared request went out; `RUN_NOT_READY` while the run takes no request (not `ready`, or for a later one paused at a stop), is ending or is past its deadline; `BUSY` for an action this profile does not offer.
    * @example this.assertNodeServerRequestable(record, 'http-request')
    */
   private assertNodeServerRequestable(
     record: NodeServerStudyRecord,
     action: string,
   ): void {
-    const view = record.nodeServer.run?.view()
-    if (
-      view?.heldPause ||
-      view?.state === 'learner-paused' ||
-      view?.state === 'unattributed'
-    )
-      throw new StudyError(
-        'LEARNER_PAUSED',
-        'The server is paused by the learner in the native debugger, so no request is sent. Ask the learner to continue it there, then read the run.',
-      )
-    if (record.nodeServer.sentKey !== undefined || view?.request)
-      throw new StudyError(
-        'REQUEST_ALREADY_SENT',
-        'The declared request was already sent in this run. Read the run resource for its pause, response or failure; a new request needs a new run.',
-      )
-    if (
-      !record.prepared ||
-      record.stopping ||
-      record.stopped ||
-      record.error ||
-      record.cleanupError ||
-      this.now() >= record.deadlineAt ||
-      view?.state !== 'ready'
-    )
-      throw new StudyError(
-        'RUN_NOT_READY',
-        'The server run is not ready for its request. Read the run resource until its state is ready.',
-      )
+    const refusal = nodeServerRequestRefusalOf(record.nodeServer.run?.view(), {
+      hasSentKey: record.nodeServer.sentKey !== undefined,
+      acceptsInput: Boolean(
+        record.prepared &&
+        !record.stopping &&
+        !record.stopped &&
+        !record.error &&
+        !record.cleanupError &&
+        this.now() < record.deadlineAt,
+      ),
+    })
+    if (refusal) throw refusal
     if (action !== NODE_SERVER_ACTION)
       throw new StudyError(
         'BUSY',
@@ -9257,43 +9443,20 @@ export class StudyService {
     input: ActionInput,
     signature: string,
   ) {
-    const run = record.nodeServer.run
-    const declaration = record.nodeServer.prepared?.configuration.request
-    const signIn = record.nodeServer.prepared?.configuration.signIn
-    if (!run || !declaration)
-      throw new StudyError(
-        'RUN_NOT_READY',
-        'The server run does not exist yet.',
-      )
-    // With signIn the sign-in POST creates a session, so the modal asks also for a GET.
-    if (
-      signIn ||
-      NODE_SERVER_STATE_CHANGING_METHODS.includes(declaration.method)
-    ) {
-      let secret: string | undefined
-      // The view reads awaiting-learner while the editor asks.
-      if (signIn) run.setSignInAwaiting?.(true)
-      record.nodeServer.isAsking = true
-      try {
-        await this.confirmNodeServerRequest(record, declaration, signIn?.path)
-        // The run can have stopped, failed or been paused while the learner read the modal.
-        this.assertNodeServerRequestable(record, input.action)
-        if (signIn) {
-          secret = await this.askNodeServerSignInSecret(record, signIn.path)
-          this.assertNodeServerRequestable(record, input.action)
-        }
-      } finally {
-        record.nodeServer.isAsking = false
-        if (signIn) run.setSignInAwaiting?.(false)
-      }
-      if (signIn) await run.sendRequest(input.key, { secret })
-      else await run.sendRequest(input.key)
-    } else await run.sendRequest(input.key)
+    const next = this.nextNodeServerRequest(record)
+    const { run, configuration, number } = next
+    const secret = await this.askBeforeNodeServerRequest(record, input, next)
+    await run.sendRequest(
+      input.key,
+      ...(secret === undefined ? [] : [{ secret }]),
+    )
     record.nodeServer.sentKey = input.key
     const receipt = {
       operationId: randomUUID(),
       key: input.key,
       runUri: this.uri(record.id),
+      // A run with several requests says which one this key sent.
+      ...(configuration.additionalRequests ? { requestNumber: number } : {}),
     }
     record.action = { signature, receipt }
     record.actions.set(input.key, record.action)
@@ -9301,17 +9464,96 @@ export class StudyService {
   }
 
   /**
-   * Asks the learner, in the editor's native modal, whether to send a state-changing request; the chat AI cannot answer it (TD-6, D6).
+   * Finds the run and the number of the declared request its next `http-request` sends.
+   * Called by {@link StudyService.sendNodeServerRequest}.
+   * @param record - The node-server run.
+   * @returns The run, its declaration and the request's number.
+   * @throws `RUN_NOT_READY` before the run exists.
+   * @example this.nextNodeServerRequest(record).number // => 2 after the first request was sent
+   */
+  private nextNodeServerRequest(
+    record: NodeServerStudyRecord,
+  ): NextNodeServerRequest {
+    const { run, prepared } = record.nodeServer
+    if (!run || !prepared)
+      throw new StudyError(
+        'RUN_NOT_READY',
+        'The server run does not exist yet.',
+      )
+    return {
+      run,
+      configuration: prepared.configuration,
+      number: run.view().nextRequest?.number ?? 1,
+    }
+  }
+
+  /**
+   * Asks the learner what the next request of a run needs ({@link nodeServerQuestionsOf}): the confirmation of the request, or of the whole list before the first one, then the password of the sign-in.
+   * Called by {@link StudyService.sendNodeServerRequest}; the run resource says meanwhile that the editor asks.
+   * @param record - The node-server run.
+   * @param input - The action as the tool received it.
+   * @param next - The run and the request that goes out next.
+   * @returns The typed password; `undefined` for a run without sign-in, and for a later request of one with it.
+   * @throws The refusals of {@link StudyService.confirmNodeServerRequest} and {@link StudyService.askNodeServerSignInSecret}, and those of a run that changed while the learner read.
+   * @example await this.askBeforeNodeServerRequest(record, input, this.nextNodeServerRequest(record)) // => undefined for a GET
+   */
+  private async askBeforeNodeServerRequest(
+    record: NodeServerStudyRecord,
+    input: ActionInput,
+    next: NextNodeServerRequest,
+  ): Promise<string | undefined> {
+    const { run, configuration, number } = next
+    const state = record.nodeServer
+    const questions = nodeServerQuestionsOf(
+      configuration,
+      number,
+      state.hasConfirmedList === true,
+    )
+    // The view reads awaiting-learner while the editor asks.
+    if (questions.password) run.setSignInAwaiting?.(true)
+    state.isAsking = questions.confirm || questions.password
+    try {
+      if (questions.confirm)
+        await this.confirmNodeServerList(record, input, configuration)
+      if (!questions.password || !configuration.signIn) return undefined
+      const secret = await this.askNodeServerSignInSecret(
+        record,
+        configuration.signIn.path,
+      )
+      this.assertNodeServerRequestable(record, input.action)
+      return secret
+    } finally {
+      state.isAsking = false
+      if (questions.password) run.setSignInAwaiting?.(false)
+    }
+  }
+
+  /** Asks for the confirmation, checks that the run still takes a request, and remembers that a list of several was confirmed, so its later requests ask no more. */
+  private async confirmNodeServerList(
+    record: NodeServerStudyRecord,
+    input: ActionInput,
+    configuration: NodeServerConfiguration,
+  ): Promise<void> {
+    await this.confirmNodeServerRequest(record, configuration)
+    // The run can have stopped, failed or been paused while the learner read the modal.
+    this.assertNodeServerRequestable(record, input.action)
+    record.nodeServer.hasConfirmedList =
+      configuration.additionalRequests !== undefined
+  }
+
+  /**
+   * Asks the learner, in the editor's native modal, whether to send a state-changing request, or the whole list of a run with several; the chat AI cannot answer it (TD-6, D6).
    * @param record - The node-server run, whose cancellation closes the question and whose id keeps a modal another run left open from answering it.
-   * @param declaration - The declared request, of which the modal names the method and path; the whole declaration identifies the question.
+   * @param configuration - The run's declaration; the modal names each request's method, path and headers, and all of them identify the question.
    * @throws `PREREQUISITE_MISSING` when the editor has no such modal; `REQUEST_NOT_CONFIRMED` when the learner cancelled, dismissed it, or did not answer within {@link StudyService.confirmationTimeoutMs} (the run stays `ready`; asking again needs the same or a new key).
-   * @example await this.confirmNodeServerRequest(record, { method: 'POST', path: '/api/items' })
+   * @example await this.confirmNodeServerRequest(record, { ...configuration, request: { method: 'POST', path: '/api/items' } })
    */
   private async confirmNodeServerRequest(
     record: StudyRecord,
-    declaration: NodeServerConfiguration['request'],
-    signInPath?: string,
+    configuration: NodeServerConfiguration,
   ): Promise<void> {
+    const { request, additionalRequests, env, signIn } = configuration
+    const contentType = effectiveContentTypeOf(request)
     const confirm = this.environment.confirmStateChangingRequest
     if (!confirm)
       throw new StudyError(
@@ -9327,8 +9569,13 @@ export class StudyService {
         this.environment,
         {
           runId: record.id,
-          ...declaration,
-          ...(signInPath === undefined ? {} : { signInPath }),
+          ...request,
+          ...(contentType === undefined ? {} : { contentType }),
+          ...(additionalRequests
+            ? { requests: [request, ...additionalRequests] }
+            : {}),
+          ...(env === undefined ? {} : { env }),
+          ...(signIn === undefined ? {} : { signInPath: signIn.path }),
         },
         signal,
       )
@@ -9336,13 +9583,11 @@ export class StudyService {
     if (!sent)
       throw new StudyError(
         'REQUEST_NOT_CONFIRMED',
-        signInPath === undefined
-          ? `The learner did not confirm the ${declaration.method} ${declaration.path} request, so nothing was sent. The run stays ready.`
-          : `The learner did not confirm the sign-in with POST ${signInPath} and the ${declaration.method} ${declaration.path} request, so nothing was sent. The run stays ready.`,
+        `The learner did not confirm ${describeUnconfirmedRequests(configuration)}, so nothing was sent. The run stays ready.`,
         undefined,
         undefined,
         undefined,
-        signInPath === undefined ? undefined : { question: 'request' },
+        signIn === undefined ? undefined : { question: 'request' },
       )
   }
 

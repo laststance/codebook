@@ -2348,7 +2348,7 @@ for (const [closedTab, reason] of [
   ],
   [
     'the Application pane’s tab',
-    'The application or source pane is no longer in its Study destination. Focus the existing Study or Application pane, then restore its layout. Opening Repository Wiki does not repair Study.',
+    'The application is closed. Run "Codebook: Open Study Workspace" to open it again.',
   ],
 ] as const)
   test(`when the learner closes ${closedTab} by hand beside a saved study whose layout is confirmed, the Study pane is told in the same turn that the layout is not confirmed, with the reason`, async () => {

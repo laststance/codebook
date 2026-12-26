@@ -135,7 +135,7 @@ test('while an Extension replay goes to its second pause, the figure counts from
   })
 
   // Assert
-  assert.deepEqual(views.nodeHistoryFigures?.states, [
+  assert.deepEqual(views.replayFigures?.states, [
     {
       current: [],
       reached: 2,

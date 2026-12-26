@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { z } from 'zod'
 
 import { StudyError } from '../errors'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { sendDeclaredRequest } from '../utils/sendDeclaredRequest'
 
 import { startFixtureServer } from './utils/startFixtureServer'
@@ -728,3 +729,78 @@ test(
     assert.equal(earlyFinError.code, 'REQUEST_FAILED')
   },
 )
+
+// protects=what a stream shows once a hold on it ends or a value is learned, also when nothing more arrives; fails_when=the text prepared before is shown for good: nothing at all, or a value that is a secret by now; no_claim=when the run learns a value
+test('an open response is prepared again once another part of it may be shown', async (t) => {
+  // Arrange
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/plain' })
+    response.write('welcome guest\n\n')
+  })
+  await new Promise<void>((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve()),
+  )
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const abort = new AbortController()
+  let mask = { revision: 1, show: (_text: string) => '' }
+  const { response, responseSoFar } = sendDeclaredRequest({
+    host: '127.0.0.1',
+    port: address.port,
+    request: { method: 'GET', path: '/' },
+    runId: 'run-1',
+    verifyPeer: acceptPeer,
+    signal: abort.signal,
+    settledPart: (text) => mask.show(text),
+    settledRevision: () => mask.revision,
+  })
+  const ended = response.catch(() => 'aborted')
+  await waitUntil(
+    () => responseSoFar()?.bodyBytes === 15,
+    'the first part of the stream',
+    5_000,
+  )
+  // Act
+  const whileHeld = responseSoFar()?.body
+  mask = {
+    revision: 2,
+    show: (text) => text.replace('guest', '[masked]'),
+  }
+  const onceKnown = responseSoFar()?.body
+  abort.abort(new Error('done'))
+  await ended
+  // Assert
+  assert.equal(whileHeld, ' … at least 15 more bytes (still open)')
+  assert.equal(onceKnown, 'welcome [masked]\n\n … more (still open)')
+})
+
+// protects=a token never stands in the answer that gives it, and goes out in its own header; fails_when=the body is shaped before the run read it, or the header is not sent; no_claim=where the token stands in the body
+test('a body is handed over whole before it is shaped, and a carried token is sent in its header', async (t) => {
+  // Arrange
+  const server = await startFixtureServer(t)
+  const known: string[] = []
+  // Act
+  const { response } = sendDeclaredRequest({
+    host: '127.0.0.1',
+    port: server.port,
+    request: { method: 'GET', path: '/echo' },
+    runId: 'run-1',
+    verifyPeer: acceptPeer,
+    signal: new AbortController().signal,
+    tokenHeaders: { 'x-csrf-token': 'opaque-token-77' },
+    onBody: async (body) => {
+      await Promise.resolve()
+      if (body.toString('utf8').includes('opaque-token-77'))
+        known.push('opaque-token-77')
+    },
+    sanitize: (text) =>
+      known.reduce((masked, value) => masked.replaceAll(value, '•'), text),
+  })
+  const echoed = echoSchema.parse(JSON.parse((await response).body))
+  // Assert
+  assert.equal(echoed.headers['x-csrf-token'], '•')
+})

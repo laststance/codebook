@@ -4234,6 +4234,8 @@ test('the publisher keeps a page’s content apart from every id the shell’s t
   // Assert
   assert.deepEqual(idsOfTheTemplate, [
     'theme-toggle',
+    'codebook-heading-query',
+    'codebook-heading-hits',
     'article-title',
     'qa-form',
     'qa-input',
@@ -8087,15 +8089,14 @@ test('adjacent flow alternatives keep their label panels separate', async () => 
         outputDirectory: join(root, '.codebook/wiki'),
       })
     ).get('index.html')
-    const panels = diagram.edges.map((edge) => {
-      const rect = edgeGroup(html, edge.id).match(
-        /<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/,
-      )
-      return { left: Number(rect[1]), right: Number(rect[1]) + Number(rect[3]) }
-    })
-    // Assert: each operation can be read without the next branch's background covering it.
-    assert.ok(panels[0].right < panels[1].left)
-    assert.ok(panels[1].right < panels[2].left)
+    // Assert: each operation can be read without the next branch's background covering it, whether the branches stand in one row or in several.
+    const boxes = diagramBoxes(html)
+    assert.deepEqual(boxes.labels.map(({ id }) => id).sort(), [
+      'choice-0',
+      'choice-1',
+      'choice-2',
+    ])
+    assert.deepEqual(overlappingBoxes(boxes), [])
     assert.match(
       edgeGroup(html, 'choice-2'),
       /data-from="request" data-to="fourth"/,
@@ -8785,8 +8786,8 @@ test('a published page carries a Content-Security-Policy that lets only the shel
         scripts: page.match(/<script\b/g)?.length,
       },
       {
-        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI='; object-src 'none'; base-uri 'none'\">\n",
-        scriptHash: 'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
+        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'\">\n",
+        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
         scripts: 1,
       },
     )
@@ -8830,8 +8831,8 @@ test('a page rendered from a reader shell with CRLF line endings is written with
       {
         hasCarriageReturn: false,
         policy:
-          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI='; object-src 'none'; base-uri 'none'",
-        scriptHash: 'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
+          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'",
+        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
       },
     )
   } finally {
@@ -24668,6 +24669,7 @@ test('the publisher started through a linked skill folder prints its usage and e
           'output',
           'legacyAdopted',
           'scratch',
+          'planFirst',
         ],
         preparedOutput: output,
       },

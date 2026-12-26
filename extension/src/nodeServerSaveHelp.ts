@@ -14,9 +14,10 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
 }[] = [
   {
     code: CODES.noResponseRequestFailed,
-    meaning: 'The request failed, so there is no response to cite.',
+    meaning:
+      'The request failed, or the sign-in before it, so there is no response to cite.',
     action:
-      'Cite the request-failed entry as the end of the story; start a new run to record a response.',
+      'Cite the request-failed entry, or the failed sign-in entry, as the end of the story; start a new run to record a response.',
   },
   {
     code: CODES.noResponseStopped,
@@ -27,14 +28,23 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
   },
   {
     code: CODES.noResponseExited,
-    meaning: 'The server exited before it answered.',
+    meaning:
+      'The server exited before it answered, or before one of several requests was sent.',
     action:
       'Read the exit in the run resource; start a new run once the server stays up.',
   },
   {
     code: CODES.noResponseRunFailed,
-    meaning: 'The run failed before the server answered.',
+    meaning:
+      'The run failed before the server answered, or before one of several requests was sent.',
     action: 'Read the run resource error; start a new run after the fix.',
+  },
+  {
+    code: CODES.requestNotSent,
+    meaning:
+      'The run was stopped before one of its declared requests was sent.',
+    action:
+      'Send every declared request before codebook_stop, or declare fewer in a new run.',
   },
   {
     code: CODES.stopNotReached,
@@ -95,7 +105,7 @@ export function nodeServerSaveHelp() {
       "A node-server run is saved as a Server replay: the learner's Save learning replay, or you through codebook_explain_node_history, keeps the question, summary and sequence beside the recorded request, output, executed source at each stop, debugger values and response. Replaying it never sends the request or starts the server.",
     requires:
       'codebook_status reports API 1.9 or later (compare the number after the dot as a whole number: 1.10 is later than 1.9). On an older API, tell the learner to update Codebook and do not try to save a server explanation.',
-    stopBudget: `At most ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} stop hits are recorded per request; a hit beyond that is not recorded and the history reads partial (${CODES.captureBudgetExhausted}).`,
+    stopBudget: `At most ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} stop hits are recorded per run, however many requests it declares; a hit beyond that is not recorded and the history reads partial (${CODES.captureBudgetExhausted}).`,
     route: [
       'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
@@ -126,9 +136,9 @@ export function nodeServerSaveHelp() {
     verdicts: {
       saved:
         'The history is sealed: the Learning Library lists it and opens it as a Server replay.',
-      captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
+      captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture, and so is one that was still open (stillOpen). captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
       learningComplete:
-        'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure. Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',
+        'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure; for a run with several requests it cites each one at its response, its failure or its request entry (requestNumber names it). Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',
     },
     codes: NODE_SERVER_SAVE_CODE_HELP,
     example: {

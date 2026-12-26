@@ -13,6 +13,7 @@ import type {
 
 import { cutSealReasonPath } from './cutSealReasonPath'
 import { isPresentableServerStop } from './isPresentableServerStop'
+import { hadItsTurn, readRequestAttempts } from './readRequestAttempts'
 
 /** The codes of the reasons every node run profile shares for stops, snapshots, sources, values, appends, size, capture budget and output; a profile names its own so its history never shows another profile's codes. */
 type NodeRunSharedReasonCodes = Readonly<
@@ -68,6 +69,51 @@ function describeExit(
     : `exit code ${end.exitCode}`
 }
 
+/**
+ * The reasons the declared requests of a history lack their answers: for one request the reason of {@link noResponseReason}, for several one reason per request that was not sent or has no response, naming it.
+ * Called by {@link evaluateNodeServerCapture}. A response that was still open is a recorded answer: a stream has no end to wait for.
+ * @param configuration - The history's declaration.
+ * @param entries - The journal's entries.
+ * @param interrupted - Whether the recording stopped without a seal.
+ * @returns The reasons in the order of the declaration.
+ * @example answerReasons(configuration, entries, false)[0]?.text // => 'Request 2 (GET /): No response was recorded: the request failed with REQUEST_TIMEOUT.'
+ */
+function answerReasons(
+  configuration: NodeServerHistoryHeader['configuration'],
+  entries: readonly NodeServerHistoryEntry[],
+  interrupted: boolean,
+): NodeServerSealReason[] {
+  const { request, additionalRequests } = configuration
+  if (additionalRequests === undefined) {
+    const reason = noResponseReason(entries, interrupted)
+    return reason ? [reason] : []
+  }
+  const attempts = readRequestAttempts(entries)
+  return [request, ...additionalRequests].flatMap((declared, index) => {
+    const number = index + 1
+    const name = `Request ${number} (${declared.method} ${declared.path})`
+    // An entry that names another request says nothing about this one.
+    const own = entries.filter(
+      (entry) =>
+        !('requestNumber' in entry) ||
+        entry.requestNumber === undefined ||
+        entry.requestNumber === number,
+    )
+    if (!hadItsTurn(attempts, number))
+      return [unsentReason({ number, name }, entries)]
+    const reason = noResponseReason(own, interrupted)
+    return reason
+      ? [
+          {
+            ...reason,
+            params: { ...reason.params, request: number },
+            text: `${name}: ${reason.text}`,
+          },
+        ]
+      : []
+  })
+}
+
 /** The "No response was recorded" reason of a history with no terminal entry, or the request-failure one. */
 function noResponseReason(
   entries: readonly NodeServerHistoryEntry[],
@@ -82,43 +128,108 @@ function noResponseReason(
       text: `No response was recorded: the request failed with ${failed.code}.`,
     }
   // A failed sign-in is the request's terminal entry: the declared request was never sent.
-  const signInFailed = entries.find(
-    (entry) => entry.type === 'sign-in' && entry.outcome === 'failed',
-  )
-  if (signInFailed?.type === 'sign-in')
+  const signIn = failedSignInOf(entries)
+  if (signIn)
     return {
       code: CODES.noResponseRequestFailed,
-      params: { code: signInFailed.code ?? 'SIGN_IN_FAILED' },
-      text: `No response was recorded: the sign-in failed with ${signInFailed.code ?? 'SIGN_IN_FAILED'}, so the request was not sent.`,
+      params: { code: signIn.code },
+      text: `No response was recorded: the sign-in failed with ${signIn.code}, so the request was not sent.`,
     }
-  const end = entries.find((entry) => entry.type === 'end')
-  if (!end)
-    // An interrupted history ended with no answer and no `end`; a history whose append failed says why in the append reason instead.
-    return interrupted
-      ? {
-          code: CODES.noResponseStopped,
-          params: { interrupted: 'true' },
-          text: 'No response was recorded: the recording ended before the server answered.',
-        }
-      : undefined
-  if (end.reason === 'stopped')
+  const earlyEnd = describeEarlyEnd(entries)
+  if (earlyEnd)
+    return {
+      code: earlyEnd.code,
+      params: earlyEnd.params,
+      text: `No response was recorded: ${earlyEnd.words}${earlyEnd.code === CODES.noResponseExited ? ' before it answered' : ''}.`,
+    }
+  if (entries.some((entry) => entry.type === 'end'))
     return {
       code: CODES.noResponseStopped,
       params: {},
       text: 'No response was recorded: the run was stopped before the server answered.',
     }
+  // An interrupted history ended with no answer and no `end`; a history whose append failed says why in the append reason instead.
+  return interrupted
+    ? {
+        code: CODES.noResponseStopped,
+        params: { interrupted: 'true' },
+        text: 'No response was recorded: the recording ended before the server answered.',
+      }
+    : undefined
+}
+
+/**
+ * Says why a server run ended by itself: its server exited, or the run failed.
+ *
+ * Why it exists: a request without an answer, and one that was never sent, are explained by that end, in the seal's reasons and in the replay's status line. Called by {@link evaluateNodeServerCapture} and {@link buildServerReplayModel}.
+ * @param entries - The journal's entries.
+ * @returns The reason's code, its parameters and its words; `undefined` for a run that was stopped, or whose recording has no end.
+ * @example describeEarlyEnd(entries)?.words // => 'the server exited (exit code 1)'
+ */
+export function describeEarlyEnd(
+  entries: readonly NodeServerHistoryEntry[],
+):
+  | (Pick<NodeServerSealReason, 'code' | 'params'> & { words: string })
+  | undefined {
+  const end = entries.find((entry) => entry.type === 'end')
+  if (!end || end.reason === 'stopped') return undefined
   if (end.reason === 'closed')
     return {
       code: CODES.noResponseExited,
       params: { exit: describeExit(end) },
-      text: `No response was recorded: the server exited (${describeExit(end)}) before it answered.`,
+      words: `the server exited (${describeExit(end)})`,
     }
   const failure = end.code ?? 'an unknown failure'
   return {
     code: CODES.noResponseRunFailed,
     params: { code: failure },
-    text: `No response was recorded: the run failed with ${failure}.`,
+    words: `the run failed with ${failure}`,
   }
+}
+
+/** Finds the failed sign-in of a history, after which no request of the run is sent. */
+function failedSignInOf(
+  entries: readonly NodeServerHistoryEntry[],
+): { code: string } | undefined {
+  const failed = entries.find(
+    (entry) => entry.type === 'sign-in' && entry.outcome === 'failed',
+  )
+  return failed?.type === 'sign-in'
+    ? { code: failed.code ?? 'SIGN_IN_FAILED' }
+    : undefined
+}
+
+/**
+ * The reason a declared request of several was never sent: the sign-in before it failed, the server or the run ended first, or the run was stopped.
+ * Called by {@link answerReasons}.
+ * @param request - The request's number and its name in the reason.
+ * @param entries - The journal's entries.
+ * @returns The reason, by the code whose advice fits.
+ * @example unsentReason({ number: 2, name: 'Request 2 (GET /)' }, entries).text // => 'Request 2 (GET /) was not sent: the server exited (exit code 1) first.'
+ */
+function unsentReason(
+  request: { number: number; name: string },
+  entries: readonly NodeServerHistoryEntry[],
+): NodeServerSealReason {
+  const signIn = failedSignInOf(entries)
+  if (signIn)
+    return {
+      code: CODES.noResponseRequestFailed,
+      params: { code: signIn.code, request: request.number },
+      text: `${request.name} was not sent: the sign-in failed with ${signIn.code}.`,
+    }
+  const earlyEnd = describeEarlyEnd(entries)
+  return earlyEnd
+    ? {
+        code: earlyEnd.code,
+        params: { ...earlyEnd.params, request: request.number },
+        text: `${request.name} was not sent: ${earlyEnd.words} first.`,
+      }
+    : {
+        code: CODES.requestNotSent,
+        params: { request: request.number },
+        text: `${request.name} was not sent.`,
+      }
 }
 
 /**
@@ -245,11 +356,13 @@ export function evaluateNodeServerCapture(
   facts: NodeServerCaptureFacts = {},
 ): NodeServerSealReason[] {
   const reasons: NodeServerSealReason[] = []
-  const noResponse = noResponseReason(
-    entries,
-    facts.interrupted === true && !facts.appendFailure,
+  reasons.push(
+    ...answerReasons(
+      header.configuration,
+      entries,
+      facts.interrupted === true && !facts.appendFailure,
+    ),
   )
-  if (noResponse) reasons.push(noResponse)
   const stops = entries.filter((entry) => entry.type === 'stop')
   reasons.push(
     ...unreachedStopReasons(header, stops, stopNotReachedReason),

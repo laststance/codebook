@@ -82,7 +82,12 @@ test('the body cut note appears only for a read cut or a body cut at the shown b
     response: { status: 200, body: '{"token":"[REDACTED]"}', bodyBytes: 100 },
   })
   const readCut = await modelOf(context, {
-    response: { status: 200, body: '{"id":7}', bodyBytes: 9000, readCut: true },
+    response: {
+      status: 200,
+      body: '{"id":7}',
+      bodyBytes: 1_048_576,
+      readCut: true,
+    },
   })
   const shownBody = `${'a'.repeat(8192)} … 808 more bytes`
   const bounded = await modelOf(context, {

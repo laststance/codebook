@@ -116,7 +116,8 @@ async function wikiOf(
         pageIndex === 0
           ? Object.keys(files).map((path) => ({ path, line: 1 }))
           : [{ path: 'f0.ts', line: 1 }],
-      outline: [{ id: 'flow', label: 'Flow' }],
+      // Its own title, because an entry that stands on three pages is refused as a frame.
+      outline: [{ id: 'flow', label: `Page ${pageIndex}` }],
       ...(diagrams.length ? { diagrams } : {}),
     }
   })
@@ -233,6 +234,63 @@ test('a 12-file Wiki with two pages that draw nothing is refused naming these pa
   })
 })
 
+// Value: protects=the owner of a Wiki from before the figures, who asks for one more figure and "leave the other pages as they are"; fails_when=the update is refused for a page it did not write, a stub or a page without a figure, or a page it adds without one is rendered; why_new=seen natively in VS Code's Claude Code extension with 11 such pages; seam=none; no_claim=how long the whole Wiki is
+test('an update is not asked for figures or text on the pages it leaves, and is asked for a figure on the page it adds', async () => {
+  await inProject(async (root) => {
+    // Arrange: two published pages draw nothing, and one of them is a stub.
+    const shape = { fileCount: 12, childCount: 3, diagramCounts: [1, 0, 1, 0] }
+    const published = await wikiOf(root, {
+      ...shape,
+      pageTexts: [2500, 2500, 1500, 900],
+    })
+    await mkdir(join(root, '.codebook/wiki'), { recursive: true })
+    await writeFile(
+      join(root, '.codebook/wiki/codebook-wiki.json'),
+      JSON.stringify(published),
+    )
+    const update = (pages) => ({
+      ...published,
+      generated: { ...published.generated, at: '2026-11-12' },
+      pages,
+    })
+    const [index, touched, ...left] = published.pages
+    const longer = {
+      ...touched,
+      contentHtml: `${touched.contentHtml}<p>One more fact about it.</p>`,
+    }
+    const added = {
+      ...touched,
+      path: 'added.html',
+      title: 'Added',
+      contentHtml: `<p id="flow">zz ${'y'.repeat(1500)}</p>`,
+      outline: [{ id: 'flow', label: 'Added' }],
+    }
+
+    // Act
+    const outcomes = {
+      touched: await outcomeOf(update([index, longer, ...left]), root),
+      added: await outcomeOf(update([index, touched, ...left, added]), root),
+      copied: await outcomeOf(
+        update([index, touched, ...left, { ...touched, path: 'copy.html' }]),
+        root,
+      ),
+      moved: await outcomeOf(
+        update([index, { ...touched, path: 'moved.html' }, ...left]),
+        root,
+      ),
+    }
+
+    // Assert
+    assert.equal(outcomes.touched, 'rendered')
+    assert.equal(outcomes.moved, 'rendered')
+    assert.match(outcomes.copied, /^1 page has no figure .*, on copy\.html\.$/)
+    assert.match(
+      outcomes.added,
+      /^1 page has no figure but every page needs at least one: .*, on added\.html\.$/,
+    )
+  })
+})
+
 // Value: protects=the chat that has to add figures to many pages and reads one sentence instead of a list of thirty; fails_when=the refusal names more than ten of twelve bare pages, or hides that there are more; why_new=Cycle 0198; seam=none (the real renderer); no_claim=none
 test('the refusal names ten of twelve pages without a figure and says that two more need one', async () => {
   await inProject(async (root) => {
@@ -272,7 +330,7 @@ test('a 12-file Wiki with 3,600 characters of explanation is refused with the ex
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 3600 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (1200 characters), page-1.html (1200 characters), page-2.html (1200 characters).',
+      "The Wiki has 3600 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (1200 characters), page-1.html (1200 characters), page-2.html (1200 characters).",
     )
   })
 })
@@ -316,7 +374,7 @@ test('a 12-file Wiki failing every depth rule is refused with one sentence for e
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. 2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).',
+      "The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. 2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).",
     )
   })
 })
@@ -488,7 +546,7 @@ test('a 500-file Wiki with 59,999 characters of explanation is refused and the r
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 59999 characters of explanation (CJK characters counted twice) but needs at least 60000 for 500 explained code files: write longer explanations, starting with the thinnest pages: index.html (1499 characters), page-1.html (1500 characters), page-10.html (1500 characters), page-11.html (1500 characters), page-12.html (1500 characters), page-13.html (1500 characters), page-14.html (1500 characters), page-15.html (1500 characters), page-16.html (1500 characters), page-17.html (1500 characters).',
+      "The Wiki has 59999 characters of explanation (CJK characters counted twice) but needs at least 60000 for 500 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (1499 characters), page-1.html (1500 characters), page-10.html (1500 characters), page-11.html (1500 characters), page-12.html (1500 characters), page-13.html (1500 characters), page-14.html (1500 characters), page-15.html (1500 characters), page-16.html (1500 characters), page-17.html (1500 characters).",
     )
   })
 })
@@ -517,7 +575,7 @@ test('a Japanese 12-file Wiki of 750 characters per page is rendered while 750 A
     assert.equal(japaneseOutcome, 'rendered')
     assert.equal(
       asciiOutcome,
-      'The Wiki has 3000 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (750 characters), page-1.html (750 characters), page-2.html (750 characters), page-3.html (750 characters). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (750 characters), page-1.html (750 characters), page-2.html (750 characters), page-3.html (750 characters).',
+      "The Wiki has 3000 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (750 characters), page-1.html (750 characters), page-2.html (750 characters), page-3.html (750 characters). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (750 characters), page-1.html (750 characters), page-2.html (750 characters), page-3.html (750 characters).",
     )
   })
 })
@@ -955,7 +1013,7 @@ test('a Wiki padded with one sentence template per file is refused, naming the r
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 1618 characters of explanation (CJK characters counted twice; not counted: 4612 in repeated sentences) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: page-1.html (300 characters; not counted: 1254 in repeated sentences), page-2.html (300 characters; not counted: 1254 in repeated sentences), page-3.html (300 characters; not counted: 1268 in repeated sentences), index.html (718 characters; not counted: 836 in repeated sentences). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen page-1.html (300 characters; not counted: 1254 in repeated sentences), page-2.html (300 characters; not counted: 1254 in repeated sentences), page-3.html (300 characters; not counted: 1268 in repeated sentences), index.html (718 characters; not counted: 836 in repeated sentences).',
+      "The Wiki has 1618 characters of explanation (CJK characters counted twice; not counted: 4612 in repeated sentences) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: page-1.html (300 characters; not counted: 1254 in repeated sentences), page-2.html (300 characters; not counted: 1254 in repeated sentences), page-3.html (300 characters; not counted: 1268 in repeated sentences), index.html (718 characters; not counted: 836 in repeated sentences). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen page-1.html (300 characters; not counted: 1254 in repeated sentences), page-2.html (300 characters; not counted: 1254 in repeated sentences), page-3.html (300 characters; not counted: 1268 in repeated sentences), index.html (718 characters; not counted: 836 in repeated sentences).",
     )
   })
 })
@@ -981,7 +1039,7 @@ test('a Wiki padded with lists of names is refused, naming the listed characters
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 1200 characters of explanation (CJK characters counted twice; not counted: 5904 in lists of names) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (300 characters; not counted: 1476 in lists of names), page-1.html (300 characters; not counted: 1476 in lists of names), page-2.html (300 characters; not counted: 1476 in lists of names), page-3.html (300 characters; not counted: 1476 in lists of names). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (300 characters; not counted: 1476 in lists of names), page-1.html (300 characters; not counted: 1476 in lists of names), page-2.html (300 characters; not counted: 1476 in lists of names), page-3.html (300 characters; not counted: 1476 in lists of names).',
+      "The Wiki has 1200 characters of explanation (CJK characters counted twice; not counted: 5904 in lists of names) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (300 characters; not counted: 1476 in lists of names), page-1.html (300 characters; not counted: 1476 in lists of names), page-2.html (300 characters; not counted: 1476 in lists of names), page-3.html (300 characters; not counted: 1476 in lists of names). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (300 characters; not counted: 1476 in lists of names), page-1.html (300 characters; not counted: 1476 in lists of names), page-2.html (300 characters; not counted: 1476 in lists of names), page-3.html (300 characters; not counted: 1476 in lists of names).",
     )
   })
 })
@@ -1028,7 +1086,7 @@ test('a Wiki padded with docstrings copied from its cited sources is refused, na
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 1200 characters of explanation (CJK characters counted twice; not counted: 5460 copied from cited sources) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (300 characters; not counted: 1365 copied from cited sources), page-1.html (300 characters; not counted: 1365 copied from cited sources), page-2.html (300 characters; not counted: 1365 copied from cited sources), page-3.html (300 characters; not counted: 1365 copied from cited sources). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (300 characters; not counted: 1365 copied from cited sources), page-1.html (300 characters; not counted: 1365 copied from cited sources), page-2.html (300 characters; not counted: 1365 copied from cited sources), page-3.html (300 characters; not counted: 1365 copied from cited sources).',
+      "The Wiki has 1200 characters of explanation (CJK characters counted twice; not counted: 5460 copied from cited sources) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: index.html (300 characters; not counted: 1365 copied from cited sources), page-1.html (300 characters; not counted: 1365 copied from cited sources), page-2.html (300 characters; not counted: 1365 copied from cited sources), page-3.html (300 characters; not counted: 1365 copied from cited sources). 4 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (300 characters; not counted: 1365 copied from cited sources), page-1.html (300 characters; not counted: 1365 copied from cited sources), page-2.html (300 characters; not counted: 1365 copied from cited sources), page-3.html (300 characters; not counted: 1365 copied from cited sources).",
     )
   })
 })
@@ -1067,7 +1125,7 @@ test('a sentence used on two pages counts on both, and on three pages counts onl
       [twiceOutcome, thriceOutcome],
       [
         'rendered',
-        'The Wiki has 4668 characters of explanation (CJK characters counted twice; not counted: 132 in repeated sentences) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: page-1.html (1134 characters; not counted: 66 in repeated sentences), page-2.html (1134 characters; not counted: 66 in repeated sentences), index.html (1200 characters), page-3.html (1200 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen page-1.html (1134 characters; not counted: 66 in repeated sentences), page-2.html (1134 characters; not counted: 66 in repeated sentences).',
+        "The Wiki has 4668 characters of explanation (CJK characters counted twice; not counted: 132 in repeated sentences) but needs at least 4800 for 12 explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: page-1.html (1134 characters; not counted: 66 in repeated sentences), page-2.html (1134 characters; not counted: 66 in repeated sentences), index.html (1200 characters), page-3.html (1200 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen page-1.html (1134 characters; not counted: 66 in repeated sentences), page-2.html (1134 characters; not counted: 66 in repeated sentences).",
       ],
     )
   })

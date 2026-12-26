@@ -170,7 +170,7 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - Architecture, concurrency, storage, meaningful code → `/plan-eng-review` after UX/API amendments (its review sections alone, without `/autoplan` chain); `/spec`'s own review (interrogation, Codex quality gate) stays for what it covers.
 - Combined review on owner request → `/autoplan` (CEO → conditional Design → conditional DX → Eng).
 - Unexplained failure → bounded experiment recorded in cycle Issue (question, separating observation, budget).
-- Working browser/webview flow → `/qa` or `/qa-only` (observed behavior, fixes).
+- Working browser/webview flow → test it yourself, no skill: run it, use it as a learner would, report what you saw, fix what fails.
 - Implemented UI → `/design-review` (real visual and interaction evidence).
 - Ready diff → `/review` (revision-bound findings, coverage limits).
 - Releasable PR → `/gstack-ship` (actual commit, PR, checks), then `/coderabbit-resolver` on the opened PR.
@@ -251,7 +251,7 @@ No decision log; delivery chain and ship limit: [Delivery](#delivery).
   - `/Users/ryotamurakami` paths = Mac.
   - Native check on another host freezes own procedure and identities in Issue, reports what it couldn't run.
   - Evidence depending on Mac's private `artifacts/`, Space, QA profiles or local branches never carries over by assumption.
-- **Final acceptance:** twenty-two fixed projects in two ordered stages per [protocol](PRODUCT_GOAL.md#final-acceptance-protocol): Stage 1, then one independent junior-developer Stage 2 evaluator per project, one more per sample host and one for Swift and Bash, each PASS with confidence ≥9/10, no consecutive-pass counter; ten-reviewer, random-pool, consecutive-pass gates retired. Completion also needs owner acceptance.
+- **Final acceptance:** twenty-five fixed projects in two ordered stages per [protocol](PRODUCT_GOAL.md#final-acceptance-protocol): Stage 1, then one independent junior-developer Stage 2 evaluator per project, one more per sample host and one for Swift and Bash, each PASS with confidence ≥9/10, no consecutive-pass counter; ten-reviewer, random-pool, consecutive-pass gates retired. Completion also needs owner acceptance.
 
 ## Authority and completion
 

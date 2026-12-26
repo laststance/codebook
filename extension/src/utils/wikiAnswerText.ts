@@ -22,14 +22,19 @@ type QuotedLines = {
   selectedLines: readonly number[]
 }
 
-/** The lines a mark names: one, or a range, of one excerpt; more after commas. Anything else in double brackets (`[[ -n "$x" ]]`) is text of the answer. */
+/** The lines a mark names: one, or a range, of one excerpt; more after commas, also when a model keeps the brackets of each (`[[S1:21],[S1:30]]`, `[[S1:21][S1:30]]`) or closes the mark with one bracket. Anything else in double brackets (`[[ -n "$x" ]]`) is text of the answer. */
 const MARK_LINES = 'S\\d+:\\d+(?:[-–]\\d+)?'
+const MARK_SEPARATOR =
+  '(?:(?:[ \\t]*\\])?[ \\t]*[,;][ \\t]*(?:\\[[ \\t]*)?|\\][ \\t]*\\[[ \\t]*)'
+/** What parts the places inside a mark, as {@link MARK_SEPARATOR} lets them stand there. */
+const PLACE_BREAK = /[,;]|\][ \t]*\[/
 const MARKS = new RegExp(
-  `[ \\t]?\\[\\[[ \\t]*(${MARK_LINES}(?:[ \\t]*[,;][ \\t]*(?:S\\d+:)?\\d+(?:[-–]\\d+)?)*)[ \\t]*\\]\\]`,
+  `[ \\t]?\\[\\[[ \\t]*(${MARK_LINES}(?:${MARK_SEPARATOR}(?:S\\d+:)?\\d+(?:[-–]\\d+)?)*)[ \\t]*\\]{1,2}`,
   'g',
 )
 /** The start of a mark at the end of a text that is still being written. */
-const HALF_MARK = /[ \t]?\[(?:\[[ \t]*(?:S(?:\d+(?::[\d \t,;:S–-]*)?)?)?\]?)?$/
+const HALF_MARK =
+  /[ \t]?\[(?:\[[ \t]*(?:S(?:\d+(?::[\d \t,;:S–[\]-]*)?)?)?\]?)?$/
 /** A checked mark in an answer, as {@link readWikiAnswer} leaves it. */
 export const CHECKED_MARK = /\[\[(S\d+:\d+(?:-\d+)?)\]\]/g
 /** The start of a reply in the JSON form of earlier builds, alone or in a fence. */
@@ -73,7 +78,7 @@ function linesOfMark(
   mark: string,
 ): { id: number; first: number; last: number }[] {
   let id = 0
-  return mark.split(/[,;]/).map((part) => {
+  return mark.split(PLACE_BREAK).map((part) => {
     const [, source, first, last] =
       /(?:S(\d+):)?(\d+)(?:[-–](\d+))?/.exec(part) ?? []
     // A part without an excerpt goes on with the one before.
@@ -164,7 +169,10 @@ export function readWikiAnswer(
     !isComplete &&
     (HALF_JSON_REPLY.test(reply) || jsonObjectOf(reply) !== undefined)
   if (isHeldBack) return { text: '', citations: {}, droppedMarks: 0 }
-  const written = isComplete ? reply : reply.replace(HALF_MARK, '')
+  const written = isComplete
+    ? reply
+    : // A mark that has both its closing brackets is whole.
+      reply.replace(HALF_MARK, (half) => (half.endsWith(']]') ? half : ''))
   const citations: CitationsByMark = {}
   let droppedMarks = 0
   const pieces: string[] = []

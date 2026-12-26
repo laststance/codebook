@@ -14,6 +14,7 @@ export function nodeServerConfigurationOf(
     path: '/api/healthz',
   },
   signIn?: NodeServerConfiguration['signIn'],
+  extras: Pick<NodeServerConfiguration, 'additionalRequests' | 'env'> = {},
 ) {
   const base = harness.configuration
   return {
@@ -24,6 +25,7 @@ export function nodeServerConfigurationOf(
     port: 4100,
     request,
     ...(signIn ? { signIn } : {}),
+    ...extras,
     source: base.source,
     inspections: base.inspections.slice(0, 1),
     additionalStops: [
@@ -44,6 +46,8 @@ type FakeNodeServerRunOptions = {
   confirm?: StudyEnvironment['confirmStateChangingRequest']
   /** The run's optional sign-in declaration. */
   signIn?: NodeServerConfiguration['signIn']
+  /** The requests after the first one, and the declared variables. */
+  extras?: Pick<NodeServerConfiguration, 'additionalRequests' | 'env'>
   /** Answers the editor's masked password box. */
   ask?: StudyEnvironment['askLearnerSecret']
   /** Holds the run's `prepare()` until the test releases `run.prepareGate`. */
@@ -84,6 +88,7 @@ export async function startFakeNodeServerRun(
       harness,
       options.request,
       options.signIn,
+      options.extras,
     ),
   })
   const record: StudyRecord = service.record(receipt)

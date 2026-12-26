@@ -93,12 +93,15 @@ export class FakeNodeServerRuntime implements NodeServerRuntime {
     this.calls.push(`sendRequest:${key}`)
     this.lastSecret = options?.secret
     if (this.current.heldPause) throw new StudyError('LEARNER_PAUSED', 'held')
-    if (this.current.request)
+    // A test gives a run with several requests its `nextRequest`; the send takes it.
+    const { nextRequest } = this.current
+    if (this.current.request && !nextRequest)
       throw new StudyError('REQUEST_ALREADY_SENT', 'sent')
-    if (this.current.state !== 'ready')
+    if (this.current.state !== 'ready' && !nextRequest)
       throw new StudyError('RUN_NOT_READY', 'not ready')
     this.change({
       state: 'request-in-flight',
+      nextRequest: undefined,
       request: {
         key,
         method: 'GET',

@@ -23,6 +23,7 @@ import {
   evaluateNodeServerCapture,
 } from './utils/evaluateNodeServerCapture'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
+import { headerFormatNamesRequests } from './utils/nodeServerHistoryHeaderFormat'
 import { acceptNodeServerEntry } from './utils/nodeServerJournalRules'
 
 /** What differs between the node-server writer's rules and the node-script writer's. */
@@ -56,6 +57,9 @@ export type NodeServerWriterStop = NodeRunWriterStop
  * @example const writer = await servers.start(header); await writer.appendRequest({ … }); await writer.seal({ reason: 'stopped', elapsedMs: 900 })
  */
 export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHistoryTypes> {
+  /** Whether the journal names the request of every request, answer and stop entry; read by {@link NodeServerHistorySinkImpl}. */
+  readonly namesRequests: boolean
+
   constructor(
     directory: string,
     header: NodeServerHistoryHeader,
@@ -68,6 +72,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
       onClosed,
       new NodeRunWriterRules(header, describeCause, NODE_SERVER_RULE_PROFILE),
     )
+    this.namesRequests = headerFormatNamesRequests(header.formatVersion)
   }
 
   /**
@@ -88,12 +93,14 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
 
   /**
    * Records that Codebook opens a send attempt; the path is stored with the values of secret-named query parameters and of `code` masked ({@link maskSecretQueryValues}).
-   * @param attempt - The attempt's number, counted from 1.
+   * @param input - The time, the attempt's number counted from 1, the declared request it sends and what it takes from earlier answers (`requestNumber` and `carried`, only in a journal that names requests) and the request line.
    * @example await writer.appendRequest({ elapsedMs: 40, attempt: 1, method: 'POST', path: '/api/x?token=abc', bodyBytes: 12 })
    */
   appendRequest(input: {
     elapsedMs: number
     attempt: number
+    requestNumber?: number
+    carried?: ('cookies' | 'token')[]
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     path: string
     bodyBytes: number
@@ -150,6 +157,13 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
     return this.appendEntry({ type: 'request-sent', ...input })
   }
 
+  /** Records that a request's status and headers arrived, in a journal that names requests; its body may follow for as long as the server likes. @example await writer.appendResponseStarted({ elapsedMs: 60, requestNumber: 1, status: 200, contentType: 'text/event-stream' }) */
+  appendResponseStarted(
+    input: Omit<EntryInputOf<'response-started'>, 'type'>,
+  ): Promise<void> {
+    return this.appendEntry({ type: 'response-started', ...input })
+  }
+
   /** Records the response the run shows: its status, content type, the shown body, its size, whether the read was cut, the redirect (with the values of secret query parameters and of `code` masked, {@link maskSecretQueryValues}) and the request's duration. @example await writer.appendResponse({ elapsedMs: 90, status: 200, contentType: 'application/json', body: '{}', bodyBytes: 2, readCut: false, location: null, requestDurationMs: 50 }) */
   appendResponse(
     input: EntryInputOf<'response'> extends infer Entry
@@ -173,6 +187,7 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
   /** Records that the request failed, with its code and a message that already passed the run's redaction. @example await writer.appendRequestFailed({ elapsedMs: 95, code: 'REQUEST_TIMEOUT', message: 'No answer.' }) */
   appendRequestFailed(input: {
     elapsedMs: number
+    requestNumber?: number
     code: string
     message: string
   }): Promise<void> {

@@ -3,13 +3,21 @@ import { basename } from 'node:path'
 import {
   CLAUDE_BRIDGE_CONNECT_TIMEOUT_MS,
   CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
+  IDLE_WINDOW_LOOK_INTERVAL_MS,
 } from './constants'
 import { runCursorMcpBridge } from './cursorMcpBridge'
 import {
+  lookForWindow,
   selectDevinDescriptor,
   type DevinSelectOptions,
+  type MatchedSelection,
 } from './devinMcpBridge'
 import type { LostWindowWords } from './utils/lostWindowToolResult'
+import {
+  announceServer,
+  idleWindowSentence,
+  serveIdleWindow,
+} from './utils/serveIdleWindow'
 
 /**
  * The three refusal lines of this bridge, which the editor whose entry starts it words for its own learner and agent: what failed, that nothing ran where it says so, and the next step.
@@ -20,6 +28,8 @@ export interface BridgeWords {
   windowUnknown: string
   /** No live Codebook instance of the window answered in time; takes the project folder. */
   notRunning: (projectDir: string) => string
+  /** The window marked itself as one where AI chat is not set up for its folder; takes that folder. The chat reads it as the answer of every call until the setup stands ({@link serveIdleWindow}). Left out for a session no window owns, whose bridge ends with {@link notRunning}. */
+  notSetUp?: (workspaceDir: string) => string
   /** The instance was found but the connection failed; fixed on purpose, because a descriptor error can carry a credential. */
   connectFailed: string
   /** The sentences the agent reads once the window behind an established connection is gone; takes the window's folder and words only its last segment. Left out, the agent gets the transport's own failure, as the Claude Code extension's does. */
@@ -53,6 +63,8 @@ export const CLAUDE_BRIDGE_WORDS: BridgeWords = {
   windowUnknown: CLAUDE_WINDOW_UNKNOWN_SENTENCE,
   notRunning: (projectDir) =>
     `Codebook is not running for ${projectDir} in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.`,
+  notSetUp: (workspaceDir) =>
+    `Codebook is not connected in this VS Code window: AI chat is not set up for ${folderNameOf(workspaceDir)}.`,
   connectFailed: CLAUDE_CONNECT_FAILED_SENTENCE,
 }
 
@@ -73,6 +85,8 @@ export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
     'Codebook cannot tell which Antigravity window started this server: the editor process that owns it was not found; nothing ran. Codebook supports Antigravity on macOS and Linux.',
   notRunning: (projectDir) =>
     `Codebook is not running for ${folderNameOf(projectDir)} in this Antigravity window; nothing ran. Open this folder in Antigravity with Codebook enabled, run Codebook: Set Up AI Chat, then reload the window and ask again.`,
+  notSetUp: (workspaceDir) =>
+    `Codebook is not connected in this Antigravity window: AI chat is not set up for ${folderNameOf(workspaceDir)}.`,
   connectFailed:
     'Codebook Antigravity bridge could not connect; nothing ran. Run Codebook: Set Up AI Chat in this Antigravity window, reload the window, then ask again.',
   // Unlike the three lines above, these reach the agent: a tool call answers with them as an error result once the window behind a standing connection is gone (Issue 412).
@@ -93,6 +107,55 @@ export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
 }
 
 /**
+ * Finds the instance of the session's window for {@link runClaudeMcpBridge}. While the window has no setup for the folder, the chat is answered here ({@link serveIdleWindow}) until its server is there.
+ * @param agentDir - The folder holding the descriptors and the marks.
+ * @param projectDir - The project folder of the session.
+ * @param hostPid - The extension host process id of the window.
+ * @param options - The bridge's options; `timeoutMs` bounds the wait of a window that has no mark.
+ * @param words - The editor's sentences; without `notSetUp` a marked window counts as one that is not running.
+ * @returns
+ * - The instance, and `wasIdle` when the chat was answered here first, so it holds a tool list that is out of date
+ * - `closed` when the editor closed the bridge while it answered
+ * - `undefined` when no instance appeared in time
+ * @example await findWindow('/private/agent', '/repo', 4711, {}, CLAUDE_BRIDGE_WORDS)
+ */
+async function findWindow(
+  agentDir: string,
+  projectDir: string,
+  hostPid: number,
+  options: DevinSelectOptions,
+  words: BridgeWords,
+): Promise<
+  { selection: MatchedSelection; wasIdle: boolean } | 'closed' | undefined
+> {
+  const found = await lookForWindow(agentDir, projectDir, hostPid, {
+    ...options,
+    timeoutMs: options.timeoutMs ?? CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
+  })
+  if (found !== 'idle') return found && { selection: found, wasIdle: false }
+  if (!words.notSetUp) return undefined
+  const selection = await serveIdleWindow(
+    idleWindowSentence(words.notSetUp(projectDir)),
+    (signal) =>
+      selectDevinDescriptor(agentDir, projectDir, hostPid, {
+        ...options,
+        timeoutMs: Infinity,
+        intervalMs: options.intervalMs ?? IDLE_WINDOW_LOOK_INTERVAL_MS,
+        signal,
+      }),
+  )
+  return selection ? { selection, wasIdle: true } : 'closed'
+}
+
+/** Words the line {@link runClaudeMcpBridge} writes to the editor's log once it serves: the Claude Code line names the full path as it always did, the Antigravity words shorten it. @example servedLine(CLAUDE_BRIDGE_WORDS, selection) // => 'Codebook bridge: instance 1111…, workspace /repo\n' */
+function servedLine(
+  { workspaceLabel }: BridgeWords,
+  { instanceId, workspace }: MatchedSelection,
+): string {
+  return `Codebook bridge: instance ${instanceId}, workspace ${workspaceLabel?.(workspace) ?? workspace}\n`
+}
+
+/**
  * Connects one Claude Code session's stdio MCP server to the Codebook instance of the VS Code window that started it.
  * The entry `claude mcp add --scope user codebook` runs for every Claude Code session of the user, so each bridge names its own window by two facts: the project folder Claude Code exports (`CLAUDE_PROJECT_DIR`) and the extension host process that owns the session, which is the `pid` of exactly one window's connection descriptor.
  * Called by the bridge entry; reuses the descriptor selection and the stdio-to-HTTP bridge that the Devin Desktop and Cursor routes already run.
@@ -102,7 +165,7 @@ export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
  * @param options - The selection options; `timeoutMs` bounds the wait for a live descriptor, `onClosed` runs once the bridge's cleanup completed after its stdio closed.
  * @param words - The refusal lines of the editor the entry serves, and its lost-window sentences when it has them (Antigravity's); the Claude Code extension's when left out.
  * @returns
- * - `undefined` once the bridge connected and serves, or ended during its first handshake because Claude Code closed it
+ * - `undefined` once the bridge connected and serves, or ended because Claude Code closed it during its first handshake or while the window had no setup
  * - A one-line refusal for the learner, without a descriptor's contents, when no live instance of the window answered or the connection failed
  * @example await runClaudeMcpBridge('/private/agent', '/repo', 4711) // => undefined
  */
@@ -113,12 +176,14 @@ export async function runClaudeMcpBridge(
   options: DevinSelectOptions = {},
   words: BridgeWords = CLAUDE_BRIDGE_WORDS,
 ): Promise<string | undefined> {
-  const selection = await selectDevinDescriptor(agentDir, projectDir, hostPid, {
-    ...options,
-    timeoutMs: options.timeoutMs ?? CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
-  })
+  const found = await findWindow(agentDir, projectDir, hostPid, options, words)
+  if (found === 'closed') {
+    options.onClosed?.()
+    return undefined
+  }
   // No live descriptor of this window in time: one fixed recovery line.
-  if (!selection) return words.notRunning(projectDir)
+  if (!found) return words.notRunning(projectDir)
+  const { selection, wasIdle } = found
   try {
     const served = await runCursorMcpBridge(
       selection.descriptorPath,
@@ -139,12 +204,8 @@ export async function runClaudeMcpBridge(
     )
     // Claude Code ended the bridge during the first handshake; `onClosed` already ran.
     if (served === 'stopped') return undefined
-    // The Claude Code line names the full path as it always did; the Antigravity words shorten it.
-    const workspaceLabel =
-      words.workspaceLabel?.(selection.workspace) ?? selection.workspace
-    process.stderr.write(
-      `Codebook bridge: instance ${selection.instanceId}, workspace ${workspaceLabel}\n`,
-    )
+    if (wasIdle) announceServer()
+    process.stderr.write(servedLine(words, selection))
     return undefined
   } catch {
     return words.connectFailed

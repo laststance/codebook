@@ -1,6 +1,7 @@
 import {
   NODE_SERVER_HISTORY_DIRECTORY,
   NODE_SERVER_HISTORY_LIMIT_BYTES,
+  NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
@@ -27,14 +28,22 @@ import {
   nodeServerLearningMaterialContentSchema,
   nodeServerLearningMaterialSchema,
 } from './nodeServerLearningSchemas'
+import { assertKnownHistoryFormat } from './utils/assertKnownHistoryFormat'
 import { evaluateNodeServerCapture } from './utils/evaluateNodeServerCapture'
 import { evaluateNodeServerLearning } from './utils/evaluateNodeServerLearning'
+import { isResponseStillOpen } from './utils/isResponseStillOpen'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
 import { nodeServerHistoryHeaderFormatOf } from './utils/nodeServerHistoryHeaderFormat'
 import {
   acceptNodeServerEntry,
   newNodeServerJournalProgress,
 } from './utils/nodeServerJournalRules'
+import {
+  attemptStateAt,
+  latestAttemptOf,
+  readRequestAttempts,
+  type RecordedAttempt,
+} from './utils/readRequestAttempts'
 import type { CitableEvent } from './utils/recordingJournalScan'
 
 /**
@@ -72,6 +81,48 @@ function describeSignInLine(
   if (entry.outcome === 'signed-in')
     return `Signed in at ${entry.path} (HTTP ${entry.status ?? 'unknown'})`
   return `Sign-in failed at ${entry.path} (${entry.code ?? 'unknown'})`
+}
+
+/**
+ * Lists the declared requests of a history of several, each with its recorded answer in words.
+ * Called by the summary of {@link nodeServerStorageDescriptor}.
+ * @param header - The history's header.
+ * @param entries - The journal's entries.
+ * @returns The `requests` field; nothing for a history of one request.
+ * @example summarizeRequests(header, entries).requests // => [{ requestLine: 'GET /', answer: '200, still open' }, { requestLine: 'GET /', answer: '503' }]
+ */
+function summarizeRequests(
+  header: NodeServerHistoryHeader,
+  entries: readonly NodeServerHistoryEntry[],
+): Pick<NodeServerHistorySummary, 'requests'> {
+  const { request, additionalRequests } = header.configuration
+  if (additionalRequests === undefined) return {}
+  const attempts = readRequestAttempts(entries)
+  return {
+    requests: [request, ...additionalRequests].map((declared, index) => ({
+      requestLine: `${declared.method} ${maskSecretQueryValues(declared.path)}`,
+      answer: describeRecordedAnswer(
+        entries,
+        latestAttemptOf(attempts, index + 1),
+      ),
+    })),
+  }
+}
+
+/** Words what became of one request: its recorded answer, its failure's code, or that it has none. @example describeRecordedAnswer(entries, attempt) // => '200, still open' */
+function describeRecordedAnswer(
+  entries: readonly NodeServerHistoryEntry[],
+  attempt: RecordedAttempt | undefined,
+): string {
+  const state = attemptStateAt(attempt)
+  if (state === undefined || state === 'prepared' || state === 'withdrawn')
+    return 'not sent'
+  const outcome = entries.find(
+    ({ sequence }) => sequence === attempt?.outcomeAt,
+  )
+  if (outcome?.type === 'request-failed') return outcome.code
+  if (outcome?.type !== 'response') return 'no response'
+  return `${outcome.status}${state === 'headers' ? ', still open' : ''}`
 }
 
 /**
@@ -128,10 +179,16 @@ export const nodeServerStorageDescriptor: HistoryStorageDescriptor<NodeServerHis
     ),
     stampHeader: (input) => ({
       ...input,
-      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, else 2; an older Codebook lists the newer ones as saved by a newer Codebook and keeps their files.
+      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, 8 for the request fields of API 1.70 (9 with signIn), else 2; an older Codebook does not list a newer one and keeps its files.
       formatVersion: nodeServerHistoryHeaderFormatOf(input.configuration),
     }),
-    parseHeader: (value) => nodeServerHistoryHeaderSchema.parse(value),
+    parseHeader: (value) => {
+      assertKnownHistoryFormat(
+        value,
+        NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
+      )
+      return nodeServerHistoryHeaderSchema.parse(value)
+    },
     parseSeal: (value) => nodeServerHistorySealSchema.parse(value),
     parseIndex: (value) => value,
     scanRules: {
@@ -182,6 +239,10 @@ export const nodeServerStorageDescriptor: HistoryStorageDescriptor<NodeServerHis
           materialRevision,
         }),
         ...(response ? { responseStatus: response.status } : {}),
+        ...(response && isResponseStillOpen(response)
+          ? { responseStillOpen: true as const }
+          : {}),
+        ...summarizeRequests(header, entries),
         ...(failure ? { requestFailureCode: failure.code } : {}),
         ...(signIn ? { signInLine: describeSignInLine(signIn) } : {}),
       }

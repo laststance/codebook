@@ -1,5 +1,5 @@
 import { isSecretName } from './isSecretName'
-import { redactSecretText } from './redactSecretText'
+import { maskSecretQueryValues } from './maskSecretQueryValues'
 
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -29,11 +29,12 @@ const CODE_LOADING_NAME =
   /^(?:NODE_(?!ENV$)|LD_|DYLD_|NPM_|BUN_|CODEBOOK_|COREPACK_)|_(?:BINARY|LIBRARY)(?:_PATH)?$/
 
 /**
- * Says why a declared environment variable of a dev server is refused, without quoting its value.
+ * Says why a declared environment variable of a server is refused, without quoting its value.
  *
- * Why it exists: `devServer.env` lets a declaration say `HTTPS=0` as the learner would before `pnpm dev`; it must carry no secret (the configuration is saved and the chat reads it), replace nothing Codebook sets, and load no code. Called by {@link devServerDeclarationSchema} for each entry.
+ * Why it exists: `devServer.env` and the `env` of a node-server run let a declaration say `HTTPS=0` as the learner would before the command; it must carry no secret (the configuration is saved and the chat reads it), replace nothing Codebook sets, and load no code. Called for each entry by {@link addEnvironmentIssues}.
  * @param name - The variable's name.
  * @param value - The variable's value; never part of the answer.
+ * @param verb - What Codebook does with the variables it owns: it `sets` them for a dev server, and `keeps` them as they are for a node server.
  * @returns The refusal sentence, or `undefined` for a variable that can be set.
  * @example
  * devServerEnvProblem('HTTPS', '0') // => undefined
@@ -42,20 +43,22 @@ const CODE_LOADING_NAME =
 export function devServerEnvProblem(
   name: string,
   value: string,
+  verb: 'sets' | 'keeps' = 'sets',
 ): string | undefined {
   if (!VARIABLE_NAME.test(name))
     return 'expected a variable name of letters, digits and "_" that does not begin with a digit.'
   const upperName = name.toUpperCase()
   if (OWNED_NAMES.has(upperName))
-    return `expected a variable the app itself reads: Codebook sets ${name} for the run.`
+    return `expected a variable the app itself reads: Codebook ${verb} ${name} for the run.`
   if (CODE_LOADING_NAME.test(upperName))
     return `expected a variable the app itself reads: ${name} can load code or move the debugger.`
   // The configuration is saved with the replay and the chat reads it, so no secret may stand in it.
-  if (isSecretName(name))
+  if (isSecretName(name) || isSecretName(upperName))
     return `expected no secret: ${name} is named like one, and this configuration is saved. Ask the learner to put it in the app's own .env file.`
   if (CONTROL_CHARACTERS.test(value))
     return 'expected a value without control characters.'
-  return redactSecretText(value) === value
+  // A URL carries a credential in its query as well as in its shape.
+  return maskSecretQueryValues(value) === value
     ? undefined
     : "expected no secret: this value has the shape of a credential, and this configuration is saved. Ask the learner to put it in the app's own .env file."
 }

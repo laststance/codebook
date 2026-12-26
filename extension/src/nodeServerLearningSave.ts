@@ -12,6 +12,7 @@ import {
   type ProfileLearningSaveHost,
   type ProfileLearningSaveItem,
 } from './profileLearningSave'
+import type { NodeServerRequestView, NodeServerView } from './runtime'
 import type { StudyRecord, StudyService } from './service'
 import {
   describeNodeServerLearningSave,
@@ -39,6 +40,24 @@ type NodeServerLearningSaveHost = ProfileLearningSaveHost<ServerSaveService> & {
   materialRevision: (studyId: string) => number | undefined
   /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
   summaryReadBoundMs?: number
+}
+
+/** Whether a request is out without the beginning of an answer, so a save now keeps none for it. @example isUnanswered({ state: 'written' }) // => true */
+function isUnanswered({
+  state,
+}: Pick<NodeServerRequestView, 'state'>): boolean {
+  return state === 'prepared' || state === 'written'
+}
+
+/** Whether any request of a run has an answer: the one sent last holds it in the view itself, every other one in its own row. @example hasRecordedResponse({ response: undefined, requests: [] }) // => false */
+function hasRecordedResponse({
+  response,
+  requests = [],
+}: Pick<NodeServerView, 'response' | 'requests'>): boolean {
+  return (
+    response !== undefined ||
+    requests.some((request) => request.response !== undefined)
+  )
 }
 
 /** What the status item shows for a server run, and what a click does. */
@@ -125,12 +144,13 @@ export class NodeServerLearningSave extends ProfileLearningSave<
 
   /** Words and asks the response-aware question. */
   protected askQuestion(record: StudyRecord): Promise<string | undefined> {
-    const view = record.nodeServer?.run?.view()
+    const requests = record.nodeServer?.run?.view().requests
     const asked = describeNodeServerLearningSave({
       kind: 'question',
-      reached: new Set(view?.stopsReached ?? []).size,
-      declared: view?.stops.length ?? 0,
-      responseRecorded: view?.response !== undefined,
+      ...this.recordedSoFar(record),
+      requestsLeft: requests?.filter(({ state }) => state === 'not-sent')
+        .length,
+      requestsUnanswered: requests?.filter(isUnanswered).length,
     })
     return this.host.ask(asked.text, asked.actions ?? [])
   }
@@ -221,14 +241,22 @@ export class NodeServerLearningSave extends ProfileLearningSave<
     )
   }
 
-  /** The live words of a run that records: the distinct stops reached, the declared ones and whether a response is recorded. */
+  /** The live words of a run that records. */
   private recordingOf(record: StudyRecord): NodeServerLearningStatus {
+    return { kind: 'recording', ...this.recordedSoFar(record) }
+  }
+
+  /** Reads what a live run recorded: the distinct stops reached, the declared ones and whether a response is there, of any of its requests. The status bar and the question of a save both say it. */
+  private recordedSoFar(record: StudyRecord): {
+    reached: number
+    declared: number
+    responseRecorded: boolean
+  } {
     const view = record.nodeServer?.run?.view()
     return {
-      kind: 'recording',
       reached: new Set(view?.stopsReached ?? []).size,
       declared: view?.stops.length ?? 0,
-      responseRecorded: view?.response !== undefined,
+      responseRecorded: view !== undefined && hasRecordedResponse(view),
     }
   }
 

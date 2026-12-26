@@ -24,6 +24,7 @@ import type {
   NodeServerCapture,
   NodeServerHeldPause,
   NodeServerStop,
+  NodeServerStopCause,
 } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type {
@@ -31,6 +32,7 @@ import type {
   ProcessOutputEvent,
 } from './utils/captureProcessOutput'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { declaredRequestNumberOf } from './utils/codebookRequestHeaderValue'
 import {
   confirmLaunchedGroup,
   type LaunchedGroupVerdict,
@@ -107,6 +109,10 @@ export type NodeProcessRunHooks = {
   inWindow(): boolean
   /** Whether the owner's sign-in request is out: a declared stop hit now is resumed without a capture (the session's cookie values are not known yet). A run without sign-in omits it. */
   inSignIn?(): boolean
+  /** The numbers of the owner's requests that are out now, none between two of them. Given only by a run that declares several, whose hits then name their request; without it a hit inside the window is the one request's. */
+  requestsOut?(): readonly number[]
+  /** Whether a declared stop belongs to another request than the one that reached it, so its hit is continued without a capture. Read only beside {@link NodeProcessRunHooks.requestsOut}. */
+  passesStop?(declaredStopIndex: number, cause: NodeServerStopCause): boolean
   /** The owner's running-time limits stop counting while a native pause is held. */
   holdLimits(): void
   /** The owner's running-time limits count again after the last native hold ended. */
@@ -121,6 +127,7 @@ export type NodeProcessRunHooks = {
     pause: NodeServerDebuggerPause,
     generation: number,
     read: NodeServerStopCapture,
+    cause: NodeServerStopCause,
   ): void
   /** The capture budget was spent at this hit. */
   onCaptureBudgetExhausted?(): void
@@ -209,6 +216,7 @@ export type NodeProcessSnapshot = {
   stops: NodeServerStop[]
   stopsHitAtStart: number[]
   stopsHitDuringSignIn: number[]
+  stopsHitByOtherRequests: number[]
   stopsReached: number[]
   pauseGeneration: number
   pause?: PauseIdentity & {
@@ -243,7 +251,8 @@ type PauseClassification =
   | { kind: 'start-hit' }
   | { kind: 'sign-in-hit' }
   | { kind: 'unattributed' }
-  | { kind: 'request-hit'; attribution: NodeServerCapture['attribution'] }
+  | { kind: 'request-hit'; cause: NodeServerStopCause }
+  | { kind: 'other-request-hit'; cause: NodeServerStopCause }
 
 /** Short settle window while waiting for a stalled preparation to unwind after kill-first SIGKILL or hold release so Stop never blocks. */
 const NODE_PROCESS_STOP_UNWIND_WAIT_MS = 25
@@ -251,7 +260,7 @@ const NODE_PROCESS_STOP_UNWIND_WAIT_MS = 25
 /** A request hit the request window tied to the request, because the request's own context could not decide. */
 const REQUEST_HIT_BY_TIMING: PauseClassification = {
   kind: 'request-hit',
-  attribution: 'timing',
+  cause: { attribution: 'timing' },
 }
 
 /** What each verdict of the request's own context makes of a declared stop inside a window of the run (Issue 388, O1). */
@@ -259,7 +268,7 @@ const CLASSIFICATION_OF_CONTEXT: Record<
   RequestContextVerdict,
   PauseClassification
 > = {
-  declared: { kind: 'request-hit', attribution: 'request' },
+  declared: { kind: 'request-hit', cause: { attribution: 'request' } },
   'sign-in': { kind: 'sign-in-hit' },
   outside: { kind: 'unattributed' },
 }
@@ -278,15 +287,15 @@ type OwnedPause = {
  * @param read - What the debugger captured.
  * @param pause - The pause and its run-wide generation.
  * @param capturedAtMs - Milliseconds since the launch.
- * @param attribution - How the hit was tied to the declared request: by its own context, or by the request window's timing.
+ * @param cause - Which declared request the hit belongs to and how it was tied to it: by its own context, or by the request window's timing.
  * @returns The capture kept in memory for the run's lifetime.
- * @example toCapture(read, { index: 0, generation: 1 }, 812, 'request').stopNumber // => 1
+ * @example toCapture(read, { index: 0, generation: 1 }, 812, { attribution: 'request' }).stopNumber // => 1
  */
 function toCapture(
   read: NodeServerStopCapture,
   pause: { index: number; generation: number },
   capturedAtMs: number,
-  attribution: NodeServerCapture['attribution'],
+  cause: NodeServerStopCause,
 ): NodeServerCapture {
   return {
     declaredStopIndex: pause.index,
@@ -305,7 +314,7 @@ function toCapture(
     })),
     snapshot: read.snapshot,
     capturedAtMs,
-    attribution,
+    ...cause,
   }
 }
 
@@ -379,12 +388,15 @@ export class NodeProcessRun {
   private readonly nativeHolds = new Map<number, () => void>()
   /** The native stops the debugger announced as arrived ({@link onDebuggerArrival}) that the run has not heard reported or ended yet; the running-time limits stay held for each. */
   private readonly arrivingStops = new Set<number>()
+  /** The owner's requests that were out when each announced stop arrived ({@link NodeProcessRunHooks.requestsOut}), kept until the stop is classified: a response that was already on its way may end one meanwhile. */
+  private readonly requestsOutAtArrival = new Map<number, readonly number[]>()
   private readonly ownResumes = new Set<number>()
   private readonly ownedHits = new Map<number, number>()
   /** The captures of declared hits that are being read, so the history can wait for the ones that arrived before the request's end ({@link whenArrivedStopsAreRecorded}). */
   private readonly captureWork = new Set<Promise<void>>()
   private readonly stopsHitAtStart: number[] = []
   private readonly stopsHitDuringSignIn: number[] = []
+  private readonly stopsHitByOtherRequests: number[] = []
   private readonly stopsReached: number[] = []
   private readonly captures: NodeServerCapture[] = []
   private captureBudgetExhausted = false
@@ -502,6 +514,7 @@ export class NodeProcessRun {
       stops: this.stopViews.map((stop) => ({ ...stop })),
       stopsHitAtStart: [...this.stopsHitAtStart],
       stopsHitDuringSignIn: [...this.stopsHitDuringSignIn],
+      stopsHitByOtherRequests: [...this.stopsHitByOtherRequests],
       stopsReached: [...this.stopsReached],
       pauseGeneration: this.generation,
       pause: pause && {
@@ -1451,11 +1464,14 @@ export class NodeProcessRun {
     if (this.currentLifecycle !== 'live' || this.arrivingStops.has(token))
       return
     this.arrivingStops.add(token)
+    const requestsOut = this.hooks.requestsOut?.()
+    if (requestsOut) this.requestsOutAtArrival.set(token, requestsOut)
     this.hooks.holdLimits()
   }
 
   /** Ends the hold a stop's arrival began ({@link onDebuggerArrival}); a stop without one changes nothing. */
   private endArrivalHold(token: number): void {
+    this.requestsOutAtArrival.delete(token)
     if (this.arrivingStops.delete(token)) this.hooks.releaseLimits()
   }
 
@@ -1478,6 +1494,7 @@ export class NodeProcessRun {
    * - `learner` for a pause that is no hit of a declared stop, or one the learner asked for (the Pause button) whatever line it landed on
    * - `start-hit` for a declared stop hit before the run was prepared
    * - `sign-in-hit` for one hit whose work the sign-in request's own context started, or, when the context cannot tell, one hit while the owner's sign-in request is out
+   * - `other-request-hit` for a hit of a stop that belongs to another request than the one whose work reached it (a run with several requests)
    * - `request-hit` with `attribution: 'request'` for one hit whose work the declared request's own context started, once the sign-in is over; with `attribution: 'timing'`, when the context cannot tell, for one hit inside the owner's window, or one that arrived inside it whatever the window says by the time its stack was read
    * - `unattributed` for one hit outside the window, one that arrived before the request's first byte was written (the attribution of the arrival moment, never re-derived from the later request state), one inside the window whose work no request of the run started, or one whose context reads as the declared request's while the sign-in is out (Codebook has not sent it then)
    */
@@ -1492,13 +1509,75 @@ export class NodeProcessRun {
     const inSignInAtStop = pause.inSignInAtStop ?? this.hooks.inSignIn?.()
     // The request whose handling started the stopped work decides before any timing: a timer of the sign-in or a background job is no work of the declared request, and while the sign-in is out no work is.
     const verdict = this.requestContextVerdictOf(pause, inSignInAtStop)
-    if (verdict) return CLASSIFICATION_OF_CONTEXT[verdict]
+    if (verdict) return this.classifyByContext(pause, verdict)
     if (inSignInAtStop) return { kind: 'sign-in-hit' }
     // A hit that arrived inside the request's window is the request's, even when the response settled before the stack read finished: the arrival evidence is positive, and the request's later end says nothing against it.
-    if (pause.inRequestWindowAtStop === true) return REQUEST_HIT_BY_TIMING
-    return this.hooks.inWindow()
-      ? REQUEST_HIT_BY_TIMING
-      : { kind: 'unattributed' }
+    if (pause.inRequestWindowAtStop === true || this.hooks.inWindow())
+      return this.classifyByTiming(pause)
+    return { kind: 'unattributed' }
+  }
+
+  /**
+   * Turns what the request's own context says about a stop into its classification, naming the request in a run with several.
+   * Called by {@link classify}.
+   * @param pause - The debugger's report, with the context it read.
+   * @param verdict - What the context says ({@link requestContextVerdictOf}).
+   * @returns The classification; in a run with one request the hit carries no number, as in every version before.
+   * @example this.classifyByContext(pause, 'declared') // => { kind: 'request-hit', cause: { attribution: 'request', requestNumber: 2 } }
+   */
+  private classifyByContext(
+    pause: NodeServerDebuggerPause,
+    verdict: RequestContextVerdict,
+  ): PauseClassification {
+    const context = pause.requestContext
+    if (
+      verdict !== 'declared' ||
+      !this.hooks.requestsOut ||
+      context?.kind !== 'read'
+    )
+      return CLASSIFICATION_OF_CONTEXT[verdict]
+    const requestNumber = declaredRequestNumberOf(
+      context.context,
+      this.input.runId,
+    )
+    return this.hitOf(pause, {
+      attribution: 'request',
+      ...(requestNumber === undefined ? {} : { requestNumber }),
+    })
+  }
+
+  /**
+   * Classifies a stop inside the window whose context cannot tell whose work it is, by the requests that were out when it arrived.
+   * Called by {@link classify}. One request out is the likely origin; with several out nobody can tell, so the hit names them all and none as its own.
+   * @param pause - The debugger's report.
+   * @returns A hit by timing; `unattributed` when no request was out (between two requests of a run with several).
+   * @example this.classifyByTiming(pause) // => { kind: 'request-hit', cause: { attribution: 'timing', openRequests: [1, 2] } }
+   */
+  private classifyByTiming(
+    pause: NodeServerDebuggerPause,
+  ): PauseClassification {
+    const requestsOut =
+      this.requestsOutAtArrival.get(pause.token) ?? this.hooks.requestsOut?.()
+    if (!requestsOut) return REQUEST_HIT_BY_TIMING
+    const [requestNumber, ...others] = requestsOut
+    if (requestNumber === undefined) return { kind: 'unattributed' }
+    return this.hitOf(pause, {
+      attribution: 'timing',
+      ...(others.length === 0
+        ? { requestNumber }
+        : { openRequests: [...requestsOut] }),
+    })
+  }
+
+  /** A hit of a declared stop by a known cause: captured, or passed when the stop belongs to another request. @example this.hitOf(pause, { attribution: 'request', requestNumber: 1 }).kind // => 'other-request-hit' for a stop with afterRequest 2 */
+  private hitOf(
+    pause: NodeServerDebuggerPause,
+    cause: NodeServerStopCause,
+  ): PauseClassification {
+    const isPassed =
+      pause.declaredStopIndex !== undefined &&
+      this.hooks.passesStop?.(pause.declaredStopIndex, cause) === true
+    return { kind: isPassed ? 'other-request-hit' : 'request-hit', cause }
   }
 
   /**
@@ -1543,12 +1622,16 @@ export class NodeProcessRun {
         this.continueSignInHit(pause)
         return
       }
+      if (classification.kind === 'other-request-hit') {
+        this.continueOtherRequestHit(pause)
+        return
+      }
       this.beginHold(pause.token)
       if (pause.declaredStopIndex !== undefined)
         this.ownedHits.set(pause.token, pause.declaredStopIndex)
       if (classification.kind === 'request-hit')
         this.trackCapture(
-          this.captureHit(pause, this.generation, classification.attribution),
+          this.captureHit(pause, this.generation, classification.cause),
         )
       else this.holdPause(classification.kind, pause)
     } finally {
@@ -1595,6 +1678,17 @@ export class NodeProcessRun {
       declaredStopIndex: index,
     })
     this.resumeWithoutCapture(pause, 'continuing a stop hit during the sign-in')
+  }
+
+  /** A declared stop reached by work of another request than its own is recorded and continued without a capture. */
+  private continueOtherRequestHit(pause: NodeServerDebuggerPause): void {
+    const index = pause.declaredStopIndex!
+    if (!this.stopsHitByOtherRequests.includes(index))
+      this.stopsHitByOtherRequests.push(index)
+    this.record('node-server.stop-hit-by-other-request', {
+      declaredStopIndex: index,
+    })
+    this.resumeWithoutCapture(pause, "continuing another request's stop")
   }
 
   /**
@@ -1712,12 +1806,12 @@ export class NodeProcessRun {
    * Captures a declared stop hit inside the window, up to the capture limit; the hit beyond it retires the owned breakpoints and goes on uncaptured.
    * @param pause - The native pause.
    * @param generation - Its run-wide pause generation.
-   * @param attribution - How the hit was tied to the declared request ({@link classify}).
+   * @param cause - Which declared request the hit belongs to and how that is known ({@link classify}).
    */
   private async captureHit(
     pause: NodeServerDebuggerPause,
     generation: number,
-    attribution: NodeServerCapture['attribution'],
+    cause: NodeServerStopCause,
   ): Promise<void> {
     try {
       if (this.captures.length >= NODE_SERVER_REQUEST_CAPTURE_LIMIT) {
@@ -1730,7 +1824,7 @@ export class NodeProcessRun {
       )
       // A pause the learner resumed while it was captured is no pause any more.
       if (!this.nativeHolds.has(pause.token)) return
-      this.acceptCapture(pause, generation, read, attribution)
+      this.acceptCapture(pause, generation, read, cause)
     } catch (error) {
       if (
         this.currentLifecycle !== 'live' ||
@@ -1757,7 +1851,7 @@ export class NodeProcessRun {
     pause: NodeServerDebuggerPause,
     generation: number,
     unmaskedRead: NodeServerStopCapture,
-    attribution: NodeServerCapture['attribution'],
+    cause: NodeServerStopCause,
   ): void {
     const index = pause.declaredStopIndex!
     // The facts carry the run's values as the debugger read them; the owner's known secret values are masked before the capture is kept or handed to the history.
@@ -1767,7 +1861,7 @@ export class NodeProcessRun {
         read,
         { index, generation },
         this.server?.elapsedMs() ?? 0,
-        attribution,
+        cause,
       ),
     )
     // Queued in this turn, ahead of the pause being published: the history never delays the live run.
@@ -1776,6 +1870,7 @@ export class NodeProcessRun {
       pause,
       generation,
       read,
+      cause,
     )
     this.stopsReached.push(index)
     this.pause = {
@@ -1888,6 +1983,20 @@ export class NodeProcessRun {
       this.debug.learnerPauseAwaitsStop?.()
         ? this.pauseAwaitingStopSentence()
         : this.learnerPausedSentence(),
+    )
+  }
+
+  /**
+   * Refuses a request while the process stands at a declared stop, whether the chat was told about it or its values are still being read.
+   * Why it exists: a request written into a server that stands still would run on nobody's word once the stop is continued, and a run with several requests may reach a stop while the connection of the next one is checked. Called by the node-server run before it admits a request and right before it writes one.
+   * @throws `RUN_NOT_READY` naming the stop as the reason.
+   * @example this.assertNoDeclaredPause() // throws StudyError('RUN_NOT_READY', 'The server stands at a declared stop …') between a hit and its Continue
+   */
+  assertNoDeclaredPause(): void {
+    if (this.nativeHolds.size === 0) return
+    throw new StudyError(
+      'RUN_NOT_READY',
+      `The ${this.words.noun} stands at a declared stop and cannot take the next request. Nothing was sent; continue the stop first.`,
     )
   }
 

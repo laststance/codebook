@@ -889,14 +889,15 @@ test('codebook_playback refuses a test replay’s study before the presentation 
         throw new Error('The Study reader is busy.')
       },
     } as unknown as NonNullable<typeof run.service.presentationController>
-    /** Sends an open of a study and returns what it threw. */
-    const refusalOf = (studyId: string): unknown => {
+    /** Sends an open of a study or a run and returns what it threw. */
+    const refusalOf = (
+      replay: { studyId: string } | { runId: string },
+    ): unknown => {
       try {
         run.service.playback({
           instanceId: run.service.instanceId,
-          studyId,
+          ...replay,
           action: 'open',
-          expectedRevision: 0,
         })
       } catch (error) {
         return error
@@ -905,8 +906,10 @@ test('codebook_playback refuses a test replay’s study before the presentation 
     }
 
     // Act
-    const runRefusal = refusalOf(runStudyId)
-    const listedRefusal = refusalOf(earlier.studyId)
+    const runRefusal = refusalOf({ studyId: runStudyId })
+    const listedRefusal = refusalOf({ studyId: earlier.studyId })
+    // The run still goes on: the chat is told the learner's way, not to end the run and send the open again.
+    const openByRunRefusal = refusalOf({ runId: record.id })
 
     // Assert
     assert.ok(runRefusal instanceof StudyError)
@@ -917,6 +920,7 @@ test('codebook_playback refuses a test replay’s study before the presentation 
     )
     assert.ok(listedRefusal instanceof StudyError)
     assert.equal(listedRefusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
+    assert.deepEqual(openByRunRefusal, runRefusal)
     assert.equal(presentationChecks, 0)
   } finally {
     await run.harness.close()

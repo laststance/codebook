@@ -16,6 +16,7 @@ import type {
   nodeRunStopEntrySchema,
 } from './nodeServerHistorySchemas'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import type { NodeServerStopCause } from './runtime'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { dehydrateServerStopSnapshot } from './utils/dehydrateServerStopSnapshot'
 import { sourceLimitBytesOf } from './utils/isShellSource'
@@ -30,6 +31,8 @@ export type NodeRunWriterStop = {
   frameName: string
   facts: z.infer<typeof nodeRunStopEntrySchema>['facts']
   unavailable: Array<{ path: string; reason: string }>
+  /** Which declared request the hit belongs to; only for a server history that names requests. */
+  cause?: NodeServerStopCause
   /** The redacted snapshot, its top frame still carrying the executed source text. */
   snapshot: ReplayDebugSnapshot
 }
@@ -108,17 +111,29 @@ export class NodeRunEntryAccounting {
     const input = { type: 'output' as const, ...event }
     const bytes = estimateLineBytes(input)
     const limit = this.outputBoundReached(bytes)
-    if (limit) {
-      this.outputWasCut = true
-      return queue({
-        type: 'output-truncated',
-        elapsedMs: event.elapsedMs,
-        limit,
-      })
-    }
+    if (limit) return this.cutOutput(event.elapsedMs, limit, queue)
     this.outputEntries++
     this.outputBytes += bytes
     return queue(input)
+  }
+
+  /**
+   * Cuts the output for good: queues one `output-truncated` entry, once.
+   * Called by {@link NodeRunEntryAccounting.appendOutput} at a bound, and through the writer for a history that waited and has no time to write all of it.
+   * @param elapsedMs - The time of the first chunk that is left out.
+   * @param limit - The bound that cut it.
+   * @param queue - The writer's entry door.
+   * @returns Settles when the entry is durable, or at once when the output was cut before.
+   * @example await accounting.cutOutput(900, 'entries', queue)
+   */
+  cutOutput(
+    elapsedMs: number,
+    limit: 'entries' | 'bytes' | 'queue',
+    queue: QueueEvidenceEntry,
+  ): Promise<void> {
+    if (this.outputWasCut) return Promise.resolve()
+    this.outputWasCut = true
+    return queue({ type: 'output-truncated', elapsedMs, limit })
   }
 
   /** Names the bound an output entry of `bytes` would cross, or `undefined` when it fits every one. */
@@ -194,6 +209,7 @@ export async function appendStopEvidence(
       declaredStopIndex: capture.declaredStopIndex,
       hit: capture.hit,
       generation: capture.generation,
+      ...capture.cause,
       source,
       frame: { name: capture.frameName },
       facts: capture.facts,

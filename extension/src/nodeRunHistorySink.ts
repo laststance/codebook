@@ -13,6 +13,7 @@ import type {
   NodeServerStopCapture as NodeServerDebuggerCapture,
 } from './nodeServerDebugger'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import type { NodeServerStopCause } from './runtime'
 import { cutTextToLength } from './utils/cutTextToLength'
 import {
   createSnapshotTextMask,
@@ -217,6 +218,7 @@ export abstract class NodeRunHistorySinkBase<
    * @param pause - The pause the capture belongs to.
    * @param generation - The debug generation of the hit.
    * @param read - The run's capture; `factsNotSet` names the unavailable inspections that were only not set.
+   * @param cause - Which declared request the hit belongs to; only for a history that names requests.
    * @returns Settles when the stop is durable.
    * @example this.guard(() => this.captureStop(this.structural(elapsedMs), pause, generation, read))
    */
@@ -225,6 +227,7 @@ export abstract class NodeRunHistorySinkBase<
     pause: Pick<NodeServerDebuggerPause, 'declaredStopIndex'>,
     generation: number,
     read: NodeServerDebuggerCapture & { factsNotSet?: readonly string[] },
+    cause?: NodeServerStopCause,
   ): Promise<void> {
     const index = pause.declaredStopIndex ?? 0
     const hit = (this.hits.get(index) ?? 0) + 1
@@ -244,6 +247,7 @@ export abstract class NodeRunHistorySinkBase<
       declaredStopIndex: index,
       hit,
       generation,
+      ...(cause ? { cause } : {}),
       source: {
         path: read.path,
         hash: read.sourceHash,

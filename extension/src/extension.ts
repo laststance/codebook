@@ -293,11 +293,13 @@ import { hasDevinEntryReceipt } from './utils/hasDevinEntryReceipt'
 import { hasDevinSetupReceipts } from './utils/hasDevinSetupReceipts'
 import { hasUnsavedEditsAt } from './utils/hasUnsavedEditsAt'
 import { hasWikiPublishEndedWait } from './utils/hasWikiPublishEndedWait'
+import { setIdleMark } from './utils/idleWindowMark'
 import { inspectDeepWikiFreshness } from './utils/inspectDeepWikiFreshness'
 import type { WikiLeftover } from './utils/isAcknowledgedWikiLeftover'
 import { isNoReplayShownRefusal } from './utils/isNoReplayShownRefusal'
 import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
+import { keepIdleMark } from './utils/keepIdleMark'
 import { listWikiCandidates } from './utils/listWikiCandidates'
 import { createLlmWikiView } from './utils/llmWikiView'
 import {
@@ -1189,6 +1191,8 @@ export function activate(
             service: startedService,
             devinChat: devinFields.devinChat === true,
           }
+          // The descriptor stands now, so the window no longer counts as one without a server; a mark that stays for a file failure loses to the descriptor.
+          await setIdleMark(directory).catch(() => undefined)
           // A stop that is under way owns the instance through `starting`; the checks after the wait refuse it.
           if (!stopping && startedEndpoint.listening) running = server
           // A read that answers after the deadline can still mark this server once it settled.
@@ -1240,12 +1244,19 @@ export function activate(
       if (starting === attempt) starting = undefined
     }
   }
-  /** Runs one change of a connection descriptor after every one queued before it: the Devin rewrite of {@link markDevinChatDescriptor} and the removal at a stop, so a stop between a rewrite's read and its write can never be followed by a write that brings the stopped instance's descriptor back, and counts each turn as it starts ({@link descriptorTurns}). @example await inDescriptorQueue(async () => unlink(path)) */
+  /**
+   * Runs one change of a connection descriptor after every one queued before it: the Devin rewrite of {@link markDevinChatDescriptor} and the removal at a stop, so a stop between a rewrite's read and its write can never be followed by a write that brings the stopped instance's descriptor back, and counts each turn as it starts ({@link descriptorTurns}).
+   * @param task - What the turn does.
+   * @param changesDescriptor - `false` for a turn that touches no descriptor ({@link idleMark}), so a late mark does not take it for a change and read the setup again.
+   * @returns What the turn answers.
+   * @example await inDescriptorQueue(async () => unlink(path))
+   */
   const inDescriptorQueue = <Value>(
     task: () => Promise<Value>,
+    changesDescriptor = true,
   ): Promise<Value> => {
     const result = descriptorQueue.then(() => {
-      descriptorTurns += 1
+      if (changesDescriptor) descriptorTurns += 1
       return task()
     })
     descriptorQueue = result.catch(() => {})
@@ -1260,6 +1271,15 @@ export function activate(
   /** Waits for a start that is still under way, so that {@link stop} can end the server it brings; nothing after a failed start or without one. @example const target = running ?? (await settledStart()) */
   const settledStart = (): Promise<typeof running> | undefined =>
     starting?.catch(() => undefined)
+  /** The mark this window leaves for the chat's bridge while AI chat is not set up for its folder. */
+  const idleMark = keepIdleMark({
+    editor: vscode,
+    agentDir: join(context.globalStorageUri.fsPath, AGENT_STORAGE_DIRECTORY),
+    folder: () => (isExtensionStopping ? undefined : currentWorkspaceOrNone()),
+    isWithoutSetup: () => !running && !setupMatchesCurrentWorkspace(),
+    inTurn: (change) => inDescriptorQueue(change, false),
+  })
+  context.subscriptions.push(...idleMark.disposables)
   const stop = async (): Promise<void> => {
     const attempt = (stopping ??= (async () => {
       const target = running ?? (await settledStart())
@@ -1288,6 +1308,7 @@ export function activate(
         target.environment.dispose()
         if (running === target) running = undefined
       })
+      void idleMark.update()
       notifyMcpDefinitions()
       if (finalizationError) throw finalizationError
     })())
@@ -1377,6 +1398,7 @@ export function activate(
       repository()
     })
     await attempt('wiki-reader', () => closingWikiReader?.close())
+    void idleMark.update()
     // The clear of the saved setup comes first, as it was asked for first.
     const settledFailures = [...clearFailures(), ...failures]
     // The notice stays until the learner closes it, so it is not waited for.
@@ -2112,6 +2134,8 @@ export function activate(
     inSavedSetupQueue(async () => {
       await context.workspaceState.update('codebook.aiChatSetup', compute())
       onSaved?.()
+      // A failed setup's take-back stops the server first and clears the setup here.
+      void idleMark.update()
     })
   /** Puts this window's saved Devin Desktop setup back to what `compute` gives in the write's turn (cleared when it gives undefined); a failed write only goes to the Output, so the rollback or removal that called it goes on. @returns Whether the write succeeded. @example await saveDevinSetupAs(() => undefined, 'clear') */
   const saveDevinSetupAs = async (
@@ -3822,6 +3846,8 @@ export function activate(
       // A marker whose change waits for its next attempt would otherwise count for other windows until it expires.
       (): Promise<void> => retryWikiMarkerChangesNow(),
       (): Promise<void> | undefined => deepWikiReader?.close(),
+      // A window that is gone leaves no mark for a later one with its process id.
+      (): Promise<void> => idleMark.update(),
     ]) {
       try {
         await step()
@@ -6781,6 +6807,8 @@ export function activate(
       )
     })
   }
+  // After the reconnect, so a removed setup it found counts as none.
+  void reconnectSettled.then(idleMark.update)
   return {
     inspectStudy: () => reader?.inspect(),
     inspectRepository: () => repositoryReader?.inspect(),

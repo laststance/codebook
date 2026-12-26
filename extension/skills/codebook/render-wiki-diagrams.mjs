@@ -1,6 +1,29 @@
 /** Bounds of the diagram records, and `markupExcerpt`: how many characters of a page's content a refusal quotes from the place it names ({@link unreadMarkupOf}) or from the attribute value it names ({@link attributeScriptingClauseOf}). */
 const LIMITS = { diagrams: 24, nodes: 24, edges: 64, grid: 8, nodeLabel: 80, edgeLabel: 80, condition: 120, references: 8, markupExcerpt: 40 };
-const LAYOUT = { nodeWidth: 168, columnGap: 296, rowGap: 100, margin: 48, fontSize: 13, lineHeight: 17, labelGap: 8, nodePadding: 14, laneGap: 34, loopWidth: 100, labelWidth: 22 };
+/** Sizes in pixels every drawing shares, whatever its spacing. */
+const LAYOUT = { fontSize: 13, lineHeight: 17, labelGap: 8, nodePadding: 14, laneGap: 34, loopWidth: 100 };
+/** The room behind the outer edge of a loop in a sequence, so its line is not cut. Read by {@link sequenceOf}. */
+const LOOP_EDGE = 2;
+/** The widest drawing an article shows without a scroll bar in a window of 1300 px, the narrowest ordinary desktop window. Read by {@link fittingFlowOf} and {@link participantSpacingOf}. */
+const ARTICLE_WIDTH = 728;
+/** The roomiest spacing of a drawing: two columns of it take exactly {@link ARTICLE_WIDTH}. `columnStride` runs from one column's left edge to the next one's; `nodeCharacters` and `labelCharacters` are where a text wraps; `hasTopRoom` keeps the room of a label above the first row also when none stands there. */
+const FULL_SPACING = { margin: 48, nodeWidth: 168, nodeCharacters: 20, columnStride: 464, rowGap: 100, labelCharacters: 22, hasTopRoom: true };
+/** What a flow of up to three columns, and one of four, may give up to fit: its margin first, then the width of its nodes. Read by {@link closeSpacingsOf}. */
+const CLOSE_NODES = { three: { margin: 24, nodeWidth: 168, nodeCharacters: 20 }, four: { margin: 16, nodeWidth: 140, nodeCharacters: 16 } };
+/** Where a label of a close flow wraps and how far its rows stand apart, tried in this order until no label meets another label or a node. */
+const CLOSE_LABEL_CHARACTERS = [22, 16, 12], CLOSE_ROW_GAPS = [72, 100];
+/** The rows a flow gets that follows its arrows: at most `perRow` nodes beside each other in `columns` columns. Read by {@link arrangementsOf}. */
+const ARROW_ROWS = [{ perRow: 3, columns: 3 }, { perRow: 2, columns: 3 }, { perRow: 4, columns: 4 }];
+/** How much of the room between two rows an arrow across several rows sinks before it turns, which slants its head. Read by {@link curveBetween}. */
+const ARROW_SLANT = .6;
+/** How far from the middle of a node's edge an arrow leaves where another one arrives, and that one from the middle on the other side. Read by {@link portsOf}. */
+const PORT_OFFSET = 14;
+/** How often {@link placedInColumns} goes through the rows again to better their columns. */
+const PLACEMENT_PASSES = 4;
+/** How many pixels of height a reader gives for one label that no foreign arrow crosses. Read by {@link fittingFlowOf}. */
+const CROSSED_LABEL_COST = 150;
+/** The inner points of an arrow that are looked at for what it passes: every sixteenth of its way. Read by {@link pointsOn}. */
+const ARROW_STEPS = Array.from({ length: 15 }, (_unused, index) => (index + 1) / 16);
 const EDGE_KINDS = new Set(['call', 'return', 'data', 'containment', 'branch', 'pending']);
 const IDENTIFIER = /^[A-Za-z][\w-]{0,63}$/;
 
@@ -17,175 +40,370 @@ function text(value, maximum, context) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) throw new Error(`Invalid ${context}; use 1–${maximum} characters.`);
 }
 
+/** Whether a value is a list that holds something, and at most `maximum` entries. Called by {@link references} and {@link validateDiagram}. @example isFilledList([1], 2) // => true */
+const isFilledList = (value, maximum) => Array.isArray(value) && value.length > 0 && value.length <= maximum;
+/** Whether a citation names whole lines from 1 on, the last one not before the first. Called by {@link references}. @example hasLineRange({ line: 2, endLine: 4 }) // => true */
+const hasLineRange = ({ line, endLine }) => Number.isSafeInteger(line) && Number.isSafeInteger(endLine) && line >= 1 && endLine >= line;
 /** Requires explicit cited evidence for each authored graph element. @example references(node.sources, 'node a') */
 function references(values, context) {
-  if (!Array.isArray(values) || !values.length || values.length > LIMITS.references) throw new Error(`${context} needs 1–${LIMITS.references} source references.`);
+  if (!isFilledList(values, LIMITS.references)) throw new Error(`${context} needs 1–${LIMITS.references} source references.`);
   for (const reference of values) {
     record(reference, ['path', 'line', 'endLine', 'quote'], `${context} source`);
-    if (!Number.isSafeInteger(reference.line) || !Number.isSafeInteger(reference.endLine) || reference.line < 1 || reference.endLine < reference.line) throw new Error(`${context} needs an explicit source line range.`);
+    if (!hasLineRange(reference)) throw new Error(`${context} needs an explicit source line range.`);
     text(reference.quote, 8000, `${context} source quote`);
   }
 }
 
+/** Whether an id is safe in markup and not used yet. Called by {@link validateNode} and {@link validateEdge}. @example isNewId('a', new Set(['a'])) // => false */
+const isNewId = (id, used) => typeof id === 'string' && IDENTIFIER.test(id) && !used.has(id);
+/** Refuses a flow node outside the grid or in a cell that another one has. Called by {@link validateNode}. */
+function validateCell({ row, column }, cells) {
+  if (![row, column].every(value => Number.isInteger(value) && value >= 0 && value < LIMITS.grid)) throw new Error('Flow nodes need integer row/column positions in an 8x8 grid.');
+  const cell = `${row}:${column}`;
+  if (cells.has(cell)) throw new Error('Flow nodes cannot occupy the same grid cell.');
+  cells.add(cell);
+}
+/** Refuses a node with other fields than its kind of diagram has, an id used before, or no evidence. Called by {@link validateDiagram}. @param nodeIds - The ids of the nodes before it, to which its own is added. */
+function validateNode(node, isFlow, nodeIds, cells) {
+  record(node, isFlow ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], 'diagram node');
+  if (!isNewId(node.id, nodeIds)) throw new Error('Diagram node IDs must be safe and distinct.');
+  text(node.label, LIMITS.nodeLabel, 'node label'); references(node.sources, `Node ${node.id}`);
+  if (isFlow) validateCell(node, cells);
+  nodeIds.add(node.id);
+}
+/** Refuses an edge that joins an unknown node, has an id used before, no known kind, no evidence, or no condition where its kind needs one. Called by {@link validateDiagram}. */
+function validateEdge(edge, nodeIds, edgeIds) {
+  record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], 'diagram edge');
+  if (!isNewId(edge.id, edgeIds)) throw new Error('Diagram edge IDs must be safe and distinct.');
+  if (![edge.from, edge.to].every(id => nodeIds.has(id))) throw new Error(`Edge ${edge.id} references an unknown node.`);
+  if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind.`);
+  text(edge.label, LIMITS.edgeLabel, 'edge label'); references(edge.sources, `Edge ${edge.id}`);
+  if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, 'edge condition');
+  edgeIds.add(edge.id);
+}
 /** Validates explicit edge identity; node order never creates a relationship. @example validateDiagram({ id, title, caption, kind, nodes, edges }) */
 function validateDiagram(diagram) {
   record(diagram, ['id', 'title', 'caption', 'kind', 'nodes', 'edges'], 'diagram');
-  if (!IDENTIFIER.test(diagram.id) || typeof diagram.id !== 'string') throw new Error('A diagram needs a safe unique id.');
+  if (!isNewId(diagram.id, new Set())) throw new Error('A diagram needs a safe unique id.');
   text(diagram.title, 140, 'diagram title'); text(diagram.caption, 1000, 'diagram caption');
   if (!['flow', 'sequence'].includes(diagram.kind)) throw new Error('Diagram kind must be flow or sequence.');
-  if (!Array.isArray(diagram.nodes) || !diagram.nodes.length || diagram.nodes.length > LIMITS.nodes || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error('Split diagrams into at most 24 nodes and 64 edges.');
-  const nodes = new Map(), cells = new Set(), edgeIds = new Set();
-  for (const node of diagram.nodes) {
-    record(node, diagram.kind === 'flow' ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], 'diagram node');
-    if (typeof node.id !== 'string' || !IDENTIFIER.test(node.id) || nodes.has(node.id)) throw new Error('Diagram node IDs must be safe and distinct.');
-    text(node.label, LIMITS.nodeLabel, 'node label'); references(node.sources, `Node ${node.id}`);
-    if (diagram.kind === 'flow') {
-      if (![node.row, node.column].every(value => Number.isInteger(value) && value >= 0 && value < LIMITS.grid)) throw new Error('Flow nodes need integer row/column positions in an 8x8 grid.');
-      const cell = `${node.row}:${node.column}`;
-      if (cells.has(cell)) throw new Error('Flow nodes cannot occupy the same grid cell.');
-      cells.add(cell);
-    }
-    nodes.set(node.id, node);
-  }
-  for (const edge of diagram.edges) {
-    record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], 'diagram edge');
-    if (typeof edge.id !== 'string' || !IDENTIFIER.test(edge.id) || edgeIds.has(edge.id)) throw new Error('Diagram edge IDs must be safe and distinct.');
-    if (!nodes.has(edge.from) || !nodes.has(edge.to)) throw new Error(`Edge ${edge.id} references an unknown node.`);
-    if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind.`);
-    text(edge.label, LIMITS.edgeLabel, 'edge label'); references(edge.sources, `Edge ${edge.id}`);
-    if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, 'edge condition');
-    edgeIds.add(edge.id);
-  }
-  return nodes;
+  if (!isFilledList(diagram.nodes, LIMITS.nodes) || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error('Split diagrams into at most 24 nodes and 64 edges.');
+  const nodeIds = new Set(), cells = new Set(), edgeIds = new Set();
+  for (const node of diagram.nodes) validateNode(node, diagram.kind === 'flow', nodeIds, cells);
+  for (const edge of diagram.edges) validateEdge(edge, nodeIds, edgeIds);
 }
 
-/** Keeps ordinary words intact when graph text wraps; long tokens still fit without dropping characters. @example wrap('Read source', 20) // ['Read source'] */
-function wrap(value, maximum) {
-  const lines = []; let line = '', width = 0;
-  for (const word of value.replace(/\s+/g, ' ').trim().split(' ')) {
-    const wordWidth = [...word].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
-    if (line && width + 1 + wordWidth <= maximum) { line += ` ${word}`; width += 1 + wordWidth; continue; }
-    // Preserve a boundary space on the prior SVG line; concatenated text must still read correctly.
-    if (line) { lines.push(`${line} `); line = ''; width = 0; }
-    // Prefer a PascalCase boundary for long symbol names before falling back to characters.
-    for (const segment of word.split(/(?<=[a-z\d])(?=[A-Z])/u)) {
-      const segmentWidth = [...segment].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
-      if (line && width + segmentWidth > maximum) { lines.push(line); line = ''; width = 0; }
-      for (const character of segment) {
-        const nextWidth = character.codePointAt(0) > 255 ? 2 : 1;
-        // A single oversized segment or wide-script token still remains complete.
-        if (width + nextWidth > maximum) { lines.push(line); line = ''; width = 0; }
-        line += character; width += nextWidth;
-      }
+/** How wide a text is drawn, in Latin letters: a wide sign counts two. Called by {@link wrap}, {@link wrappedWord} and {@link labelAt}. @example letterWidthOf('a漢') // => 3 */
+const letterWidthOf = value => [...value].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
+/** A word that begins a line, over as many lines as it needs: at a PascalCase boundary where one fits, else at a character, so an oversized or wide-script token still remains complete. Called by {@link wrap}. @returns Its lines; the last one may go on. @example wrappedWord('RenderPendingResponse', 14) // => ['RenderPending', 'Response'] */
+function wrappedWord(word, maximum) {
+  const lines = [''];
+  const isFull = part => lines.at(-1) !== '' && letterWidthOf(lines.at(-1) + part) > maximum;
+  for (const segment of word.split(/(?<=[a-z\d])(?=[A-Z])/u)) {
+    if (isFull(segment)) lines.push('');
+    for (const character of segment) {
+      if (isFull(character)) lines.push('');
+      lines[lines.length - 1] += character;
     }
   }
-  if (line) lines.push(line);
+  return lines;
+}
+/** Keeps ordinary words intact when graph text wraps; long tokens still fit without dropping characters. @example wrap('Read source', 20) // ['Read source'] */
+function wrap(value, maximum) {
+  const lines = [];
+  for (const word of value.replace(/\s+/g, ' ').trim().split(' ')) {
+    const line = lines.at(-1);
+    if (line !== undefined && letterWidthOf(`${line} ${word}`) <= maximum) { lines[lines.length - 1] += ` ${word}`; continue; }
+    // Preserve a boundary space on the prior SVG line; concatenated text must still read correctly.
+    if (line !== undefined) lines[lines.length - 1] += ' ';
+    lines.push(...wrappedWord(word, maximum));
+  }
   return lines;
 }
 
-/** Keeps an operation and its condition in one edge-owned text block. @example edgeLines({ label: 'render', condition: 'pending' }) */
-function edgeLines(edge) { return [...wrap(edge.label, LAYOUT.labelWidth), ...(edge.condition ? wrap(`When ${edge.condition}`, LAYOUT.labelWidth) : [])]; }
+/** Keeps an operation and its condition in one edge-owned text block. @example edgeLines({ label: 'render', condition: 'pending' }, 22) // => ['render', 'When pending'] */
+function edgeLines(edge, characters) { return [...wrap(edge.label, characters), ...(edge.condition ? wrap(`When ${edge.condition}`, characters) : [])]; }
 
 /** Emits escaped, visible SVG text for the same record as its path. @example svgText(['Call'], 50, 20) */
 function svgText(lines, x, y, anchor = 'middle') {
   return `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="var(--text)" font-size="${LAYOUT.fontSize}">${lines.map((line, index) => `<tspan x="${x}" dy="${index ? LAYOUT.lineHeight : 0}">${escapeHtml(line)}</tspan>`).join('')}</text>`;
 }
 
-/** Draws a named participant without deriving calls from its position. @example nodeSvg(node, { x: 48, y: 48, height: 62 }) */
-function nodeSvg(node, position) {
-  return `<g data-node-id="${node.id}"><rect x="${position.x}" y="${position.y}" width="${LAYOUT.nodeWidth}" height="${position.height}" rx="5" fill="var(--panel)" stroke="var(--border)"/>${svgText(wrap(node.label, 20), position.x + LAYOUT.nodeWidth / 2, position.y + LAYOUT.nodePadding + LAYOUT.fontSize)}</g>`;
+/** Draws a named participant without deriving calls from its position. @example nodeSvg(node, { x: 48, y: 48, width: 168, height: 62, lines: ['Store'] }) */
+function nodeSvg(node, box) {
+  return `<g data-node-id="${node.id}"><rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="5" fill="var(--panel)" stroke="var(--border)"/>${svgText(box.lines, box.x + box.width / 2, box.y + LAYOUT.nodePadding + LAYOUT.fontSize)}</g>`;
 }
 
-/** Binds path, operation and condition to one edge ID, including reverse and pending paths. @example edgeSvg(edge, prefix, path, 100, 80) */
-function edgeSvg(edge, prefix, path, labelX, labelY) {
+/** The label of an arrow: its lines, the place of its first line, and the opaque box behind them, wide enough for the widest letters. Called by {@link flowArrowOf}, {@link loopOf} and {@link sequenceOf}. @example labelAt(['Read data'], 364, 61).box // => { x: 315.88, y: 46, width: 96.24, height: 18 } */
+function labelAt(lines, x, y) {
+  const longest = Math.max(...lines.map(letterWidthOf));
+  const width = longest * LAYOUT.fontSize * .72 + 12;
+  return { lines, x, y, box: { x: x - width / 2, y: y - LAYOUT.fontSize - 2, width, height: lines.length * LAYOUT.lineHeight + 1 } };
+}
+
+/** Binds path, operation and condition to one edge ID, including reverse and pending paths. @example edgeSvg({ edge, path: 'M0 0 H9', label: labelAt(['Read'], 100, 80) }, prefix) */
+function edgeSvg({ edge, path, label }, prefix) {
   const dashed = ['return', 'pending'].includes(edge.kind) ? ' stroke-dasharray="5 4"' : '';
   const accessibleLabel = `${edge.label}${edge.condition ? `; when ${edge.condition}` : ''}`;
-  const lines = edgeLines(edge);
-  const longest = Math.max(...lines.map(line => [...line].reduce((width, character) => width + (character.codePointAt(0) > 255 ? 2 : 1), 0)));
-  const backingWidth = longest * LAYOUT.fontSize * .72 + 12;
-  const backing = `<rect x="${labelX - backingWidth / 2}" y="${labelY - LAYOUT.fontSize - 2}" width="${backingWidth}" height="${lines.length * LAYOUT.lineHeight + 1}" rx="3" fill="var(--bg)"/>`;
+  const { box } = label;
   // The opaque label backing keeps the edge operation legible where its own connector crosses it.
-  return `<g data-edge-id="${edge.id}" data-from="${edge.from}" data-to="${edge.to}" data-kind="${edge.kind}" role="group" aria-label="${escapeHtml(accessibleLabel)}"><path d="${path}" fill="none" stroke="var(--link)" stroke-width="1.5"${dashed} marker-end="url(#${prefix}-arrow)"/>${backing}${svgText(lines, labelX, labelY)}</g>`;
+  const backing = `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="3" fill="var(--bg)"/>`;
+  return `<g data-edge-id="${edge.id}" data-from="${edge.from}" data-to="${edge.to}" data-kind="${edge.kind}" role="group" aria-label="${escapeHtml(accessibleLabel)}"><path d="${path}" fill="none" stroke="var(--link)" stroke-width="1.5"${dashed} marker-end="url(#${prefix}-arrow)"/>${backing}${svgText(label.lines, label.x, label.y)}</g>`;
 }
 
-/** Renders grid positions and explicit connectors without inferring temporal order. @example flowSvg(diagram, 'diagram-auth') */
-function flowSvg(diagram, prefix) {
-  const nodeHeight = Math.max(...diagram.nodes.map(node => wrap(node.label, 20).length)) * LAYOUT.lineHeight + LAYOUT.nodePadding * 2;
-  const labelGroups = new Map();
-  const definitions = new Map(diagram.nodes.map(node => [node.id, node]));
-  /** Names the gap between rows an edge's label sits in: above its row for a horizontal edge, the gap it leaves its source node through for a vertical one. */
-  const gapRowOf = edge => {
-    const from = definitions.get(edge.from), to = definitions.get(edge.to);
-    if (from.row === to.row) return from.row - 1;
-    return to.row > from.row ? from.row : from.row - 1;
-  };
-  /** Names the label band an edge's label stacks in: every label with one midpoint (the column sum fixes it) in one gap between rows shares a band, horizontal and vertical edges alike, so labels of different edges never share a place. */
-  const labelBandOf = edge => `band:${definitions.get(edge.from).column + definitions.get(edge.to).column}:${gapRowOf(edge)}`;
-  // The bands a vertical edge crosses stack in the middle of their gap; a band of a row's horizontal edges alone keeps the row's reserved place above its nodes.
-  const crossedBands = new Set();
-  for (const edge of diagram.edges) {
+/** The boxes of a diagram's nodes, all as high as the one with the most lines. Called by {@link flowDrawing} and {@link sequenceOf}. @param placeOf - Answers a node's left and top edge from the boxes' height. @returns The boxes by node id. */
+function nodeBoxesOf(nodes, spacing, placeOf) {
+  const lines = new Map(nodes.map(node => [node.id, wrap(node.label, spacing.nodeCharacters)]));
+  const height = Math.max(...[...lines.values()].map(own => own.length)) * LAYOUT.lineHeight + LAYOUT.nodePadding * 2;
+  return new Map(nodes.map((node, index) => [node.id, { ...placeOf(node, index, height), width: spacing.nodeWidth, height, lines: lines.get(node.id) }]));
+}
+
+/** Names the gap between rows an edge's label sits in: above its row for a horizontal edge, the gap it leaves its source node through for a vertical one. Called by {@link labelBandOf} and {@link flowArrowOf}. @example gapRowOf({ row: 0, column: 0 }, { row: 2, column: 0 }) // => 0 */
+const gapRowOf = (from, to) => (to.row > from.row ? from.row : from.row - 1);
+
+/** Names the label band an edge's label stacks in: every label with one midpoint (the column sum fixes it) in one gap between rows shares a band, horizontal and vertical edges alike, so labels of different edges never share a place. Called by {@link labelBandsOf} and {@link flowArrowOf}. @example labelBandOf({ row: 0, column: 0 }, { row: 0, column: 1 }) // => 'band:1:-1' */
+const labelBandOf = (from, to) => `band:${from.column + to.column}:${gapRowOf(from, to)}`;
+
+/** Stacks the labels of a flow in their bands ({@link labelBandOf}). Called by {@link flowDrawing}. @returns `groups`: the edges of each band in record order; `crossed`: the bands a vertical edge crosses, which stack in the middle of their gap, while a band of a row's horizontal edges alone keeps the row's reserved place above its nodes; `height`: the room the highest stack needs. */
+function labelBandsOf(edges, cells, characters) {
+  const groups = new Map(), crossed = new Set();
+  for (const edge of edges) {
     // A self-loop has its own label place above its node.
     if (edge.from === edge.to) continue;
-    const key = labelBandOf(edge);
-    const group = labelGroups.get(key) ?? [];
-    group.push(edge); labelGroups.set(key, group);
-    if (definitions.get(edge.from).row !== definitions.get(edge.to).row) crossedBands.add(key);
+    const from = cells.get(edge.from), to = cells.get(edge.to), band = labelBandOf(from, to);
+    groups.set(band, [...groups.get(band) ?? [], edge]);
+    if (from.row !== to.row) crossed.add(band);
   }
-  const groupedHeight = [...labelGroups.values()].map(group => group.reduce((height, edge) => height + edgeLines(edge).length * LAYOUT.lineHeight, (group.length - 1) * LAYOUT.labelGap));
-  const labelHeight = Math.max(LAYOUT.lineHeight, ...diagram.edges.map(edge => edgeLines(edge).length * LAYOUT.lineHeight), ...groupedHeight);
-  const rowStride = nodeHeight + labelHeight + LAYOUT.rowGap, columnStride = LAYOUT.nodeWidth + LAYOUT.columnGap;
-  const positions = new Map(diagram.nodes.map(node => [node.id, { x: LAYOUT.margin + node.column * columnStride, y: LAYOUT.margin + labelHeight + node.row * rowStride, height: nodeHeight }]));
-  const selfCount = Math.max(0, ...diagram.nodes.map(node => diagram.edges.filter(edge => edge.from === node.id && edge.to === node.id).length));
-  const loopSpace = selfCount ? selfCount * (LAYOUT.loopWidth + LAYOUT.nodeWidth) : 0;
-  const width = Math.max(...[...positions.values()].map(position => position.x)) + LAYOUT.nodeWidth + LAYOUT.margin + loopSpace;
-  const height = Math.max(...[...positions.values()].map(position => position.y)) + nodeHeight + LAYOUT.margin;
-  const connectors = diagram.edges.map(edge => {
-    const from = positions.get(edge.from), to = positions.get(edge.to);
-    if (edge.from === edge.to) {
-      const right = from.x + LAYOUT.nodeWidth, top = from.y + nodeHeight / 4, bottom = from.y + nodeHeight * 3 / 4;
-      const siblings = diagram.edges.filter(candidate => candidate.from === edge.from && candidate.to === edge.to);
-      const offset = LAYOUT.loopWidth + siblings.indexOf(edge) * (LAYOUT.loopWidth + LAYOUT.nodeWidth);
-      return edgeSvg(edge, prefix, `M${right} ${top} C${right + offset} ${top} ${right + offset} ${bottom} ${right} ${bottom}`, right + offset, from.y - labelHeight + LAYOUT.fontSize);
-    }
-    const horizontal = from.y === to.y;
-    const forward = horizontal ? to.x > from.x : to.y > from.y;
-    const startX = from.x + (horizontal ? forward ? LAYOUT.nodeWidth : 0 : LAYOUT.nodeWidth / 2);
-    const endX = to.x + (horizontal ? forward ? 0 : LAYOUT.nodeWidth : LAYOUT.nodeWidth / 2);
-    const startY = from.y + (horizontal ? nodeHeight / 2 : forward ? nodeHeight : 0);
-    const endY = to.y + (horizontal ? nodeHeight / 2 : forward ? 0 : nodeHeight);
-    const siblings = diagram.edges.filter(candidate => candidate.from === edge.from && candidate.to === edge.to || candidate.from === edge.to && candidate.to === edge.from);
-    const lane = (siblings.indexOf(edge) - (siblings.length - 1) / 2) * LAYOUT.laneGap;
-    const midpointX = (startX + endX) / 2, midpointY = (startY + endY) / 2;
-    const offsetX = horizontal ? 0 : lane, offsetY = horizontal ? lane : 0;
-    const path = `M${startX} ${startY} C${midpointX + offsetX} ${startY + offsetY} ${midpointX + offsetX} ${endY + offsetY} ${endX} ${endY}`;
-    // Horizontal labels use the row's reserved band, clear of both nodes and their connector; a vertical label stacks in the gap next to the node it leaves, so an edge across several rows never puts its label on a node between. A horizontal label whose midpoint a vertical edge also crosses in the gap above its row joins that stack.
-    const band = labelBandOf(edge);
-    const group = labelGroups.get(band) ?? [edge];
-    const priorHeight = group.slice(0, group.indexOf(edge)).reduce((height, previous) => height + edgeLines(previous).length * LAYOUT.lineHeight + LAYOUT.labelGap, 0);
-    const gapMiddleY = LAYOUT.margin + labelHeight + gapRowOf(edge) * rowStride + nodeHeight + (rowStride - nodeHeight) / 2;
-    const labelY = crossedBands.has(band) ? gapMiddleY - labelHeight / 2 + priorHeight : from.y - labelHeight + LAYOUT.fontSize + priorHeight;
-    return edgeSvg(edge, prefix, path, midpointX + offsetX, labelY);
-  }).join('');
-  return { width, height, content: connectors + diagram.nodes.map(node => nodeSvg(node, positions.get(node.id))).join('') };
+  const heightOf = edge => edgeLines(edge, characters).length * LAYOUT.lineHeight;
+  const stackHeights = [...groups.values()].map(group => group.reduce((height, edge) => height + heightOf(edge), (group.length - 1) * LAYOUT.labelGap));
+  return { groups, crossed, height: Math.max(LAYOUT.lineHeight, ...edges.map(heightOf), ...stackHeights) };
 }
 
-/** Draws ordered messages between explicit participants, including returns and self calls. @example sequenceSvg(diagram, 'diagram-submit') */
-function sequenceSvg(diagram, prefix) {
-  const nodeHeight = Math.max(...diagram.nodes.map(node => wrap(node.label, 20).length)) * LAYOUT.lineHeight + LAYOUT.nodePadding * 2;
-  const positions = new Map(diagram.nodes.map((node, index) => [node.id, { x: LAYOUT.margin + index * (LAYOUT.nodeWidth + LAYOUT.columnGap), y: LAYOUT.margin, height: nodeHeight }]));
-  let y = LAYOUT.margin + nodeHeight + LAYOUT.margin;
-  const messages = diagram.edges.map(edge => {
-    const from = positions.get(edge.from).x + LAYOUT.nodeWidth / 2, to = positions.get(edge.to).x + LAYOUT.nodeWidth / 2;
-    const labelY = y;
-    y += edgeLines(edge).length * LAYOUT.lineHeight + LAYOUT.nodePadding;
-    const path = edge.from === edge.to ? `M${from} ${y} h${LAYOUT.loopWidth} v${LAYOUT.laneGap} h-${LAYOUT.loopWidth}` : `M${from} ${y} H${to}`;
-    const content = edgeSvg(edge, prefix, path, edge.from === edge.to ? from + LAYOUT.loopWidth / 2 : (from + to) / 2, labelY);
-    y += LAYOUT.margin + (edge.from === edge.to ? LAYOUT.laneGap : 0);
-    return content;
-  }).join('');
-  const width = LAYOUT.margin * 2 + diagram.nodes.length * (LAYOUT.nodeWidth + LAYOUT.columnGap) - LAYOUT.columnGap + LAYOUT.loopWidth;
-  const participants = diagram.nodes.map(node => { const position = positions.get(node.id), center = position.x + LAYOUT.nodeWidth / 2; return nodeSvg(node, position) + `<path d="M${center} ${position.y + nodeHeight} V${y}" stroke="var(--border)" stroke-dasharray="4 4"/>`; }).join('');
-  return { width, height: y + LAYOUT.margin, content: participants + messages };
+/** The curve of an arrow that leaves a node at its right edge and comes back to it, wider for each further one of the node, with its label above the node. Called by {@link flowDrawing}. */
+function loopOf(edge, box, siblings, spacing, labelHeight) {
+  const right = box.x + box.width, top = box.y + box.height / 4, bottom = box.y + box.height * 3 / 4;
+  const offset = LAYOUT.loopWidth + siblings.indexOf(edge) * (LAYOUT.loopWidth + box.width);
+  const label = labelAt(edgeLines(edge, spacing.labelCharacters), right + offset, box.y - labelHeight + LAYOUT.fontSize);
+  return { edge, curve: [[right, top], [right + offset, top], [right + offset, bottom], [right, bottom]], label };
+}
+
+/** Where an arrow inside a row starts and ends: in the middle of the two nodes' sides that face each other. Called by {@link curveBetween}. @example levelEndsOf(left, right) // => [[216, 87.5], [512, 87.5]] */
+const levelEndsOf = (from, to) => {
+  const middleY = from.y + from.height / 2;
+  return to.x > from.x ? [[from.x + from.width, middleY], [to.x, middleY]] : [[from.x, middleY], [to.x + to.width, middleY]];
+};
+/** Where an arrow between two rows starts and ends: at the edges of the two nodes that face each other. Called by {@link curveBetween}. @param ports - How far from the middle of those edges ({@link portsOf}). @example uprightEndsOf(upper, lower, { start: 0, end: 0 }) // => [[132, 110], [596, 227]] */
+const uprightEndsOf = (from, to, ports) => {
+  const startX = from.x + from.width / 2 + ports.start, endX = to.x + to.width / 2 + ports.end;
+  return to.y > from.y ? [[startX, from.y + from.height], [endX, to.y]] : [[startX, from.y], [endX, to.y + to.height]];
+};
+/** The curve between two nodes: level inside a row, from the lower edge to the upper one between rows. Between columns it arrives at an angle that shows where its head points: upright from a neighbouring row, slanted across more rows, where it passes the nodes in between through the gap beside them. Called by {@link flowArrowOf}. @param gap - The room between two rows. @param lane - How far arrows between the same two nodes keep apart. @param ports - Where on the nodes' edges the arrow starts and ends ({@link portsOf}). @returns Its start, the two points that bend it, and its end. */
+function curveBetween(from, to, gap, lane, ports) {
+  const isLevel = from.y === to.y, [start, end] = isLevel ? levelEndsOf(from, to) : uprightEndsOf(from, to, ports);
+  const middleX = (start[0] + end[0]) / 2, middleY = (start[1] + end[1]) / 2, fall = end[1] - start[1];
+  if (isLevel) return [start, [middleX, middleY + lane], [middleX, middleY + lane], end];
+  if (Math.abs(fall) <= gap && start[0] !== end[0]) return [start, [start[0] + lane, middleY], [end[0] + lane, middleY], end];
+  // An arrow straight down needs no slant: only its lane bends it.
+  const slant = start[0] === end[0] ? 0 : Math.sign(fall) * gap * ARROW_SLANT;
+  return [start, [middleX + lane, start[1] + slant], [middleX + lane, end[1] - slant], end];
+}
+
+/** Which edge of a node an arrow between two rows touches there, and how. Called by {@link portsOf}. @example touchOf('a', { from: 'a', to: 'b' }, cells) // => { side: 'lower', isLeaving: true } */
+const touchOf = (id, edge, cells) => ({ side: cells.get(edge.from === id ? edge.to : edge.from).row > cells.get(id).row ? 'lower' : 'upper', isLeaving: edge.from === id });
+
+/** How far from the middle of its nodes' edges an arrow between two rows starts and ends: in the middle, except where one arrow leaves an edge and another arrives at it. There the two keep apart, or they read as one arrow with two heads. Called by {@link flowArrowOf}. @example portsOf({ from: 'a', to: 'b' }, [there, back], cells) // => { start: -14, end: -14 } */
+function portsOf(edge, edges, cells) {
+  const offsetAt = id => {
+    const own = touchOf(id, edge, cells), columnOf = other => cells.get(other.from === id ? other.to : other.from).column;
+    const touching = edges.filter(other => other.from !== other.to && (other.from === id || other.to === id) && cells.get(other.from).row !== cells.get(other.to).row && touchOf(id, other, cells).side === own.side);
+    const [leaving, arriving] = [true, false].map(isLeaving => touching.filter(other => touchOf(id, other, cells).isLeaving === isLeaving).map(columnOf));
+    if (!leaving.length || !arriving.length) return 0;
+    const average = columns => columns.reduce((sum, column) => sum + column, 0) / columns.length;
+    // The side the leaving arrows go to; where both go the same way, an arrow stays on one side at both of its ends.
+    const isLeavingLeft = average(leaving) === average(arriving) ? own.side === 'lower' : average(leaving) < average(arriving);
+    return isLeavingLeft === own.isLeaving ? -PORT_OFFSET : PORT_OFFSET;
+  };
+  return { start: offsetAt(edge.from), end: offsetAt(edge.to) };
+}
+
+/** An arrow of a flow with its curve and the place of its label in the label's band. Called by {@link flowDrawing}. @param context - The grid cells, the node boxes, the label bands ({@link labelBandsOf}), the first row's upper edge, the distance between rows and the spacing. */
+function flowArrowOf(edge, edges, { cells, boxes, bands, top, rowStride, spacing }) {
+  const from = boxes.get(edge.from), to = boxes.get(edge.to), fromCell = cells.get(edge.from), toCell = cells.get(edge.to);
+  const siblings = edges.filter(candidate => candidate.from === edge.from && candidate.to === edge.to || candidate.from === edge.to && candidate.to === edge.from);
+  if (edge.from === edge.to) return loopOf(edge, from, siblings, spacing, bands.height);
+  const lane = (siblings.indexOf(edge) - (siblings.length - 1) / 2) * LAYOUT.laneGap;
+  // Horizontal labels stand at the bottom of the row's reserved band, close to their connector and clear of both nodes; a vertical label stacks in the gap next to the node it leaves, so an edge across several rows never puts its label on a node between. A horizontal label whose midpoint a vertical edge also crosses in the gap above its row joins that stack.
+  const band = labelBandOf(fromCell, toCell), group = bands.groups.get(band);
+  const heightOf = own => own.reduce((height, { length }) => height + length * LAYOUT.lineHeight + LAYOUT.labelGap, 0), lines = group.map(own => edgeLines(own, spacing.labelCharacters));
+  const priorHeight = heightOf(lines.slice(0, group.indexOf(edge))), groupHeight = heightOf(lines) - LAYOUT.labelGap;
+  const gapMiddleY = top + gapRowOf(fromCell, toCell) * rowStride + from.height + (rowStride - from.height) / 2;
+  const labelY = bands.crossed.has(band) ? gapMiddleY - bands.height / 2 + priorHeight : from.y - groupHeight + LAYOUT.fontSize + priorHeight;
+  const labelX = (from.x + to.x + from.width) / 2 + (from.y === to.y ? 0 : lane);
+  return { edge, curve: curveBetween(from, to, rowStride - from.height, lane, portsOf(edge, edges, cells)), label: labelAt(lines[group.indexOf(edge)], labelX, labelY) };
+}
+
+/** Lays a flow's nodes into the given grid cells and its arrows between them, without inferring temporal order. Called by {@link fittingFlowOf} and {@link placedInColumns}. @param cells - The row and column of each node by its id. @param spacing - The sizes to draw with, such as {@link FULL_SPACING}. @returns `boxes` by node id, `arrows` with their curves and labels, and the drawing's `width` and `height`. */
+function flowDrawing({ nodes, edges }, cells, spacing) {
+  const bands = labelBandsOf(edges, cells, spacing.labelCharacters);
+  const hasLabelOnTop = edges.some(edge => gapRowOf(cells.get(edge.from), cells.get(edge.to)) < 0);
+  const top = spacing.margin + (spacing.hasTopRoom || hasLabelOnTop ? bands.height : 0);
+  let rowStride = 0;
+  const boxes = nodeBoxesOf(nodes, spacing, (node, _index, height) => {
+    rowStride = height + bands.height + spacing.rowGap;
+    const { row, column } = cells.get(node.id);
+    return { x: spacing.margin + column * spacing.columnStride, y: top + row * rowStride };
+  });
+  const arrows = edges.map(edge => flowArrowOf(edge, edges, { cells, boxes, bands, top, rowStride, spacing }))
+    .map(arrow => ({ ...arrow, path: `M${arrow.curve[0].join(' ')} C${arrow.curve.slice(1).flat().join(' ')}` }));
+  const drawn = [...boxes.values()];
+  const width = Math.max(...drawn.map(box => box.x + box.width + spacing.margin), ...arrows.map(({ label }) => Math.ceil(label.box.x + label.box.width)));
+  return { boxes, arrows, width, height: Math.max(...drawn.map(box => box.y + box.height)) + spacing.margin };
+}
+
+/** Points on the inner part of an arrow's curve. Called by {@link faultsOf}. @example pointsOn([[0, 0], [0, 0], [16, 0], [16, 0]])[7] // => [8, 0] */
+const pointsOn = ([start, first, second, end]) => ARROW_STEPS.map(step => {
+  const back = 1 - step, weights = [back ** 3, 3 * step * back ** 2, 3 * step ** 2 * back, step ** 3];
+  return [0, 1].map(axis => weights[0] * start[axis] + weights[1] * first[axis] + weights[2] * second[axis] + weights[3] * end[axis]);
+});
+/** Whether a point lies inside a box. Called by {@link faultsOf}. @example isInside([5, 5], { x: 0, y: 0, width: 10, height: 10 }) // => true */
+const isInside = ([x, y], box) => x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height;
+/** Whether two boxes cover a common area. Called by {@link faultsOf}. @example doMeet({ x: 0, y: 0, width: 10, height: 10 }, { x: 9, y: 9, width: 5, height: 5 }) // => true */
+const doMeet = (first, second) => first.x < second.x + second.width && second.x < first.x + first.width && first.y < second.y + second.height && second.y < first.y + first.height;
+
+/** How many labels of other arrows each arrow of a flow passes. Called by {@link faultsOf} and {@link withPassingArrowsFirst}. @example labelsPassedBy([arrow]) // => [0] */
+const labelsPassedBy = arrows => arrows.map(({ curve }) => {
+  const points = pointsOn(curve);
+  return arrows.filter(other => other.curve !== curve && points.some(point => isInside(point, other.label.box))).length;
+});
+
+/** Draws the arrows that pass other labels first, so those labels stand on top of them instead of being struck through. Called by {@link fittingFlowOf}. @example withPassingArrowsFirst(drawing).arrows[0] // the arrow that passes the most labels */
+function withPassingArrowsFirst(drawing) {
+  const passed = labelsPassedBy(drawing.arrows);
+  return { ...drawing, arrows: drawing.arrows.map((arrow, index) => ({ arrow, passed: passed[index] })).sort((first, second) => second.passed - first.passed).map(({ arrow }) => arrow) };
+}
+
+/**
+ * What a reader would misread in a laid out flow. An arrow that passes behind a node looks like two arrows, one into that node and one out of it, so the drawing tells a relationship the record does not hold.
+ * Called by {@link fittingFlowOf} and {@link placedInColumns}.
+ * @returns `hidden`: the arrows that pass behind a node they neither leave nor reach; `met`: the labels that meet a node, another label or the drawing's left edge; `crossed`: how often an arrow passes another arrow's label.
+ */
+function faultsOf({ boxes, arrows }) {
+  const labels = arrows.map(({ label }) => label.box), points = arrows.map(({ curve }) => pointsOn(curve));
+  const isHidden = ({ edge }, index) => [...boxes].some(([id, box]) => id !== edge.from && id !== edge.to && points[index].some(point => isInside(point, box)));
+  const isMet = (box, index) => box.x < 0 || [...boxes.values(), ...labels.slice(index + 1)].some(other => doMeet(box, other));
+  return { hidden: arrows.filter(isHidden).length, met: labels.filter(isMet).length, crossed: labelsPassedBy(arrows).reduce((sum, passed) => sum + passed, 0) };
+}
+
+/** The closer spacings a flow of so many columns may take, the roomiest first; none for more than four columns, whose nodes would stand too close for an arrow between them. Called by {@link fittingFlowOf} and {@link placedInColumns}. @example closeSpacingsOf(3)[0].columnStride // => 256 */
+function closeSpacingsOf(columns) {
+  if (columns > 4) return [];
+  const nodes = columns === 4 ? CLOSE_NODES.four : CLOSE_NODES.three;
+  const columnStride = Math.floor((ARTICLE_WIDTH - 2 * nodes.margin - nodes.nodeWidth) / (columns === 4 ? 3 : 2));
+  return CLOSE_LABEL_CHARACTERS.flatMap(labelCharacters => CLOSE_ROW_GAPS.map(rowGap => ({ ...nodes, columnStride, labelCharacters, rowGap })));
+}
+
+/** How many columns a flow's cells reach. Called by {@link fittingFlowOf}. @example columnCountOf(new Map([['a', { row: 0, column: 2 }]])) // => 3 */
+const columnCountOf = cells => Math.max(...[...cells.values()].map(cell => cell.column)) + 1;
+
+/** The ids of a flow's nodes as the record's own grid is read, row after row. Called by {@link rowsByArrows} and {@link arrangementsOf}. @example readingOrderOf([{ id: 'b', row: 1, column: 0 }, { id: 'a', row: 0, column: 0 }]) // => ['a', 'b'] */
+const readingOrderOf = nodes => [...nodes].sort((first, second) => first.row - second.row || first.column - second.column).map(node => node.id);
+
+/** The nodes of a flow in rows that follow its arrows: each node stands below every node that leads to it, side by side in reading order ({@link readingOrderOf}), at most `perRow` in one row. An arrow to a node that stands earlier in that order leads back, so it sets no row. Called by {@link arrangementsOf}. @example rowsByArrows(diagram, 3) // => [['map'], ['state', 'actions'], ['reducer']] */
+function rowsByArrows({ nodes, edges }, perRow) {
+  const order = readingOrderOf(nodes), depths = new Map();
+  // Every node that leads to this one and stands before it has its depth already.
+  for (const id of order) depths.set(id, Math.max(0, ...edges.filter(edge => edge.to === id && depths.has(edge.from)).map(edge => depths.get(edge.from) + 1)));
+  return Array.from({ length: Math.max(...depths.values()) + 1 }, (_unused, depth) => order.filter(id => depths.get(id) === depth))
+    .flatMap(level => Array.from({ length: Math.ceil(level.length / perRow) }, (_unused, index) => level.slice(index * perRow, (index + 1) * perRow)));
+}
+
+/** Every way to put so many nodes of a row into the columns, one node a column. Called by {@link placedInColumns}. @example placementsOf(1, 3) // => [[0], [1], [2]] */
+const placementsOf = (count, columns) => count === 0 ? [[]] : placementsOf(count - 1, columns).flatMap(taken => Array.from({ length: columns }, (_unused, column) => column).filter(column => !taken.includes(column)).map(column => [...taken, column]));
+
+/** Gives the nodes of each row their columns: row after row the placement with the fewest faults ({@link faultsOf}), then the shortest arrows, until nothing gets better. Called by {@link arrangementsOf}. @returns The grid cells by node id, the leftmost column used being 0. */
+function placedInColumns(diagram, rows, columns) {
+  const [spacing] = closeSpacingsOf(columns), placed = rows.map(row => row.map((_id, column) => column));
+  const cellsOf = () => new Map(rows.flatMap((row, index) => row.map((id, place) => [id, { row: index, column: placed[index][place] }])));
+  const costOf = () => {
+    const cells = cellsOf(), { hidden, met, crossed } = faultsOf(flowDrawing(diagram, cells, spacing));
+    return hidden * 1e6 + met * 1e4 + crossed * 1e2 + diagram.edges.reduce((sum, edge) => sum + Math.abs(cells.get(edge.from).column - cells.get(edge.to).column), 0);
+  };
+  let cost = costOf();
+  const tryRow = (index, placement) => {
+    const before = placed[index]; placed[index] = placement;
+    const tried = costOf();
+    if (tried < cost) cost = tried; else placed[index] = before;
+  };
+  for (let pass = 0, last = Infinity; pass < PLACEMENT_PASSES && cost < last; pass += 1) {
+    last = cost;
+    rows.forEach((row, index) => { for (const placement of placementsOf(row.length, columns)) tryRow(index, placement); });
+  }
+  const leftmost = Math.min(...placed.flat());
+  return new Map([...cellsOf()].map(([id, cell]) => [id, { ...cell, column: cell.column - leftmost }]));
+}
+
+/** Other grids for a flow, which say the same because a grid is layout only: its nodes in reading order, three in a row, then rows that follow the arrows. Called by {@link fittingFlowOf}. */
+const arrangementsOf = diagram => [
+  new Map(readingOrderOf(diagram.nodes).map((id, index) => [id, { row: Math.floor(index / 3), column: index % 3 }])),
+  ...ARROW_ROWS.map(({ perRow, columns }) => placedInColumns(diagram, rowsByArrows(diagram, perRow), columns)),
+];
+
+/**
+ * The drawing of a flow. The record's own grid at full spacing stays when it fits the article, no arrow passes behind a node and no label is covered. Otherwise the same grid is tried closer together, then the other grids ({@link arrangementsOf}). Of all of them a drawing without a hidden arrow comes first, then one that fits the article, then the one that is read soonest: a low one whose arrows cross few labels. The text keeps its size in all of them. When nothing better is found, the drawing stays as wide as its grid and scrolls.
+ * Why: a chat that fills many pages with one script lays every flow out by the same formula, and a third column stood outside the article.
+ * Called by {@link renderWikiDiagrams} for each `flow`.
+ * @param diagram - A record {@link validateDiagram} has accepted.
+ * @returns What {@link flowDrawing} answers.
+ * @example fittingFlowOf(fourNodesInThreeColumns).width // => 728
+ */
+function fittingFlowOf(diagram) {
+  const cells = new Map(diagram.nodes.map(({ id, row, column }) => [id, { row, column }])), full = flowDrawing(diagram, cells, FULL_SPACING);
+  const judged = drawing => { const { hidden, met, crossed } = faultsOf(drawing); return { drawing, hidden, met, isWide: Number(drawing.width > ARTICLE_WIDTH), cost: drawing.height + crossed * CROSSED_LABEL_COST }; };
+  const own = judged(full);
+  if (!own.isWide && !own.hidden && !own.met) return withPassingArrowsFirst(full);
+  const closer = [cells, ...arrangementsOf(diagram)].flatMap(grid => closeSpacingsOf(columnCountOf(grid)).map(spacing => judged(flowDrawing(diagram, grid, spacing))));
+  // The sort is stable: of two drawings that are equally good the earlier one, closer to the record's own grid, is taken.
+  const [best] = [own, ...closer.filter(({ met }) => !met)].sort((first, second) => first.hidden - second.hidden || first.met - second.met || first.isWide - second.isWide || first.cost - second.cost);
+  return withPassingArrowsFirst(best.drawing);
+}
+
+/** How far the participants of a sequence stand apart: as far as full spacing while they fit the article, else closer, with narrower nodes from the fourth one on. From the seventh on they keep the distance of six and the drawing scrolls. Called by {@link sequenceOf}. @param count - How many participants there are. @param loopRoom - The room a message of the last participant to itself needs at the right. @example participantSpacingOf(3, 0).columnStride // => 256 */
+function participantSpacingOf(count, loopRoom) {
+  if (FULL_SPACING.margin * 2 + (count - 1) * FULL_SPACING.columnStride + FULL_SPACING.nodeWidth + loopRoom <= ARTICLE_WIDTH) return FULL_SPACING;
+  const nodes = [CLOSE_NODES.three, CLOSE_NODES.four, { margin: 12, nodeWidth: 120, nodeCharacters: 14 }, { margin: 12, nodeWidth: 104, nodeCharacters: 12 }][Math.min(3, Math.max(0, count - 3))];
+  const gaps = Math.min(5, Math.max(1, count - 1));
+  return { ...nodes, columnStride: Math.min(FULL_SPACING.columnStride, Math.floor((ARTICLE_WIDTH - loopRoom - 2 * nodes.margin - nodes.nodeWidth) / gaps)) };
+}
+
+/** Where the label of a message wraps: at the distance its participants stand apart, so that it stays between their lines, but not before the twelfth character, or words would break. Called by {@link sequenceOf}. @example messageCharactersOf(185) // => 17 */
+const messageCharactersOf = distance => Math.min(FULL_SPACING.labelCharacters, Math.max(12, Math.floor((distance - 22) / (LAYOUT.fontSize * .72))));
+
+/** Lays out ordered messages between explicit participants, including returns and self calls. Called by {@link renderWikiDiagrams} for each `sequence`. @returns `boxes` of the participants, `lifelines` below them, `arrows` in message order, and the drawing's `width` and `height`. */
+function sequenceOf({ nodes, edges }) {
+  const last = nodes.at(-1).id, hasLastLoop = edges.some(edge => edge.from === last && edge.to === last);
+  const spacing = participantSpacingOf(nodes.length, hasLastLoop ? LAYOUT.loopWidth : 0);
+  const boxes = nodeBoxesOf(nodes, spacing, (_node, index) => ({ x: spacing.margin + index * spacing.columnStride, y: FULL_SPACING.margin }));
+  const centerOf = id => boxes.get(id).x + spacing.nodeWidth / 2, { y: top, height } = boxes.get(last);
+  let y = top + height + FULL_SPACING.margin;
+  const arrows = edges.map(edge => {
+    const from = centerOf(edge.from), to = centerOf(edge.to), isLoop = edge.from === edge.to;
+    const lines = edgeLines(edge, messageCharactersOf(isLoop ? spacing.columnStride : Math.abs(to - from)));
+    const label = labelAt(lines, isLoop ? from + LAYOUT.loopWidth / 2 : (from + to) / 2, y);
+    y += lines.length * LAYOUT.lineHeight + LAYOUT.nodePadding;
+    const path = isLoop ? `M${from} ${y} h${LAYOUT.loopWidth} v${LAYOUT.laneGap} h-${LAYOUT.loopWidth}` : `M${from} ${y} H${to}`;
+    y += FULL_SPACING.margin + (isLoop ? LAYOUT.laneGap : 0);
+    // A loop reaches further than a short label above it.
+    return { edge, path, label, right: Math.max(label.box.x + label.box.width, isLoop ? from + LAYOUT.loopWidth + LOOP_EDGE : 0) };
+  });
+  const lifelines = nodes.map(node => `<path d="M${centerOf(node.id)} ${top + height} V${y}" stroke="var(--border)" stroke-dasharray="4 4"/>`);
+  const width = Math.max(centerOf(last) + spacing.nodeWidth / 2 + spacing.margin, ...arrows.map(({ right }) => Math.ceil(right)));
+  return { boxes, lifelines, arrows, width, height: y + FULL_SPACING.margin };
+}
+
+/** Draws a laid out diagram: the lifelines of a sequence below everything, the nodes of a flow above its arrows. Called by {@link renderWikiDiagrams}. @returns The SVG's content with its width and height. */
+function drawingSvg(diagram, { boxes, arrows, lifelines = [], width, height }, prefix) {
+  const nodes = diagram.nodes.map(node => nodeSvg(node, boxes.get(node.id))).join(''), messages = arrows.map(arrow => edgeSvg(arrow, prefix)).join('');
+  return { width, height, content: lifelines.length ? nodes + lifelines.join('') + messages : messages + nodes };
 }
 
 /** A comment of authored HTML as a browser reads it: it ends at `-->` or at `--!>`, at once when it is `<!-->` or `<!--->`, and otherwise never: a browser then reads everything after its start as comment, up to the end of the document. */
@@ -390,6 +608,33 @@ export const unbalancedClauseOf = html => {
   closeOnTop(open, CLOSED_BY_THEMSELVES);
   return open.length ? neverCloses(open.at(-1)) : undefined;
 };
+/** The elements whose text stands as it is typed, where a backtick means a backtick. Read by {@link withInlineCode}. */
+const LITERAL_TEXT = namesOf('code kbd pre samp');
+/** Code as Markdown writes it: one backtick on each side, with no space inside them. The first one does not follow a letter, a digit or a backslash, as in the tagged template sql`…`, and neither touches another backtick. A lone backtick, or two that a sentence speaks about, are none. Read by {@link withInlineCode} and {@link withoutCodeMarks}. */
+const CODE_SPAN = /(?<![\w\\`])`(?![\s`])([^`]*[^\s`])`(?!`)/g;
+/**
+ * Writes the code that an article marks with Markdown's backticks as `<code>`, as an author means it.
+ * Why: a chat writes Markdown out of habit, and a page showed 213 pairs of backticks to its reader; a refusal would cost the chat a try for what has one meaning. Text inside {@link LITERAL_TEXT} and a backtick written as `&#96;` stay.
+ * Called by `renderWikiPages` for each page's content; the agent's own record keeps what it wrote.
+ * @param html - Content that {@link unreadMarkupOf} and {@link unbalancedClauseOf} let through.
+ * @returns The content, its tags unchanged.
+ * @example withInlineCode('<p>Call `save()`.</p><pre>`raw`</pre>') // => '<p>Call <code>save()</code>.</p><pre>`raw`</pre>'
+ */
+export const withInlineCode = html => {
+  let written = '', textStart = 0, literalDepth = 0;
+  const textBefore = end => { const text = html.slice(textStart, end); return literalDepth ? text : text.replace(CODE_SPAN, '<code>$1</code>'); };
+  for (let index = html.indexOf('<'), length; index !== -1; index = html.indexOf('<', index + length)) {
+    const [markup, startTag] = readAt(html, index);
+    ({ length } = markup);
+    // A `<` of the text ends no text: `a < b` is one piece of code.
+    if (markup === '<') continue;
+    written += textBefore(index) + markup; textStart = index + length;
+    if (!markup.startsWith('<!') && LITERAL_TEXT.has(nameOf(markup))) literalDepth += startTag === undefined ? -1 : 1;
+  }
+  return written + textBefore(html.length);
+};
+/** Takes Markdown's backticks around code out of a text that shows no markup: a title, an entry of an outline or the words in a drawing. Called by `renderWikiPages` and {@link withPlainLabels}. @example withoutCodeMarks('How `save` ends') // => 'How save ends' */
+export const withoutCodeMarks = text => text.replace(CODE_SPAN, '$1');
 /** The schemes an address in a page's content may name for any place: the web's and mail's. Any other (`javascript:`, `data:`, `file:` …) is refused by {@link scriptingClauseOf}, except Codebook's own editor addresses ({@link CODEBOOK_ADDRESS_STARTS}). */
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto']);
 /** How Codebook's own addresses start in the four editors, which the reader binds to the editor that serves the page: an address of the editors' schemes is accepted only under Codebook's authority, never another extension's URI handler or the editor's file handler (`vscode://file/…`). */
@@ -603,6 +848,22 @@ export function slotAncestorsOf(html, attribute) {
 }
 /** Whether an element of the content carries the id of a generated figure, or one that starts like the ids inside it. Called for each figure by {@link renderWikiDiagrams} and `renderWikiExplainers`. @example isFigureIdTaken(['codebook-diagram-4-flow-title'], 'codebook-diagram-4-flow') // => true */
 export const isFigureIdTaken = (contentIds, figureId) => contentIds.some(id => id === figureId || id.startsWith(`${figureId}-`));
+/** A diagram record with the words of its drawing as a drawing shows them: without Markdown's backticks around code. Its caption is article text and keeps them ({@link withInlineCode}). Called by {@link renderWikiDiagrams} for a record {@link validateDiagram} accepted. */
+const withPlainLabels = diagram => {
+  const plain = part => ({ ...part, label: withoutCodeMarks(part.label), ...(part.condition === undefined ? {} : { condition: withoutCodeMarks(part.condition) }) });
+  return { ...diagram, title: withoutCodeMarks(diagram.title), nodes: diagram.nodes.map(plain), edges: diagram.edges.map(plain) };
+};
+/** The list under a drawing: what each node and each arrow says, with the source lines it stands on. Called by {@link renderWikiDiagrams}. @param resolveReference - Answers a citation's link after it compared the quote with the source. */
+async function evidenceOf(diagram, resolveReference) {
+  const labels = new Map(diagram.nodes.map(({ id, label }) => [id, label])), entries = [];
+  for (const element of [...diagram.nodes, ...diagram.edges]) {
+    const links = [];
+    for (const reference of element.sources) links.push(`${await resolveReference(reference, true)}<pre><code>${escapeHtml(reference.quote)}</code></pre>`);
+    const meaning = 'from' in element ? `${labels.get(element.from)} → ${labels.get(element.to)}: ${element.label}${element.condition ? ` (when ${element.condition})` : ''}` : element.label;
+    entries.push(`<li><strong>${escapeHtml(meaning)}</strong><div>${links.join('')}</div></li>`);
+  }
+  return entries.join('');
+}
 /** Replaces exact article slots after verifying each graph's cited source through the page resolver. The slots, the elements that carry the slot attribute and the ids of the content are read from the content's start tags, never from its text or its comments. @example await renderWikiDiagrams(page, resolveReference) */
 export async function renderWikiDiagrams(page, resolveReference) {
   const diagrams = page.diagrams ?? [];
@@ -613,22 +874,16 @@ export async function renderWikiDiagrams(page, resolveReference) {
   if (attributeCount !== slots.length || slots.length !== diagrams.length) throw new Error('Every diagram needs exactly one empty figure slot.');
   // The ids the elements of the content really carry: an id a code example or a comment only shows collides with nothing.
   const ids = new Set(), rendered = new Map(), contentIds = [...contentIdsOf(page.contentHtml)];
-  for (const diagram of diagrams) {
-    const nodes = validateDiagram(diagram);
+  for (const record of diagrams) {
+    validateDiagram(record);
+    const diagram = withPlainLabels(record);
     if (ids.has(diagram.id) || slots.filter(slot => slot === diagram.id).length !== 1) throw new Error('Diagram IDs and slots must match exactly once.');
     ids.add(diagram.id);
     const prefix = `codebook-diagram-${diagram.id.length}-${diagram.id}`;
     if (isFigureIdTaken(contentIds, prefix)) throw new Error('Article IDs must not collide with generated diagram IDs.');
-    const evidence = [];
-    for (const element of [...diagram.nodes, ...diagram.edges]) {
-      const links = [];
-      for (const reference of element.sources) links.push(`${await resolveReference(reference, true)}<pre><code>${escapeHtml(reference.quote)}</code></pre>`);
-      const meaning = 'from' in element ? `${nodes.get(element.from).label} → ${nodes.get(element.to).label}: ${element.label}${element.condition ? ` (when ${element.condition})` : ''}` : element.label;
-      evidence.push(`<li><strong>${escapeHtml(meaning)}</strong><div>${links.join('')}</div></li>`);
-    }
-    const graph = diagram.kind === 'flow' ? flowSvg(diagram, prefix) : sequenceSvg(diagram, prefix);
+    const graph = drawingSvg(diagram, diagram.kind === 'flow' ? fittingFlowOf(diagram) : sequenceOf(diagram), prefix);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${graph.width}" height="${graph.height}" viewBox="0 0 ${graph.width} ${graph.height}" role="img" aria-labelledby="${prefix}-title"><title id="${prefix}-title">${escapeHtml(diagram.title)}</title><defs><marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--link)"/></marker></defs>${graph.content}</svg>`;
-    rendered.set(diagram.id, `<figure class="codebook-diagram" id="${prefix}"><div class="diagram-canvas" tabindex="0" role="region" aria-label="${escapeHtml(diagram.title)}">${svg}</div><figcaption>${escapeHtml(diagram.caption)}</figcaption><details><summary>Diagram relationships and sources</summary><ul>${evidence.join('')}</ul></details></figure>`);
+    rendered.set(diagram.id, `<figure class="codebook-diagram" id="${prefix}"><div class="diagram-canvas" tabindex="0" role="region" aria-label="${escapeHtml(diagram.title)}">${svg}</div><figcaption>${withInlineCode(escapeHtml(diagram.caption))}</figcaption><details><summary>Diagram relationships and sources</summary><ul>${await evidenceOf(diagram, resolveReference)}</ul></details></figure>`);
   }
   return withFilledSlots(page.contentHtml, DIAGRAM_SLOT, rendered);
 }

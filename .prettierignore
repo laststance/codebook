@@ -11,6 +11,8 @@ extension/pnpm-lock.yaml
 extension/.fallow
 # fallow writes and rewrites its baselines itself.
 extension/fallow-*-baseline.json
+# Written by extension/scripts/write-explainer-families.mjs.
+extension/src/explainerFamilies.ts
 artifacts
 extension/artifacts
 .gstack

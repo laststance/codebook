@@ -19,23 +19,25 @@ import {
 } from '../presentationSchemas'
 import type { RepositoryFocusTarget } from '../repositoryReader'
 import type { StudyWorkspace } from '../studyWorkspace'
-import {
-  capturedSourceNotShownReason,
-  type CapturedSourceStanding,
-  type CapturedSourceView,
+import type {
+  CapturedSourceStanding,
+  CapturedSourceView,
 } from '../utils/capturedSourceNotShownReason'
+import {
+  type LayoutIssue,
+  layoutIssueForChat,
+  layoutIssueForLearner,
+  type LayoutPlace,
+  type StudyPaneName,
+} from '../utils/describeLayoutIssue'
 import { isCollapsedEditorLayout } from '../utils/isCollapsedEditorLayout'
 import {
   editorLayoutSchema,
   isProportionalEditorLayout,
 } from '../utils/isProportionalEditorLayout'
-import { recordingNotShownReason } from '../utils/recordingNotShownReason'
 import { sanitizeCause } from '../utils/sanitizeCause'
 import { unconfirmedCompositionRefusal } from '../utils/unconfirmedCompositionRefusal'
-import {
-  type ChangedLayoutPart,
-  unconfirmedLayoutReason,
-} from '../utils/unconfirmedLayoutReason'
+import type { ChangedLayoutPart } from '../utils/unconfirmedLayoutReason'
 
 import type { PresentationReceiptsHost } from './presentationStateHost'
 
@@ -161,7 +163,25 @@ export class PresentationReceipts {
   }
 
   /**
-   * Reads how the panes stand against the current mode's arrangement, for {@link presentationState}'s `layoutConfirmed` and {@link openArrangedPresentation}, so both apply one rule.
+   * Says whether the panes stand in the mode's columns with the source in front while the layout receipt still describes the panes before that source came: a browser replay that took over a test replay's panes, or a source whose column had closed with its tab.
+   * Asked by {@link StudyWorkspace.renewReceiptOfStandingPanes}, which then measures the editor and writes the receipt of what stands.
+   * @returns `true` for a Study receipt, also one a reentry left unpromoted, that does not speak of the panes that stand now; `false` when a pane stands outside its column, so a learner's move keeps its receipt and is told.
+   * @example this.standsUnderEarlierReceipt() // => true right after a browser replay showed its source over a test replay
+   */
+  standsUnderEarlierReceipt(): boolean {
+    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
+      this.arrangementAgainstMode()
+    return (
+      this.host.layoutReceipt !== undefined &&
+      this.host.layoutReceipt.mode !== 'repository' &&
+      matchingColumns &&
+      currentSourceReady &&
+      !matchingLayoutReceipt
+    )
+  }
+
+  /**
+   * Reads how the panes stand against the current mode's arrangement, for {@link presentationState}'s `layoutConfirmed`, {@link layoutIssue}, {@link standsUnderEarlierReceipt} and {@link openArrangedPresentation}, so all apply one rule.
    * @returns Whether the panes stand in the mode's destinations, whether the source of the composition is shown, and whether the layout receipt is the Study's for these panes.
    * @example const { matchingColumns } = this.arrangementAgainstMode()
    */
@@ -190,7 +210,118 @@ export class PresentationReceipts {
     return { matchingColumns, currentSourceReady, matchingLayoutReceipt }
   }
 
-  /** Projects mode control independently of content/playback revisions; MCP reads never open the reader. @example workspace.presentationState().presentationId */
+  /**
+   * Finds the first thing that keeps an open Study's layout from being confirmed; {@link presentationState} words it for a chat and {@link presentationForLearner} for the learner.
+   * @returns What is off, or `undefined` when the arrangement is confirmed or the Study is closed.
+   * @example this.layoutIssue() // => { kind: 'pane-out-of-column', pane: 'source' } after the learner moved the source's tab
+   */
+  private layoutIssue(): LayoutIssue | undefined {
+    if (!this.host.opened || this.host.closing) return undefined
+    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
+      this.arrangementAgainstMode()
+    if (!currentSourceReady) return this.sourceIssue()
+    if (!matchingColumns)
+      return { kind: 'pane-out-of-column', pane: this.paneOutOfColumn() }
+    if (!matchingLayoutReceipt) return { kind: 'receipt-outdated' }
+    return this.host.presentationConfirmed
+      ? undefined
+      : { kind: 'unconfirmed', changedPart: this.changedPartOfReceipt() }
+  }
+
+  /**
+   * Gives the part of the confirmed layout that a status read found changed; called by {@link layoutIssue}.
+   * @returns The part, or `undefined` when no read found one or a later arrangement wrote another receipt.
+   * @example this.changedPartOfReceipt() // => 'grid' after the learner dragged a column and the chat read the state
+   */
+  private changedPartOfReceipt(): ChangedLayoutPart | undefined {
+    const changed = this.changedLayoutPart
+    return changed && changed.receipt === this.host.layoutReceipt
+      ? changed.part
+      : undefined
+  }
+
+  /**
+   * Names why the source of the composition is not in front of its pane; called by {@link layoutIssue}.
+   * The reader's own pending recorded presentation is still placing the source: nothing for the learner to recover. A recording whose load failed shows no source until it is opened again. Otherwise the issue says how the source stands (row 695).
+   * A test replay that is only opening has no slot yet: it reads as opening, never as a missing slot (F416).
+   * @returns The issue of the test replay's, the recording's or the article's source.
+   * @example this.sourceIssue() // => { kind: 'recorded-source-hidden' } after the learner closed the tab of a test replay's source
+   */
+  private sourceIssue(): LayoutIssue {
+    if (this.host.testReplayHoldsComposition())
+      return this.testReplayIsOpening()
+        ? { kind: 'recorded-source-opening' }
+        : { kind: 'recorded-source-hidden' }
+    return (
+      this.recordingIssue() ?? {
+        kind: 'captured-source-hidden',
+        standing: this.capturedSourceStanding(),
+        view: this.capturedSourceView(),
+      }
+    )
+  }
+
+  /**
+   * Names what the load of a recording says about its source; called by {@link sourceIssue} outside a test replay.
+   * @returns The issue of a recording that loads, or whose load failed; `undefined` for a loaded one and without a recording.
+   * @example this.recordingIssue() // => { kind: 'recorded-source-opening' } while the recording is read
+   */
+  private recordingIssue(): LayoutIssue | undefined {
+    const playback = this.host.playback?.state()
+    if (playback?.readiness === 'loading')
+      return { kind: 'recorded-source-opening' }
+    return playback?.readiness === 'failed' && this.host.browserReplayShown()
+      ? { kind: 'recording-failed', failure: playback.reason }
+      : undefined
+  }
+
+  /**
+   * Names the pane that stands outside the mode's columns; called by {@link layoutIssue} once {@link arrangementAgainstMode} found one.
+   * @returns The Application first, then the source, then the explanation.
+   * @example this.paneOutOfColumn() // => 'application' after the learner closed its tab
+   */
+  private paneOutOfColumn(): StudyPaneName {
+    const panes = this.host.studyPanePositions(),
+      descriptor = STUDY_PRESENTATIONS[this.host.presentationMode]
+    if (panes.appColumn !== descriptor.appColumn) return 'application'
+    return !this.host.testReplayHoldsComposition() &&
+      panes.sourceColumn !== descriptor.sourceColumn
+      ? 'source'
+      : 'explanation'
+  }
+
+  /**
+   * Gives the presentation as the reader's panes get it: the state a chat reads, with the reason in the learner's words; called by {@link StudyWorkspace.message}.
+   * A refusal of an earlier request, which is no {@link layoutIssue}, keeps its own words in both.
+   * @returns The state of {@link presentationState} with its reason worded by {@link layoutIssueForLearner}.
+   * @example this.presentationForLearner().reason // => 'The source is not in its column. Run "Codebook: Arrange Study Workspace" to put it back.'
+   */
+  presentationForLearner(): PresentationState {
+    const state = this.host.presentationState(),
+      issue = this.layoutIssue()
+    return issue && layoutIssueForChat(issue) === state.reason
+      ? { ...state, reason: layoutIssueForLearner(issue, this.layoutPlace()) }
+      : state
+  }
+
+  /**
+   * Reads what the learner has in front of them, which decides the control a sentence names; called by {@link presentationForLearner}.
+   * @returns The composition, and whether its Application pane is open.
+   * @example this.layoutPlace() // => { composition: 'browser-replay', hasApplication: true }
+   */
+  private layoutPlace(): LayoutPlace {
+    const hasApplication = this.host.app !== undefined
+    if (this.host.testReplayHoldsComposition())
+      return { composition: 'test-replay', hasApplication }
+    if (this.host.browserReplayShown())
+      return { composition: 'browser-replay', hasApplication }
+    return {
+      composition: this.host.liveComposition ? 'live' : 'study',
+      hasApplication,
+    }
+  }
+
+  /** Projects mode control independently of content/playback revisions; MCP reads never open the reader. Its reason is written for a chat; the panes get {@link presentationForLearner}. @example workspace.presentationState().presentationId */
   presentationState(): PresentationState {
     const panes = this.host.studyPanePositions()
     const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
@@ -201,38 +332,7 @@ export class PresentationReceipts {
       matchingColumns &&
       matchingLayoutReceipt
     // A successful Restore can still lack one native receipt; expose that missing condition to the next public recovery step.
-    let reason = this.host.presentationReason
-    if (!reason && this.host.opened && !this.host.closing && !layoutConfirmed) {
-      if (!currentSourceReady) {
-        const playback = this.host.playback?.state()
-        // The reader's own pending recorded presentation is still placing the source: nothing for the learner to recover. A recording whose load failed shows no source until it is opened again. Otherwise the reason says how the source stands (row 695).
-        // A test replay that is only opening has no slot yet: it reads as opening, never as a missing slot (F416).
-        if (this.testReplayIsOpening())
-          reason = 'The recorded source is opening in its native pane.'
-        else if (this.host.testReplayHoldsComposition())
-          reason =
-            'The recorded source of the test replay is not shown in its pane. Use Focus source to show it again.'
-        else if (playback?.readiness === 'loading')
-          reason = 'The recorded source is opening in its native pane.'
-        else if (
-          this.host.browserReplayShown() &&
-          playback?.readiness === 'failed'
-        )
-          reason = recordingNotShownReason(playback.reason)
-        else reason = this.capturedSourceReason()
-      } else if (!matchingColumns)
-        reason =
-          'The application or source pane is no longer in its Study destination. Focus the existing Study or Application pane, then restore its layout. Opening Repository Wiki does not repair Study.'
-      else if (!matchingLayoutReceipt)
-        reason =
-          'The native editor layout receipt no longer matches the Study panes. Focus the existing Study or Application pane, then restore its layout. Opening Repository Wiki does not repair Study.'
-      else
-        reason = unconfirmedLayoutReason(
-          this.changedLayoutPart?.receipt === this.host.layoutReceipt
-            ? this.changedLayoutPart?.part
-            : undefined,
-        )
-    }
+    const issue = this.host.presentationReason ? undefined : this.layoutIssue()
     // A selected Node journal masks the live application, so agents must not read the reader as following the run.
     return {
       presentationId: this.host.presentationId,
@@ -258,7 +358,11 @@ export class PresentationReceipts {
       layoutConfirmed,
       preference: { ...this.presentationPreference },
       // The reason of an earlier refused change says nothing about a layout that is confirmed now.
-      reason: layoutConfirmed ? undefined : reason,
+      reason: layoutConfirmed
+        ? undefined
+        : issue
+          ? layoutIssueForChat(issue)
+          : this.host.presentationReason,
       playbackRevision: this.host.recordingActive
         ? this.host.playback?.state().revision
         : undefined,
@@ -750,7 +854,7 @@ export class PresentationReceipts {
   /**
    * Says whether a test replay is only opening: the host's open or a pane's open is under way, so its recorded-source slot is not committed yet; read by {@link presentationState}, which says "opening" for it and not "not shown" (F416).
    * @returns `true` between the start of a test replay's open and its end.
-   * @example if (this.testReplayIsOpening()) reason = 'The recorded source is opening in its native pane.'
+   * @example if (this.testReplayIsOpening()) return { kind: 'recorded-source-opening' }
    */
   private testReplayIsOpening(): boolean {
     return (
@@ -792,19 +896,17 @@ export class PresentationReceipts {
   }
 
   /**
-   * Words the reason of a presentation whose captured source is not in front of its pane while no recording is loading or failed, with the control the learner sees where the reason is shown; called by {@link presentationState} (Cycle 0046 row 695).
-   * @returns {@link capturedSourceNotShownReason} of {@link capturedSourceStanding}, for the Learning summary of a recording, the strip of a Live run, or the Study pane.
-   * @example this.capturedSourceReason() // => "The Study is set aside since Return to Wiki, so its captured source is not in front of its native pane. Use View recording in the Repository Wiki, or Reload saved recording, to bring the Study back."
+   * Names where the learner reads about a captured source that is not in front of its pane, which decides the control the sentence names; called by {@link sourceIssue} (Cycle 0046 row 695).
+   * @returns The Learning summary of a recording, the strip of a Live run, or the Study pane.
+   * @example this.capturedSourceView() // => 'recording' while a browser replay is open
    */
-  private capturedSourceReason(): string {
-    let view: CapturedSourceView = 'study'
-    if (this.host.recordingActive) view = 'recording'
-    else if (this.host.liveComposition) view = 'live'
-    return capturedSourceNotShownReason(this.capturedSourceStanding(), view)
+  private capturedSourceView(): CapturedSourceView {
+    if (this.host.recordingActive) return 'recording'
+    return this.host.liveComposition ? 'live' : 'study'
   }
 
   /**
-   * Reads how the captured source stands while {@link sourceReady} is false, for {@link capturedSourceReason}: only the reader's own work under way is something to wait for.
+   * Reads how the captured source stands while {@link sourceReady} is false, for {@link sourceIssue}: only the reader's own work under way is something to wait for.
    * @returns
    * - `placing` while the reader's entry, render, source display, presentation change or arrangement is under way
    * - `set-aside` after the learner's Return to Wiki gave the article's groups back ({@link settleArticleReturn}) and no Study arrangement followed
@@ -941,33 +1043,53 @@ export class PresentationReceipts {
     )
   }
 
-  /** Rejects learner pane moves while allowing wrapper resync and the explicit source relocation owned by a reentry receipt. @example this.sameStudyPanePositions(receipt.panes, receipt.sourceTargetColumn) */
+  /**
+   * Rejects learner pane moves while allowing wrapper resync and the explicit source relocation owned by a reentry receipt.
+   * While a test replay holds the composition, the captured source is no pane of it: its tab may close or stay beside the replay's own recorded source, whose place {@link layoutSourceReady} checks.
+   * @example this.sameStudyPanePositions(receipt.panes, receipt.sourceTargetColumn)
+   */
   sameStudyPanePositions(
     previous: ReturnType<StudyWorkspace['studyPanePositions']>,
     sourceTargetColumn?: vscode.ViewColumn,
   ): boolean {
-    const current = this.host.studyPanePositions(),
-      sourceIdentity =
-        previous.sourceGroup &&
-        this.host.editorGroupIdentities.get(previous.sourceGroup)
-    const sourceRetained =
-      previous.sourceColumn === current.sourceColumn &&
-      (previous.sourceGroup === current.sourceGroup ||
-        Boolean(
-          sourceIdentity &&
-          current.sourceGroup &&
-          sourceIdentity ===
-            this.host.editorGroupIdentities.get(current.sourceGroup),
-        ))
-    const sourceRestored =
-      sourceTargetColumn !== undefined &&
-      current.sourceColumn === sourceTargetColumn
+    const current = this.host.studyPanePositions()
     return (
       previous.app === current.app &&
       previous.appColumn === current.appColumn &&
       previous.context === current.context &&
       previous.contextColumn === current.contextColumn &&
-      (sourceRetained || sourceRestored)
+      (this.host.testReplayHoldsComposition() ||
+        this.keepsSourcePane(previous, current, sourceTargetColumn))
+    )
+  }
+
+  /**
+   * Says whether the captured source stands where a receipt names it; called by {@link sameStudyPanePositions}.
+   * @param previous - The panes the receipt names.
+   * @param current - The panes as they stand now.
+   * @param sourceTargetColumn - The column a reentry receipt gives the source.
+   * @returns `true` for the same group, also under a new wrapper, and for a source that reached its reentry column.
+   * @example this.keepsSourcePane(receipt.panes, this.host.studyPanePositions(), undefined)
+   */
+  private keepsSourcePane(
+    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
+    current: ReturnType<StudyWorkspace['studyPanePositions']>,
+    sourceTargetColumn: vscode.ViewColumn | undefined,
+  ): boolean {
+    if (
+      sourceTargetColumn !== undefined &&
+      current.sourceColumn === sourceTargetColumn
+    )
+      return true
+    if (previous.sourceColumn !== current.sourceColumn) return false
+    if (previous.sourceGroup === current.sourceGroup) return true
+    const identity =
+      previous.sourceGroup &&
+      this.host.editorGroupIdentities.get(previous.sourceGroup)
+    return Boolean(
+      identity &&
+      current.sourceGroup &&
+      identity === this.host.editorGroupIdentities.get(current.sourceGroup),
     )
   }
 }

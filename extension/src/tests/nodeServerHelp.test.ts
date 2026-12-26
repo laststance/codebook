@@ -46,7 +46,7 @@ function filled(value: unknown, key = ''): unknown {
   return value
 }
 
-// protects=the four samples of the help (a minimal GET, a POST with a JSON body, a request behind signIn, a monorepo packageRoot) are complete starts that parse once their placeholders are replaced, and every placeholder names the answer it comes from; fails_when=a sample stops parsing, a placeholder names no answer, or a sample no longer shows its shape; no_claim=that the samples' lines run in any repository
+// protects=the five samples of the help (a minimal GET, a POST with a JSON body, a request behind signIn, a monorepo packageRoot, a second request while the first is open) are complete starts that parse once their placeholders are replaced, and every placeholder names the answer it comes from; fails_when=a sample stops parsing, a placeholder names no answer, or a sample no longer shows its shape; no_claim=that the samples' lines run in any repository
 test('the node-server help samples parse as starts once their placeholders are replaced', async () => {
   // Arrange
   const { body } = await servedHelp()
@@ -65,7 +65,9 @@ test('the node-server help samples parse as starts once their placeholders are r
     'minimalGet',
     'postWithJsonBody',
     'signInThenPost',
+    'signInCreateThenList',
     'monorepoPackageRoot',
+    'secondRequestWhileOpen',
   ])
   for (const outcome of outcomes) {
     assert.equal(
@@ -113,6 +115,7 @@ test('the node-server help code table anchors every code as errors.ts names it',
     'REQUEST_ALREADY_SENT',
     'REQUEST_NOT_CONFIRMED',
     'NODE_SERVER_SIGN_IN_FAILED',
+    'REQUEST_VALUE_MISSING',
     'NO_PAUSE',
     'LEARNER_PAUSED',
     'SERVER_EXITED',
@@ -397,7 +400,10 @@ test('the node-server help documents signIn: questions, failure, observed 401, A
   )
   assert.match(text, /never loop on new runs/)
   assert.match(text, /they must stay non-secret/)
-  assert.match(text, /history format 3, which an older Codebook does not list/)
+  assert.match(
+    text,
+    /history format 3 \(9 with signIn\.token, headers, env or additionalRequests\), which an older Codebook does not list/,
+  )
   assert.match(
     walkthrough,
     /a GET is sent at once, except with signIn, where the modal always asks/,
@@ -415,13 +421,14 @@ test('the NODE_SERVER_SIGN_IN_FAILED recovery names every status branch and its 
   const recovery = ERROR_RECOVERY.NODE_SERVER_SIGN_IN_FAILED
   // Act
   const phrases = [
-    "details.status is the sign-in's HTTP status and details.reason is rejected or no-session-cookie",
+    "details.status is the sign-in's HTTP status and details.reason is rejected, no-session-cookie or no-token",
     'rejected with 400, 401, 403 or 422: the account or the password was not accepted; ask the learner to check the account (create it in the app if it does not exist), then one new run if they ask.',
     "rejected with 404: signIn.path names no sign-in route; correct it from the server's source, then one new run.",
     'rejected with 429: the server limits sign-in attempts; tell the learner and start one new run only after they wait and ask.',
     "rejected with 5xx: the server failed; read the run's server output and report it.",
     'rejected with 3xx: the route redirects (a browser form sign-in), which signIn does not follow.',
-    'no-session-cookie: the route answered 2xx without a cookie (for example an API that answers a bearer token), which signIn does not support.',
+    'no-session-cookie: the route answered 2xx without a cookie; when it answers a token in its JSON body, declare signIn.token (API 1.70) in one new run.',
+    "no-token: that JSON body has no usable text at signIn.token.field; correct the field from the server's source, then one new run.",
     'Recovery: learner check, at most one new run.',
     'Side effects: the declared request was not sent; after a 2xx a session may exist on the server. The run reads request-failed; stop it before the new run.',
   ]
@@ -456,7 +463,7 @@ test('the signIn details.phase and details.question sentences stay in the recove
     {
       code: 'REQUEST_NOT_CONFIRMED',
       phrase:
-        'details.question request: the dialog confirming the request (for a run with signIn, the sign-in and the request) was cancelled, closed or not answered; details.question secret: the password box of a run with signIn was dismissed, left empty or not answered.',
+        'details.question request: the dialog confirming the request (for a run with signIn, the sign-in and the request; for a run with several requests, the whole list) was cancelled, closed or not answered; details.question secret: the password box of a run with signIn was dismissed, left empty or not answered.',
     },
   ] as const
   // Act
@@ -493,7 +500,14 @@ test('the skill, README and constants state the node-server signIn contract', as
       "For a server path behind sign-in, and only when `codebook_status` reports API 1.31 or later, also declare `signIn` with the account's non-secret fields (ask the learner which account; never ask for or accept the password in the chat) and let the learner type the password into Codebook's own prompt.",
     ),
   )
+  // Seen natively: a chat took the rule for a learner's account for one about every password, and offered three detours instead of one run.
+  assert.ok(
+    skill.includes(
+      'When the run itself registers a new account, make its password up and send it in both bodies, without `signIn`, and carry the cookies from the sign-in on.',
+    ),
+  )
   for (const phrase of [
+    'An account that the run itself registers needs none of this: the chat makes its password up',
     "the chat declares `signIn` with the account's non-secret fields",
     "so you type the password in Codebook's box and never in the chat",
     'keeps the session cookie in memory only (never saved, shown or sent to the chat)',
@@ -623,4 +637,40 @@ test('the README names the limits of the request context and when a stop of the 
     !bullet.includes('stays its capture even when the response comes first'),
   )
   assert.ok(!bullet.includes("the declared request's own work reached counts"))
+})
+
+// protects=a chat that has a question about a header, a full server or a stream finds the fields and what it owes the learner: the first page points to the section, and the section says what is refused, how the next request is sent, how a stop names its request and that an open response is not complete; fails_when=the pointer or one of these rules is missing; no_claim=that a chat follows them
+test('the node-server help leads a question about headers, variables or a second request to its rules', async () => {
+  // Arrange
+  const harness = await createHarness()
+  try {
+    // Act
+    const page = await readResource(
+      harness.service,
+      'codebook://help/node-server',
+    )
+    const section = await readResource(
+      harness.service,
+      'codebook://help/node-server/requests',
+    )
+    assert.ok('text' in page && 'text' in section)
+    // Assert
+    assert.ok(Buffer.byteLength(page.text) <= 8_192)
+    for (const phrase of [
+      'declare request.headers, env or additionalRequests (API 1.70)',
+      'read codebook://help/node-server/requests first',
+    ])
+      assert.ok(page.text.includes(phrase), phrase)
+    for (const phrase of [
+      'A credential (authorization, cookie, an API key, a token) is refused',
+      'nodeServer.nextRequest says what goes out next',
+      'not while the server stands at a stop: continue the stop first',
+      'pause.requestNumber names the request',
+      'Report it as open, never as complete',
+      'Before each send say what goes out',
+    ])
+      assert.ok(section.text.includes(phrase), phrase)
+  } finally {
+    await harness.close()
+  }
 })

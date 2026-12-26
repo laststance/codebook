@@ -3,7 +3,7 @@ import { tokenFrom } from '../utils/sourcePlaces'
 import { tokenTextOf } from '../utils/sourceTokens'
 
 /** A place of a source, both counted from 1. */
-type SourcePlace = { line: number; column: number }
+export type SourcePlace = { line: number; column: number }
 /** The token that begins at a place, and the braces around it, outermost first; each by its token. */
 type Surroundings = { token: number; braces: readonly number[] }
 
@@ -32,11 +32,11 @@ function bracesAround(
   return braces
 }
 /**
- * Finds what stands at a place and around it. Called by {@link isBoundAroundBoth}.
+ * Finds what stands at a place and around it. Called by {@link isBoundAroundBoth} and {@link isInOneFunction}.
  * @returns `undefined` where the text does not tell: no code stands there, the place lies in a text, or a brace around it has no partner.
  * @example surroundingsOf(source, { line: 4, column: 5 })?.braces.length // => 2 in the body of a loop
  */
-function surroundingsOf(
+export function surroundingsOf(
   source: TokenizedSource,
   { line, column }: SourcePlace,
 ): Surroundings | undefined {

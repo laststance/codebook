@@ -43,7 +43,10 @@ import {
   createLinkIfAllowed,
   LINK_NOT_ALLOWED,
 } from './utils/createLinkIfAllowed'
-import { fileSystemWithLargeFileIds } from './utils/fileSystemWithLargeFileIds'
+import {
+  fileSystemWithLargeFileIds,
+  LARGE_FILE_ID_OF_MANY,
+} from './utils/fileSystemWithLargeFileIds'
 import {
   FILE_ID_NOT_EXACT_AS_A_NUMBER,
   isFileIdExactAsANumber,
@@ -52,7 +55,7 @@ import { loadDropSecondNameWhoseLinkIsRefused } from './utils/loadDropSecondName
 import { loadModule } from './utils/loadModule'
 import { loadOpenWithoutFollowing } from './utils/loadOpenWithoutFollowing'
 import { loadSecondNameRulesOverHeldFiles } from './utils/loadSecondNameRulesOverHeldFiles'
-import { BUNDLED_SKILL_FILES } from './utils/readBundledSkillFile'
+import { SKILL_REFERENCES } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { writeSkillReferences } from './utils/writeSkillReferences'
 
@@ -525,13 +528,7 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
       device: staged.dev,
       inode: staged.ino,
       publisherPath: paths.publisherPath,
-      referencePaths: [
-        'references/browser-and-server-runs.md',
-        'references/test-extension-script-runs.md',
-        'references/deepwiki.md',
-        'references/explainer-patterns.md',
-        'references/explainer-recorded.md',
-      ],
+      referencePaths: SKILL_REFERENCES,
       referenceMaxBytes: 46_080,
     }),
   )
@@ -558,13 +555,7 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
         'codebook',
         'publish-wiki.mjs',
       ),
-      referencePaths: [
-        'references/browser-and-server-runs.md',
-        'references/test-extension-script-runs.md',
-        'references/deepwiki.md',
-        'references/explainer-patterns.md',
-        'references/explainer-recorded.md',
-      ],
+      referencePaths: SKILL_REFERENCES,
       referenceMaxBytes: 46_080,
     },
   )
@@ -597,13 +588,7 @@ test('a first setup’s receipt names the Wiki publisher by its full path and ea
         'codebook',
         'publish-wiki.mjs',
       ),
-      referencePaths: [
-        'references/browser-and-server-runs.md',
-        'references/test-extension-script-runs.md',
-        'references/deepwiki.md',
-        'references/explainer-patterns.md',
-        'references/explainer-recorded.md',
-      ],
+      referencePaths: SKILL_REFERENCES,
       referenceMaxBytes: 46_080,
     },
   )
@@ -2799,7 +2784,7 @@ test('a replaced or edited Cursor skill is refused at reconnect as missing or ch
 test('the receipt of a Cursor skill whose file id is above 2^53, as on an NTFS volume, holds the id in exact decimal digits, and the next setup and reconnect find the skill current', async (context) => {
   // Arrange
   const paths = await fixture(context)
-  const largeIds = fileSystemWithLargeFileIds()
+  const largeIds = fileSystemWithLargeFileIds(LARGE_FILE_ID_OF_MANY)
   const window = await skillWindow(constants.EXTENSION_VERSION, {
     'node:fs/promises': largeIds,
     './utils/openWithoutFollowing': await loadOpenWithoutFollowing({
@@ -2833,7 +2818,7 @@ test('the receipt of a Cursor skill whose file id is above 2^53, as on an NTFS v
     paths.homeRoot,
   )
 
-  // Assert: the id is one a JavaScript number rounds to 210824757556437120.
+  // Assert: the id is one a JavaScript number rounds to 4678395587907969024.
   assert.deepEqual(
     {
       setup: setup.status,
@@ -2848,7 +2833,7 @@ test('the receipt of a Cursor skill whose file id is above 2^53, as on an NTFS v
     {
       setup: 'installed',
       recordedInode: idOfTheSkill.toString(),
-      idOfTheSkillAsANumber: 210_824_757_556_437_120,
+      idOfTheSkillAsANumber: 4_678_395_587_907_969_024,
       secondSetup: 'current',
       reconnect: 'current',
     },
@@ -2859,7 +2844,7 @@ test('the receipt of a Cursor skill whose file id is above 2^53, as on an NTFS v
 test('a Cursor skill replaced by a file with the same bytes, whose file id differs only where a number rounds, is not counted as the installed skill: an update refuses to write over it', async (context) => {
   // Arrange: the installed skill is moved away (it stays, so its id is not given to another file) and a copy takes its path; then the extension brings a new skill.
   const paths = await fixture(context)
-  const largeIds = fileSystemWithLargeFileIds()
+  const largeIds = fileSystemWithLargeFileIds(LARGE_FILE_ID_OF_MANY)
   const window = await skillWindow(constants.EXTENSION_VERSION, {
     'node:fs/promises': largeIds,
     './utils/openWithoutFollowing': await loadOpenWithoutFollowing({
@@ -2912,7 +2897,7 @@ test('a Cursor skill replaced by a file with the same bytes, whose file id diffe
     },
     {
       idsDiffer: true,
-      idsAsNumbers: [210_824_757_556_437_120, 210_824_757_556_437_120],
+      idsAsNumbers: [4_678_395_587_907_969_024, 4_678_395_587_907_969_024],
       update: `The managed Cursor skill was replaced after setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
       reconnect: `Cursor skill is missing or was changed: ${paths.targetPath}. Run Codebook: Set Up AI Chat; Codebook will not overwrite another edit.`,
       copy: paths.initialCopy,
@@ -7731,9 +7716,7 @@ test('an installation that lacks any one reference file of the bundled skill is 
     paths: Awaited<ReturnType<typeof fixture>>
     extensionPath: string
   }[] = []
-  for (const reference of BUNDLED_SKILL_FILES.filter(
-    (file) => file !== 'SKILL.md',
-  )) {
+  for (const reference of SKILL_REFERENCES) {
     const paths = await fixture(context)
     const extensionPath = await installExtension(
       join(paths.homeRoot, '..'),
@@ -7774,27 +7757,18 @@ test('an installation that lacks any one reference file of the bundled skill is 
   assert.deepEqual(
     { refusals, writtenByTheRefusals, setupsAfterTheReinstall },
     {
-      refusals: {
-        'references/browser-and-server-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'browser-and-server-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        'references/test-extension-script-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        'references/deepwiki.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        'references/explainer-patterns.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'explainer-patterns.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-        'references/explainer-recorded.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'explainer-recorded.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
-      },
-      writtenByTheRefusals: {
-        'references/browser-and-server-runs.md': [[], []],
-        'references/test-extension-script-runs.md': [[], []],
-        'references/deepwiki.md': [[], []],
-        'references/explainer-patterns.md': [[], []],
-        'references/explainer-recorded.md': [[], []],
-      },
-      setupsAfterTheReinstall: {
-        'references/browser-and-server-runs.md': 'installed',
-        'references/test-extension-script-runs.md': 'installed',
-        'references/deepwiki.md': 'installed',
-        'references/explainer-patterns.md': 'installed',
-        'references/explainer-recorded.md': 'installed',
-      },
+      refusals: Object.fromEntries(
+        SKILL_REFERENCES.map((reference) => [
+          reference,
+          `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', ...reference.split('/'))}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        ]),
+      ),
+      writtenByTheRefusals: Object.fromEntries(
+        SKILL_REFERENCES.map((reference) => [reference, [[], []]]),
+      ),
+      setupsAfterTheReinstall: Object.fromEntries(
+        SKILL_REFERENCES.map((reference) => [reference, 'installed']),
+      ),
     },
   )
 })
@@ -9007,13 +8981,9 @@ test('a Cursor skill in a 3,900-byte home folder with storage inside $HOME insta
       removal: 'removed',
       setupAfterTheRemoval: 'restored',
       skill: paths.nextCopy,
-      deployedReferences: [
-        'browser-and-server-runs.md',
-        'deepwiki.md',
-        'explainer-patterns.md',
-        'explainer-recorded.md',
-        'test-extension-script-runs.md',
-      ],
+      deployedReferences: SKILL_REFERENCES.map((path) =>
+        path.replace('references/', ''),
+      ).sort(),
       receiptWithinLimit: true,
       referencesReceiptWithinLimit: true,
     },
@@ -9100,13 +9070,7 @@ test('a Cursor skill in a 2,800-byte home folder with both extension and storage
       restore: 'restored',
       receiptWithinTheLimit: true,
       referencesReceiptWithinTheLimit: true,
-      referencePaths: [
-        'references/browser-and-server-runs.md',
-        'references/test-extension-script-runs.md',
-        'references/deepwiki.md',
-        'references/explainer-patterns.md',
-        'references/explainer-recorded.md',
-      ],
+      referencePaths: SKILL_REFERENCES,
     },
   )
 })

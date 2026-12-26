@@ -32,6 +32,7 @@ import type {
   NodeServerExit,
 } from '../../utils/launchNodeServer'
 import type { NodeServerLoader } from '../../utils/resolveNodeServerLaunch'
+import type { ResponseHead } from '../../utils/sendDeclaredRequest'
 
 import { createManualClock } from './createManualClock'
 import { defer } from './defer'
@@ -93,6 +94,8 @@ export type HarnessOptions = {
   connectionHolders?: number[]
   /** Holds the request's peer check (which process holds the connection) until the test settles it. */
   peerCheckGate?: Promise<void>
+  /** Each request's connection fails with this error before its peer check, as one the server refuses to accept. */
+  connectFails?: Error
   /** Called each time the request's peer check begins, so a test waits for that moment instead of guessing it from run-view changes. */
   onPeerCheckEntered?: () => void
   inspectorPort?: number
@@ -114,6 +117,12 @@ export type HarnessOptions = {
   signIn?: NodeServerConfiguration['signIn']
   /** The declared request; a GET of `/api/users/7` by default. */
   request?: NodeServerConfiguration['request']
+  /** The requests declared after it. */
+  additionalRequests?: NodeServerConfiguration['additionalRequests']
+  /** The declared environment variables. */
+  env?: NodeServerConfiguration['env']
+  /** The request each declared stop belongs to, by its index; every request without one. */
+  afterRequests?: ReadonlyArray<number | undefined>
   /** Reads a stop in place of the fake's empty snapshot, so a history test gets presentable captures. */
   capture?: (pause: NodeServerDebuggerPause) => NodeServerStopCapture
   /** Builds the run's debugger in place of the hand-moved fake, for a test that drives the editor's real debugger ({@link editorRun}). */
@@ -368,10 +377,20 @@ export function fakeRequestSender(order: string[]) {
       NodeServerRunDependencies['sendRequest']
     >[0]['requestRole']
     cookie?: string
+    /** The headers of the tokens the request carries. */
+    tokenHeaders?: Readonly<Record<string, string>>
     /** The names of the fields the run gave the sender, so a test sees no unexpected input. */
     inputKeys: string[]
     sanitize?: (text: string) => string
     onSetCookie?: (values: readonly string[]) => void
+    /** Hands the run the whole body before it is shaped, as the real sender does for an answer that holds a token. */
+    onBody?: (body: Buffer) => unknown
+    /** Tells the run that the response's headers arrived, as the real sender does before it reads the body. */
+    onHead?: (head: ResponseHead) => void
+    /** Gives the part of an unfinished body that the run lets the sender show. */
+    settledPart?: (text: string) => string
+    /** What the sender answers for the response while it is open; a test sets it with the headers. */
+    soFar?: NodeServerResponse
     verified: Promise<void>
     written: ReturnType<typeof defer<void>>
     response: ReturnType<typeof defer<NodeServerResponse>>
@@ -413,17 +432,22 @@ export function fakeRequestSender(order: string[]) {
       else input.signal.addEventListener('abort', abort, { once: true })
       // The sender verifies the connected socket before it writes a byte; a failure leaves zero bytes sent.
       const verified = input.verifyPeer(this.connection)
-      exchanges.push({
+      const exchange: (typeof exchanges)[number] = {
         request: input.request,
         requestRole: input.requestRole,
         cookie: input.cookie,
+        tokenHeaders: input.tokenHeaders,
         inputKeys: Object.keys(input),
         sanitize: input.sanitize,
         onSetCookie: input.onSetCookie,
+        onBody: input.onBody,
+        onHead: input.onHead,
+        settledPart: input.settledPart,
         verified: verified.catch(() => undefined),
         written: answers.written,
         response: answers.response,
-      })
+      }
+      exchanges.push(exchange)
       void verified.then(
         () => {
           if (input.signal.aborted) return
@@ -446,6 +470,7 @@ export function fakeRequestSender(order: string[]) {
       return {
         written: answers.written.promise,
         response: answers.response.promise,
+        responseSoFar: () => exchange.soFar,
       }
     },
   }
@@ -464,9 +489,13 @@ export const RESPONSE_200: NodeServerResponse = {
 export function declaration(
   port: number,
   stops: 1 | 2,
-  extras: Pick<HarnessOptions, 'signIn' | 'request'> = {},
+  extras: Pick<
+    HarnessOptions,
+    'signIn' | 'request' | 'additionalRequests' | 'env' | 'afterRequests'
+  > = {},
 ): NodeServerConfiguration {
   const hash = 'a'.repeat(64)
+  const [first, second] = extras.afterRequests ?? []
   return {
     version: 1,
     adapter: 'node-server',
@@ -481,8 +510,18 @@ export function declaration(
     loader: 'node',
     port,
     request: extras.request ?? { method: 'GET', path: '/api/users/7' },
+    ...(extras.additionalRequests
+      ? { additionalRequests: extras.additionalRequests }
+      : {}),
+    ...(extras.env ? { env: extras.env } : {}),
     ...(extras.signIn ? { signIn: extras.signIn } : {}),
-    source: { path: 'src/routes/users.ts', hash, line: 14, column: 3 },
+    source: {
+      path: 'src/routes/users.ts',
+      hash,
+      line: 14,
+      column: 3,
+      ...(first === undefined ? {} : { afterRequest: first }),
+    },
     inspections: [{ path: 'user.id', mode: 'value', required: true }],
     additionalStops:
       stops === 2
@@ -493,6 +532,7 @@ export function declaration(
               line: 15,
               column: 3,
               anchorIndex: 1,
+              ...(second === undefined ? {} : { afterRequest: second }),
               inspections: [{ path: 'user.id', mode: 'value', required: true }],
             },
           ]
@@ -678,6 +718,7 @@ export function createHarness(options: HarnessOptions = {}) {
     readListeningPorts: async () => options.listeningPorts ?? [],
     readConnectionServerPid: async () => {
       options.onPeerCheckEntered?.()
+      if (options.connectFails) throw options.connectFails
       await options.peerCheckGate
       return options.connectionHolders ?? [server.pid]
     },

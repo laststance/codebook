@@ -99,6 +99,8 @@ export interface ReplayOpeningHost {
   selectedNodeHistoryLearningDecision: StudyWorkspace['selectedNodeHistoryLearningDecision']
   selectedNodeHistoryLearningMaterial: StudyWorkspace['selectedNodeHistoryLearningMaterial']
   selectedNodeHistoryFigures: StudyWorkspace['selectedNodeHistoryFigures']
+  readonly heldExplanation: StudyWorkspace['heldExplanation']
+  readonly showNodeHistoryStart: StudyWorkspace['showNodeHistoryStart']
   readonly takeSavedExplanation: StudyWorkspace['takeSavedExplanation']
   selectedNodeHistoryPage: StudyWorkspace['selectedNodeHistoryPage']
   selectedNodeHistorySequence: StudyWorkspace['selectedNodeHistorySequence']
@@ -122,6 +124,7 @@ export interface ReplayOpeningHost {
   readonly activeArchive: StudyWorkspace['activeArchive']
   selectedArchive: StudyWorkspace['selectedArchive']
   readonly recordings: StudyWorkspace['recordings']
+  readonly library: StudyWorkspace['library']
   readonly readSavedArchive: StudyWorkspace['readSavedArchive']
   readonly recordingRevealedByEntry: StudyWorkspace['recordingRevealedByEntry']
   readonly ensureReplayViewport: StudyWorkspace['ensureReplayViewport']
@@ -132,6 +135,7 @@ export interface ReplayOpeningHost {
   replayNeedsReveal: StudyWorkspace['replayNeedsReveal']
   readonly prepareApplicationGroup: StudyWorkspace['prepareApplicationGroup']
   readonly prepareRecordedSourceDestination: StudyWorkspace['prepareRecordedSourceDestination']
+  readonly renewReceiptOfReturnedSource: StudyWorkspace['renewReceiptOfReturnedSource']
   readonly assertApplicationReveal: StudyWorkspace['assertApplicationReveal']
   readonly service: StudyWorkspace['service']
   playbackPending: StudyWorkspace['playbackPending']
@@ -477,6 +481,11 @@ export function createReplayOpeningHost(
     set selectedNodeHistoryLearningMaterial(value) {
       workspace['selectedNodeHistoryLearningMaterial'] = value
     },
+    get heldExplanation() {
+      return workspace['heldExplanation']
+    },
+    showNodeHistoryStart: (...input): Promise<void> =>
+      workspace['showNodeHistoryStart'](...input),
     get selectedNodeHistoryFigures() {
       return workspace['selectedNodeHistoryFigures']
     },
@@ -563,6 +572,9 @@ export function createReplayOpeningHost(
     get recordings() {
       return workspace['recordings']
     },
+    get library() {
+      return workspace['library']
+    },
     readSavedArchive: (...args) => workspace['readSavedArchive'](...args),
     get recordingRevealedByEntry() {
       return workspace['recordingRevealedByEntry']
@@ -591,6 +603,8 @@ export function createReplayOpeningHost(
       workspace['prepareApplicationGroup'](...args),
     prepareRecordedSourceDestination: (...args): Promise<void> =>
       workspace['prepareRecordedSourceDestination'](...args),
+    renewReceiptOfReturnedSource: (...args): Promise<void> =>
+      workspace['renewReceiptOfReturnedSource'](...args),
     assertApplicationReveal: (...args): void =>
       workspace['assertApplicationReveal'](...args),
     get service() {

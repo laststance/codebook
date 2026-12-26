@@ -96,6 +96,8 @@ type NativeStop = {
   inRequestWindowAtStop?: boolean
   /** Whether the open window belonged to the sign-in request when the adapter's `stopped` arrived; present with `inRequestWindowAtStop`. */
   inSignInAtStop?: boolean
+  /** Whether no request was out when the adapter's `stopped` arrived although the window was open: the run is between two of its requests, and only the stop's own context can still tie it to one. */
+  isBetweenRequestsAtStop?: boolean
   /** Whether the learner asked for this stop (the first stop after an accepted Pause request), so the run holds it as the learner's whatever line it landed on. */
   learnerRequested?: boolean
   /** Whether the adapter reported every thread stopped by this stop, whichever thread it names: a Continue of one thread then proves nothing about the others, so the stop ends only when every thread is confirmed running. */
@@ -214,6 +216,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private requestWindowIntendedOpen = false
   /** Whether the window the run meant open belongs to the sign-in request, so a stop that arrives in it is the sign-in's. */
   private requestWindowIsSignIn = false
+  /** Whether the window the run meant open has no request out, between two requests of the run. */
+  private requestWindowIsBetweenRequests = false
   private armed: ArmedStop[] = []
   /** The write stamp of each declared stop's file as the debugger attached, when a held program has loaded none of them yet; a file that could not be read then has none. */
   private readonly writeStampsAtAttach = new Map<string, string>()
@@ -592,6 +596,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     NativeStop,
     | 'inRequestWindowAtStop'
     | 'inSignInAtStop'
+    | 'isBetweenRequestsAtStop'
     | 'windowFromPendingResume'
     | 'resumeBasis'
   > {
@@ -604,6 +609,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     return {
       inRequestWindowAtStop,
       inSignInAtStop: inRequestWindowAtStop && this.requestWindowIsSignIn,
+      ...(this.requestWindowIsBetweenRequests
+        ? { isBetweenRequestsAtStop: true }
+        : {}),
       ...(resumeBasis ? { windowFromPendingResume: true, resumeBasis } : {}),
     }
   }
@@ -2018,13 +2026,15 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     const isInWindow =
       stop.inRequestWindowAtStop ??
       codebookStopLedger.isWindowOpen(stop.sessionId)
+    if (!isInWindow) return false
     // The same verdict the run classifies by, with the sign-in phase of the arrival, so the ledger and the run agree on a stop held outside the request.
-    return (
-      isInWindow &&
-      requestContextVerdict(requestContext, this.input.runId, {
-        inSignInAtStop: stop.inSignInAtStop,
-      }) !== 'outside'
-    )
+    const verdict = requestContextVerdict(requestContext, this.input.runId, {
+      inSignInAtStop: stop.inSignInAtStop,
+    })
+    // Between two requests only a stop's own context makes it a request's.
+    return stop.isBetweenRequestsAtStop
+      ? verdict === 'declared'
+      : verdict !== 'outside'
   }
 
   /**
@@ -2221,9 +2231,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     }
   }
 
-  setRequestWindow(open: boolean, options?: { signIn: boolean }): void {
+  setRequestWindow(
+    open: boolean,
+    options?: { signIn: boolean; betweenRequests?: boolean },
+  ): void {
     this.requestWindowIntendedOpen = open
-    this.requestWindowIsSignIn = open && options?.signIn === true
+    const opened = open ? options : undefined
+    this.requestWindowIsSignIn = opened?.signIn === true
+    this.requestWindowIsBetweenRequests = opened?.betweenRequests === true
     const sessionId = this.bound?.session.id
     if (!sessionId) return
     // The run's intent to send never establishes ownership of a stop the learner asked for: while the learner holds a Pause of the session the window stays closed, and it opens when the last learner pause ends ({@link reopenRequestWindow}). A session that ended or is being released never gets a window again.

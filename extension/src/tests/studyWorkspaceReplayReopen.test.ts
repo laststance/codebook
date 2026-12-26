@@ -3457,3 +3457,62 @@ test('in Cursor, the next recorded stop after a Learning Outline click that foll
     await harness.close()
   }
 })
+
+// Value: protects=the learner who watches several browser recordings and starts the editor again: each comes back where they left it; fails_when=the place of a recording is lost because another one was watched after it, or because it was opened once more in between, or a recording nobody moved takes the place of one; why_new=review of 0.2.198, Replay acceptance 4: only the recording watched last was remembered, and opening it again counted as Codebook's own opening; seam=the fake editor and runtime of recordedReaderHarness
+test('each of two recordings opens after a restart where the learner left it, whichever was watched last', async (context) => {
+  // Arrange: the first stops stand at 100 ms and at 1,100 ms; the learner goes to other moments.
+  const harness = await recordedReaderHarness(true, true)
+  context.after(() => harness.close())
+  const otherStudyId = await recordSecondStudy(harness)
+  const { controller } = harness
+  const openedAt = async (
+    reader: typeof harness.reader,
+    studyId: string,
+  ): Promise<number | undefined> => {
+    await reader.openRecording(studyId)
+    await harness.service.playbackController!.settle()
+    return harness.service.playbackController!.state().presentedMs
+  }
+  const goTo = async (studyId: string, positionMs: number): Promise<void> => {
+    controller.command({
+      action: 'seek',
+      studyId,
+      expectedRevision: controller.state().revision,
+      positionMs,
+    })
+    await controller.settle()
+  }
+
+  // Act: the first is moved, the other one only watched, the first opened again and left there.
+  const usual = await openedAt(harness.reader, harness.studyId)
+  await goTo(harness.studyId, 700)
+  await openedAt(harness.reader, otherStudyId)
+  const again = await openedAt(harness.reader, harness.studyId)
+  await harness.reader.dispose()
+  const second = harness.createReader()
+  context.after(() => second.dispose())
+  await second.attach(harness.service)
+  const afterReopen = await openedAt(second, harness.studyId)
+  // Now the other one is moved and is the last one watched.
+  const otherUsual = await openedAt(second, otherStudyId)
+  const moved = harness.service.playbackController!
+  moved.command({
+    action: 'seek',
+    studyId: otherStudyId,
+    expectedRevision: moved.state().revision,
+    positionMs: 1_150,
+  })
+  await moved.settle()
+  await second.dispose()
+  const third = harness.createReader()
+  context.after(() => third.dispose())
+  await third.attach(harness.service)
+
+  // Assert
+  assert.equal(usual, 100)
+  assert.equal(again, 700)
+  assert.equal(afterReopen, 700)
+  assert.equal(otherUsual, 1_100)
+  assert.equal(await openedAt(third, harness.studyId), 700)
+  assert.equal(await openedAt(third, otherStudyId), 1_150)
+})

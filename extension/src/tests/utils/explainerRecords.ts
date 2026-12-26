@@ -11,6 +11,7 @@ export type ExplainerRecord = Record<string, unknown> & { id: string }
 
 /** What `renderWikiExplainers` reads a cited file with. */
 type ExplainerReader = {
+  paths: readonly string[]
   sourceOf: (path: string) => FigureSource | undefined
   hrefOf: (path: string, line: number) => string
 }
@@ -20,16 +21,14 @@ type ExplainerModule = {
   renderWikiExplainers: (
     page: { contentHtml: string; explainers?: unknown },
     read: ExplainerReader,
-  ) => { contentHtml: string; hasFigures: boolean }
-  explainerScript: () => string
-  EXPLAINER_STYLES: string
+  ) => { contentHtml: string; citedPaths: string[] }
 }
 
 /**
  * Loads the bundled module that checks and draws Explainer Patterns, as the Wiki publisher does.
  * Called by the tests of the figures; the module is a skill script, so TypeScript does not know it.
  * @returns The module.
- * @example (await loadExplainerModule()).explainerScript()
+ * @example (await loadExplainerModule()).renderWikiExplainers({ contentHtml: '<p>Text</p>' }, reader).contentHtml // => '<p>Text</p>'
  */
 export async function loadExplainerModule(): Promise<ExplainerModule> {
   return (await import(

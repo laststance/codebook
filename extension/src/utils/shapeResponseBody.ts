@@ -12,7 +12,7 @@ const TEXT_MEDIA_TYPE =
  * @returns `true` for `text/*`, `application/json` and `*+json`.
  * @example isTextContentType('application/problem+json; charset=utf-8') // => true
  */
-function isTextContentType(contentType: string | undefined): boolean {
+export function isTextContentType(contentType: string | undefined): boolean {
   const mediaType = contentType?.split(';')[0]?.trim() ?? ''
   return TEXT_MEDIA_TYPE.test(mediaType)
 }
@@ -27,7 +27,7 @@ const MAX_CONTINUATION_BYTES = 3
  * @returns The length to show, at most `limit`, ending on a code point boundary; steps back at most {@link MAX_CONTINUATION_BYTES} bytes.
  * @example codePointCut(Buffer.from('aé'), 2) // => 1
  */
-function codePointCut(bytes: Buffer, limit: number): number {
+export function codePointCut(bytes: Buffer, limit: number): number {
   const wanted = Math.min(bytes.length, limit)
   let cut = wanted
   // A continuation byte (10xxxxxx) at the cut means the character began up to 3 bytes earlier.

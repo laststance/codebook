@@ -38,9 +38,9 @@ async function manifestOf(root, files, pages) {
       path,
       title: path,
       section: 'Guide',
-      contentHtml: `<h2 id="flow">Flow</h2><p>${text}</p>`,
+      contentHtml: `<h2 id="flow">${path}</h2><p>${text}</p>`,
       sources: cites.map((cited) => ({ path: cited, line: 1 })),
-      outline: [{ id: 'flow', label: 'Flow' }],
+      outline: [{ id: 'flow', label: path }],
     })),
   }
 }

@@ -160,6 +160,13 @@ export const DEEP_WIKI_SHORTCUTS: ShortcutHelpEntry[] = [
     selector: '[data-shortcut-help]',
   },
   {
+    action: 'Find a heading',
+    keys: '/',
+    context: 'DeepWiki, outside text inputs',
+    // A page of an earlier Wiki has no such field, so its list names no such key.
+    selector: '#codebook-heading-query',
+  },
+  {
     action: 'Close keyboard shortcuts',
     keys: 'Esc',
     context: 'Keyboard shortcuts dialog',
@@ -255,6 +262,13 @@ const TIMELINE_COVERAGE_TEXT = {
   stopTitle: 'Recorded source and debugger',
 } as const
 export const STUDY_UI_OPTIONS = {
+  /** What stands behind the questions of an explanation that asks before it tells ({@link HeldExplanation}), and what the page says once it is open. */
+  heldExplanation: {
+    note: 'The explanation names recorded values, so it waits until you have answered.',
+    show: 'Show the explanation',
+    opened: 'The explanation is open below.',
+    region: 'Explanation',
+  },
   /** The states in which this window's run is over, whichever profile it has: the summary of a replay offers no control of such a run ({@link studyHtml}'s live strip). */
   overRunStates: ['completed', 'ended', 'failed', 'stopped'],
   /** A test replay's fixed words (the String catalog); the pane's client code imports nothing, so they arrive here. */
@@ -520,6 +534,9 @@ body.moments-only #recording-transport{display:flex;flex-wrap:wrap;align-items:c
 #node-learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#node-learning-title:focus{display:block;overflow:visible}#node-learning-title:focus-visible,#test-output-test:focus-visible,#test-output-request-line:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* A test replay's Learning summary (Cycle 0051, DS-B, DS-E): long texts clamped to three lines with Show more, a capped diagram, the moment's step heading, the drawing's step mark (not color alone) and the summary's focusable headings. */
 .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.clamped-text>p{margin:4px 0}.clamped-text>.show-more{min-height:24px;padding:0;margin:0 0 8px}#node-learning-sequence .sequence-diagram{max-height:${TEST_REPLAY_DIAGRAM_MAX_HEIGHT_PX}px}.sequence-diagram text.current-step{fill:var(--vscode-textLink-foreground,#4daafc);font-weight:600;text-decoration:underline}.sequence-arrow.current-step{stroke-width:3}#node-history-step-heading{font-size:14px;margin:8px 0 4px}#node-history-step-heading:focus-visible,#title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}body[data-replay=true] #node-history-heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* An explanation that asks first (Cycle 0213): the questions stand in front, and what names a recorded value waits behind one control. */
+:is(#learning-bets,#node-learning-bets):not(:empty)~:is(#learning-explanation,#node-learning-explanation){margin:20px 0 0;padding:12px 0 0;border-top:1px solid var(--vscode-panel-border,#444)}.held-explanation{display:none;margin:20px 0 0;padding:12px 0 0;border-top:1px solid var(--vscode-panel-border,#444)}.held-explanation p{margin:0 0 8px}body[data-explanation-held=browser] #learning-material .held-explanation,body[data-explanation-held=history] #node-history-material .held-explanation{display:block}
+body[data-explanation-held=browser] :is(#learning-explanation,#interpretation-section,#later-annotations),body[data-explanation-held=history] :is(#node-learning-explanation,#node-history-step-heading,#node-history-explanation,#node-step,#node-history-events-details){display:none}
 /* A test replay's summary leads with its own content (DS-B): the learning title has no section padding of its own, and the article's sections follow the summary instead of standing above it. In either family's summary the keyboard help is the small ? in the title's row, as in region 2 of the approved image; its accessible name and its tooltip say what it is. */
 #node-history-learning{padding:0;border:0}body[data-replay-family=test] #node-history{padding-top:0}#node-learning-title{margin-top:0}body[data-replay=true] .learning-header{display:flex;flex-wrap:wrap;align-items:start;gap:0 8px}body[data-replay=true] #reader-kind{flex-basis:100%}body[data-replay=true] .learning-header h1{flex:1}body[data-replay=true] .learning-header [data-shortcut-help]{flex:none;min-width:24px;min-height:24px;padding:0 6px}body[data-replay=true] .shortcut-help-label{display:none}body[data-replay-family=test] #study-content{display:flex;flex-direction:column}body[data-replay-family=test] #study-content>div:has(>#content-tabs){order:1}
 /* The shared transport's event group wraps as one: it takes its own line before the slider shrinks below its minimum width (DS-C); the 5A button ends the status row, apart from the move controls. */

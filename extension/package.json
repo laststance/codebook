@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.197",
+  "version": "0.2.198",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -839,8 +839,8 @@
     "test:package": "node --test --test-timeout=240000 --test-concurrency=4 scripts/tests/*.test.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
     "test:coverage": "pnpm build && c8 node --test --test-timeout=300000 dist/tests/*.test.js",
-    "lint": "eslint . --concurrency=auto --max-warnings=0",
-    "lint:fix": "eslint . --fix --concurrency=auto --max-warnings=0",
+    "lint": "eslint . --concurrency=2 --max-warnings=0",
+    "lint:fix": "eslint . --fix --concurrency=2 --max-warnings=0",
     "format": "cd .. && bun fmt",
     "format:check": "cd .. && bun fmt --check",
     "health": "node scripts/checkHealth.mjs",
@@ -866,6 +866,7 @@
     "parse5": "8.1.1",
     "smol-toml": "1.9.1",
     "ws": "8.23.4",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -31,19 +31,33 @@ import type {
 } from '../swiftTestHistorySchemas'
 
 import { describeLibraryCorrespondence } from './describeLibraryCorrespondence'
+import { describeEarlyEnd } from './evaluateNodeServerCapture'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import { maskSavedServerHeader } from './maskSavedServerHeader'
 import {
+  attemptStateAt,
+  readRequestAttempts,
+  type RecordedAttempt,
+} from './readRequestAttempts'
+import {
   rehydrateMaskedEntries,
   rehydrateNodeServerEntries,
 } from './rehydrateServerStopSnapshot'
+import { isAttemptOut } from './requestAttemptState'
 
 /** The entries of a server journal a learner moves through: the sign-in, the request attempt and its withdrawal, output, a stop hit, the response and the request failure. `source` is storage only and a server's `end` ends the timeline, so neither is an event. A script or Rust test journal has no request or response: its `end` entry is the moment that takes their place, so it is an event there. */
 export type ServerReplayEvent =
   | Exclude<
       NodeServerHistoryEntry,
-      { type: 'source' | 'end' | 'request-sent' | 'output-truncated' }
+      {
+        type:
+          | 'source'
+          | 'end'
+          | 'request-sent'
+          | 'response-started'
+          | 'output-truncated'
+      }
     >
   | NodeScriptEndEntry
   | RustTestEndEntry
@@ -173,15 +187,6 @@ function replayEntriesOf(history: RunHistoryShape): readonly RunHistoryEntry[] {
   return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
 }
 
-/** What the model keeps of one request attempt: whether its bytes were handed to the socket, and the code of a refusal before that. */
-type ServerReplayAttempt = {
-  attempt: number
-  sent: boolean
-  /** The journal sequence of the send mark, so a moment before it never reads as sent. */
-  sentSequence?: number
-  withdrawnCode?: string
-}
-
 /** The three verdicts a replay states beside its events: sealed, capture complete, learning complete. */
 type ServerReplayVerdicts = {
   saved: boolean
@@ -206,7 +211,8 @@ export type ServerReplayModel = {
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
   indexBySequence: ReadonlyMap<number, number>
-  attempts: readonly ServerReplayAttempt[]
+  /** What became of each attempt to send a request, and from which moment on; empty for a replay of another profile. */
+  attempts: readonly RecordedAttempt[]
   /** The recorded response or request failure, when the journal holds one. */
   terminal?: Extract<
     ServerReplayEvent,
@@ -214,8 +220,10 @@ export type ServerReplayModel = {
   >
   /** The time the recording ended: the `end` entry's, else the last event's; the timeline ends here. */
   endedAtMs: number
-  /** Whether the journal ended with neither a response nor a request failure. */
+  /** Whether the journal ended with neither a response nor a request failure; in a history of several requests, whether one that was sent has neither. */
   endedBeforeAnswer: boolean
+  /** Why a server run ended by itself, in words (`the server exited (exit code 1)`); absent for one that was stopped, and for every other profile. */
+  earlyEnd?: string
   /** The declared stops hit more than once, by declared index. */
   repeatedStops: ReadonlySet<number>
   verdicts: ServerReplayVerdicts
@@ -269,6 +277,7 @@ export function buildServerReplayModel(
   const events = entries.filter((entry) => isReplayEvent(entry, !isServer))
   // A failed sign-in is the request's terminal entry; a signed-in one is only the first step before the request.
   const terminal = findServerReplayTerminal(events)
+  const attempts = isServer ? readRequestAttempts(entries) : []
   const end = entries.find((entry) => entry.type === 'end')
   return {
     studyId: history.header.studyId,
@@ -281,15 +290,49 @@ export function buildServerReplayModel(
     indexBySequence: new Map(
       events.map((event, position) => [event.sequence, position]),
     ),
-    attempts: isServer ? collectAttempts(entries) : [],
+    attempts,
     ...(terminal ? { terminal } : {}),
     // The timeline ends at `end`; a journal with no `end` ends at its last event.
     endedAtMs: Math.max(end?.elapsedMs ?? 0, events.at(-1)?.elapsedMs ?? 0),
-    endedBeforeAnswer: terminal === undefined,
+    endedBeforeAnswer: isServerHistory(history)
+      ? lacksAnAnswer(history, attempts, terminal !== undefined)
+      : terminal === undefined,
+    ...(isServerHistory(history) ? earlyEndOf(history) : {}),
     repeatedStops: repeatedStopIndexes(events),
     verdicts,
     ...(isScriptHistory(history) ? libraryLineOf(history) : {}),
   }
+}
+
+/**
+ * Says whether a server history ended before every request it sent was answered or failed.
+ * Called by {@link buildServerReplayModel}.
+ * @param history - The history.
+ * @param attempts - What became of its requests.
+ * @param hasTerminal - Whether any request (or a failed sign-in) has its terminal entry.
+ * @returns For one request, whether it has none; for several, whether one of them has none.
+ */
+function lacksAnAnswer(
+  history: ServerHistoryShape,
+  attempts: readonly RecordedAttempt[],
+  hasTerminal: boolean,
+): boolean {
+  if (history.header.configuration.additionalRequests === undefined)
+    return !hasTerminal
+  return (
+    !hasTerminal ||
+    attempts.some(
+      (attempt) =>
+        isAttemptOut(attemptStateAt(attempt)) &&
+        attempt.outcomeAt === undefined,
+    )
+  )
+}
+
+/** The model's `earlyEnd` field for a server history, empty for a run that was stopped. */
+function earlyEndOf(history: ServerHistoryShape): { earlyEnd?: string } {
+  const earlyEnd = describeEarlyEnd(history.entries)?.words
+  return earlyEnd === undefined ? {} : { earlyEnd }
 }
 
 /** The model's `libraryLine` field for a script history, empty when the history declares no library or recorded no preparation. */
@@ -299,28 +342,6 @@ function libraryLineOf(history: ScriptHistoryShape): { libraryLine?: string } {
     history.entries,
   )
   return libraryLine === undefined ? {} : { libraryLine }
-}
-
-/** Reads each request attempt's send mark and withdrawal code from the journal's entries. */
-function collectAttempts(
-  entries: readonly RunHistoryEntry[],
-): ServerReplayAttempt[] {
-  const attempts = new Map<number, ServerReplayAttempt>()
-  for (const entry of entries) {
-    if (entry.type === 'request')
-      attempts.set(entry.attempt, { attempt: entry.attempt, sent: false })
-    const attempt =
-      entry.type === 'request-sent' || entry.type === 'request-withdrawn'
-        ? attempts.get(entry.attempt)
-        : undefined
-    if (attempt && entry.type === 'request-sent') {
-      attempt.sent = true
-      attempt.sentSequence = entry.sequence
-    }
-    if (attempt && entry.type === 'request-withdrawn')
-      attempt.withdrawnCode = entry.code
-  }
-  return [...attempts.values()]
 }
 
 /** Finds the declared stops that were hit more than once. */
@@ -339,10 +360,11 @@ function repeatedStopIndexes(
   )
 }
 
-/** The journal entries no learner steps to: a stored source text, a send mark, the output-budget mark, what a script's library build made and loaded, and what Cargo resolved for a Rust test. */
+/** The journal entries no learner steps to: a stored source text, a send mark, the arrival of an answer's headers (the Application pane shows it from there on), the output-budget mark, what a script's library build made and loaded, and what Cargo resolved for a Rust test. */
 const STORAGE_ONLY_ENTRY_TYPES: ReadonlySet<RunHistoryEntry['type']> = new Set([
   'source',
   'request-sent',
+  'response-started',
   'output-truncated',
   'library.prepared',
   'library.observed',
