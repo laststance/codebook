@@ -154,7 +154,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "baselineTierOff\.js"\)/,
   )
   assert.ok(original.has('extension/dist/baselineTierOff.js'))
-  assert.equal(receipt.dependencies.length, 17)
+  assert.equal(receipt.dependencies.length, 18)
   assert.deepEqual(
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),

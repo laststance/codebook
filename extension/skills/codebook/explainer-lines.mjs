@@ -297,13 +297,17 @@ function operateCallouts(figure) {
   show();
   return true;
 }
+/** Whether what is printed of a Code Step Tour is whole: every step with its two texts and its panel, and no press that leads nowhere. Called by {@link operateTour}. @example isWholeTour(figure, { steps, panels, texts }) // => true */
+function isWholeTour(figure, { steps, panels, texts }) {
+  const isPrinted = step => step.children.length === 1 && holdsParts(step, ['.xp-words > span', '.sr-only']);
+  if (!steps.every(isPrinted) || !texts.every(text => Number(text.dataset.go) in steps)) return false;
+  return holdsParts(figure, ['[data-said]', '[data-count]']) && isCounted(steps, 'step') && isCounted(panels, 'panel') && steps.length === panels.length;
+}
 /** Walks a Code Step Tour: Back and Next move one step, a file or a step is chosen by pressing it. Called by {@link startExplainers}. @returns Whether the printed figure is one the script may operate. @example operateTour(figure) // => true */
 function operateTour(figure) {
   const steps = [...figure.querySelectorAll('[data-step]')], panels = [...figure.querySelectorAll('[data-panel]')];
-  const isTarget = text => Number(text.dataset.go) in steps;
   const texts = [...figure.querySelectorAll('[data-press]')], moves = [...figure.querySelectorAll('button[data-move]')];
-  const isPrintedWhole = steps.every(step => step.children.length === 1 && holdsParts(step, ['.xp-words > span', '.sr-only'])) && texts.every(isTarget);
-  if (!isPrintedWhole || !holdsParts(figure, ['[data-said]', '[data-count]']) || !isCounted(steps, 'step') || !isCounted(panels, 'panel') || steps.length !== panels.length) return false;
+  if (!isWholeTour(figure, { steps, panels, texts })) return false;
   let current = 0;
   const show = () => {
     steps.forEach((step, index) => {
@@ -345,7 +349,7 @@ function startExplainers(root) {
   }
 }
 /** Every function of the page script, each written so that it needs only the others of this list and the page. */
-const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, holdsParts, toButton, operateDecisionTable, operateCallouts, operateTour, startExplainers];
+const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, holdsParts, toButton, operateDecisionTable, operateCallouts, isWholeTour, operateTour, startExplainers];
 /** The style every figure shares, with that of the three kinds of this family, in the colours, sizes and spacing of the Wiki's shell: one accent, for what is chosen now, and no motion. A figure holds its own hidden sentences (`position`), which else would make the whole window longer than the page. Printed only into a page with figures. No rule needs a style attribute, which the Study's policy refuses. */
 const LINE_STYLES = `
 .codebook-explainer{--lit:color-mix(in srgb,var(--link) 14%,transparent);container-type:inline-size;position:relative;margin:1.5rem 0;padding:.8rem 0 .9rem;border-block:1px solid var(--border);font-size:.875rem}

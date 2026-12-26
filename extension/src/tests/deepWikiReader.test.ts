@@ -1585,8 +1585,9 @@ const SERVED_SCRIPT_HASHES = [
   'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
   'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
-  // One script for each family of figures.
+  // One script for each family of figures, and the released one before it.
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
+  'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
 ]
 /** The policy every page the reader serves carries, the reader's own script's hashes included. */

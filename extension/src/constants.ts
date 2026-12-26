@@ -1932,6 +1932,8 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
 export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
+  // The same three since Cycle 0200.
+  'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
   // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
 ]
