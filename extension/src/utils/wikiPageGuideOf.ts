@@ -1,11 +1,11 @@
 import {
-  WIKI_FIGURE_KINDS,
   WIKI_PAGE_GUIDE_LINK_QUERY_CHARS,
   WIKI_PAGE_GUIDE_SCAN_CHARS,
   WIKI_PAGE_GUIDE_SUMMARY_CHARS,
   WIKI_PAGE_GUIDE_TITLE_CHARS,
 } from '../constants'
 
+import { isKnownFigure } from './isKnownFigure'
 import { textWithoutTags } from './textWithoutTags'
 import { WIKI_EDITOR_SCHEMES } from './wikiEditorSchemeOf'
 
@@ -125,7 +125,7 @@ function diagramSourcesOf(diagrams: unknown): string[] {
 }
 
 /**
- * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record whose kind this version knows ({@link WIKI_FIGURE_KINDS}), whatever version its field carries: the publisher checks and draws those in a field of a newer version too. A record of a newer kind is one nobody could check here, so it counts for nothing.
+ * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record this version can draw ({@link isKnownFigure}), whatever version its field carries: the publisher checks and draws those in a field of a newer version too. A record with a kind or a field of a newer version is printed as a notice, so it counts for nothing.
  * Called by {@link citedSourcesOf} after the page's diagrams.
  * @param explainers - The page's `explainers` field, as published.
  * @returns The paths, in record order, repeats included.
@@ -137,12 +137,7 @@ function explainerSourcesOf(explainers: unknown): string[] {
   if (!Array.isArray(records)) return []
   // A record holds its cited lines in lists of items, or as one object for a piece of code.
   return records.flatMap((record: unknown) =>
-    typeof record === 'object' &&
-    record !== null &&
-    'kind' in record &&
-    WIKI_FIGURE_KINDS.has(record.kind)
-      ? pathsOf(Object.values(record).flat())
-      : [],
+    isKnownFigure(record) ? pathsOf(Object.values(record).flat()) : [],
   )
 }
 

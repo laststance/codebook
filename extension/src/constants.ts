@@ -1855,12 +1855,51 @@ export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 export const WIKI_SENTENCE_MIN_WORDS = 2
 /** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
 export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
-/** The kinds of figures this Codebook draws in a Wiki page, as the publisher's `explainer-patterns.mjs` lists them, which imports no constant of the extension; a test draws one of each and compares. */
-export const WIKI_FIGURE_KINDS: ReadonlySet<unknown> = new Set([
-  'decision-table',
-  'code-step-tour',
-  'numbered-callouts',
+/** The figures this Codebook draws in a Wiki page: each kind with its fields, and for a field that holds cited lines the fields of those. The publisher's `explainer-patterns.mjs` lists the same, which imports no constant of the extension; a test draws each kind with every field and compares. */
+export const WIKI_FIGURE_FIELDS = new Map<
+  unknown,
+  Readonly<Record<string, readonly string[]>>
+>([
+  [
+    'decision-table',
+    {
+      conditions: ['id', 'label', 'path', 'line', 'has'],
+      rows: ['when', 'result', 'path', 'line', 'has', 'inferred'],
+    },
+  ],
+  [
+    'code-step-tour',
+    {
+      parts: ['id', 'label', 'path', 'line', 'has'],
+      steps: [
+        'from',
+        'to',
+        'label',
+        'path',
+        'line',
+        'has',
+        'endLine',
+        'text',
+        'otherPath',
+        'inferred',
+      ],
+    },
+  ],
+  [
+    'numbered-callouts',
+    {
+      code: ['path', 'line', 'endLine'],
+      callouts: ['line', 'has', 'text', 'inferred'],
+    },
+  ],
 ])
+/** The fields every figure of a Wiki page has, beside those of its kind ({@link WIKI_FIGURE_FIELDS}). */
+export const WIKI_FIGURE_COMMON_FIELDS: readonly string[] = [
+  'id',
+  'kind',
+  'title',
+  'point',
+]
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000

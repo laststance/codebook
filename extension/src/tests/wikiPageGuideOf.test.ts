@@ -53,7 +53,7 @@ test('the page guide keeps each page title, the start of its first paragraph and
   ])
 })
 
-// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or takes a file from a figure of a newer kind, which nobody checked, or leaves out a known one because its field has a newer version; why_new=Cycle 0198, and review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the real function)
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or takes a file from a figure of a newer kind or with a newer field, which nobody checked, or leaves out a known one because its field has a newer version; why_new=Cycle 0198, and review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the real function)
 test('the page guide offers the files a page cites only in its figures', () => {
   // Arrange
   const pages = [
@@ -95,6 +95,14 @@ test('the page guide offers the files a page cites only in its figures', () => {
             callouts: [],
           },
           { id: 'later', kind: 'value-map', code: { path: 'src/new.ts' } },
+          // Its page shows a notice, because nobody here knows what `zoom` means.
+          {
+            id: 'zoomed',
+            kind: 'numbered-callouts',
+            code: { path: 'src/zoomed.ts', line: 1, endLine: 3 },
+            callouts: [],
+            zoom: 2,
+          },
         ],
       },
     },

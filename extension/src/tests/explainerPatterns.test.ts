@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { WIKI_FIGURE_KINDS } from '../constants'
+import { WIKI_FIGURE_COMMON_FIELDS, WIKI_FIGURE_FIELDS } from '../constants'
+import { isKnownFigure } from '../utils/isKnownFigure'
 import { readFigureSource, type FigureSource } from '../wikiFigureSource'
 
 import {
@@ -1156,14 +1157,89 @@ test('a very long line is cut around the piece a figure cites of it, in all thre
   assert.deepEqual(cuts, [240, 240, 240])
 })
 
-// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the page guide of the extension knows other kinds of figures than the publisher draws; why_new=review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the publisher's own refusal)
-test('the page guide reads the kinds of figures the publisher draws', async () => {
-  // Act
+/** The fields a refusal of the publisher lists for the place where a record holds one it does not know. */
+async function fieldsAt(
+  record: ExplainerRecord,
+  place: string,
+): Promise<string[]> {
+  const outcome = await outcomeOf([
+    withValueAt(record, place ? `${place}.colour` : 'colour', 'red'),
+  ])
+  return (
+    /the fields are ([\w, ]+)\./.exec(outcome)?.[1]?.split(', ').sort() ?? []
+  )
+}
+
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the page guide of the extension knows other kinds or fields of figures than the publisher draws; why_new=review of 0.2.196 (wikiPageGuideOf.ts:164 and :139); seam=none (the publisher's own refusals)
+test('the page guide knows the kinds and the fields of figures the publisher draws', async () => {
+  // Arrange
   const refusal = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'quiz' }])
-  const drawn = /it draws ([a-z, -]+)\./.exec(refusal)?.[1]?.split(', ')
+  const kinds = /it draws ([a-z, -]+)\./.exec(refusal)?.[1]?.split(', ')
+
+  // Act
+  const fields: Record<string, unknown> = {}
+  for (const record of [DOOR_TABLE, DOOR_TOUR, DOOR_CALLOUTS]) {
+    const own = WIKI_FIGURE_FIELDS.get(record.kind) ?? {}
+    fields[record.kind] = {
+      ofTheRecord: await fieldsAt(record, ''),
+      ofItsLines: await Promise.all(
+        Object.keys(own).map((name) =>
+          fieldsAt(record, name === 'code' ? name : `${name}.0`),
+        ),
+      ),
+    }
+  }
 
   // Assert
-  assert.deepEqual(drawn, [...WIKI_FIGURE_KINDS])
+  assert.deepEqual(kinds, [...WIKI_FIGURE_FIELDS.keys()])
+  assert.deepEqual(
+    fields,
+    Object.fromEntries(
+      [...WIKI_FIGURE_FIELDS].map(([kind, own]) => [
+        kind,
+        {
+          ofTheRecord: [
+            ...WIKI_FIGURE_COMMON_FIELDS,
+            ...Object.keys(own),
+          ].sort(),
+          ofItsLines: Object.values(own).map((names) => names.toSorted()),
+        },
+      ]),
+    ),
+  )
+})
+
+// Value: protects=the reader of a Wiki that a newer Codebook wrote: a figure this one prints as a notice routes no question to a file nobody can see there; fails_when=a known kind with a newer field, at the top or in a cited line, counts as drawn in the page guide or in the publisher alone; why_new=review of 0.2.196 (wikiPageGuideOf.ts:139); seam=none (the publisher's own page)
+test('a figure is known to the page guide exactly when the publisher draws it', async () => {
+  // Arrange
+  const records: ExplainerRecord[] = [DOOR_TABLE, DOOR_TOUR, DOOR_CALLOUTS]
+  const newer = [
+    withValueAt(DOOR_TABLE, 'colour', 'red'),
+    withValueAt(DOOR_TABLE, 'rows.0.colour', 'red'),
+    withValueAt(DOOR_TOUR, 'steps.1.colour', 'red'),
+    withValueAt(DOOR_CALLOUTS, 'code.colour', 'red'),
+    { ...DOOR_CALLOUTS, kind: 'value-map' },
+  ]
+
+  // Act
+  const isDrawn: boolean[] = []
+  for (const record of [...records, ...newer]) {
+    const outcome = await outcomeOf([record], { version: 2 })
+    isDrawn.push(!outcome.includes('this figure needs a newer Codebook'))
+  }
+
+  // Assert
+  assert.deepEqual(isDrawn, [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ])
+  assert.deepEqual([...records, ...newer].map(isKnownFigure), isDrawn)
 })
 
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
