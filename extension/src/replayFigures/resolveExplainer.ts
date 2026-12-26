@@ -99,6 +99,19 @@ const momentOf = (stop: RecordedStop): FigureMoment => {
   }
 }
 
+/** The name a debugger gives a function that has none: `<anonymous>` for JavaScript, also behind an object's name, `{{closure}}` for Rust. */
+const NO_NAME = /^$|(?:^|[.\s<(])anonymous(?:$|[\s>)])|\{\{closure\}\}/
+/**
+ * Says whether two stops prove to stand in one function, where a name stands for the same variable; the same name in another function is another variable, which changed nothing.
+ * Called by {@link resolveTraceTable} before it marks a change. Two functions without a name in one file cannot be told apart, so only the same line proves theirs.
+ * @example isOneFunction(stopIn('poll', 'src/poll.ts', 9), stopIn('poll', 'src/poll.ts', 12)) // => true
+ * @example isOneFunction(stopIn('<anonymous>', 'src/poll.ts', 9), stopIn('<anonymous>', 'src/poll.ts', 12)) // => false
+ */
+const isOneFunction = (above: RecordedStop, here: RecordedStop): boolean =>
+  above.functionName === here.functionName &&
+  above.path === here.path &&
+  (above.line === here.line || !NO_NAME.test(here.functionName))
+
 /**
  * Finds the stop a row or a step cites. Called by {@link resolveTraceTable} and {@link resolveCarry}.
  * @returns The stop, or undefined after noting why it cannot be cited.
@@ -285,10 +298,11 @@ function resolveTraceTable(
           ...(label === undefined ? {} : { label }),
           cells: columns.flatMap((_, column) => {
             const cell = cells[row]?.[column]
-            // The same name in another function is another variable, which changed nothing.
-            const isSameFunction =
-              cited[row - 1]?.functionName === stop.functionName
-            const above = isSameFunction ? cells[row - 1]?.[column] : undefined
+            const stopAbove = cited[row - 1]
+            const above =
+              stopAbove && isOneFunction(stopAbove, stop)
+                ? cells[row - 1]?.[column]
+                : undefined
             return cell ? [shownCellOf(cell, kind, above)] : []
           }),
         },

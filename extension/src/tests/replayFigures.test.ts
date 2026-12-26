@@ -708,6 +708,53 @@ test('a refusal offers no name that stands for a missing value', () => {
   )
 })
 
+// Value: protects=the learner from a change between two variables that only share a name: two callbacks, or two files' functions; fails_when=functions without a name count as one wherever they stand, or a name counts without its file; why_new=0.2.196 review; seam=none
+test('no change is marked between two functions without a name, nor between two files, and one is at the same line', () => {
+  // Arrange
+  const at = (
+    sequence: number,
+    functionName: string,
+    path: string,
+    line: number,
+  ) =>
+    recordedStopEntry(sequence, {
+      ...{ functionName, path, line },
+      values: { x: String(sequence) },
+    })
+  const stops = [
+    at(2, '<anonymous>', 'src/a.ts', 3),
+    at(3, '<anonymous>', 'src/a.ts', 9),
+    at(4, '<anonymous>', 'src/a.ts', 9),
+    at(5, 'shop::total::{{closure}}', 'src/a.rs', 9),
+    at(6, 'shop::total::{{closure}}', 'src/a.rs', 12),
+    at(7, 'main', 'src/a.ts', 3),
+    at(8, 'main', 'src/b.ts', 3),
+    at(9, 'main', 'src/b.ts', 5),
+  ]
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'x', fact: 'x' }],
+      rows: stops.map(({ sequence }) => ({ stop: sequence })),
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), [
+    '2',
+    '3',
+    '4*',
+    '5',
+    '6',
+    '7',
+    '8',
+    '9*',
+  ])
+})
+
 // Value: protects=the pane and the learner from a value of thousands of characters; fails_when=a long value is shown whole, or its cut is not told; why_new=Cycle 0199; seam=none
 test('a long value is shown in a table by its first 80 characters, in a carry figure by 200, and says that it is cut', () => {
   // Arrange

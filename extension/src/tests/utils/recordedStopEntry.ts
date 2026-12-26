@@ -66,25 +66,32 @@ export type RecordedStopEntry = Extract<NodeTestHistoryEntry, { type: 'stop' }>
 /**
  * Builds a stop entry of a test history.
  * @param sequence - Its place in the journal; its time is ten times that.
- * @param options - The stopped function and line, the inspected values, and the variables of the stopped frame.
+ * @param options - The stopped function, file and line, the inspected values, and the variables of the stopped frame.
  * @example recordedStopEntry(3, { values: { tries: '1' } })
  */
 export function recordedStopEntry(
   sequence: number,
   options: {
     functionName?: string
+    path?: string
     line?: number
     values?: Record<string, string>
     scopes?: Parameters<typeof debuggerStateOf>[1]
   },
 ): RecordedStopEntry {
-  const { functionName = 'poll', line = 9, values = {}, scopes = [] } = options
+  const {
+    functionName = 'poll',
+    path = 'src/poll.ts',
+    line = 9,
+    values = {},
+    scopes = [],
+  } = options
   return {
     type: 'stop',
     sequence,
     elapsedMs: sequence * 10,
     index: 0,
-    source: { path: 'src/poll.ts', hash: 'a'.repeat(64), line, column: 1 },
+    source: { path, hash: 'a'.repeat(64), line, column: 1 },
     frame: { name: functionName, line, column: 1 },
     facts: Object.entries(values).map(([path, display]) => ({
       path,
