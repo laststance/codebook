@@ -1,4 +1,7 @@
-import { NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS } from '../constants'
+import {
+  NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT,
+  NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS,
+} from '../constants'
 import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 
 import { joinHeldOutput, type HeldOutput } from './joinHeldOutput'
@@ -45,7 +48,18 @@ export class HeldServerHistory implements NodeServerHistorySink {
     const { waiting } = this
     if (!waiting) return
     this.waiting = undefined
-    for (const entry of joinHeldOutput(waiting)) this.write(entry)
+    let outputs = 0
+    for (const entry of joinHeldOutput(waiting)) {
+      if (typeof entry !== 'function') outputs += 1
+      if (
+        typeof entry === 'function' ||
+        outputs <= NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT
+      )
+        this.write(entry)
+      // The seal has no time for more: the history says once that its output was cut, and takes none after it.
+      else if (outputs === NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT + 1)
+        this.sink.cutOutput(entry.elapsedMs)
+    }
     // A stop is still being read: the sink goes on waiting for it, and its flush writes them anyway.
     for (const { entry, after } of this.behindStops.takeAll())
       this.write(entry, after)
@@ -99,6 +113,9 @@ export class HeldServerHistory implements NodeServerHistorySink {
     this.waitingOutputChars += text.length
     this.behindStops.add({ entry })
   }
+
+  cutOutput: NodeServerHistorySink['cutOutput'] = (elapsedMs) =>
+    this.report((sink) => sink.cutOutput(elapsedMs))
 
   stop: NodeServerHistorySink['stop'] = (
     elapsedMs,

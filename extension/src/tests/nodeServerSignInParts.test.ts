@@ -440,6 +440,30 @@ test("after a logout the next request carries no visitor's cookies", () => {
   assert.equal(afterLogout.cookie, undefined)
 })
 
+// protects=the session's place also when the logout named the login by its number; fails_when=the next request goes on as a visitor because the login has no cookie left; no_claim=what the server does with an ended session
+test("after a logout that names the login the next request carries no visitor's cookies either", () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/shop' },
+      { method: 'POST', path: '/logout', carries: { cookies: 1 } },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  values.takeCookies(1, ['sid=session-1; Path=/'], '/login')
+  values.takeCookies(2, ['sid=guest-2; Path=/'], '/shop')
+
+  // Act
+  const logout = values.headersFor(3)
+  values.takeCookies(3, ['sid=; Path=/; Max-Age=0'], '/logout')
+  const afterLogout = values.headersFor(4)
+
+  // Assert
+  assert.equal(logout.cookie, 'sid=session-1')
+  assert.equal(afterLogout.cookie, undefined)
+})
+
 // protects=a login behind a page that sets no cookie is the run's session; fails_when=the first request takes the place although it has nothing to send; no_claim=a page that sets a cookie of its own
 test('the first client that has a cookie is the one the run goes on as', () => {
   // Arrange

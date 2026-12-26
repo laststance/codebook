@@ -1,6 +1,5 @@
 import {
   NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT,
-  NODE_SERVER_HELD_OUTPUT_LEFT_OUT,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
 } from '../constants'
@@ -55,23 +54,6 @@ function joinWithin<Report extends object>(
   return joined
 }
 
-/** Keeps the first pieces of output and says where the rest is missing: two channels that write in turn cannot be joined, and all their pieces would outlast the seal. Called by {@link joinHeldOutput}. */
-function withinLimit<Report extends object>(
-  joined: readonly (HeldOutput | Report)[],
-): (HeldOutput | Report)[] {
-  const outputs = joined.filter(isHeldOutput)
-  const firstLeftOut = outputs[NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT]
-  if (!firstLeftOut) return [...joined]
-  const kept = new Set<object>(
-    outputs.slice(0, NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT),
-  )
-  return joined.flatMap((entry) => {
-    if (entry === firstLeftOut)
-      return [{ ...firstLeftOut, text: NODE_SERVER_HELD_OUTPUT_LEFT_OUT }]
-    return !isHeldOutput(entry) || kept.has(entry) ? [entry] : []
-  })
-}
-
 /** Tells a chunk of output from another report. */
 function isHeldOutput<Report extends object>(
   entry: HeldOutput | Report,
@@ -82,7 +64,7 @@ function isHeldOutput<Report extends object>(
 /**
  * Joins the output that waited for a history to as few entries as can be written when the run ends.
  *
- * Why it exists: every entry is made durable by itself, and a run that learned its last value only at its end writes all of them then; a thousand log lines would outlast the bound of the seal, and the whole replay would be lost. Lines printed together are joined as the history always does; only a server that printed more than {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT} pieces meanwhile has its neighbouring ones joined over a longer time, each at the time of its first line; what is still more than that is left out, and the history says so. Called by {@link HeldServerHistory} when it writes what waited.
+ * Why it exists: every entry is made durable by itself, and a run that learned its last value only at its end writes all of them then; a thousand log lines would outlast the bound of the seal, and the whole replay would be lost. Lines printed together are joined as the history always does; only a server that printed more than {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT} pieces meanwhile has its neighbouring ones joined over a longer time, each at the time of its first line. Two channels that write in turn cannot be joined, so more than that may be left ({@link HeldServerHistory} cuts them). Called by {@link HeldServerHistory} when it writes what waited.
  * @param entries - The output and the other reports, in their order.
  * @returns The same with the output joined, in the order it was printed; every other report keeps its place.
  * @example joinHeldOutput([{ elapsedMs: 1, channel: 'stdout', text: 'a' }, { elapsedMs: 9, channel: 'stdout', text: 'b' }])[0] // => the text 'ab' at 1 ms
@@ -102,5 +84,5 @@ export function joinHeldOutput<Report extends object>(
     windowMs *= 2
     joined = joinWithin(entries, windowMs)
   }
-  return withinLimit(joined)
+  return joined
 }

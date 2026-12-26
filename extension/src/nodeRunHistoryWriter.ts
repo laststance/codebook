@@ -74,6 +74,18 @@ export abstract class NodeRunHistoryWriter<
   }
 
   /**
+   * Cuts the output for good before its budget is used up; called by the node-server sink for a history that waited longer than it can write.
+   * @param elapsedMs - The time of the first chunk that is left out.
+   * @returns Settles when the `output-truncated` entry is durable.
+   * @example await writer.cutOutput(900)
+   */
+  cutOutput(elapsedMs: number): Promise<void> {
+    return this.accounting.cutOutput(elapsedMs, 'entries', (input) =>
+      this.queueEvidence(input),
+    )
+  }
+
+  /**
    * Says whether output is dropped for good: its budget was cut, an append failed, or the writer is closed to appends; the sink stops sanitizing and queueing output from then on.
    * @example if (writer.outputCut) return
    */

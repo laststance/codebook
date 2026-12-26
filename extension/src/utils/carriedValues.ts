@@ -59,6 +59,8 @@ export type AnswerProgress = {
 export class CarriedValues {
   /** The cookies of each client of the run, by the answer its session began with: the sign-in, or a request that carries no cookies ({@link CarriedValues.clientOf}). */
   private readonly sessions = new Map<AnswerSource, SessionCookies>()
+  /** The clients that ever had a cookie to send; a logout takes the cookie away and not the session's place. */
+  private readonly signedIn = new Set<AnswerSource>()
   /** The client each request went out as, from the moment it was sent. */
   private readonly clients = new Map<number, AnswerSource>()
   /** The client that `cookies: true` stands for, once it had a cookie to send: a later answer never changes it. */
@@ -162,12 +164,12 @@ export class CarriedValues {
     )
   }
 
-  /** The client `cookies: true` stands for: the first in the declaration that has a cookie, and the first request's as long as none has. Called by {@link CarriedValues.clientOf}. */
+  /** The client `cookies: true` stands for: the first in the declaration that ever had a cookie, and the first request's as long as none had. Called by {@link CarriedValues.clientOf}. */
   private ownClient(requestNumber: number): AnswerSource {
     return (
       this.mainClient ??
       this.clientsBefore(requestNumber).find((client) =>
-        this.hasCookies(client),
+        this.signedIn.has(client),
       ) ??
       1
     )
@@ -186,11 +188,6 @@ export class CarriedValues {
     return this.sessions.get(client) ?? applySetCookies([], 0)
   }
 
-  /** Whether a client has a cookie to send. */
-  private hasCookies(client: AnswerSource): boolean {
-    return this.sessionOf(client).send.size > 0
-  }
-
   /**
    * Keeps the cookies an answer set for the client it answered.
    * @param source - The sign-in, or the number of the request the answer is for.
@@ -206,10 +203,14 @@ export class CarriedValues {
   ): LearnedValues {
     if (!this.keepsCookies) return { secrets: [], words: [] }
     const client = source === 'sign-in' ? source : this.clientOf(source)
-    this.sessions.set(
-      client,
-      applySetCookies(setCookies, Date.now(), this.sessionOf(client), path),
+    const session = applySetCookies(
+      setCookies,
+      Date.now(),
+      this.sessionOf(client),
+      path,
     )
+    this.sessions.set(client, session)
+    if (session.send.size > 0) this.signedIn.add(client)
     const seen = [...this.sessions.values()].flatMap(
       ({ seenValues }) => seenValues,
     )
@@ -249,6 +250,7 @@ export class CarriedValues {
   /** Forgets everything, before a sign-in that is sent again. @example values.clear() */
   clear(): void {
     this.sessions.clear()
+    this.signedIn.clear()
     this.clients.clear()
     this.mainClient = undefined
     this.tokens.clear()
@@ -271,7 +273,7 @@ export class CarriedValues {
             what: `but ${answered?.problem ?? 'its body did not arrive'}`,
           }
     }
-    return !this.hasCookies('sign-in')
+    return this.sessionOf('sign-in').send.size === 0
       ? { reason: 'no-session-cookie', what: 'without a session cookie' }
       : undefined
   }
@@ -295,7 +297,7 @@ export class CarriedValues {
     if (!request || !(this.configuration.signIn || cookies)) return undefined
     const client = this.clientOf(requestNumber)
     this.clients.set(requestNumber, client)
-    if (cookies === true && this.hasCookies(client)) this.mainClient = client
+    if (cookies === true && this.signedIn.has(client)) this.mainClient = client
     return cookieHeaderOf(this.sessionOf(client), request.path)
   }
 
@@ -360,24 +362,38 @@ export class CarriedValues {
   ): number | undefined {
     const carries = this.requests[requestNumber - 1]?.carries
     if (!carries) return undefined
-    const source = carries.token?.request
-    const waitsForToken =
-      source !== undefined &&
-      this.awaitsToken(source) &&
-      answers[source - 1]?.isOut === true
-    if (waitsForToken) return source
+    return (
+      this.tokenToWaitFor(carries.token?.request, answers) ??
+      this.cookiesToWaitFor(requestNumber, carries.cookies, answers)
+    )
+  }
+
+  /** Names the answer that holds a token a request carries, as long as it may still come. Called by {@link CarriedValues.answerToWaitFor}. */
+  private tokenToWaitFor(
+    source: number | undefined,
+    answers: readonly AnswerProgress[],
+  ): number | undefined {
+    if (source === undefined || !this.awaitsToken(source)) return undefined
+    return answers[source - 1]?.isOut === true ? source : undefined
+  }
+
+  /** Names the first answer that holds cookies a request carries, as long as its headers may still come. Called by {@link CarriedValues.answerToWaitFor}. */
+  private cookiesToWaitFor(
+    requestNumber: number,
+    cookies: true | number | undefined,
+    answers: readonly AnswerProgress[],
+  ): number | undefined {
     const isAwaited = (number: number): boolean => {
       const answer = answers[number - 1]
       return answer?.isOut === true && !answer.hasHeaders
     }
-    if (carries.cookies === true)
+    if (cookies === undefined) return undefined
+    if (cookies === true)
       return this.ownCookiesToWaitFor(requestNumber, isAwaited)
-    return carries.cookies !== undefined && isAwaited(carries.cookies)
-      ? carries.cookies
-      : undefined
+    return isAwaited(cookies) ? cookies : undefined
   }
 
-  /** Names the first answer that is still out and may set a cookie of the run's own client, or decide which client that is: a client before it in the declaration comes first, whichever answer arrives first. Called by {@link CarriedValues.answerToWaitFor} for `cookies: true`. */
+  /** Names the first answer that is still out and may set a cookie of the run's own client, or decide which client that is: a client before it in the declaration comes first, whichever answer arrives first. Called by {@link CarriedValues.cookiesToWaitFor} for `cookies: true`. */
   private ownCookiesToWaitFor(
     requestNumber: number,
     isAwaited: (number: number) => boolean,
@@ -394,8 +410,8 @@ export class CarriedValues {
       const awaited = earlier.find(
         (number) => this.clientOf(number) === client && isAwaited(number),
       )
-      // The clients behind one that has a cookie are other visitors.
-      if (awaited !== undefined || this.hasCookies(client)) return awaited
+      // The clients behind one that had a cookie are other visitors.
+      if (awaited !== undefined || this.signedIn.has(client)) return awaited
     }
     return undefined
   }

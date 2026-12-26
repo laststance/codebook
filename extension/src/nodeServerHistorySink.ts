@@ -50,6 +50,8 @@ export interface NodeServerHistorySink {
   markRequestSent(elapsedMs: number, requestNumber?: number): void
   /** The server printed a chunk, already through the run's output redactor. */
   output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
+  /** No output from this time on is recorded: the history waited and cannot write all of it before its seal. */
+  cutOutput(elapsedMs: number): void
   /** The run captured one hit of a declared stop inside the request window. */
   stop(
     elapsedMs: number,
@@ -502,6 +504,12 @@ export class NodeServerHistorySinkImpl
     // The held output is bounded: past the limit the entry is written now, as a seal would write it.
     if (this.charsBehindStops > NODE_SERVER_HISTORY_HELD_OUTPUT_LIMIT_CHARS)
       this.behindStops.flush()
+  }
+
+  cutOutput(elapsedMs: number): void {
+    this.behindStops.add(() =>
+      this.serverWriter.cutOutput(this.structural(elapsedMs)),
+    )
   }
 
   override flush(): void {

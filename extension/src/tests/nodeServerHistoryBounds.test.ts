@@ -5,7 +5,9 @@ import {
   NODE_SERVER_OUTPUT_BUDGET_ENTRIES,
   NODE_SERVER_WRITER_QUEUE_LIMIT_ENTRIES,
 } from '../constants'
+import { NodeServerHistorySinkImpl } from '../nodeServerHistorySink'
 import type { NodeServerHistoryWriter } from '../nodeServerHistoryWriter'
+import { HeldServerHistory } from '../utils/heldServerHistory'
 
 import {
   nodeServerHistoryHeader,
@@ -90,6 +92,49 @@ test('output past 2,000 entries is dropped with one output-truncated entry while
   assert.equal(
     opened.seal?.reasons.some(
       (reason) => reason.code === 'SERVER_HISTORY_OUTPUT_TRUNCATED',
+    ),
+    true,
+  )
+})
+
+// protects=a replay that lost output says so; fails_when=a run whose history waited for an answer drops lines of two channels that wrote in turn and is still saved as complete, or the lines before the cut change places; no_claim=how long the seal takes on a given disk
+test('a history that waited and has more output than it can write is saved as partial, with its first lines in order', async (context) => {
+  // Arrange
+  const { writer, store, header } = await startOpenRequest(context)
+  const history = new HeldServerHistory(
+    new NodeServerHistorySinkImpl({ writer, sanitize: (text) => text }),
+    { text: (text) => text, data: (value) => value },
+  )
+  for (let line = 0; line < 600; line += 1)
+    history.output(
+      100 + line * 100,
+      line % 2 === 0 ? 'stdout' : 'stderr',
+      `line ${line}\n`,
+    )
+
+  // Act
+  history.release()
+  history.output(90_000, 'stdout', 'after the answer\n')
+  await writer.seal({ elapsedMs: 90_001, reason: 'stopped' })
+  const opened = await store.read(header.studyId)
+
+  // Assert
+  assert.deepEqual(
+    opened.entries.flatMap((entry) =>
+      entry.type === 'output' ? [entry.text] : [],
+    ),
+    Array.from({ length: 200 }, (_, line) => `line ${line}\n`),
+  )
+  assert.deepEqual(
+    opened.entries.flatMap((entry) =>
+      entry.type === 'output-truncated' ? [entry.elapsedMs] : [],
+    ),
+    [20_100],
+  )
+  assert.equal(opened.status, 'partial')
+  assert.equal(
+    opened.seal?.reasons.some(
+      ({ code }) => code === 'SERVER_HISTORY_OUTPUT_TRUNCATED',
     ),
     true,
   )

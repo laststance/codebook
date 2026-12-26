@@ -111,17 +111,29 @@ export class NodeRunEntryAccounting {
     const input = { type: 'output' as const, ...event }
     const bytes = estimateLineBytes(input)
     const limit = this.outputBoundReached(bytes)
-    if (limit) {
-      this.outputWasCut = true
-      return queue({
-        type: 'output-truncated',
-        elapsedMs: event.elapsedMs,
-        limit,
-      })
-    }
+    if (limit) return this.cutOutput(event.elapsedMs, limit, queue)
     this.outputEntries++
     this.outputBytes += bytes
     return queue(input)
+  }
+
+  /**
+   * Cuts the output for good: queues one `output-truncated` entry, once.
+   * Called by {@link NodeRunEntryAccounting.appendOutput} at a bound, and through the writer for a history that waited and has no time to write all of it.
+   * @param elapsedMs - The time of the first chunk that is left out.
+   * @param limit - The bound that cut it.
+   * @param queue - The writer's entry door.
+   * @returns Settles when the entry is durable, or at once when the output was cut before.
+   * @example await accounting.cutOutput(900, 'entries', queue)
+   */
+  cutOutput(
+    elapsedMs: number,
+    limit: 'entries' | 'bytes' | 'queue',
+    queue: QueueEvidenceEntry,
+  ): Promise<void> {
+    if (this.outputWasCut) return Promise.resolve()
+    this.outputWasCut = true
+    return queue({ type: 'output-truncated', elapsedMs, limit })
   }
 
   /** Names the bound an output entry of `bytes` would cross, or `undefined` when it fits every one. */

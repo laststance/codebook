@@ -95,7 +95,7 @@ test('a thousand log lines that waited are saved as few entries, in their order 
 })
 
 // protects=the order in which a server printed an error and what came after it; fails_when=lines of the two channels stand in another order than they were printed, a run that prints on both in turn writes more entries than the seal has time for, or lines are left out without a word; no_claim=lines the two channels print in one moment
-test('lines that two channels wrote in turn stay in the order they were printed, and what is too much is said to be left out', () => {
+test('lines that two channels wrote in turn stay in the order they were printed, and what is too much is cut as at the output budget', () => {
   // Arrange
   const { history, reports } = timedReports()
   for (let line = 0; line < 1_000; line += 1)
@@ -115,14 +115,12 @@ test('lines that two channels wrote in turn stay in the order they were printed,
     outputs.slice(0, 200).map(({ text }) => text),
     Array.from({ length: 200 }, (_, line) => `line ${line}\n`),
   )
-  assert.deepEqual(outputs.slice(200), [
-    {
-      name: 'output',
-      elapsedMs: 100_000,
-      text: '[Codebook left out more output here: stdout and stderr were written in turn too often while an answer was awaited.]\n',
-    },
+  assert.equal(outputs.length, 200)
+  // The history's own cut, so its replay reads partial.
+  assert.deepEqual(reports.slice(200), [
+    { name: 'cutOutput', elapsedMs: 100_000 },
+    { name: 'markRequestSent', elapsedMs: 500_000 },
   ])
-  assert.equal(reports.at(-1)?.name, 'markRequestSent')
 })
 
 // protects=the times of an ordinary server's few log lines; fails_when=lines that were printed a second apart are saved as one; no_claim=lines printed within 50 ms, which every history joins
