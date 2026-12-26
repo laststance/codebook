@@ -208,3 +208,33 @@ test('the page a visitor is sent to and the word Bearer may be written, a path g
   // Assert
   assert.deepEqual(lines, [undefined, undefined, 3, 4])
 })
+
+// Value: protects=a password that contains a word the article may say; fails_when=the word `password`, `Bearer` or one the source also shows excuses the longer value it stands in; why_new=review of 0.2.196 (createHiddenTextCheck.ts:33); seam=none (the real search)
+test('a harmless word excuses itself and not the value it is a part of', () => {
+  // Arrange: the value, the source that holds it, and what may still be written about that source.
+  const written: [value: string, path: string, line: string, word: string][] = [
+    ['password=1234', 'a.ts', "const password = 'password=1234'", 'password'],
+    ['password!', 'a.ts', "const password = 'password!'", 'password'],
+    ['{password}', 'a.ts', "const password = '{password}'", 'password'],
+    ['password=1234', 'a.yml', 'password: password=1234 # x', 'password'],
+    ['{password}', 'a.sh', 'export TOKEN={password};', 'password'],
+    ['Bearer:abc1', 'a.ts', "const token = 'Bearer:abc1'", 'Bearer'],
+    ['window:9911', 'a.ts', "const token = 'window:9911'", 'window'],
+    ['token|ab', 'a.ts', "login('admin', 'token|ab')", 'token'],
+  ]
+
+  // Act
+  const outcomes = written.map(([value, path, line, word]) => {
+    const source = readFigureSource([line, 'show(window)'], path)
+    return [
+      source.hiddenLineOf(`It is ${value}`),
+      source.hiddenLineOf(`The ${word} is typed.`),
+    ]
+  })
+
+  // Assert
+  assert.deepEqual(
+    outcomes,
+    written.map(() => [1, undefined]),
+  )
+})
