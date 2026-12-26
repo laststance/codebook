@@ -234,6 +234,53 @@ test('a 12-file Wiki with two pages that draw nothing is refused naming these pa
   })
 })
 
+// Value: protects=the owner of a Wiki from before the figures, who asks for one more figure and "leave the other pages as they are"; fails_when=the update is refused for a page it did not write, a stub or a page without a figure, or a page it adds without one is rendered; why_new=seen natively in VS Code's Claude Code extension with 11 such pages; seam=none; no_claim=how long the whole Wiki is
+test('an update is not asked for figures or text on the pages it leaves, and is asked for a figure on the page it adds', async () => {
+  await inProject(async (root) => {
+    // Arrange: two published pages draw nothing, and one of them is a stub.
+    const shape = { fileCount: 12, childCount: 3, diagramCounts: [1, 0, 1, 0] }
+    const published = await wikiOf(root, {
+      ...shape,
+      pageTexts: [2500, 2500, 1500, 900],
+    })
+    await mkdir(join(root, '.codebook/wiki'), { recursive: true })
+    await writeFile(
+      join(root, '.codebook/wiki/codebook-wiki.json'),
+      JSON.stringify(published),
+    )
+    const update = (pages) => ({
+      ...published,
+      generated: { ...published.generated, at: '2026-11-12' },
+      pages,
+    })
+    const [index, touched, ...left] = published.pages
+    const longer = {
+      ...touched,
+      contentHtml: `${touched.contentHtml}<p>One more fact about it.</p>`,
+    }
+    const added = {
+      ...touched,
+      path: 'added.html',
+      title: 'Added',
+      contentHtml: `<p id="flow">zz ${'y'.repeat(1500)}</p>`,
+      outline: [{ id: 'flow', label: 'Added' }],
+    }
+
+    // Act
+    const outcomes = {
+      touched: await outcomeOf(update([index, longer, ...left]), root),
+      added: await outcomeOf(update([index, touched, ...left, added]), root),
+    }
+
+    // Assert
+    assert.equal(outcomes.touched, 'rendered')
+    assert.match(
+      outcomes.added,
+      /^1 page has no figure but every page needs at least one: .*, on added\.html\.$/,
+    )
+  })
+})
+
 // Value: protects=the chat that has to add figures to many pages and reads one sentence instead of a list of thirty; fails_when=the refusal names more than ten of twelve bare pages, or hides that there are more; why_new=Cycle 0198; seam=none (the real renderer); no_claim=none
 test('the refusal names ten of twelve pages without a figure and says that two more need one', async () => {
   await inProject(async (root) => {

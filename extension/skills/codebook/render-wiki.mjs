@@ -540,33 +540,34 @@ const uncountedClauseOf = ({ repeated, listed, copied }) => {
 const thinnestPagesOf = measured => [...measured].sort((a, b) => a.length - b.length || a.path.localeCompare(b.path)).slice(0, DEPTH_MAX_NAMED_PAGES).map(page => `${page.path} (${page.length} characters${uncountedClauseOf(page)})`).join(', ');
 /** Whether a page draws at least one figure: a flow or sequence diagram, or a figure of an Explainer Pattern. A figure only a newer Codebook draws counts too, so an update with this one does not ask for a second beside it. Called by {@link structureShortfallsOf}. @example hasFigure({ diagrams: [], explainers: { version: 1, records: [{ id: 'tour' }] } }) // => true @example hasFigure({ diagrams: [] }) // => false */
 const hasFigure = page => Boolean(page.diagrams?.length || page.explainers?.records?.length);
-/** Answers the failure sentences about the page tree: child pages, page count and pages without a figure. DeepWiki draws on every page, so one figure of any kind is the floor of each page; beyond it no number is asked for. Called by {@link depthShortfallsOf}. @example structureShortfallsOf(manifest.pages, 12) // => [] */
-function structureShortfallsOf(pages, explainedCount) {
+/** Answers the failure sentences about the page tree: child pages, page count and pages without a figure. DeepWiki draws on every page, so one figure of any kind is the floor of each page; beyond it no number is asked for. An update is asked for the pages it writes anew alone: a Wiki published before this rule holds pages without one. Called by {@link depthShortfallsOf}. @example structureShortfallsOf(manifest.pages, 12, writtenBy(manifest, undefined)) // => [] */
+function structureShortfallsOf(pages, explainedCount, written) {
   const children = pages.filter(page => page.parent).length;
   // Past 240 explained files the floor stays at DEPTH_MAX_REQUIRED_PAGES, as the text total stays at DEPTH_MAX_REQUIRED_TEXT.
   const neededPages = Math.min(Math.ceil(explainedCount / DEPTH_FILES_PER_PAGE), DEPTH_MAX_REQUIRED_PAGES);
-  const bare = pages.filter(page => !hasFigure(page)).map(page => page.path);
+  const bare = pages.filter(page => written.isAnew(page) && !hasFigure(page)).map(page => page.path);
   const shortfalls = [];
   if (children < DEPTH_MIN_CHILD_PAGES) shortfalls.push(`The Wiki has ${children} pages with a parent but needs at least ${DEPTH_MIN_CHILD_PAGES}: add child pages under subsystem chapters for their modules and flows.`);
   if (pages.length < neededPages) shortfalls.push(`The Wiki has ${pages.length} pages but needs at least ${neededPages} for ${explainedCount} explained code files (about one page per ${DEPTH_FILES_PER_PAGE} files, up to ${DEPTH_MAX_REQUIRED_PAGES}): split the large chapters by module and flow.`);
   if (bare.length) shortfalls.push(`${bare.length} page${bare.length === 1 ? ' has' : 's have'} no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on ${bare.slice(0, DEPTH_MAX_NAMED_PAGES).join(', ')}${bare.length > DEPTH_MAX_NAMED_PAGES ? ` and ${bare.length - DEPTH_MAX_NAMED_PAGES} more` : ''}.`);
   return shortfalls;
 }
-/** Answers the failure sentences about the explanation: the total and the stub pages, in weighted characters of counted explanation ({@link countedTextOf}), each naming what did not count. Called by {@link depthShortfallsOf}. @example textShortfallsOf(measured, 12) // => [] */
-function textShortfallsOf(measured, explainedCount) {
+/** Answers the failure sentences about the explanation: the total and the stub pages, in weighted characters of counted explanation ({@link countedTextOf}), each naming what did not count. A stub that an update leaves as it was published is not asked for. Called by {@link depthShortfallsOf}. @example textShortfallsOf(measured, 12, new Set(['a.html'])) // => [] */
+function textShortfallsOf(measured, explainedCount, anewPaths) {
   const sum = key => measured.reduce((total, page) => total + page[key], 0);
   const total = sum('length');
   const uncounted = uncountedClauseOf({ repeated: sum('repeated'), listed: sum('listed'), copied: sum('copied') });
   const neededText = Math.min(DEPTH_TEXT_PER_FILE * explainedCount, DEPTH_MAX_REQUIRED_TEXT);
-  const stubs = measured.filter(page => page.length < DEPTH_MIN_PAGE_TEXT);
+  const stubs = measured.filter(page => anewPaths.has(page.path) && page.length < DEPTH_MIN_PAGE_TEXT);
   const shortfalls = [];
   if (total < neededText) shortfalls.push(`The Wiki has ${total} characters of explanation (CJK characters counted twice${uncounted}) but needs at least ${neededText} for ${explainedCount} explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: ${thinnestPagesOf(measured)}.`);
   if (stubs.length) shortfalls.push(`${stubs.length} page${stubs.length === 1 ? ' has' : 's have'} fewer than ${DEPTH_MIN_PAGE_TEXT} characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen ${thinnestPagesOf(stubs)}.`);
   return shortfalls;
 }
-/** Measures a Wiki against the depth rules and answers one sentence for each rule it fails. Called by {@link wikiDepthShortfallsOf}. @param pages - The manifest's pages. @param explainedCount - The number of explained code files. @param pageTexts - What {@link countedTextOf} reads of a page beside its article. @returns The failure sentences; empty when the Wiki is deep enough. @example depthShortfallsOf(manifest.pages, 12, { citedTextsOf: () => [], figureTextsOf: () => [] }) // => [] */
-function depthShortfallsOf(pages, explainedCount, pageTexts) {
-  return [...structureShortfallsOf(pages, explainedCount), ...textShortfallsOf(countedTextOf(pages, pageTexts), explainedCount)];
+/** Measures a Wiki against the depth rules and answers one sentence for each rule it fails. Called by {@link wikiDepthShortfallsOf}. @param pages - The manifest's pages. @param explainedCount - The number of explained code files. @param pageTexts - What {@link countedTextOf} reads of a page beside its article. @param written - What the candidate writes itself ({@link writtenBy}). @returns The failure sentences; empty when the Wiki is deep enough. @example depthShortfallsOf(manifest.pages, 12, { citedTextsOf: () => [], figureTextsOf: () => [] }, writtenBy(manifest, undefined)) // => [] */
+function depthShortfallsOf(pages, explainedCount, pageTexts, written) {
+  const anewPaths = new Set(pages.filter(written.isAnew).map(page => page.path));
+  return [...structureShortfallsOf(pages, explainedCount, written), ...textShortfallsOf(countedTextOf(pages, pageTexts), explainedCount, anewPaths)];
 }
 /** The number of lines of a text: its text split on `\n` (CRLF read as LF), a final line without a newline counted, an empty text 0. Called by {@link explainedLinesOf}. @example lineCountOf('a\nb') // => 2 @example lineCountOf('a\r\nb\r\n') // => 2 @example lineCountOf('') // => 0 */
 const lineCountOf = text => (text === '' ? 0 : text.replace(/\r\n/g, '\n').split('\n').length - (text.endsWith('\n') ? 1 : 0));
@@ -587,12 +588,12 @@ export async function deeplyExplainedCodeIn(manifest, projectRoot) {
 }
 /** Measures a Wiki against the depth rules for the code it covers: from {@link DEPTH_MIN_EXPLAINED_FILES} explained code files (included code files no `coverageExceptions` entry covers), or fewer files that hold {@link DEPTH_MIN_EXPLAINED_LINES} lines in total, it needs a chapter tree, enough pages, a figure on every page ({@link hasFigure}), enough counted explanation in total (CJK counted twice; {@link countedTextOf}) and no stub page. Called by {@link requireWikiDepthAndWorkspace}, which {@link renderWikiPages} calls right after {@link requireCodeCoverage}, so a refusal comes before anything is written.
  * @param pageTexts - `citedTextsOf` answers a page's cited sources as quotable text, for the copied-text rule; `figureTextsOf` the texts of its drawn figures.
- * @param readers - `textOf` reads an included source's text by path, to count the lines of a repository below the file threshold; `automationShortfalls` answers the sentences about automation no page cites ({@link automationShortfallsOf}), asked only of a repository these rules hold for.
- * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, { textOf, automationShortfalls: async () => [] }) // => [] */
-async function wikiDepthShortfallsOf(manifest, indexedSources, pageTexts, { textOf, automationShortfalls }) {
+ * @param readers - `textOf` reads an included source's text by path, to count the lines of a repository below the file threshold; `automationShortfalls` answers the sentences about automation no page cites ({@link automationShortfallsOf}), asked only of a repository these rules hold for; `written` what the candidate writes itself.
+ * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, { textOf, automationShortfalls: async () => [], written }) // => [] */
+async function wikiDepthShortfallsOf(manifest, indexedSources, pageTexts, { textOf, automationShortfalls, written }) {
   const explained = explainedCodeFilesOf(manifest, indexedSources);
   if (await isExemptFromDepth(explained, textOf)) return [];
-  return [...depthShortfallsOf(manifest.pages, explained.length, pageTexts), ...await automationShortfalls()];
+  return [...depthShortfallsOf(manifest.pages, explained.length, pageTexts, written), ...await automationShortfalls()];
 }
 /** Where the hosts that build and test repositories keep what they run on their own: GitHub, Gitea and Forgejo Actions, CircleCI, Buildkite, Azure Pipelines, Woodpecker, Semaphore, and in the root GitLab, Travis, Drone, Cirrus, AppVeyor, Bitbucket, Google and AWS builds and Jenkins. Read by {@link automationFilesIn}. */
 const AUTOMATION_PLACES = [
@@ -685,6 +686,7 @@ const publishedPagesIn = published => listIn(published, 'pages').filter(page => 
  * @returns
  * - `pages`: the pages whose words the published Wiki does not hold, under whatever file name
  * - `ownOf(page, textsOf)`: the texts of a page, each as `[form, text]`, that the update writes: all of a page written anew, else those the published page does not have
+ * - `isAnew(page)`: whether the page is new, or written anew
  * - `isUpdate`: whether at most half of the pages are written anew
  * - `isUnchanged(source)`: whether the published Wiki has a source with the same bytes
  * - `citedBefore`: the paths the published pages cite; undefined without a published Wiki
@@ -701,7 +703,7 @@ export function writtenBy(manifest, published) {
   };
   const anew = new Set(pages.filter(isAnew)), hashes = new Set(listIn(published, 'includedSources').map(source => `${source?.path} ${source?.sha256}`));
   return {
-    pages, isUpdate: anew.size * 2 <= manifest.pages.length, isUnchanged: ({ path, sha256 }) => hashes.has(`${path} ${sha256}`), reasonsBefore: listIn(published, 'leftOut'),
+    pages, isAnew: page => anew.has(page), isUpdate: anew.size * 2 <= manifest.pages.length, isUnchanged: ({ path, sha256 }) => hashes.has(`${path} ${sha256}`), reasonsBefore: listIn(published, 'leftOut'),
     citedBefore: published && new Set(before.flatMap(({ sources, diagrams, explainers, contentHtml }) => [...pathsNamedIn({ sources, diagrams, explainers }), ...inlineSourceLinksOf(contentHtml).map(({ path }) => path)])),
     ownOf: (page, textsOf) => {
       if (anew.has(page)) return textsOf(page);
@@ -2952,7 +2954,7 @@ async function extensionShortfallsOf(manifest, indexedSources, textOf, projectRo
  */
 async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot, published }) {
   const written = writtenBy(manifest, published), automationShortfalls = () => automationShortfallsOf(manifest, { citedPathsOf, projectRoot, written });
-  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, { textOf, automationShortfalls }), ...headingShortfallsOf(manifest.pages, written), ...figureTextShortfallsOf(manifest.pages, written), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
+  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, { textOf, automationShortfalls, written }), ...headingShortfallsOf(manifest.pages, written), ...figureTextShortfallsOf(manifest.pages, written), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
   if (shortfalls.length) throw new Error(shortfalls.join(' '));
 }
 /**
