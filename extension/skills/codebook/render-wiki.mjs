@@ -611,16 +611,15 @@ export async function automationFilesIn(projectRoot) {
 }
 /**
  * Answers the failure sentence about a repository whose automation no page cites: what is linted, tested, built and published without anybody asking is a part of the repository, and it stands in configuration, which the coverage of code never asks for.
- * One cited file is enough: how much to say of the others is for the agent. An update is not asked for what the published Wiki never had, so it stays about the changed source.
+ * One cited file is enough: how much to say of the others is for the agent. An update is not asked for what no page of the published Wiki cited, so it stays about the changed source.
  * Called by {@link requireWikiDepthAndWorkspace} for a repository the depth rules hold for.
- * @param readers - `citedPathsOf` answers the paths a page cites, `projectRoot` the repository root, `published` the published manifest, unchecked, or undefined.
- * @returns One sentence, or none. @example await automationShortfallsOf(manifest, { citedPathsOf, projectRoot: '/repo', published: undefined }) // => []
+ * @param readers - `citedPathsOf` answers the paths a page cites, `projectRoot` the repository root, `written` what the candidate writes itself ({@link writtenBy}).
+ * @returns One sentence, or none. @example await automationShortfallsOf(manifest, { citedPathsOf, projectRoot: '/repo', written }) // => []
  */
-async function automationShortfallsOf(manifest, { citedPathsOf, projectRoot, published }) {
+async function automationShortfallsOf(manifest, { citedPathsOf, projectRoot, written }) {
   const files = (await automationFilesIn(projectRoot)).filter(path => !isExcludedPath(path, manifest.excludedPaths)), cited = new Set(manifest.pages.flatMap(page => [...citedPathsOf(page)]));
   if (!files.length || files.some(path => cited.has(path))) return [];
-  const before = JSON.stringify(published?.pages ?? '');
-  if (published && !files.some(path => before.includes(path) || before.includes(encodeURIComponent(path)))) return [];
+  if (written.citedBefore && !files.some(path => written.citedBefore.has(path))) return [];
   const more = files.length > MAX_NAMED_AUTOMATION ? ` and ${files.length - MAX_NAMED_AUTOMATION} more` : '';
   return [`The Wiki does not say what runs on its own in this repository: no page cites ${files.slice(0, MAX_NAMED_AUTOMATION).join(', ')}${more}. Index these files and say in one page or section what starts each of them, what it does, and when it is skipped, with the lines that decide it.`];
 }
@@ -628,7 +627,7 @@ async function automationShortfallsOf(manifest, { citedPathsOf, projectRoot, pub
 const FRAME_MIN_PAGES = 3, FRAME_MAX_NAMED = 10, FRAME_MAX_NAMED_PAGES = 3;
 /** A heading of the two levels a reader sees as the parts of a page, with its text. Read by {@link sectionsOf}. */
 const SECTION_HEADING = /<h([23])(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/h\1\s*>/gi;
-/** A link with its text. Read by {@link isLinkList}. */
+/** A link with its text. Read by {@link isLinkList} and {@link sourceLabelsIn}. */
 const LINK_WITH_TEXT = /<a(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/a\s*>/gi;
 /** The sections of an article: each heading's text and id, and the HTML from it to the next heading. Called by {@link framableHeadingsOf} and {@link searchableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', id: 'a', body: '<p>Text</p>' }] */
 const sectionsOf = contentHtml => {
@@ -640,11 +639,13 @@ const isLinkList = body => {
   const linked = [...body.matchAll(LINK_WITH_TEXT)].reduce((sum, [, text]) => sum + textWeightOf(articleTextOf(text)), 0);
   return linked > 0 && linked * 2 >= textWeightOf(articleTextOf(body)) && !/<figure[\s>]/i.test(body);
 };
-/** What a script leaves of a heading when it fills a frame: the words without case, numbers and the title of their page. Called by {@link framableHeadingsOf}. @returns The form; empty for a heading that holds nothing else. @example headingFormOf('What Page 2 is about', 'Page 2') // => 'what is about' */
+/** A number that counts a part at the start of a heading, with the word before it and the sign behind it: `Part 2:`, `3.`, `第1章`. Any other number states something. Read by {@link headingFormOf}. */
+const COUNTED_PART = /^(?:\p{L}+\s*)?\d+\s*(?:[:.)–—-](?=\s|$)|[：、．）章])/u;
+/** What a script leaves of a heading when it fills a frame: the words without case, the title of their page and the number of a part ({@link COUNTED_PART}). Called by {@link framableHeadingsOf}. @returns The form; empty for a heading that holds nothing else. @example headingFormOf('What Page 2 is about', 'Page 2') // => 'what is about' */
 const headingFormOf = (heading, title) => {
   const plain = text => withoutCodeMarks(text).toLowerCase().replace(/\s+/g, ' ').trim();
   const ownTitle = plain(title).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return plain(heading).replace(new RegExp(`(?<!\\w)${ownTitle}(?!\\w)`, 'g'), ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.:·–—-]+|[\s.:·–—-]+$/g, '');
+  return plain(heading).replace(new RegExp(`(?<!\\w)${ownTitle}(?!\\w)`, 'g'), ' ').trim().replace(COUNTED_PART, ' ').replace(/\s+/g, ' ').replace(/^[\s.:·–—-]+|[\s.:·–—-]+$/g, '');
 };
 /** The headings a reader chooses from on a page, in its article and in its outline, by their form ({@link headingFormOf}), except those above a list of links ({@link isLinkList}). Called by {@link headingShortfallsOf}. @returns A map from form to the heading as written. */
 function framableHeadingsOf(page) {
@@ -653,30 +654,77 @@ function framableHeadingsOf(page) {
   const headings = [...sections.map(({ heading }) => heading), ...page.outline.map(({ label }) => label)];
   return new Map(headings.map(heading => [formOf(heading), heading]).filter(([form]) => form && !lists.has(form)).reverse());
 }
+/** The items of a list by what a function answers for each, in their order, as `Map.groupBy` gives them, which Node.js 20 does not have. Called by {@link framesOf} and by the second look at the source (`second-look.mjs`). @example groupedBy([1, 2, 3], number => number % 2) // => Map { 1 => [1, 3], 0 => [2] } */
+export function groupedBy(items, keyOf) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = keyOf(item), group = groups.get(key);
+    if (group) group.push(item); else groups.set(key, [item]);
+  }
+  return groups;
+}
+/** An article whose links to the source have another text. Called by {@link wordsOf} and {@link sentencesOf}. @param written - Answers the new text of such a link, whose old one it gets. @example withSourceLabels(html, () => '') // the article without the texts of its source links */
+const withSourceLabels = (contentHtml, written) => contentHtml.replace(LINK_WITH_TEXT, (link, text) => inlineSourceLinksOf(link).length ? written(text) : link);
+/** The words of an article without the numbers of cited lines, which move with the source: those in the text of a source link, and one behind a file name. Called by {@link writtenBy}. @example wordsOf({ contentHtml: '<p>It ends (<code>a.ts:12</code>).</p>' }) // => 'It ends (a.ts).' */
+const wordsOf = ({ contentHtml }) => articleTextOf(withSourceLabels(contentHtml, text => text.replace(/(&#?\w+;)|[\d–—-]+/g, (_whole, reference) => reference ?? ''))).replace(/(\.[A-Za-z]\w*)(?:#L|:)\d+(?:[-–—]L?\d+)?/g, '$1');
+/** The sentences of an article that tell something: neither its headings nor its source links. Called by {@link writtenBy}. @example sentencesOf({ contentHtml: '<h2 id="a">One</h2><p>It ends.</p>' }) // => Set { 'It ends.' } */
+const sentencesOf = ({ contentHtml }) => new Set(articleSentencesOf(withSourceLabels(contentHtml.replace(SECTION_HEADING, ' '), () => ' ')).filter(sentence => /[\p{L}\p{N}]/u.test(sentence)));
+/** The files a value names, at any depth, as the citations of a page's sources and records do. Called by {@link writtenBy}. @example pathsNamedIn([{ sources: [{ path: 'a.ts', line: 1 }] }]) // => ['a.ts'] */
+const pathsNamedIn = value => value === null || typeof value !== 'object' ? [] : [...(typeof value.path === 'string' ? [value.path] : []), ...Object.values(value).flatMap(pathsNamedIn)];
+/** A list of a published manifest, which nobody has checked; no list is an empty one. Called by {@link publishedPagesIn} and {@link writtenBy}. @example listIn({ pages: 3 }, 'pages') // => [] */
+const listIn = (published, name) => Array.isArray(published?.[name]) ? published[name] : [];
+/** The pages of a published manifest that have an article, each with the title and the outline the rules read. Called by {@link writtenBy}. @example publishedPagesIn({ pages: [{ contentHtml: '<p>It ends.</p>' }] })[0].outline // => [] */
+const publishedPagesIn = published => listIn(published, 'pages').filter(page => typeof page?.contentHtml === 'string')
+  .map(page => ({ ...page, title: String(page.title ?? ''), outline: listIn(page, 'outline').filter(entry => typeof entry?.label === 'string') }));
 /**
- * The pages a candidate writes itself: all of a first Wiki, and in an update those whose text the published Wiki does not hold, under whatever file name.
- * Why: the text of a page a reader sees says who wrote it; an update writes the new hashes of changed sources into the links of pages it does not touch.
- * Called by {@link headingShortfallsOf}. @param published - The published manifest, unchecked, or undefined.
+ * What a candidate writes itself: the one answer for every rule that asks an update less than a first Wiki.
+ * It is told from the published Wiki and the hashes of the sources alone. A page is written by the update when its words differ from the published page's; a moved line is no word ({@link wordsOf}). Its words count as written anew when half of the published page's sentences, or more, are gone: a page the update only adds to is held to what it adds, and an answer to a refusal, which adds words, never turns an update into a Wiki written anew.
+ * Called by {@link requireWikiDepthAndWorkspace} and by the second look at the source (`second-look.mjs`).
+ * @param manifest - The candidate's manifest.
+ * @param published - The manifest that stands in the output folder, unchecked, or undefined.
+ * @returns
+ * - `pages`: the pages whose words the published Wiki does not hold, under whatever file name
+ * - `ownOf(page, textsOf)`: the texts of a page, each as `[form, text]`, that the update writes: all of a page written anew, else those the published page does not have
+ * - `isUpdate`: whether at most half of the pages are written anew
+ * - `isUnchanged(source)`: whether the published Wiki has a source with the same bytes
+ * - `citedBefore`: the paths the published pages cite; undefined without a published Wiki
+ * - `reasonsBefore`: the published manifest's `leftOut`
+ * @example writtenBy(manifest, undefined).isUpdate // => false
  */
-export const writtenPagesOf = (pages, published) => {
-  const texts = new Set((Array.isArray(published?.pages) ? published.pages : []).filter(page => typeof page?.contentHtml === 'string').map(page => articleTextOf(page.contentHtml)));
-  return pages.filter(page => !texts.has(articleTextOf(page.contentHtml)));
-};
-/** What stands on {@link FRAME_MIN_PAGES} or more of the pages, the most used first. Called by {@link headingShortfallsOf} and {@link figureTextShortfallsOf}. @param textsOf - Answers a page's texts, each with the form it is compared by, once a page. @returns How many there are, and the first ones named with their pages. @example framesOf(pages, page => [['overview', page.title]]).named // => '“Overview” (3 pages: a.html, b.html, c.html)' */
+export function writtenBy(manifest, published) {
+  const before = publishedPagesIn(published);
+  const byWords = new Map(before.map(page => [wordsOf(page), page])), byPath = new Map(before.map(page => [page.path, page]));
+  const pages = manifest.pages.filter(page => !byWords.has(wordsOf(page)));
+  const isAnew = page => {
+    const own = sentencesOf(page), old = [...sentencesOf(byPath.get(page.path) ?? { contentHtml: '' })];
+    return old.filter(sentence => own.has(sentence)).length * 2 <= old.length;
+  };
+  const anew = new Set(pages.filter(isAnew)), hashes = new Set(listIn(published, 'includedSources').map(source => `${source?.path} ${source?.sha256}`));
+  return {
+    pages, isUpdate: anew.size * 2 <= manifest.pages.length, isUnchanged: ({ path, sha256 }) => hashes.has(`${path} ${sha256}`), reasonsBefore: listIn(published, 'leftOut'),
+    citedBefore: published && new Set(before.flatMap(({ sources, diagrams, explainers, contentHtml }) => [...pathsNamedIn({ sources, diagrams, explainers }), ...inlineSourceLinksOf(contentHtml).map(({ path }) => path)])),
+    ownOf: (page, textsOf) => {
+      if (anew.has(page)) return textsOf(page);
+      const old = new Set(textsOf(byWords.get(wordsOf(page)) ?? byPath.get(page.path)).map(([form]) => form));
+      return textsOf(page).filter(([form]) => !old.has(form));
+    },
+  };
+}
+/** What stands on {@link FRAME_MIN_PAGES} or more of the pages, the most used first. Called by {@link headingShortfallsOf} and {@link figureTextShortfallsOf}. @param textsOf - Answers a page's texts, each with the form it is compared by, once a page. @returns How many there are, and the first ones named with their pages, each page with its own words where they differ. @example framesOf(pages, page => [['overview', page.title]]).named // => '“Overview” (3 pages: a.html, b.html, c.html)' */
 function framesOf(pages, textsOf) {
   const uses = pages.flatMap(page => textsOf(page).map(([form, text]) => ({ form, text, path: page.path })));
-  const frames = [...Map.groupBy(uses, ({ form }) => form).values()].filter(own => own.length >= FRAME_MIN_PAGES).sort((first, second) => second.length - first.length);
-  const pathsOf = own => own.slice(0, FRAME_MAX_NAMED_PAGES).map(({ path }) => path).join(', ') + (own.length > FRAME_MAX_NAMED_PAGES ? ' …' : '');
+  const frames = [...groupedBy(uses, ({ form }) => form).values()].filter(own => own.length >= FRAME_MIN_PAGES).sort((first, second) => second.length - first.length);
+  const pathsOf = own => own.slice(0, FRAME_MAX_NAMED_PAGES).map(({ path, text }) => text === own[0].text ? path : `${path} as “${text}”`).join(', ') + (own.length > FRAME_MAX_NAMED_PAGES ? ' …' : '');
   const named = frames.slice(0, FRAME_MAX_NAMED).map(own => `“${own[0].text}” (${own.length} pages: ${pathsOf(own)})`).join(', ') + (frames.length > FRAME_MAX_NAMED ? ` and ${frames.length - FRAME_MAX_NAMED} more` : '');
   return { count: frames.length, named };
 }
 /**
- * Answers the failure sentence about headings that stand on {@link FRAME_MIN_PAGES} or more of the pages a candidate writes ({@link writtenPagesOf}): a script that fills one frame gives every page the same ones, and a reader who chooses by headings has nothing to choose from.
+ * Answers the failure sentence about headings that a candidate writes on {@link FRAME_MIN_PAGES} or more pages ({@link writtenBy}): a script that fills one frame gives every page the same ones, and a reader who chooses by headings has nothing to choose from.
  * A small repository is not exempt: its pages are chosen the same way.
- * Called by {@link requireWikiDepthAndWorkspace}. @param published - The published manifest, or undefined. @returns One sentence, or none. @example headingShortfallsOf(manifest.pages, undefined) // => []
+ * Called by {@link requireWikiDepthAndWorkspace}. @param written - What the candidate writes itself. @returns One sentence, or none. @example headingShortfallsOf(manifest.pages, writtenBy(manifest, undefined)) // => []
  */
-function headingShortfallsOf(pages, published) {
-  const { count, named } = framesOf(writtenPagesOf(pages, published), page => [...framableHeadingsOf(page)]);
+function headingShortfallsOf(pages, { ownOf }) {
+  const { count, named } = framesOf(pages, page => ownOf(page, own => [...framableHeadingsOf(own)]));
   if (!count) return [];
   const [subject, reason] = count === 1 ? ['1 heading stands', 'it says nothing about its page'] : [`${count} headings stand`, 'they say nothing about their pages'];
   return [`${subject} on ${FRAME_MIN_PAGES} or more of the pages this candidate writes or changes, so ${reason}: ${named}. A reader chooses a page and a section by its heading, without the text below it: let each heading state the fact its section holds, such as “An entry expires after its limit”, in the article and in the outline. Only a heading above a list of links may repeat.`];
@@ -688,11 +736,11 @@ const lineTextsOf = value => {
   return [...own, ...Object.values(value).flatMap(lineTextsOf)];
 };
 /**
- * Answers the failure sentence about words beside the lines of figures that stand on {@link FRAME_MIN_PAGES} or more of the pages a candidate writes: a script that words a callout from the shape of its line (“This line marks a step.”) draws a figure on every page and tells nothing on any.
- * Called by {@link requireWikiDepthAndWorkspace}. @param published - The published manifest, or undefined. @returns One sentence, or none. @example figureTextShortfallsOf(manifest.pages, undefined) // => []
+ * Answers the failure sentence about words beside the lines of figures that a candidate writes on {@link FRAME_MIN_PAGES} or more pages ({@link writtenBy}): a script that words a callout from the shape of its line (“This line marks a step.”) draws a figure on every page and tells nothing on any.
+ * Called by {@link requireWikiDepthAndWorkspace}. @param written - What the candidate writes itself. @returns One sentence, or none. @example figureTextShortfallsOf(manifest.pages, writtenBy(manifest, undefined)) // => []
  */
-function figureTextShortfallsOf(pages, published) {
-  const { count, named } = framesOf(writtenPagesOf(pages, published), page => [...new Map(lineTextsOf(page.explainers?.records ?? []))]);
+function figureTextShortfallsOf(pages, { ownOf }) {
+  const { count, named } = framesOf(pages, page => ownOf(page, own => [...new Map(lineTextsOf(own.explainers?.records ?? []))]));
   if (!count) return [];
   return [`${count === 1 ? '1 text stands' : `${count} texts stand`} beside lines of figures on ${FRAME_MIN_PAGES} or more of the pages this candidate writes or changes: ${named}. Words that fit any line tell nothing of this one: read the line in its function and say what it does here, such as “The third failure is the last one”, or take a figure that needs no such words.`];
 }
@@ -2903,8 +2951,8 @@ async function extensionShortfallsOf(manifest, indexedSources, textOf, projectRo
  * @example await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot, published })
  */
 async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot, published }) {
-  const automationShortfalls = () => automationShortfallsOf(manifest, { citedPathsOf, projectRoot, published });
-  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, { textOf, automationShortfalls }), ...headingShortfallsOf(manifest.pages, published), ...figureTextShortfallsOf(manifest.pages, published), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
+  const written = writtenBy(manifest, published), automationShortfalls = () => automationShortfallsOf(manifest, { citedPathsOf, projectRoot, written });
+  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, { textOf, automationShortfalls }), ...headingShortfallsOf(manifest.pages, written), ...figureTextShortfallsOf(manifest.pages, written), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
   if (shortfalls.length) throw new Error(shortfalls.join(' '));
 }
 /**
@@ -3071,13 +3119,13 @@ function explainersOf(page, read) {
 }
 /** A title, a section's name or an entry of an outline as a page shows it: escaped, without Markdown's backticks around code. Called by {@link renderWikiPages}. @example titleText('How `save` ends') // => 'How save ends' */
 const titleText = text => escapeHtml(withoutCodeMarks(text));
-/** The most bytes the list of all headings takes in each page before it goes without the first sentences, and the longest sentence it holds, in characters. Every page carries the whole list, so a page opened from disk searches without a server. Read by {@link headingListOf}. */
+/** The most bytes the list of all headings takes in each page, and the longest sentence it holds, in characters. Every page carries the whole list, so a page opened from disk searches without a server. Read by {@link fittingHeadingListOf} and {@link searchableHeadingsOf}. */
 const HEADING_LIST_LIMIT_BYTES = 65_536, HEADING_SENTENCE_LIMIT = 160;
 /** The headings of a page that a reader may look for, each with its anchor and the first sentence below it; a heading above a list of links leads elsewhere and is none. Called by {@link headingListOf}. @returns `{ heading, id, sentence }` for each; `id` is undefined where neither the heading nor the outline names one. */
 function searchableHeadingsOf(page) {
   return sectionsOf(page.contentHtml).filter(({ body }) => !isLinkList(body)).map(({ heading, id, body }) => {
     const sentence = articleSentencesOf(body)[0] ?? '';
-    return { heading, id: id ?? page.outline.find(({ label }) => label === heading)?.id, sentence: sentence.length > HEADING_SENTENCE_LIMIT ? `${sentence.slice(0, HEADING_SENTENCE_LIMIT - 1)}…` : sentence };
+    return { heading, level, id: id ?? idByLabel.get(withoutCodeMarks(heading)), sentence: sentence.length > HEADING_SENTENCE_LIMIT ? `${sentence.slice(0, HEADING_SENTENCE_LIMIT - 1)}…` : sentence };
   });
 }
 /**
@@ -3087,10 +3135,10 @@ function searchableHeadingsOf(page) {
  * @param options.hrefOf - Answers the address of a page from the page that shows the list.
  * @param options.hasSentences - Whether the first sentences fit ({@link HEADING_LIST_LIMIT_BYTES}).
  * @returns The list items.
- * @example headingListOf([{ path: 'a.html', title: 'A', headings: [{ heading: 'It ends', id: 'end', sentence: '' }] }], { hrefOf: path => path, hasSentences: false }) // => '<li hidden><a class="hit-page" href="a.html">A</a><ul><li hidden><a href="a.html#end">It ends</a></li></ul></li>'
+ * @example headingListOf([{ path: 'a.html', title: 'A', headings: [{ heading: 'It ends', level: 2, id: 'end', sentence: '' }] }], { hrefOf: path => path, deepestLevel: 3, hasSentences: false }) // => '<li hidden><a class="hit-page" href="a.html">A</a><ul><li hidden><a href="a.html#end">It ends</a></li></ul></li>'
  */
-const headingListOf = (pages, { hrefOf, hasSentences }) => pages.map(({ path, title, headings }) => {
-  const rows = headings.map(({ heading, id, sentence }) => `<li hidden><a href="${hrefOf(path)}${id ? `#${escapeHtml(id)}` : ''}">${titleText(heading)}</a>${hasSentences && sentence ? `<span class="hit-sentence">${titleText(sentence)}</span>` : ''}</li>`);
+const headingListOf = (pages, { hrefOf, deepestLevel, hasSentences }) => pages.map(({ path, title, headings }) => {
+  const rows = headings.filter(({ level }) => level <= deepestLevel).map(({ heading, id, sentence }) => `<li hidden><a href="${hrefOf(path)}${id ? `#${escapeHtml(id)}` : ''}">${titleText(heading)}</a>${hasSentences && sentence ? `<span class="hit-sentence">${titleText(sentence)}</span>` : ''}</li>`);
   return `<li hidden><a class="hit-page" href="${hrefOf(path)}">${titleText(title)}</a><ul>${rows.join('')}</ul></li>`;
 }).join('');
 /** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */

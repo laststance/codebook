@@ -227,6 +227,99 @@ test('an update of a Wiki with one frame of headings is refused only once it wri
   )
 })
 
+// Value: protects=a learner whose older Wiki names its lines in its links (`cache.ts:12`): a change that only moves lines is published without another word; fails_when=a page whose links or file names carry other numbers counts as written by the update, so the frame of the older Wiki stops it; why_new=review of 0.2.198: the version before published such an update; seam=the published Wiki is a manifest written into the output folder; no_claim=line numbers written otherwise
+test('an update that only moves the line numbers of an older Wiki with one frame of headings is rendered', async () => {
+  // Arrange
+  const pagesAt = (line) =>
+    ['index', 'cache', 'queue', 'clock'].map((name) =>
+      pageWith(name, [
+        [
+          'Overview',
+          `<p>The entry of ${name} expires (<code>cache.ts:${line}</code>). <a href="vscode://laststance.codebook/source?root=/repo&path=cache.ts&line=${line}&sha256=${'a'.repeat(64)}">cache.ts:${line}–${line + 2}</a></p>`,
+        ],
+      ]),
+    )
+
+  // Act
+  const outcome = await outcomeOf(pagesAt(3), pagesAt(1))
+
+  // Assert
+  assert.equal(outcome, 'rendered')
+})
+
+// Value: protects=the same learner once the chat adds an answer to pages of the older Wiki: what stood there already is not held against the update; fails_when=a sentence added to three pages brings up the headings they had before, or a frame the update itself adds to them is let through; why_new=review of 0.2.198; seam=the published Wiki is a manifest written into the output folder; no_claim=pages whose words the update replaces, which count as written anew
+test('an update that adds a sentence to three pages is not refused for the headings they had, and is refused for one heading it adds to all three', async () => {
+  // Arrange
+  const names = ['index', 'cache', 'queue', 'clock']
+  const pagesWith = (added, furtherHeading) =>
+    names.map((name) =>
+      pageWith(name, [
+        ['Overview', `<p>The entry of ${name} expires on its own.${added}</p>`],
+        ...(furtherHeading ? [[furtherHeading, paragraphOf(name)]] : []),
+      ]),
+    )
+
+  // Act
+  const withSentence = await outcomeOf(
+    pagesWith(' Who asks next waits.'),
+    pagesWith(''),
+  )
+  const withHeading = await outcomeOf(
+    pagesWith(' Who asks next waits.', 'What fails'),
+    pagesWith(''),
+  )
+
+  // Assert
+  assert.equal(withSentence, 'rendered')
+  assert.match(
+    withHeading,
+    /^1 heading stands .*: “What fails” \(4 pages: index\.html, cache\.html, queue\.html …\)\./,
+  )
+})
+
+// Value: protects=a reader who chooses between pages by the number their headings state; fails_when=headings that state another limit or another status each are refused as one; why_new=review of 0.2.198: “The limit is 20 MB” was said to stand on pages that say 5 MB and 100 MB; seam=none; no_claim=numbers that count parts, which are left out of the comparison
+test('headings that state a different number on each page are rendered', async () => {
+  // Arrange
+  const pageOf = (name, heading) =>
+    pageWith(name, [[heading, paragraphOf(name)]])
+
+  // Act
+  const outcomes = {
+    limits: await outcomeOf([
+      pageOf('index', 'The limit is 20 MB'),
+      pageOf('cache', 'The limit is 5 MB'),
+      pageOf('queue', 'The limit is 100 MB'),
+    ]),
+    tries: await outcomeOf([
+      pageOf('index', '3 tries end the call'),
+      pageOf('cache', '5 tries end the call'),
+      pageOf('queue', '7 tries end the call'),
+    ]),
+  }
+
+  // Assert
+  assert.deepEqual(outcomes, { limits: 'rendered', tries: 'rendered' })
+})
+
+// Value: protects=a chat that has to change such headings: it finds each one on its page by the words that stand there; fails_when=the refusal gives the words of the first page for all of them; why_new=review of 0.2.198; seam=none; no_claim=pages beyond the first three
+test('the refusal of a frame that carries the title of its page names the words of each page', async () => {
+  // Arrange
+  const pages = ['index', 'cache', 'queue'].map((name) =>
+    pageWith(name, [[`What Page ${name} is about`, paragraphOf(name)]]),
+  )
+
+  // Act
+  const outcome = await outcomeOf(pages)
+
+  // Assert
+  assert.ok(
+    outcome.includes(
+      '“What Page index is about” (3 pages: index.html, cache.html as “What Page cache is about”, queue.html as “What Page queue is about”)',
+    ),
+    outcome,
+  )
+})
+
 // Value: protects=a reader of a figure, whose callouts say what their lines do here; fails_when=words that a script gives any line of a shape are rendered on three pages, or two pages with the same words, a table's results and texts that differ only by their own words are refused; why_new=Cycle 0214: 64 of the 67 callouts of a measured Wiki were such words, “This line marks a concrete step” on 15 pages among them; seam=none; no_claim=whether words that stand once are true
 test('words beside the lines of figures that stand on three pages are refused with the pages, and words of their own are not', async () => {
   // Arrange

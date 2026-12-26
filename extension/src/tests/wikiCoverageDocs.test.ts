@@ -790,7 +790,7 @@ test('the bundled skill asks for each page’s headings in the plan, as facts, a
   )
   assert.ok(
     skill.includes(
-      "The renderer refuses a heading or an outline entry that stands on three or more of the pages you write, except above a list of links, and a Wiki whose pages cite none of the repository's automation files.",
+      "The renderer refuses a heading or an outline entry that you write on three or more pages, also when only the page's title or the number of a part (`Part 2:`) differs, except above a list of links, and a Wiki whose pages cite none of the repository's automation files. An update is not held to what the published Wiki had already.",
     ),
   )
 })
@@ -821,7 +821,7 @@ test('the README says that a Wiki is refused for a heading three pages share and
   // Assert
   assert.ok(
     readme.includes(
-      "A repository of any size gets no Wiki with one heading on three or more pages, compared without case, numbers and the page's title, in the articles or their outlines; only a heading above a list of links may repeat. An update is refused for headings only on pages whose text it changes, and not for automation that the published Wiki never cited.",
+      "A repository of any size gets no Wiki with one heading on three or more pages, compared without case, the page's title and the number of a part (`Part 2:`), in the articles or their outlines; only a heading above a list of links may repeat. An update is refused only for headings it writes itself, not for those its pages had already, and not for automation that no page of the published Wiki cited.",
     ),
   )
   assert.ok(
@@ -844,12 +844,12 @@ test('the bundled skill asks for whole files behind each explained behavior and 
   )
   assert.ok(
     skill.includes(
-      'Tell what happens in which order with every step between, what decides with all its parts, and what fails, when, and who learns of it: in the section whose heading asks for it, or in a new one, with the link beside its sentence.',
+      'Tell what happens in which order with every step between, what decides with all its parts, and what fails, when, and who learns of it: in the section whose heading asks for it, or in a new one, with the link in the sentence, list item or table row that tells it: a row of links answers nothing.',
     ),
   )
   assert.ok(
     skill.includes(
-      "Give a place no reader needs a reason of its own in the manifest's `leftOut`",
+      "Give a place no reader needs a reason of its own, of at most 200 characters, in the manifest's `leftOut`",
     ),
   )
 })
@@ -862,7 +862,7 @@ test('the README describes the second look at the source and the field that find
   // Assert
   assert.ok(
     readme.includes(
-      'it names up to 120 lines where the code and the workflows that the pages explain decide something, catch a failure or start a run, and that no page links, spread over their files. An update that writes half of the pages or fewer is asked only about files that changed since the published Wiki, at most 40 lines.',
+      'it names up to 120 lines where the code and the workflows that the pages explain decide something, catch a failure or start a run, and of which no page tells beside a link, spread over their files. An update is asked only about files that changed since the published Wiki, at most 40 lines, unless it writes more than half of the pages anew.',
     ),
   )
   assert.ok(

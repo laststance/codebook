@@ -18,7 +18,7 @@ const explanationOf = (name) => `${name} ${'x'.repeat(1300)}.`
  * Renders a deep enough Wiki of a repository that holds the given files beside its code and tells what the publisher says.
  * Called by the tests below.
  * @param {string[]} files - The other files of the repository.
- * @param {{ cited?: string[], excludedPaths?: string[], published?: { cited: string[] } }} [wiki] - The files a page of the candidate cites, what the candidate excludes, and the Wiki that stands in the output folder with the files it cites.
+ * @param {{ cited?: string[], excludedPaths?: string[], published?: { cited: string[], says?: string } }} [wiki] - The files a page of the candidate cites, what the candidate excludes, and the Wiki that stands in the output folder with the files it cites and with a sentence of its overview (`says`).
  * @returns {Promise<string>} `rendered`, or the refusal.
  */
 const outcomeOf = (files, { cited = [], excludedPaths = [], published } = {}) =>
@@ -40,12 +40,12 @@ const outcomeOf = (files, { cited = [], excludedPaths = [], published } = {}) =>
         { path: 'rows.ts', line: 1, endLine: 1, quote: 'export const row = 1' },
       ],
     }
-    const wikiCiting = (paths, at) => {
+    const wikiCiting = (paths, at, says = '') => {
       const manifest = manifestOf(
         ['index', 'alpha', 'beta'].map((name) => ({
           path: `${name}.html`,
           title: name,
-          contentHtml: `<h2 id="top">${name}</h2><p>${explanationOf(name)}</p><figure data-codebook-diagram="rows"></figure>`,
+          contentHtml: `<h2 id="top">${name}</h2><p>${explanationOf(name)}</p>${name === 'index' ? says : ''}<figure data-codebook-diagram="rows"></figure>`,
           ...(name === 'index' ? {} : { parent: 'index.html' }),
           sources: [
             'cache.ts',
@@ -82,10 +82,12 @@ const outcomeOf = (files, { cited = [], excludedPaths = [], published } = {}) =>
       await mkdir(outputDirectory, { recursive: true })
       await writeFile(
         join(outputDirectory, 'codebook-wiki.json'),
-        JSON.stringify(wikiCiting(published.cited, '2026-11-01')),
+        JSON.stringify(
+          wikiCiting(published.cited, '2026-11-01', published.says),
+        ),
       )
     }
-    return renderWikiPages(wikiCiting(cited, '2026-12-26'), {
+    return renderWikiPages(wikiCiting(cited, '2026-12-26', published?.says), {
       projectRoot: root,
       outputDirectory,
     }).then(
@@ -134,7 +136,7 @@ for (const path of [
     assert.ok(outcome.includes(`no page cites ${path}.`), outcome)
   })
 
-// Value: protects=a chat from a refusal it cannot or need not meet: an owner excluded the folder, files that only lie beside workflows start nothing, and an update of a Wiki that never spoke of them is about the changed source; fails_when=one of these candidates is refused, or an update that drops the only citation is rendered; why_new=Cycle 0212; seam=the published Wiki is a manifest written into the output folder; no_claim=that the skill does not ask an update for such a page
+// Value: protects=a chat from a refusal it cannot or need not meet: an owner excluded the folder, files that only lie beside workflows start nothing, and an update of a Wiki that never cited them, also one that only names one in a sentence, is about the changed source; fails_when=one of these candidates is refused, or an update that drops the only citation is rendered; why_new=Cycle 0212; seam=the published Wiki is a manifest written into the output folder; no_claim=that the skill does not ask an update for such a page
 test('excluded workflows, a template beside them, and an update of a Wiki that cited none are rendered, and an update that drops the citation is refused', async () => {
   // Arrange
   const workflow = '.github/workflows/test.yaml'
@@ -144,6 +146,9 @@ test('excluded workflows, a template beside them, and an update of a Wiki that c
     excluded: await outcomeOf([workflow], { excludedPaths: ['.github/'] }),
     template: await outcomeOf(['.github/ISSUE_TEMPLATE/config.yml']),
     noneBefore: await outcomeOf([workflow], { published: { cited: [] } }),
+    onlyNamedBefore: await outcomeOf([workflow], {
+      published: { cited: [], says: `<p>The checks of ${workflow} run.</p>` },
+    }),
   }
   const dropped = await outcomeOf([workflow], {
     published: { cited: [workflow] },
@@ -154,6 +159,7 @@ test('excluded workflows, a template beside them, and an update of a Wiki that c
     excluded: 'rendered',
     template: 'rendered',
     noneBefore: 'rendered',
+    onlyNamedBefore: 'rendered',
   })
   assert.ok(dropped.includes(`no page cites ${workflow}.`), dropped)
 })
