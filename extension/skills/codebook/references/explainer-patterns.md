@@ -75,8 +75,8 @@ One action through several files. Codebook draws the files with their steps, an 
 - Every step starts at a part an earlier step reached, and every part is reached.
 - **A tour follows one path that can really happen.** A step that cites a `return` or a `throw` leaves its function, and no later step goes on in it. No word of yours changes that; four things do:
   - The line does not return on this path: end `has` before the return, `if (!user)` of `if (!user) return null`. Leave such a check out when it only stops another case.
-  - The function runs again: cite the line that calls it, between the two steps. A `return` that calls its own function (`return 1 + walk(next)`, not `queue.walk()`) does so itself.
-  - A `try` stands around the line: a step in its `catch`, `except` or `finally` may follow, and behind a `catch` the function goes on after the whole `try`, never in the block the error left, unless a loop begins it again.
+  - The function runs again: cite the line that calls it, between the two steps. A `return` that calls its own function (`return 1 + walk(next)`, not `queue.walk()`) does so itself. A call in another file does not count when that file can only mean its own function of that name.
+  - A `try` stands around the line: a step in its `catch`, `except` or `finally` may follow, and behind a `catch` the function goes on after the whole `try`, never in the block the error left, unless a loop begins it again. A `catch` that always returns or throws goes on nowhere.
   - The tour also shows another case: the first step of that case carries `otherPath` with its name, at most 60 characters (“Nobody has this e-mail”). Codebook draws it as another path. Often a `decision-table` or a sentence beside the figure says it sooner.
 
 ```json
