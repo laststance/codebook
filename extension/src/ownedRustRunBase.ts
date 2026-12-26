@@ -84,6 +84,12 @@ export abstract class OwnedRustRunBase<
     },
   }
 
+  /** Takes the count back before a run that ends during its build leaves the terminal: a stopped or failed run compiles nothing. */
+  protected override transition(next: TState): void {
+    this.drawBuild('', '')
+    super.transition(next)
+  }
+
   /** Writes finished lines over the drawn count and draws the count below them. */
   private drawBuild(lines: string, count: string): void {
     if (this.isTerminal()) return

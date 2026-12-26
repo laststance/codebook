@@ -321,6 +321,35 @@ test('a build shows its lines and count in the terminal, the run resource and th
   assert.equal(harness.run.view().buildState, undefined)
 })
 
+// protects=a stopped run leaves no line that says it still compiles, in a terminal that stays with the window; fails_when=only a build that ends by itself takes the count back
+test('a run stopped during its build takes the count back from the terminal', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  let control: RustProcessControl | undefined
+  const harness = rustTestRunHarness(workspace, {
+    scripts: {
+      build: (started) => {
+        control = started
+      },
+    },
+  })
+  const preparing = harness.run.prepare()
+  await waitUntil(() => control !== undefined, 'the build started', 5_000)
+  control?.stderr('   Compiling syn v3.0.1\n')
+  control?.stderr(bar(143, 390, 'syn'))
+
+  // Act
+  await harness.run.stop()
+  await preparing.catch(() => undefined)
+
+  // Assert
+  assert.equal(harness.run.view().state, 'stopped')
+  assert.equal(
+    harness.terminals[0]?.written.join(''),
+    '   Compiling syn v3.0.1\r\nCompiling 143 of 390\r\u001b[2K',
+  )
+})
+
 // protects=no part of a private folder reaches the chat or the status bar, however long the line is; fails_when=the line is cut before its folders are hidden, so half a path is no longer known as one
 test('a long line of Cargo hides the private folders before it is cut', async (context) => {
   // Arrange
