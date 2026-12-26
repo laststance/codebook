@@ -17,6 +17,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import { buildAndVerifyRustBinBinary } from '../utils/buildRustBinBinary'
+import { buildRustEnvironment } from '../utils/buildRustEnvironment'
 import { buildAndVerifyRustTestBinary } from '../utils/buildRustTestBinary'
 import { cargoTestSelectionArgs } from '../utils/cargoTestSelectionArgs'
 import type { CargoBuildListener } from '../utils/createCargoBuildReader'
@@ -195,7 +196,7 @@ test(
       env: built.launch.environment,
       timeout: REAL_CARGO_TIMEOUT_MS,
     })
-    // The same selection again: Cargo compiles nothing and reports how each package was compiled.
+    // The run's own selection and environment again: Cargo compiles nothing and reports how the run compiled each package. With `CI` set, as on a runner, Cargo 1.99 and later leaves incremental compilation out and would build another set of files.
     const messages = spawnSync(
       TOOLCHAIN.cargo,
       [
@@ -204,7 +205,12 @@ test(
         '--message-format=json',
         ...cargoTestSelectionArgs(plan, process.platform),
       ],
-      { cwd: root, encoding: 'utf8', timeout: REAL_CARGO_TIMEOUT_MS },
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: buildRustEnvironment(process.env),
+        timeout: REAL_CARGO_TIMEOUT_MS,
+      },
     )
     const vendored = messages.stdout
       .split('\n')
