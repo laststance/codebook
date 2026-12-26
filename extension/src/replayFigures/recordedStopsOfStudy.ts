@@ -6,7 +6,8 @@ import type {
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { declaredStopOfSnapshot } from '../utils/declaredStopOfSnapshot'
 import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
-import { maskSavedDebugSnapshot } from '../utils/maskSavedDebugSnapshot'
+import { maskInspections } from '../utils/maskInspections'
+import { maskedStateOf } from '../utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from '../utils/maskSavedFacts'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
@@ -83,9 +84,8 @@ export function recordedStopsOfStudy(
 ): RecordedStop[] {
   return stops
     .map((stop): Omit<RecordedStop, 'sequence'> => {
-      const snapshot = maskSavedDebugSnapshot(
-        stop.debugger ?? NO_DEBUGGER_STATE,
-      )
+      const state = maskedStateOf(stop.debugger ?? NO_DEBUGGER_STATE)
+      const { snapshot } = state
       const declared = declaredStopOfSnapshot(configuration, stops, stop.id)
       return {
         // The one playhead of a browser recording is its time.
@@ -99,7 +99,10 @@ export function recordedStopsOfStudy(
         sourceText: stop.source.text,
         context: contextOf(stop),
         functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
-        facts: maskSavedFacts(inspectedFactsOf(stop.values)),
+        facts: maskInspections(
+          maskSavedFacts(inspectedFactsOf(stop.values)),
+          state,
+        ),
         snapshot,
       }
     })
