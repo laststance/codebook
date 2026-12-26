@@ -67,10 +67,18 @@ export function createShownWords(
     if (role === 'key' && isWordIn(shownText, nameOf(word))) return false
     return gate?.hidesWord(word) === true
   }
+  /** Whether nothing at a word's own place hides it: no secret stands there, or only the name of a field. */
+  const isOpenAt: (...place: Parameters<ShownWords>) => boolean = (
+    start,
+    end,
+    role,
+  ) =>
+    !isHidden(start, end, role) ||
+    (role === 'key' && isFieldName(text.slice(start, end)))
   return (start, end, role) => {
     const word = text.slice(start, end)
-    if (isHiddenElsewhere(word, role)) return REDACTION_MASK
-    if (!isHidden(start, end, role)) return word
-    return role === 'key' && isFieldName(word) ? word : REDACTION_MASK
+    return isOpenAt(start, end, role) && !isHiddenElsewhere(word, role)
+      ? word
+      : REDACTION_MASK
   }
 }

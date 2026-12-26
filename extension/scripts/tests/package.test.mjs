@@ -442,7 +442,8 @@ test('a VSIX whose search for secrets hides nothing fails the isolated load, nam
   entries.set(
     'extension/dist/wikiFigureSource.js',
     Buffer.from(
-      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}) });\n',
+      // A page's sources go through one gate; this one lets everything pass.
+      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}), guarded: () => ({}), gateWith: () => ({ repeatIn: () => undefined }), behind() { return this } });\n',
     ),
   )
 

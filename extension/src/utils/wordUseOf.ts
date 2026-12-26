@@ -142,18 +142,14 @@ const isHeldBy = (
   { holder = '' }: NamedPlace,
   held: string | undefined,
 ): boolean => held === undefined || bareWord(holder) === bareWord(held)
-/** How good a use is as an answer: a sure call first, another thing last. Called by {@link wordUseOf}. */
+/** How good a use is as an answer: a sure call first, then what is no call, what an inner function does, what is not sure, and another thing last. Called by {@link wordUseOf}. */
 const rankOf = ({
   isSure,
   isCall,
   other,
   inner,
-}: Meaning & NamedPlace & { inner: InnerFunction | undefined }): number => {
-  if (other !== undefined) return 4
-  if (!isSure) return 3
-  if (inner) return 2
-  return isCall ? 0 : 1
-}
+}: Meaning & NamedPlace & { inner: InnerFunction | undefined }): number =>
+  [!isCall, inner !== undefined, !isSure, other !== undefined].lastIndexOf(true)
 
 /**
  * Finds how one piece of code uses another one in a language no parser reads here, by its words.
