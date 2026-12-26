@@ -1,6 +1,7 @@
 import {
   NODE_SERVER_HISTORY_DIRECTORY,
   NODE_SERVER_HISTORY_LIMIT_BYTES,
+  NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
@@ -27,6 +28,7 @@ import {
   nodeServerLearningMaterialContentSchema,
   nodeServerLearningMaterialSchema,
 } from './nodeServerLearningSchemas'
+import { assertKnownHistoryFormat } from './utils/assertKnownHistoryFormat'
 import { evaluateNodeServerCapture } from './utils/evaluateNodeServerCapture'
 import { evaluateNodeServerLearning } from './utils/evaluateNodeServerLearning'
 import { isResponseStillOpen } from './utils/isResponseStillOpen'
@@ -177,10 +179,16 @@ export const nodeServerStorageDescriptor: HistoryStorageDescriptor<NodeServerHis
     ),
     stampHeader: (input) => ({
       ...input,
-      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, 8 for the request fields of API 1.70, else 2; an older Codebook lists the newer ones as saved by a newer Codebook and keeps their files.
+      // The format follows the configuration: 3 for signIn, 4 for Bun, 5 for both, 8 for the request fields of API 1.70 (9 with signIn), else 2; an older Codebook does not list a newer one and keeps its files.
       formatVersion: nodeServerHistoryHeaderFormatOf(input.configuration),
     }),
-    parseHeader: (value) => nodeServerHistoryHeaderSchema.parse(value),
+    parseHeader: (value) => {
+      assertKnownHistoryFormat(
+        value,
+        NODE_SERVER_HISTORY_REQUESTS_SIGN_IN_HEADER_FORMAT_VERSION,
+      )
+      return nodeServerHistoryHeaderSchema.parse(value)
+    },
     parseSeal: (value) => nodeServerHistorySealSchema.parse(value),
     parseIndex: (value) => value,
     scanRules: {
