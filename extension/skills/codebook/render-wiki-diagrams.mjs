@@ -2,6 +2,8 @@
 const LIMITS = { diagrams: 24, nodes: 24, edges: 64, grid: 8, nodeLabel: 80, edgeLabel: 80, condition: 120, references: 8, markupExcerpt: 40 };
 /** Sizes in pixels every drawing shares, whatever its spacing. */
 const LAYOUT = { fontSize: 13, lineHeight: 17, labelGap: 8, nodePadding: 14, laneGap: 34, loopWidth: 100 };
+/** The room behind the outer edge of a loop in a sequence, so its line is not cut. Read by {@link sequenceOf}. */
+const LOOP_EDGE = 2;
 /** The widest drawing an article shows without a scroll bar in a window of 1300 px, the narrowest ordinary desktop window. Read by {@link fittingFlowOf} and {@link participantSpacingOf}. */
 const ARTICLE_WIDTH = 728;
 /** The roomiest spacing of a drawing: two columns of it take exactly {@link ARTICLE_WIDTH}. `columnStride` runs from one column's left edge to the next one's; `nodeCharacters` and `labelCharacters` are where a text wraps; `hasTopRoom` keeps the room of a label above the first row also when none stands there. */
@@ -390,10 +392,11 @@ function sequenceOf({ nodes, edges }) {
     y += lines.length * LAYOUT.lineHeight + LAYOUT.nodePadding;
     const path = isLoop ? `M${from} ${y} h${LAYOUT.loopWidth} v${LAYOUT.laneGap} h-${LAYOUT.loopWidth}` : `M${from} ${y} H${to}`;
     y += FULL_SPACING.margin + (isLoop ? LAYOUT.laneGap : 0);
-    return { edge, path, label };
+    // A loop reaches further than a short label above it.
+    return { edge, path, label, right: Math.max(label.box.x + label.box.width, isLoop ? from + LAYOUT.loopWidth + LOOP_EDGE : 0) };
   });
   const lifelines = nodes.map(node => `<path d="M${centerOf(node.id)} ${top + height} V${y}" stroke="var(--border)" stroke-dasharray="4 4"/>`);
-  const width = Math.max(centerOf(last) + spacing.nodeWidth / 2 + spacing.margin, ...arrows.map(({ label }) => Math.ceil(label.box.x + label.box.width)));
+  const width = Math.max(centerOf(last) + spacing.nodeWidth / 2 + spacing.margin, ...arrows.map(({ right }) => Math.ceil(right)));
   return { boxes, lifelines, arrows, width, height: y + FULL_SPACING.margin };
 }
 

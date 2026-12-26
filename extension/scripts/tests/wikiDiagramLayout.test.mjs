@@ -323,6 +323,35 @@ for (const names of [
     })
   })
 
+// Value: protects=a learner reads a message of the last participant to itself as one arrow; fails_when=the drawing ends before the loop does, so a line leads out of it and another one comes in; why_new=review of 0.2.198: from four participants on a label of up to nine letters ended the drawing 14 px too early; seam=none; no_claim=the shape of the loop
+for (const names of [
+  ['Form', 'Server', 'Database'],
+  ['Form', 'Server', 'Session', 'Database'],
+  ['Form', 'Server', 'Session', 'Cache', 'Database', 'Mailer', 'Log'],
+])
+  test(`the drawing of ${names.length} participants holds the whole loop of a short message the last one sends itself`, async () => {
+    // Arrange
+    const record = sequenceRecord(names)
+    record.edges.push({
+      ...record.edges[0],
+      id: 'loop',
+      from: names.at(-1),
+      to: names.at(-1),
+      label: 'save()',
+    })
+
+    // Act
+    const html = await drawingOf(record)
+    const [, start, reach] =
+      /<g data-edge-id="loop"[^>]*><path d="M([\d.]+) [\d.]+ h(\d+) /.exec(html)
+
+    // Assert
+    assert.ok(
+      Number(start) + Number(reach) < widthOf(html),
+      `the loop reaches ${Number(start) + Number(reach)} px, the drawing ${widthOf(html)} px`,
+    )
+  })
+
 // Value: protects=a chat that copies the sequence example of the skill writes a record the publisher draws; fails_when=the example in references/explainer-patterns.md misses a field, names an unknown node or a kind the renderer refuses; why_new=Cycle 0210 added the example, because a chat drew only the kind whose fields it had at hand; seam=the citations are answered without a source file; no_claim=that a chat reads it
 test('the sequence example of the pattern reference is a record the publisher draws', async () => {
   // Arrange
