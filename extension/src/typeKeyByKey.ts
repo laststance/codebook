@@ -69,20 +69,26 @@ function readTypingTarget(
   this: Element,
   input: { origins: readonly string[] },
 ): TypingTarget {
-  let focused = document.activeElement
-  while (focused?.shadowRoot?.activeElement)
-    focused = focused.shadowRoot.activeElement
+  // The steps stand inside, because the page receives the text of this function alone.
+  const focusedElement = () => {
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement)
+      focused = focused.shadowRoot.activeElement
+    return focused
+  }
+  const holdsFocus = () =>
+    input.origins.includes(location.origin) &&
+    this.isConnected &&
+    focusedElement() === this
+  const attributeOf = (name: string) => this.getAttribute(name) ?? ''
   // A browser without the counters answers `undefined`, and every key then counts as received.
   const countOf = (type: string) => performance.eventCounts?.get(type)
   return {
-    isFocused:
-      input.origins.includes(location.origin) &&
-      this.isConnected &&
-      focused === this,
+    isFocused: holdsFocus(),
     type: this instanceof HTMLInputElement ? this.type : '',
-    name: this.getAttribute('name') ?? '',
+    name: attributeOf('name'),
     id: this.id,
-    autocomplete: this.getAttribute('autocomplete') ?? '',
+    autocomplete: attributeOf('autocomplete'),
     counts: {
       keydown: countOf('keydown'),
       keyup: countOf('keyup'),

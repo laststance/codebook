@@ -436,6 +436,7 @@ import { leftoverRemovalTimeoutMessage } from './utils/leftoverRemovalTimeoutMes
 import { libraryHasRoom } from './utils/libraryHasRoom'
 import { listsEveryTabGroup } from './utils/listsEveryTabGroup'
 import { maximizedEditorAreaWidthPx } from './utils/maximizedEditorAreaWidthPx'
+import { momentNotesOf } from './utils/momentNotesOf'
 import { nextNodeHistoryStepId } from './utils/nextNodeHistoryStepId'
 import type { NodeHistoryPlaybackController } from './utils/nodeHistoryPlaybackController'
 import { nodeHistoryStepTarget } from './utils/nodeHistoryStepTarget'
@@ -487,7 +488,6 @@ import {
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
 import {
   apiRequestSentenceOf,
-  pageRequestsNoteOf,
   projectPauseNames,
 } from './utils/projectPauseNames'
 import { projectPlaybackStudy } from './utils/projectPlaybackStudy'
@@ -548,10 +548,8 @@ import {
   toApplicationGroupMarker,
 } from './utils/toApplicationGroupMarker'
 import { toPixelEditorLayout } from './utils/toPixelEditorLayout'
-import { typedSoFarOf } from './utils/typedTextWords'
 import { unconfirmedWritersInLocalTime } from './utils/unconfirmedWritersInLocalTime'
 import { unmatchedByKey } from './utils/unmatchedByKey'
-import { unmetNoteOf } from './utils/unmetNoteOf'
 import { unreportedEditorFocusObstacle } from './utils/unreportedEditorFocusObstacle'
 import { unsavedHistoryLine } from './utils/unsavedHistoryLine'
 import { untilAborted } from './utils/untilAborted'
@@ -13977,14 +13975,7 @@ export class StudyWorkspace {
         ...(name && { pauseName: name }),
         // A format 19 API server stop says which page request it was tied to, in the sentence the run saved.
         ...apiRequestSentenceOf(observation),
-        // A format 26/27 study (or format 28 layered over them) names the page requests observed by each moment, or says they were not recorded there.
-        ...(study && pageRequestsNoteOf(observation, study)),
-        // A pause of a text typed key by key says how much of it the page had received (API 1.69), and a run that went on without something it had declared says so where it is missing (API 1.68).
-        ...(study &&
-          'configuration' in study && {
-            ...typedSoFarOf(observation, study),
-            ...unmetNoteOf(observation, study),
-          }),
+        ...(study && momentNotesOf(observation, study)),
         at: observation.capturedAt,
         elapsedMs: observation.elapsedMs,
       })),

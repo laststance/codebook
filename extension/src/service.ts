@@ -269,6 +269,7 @@ import {
   describeOperationFailureRecovery,
 } from './utils/describeOperationFailureDetails'
 import { describeOperationStatus } from './utils/describeOperationStatus'
+import { describeRefusedResultStep } from './utils/describeRefusedResultStep'
 import { describeServerRenderFailureDetails } from './utils/describeServerRenderFailureDetails'
 import {
   describeSignInRequiredDetails,
@@ -4126,7 +4127,7 @@ export class StudyService {
         `The run's explanation budget (${MAX_EXPLANATIONS} keys) is spent; Codebook accepts no new explanation key for this run, and a key it already accepted answers its receipt again.`,
       )
     // Every diagram link is bound to this run's committed source; prose classifications remain agent-authored claims.
-    for (const step of learningSummary?.steps ?? []) {
+    for (const [index, step] of (learningSummary?.steps ?? []).entries()) {
       if (!step.reference) continue
       if ('snapshotUri' in step.reference) {
         const referenced = this.snapshot(record, step.reference.snapshotUri)
@@ -4161,7 +4162,7 @@ export class StudyService {
       )
         throw new StudyError(
           'INVALID_REFERENCE',
-          'Learning result requires this run’s verified after frame.',
+          describeRefusedResultStep(index + 1, step),
         )
     }
     const captured = new Map<string, ConfiguredFactValue>(

@@ -38,13 +38,18 @@ function readReportedProperty(
     typeof value === 'boolean' ||
     (typeof value === 'number' && value - value === 0) ||
     (typeof value === 'string' && value.length <= limit)
-  let current = root
-  for (let index = 0; index < members.length; index++) {
-    if (typeof current !== 'object' || current === null) return undefined
-    const property = Object.getOwnPropertyDescriptor(current, members[index]!)
-    if (!property || !('value' in property)) return undefined
-    current = property.value
+  const isObject = (value: unknown): value is object =>
+    typeof value === 'object' && value !== null
+  // An accessor's descriptor holds no `value`, so the walk ends there as it does at a missing property.
+  const walk = (): unknown => {
+    let current = root
+    for (let index = 0; index < members.length; index++) {
+      if (!isObject(current)) return undefined
+      current = Object.getOwnPropertyDescriptor(current, members[index]!)?.value
+    }
+    return current
   }
-  if (!isBounded(current)) return undefined
-  return mode === 'type' ? typeof current : current
+  const reached = walk()
+  if (!isBounded(reached)) return undefined
+  return mode === 'type' ? typeof reached : reached
 }

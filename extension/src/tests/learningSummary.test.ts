@@ -573,6 +573,48 @@ test('a stopped demonstrated run exposes its result reference and accepts a late
       evidence: 'observed',
       reference: terminalReference,
     }
+    // Value: protects=a chat whose summary is refused learning which step is wrong and what to write; fails_when=the refusal names no step, so the chat corrects the one that was right (Devin Desktop, 2026-12-26: a source-derived step cited the result); why_new=only the code was checked; seam=the synthetic runtime
+    const readFromSource = structuredClone(content)
+    readFromSource.steps[1]!.evidence = 'source-derived'
+    assert.throws(
+      () =>
+        service.explain({
+          ...receipt,
+          key: 'first',
+          snapshotUri,
+          sourceHash,
+          valuePaths: ['value:nextTheme'],
+          interpretation: 'The stop selected dark mode.',
+          learningSummary: readFromSource,
+        }),
+      {
+        code: 'INVALID_REFERENCE',
+        message:
+          'Step 2 ("result") cites the run’s result with evidence source-derived, but only an observed step may cite it. Cite the snapshot whose source the step was read from, or write it with evidence unknown and no reference.',
+      },
+    )
+    const ofAnotherRun = structuredClone(content)
+    ofAnotherRun.steps[1]!.reference = {
+      ...terminalReference,
+      captureHash: '0'.repeat(64),
+    }
+    assert.throws(
+      () =>
+        service.explain({
+          ...receipt,
+          key: 'second',
+          snapshotUri,
+          sourceHash,
+          valuePaths: ['value:nextTheme'],
+          interpretation: 'The stop selected dark mode.',
+          learningSummary: ofAnotherRun,
+        }),
+      {
+        code: 'INVALID_REFERENCE',
+        message:
+          'Step 2 ("result") cites a result this run does not have. Copy the run resource’s terminalReference (kind, configurationHash, captureHash) as it stands once the run has stopped; when the resource gives none, write the step with evidence unknown and no reference.',
+      },
+    )
     // Act
     const saved = await service.explain({
       ...receipt,
