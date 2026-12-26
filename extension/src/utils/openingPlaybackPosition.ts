@@ -55,34 +55,51 @@ export function openingPlaybackPosition(
   return firstStopMs ?? firstFrameMs ?? savedMs
 }
 
+/** Where a browser replay stood last, as {@link openingOfRecording} reads it. */
+interface SavedPlace {
+  readonly positionMs: number
+  /** Whether the learner went there; `false` for the place Codebook opened the replay at itself. */
+  readonly isOfLearner: boolean
+}
+
 /**
- * Chooses the moment a browser replay opens at when its explanation asks for a guess, before the first stop that holds an answer ({@link momentBeforeBets}); {@link ReplayOpening.loadPlayback} asks it for every open.
- * @param index - The verified recording journal.
- * @param stops - The saved study's stops.
- * @param savedMs - Where the learner left this replay.
- * @param figures - The figures of its explanation.
+ * Chooses the moment a browser replay opens at, and says who chose it; {@link ReplayOpening.loadPlayback} asks it for every open.
+ * @param recording.index - The verified recording journal.
+ * @param recording.stops - The saved study's stops.
+ * @param recording.saved - Where this replay stood last; `undefined` when another replay was watched last.
+ * @param recording.figures - The figures of its explanation.
  * @returns
- * - {@link openingPlaybackPosition}'s moment, when that shows no answer, and always without a question
- * - Else the first stop, when it stands before the answers
- * - Else the last frame before them, or the start of the recording
- * @example openingPositionBeforeBets(index, [{ elapsedMs: 2_400 }], undefined, [betOnThatStop]) // => 900, the last frame before the stop
+ * - The place the learner left, also behind an answer: whoever was there has seen it
+ * - Else {@link openingPlaybackPosition}'s moment, or the last one before the first answer when the explanation asks for a guess ({@link momentBeforeBets}), with `isOwnOpening`
+ * @example openingOfRecording({ index, stops: [{ elapsedMs: 2_400 }], saved: undefined, figures: [betOnThatStop] }) // => { positionMs: 900, isOwnOpening: true }, the last frame before the stop
  */
-export function openingPositionBeforeBets(
-  index: RecordingSpan,
-  stops: readonly { elapsedMs: number }[] | undefined,
-  savedMs: number | undefined,
-  figures: readonly SavedFigure[] | undefined,
-): number | undefined {
-  const wished = [savedMs, undefined].map((leftAtMs) =>
-    openingPlaybackPosition(index, stops, leftAtMs),
+export function openingOfRecording({
+  index,
+  stops = [],
+  saved,
+  figures,
+}: {
+  index: RecordingSpan
+  stops: readonly { elapsedMs: number }[] | undefined
+  saved: SavedPlace | undefined
+  figures: readonly SavedFigure[] | undefined
+}): { positionMs: number | undefined; isOwnOpening: boolean } {
+  const usual = openingPlaybackPosition(index, stops, undefined)
+  // A place at which nothing was recorded yet is none.
+  if (
+    saved?.isOfLearner &&
+    openingPlaybackPosition(index, stops, saved.positionMs) === saved.positionMs
   )
+    return { positionMs: saved.positionMs, isOwnOpening: false }
   const moments = [
     index.header.startedMs,
     ...index.entries
       .filter(({ type }) => type === 'frame')
       .map(({ elapsedMs }) => elapsedMs),
-    ...(stops ?? []).map(({ elapsedMs }) => elapsedMs),
-    ...wished.filter((ms) => ms !== undefined),
+    ...stops.map(({ elapsedMs }) => elapsedMs),
   ].sort((one, other) => one - other)
-  return momentBeforeBets(figures, moments, wished)
+  return {
+    positionMs: momentBeforeBets(figures, moments, usual),
+    isOwnOpening: true,
+  }
 }

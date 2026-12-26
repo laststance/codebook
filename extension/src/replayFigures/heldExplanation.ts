@@ -1,5 +1,6 @@
 import type { PlaceYourBetsFigure } from './placeYourBets'
 import type { SavedFigure } from './resolveExplainer'
+import type { SavedRecord } from './savedExplainers'
 
 /** The figures of a replay, as its store read them. */
 type Figures = readonly SavedFigure[] | undefined
@@ -10,32 +11,61 @@ const betsOf = (figures: Figures): PlaceYourBetsFigure[] =>
 
 /**
  * Chooses the moment a replay opens at when its explanation asks for a guess: the native debugger shows what the playhead's stop holds, so a replay that opened at the stop of an answer would tell it before the question is read.
- * Called for every open of a replay: by {@link ReplayOpening.openNodeHistory} with the events of a history, and by {@link ReplayOpening.loadPlayback} with the times of a browser recording. Where the learner moves the replay is their choice.
+ * Called for a replay the learner never moved: by {@link ReplayOpening.openNodeHistory} with the events of a history, and through {@link openingOfRecording} with the times of a browser recording. A place the learner went to always comes back, also behind an answer: whoever was there has seen it.
  * @param figures - The figures of the explanation.
  * @param moments - The moments the replay can stand at, in the order of its timeline.
- * @param wished - Where it opens without a question, the best place first: where the learner left it, then its usual opening.
+ * @param usual - Where it opens without a question.
  * @returns
- * - Without a question the first wished moment there is
- * - Else the first one before every answer ({@link PlaceYourBetsFigure.answerMoments})
+ * - The usual moment without a question, and when it stands before every answer ({@link PlaceYourBetsFigure.answerMoments})
  * - Else the last moment before the answers; `undefined` when there is none, so that nothing is selected
- * @example momentBeforeBets(figures, [1, 2, 3], [undefined, 2]) // => 1 when stop 2 holds the answer
+ * @example momentBeforeBets(figures, [1, 2, 3], 2) // => 1 when stop 2 holds the answer
  */
 export function momentBeforeBets(
   figures: Figures,
   moments: readonly number[],
-  wished: readonly (number | undefined)[],
+  usual: number | undefined,
 ): number | undefined {
   const answers = new Set(
     betsOf(figures).flatMap(({ answerMoments }) => answerMoments),
   )
   const firstAnswer = moments.findIndex((moment) => answers.has(moment))
-  if (firstAnswer === -1) return wished.find((moment) => moment !== undefined)
+  if (firstAnswer === -1) return usual
   const before = moments.slice(0, firstAnswer)
-  return (
-    wished.find((moment) => moment !== undefined && before.includes(moment)) ??
-    before.at(-1)
-  )
+  return usual !== undefined && before.includes(usual) ? usual : before.at(-1)
 }
+
+/** Says whether saved records hold a question, before anything of the recording is read for them. Called by {@link NodeHistoryStore.saveLearningMaterial}. @example hasQuestion([{ kind: 'carry' }]) // => false */
+export const hasQuestion = (records: readonly SavedRecord[]): boolean =>
+  records.some(({ kind }) => kind === 'place-your-bets')
+
+/** Says whether an explanation asks before it tells. @example asksForGuess([table]) // => false */
+export const asksForGuess = (figures: Figures): boolean =>
+  betsOf(figures).length > 0
+
+/**
+ * Says whether the learner went to the saved place of a history, or Codebook stored where it had opened the replay itself: the file does not tell.
+ * A place other than the usual opening is the learner's, and so is one saved while the present explanation already asked for a guess, because Codebook opens such a replay before the answer. The usual opening place saved earlier counts as Codebook's; without a question both open at one event.
+ * Called by {@link ReplayOpening.openNodeHistory}.
+ * @param saved - The saved event.
+ * @param usual - Where the replay opens when nobody has moved it.
+ * @param isUnderQuestion - Whether the present explanation asks for a guess and was there when the place was saved.
+ * @example isPlaceOfLearner(2, 2, false) // => false
+ */
+export const isPlaceOfLearner = (
+  saved: number,
+  usual: number | undefined,
+  isUnderQuestion: boolean,
+): boolean => saved !== usual || isUnderQuestion
+
+/** Says whether an event of a history holds an answer or comes after one; such a place is the learner's own, because no replay that asks opens there. Called by {@link NodeHistoryStore.saveLearningMaterial}. @example isBehindAnswer([betOnStop5], 8) // => true */
+export const isBehindAnswer = (
+  figures: Figures,
+  sequence: number | undefined,
+): boolean =>
+  sequence !== undefined &&
+  betsOf(figures).some(({ answerMoments }) =>
+    answerMoments.some((moment) => moment <= sequence),
+  )
 
 /** Tells one question from another, so that a save with other words around the same questions does not close the explanation again. @example questionKeyOf(bet) // => '["tries","How many tries?","tries",["1","3"]]' */
 const questionKeyOf = ({

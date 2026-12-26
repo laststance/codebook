@@ -26,6 +26,8 @@ export interface PlaybackData {
   /** The figures of the context's learning summary with their recorded values. */
   figures?: readonly SavedFigure[]
   preferredPositionMs?: number
+  /** Set when Codebook chose that position, and not the learner: the next open chooses again, because a question asked since then can stand there. */
+  isOwnOpening?: boolean
 }
 export interface PlaybackBundle {
   studyId: string
@@ -57,7 +59,8 @@ export interface PlaybackDependencies {
     loadsHistory?: boolean,
   ): void
   changed(): void
-  save(bundle: PlaybackBundle): Promise<void>
+  /** Stores the shown moment; `isOwnOpening` when Codebook opened the recording there and the learner has not moved it since. */
+  save(bundle: PlaybackBundle, isOwnOpening?: boolean): Promise<void>
   /** Whether the committed moment can be shown again as it is: the reader is open and its historical debugger is usable. Defaults to true. */
   presentable?(): boolean
   /** Whether the replay reader's panes exist (open and not closing); without them only `open` and `pause` are accepted. Defaults to true. */
@@ -133,6 +136,8 @@ export class PlaybackController {
   private saves: Promise<void> = Promise.resolve()
   /** The position of the bundle {@link remember} last queued for saving, per study; an open of that study prefers it to a stored preference that the queued save may not have written yet, also after another recording was opened in between. It deliberately survives {@link leave}. */
   private readonly rememberedPositionMsByStudy = new Map<string, number>()
+  /** Whether the shown moment is where Codebook opened the recording itself ({@link noteWhoChose}). */
+  private standsAtOwnOpening = false
 
   constructor(private readonly dependencies: PlaybackDependencies) {
     this.clock = dependencies.now ?? (() => performance.now())
@@ -644,6 +649,7 @@ export class PlaybackController {
           }
           if (!current()) continue
           this.presented = bundle
+          this.noteWhoChose(request)
           this.readiness = 'ready'
           this.reason = undefined
           this.cleared = false
@@ -772,16 +778,28 @@ export class PlaybackController {
     this.leaveTimer.unref()
   }
 
-  /** Serializes explicit navigation saves and records the confirmed position that the next open of the same study prefers over the stored preference, also when its save fails; callbacks receive the confirmed bundle, never requested position B. @example this.remember() */
+  /** Notes whether the moment just shown is one Codebook opened the recording at itself; showing the same moment again, as after a hidden pane, changes nothing. Called by {@link pump}; read by {@link remember}. @example this.noteWhoChose({ positionMs: 5_000 }) // a seek is the learner's */
+  private noteWhoChose({
+    positionMs,
+    restore,
+  }: Pick<PresentationRequest, 'positionMs' | 'restore'>): void {
+    if (restore) return
+    this.standsAtOwnOpening =
+      positionMs === undefined && this.data?.isOwnOpening === true
+  }
+
+  /** Serializes explicit navigation saves and records the confirmed position that the next open of the same study prefers over the stored preference, also when its save fails; callbacks receive the confirmed bundle, never requested position B. A position the learner did not choose ({@link PlaybackData.isOwnOpening}) is saved and not preferred. @example this.remember() */
   private remember(): void {
     const bundle = this.presented
     if (!bundle) return
-    this.rememberedPositionMsByStudy.set(
-      bundle.studyId,
-      bundle.projection.positionMs,
-    )
+    const isOwnOpening = this.standsAtOwnOpening
+    if (!isOwnOpening)
+      this.rememberedPositionMsByStudy.set(
+        bundle.studyId,
+        bundle.projection.positionMs,
+      )
     this.saves = this.saves
-      .then(() => this.dependencies.save(bundle))
+      .then(() => this.dependencies.save(bundle, isOwnOpening))
       .catch((error) => {
         this.reason = `Playback position not saved: ${String(error)}`
         this.dependencies.changed()

@@ -237,8 +237,8 @@ test('a figure saved while a browser run is explained stands at the playhead of 
   assert.equal(JSON.stringify(study).includes('explainers'), false)
 })
 
-// Value: protects=the learner of a browser recording who asked to guess first; fails_when=the recording opens at the stop with the answer, in a new window too, or its explanation stands open from the first message; why_new=Cycle 0213; seam=the fake editor and runtime of recordedReaderHarness; no_claim=drawing (Reader DOM)
-test('a browser recording that asks opens before its answer with the explanation held back until the learner wants it', async (context) => {
+// Value: protects=the learner of a browser recording who asked to guess first; fails_when=the recording opens at the stop with the answer, in a new window too, its explanation stands open from the first message, or a restart loses the place the learner went to because it shows the answer; why_new=Cycle 0213, Replay acceptance 4; seam=the fake editor and runtime of recordedReaderHarness; no_claim=drawing (Reader DOM)
+test('a browser recording that asks opens before its answer, and at the place the learner left behind it once they went there', async (context) => {
   // Arrange
   const { harness, openInNewWindow, shown } = await explainedRecording(
     context,
@@ -269,12 +269,27 @@ test('a browser recording that asks opens before its answer with the explanation
     )
   await fresh.action('show-explanation')
   const open = shown()
+  // The learner goes to the stop, where every other replay of this recording opens, and starts the editor again.
+  const controller = harness.service.playbackController!
+  controller.command({
+    action: 'seek',
+    studyId: harness.studyId,
+    expectedRevision: controller.state().revision,
+    positionMs: 100,
+  })
+  await controller.settle()
+  await fresh.dispose()
+  await openInNewWindow()
+  const returned = shown()
 
   // Assert: the stop stands at 100 ms.
   assert.ok(opened.recording!.presentedMs! < 100)
   assert.equal(opened.explanationHeld, true)
   assert.deepEqual(toldEarly, [])
   assert.equal('explanationHeld' in open, false)
+  assert.equal(returned.recording!.presentedMs, 100)
+  assert.equal(returned.model.observation?.elapsedMs, 100)
+  assert.equal(returned.explanationHeld, true)
 })
 
 // Value: protects=the learner whose file of figures was changed or damaged outside Codebook: the replay still opens with its explanation and says what is missing; fails_when=the damaged file stops the open, hides the summary, or the figures go without a word; why_new=Cycle 0209; seam=the fake editor and runtime of recordedReaderHarness

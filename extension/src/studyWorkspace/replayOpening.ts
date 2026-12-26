@@ -37,7 +37,11 @@ import {
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { type PlaybackBundle, type PlaybackData } from '../playbackController'
 import { type ReplayInspection } from '../replayDebugger'
-import { momentBeforeBets } from '../replayFigures/heldExplanation'
+import {
+  asksForGuess,
+  isPlaceOfLearner,
+  momentBeforeBets,
+} from '../replayFigures/heldExplanation'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import { retainedStudySelectionSchema } from '../retainedStudySchemas'
 import { BrowserViewport } from '../runtimeSupport/browserViewport'
@@ -105,7 +109,7 @@ import { firstVerifiedStopSequence } from '../utils/firstVerifiedStopSequence'
 import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { parseForeignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackController'
-import { openingPositionBeforeBets } from '../utils/openingPlaybackPosition'
+import { openingOfRecording } from '../utils/openingPlaybackPosition'
 import {
   presentRustBinHistory,
   presentSwiftTestHistory,
@@ -1329,7 +1333,6 @@ export class ReplayOpening {
         learningDecision,
         learningMaterial,
         figures,
-        savedSequence,
         positionError,
         serverReplay,
         extensionReplay,
@@ -1389,15 +1392,7 @@ export class ReplayOpening {
           failed: (error) => this.host.report('control', error),
           replayKind: () => this.host.replayKind(),
         })
-      // The saved reader position, else the first stop whose source verifies, else the first event (DS1); before the first answer when the explanation asks for a guess.
-      const initialSequence = momentBeforeBets(
-        this.host.selectedNodeHistoryFigures,
-        history.entries.map(({ sequence }) => sequence),
-        [
-          savedSequence,
-          this.landingSequence(history, serverReplay, extensionReplay),
-        ],
-      )
+      const initialSequence = this.openingSequence(opening)
       this.host.nodeHistoryPlaybackController.open(
         history.entries.map((entry) => ({
           sequence: entry.sequence,
@@ -1799,6 +1794,7 @@ export class ReplayOpening {
         learningMaterial?: NodeLearningMaterialOfHistory
         figures?: readonly SavedFigure[]
         savedSequence?: number
+        isPlaceUnderQuestion?: boolean
         positionError?: unknown
       }
     | undefined
@@ -1826,9 +1822,18 @@ export class ReplayOpening {
           reported(error)
           return []
         })
+      const isPlaceUnderQuestion =
+        asksForGuess(figures) &&
+        (await store.isReaderPositionUnder(studyId, learningMaterial))
       if (this.historyOpenSuperseded(request, revision)) return undefined
       // A save that landed between the two reads replaced both, so both are read again.
-      if (figures) return { ...progress, learningMaterial, figures }
+      if (figures)
+        return {
+          ...progress,
+          learningMaterial,
+          figures,
+          isPlaceUnderQuestion,
+        }
     }
   }
 
@@ -1871,7 +1876,36 @@ export class ReplayOpening {
   }
 
   /**
-   * Chooses the moment a replay opens at that the learner never moved: the first stop whose source verifies (a server replay: its first recorded stop, else its request), else its first event (DS1); called by {@link openNodeHistory}.
+   * Chooses the moment a history replay opens at (DS1); called by {@link openNodeHistory} once its explanation is in place.
+   * @param opening - What the open read.
+   * @returns
+   * - The place the learner left ({@link isPlaceOfLearner}), also behind an answer
+   * - Else {@link landingSequence}'s moment, or the last one before the first answer when the explanation asks for a guess ({@link momentBeforeBets})
+   * - `undefined` when nothing stands before that answer, and for a history with no event
+   * @example this.openingSequence(opening) // => 1 when stop 2 holds the answer and nobody went there yet
+   */
+  private openingSequence({
+    history,
+    savedSequence,
+    isPlaceUnderQuestion = false,
+    serverReplay,
+    extensionReplay,
+  }: NodeHistoryOpening): number | undefined {
+    const usual = this.landingSequence(history, serverReplay, extensionReplay)
+    if (
+      savedSequence !== undefined &&
+      isPlaceOfLearner(savedSequence, usual, isPlaceUnderQuestion)
+    )
+      return savedSequence
+    return momentBeforeBets(
+      this.host.selectedNodeHistoryFigures,
+      history.entries.map(({ sequence }) => sequence),
+      usual,
+    )
+  }
+
+  /**
+   * Chooses the moment a replay opens at that the learner never moved: the first stop whose source verifies (a server replay: its first recorded stop, else its request), else its first event (DS1); called by {@link openingSequence}.
    * @param history - The history the replay moves over.
    * @param serverReplay - The server presentation, when the replay is one.
    * @returns The journal sequence to select; `undefined` for a history with no event.
@@ -2073,12 +2107,12 @@ export class ReplayOpening {
       throw new Error(
         'Configured recording article context is unavailable. Reload its saved context.',
       )
-    const preferredPositionMs = await this.openingPositionMs(
-      origin,
+    this.holdExplanationOfOpen(restartsHiddenLoad)
+    const opening = await this.openingOfLoad(origin, {
       index,
-      context?.study,
-      this.questionsOfOpen(figures, restartsHiddenLoad),
-    )
+      context,
+      figures,
+    })
     signal.throwIfAborted()
     // A read that an entry's own reveal restarted (the reader was closed before the recording was read to its end) belongs to that entry, which arranges the recording's panes: opening the reader again from here would be refused by the presentation change that made the entry.
     if (
@@ -2094,7 +2128,8 @@ export class ReplayOpening {
     signal.throwIfAborted()
     return {
       ...{ index, context, contextHash, contextReason, figures },
-      preferredPositionMs,
+      preferredPositionMs: opening.positionMs,
+      isOwnOpening: opening.isOwnOpening,
     }
   }
 
@@ -2125,48 +2160,62 @@ export class ReplayOpening {
 
   /**
    * Holds the explanation of a recording back again when a new open loads it; asked by {@link loadPlayback}.
-   * @param figures - The figures of the explanation.
-   * @param restartsHiddenLoad - `true` for a load that a hidden pane restarts: that is no new open, so an explanation the learner opened stays open and the replay goes back to where they had moved it.
-   * @returns The figures whose questions decide where the recording opens; none for such a load.
-   * @example this.questionsOfOpen(figures, false) // => figures
+   * @param restartsHiddenLoad - `true` for a load that a hidden pane restarts: that is no new open, so an explanation the learner opened stays open.
+   * @example this.holdExplanationOfOpen(false)
    */
-  private questionsOfOpen(
-    figures: PlaybackData['figures'],
-    restartsHiddenLoad: boolean,
-  ): PlaybackData['figures'] {
-    if (restartsHiddenLoad) return undefined
-    this.host.heldExplanation.reset()
-    return figures
+  private holdExplanationOfOpen(restartsHiddenLoad: boolean): void {
+    if (!restartsHiddenLoad) this.host.heldExplanation.reset()
   }
 
   /**
    * Chooses where a loading recording opens, from the learner's saved place and what was recorded; asked by {@link loadPlayback}. A saved place that cannot be read is told in the reader and counts as none.
    * @param origin - Who asked for the load.
-   * @param index - The recording's verified journal.
-   * @param study - Its saved study; `undefined` when that cannot be read.
-   * @param figures - The figures of its explanation, when this is a new open: one that asks for a guess keeps the replay before its answer.
+   * @param data - The recording as it was read.
    * @returns
-   * - {@link openingPositionBeforeBets}'s moment
+   * - {@link openingOfRecording}'s moment
    * - For a Wiki visit the saved place alone: the visit goes on to the moment it cites at once, so no other stop is shown in between
-   * @example await this.openingPositionMs('reader', index, context?.study) // => 2_400, the first stop of a replay opened for the first time
+   * @example await this.openingOfLoad('reader', { index, context, figures }) // => { positionMs: 2_400, isOwnOpening: true }, the first stop of a replay opened for the first time
    */
-  private async openingPositionMs(
+  private async openingOfLoad(
     origin: LoadOrigin['origin'],
-    index: PlaybackData['index'],
-    study: NonNullable<PlaybackData['context']>['study'] | undefined,
-    figures?: PlaybackData['figures'],
-  ): Promise<number | undefined> {
-    let savedMs: number | undefined
+    {
+      index,
+      context,
+      figures,
+    }: Pick<PlaybackData, 'index' | 'context' | 'figures'>,
+  ): Promise<ReturnType<typeof openingOfRecording>> {
+    const saved = await this.savedPlaceOf(index.header.studyId)
+    return origin === 'repository'
+      ? { positionMs: saved?.positionMs, isOwnOpening: !saved?.isOfLearner }
+      : openingOfRecording({
+          index,
+          stops: context?.study.observations,
+          saved,
+          figures,
+        })
+  }
+
+  /**
+   * Reads where a recording stood last, when it is the one watched last; called by {@link openingOfLoad}. A place without the hash of its context is where Codebook opened the recording itself ({@link StudyWorkspace.savePlaybackPlace}).
+   * @param studyId - The recording's study.
+   * @example await this.savedPlaceOf(studyId) // => { positionMs: 5_000, isOfLearner: true }
+   */
+  private async savedPlaceOf(
+    studyId: string,
+  ): Promise<Parameters<typeof openingOfRecording>[0]['saved']> {
     try {
       const saved = await this.host.recordings!.readPreference()
-      if (saved?.studyId === index.header.studyId) savedMs = saved.positionMs
       this.host.errors.delete('playback-preference')
+      return saved?.studyId === studyId
+        ? {
+            positionMs: saved.positionMs,
+            isOfLearner: saved.contextHash !== undefined,
+          }
+        : undefined
     } catch (error) {
       this.host.report('playback-preference', error)
+      return undefined
     }
-    return origin === 'repository'
-      ? savedMs
-      : openingPositionBeforeBets(index, study?.observations, savedMs, figures)
   }
 
   /**

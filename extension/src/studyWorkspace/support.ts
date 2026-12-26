@@ -29,6 +29,8 @@ export type NodeHistoryOpening = {
   /** The figures saved with the learning material, with their recorded values. */
   figures?: readonly SavedFigure[]
   savedSequence?: number
+  /** Whether the explanation asks for a guess and was there already when that place was saved. */
+  isPlaceUnderQuestion?: boolean
   positionError?: unknown
   serverReplay?: ServerReplayPresentation
   extensionReplay?: ExtensionReplayPresentation

@@ -14,6 +14,7 @@ import {
   openServerReplay,
   repositoryOf,
   selectEvent,
+  slotUri,
 } from './utils/serverWorkspaceHarness'
 import {
   explainFirstStop,
@@ -68,8 +69,18 @@ const showExplanation = async (harness: Harness): Promise<void> => {
   )
 }
 
-// Value: protects=the learner who asked to guess first: neither the playhead nor the summary tells the answer when the replay opens, each time it opens; fails_when=the replay opens at the stop that holds the answer, or at the saved place behind it, the explanation stands open, or an opened one closes while they read; why_new=Cycle 0213, seen natively in Cursor: the replay opened at the stop with the answer in Run and Debug; seam=the editor's API is the reader harness; no_claim=drawing (Reader DOM)
-test('a replay that asks opens before its answer with the explanation held back, also when the learner had left it behind the answer', async () => {
+/** Starts the editor again over the same storage and opens the replay there; gives what the panes were told last. */
+const openAfterRestart = async (harness: Harness, studyId: string) => {
+  await harness.reader.dispose()
+  const reader = harness.createReader()
+  await reader.attach(harness.service)
+  await openServerReplay({ ...harness, reader }, studyId)
+  const view = lastView(harness)!
+  return { reader, view }
+}
+
+// Value: protects=the learner who asked to guess first: a replay they never moved opens in front of the answer, although Codebook itself had shown it at that stop before the question was asked; fails_when=the replay opens at the stop that holds the answer, or takes Codebook's own earlier opening for a place of the learner, or the explanation stands open; why_new=Cycle 0213, seen natively in Cursor: the replay opened at the stop with the answer in Run and Debug; seam=the editor's API is the reader harness; no_claim=drawing (Reader DOM)
+test('a replay that asks opens before its answer, also when Codebook had opened it at that stop before it asked', async () => {
   // Arrange: both passes hold the value that the question asks of the second one.
   const harness = await workspaceHarness()
   try {
@@ -79,8 +90,15 @@ test('a replay that asks opens before its answer with the explanation held back,
     const { studyId } = history
     await explainFirstStop(harness, history)
     await openServerReplay(harness, studyId)
-    await selectEvent(harness, studyId, 4)
     const unasked = lastView(harness)!
+    await waitUntil(
+      async () =>
+        (await harness.service.nodeHistoryStore!.readReaderPosition(
+          studyId,
+        )) === 2,
+      'the opening place is stored',
+      READER_RESULT_BOUND_MS,
+    )
     await askAlso(harness, studyId, [
       betOn('nextTheme', 4, ['light', 'system']),
     ])
@@ -89,24 +107,79 @@ test('a replay that asks opens before its answer with the explanation held back,
     await openServerReplay(harness, studyId)
     const opened = lastView(harness)!
     await showExplanation(harness)
-    await selectEvent(harness, studyId, 4)
     const shown = lastView(harness)!
     await openServerReplay(harness, studyId)
     const again = lastView(harness)!
 
     // Assert: a replay without a question opens at its first stop and its message has no word about this.
+    assert.equal(unasked.nodeHistoryPosition?.sequence, 2)
     assert.equal('explanationHeld' in unasked, false)
     assert.equal(opened.nodeHistoryPosition?.sequence, 1)
     assert.equal(opened.nodeHistorySection?.position, 'Output · 0.10 s')
     assert.equal(opened.explanationHeld, true)
     assert.equal('explanationHeld' in shown, false)
-    assert.equal(shown.nodeHistoryPosition?.sequence, 4)
     assert.equal(again.nodeHistoryPosition?.sequence, 1)
     assert.equal(again.explanationHeld, true)
   } finally {
     await harness.close()
   }
 })
+
+for (const { place, sequence, position } of [
+  {
+    place: 'at the stop where a replay without a question opens',
+    sequence: 2,
+    position: 'Stop 1 of 2 · 0.20 s',
+  },
+  {
+    place: 'at a later stop',
+    sequence: 4,
+    position: 'Stop 2 of 2 · 0.30 s',
+  },
+])
+  // Value: protects=the learner who had moved the replay behind an answer: the place they left comes back after a restart with its source and values, as in every other replay, while the summary asks again; fails_when=the place is given up because it shows an answer, is taken for Codebook's own opening, or is lost once the chat saves the explanation again; why_new=Replay acceptance 4: after an editor restart the saved playhead and its source and debugger context return; seam=the editor's API is the reader harness
+  test(`a replay that asks returns after a restart to the place the learner left ${place}, also when the chat saved again meanwhile`, async () => {
+    // Arrange
+    const harness = await workspaceHarness()
+    let reader: Harness['reader'] | undefined
+    try {
+      const store = harness.service.nodeHistoryStore!
+      const history = await saveTwoStopNodeHistory(store)
+      const { studyId } = history
+      const asked = [betOn('nextTheme', 4, ['light', 'system'])]
+      await explainFirstStop(harness, history)
+      await askAlso(harness, studyId, asked)
+      await openServerReplay(harness, studyId)
+      await selectEvent(harness, studyId, sequence)
+      await waitUntil(
+        async () => (await store.readReaderPosition(studyId)) === sequence,
+        'the learner’s place is stored',
+        READER_RESULT_BOUND_MS,
+      )
+
+      // Act
+      const first = await openAfterRestart(harness, studyId)
+      const presented = harness.historicalDebugPresentations.at(-1)
+      await first.reader.dispose()
+      await askAlso(harness, studyId, asked)
+      const second = await openAfterRestart(harness, studyId)
+      reader = second.reader
+
+      // Assert
+      assert.equal(first.view.nodeHistorySection?.position, position)
+      assert.equal(first.view.explanationHeld, true)
+      assert.equal(presented?.snapshot?.variables[0]?.value, 'dark')
+      assert.equal(
+        harness.documentTextOf(slotUri(harness)),
+        'const nextTheme = "dark";\n',
+      )
+      assert.equal(second.view.nodeHistorySection?.position, position)
+      assert.equal(second.view.explanationHeld, true)
+    } finally {
+      await reader?.dispose()
+      await harness.close()
+    }
+  })
 
 // Value: protects=the learner whose run printed nothing before the stop that is asked about: there is no moment to open at that hides the answer; fails_when=the replay opens at that stop, the source loses its column, or Play has nothing to start from; why_new=Cycle 0213; seam=the editor's API is the reader harness
 test('a script replay whose first event holds the answer opens in front of it, and Play goes there', async (context) => {

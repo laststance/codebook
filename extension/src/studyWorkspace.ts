@@ -11110,20 +11110,14 @@ export class StudyWorkspace {
           // A learner's Open replay that waited behind a move that failed presents the committed moment again, queued while the controller still serves requests.
           this.replayOpening.retryLearnerOpenAfterFailure()
         },
-        save: async (bundle) => {
+        save: async (bundle, isOwnOpening = false) => {
           // The first position save of a shown recording also carries the selection write that showing it started, so a settled playback has both on disk.
           await Promise.all([
             this.shownRecordingSelectionSaved,
             // A position save that was still queued must not write the playback file of a study that went to the Trash.
             this.isStudyLeavingLibrary(bundle.studyId)
               ? Promise.resolve()
-              : this.recordings!.savePreference({
-                  version: 1,
-                  workspaceKey: key,
-                  studyId: bundle.studyId,
-                  contextHash: bundle.contextHash,
-                  positionMs: bundle.projection.positionMs,
-                }),
+              : this.savePlaybackPlace(key, bundle, isOwnOpening),
           ])
         },
       })
@@ -12869,6 +12863,28 @@ export class StudyWorkspace {
         .then(() => this.publish())
         .catch((error) => this.report('citations', error))
     }, REPOSITORY_READER_DEBOUNCE_MS)
+  }
+
+  /**
+   * Stores where a browser recording stands. The place Codebook opened it at itself goes without the hash of its context, so that a later open tells it from one the learner went to ({@link ReplayOpening.loadPlayback}); every version reads both.
+   * Called by the playback controller's saves.
+   * @param workspaceKey - The workspace the preference belongs to.
+   * @param bundle - The shown moment.
+   * @param isOwnOpening - Whether the learner has not moved the recording since it opened.
+   * @example await this.savePlaybackPlace(key, bundle, false)
+   */
+  private savePlaybackPlace(
+    workspaceKey: string,
+    { studyId, contextHash, projection }: PlaybackBundle,
+    isOwnOpening: boolean,
+  ): Promise<void> {
+    return this.recordings!.savePreference({
+      version: 1,
+      workspaceKey,
+      studyId,
+      ...(isOwnOpening ? {} : { contextHash }),
+      positionMs: projection.positionMs,
+    })
   }
 
   /**

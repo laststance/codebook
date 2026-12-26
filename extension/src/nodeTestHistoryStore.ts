@@ -58,6 +58,7 @@ import {
   removeOtherExplainersFiles,
   writeExplainersFile,
 } from './replayFigures/explainersFile'
+import { hasQuestion, isBehindAnswer } from './replayFigures/heldExplanation'
 import { recordedStopsOf } from './replayFigures/recordedStops'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
 import {
@@ -1069,9 +1070,22 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /** Restores a saved event cursor only while that event remains in the verified workspace history. @example await store.readReaderPosition(studyId) */
   async readReaderPosition(studyId: string): Promise<number | undefined> {
-    const positionPath = join(this.path(studyId), READER_POSITION_FILE)
+    const position = await this.readPositionFile(studyId)
+    if (!position) return undefined
+    const history = await this.read(studyId)
+    if (!history.entries.some((entry) => entry.sequence === position.sequence))
+      throw new Error(
+        'Saved Node reader position is no longer present in the verified history.',
+      )
+    return position.sequence
+  }
+
+  /** Reads the file of a saved event cursor; `undefined` before one was saved. @throws When the file is damaged or belongs to another history. @example (await this.readPositionFile(studyId))?.updatedAt // => '2026-12-26T08:00:00.000Z' */
+  private async readPositionFile(
+    studyId: string,
+  ): Promise<NodeTestHistoryReaderPosition | undefined> {
     const bytes = await this.readPrivateFile(
-      positionPath,
+      join(this.path(studyId), READER_POSITION_FILE),
       NODE_TEST_READER_POSITION_LIMIT_BYTES,
     ).catch((error) => {
       if (error.code === 'ENOENT') return undefined
@@ -1083,12 +1097,26 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     )
     if (position.studyId !== studyId)
       throw new Error('Saved Node reader position belongs to another history.')
-    const history = await this.read(studyId)
-    if (!history.entries.some((entry) => entry.sequence === position.sequence))
-      throw new Error(
-        'Saved Node reader position is no longer present in the verified history.',
-      )
-    return position.sequence
+    return position
+  }
+
+  /**
+   * Says whether the saved event cursor was saved while an explanation was already there, which tells a place the learner went to from one Codebook chose itself ({@link isPlaceOfLearner}).
+   * Called by {@link ReplayOpening.openNodeHistory}'s read of an explanation that asks for a guess, and by {@link isReaderBehindAnswer}.
+   * @param studyId - The history.
+   * @param material - The explanation.
+   * @returns `false` too for a cursor that is absent or cannot be read.
+   * @example await store.isReaderPositionUnder(studyId, material) // => true once the learner moved the replay
+   */
+  async isReaderPositionUnder(
+    studyId: string,
+    { updatedAt }: Pick<Types['Material'], 'updatedAt'>,
+  ): Promise<boolean> {
+    const position = await this.readPositionFile(studyId).catch(() => undefined)
+    return (
+      position !== undefined &&
+      Date.parse(position.updatedAt) >= Date.parse(updatedAt)
+    )
   }
 
   /** Restores the learner's choice when the Node history reader opens a verified journal.
@@ -1614,8 +1642,10 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         expectedRevision,
         currentRevision,
       )
+    // Asked before the write, which removes the figures of the explanation it replaces.
+    const isPlaceKept = await this.isReaderBehindAnswer(studyId, current)
     // A lock another window keeps for the whole wait refuses the save, which then writes nothing.
-    return withHistoryPublicationTurn(
+    const material = await withHistoryPublicationTurn(
       this.path(studyId),
       () =>
         this.publishLearningMaterial(
@@ -1626,6 +1656,49 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         ),
       'refuse',
     )
+    if (isPlaceKept) await this.renewReaderPosition(studyId)
+    return material
+  }
+
+  /**
+   * Says whether the learner left the replay behind an answer of the explanation that a save replaces: Codebook never opens it there, so the place is theirs.
+   * Called by {@link writeLearningMaterial}, which then keeps the place newer than the explanation ({@link renewReaderPosition}).
+   * @param studyId - The history.
+   * @param current - The explanation in place; `undefined` before the first save.
+   * @returns `false` too when the place or the figures cannot be read, which never holds a save back.
+   * @example await this.isReaderBehindAnswer(studyId, current) // => true for a cursor at the stop a question reads
+   */
+  private async isReaderBehindAnswer(
+    studyId: string,
+    current: Types['Material'] | undefined,
+  ): Promise<boolean> {
+    if (!current || !(await this.isReaderPositionUnder(studyId, current)))
+      return false
+    try {
+      const saved = await this.readSavedExplainers(studyId, current.revision)
+      // The history is read for a question alone, so no other save waits for it.
+      if (!saved || !hasQuestion(saved.records)) return false
+      const [figures, sequence] = await Promise.all([
+        this.readFigures(studyId, current.revision),
+        this.readReaderPosition(studyId),
+      ])
+      return isBehindAnswer(figures, sequence)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Saves the event cursor once more as it is, so that it stays newer than an explanation saved after the learner went there ({@link isReaderPositionUnder}). It takes its turn among the reader's own saves, whose last one it keeps; a failure leaves the older time.
+   * Called by {@link writeLearningMaterial}.
+   * @param studyId - The history.
+   * @example await this.renewReaderPosition(studyId)
+   */
+  private async renewReaderPosition(studyId: string): Promise<void> {
+    await this.queuePositionWrite(studyId, async () => {
+      const position = await this.readPositionFile(studyId)
+      if (position) await this.writePositionFile(studyId, position.sequence)
+    }).catch(() => undefined)
   }
 
   /**
@@ -1727,52 +1800,73 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       entries: readonly Pick<Types['Entry'], 'sequence'>[]
     },
   ): Promise<void> {
+    return this.queuePositionWrite(studyId, async () => {
+      let history: {
+        header: Pick<Types['Header'], 'studyId'>
+        entries: readonly Pick<Types['Entry'], 'sequence'>[]
+      }
+      try {
+        history =
+          verified?.header.studyId === studyId
+            ? verified
+            : await this.read(studyId)
+      } catch (error) {
+        // A vanished removable folder answers the study-id refusal instead of leaking a host storage path.
+        if (systemErrorCode(error) === 'ENOENT')
+          throw new Error('No Node history has this study id.')
+        throw error
+      }
+      if (!history.entries.some((entry) => entry.sequence === sequence))
+        throw new Error(
+          'The selected Node reader position is unavailable in verified history.',
+        )
+      await this.writePositionFile(studyId, sequence)
+    })
+  }
+
+  /** Writes the file of an event cursor with the present time; called in its turn by {@link saveReaderPosition} and {@link renewReaderPosition}. @example await this.writePositionFile(studyId, 12) */
+  private async writePositionFile(
+    studyId: string,
+    sequence: number,
+  ): Promise<void> {
+    const position: NodeTestHistoryReaderPosition =
+      nodeTestHistoryReaderPositionSchema.parse({
+        version: NODE_TEST_READER_POSITION_VERSION,
+        studyId,
+        sequence,
+        updatedAt: new Date().toISOString(),
+      })
+    try {
+      await atomicPrivateWrite(
+        join(this.path(studyId), READER_POSITION_FILE),
+        position,
+        NODE_TEST_READER_POSITION_LIMIT_BYTES,
+      )
+    } catch (error) {
+      // A write whose history folder was removed meanwhile (finished or still removing its files) answers the study-id refusal, never the raw rename failure.
+      if (systemErrorCode(error) === 'ENOENT')
+        throw new Error('No Node history has this study id.')
+      throw error
+    }
+  }
+
+  /**
+   * Runs a write of a history's event cursor after the earlier ones of this window ended, however they ended; called by {@link saveReaderPosition} and {@link renewReaderPosition}.
+   * @param studyId - The history.
+   * @param write - The write, started in its turn.
+   * @returns What the write returns.
+   * @throws For a history that is being removed, and what the write throws.
+   * @example await this.queuePositionWrite(studyId, () => this.writePositionFile(studyId, 12))
+   */
+  private queuePositionWrite(
+    studyId: string,
+    write: () => Promise<void>,
+  ): Promise<void> {
     // A history being removed takes no position: the write would race its rename.
     if (this.removing.has(studyId))
       return Promise.reject(new Error('No Node history has this study id.'))
     const previous = this.readerPositionWrites.get(studyId) ?? Promise.resolve()
-    const operation = previous
-      .catch(() => undefined)
-      .then(async () => {
-        let history: {
-          header: Pick<Types['Header'], 'studyId'>
-          entries: readonly Pick<Types['Entry'], 'sequence'>[]
-        }
-        try {
-          history =
-            verified?.header.studyId === studyId
-              ? verified
-              : await this.read(studyId)
-        } catch (error) {
-          // A vanished removable folder answers the study-id refusal instead of leaking a host storage path.
-          if (systemErrorCode(error) === 'ENOENT')
-            throw new Error('No Node history has this study id.')
-          throw error
-        }
-        if (!history.entries.some((entry) => entry.sequence === sequence))
-          throw new Error(
-            'The selected Node reader position is unavailable in verified history.',
-          )
-        const position: NodeTestHistoryReaderPosition =
-          nodeTestHistoryReaderPositionSchema.parse({
-            version: NODE_TEST_READER_POSITION_VERSION,
-            studyId,
-            sequence,
-            updatedAt: new Date().toISOString(),
-          })
-        try {
-          await atomicPrivateWrite(
-            join(this.path(studyId), READER_POSITION_FILE),
-            position,
-            NODE_TEST_READER_POSITION_LIMIT_BYTES,
-          )
-        } catch (error) {
-          // A write whose history folder was removed meanwhile (finished or still removing its files) answers the study-id refusal, never the raw rename failure.
-          if (systemErrorCode(error) === 'ENOENT')
-            throw new Error('No Node history has this study id.')
-          throw error
-        }
-      })
+    const operation = previous.catch(() => undefined).then(write)
     this.readerPositionWrites.set(studyId, operation)
     return operation.finally(() => {
       if (this.readerPositionWrites.get(studyId) === operation)
