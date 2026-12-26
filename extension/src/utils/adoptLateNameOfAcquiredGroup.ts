@@ -1,5 +1,5 @@
 /**
- * Moves a retained native focus onto the group the editor names late for an acquired navigation target, once, when the receipt took the target under the editor's stale name of another group; called by {@link RepositoryReader.retainNativeFocus} on every native notification after its focus is established (Cycle 0046 row 660).
+ * Moves a retained native focus onto the group the editor names late for an acquired navigation target, once, when the receipt took the target under the editor's stale name of another group; called by {@link NativeFocusReceipt} on every native notification after its focus is established (Cycle 0046 row 660).
  * Cursor goes on naming its chat part's group after the first group's focus beside it, until its tab model is rebuilt (Cursor 3.23.12 `workbench.desktop.main.js` 17269:31013): a receipt that accepted the target under that stale name sees the target's own group named later, which is no newer input of the learner's. Only that one change is followed: the text editor must be the same, both of the target's matchers must still hold, and the target must no longer hold through the stale name.
  * @param retained - The focus the navigation retains, recorded as a serialized editor and group; undefined while the target is not established yet.
  * @param current - The focus the editor reports now, recorded the same way.

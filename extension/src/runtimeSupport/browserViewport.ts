@@ -166,6 +166,65 @@ function isFocusEditorOnBreakOn(): boolean {
   )
 }
 
+/** A message of a renderer's document: the document's epoch, the message's kind, and the fields the kinds have, unchecked until {@link BrowserViewport} takes the message in by its kind. */
+type RendererMessage = {
+  epoch: string
+  type: unknown
+  requestId?: unknown
+  visibility?: unknown
+  id?: unknown
+  stage?: unknown
+  hasArea?: unknown
+}
+
+/** How far a required frame came in a renderer's document, as {@link BrowserViewport} records it. */
+type FrameStageMessage = RendererMessage & {
+  id: number
+  stage: string
+  visibility: 'visible' | 'hidden'
+  hasArea: boolean
+}
+
+/** The stages a renderer reports for a required frame. */
+const FRAME_STAGES: readonly unknown[] = [
+  'received',
+  'decoded',
+  'decode-failed',
+  'paint-queued',
+  'first-frame',
+]
+
+/** Says whether a webview message comes from a renderer's document: it names an epoch, a random UUID, and a kind. @example isRendererMessage({ type: 'ready' }) // => false without an epoch */
+function isRendererMessage(message: unknown): message is RendererMessage {
+  return (
+    typeof message === 'object' &&
+    message !== null &&
+    'epoch' in message &&
+    typeof message.epoch === 'string' &&
+    /^[\da-f-]{36}$/.test(message.epoch) &&
+    'type' in message
+  )
+}
+
+/** Says whether a renderer's field is a document's visibility state. @example isDocumentVisibility('prerender') // => false */
+function isDocumentVisibility(value: unknown): value is 'visible' | 'hidden' {
+  return value === 'visible' || value === 'hidden'
+}
+
+/** Says whether a renderer's message names a known stage of a frame with everything the record of it holds. @example namesFrameStage({ type: 'frame-stage', epoch, id: 1.5 }) // => false */
+function namesFrameStage(
+  message: RendererMessage,
+): message is FrameStageMessage {
+  return (
+    typeof message.id === 'number' &&
+    Number.isSafeInteger(message.id) &&
+    typeof message.stage === 'string' &&
+    FRAME_STAGES.includes(message.stage) &&
+    isDocumentVisibility(message.visibility) &&
+    typeof message.hasArea === 'boolean'
+  )
+}
+
 /** Displays actual selected-page pixels for {@link HostBrowser}; it cannot select targets or resume the debugger. @example await viewport.attach(cdp, signal) */
 export class BrowserViewport {
   private panel: vscode.WebviewPanel
@@ -268,96 +327,93 @@ export class BrowserViewport {
           !this.rendererAttached
         )
           return
-        if (
-          !message ||
-          typeof message !== 'object' ||
-          !('epoch' in message) ||
-          typeof message.epoch !== 'string' ||
-          !/^[\da-f-]{36}$/.test(message.epoch) ||
-          !('type' in message)
-        )
-          return
-        if (message.type === 'ready') {
-          // Startup announces a renderer; only the current request can prove reveal readiness.
-          if (!('requestId' in message)) {
-            this.requestReadiness()
-            return
-          }
-          if (
-            !this.panel.visible ||
-            message.requestId !== this.readinessRequest ||
-            message.epoch === this.epoch
-          )
-            return
-          this.epoch = message.epoch
-          this.wakeGapWaits()
-          this.delivery.begin(message.epoch)
-          this.setRendererVisibility(
-            !('visibility' in message) || message.visibility !== 'hidden',
-          )
-          this.record('viewport.ready', { epoch: this.epoch })
-          // A renderer that started after the pane state was set shows it before any frame.
-          this.postExtensionPane()
-          const latest = this.pinnedPause ?? this.latestLive
-          if (latest && !this.placement) this.offerLiveOrRestored(latest)
-        } else if (
-          message.type === 'visibility' &&
-          message.epoch === this.epoch &&
-          'visibility' in message &&
-          (message.visibility === 'visible' || message.visibility === 'hidden')
-        ) {
-          // Native panel visibility does not describe macOS occlusion of the inner document.
-          this.setRendererVisibility(message.visibility === 'visible')
-        } else if (
-          message.type === 'frame-stage' &&
-          message.epoch === this.epoch &&
-          'id' in message &&
-          typeof message.id === 'number' &&
-          Number.isSafeInteger(message.id) &&
-          'stage' in message &&
-          typeof message.stage === 'string' &&
-          [
-            'received',
-            'decoded',
-            'decode-failed',
-            'paint-queued',
-            'first-frame',
-          ].includes(message.stage) &&
-          'visibility' in message &&
-          (message.visibility === 'visible' ||
-            message.visibility === 'hidden') &&
-          'hasArea' in message &&
-          typeof message.hasArea === 'boolean'
-        ) {
-          // Required-frame stages are private diagnostics only; they never authorize a painted receipt.
-          this.record('viewport.frame-stage', {
-            id: message.id,
-            stage: message.stage,
-            visibility: message.visibility,
-            hasArea: message.hasArea,
-          })
-        }
-        // A hidden recording document cannot have painted; its receipts are refused so only visible pixels confirm history. Live capture keeps wall-clock ACKs.
-        else if (
-          message.type === 'painted' &&
-          'id' in message &&
-          typeof message.id === 'number' &&
-          (this.mode !== 'recording' || this.rendererVisible)
-        )
-          this.delivery.acknowledge(message.epoch, message.id)
-        else if (
-          message.type === 'missing-painted' &&
-          'id' in message &&
-          typeof message.id === 'string' &&
-          this.mode === 'recording' &&
-          this.rendererVisible &&
-          message.epoch === this.epoch
-        ) {
-          this.missingReceipt = { epoch: message.epoch, id: message.id }
-          this.wakeGapWaits()
-        }
+        if (isRendererMessage(message)) this.receiveRendererMessage(message)
       }),
     )
+  }
+
+  /** Takes in one message of the current renderer by its kind; every other kind is left alone. Called by the listener of {@link bindPanel}. @example this.receiveRendererMessage({ type: 'visibility', epoch: this.epoch, visibility: 'hidden' }) */
+  private receiveRendererMessage(message: RendererMessage): void {
+    switch (message.type) {
+      case 'ready':
+        this.receiveReady(message)
+        break
+      case 'visibility':
+        this.receiveVisibility(message)
+        break
+      case 'frame-stage':
+        this.receiveFrameStage(message)
+        break
+      case 'painted':
+        this.receivePaint(message)
+        break
+      case 'missing-painted':
+        this.receiveMissingPaint(message)
+        break
+    }
+  }
+
+  /** Starts delivering to a renderer whose document answered the current readiness request, or asks one that only announced itself. @example this.receiveReady({ type: 'ready', epoch, requestId: this.readinessRequest }) */
+  private receiveReady(message: RendererMessage): void {
+    // Startup announces a renderer; only the current request can prove reveal readiness.
+    if (!('requestId' in message)) {
+      this.requestReadiness()
+      return
+    }
+    if (
+      !this.panel.visible ||
+      message.requestId !== this.readinessRequest ||
+      message.epoch === this.epoch
+    )
+      return
+    this.epoch = message.epoch
+    this.wakeGapWaits()
+    this.delivery.begin(message.epoch)
+    this.setRendererVisibility(message.visibility !== 'hidden')
+    this.record('viewport.ready', { epoch: this.epoch })
+    // A renderer that started after the pane state was set shows it before any frame.
+    this.postExtensionPane()
+    const latest = this.pinnedPause ?? this.latestLive
+    if (latest && !this.placement) this.offerLiveOrRestored(latest)
+  }
+
+  /** Follows the visibility the current document reports of itself: native panel visibility does not describe macOS occlusion of the inner document. @example this.receiveVisibility({ type: 'visibility', epoch, visibility: 'visible' }) */
+  private receiveVisibility({ epoch, visibility }: RendererMessage): void {
+    if (epoch === this.epoch && isDocumentVisibility(visibility))
+      this.setRendererVisibility(visibility === 'visible')
+  }
+
+  /** Records how far a required frame came in the current document: a private diagnostic only, which never authorizes a painted receipt. @example this.receiveFrameStage({ type: 'frame-stage', epoch, id: 3, stage: 'decoded', visibility: 'visible', hasArea: true }) */
+  private receiveFrameStage(message: RendererMessage): void {
+    if (message.epoch !== this.epoch || !namesFrameStage(message)) return
+    this.record('viewport.frame-stage', {
+      id: message.id,
+      stage: message.stage,
+      visibility: message.visibility,
+      hasArea: message.hasArea,
+    })
+  }
+
+  /** Acknowledges a painted frame. A hidden recording document cannot have painted; its receipts are refused so only visible pixels confirm history. Live capture keeps wall-clock ACKs. @example this.receivePaint({ type: 'painted', epoch, id: 3 }) */
+  private receivePaint({ epoch, id }: RendererMessage): void {
+    if (
+      typeof id === 'number' &&
+      (this.mode !== 'recording' || this.rendererVisible)
+    )
+      this.delivery.acknowledge(epoch, id)
+  }
+
+  /** Takes the receipt of a gap that the visible recording document painted, and wakes the wait for it. @example this.receiveMissingPaint({ type: 'missing-painted', epoch, id: 'gap-2' }) */
+  private receiveMissingPaint({ epoch, id }: RendererMessage): void {
+    if (
+      typeof id !== 'string' ||
+      this.mode !== 'recording' ||
+      !this.rendererVisible ||
+      epoch !== this.epoch
+    )
+      return
+    this.missingReceipt = { epoch, id }
+    this.wakeGapWaits()
   }
 
   /**

@@ -689,33 +689,41 @@ function installSecretFrameObserver(
       crossOrigin.clearSinceMs = now
     }
   }
-  // Reads the page and records what it shows. A full read takes the rendered text as well; a read that skips it can open an unsafe time but never ends one.
-  const readPage = (): void => {
-    // The armed control is read first: it may hold a value no check has read yet. The walk of the roots tells whether one is new.
-    const seenBeforePaints = paintReason()
-    const full = fullCheckOwed || unrenderedCopyHeld
-    const seenByFullCheckOnly = full
-      ? textCopyReason(watchedValues())
-      : undefined
-    const now = Date.now()
-    // What the check before each paint reads was last seen safe at the last check of either kind, so its unsafe time starts there: a paint that showed it since is inside, also when a page callback ran after this observer's or the page was too busy to run the next check within the margin.
-    if (seenBeforePaints !== undefined)
-      openUnsafe(seenBeforePaints, state.paintClearSinceMs)
+  // Notes what the check before each paint read. It was last seen safe at the last check of either kind, so its unsafe time starts there: a paint that showed it since is inside, also when a page callback ran after this observer's or the page was too busy to run the next check within the margin.
+  const notePaintReading = (
+    reason: SecretFrameFailureReason | undefined,
+    now: number,
+  ): void => {
+    if (reason !== undefined) openUnsafe(reason, state.paintClearSinceMs)
     else state.paintClearSinceMs = now
+  }
+  // Takes the rendered text as well, and reads every root and every value the page has now, so it alone can end an unsafe time. `seenBeforePaints` is what the check before each paint read just before it.
+  const readWholePage = (
+    seenBeforePaints: SecretFrameFailureReason | undefined,
+  ): void => {
+    const seenByFullCheckOnly = textCopyReason(watchedValues())
+    const now = Date.now()
+    notePaintReading(seenBeforePaints, now)
     // What only a full check reads may have been drawn at any time since the last full check that saw the page safe, with no mutation this observer was told of: the unsafe time reaches back to that check, as a cross-origin interval's does, also when another reason opened it later or is found beside it.
     if (seenByFullCheckOnly !== undefined)
       openUnsafe(seenByFullCheckOnly, state.clearSinceMs)
-    if (
-      full &&
-      seenBeforePaints === undefined &&
-      seenByFullCheckOnly === undefined
-    ) {
+    else if (seenBeforePaints === undefined) {
       closeUnsafe(now)
       state.clearSinceMs = now
     }
-    checkCrossOrigin(full)
-    // Every root and every value the page has now was read.
-    if (full) fullCheckOwed = false
+    checkCrossOrigin(true)
+    fullCheckOwed = false
+  }
+  // Reads the page and records what it shows. A read that skips the rendered text can open an unsafe time but never ends one.
+  const readPage = (): void => {
+    // The armed control is read first: it may hold a value no check has read yet. The walk of the roots tells whether one is new.
+    const seenBeforePaints = paintReason()
+    if (fullCheckOwed || unrenderedCopyHeld) {
+      readWholePage(seenBeforePaints)
+      return
+    }
+    notePaintReading(seenBeforePaints, Date.now())
+    checkCrossOrigin(false)
   }
   // One check of the page. `requestedFull` asks for a full read; a check before a paint is a full one only while one is owed or text holds a watched value off the screen.
   // An error of the page that ends a read early leaves that moment unread. Nothing then vouches for the time since the last full check that saw the page safe, so that time is unsafe, as when a verification gets no answer.

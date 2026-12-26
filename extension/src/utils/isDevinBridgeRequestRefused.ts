@@ -6,7 +6,7 @@ import {
 } from '../constants'
 
 /**
- * Says whether the server must refuse a request because it comes from the Devin Desktop bridge while this window's AI chat mark is off; called by {@link startServer} right before it dispatches a request.
+ * Says whether the server must refuse a request because it comes from the Devin Desktop bridge while this window's AI chat mark is off; called by {@link McpRequests} right before it dispatches a request.
  * @param headers - The request's headers.
  * @param isDevinChatEnabled - Tells whether this window's mark is on; absent for a server that never gates (Cursor's window, tests).
  * @param method - The request's HTTP method; a `DELETE` only ends the bridge's own session, so it is never refused and a bridge the mark left behind can clean up.

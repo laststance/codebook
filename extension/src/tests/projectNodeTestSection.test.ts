@@ -425,3 +425,47 @@ test('an interrupted or partial capture shows its reason in test replay words an
   assert.equal(complete.captureReason, undefined)
   assert.equal(withoutReason.captureReason, undefined)
 })
+
+// protects=the learner who reads why a test does what it does and has to know first that it failed, or that its recording is not whole; fails_when=such a status stands below the steps like the one of a passed test, also when the capture stored no reason.
+for (const { name, status, exitCode, isFirst } of [
+  { name: 'a passed test', status: 'complete', exitCode: 0, isFirst: false },
+  { name: 'a failed test', status: 'complete', exitCode: 1, isFirst: true },
+  {
+    name: 'an interrupted capture without a stored reason',
+    status: 'interrupted',
+    exitCode: 0,
+    isFirst: true,
+  },
+  { name: 'a partial capture', status: 'partial', exitCode: 0, isFirst: true },
+] as const)
+  test(`the status of ${name} is told ${isFirst ? 'before the explanation' : 'below the steps'}`, () => {
+    // Arrange
+    const ended = entries.map((entry) =>
+      entry.type === 'result' ? { ...entry, exitCode } : entry,
+    )
+
+    // Act
+    const section = projectNodeTestSection({
+      history: { entries: ended, status },
+      selectedStopVerified: false,
+      applicationClosed: false,
+    })
+
+    // Assert
+    assert.equal(section.isStatusFirst ?? false, isFirst)
+  })
+
+test('a test replay that ended without a result tells its status before the explanation', () => {
+  // Act
+  const section = projectNodeTestSection({
+    history: {
+      entries: entries.filter((entry) => entry.type !== 'result'),
+      status: 'complete',
+    },
+    selectedStopVerified: false,
+    applicationClosed: false,
+  })
+
+  // Assert
+  assert.equal(section.isStatusFirst, true)
+})

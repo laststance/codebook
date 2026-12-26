@@ -9,6 +9,7 @@ import {
   describeNodeTestResult,
   type NodeTestVerdict,
 } from './describeNodeTestResult'
+import { nodeTestResultKind } from './nodeTestResultKind'
 import { ownTimeoutText } from './ownTimeoutFact'
 import { projectNodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
@@ -20,6 +21,8 @@ import { wordNodeCaptureReason } from './wordNodeCaptureReason'
  */
 export type NodeTestSectionView = {
   status: string
+  /** The status is told before the explanation: the run did not end well, or its capture is not whole. Absent for a passed run captured whole, whose status stands below the steps. */
+  isStatusFirst?: true
   /** The selected event's locator (`Stop <n> of <m> · <t> s`, `Output · <t> s`, `Result · <verdict> · <t> s`), absent before a selection. */
   position?: string
   /** That the selected stop counts by its timing, so the learner does not read it as called by the test; absent for every other event and replay. */
@@ -105,6 +108,7 @@ export function projectNodeTestSection(
   const marks = timeline ? { timeline } : {}
   return {
     status: sectionStatus(history, stops, verdict, learning),
+    ...statusPlace(hasPassed(history)),
     ...captureReasonLine(history),
     ...(ownTimeout && { timeoutNote: ownTimeoutText(ownTimeout) }),
     ...(selected
@@ -215,6 +219,30 @@ function historyVerdict(
 ): NodeTestVerdict {
   const result = history.entries.find((entry) => entry.type === 'result')
   return describeNodeTestResult(result?.type === 'result' ? result : undefined)
+}
+
+/**
+ * Places a replay's status: before the explanation when the run did not end well or its capture is not whole, else below the steps; shared by the sections of the three kinds of replay ({@link projectServerSection}, {@link projectExtensionReplayViews}).
+ * @param isWell - Whether the run ended well and was captured whole.
+ * @returns The section's flag, or nothing for a status that waits below.
+ * @example statusPlace(false) // => { isStatusFirst: true }
+ */
+export function statusPlace(
+  isWell: boolean,
+): Pick<NodeTestSectionView, 'isStatusFirst'> {
+  return isWell ? {} : { isStatusFirst: true }
+}
+
+/** Says whether a test replay was captured whole and its recorded result is a pass; read by {@link projectNodeTestSection}. @example hasPassed(history) // => false for exit code 1, without a result and for an interrupted capture */
+function hasPassed(
+  history: Pick<NodeTestHistoryIndex, 'entries' | 'status'>,
+): boolean {
+  if (history.status !== 'complete') return false
+  const result = history.entries.find((entry) => entry.type === 'result')
+  return (
+    nodeTestResultKind(result?.type === 'result' ? result : undefined) ===
+    'passed'
+  )
 }
 
 /**

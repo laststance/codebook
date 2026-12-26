@@ -954,21 +954,34 @@ export function findSecretSiblingIndexes(
   })
   entries.forEach((entry, position) => {
     if (namesASecret && entry.name === 'value') masked.add(position)
-    // A flat header array lists the name at one even index and its value at the next.
-    const next = entries[position + 1]
-    const headerName = unquotePreviewString(entry.value)
-    if (
-      next !== undefined &&
-      headerName !== undefined &&
-      // A header name sits at an even position of the flat list.
-      position % 2 === 0 &&
-      entry.name === String(position) &&
-      next.name === String(position + 1) &&
-      isCredentialHeaderName(headerName)
-    )
+    if (isCredentialNameInFlatHeaders(entries, position))
       masked.add(position + 1)
   })
   return masked
+}
+
+/**
+ * Says whether a flat header array (`['Cookie', 'sid=…']`) names a credential header at a position, so that the element after it holds the credential; called by {@link findSecretSiblingIndexes} for each element.
+ * @param entries - The siblings in order.
+ * @param position - The position of the element that may hold the name.
+ * @returns `true` for a credential header's name at an even index that an element follows.
+ * @example isCredentialNameInFlatHeaders([{ name: '0', value: "'Cookie'" }, { name: '1', value: "'sid=abc'" }], 0) // => true
+ */
+function isCredentialNameInFlatHeaders(
+  entries: readonly SiblingEntry[],
+  position: number,
+): boolean {
+  const entry = entries[position],
+    next = entries[position + 1]
+  // A flat header array lists the name at one even index and its value at the next.
+  if (
+    position % 2 !== 0 ||
+    entry?.name !== String(position) ||
+    next?.name !== String(position + 1)
+  )
+    return false
+  const headerName = unquotePreviewString(entry.value)
+  return headerName !== undefined && isCredentialHeaderName(headerName)
 }
 
 /**

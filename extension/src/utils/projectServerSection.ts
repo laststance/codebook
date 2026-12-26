@@ -7,12 +7,14 @@ import {
   describeServerStudyStatus,
   NODE_SERVER_REPLAY_TEXT,
 } from './describeNodeServerReplay'
+import { endedWell } from './endedWell'
 import { labelLearningStepActions } from './labelLearningStepActions'
 import { nodeRunReplayWords } from './nodeRunReplayWords'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeLearningSummaryProjection } from './projectNodeLearningSummary'
 import {
   momentSteps,
+  statusPlace,
   stopMoves,
   type NodeTestSectionView,
 } from './projectNodeTestSection'
@@ -52,6 +54,7 @@ export function projectServerSection(
   const answer = describeServerAnswers(model)
   return {
     status: statusLine(input, stops, answer),
+    ...statusPlace(endedWell(model)),
     ...captureReasonLine(model.status, replay.captureReasons),
     ...(model.libraryLine === undefined
       ? {}

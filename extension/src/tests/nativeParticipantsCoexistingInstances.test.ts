@@ -190,7 +190,7 @@ test('an identical original with other generated code is judged again in the new
   const stop = harness.run['stops'][0]!
   const bound = { line: 7, column: 3 }
   const judgeIn = (scriptId: string) =>
-    harness.run['acceptsByBreakLocations'](stop, bound, {
+    harness.run['stopBinding'].acceptsByBreakLocations(stop, bound, {
       scriptId,
       lineNumber: 7,
       columnNumber: 2,

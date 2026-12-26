@@ -1,7 +1,7 @@
 import { LEARNER_SELECTION_KINDS } from '../constants'
 
 /**
- * Says whether a selection change is the learner's own in the active text editor: made with the keyboard or the mouse, in the same document and column as that editor; asked by {@link RepositoryReader.retainNativeFocus} on every selection event while a navigation's focus is retained, where such a selection always retires the navigation, also when it happens to match the requested range.
+ * Says whether a selection change is the learner's own in the active text editor: made with the keyboard or the mouse, in the same document and column as that editor; asked by {@link NativeFocusReceipt} on every selection event while a navigation's focus is retained, where such a selection always retires the navigation, also when it happens to match the requested range.
  * @param change - The editor's selection change, `undefined` for another notification.
  * @param activeEditor - The active text editor, `undefined` when none is active.
  * @returns

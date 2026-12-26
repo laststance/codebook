@@ -1,4 +1,5 @@
 import type {
+  ConfiguredDescriptor,
   ConfiguredObservation,
   ConfiguredStudy,
 } from '../configuredStudySchemas'
@@ -198,42 +199,361 @@ function assertFormatOfDeclaration(
     throw new Error('Only a study of format 29 keeps a devServer.')
 }
 
+/**
+ * Refuses a study whose configuration version does not belong to its format; called by {@link validateConfiguredStudyEvidence}.
+ * A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
+ * Formats 28 to 32 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 hold version 3 only.
+ * @param study - The saved study.
+ * @throws When no Codebook wrote this format for this configuration.
+ * @example assertFormatOfConfiguration({ ...study, version: 7 }) // throws for a version 1 configuration
+ */
+function assertFormatOfConfiguration(
+  study: Omit<ConfiguredStudy, 'captures'>,
+): void {
+  const { configuration } = study
+  const baseFormat = baseStudyFormatOf(study)
+  const isWrittenForConfiguration =
+    configuration.version === OPERATIONS_CONFIG_VERSION
+      ? isReadableStudyFormatOfConfiguration(baseFormat, configuration)
+      : !isOperationsStudyFormat(study.version) &&
+        (baseFormat === RECORDED_LOCATION_STUDY_VERSION ||
+          study.version === legacyStudyFormatOfConfiguration(configuration))
+  if (!isWrittenForConfiguration)
+    throw new Error('Configured archive and intent versions disagree.')
+}
+
+/**
+ * Refuses library facts without the library declaration they describe, and the other way round; called by {@link validateConfiguredStudyEvidence}.
+ * Library facts exist exactly in a format 16, 17 or 18 study, whose configuration declares the library. Format 21 (a press) keeps them exactly when the format of its configuration without the press does.
+ * @param study - The saved study.
+ * @throws When the facts and the format disagree, or the facts name another library folder.
+ * @example assertLibraryFacts({ ...study, library: undefined }) // throws 'Configured library facts and study format disagree.' for a format 16 study
+ */
+function assertLibraryFacts(study: Omit<ConfiguredStudy, 'captures'>): void {
+  const { configuration, library } = study
+  if (
+    studyHoldsLibraryFacts(studyRulesVersionOf(study), configuration) !==
+    (library !== undefined)
+  )
+    throw new Error('Configured library facts and study format disagree.')
+  if (
+    library !== undefined &&
+    configuration.version === OPERATIONS_CONFIG_VERSION &&
+    configuration.library?.packageRoot !== library.packageRoot
+  )
+    throw new Error('Configured library facts name another library folder.')
+}
+
+/**
+ * The debugger sessions of a study while its pauses are read in order: each session belongs to one participant, and its pauses count upwards.
+ * Created by {@link assertObservations} for one study.
+ * @example new PauseSessions().accept(study.observations[0], undefined) // the first pause is always in order
+ */
+class PauseSessions {
+  private readonly owners = new Map<string, string>()
+  private readonly sessionOfParticipant = new Map<string, string>()
+  private readonly generations = new Map<string, number>()
+
+  /**
+   * Takes the next pause of the study.
+   * @param observation - The pause.
+   * @param previous - The pause before it, of any participant.
+   * @throws When it lies before an earlier one, or its participant or session changed.
+   * @example sessions.accept(observation, observation) // throws 'Configured observations changed their ordered pause identities.'
+   */
+  accept(
+    { participant, elapsedMs, pause }: ConfiguredObservation,
+    previous: ConfiguredObservation | undefined,
+  ): void {
+    const { sessionId, generation } = pause
+    if (
+      (previous && previous.elapsedMs > elapsedMs) ||
+      (this.generations.get(sessionId) ?? 0) >= generation
+    )
+      throw new Error(
+        'Configured observations changed their ordered pause identities.',
+      )
+    // A session or a participant seen for the first time takes the other as its own.
+    const owner = this.owners.get(sessionId) ?? participant,
+      ownSession = this.sessionOfParticipant.get(participant) ?? sessionId
+    if (owner !== participant || ownSession !== sessionId)
+      throw new Error(
+        'Configured participant changed its owned debugger session.',
+      )
+    this.owners.set(sessionId, participant)
+    this.sessionOfParticipant.set(participant, sessionId)
+    this.generations.set(sessionId, generation)
+  }
+}
+
+/**
+ * Refuses an observation that is not one of this run's own article and pause; called by {@link assertObservations}.
+ * @param study - The saved study.
+ * @param descriptor - Its bound article.
+ * @param observation - The observation.
+ * @throws When its learning item, its id or its address differ from what the run gave it.
+ * @example assertObservationIdentity(study, descriptor, { ...observation, itemId: 'other' }) // throws 'Configured observation identity changed.'
+ */
+function assertObservationIdentity(
+  study: Omit<ConfiguredStudy, 'captures'>,
+  descriptor: ConfiguredDescriptor,
+  observation: ConfiguredObservation,
+): void {
+  const { id, itemId, pause, snapshotUri } = observation
+  if (
+    itemId !== descriptor.itemId ||
+    id !== `${pause.sessionId}:${pause.generation}` ||
+    snapshotUri !==
+      `codebook://${study.instanceId}/runs/${study.runId}/snapshots/${encodeURIComponent(id)}`
+  )
+    throw new Error('Configured observation identity changed.')
+}
+
+/**
+ * Gives the copied source a pause stands in, once the pause's own text and place are of it; called by {@link assertObservations}.
+ * @param descriptor - The study's bound article.
+ * @param observation - The pause.
+ * @param stop - The declared stop it answers.
+ * @returns The copied source of the stop's path.
+ * @throws When the source is not copied, its text or hash differ, or the place is none the stop may have.
+ * @example sealedSourceOf(descriptor, observation, stop).path // => 'src/theme.ts'
+ */
+function sealedSourceOf(
+  descriptor: ConfiguredDescriptor,
+  observation: ConfiguredObservation,
+  stop: ReturnType<typeof configuredStops>[number],
+): ConfiguredDescriptor['sources'][number] {
+  const source = descriptor.sources.find(
+    ({ path }) => path === stop.source.path,
+  )
+  const pausedLine =
+    source?.text.split(/\r\n|\r|\n/)[observation.source.line - 1]
+  if (
+    !source ||
+    observation.source.text !== source.text ||
+    observation.source.hash !== source.hash ||
+    // The debugger chooses the position: another column of the declared line, or a later line within the stop's citation. A position other than the declared one is kept only when the saved native top frame confirms it, which the debugger check requires.
+    !isSavedSourceAtStop(
+      observation.source,
+      Boolean(observation.debugger),
+      stop.source,
+      descriptor.anchors[stop.anchorIndex],
+    ) ||
+    // A moved position must still be a place of the cited text, as a declared one must: a column past its line's end names nothing.
+    pausedLine === undefined ||
+    observation.source.column > pausedLine.length + 1
+  )
+    throw new Error(
+      'Configured observation source differs from its sealed definition.',
+    )
+  return source
+}
+
+/**
+ * Refuses a saved debugger state that was not taken at the pause it is saved with; called by {@link assertObservations}.
+ * @param observation - The pause.
+ * @param source - The copied source it stands in ({@link sealedSourceOf}).
+ * @throws When the top frame names another source or place, or a frame's source text and hash disagree.
+ * @example assertDebuggerAtPause({ ...observation, debugger: { ...state, frames: [] } }, source) // throws 'Historical debugger differs from its verified source stop.'
+ */
+function assertDebuggerAtPause(
+  observation: ConfiguredObservation,
+  source: ConfiguredDescriptor['sources'][number],
+): void {
+  if (!observation.debugger) return
+  const { frames } = observation.debugger
+  const top = frames[0]
+  if (
+    !top?.source ||
+    top.source.text !== source.text ||
+    top.source.hash !== source.hash ||
+    top.source.name !== source.path ||
+    top.line !== observation.source.line ||
+    top.column !== observation.source.column
+  )
+    throw new Error(
+      'Historical debugger differs from its verified source stop.',
+    )
+  for (const frame of frames)
+    if (frame.source && sha256(frame.source.text) !== frame.source.hash)
+      throw new Error('Historical debugger source hash changed.')
+}
+
+/**
+ * Finds the observation whose pause the run's operation continued last; called by {@link assertObservations} and {@link assertOperationReceipts}.
+ * @param study - The saved study.
+ * @returns Its position; -1 when nothing was continued, or no observation has that pause.
+ * @example continuedObservationIndexOf({ ...study, operation: undefined }) // => -1
+ */
+function continuedObservationIndexOf(
+  study: Omit<ConfiguredStudy, 'captures'>,
+): number {
+  const continuedPause = JSON.stringify(study.operation?.continuedPause)
+  return study.observations.findIndex(
+    (observation) => JSON.stringify(observation.pause) === continuedPause,
+  )
+}
+
+/**
+ * Refuses observations that are not the declared stops of this run, in the order it paused, each with its own source, debugger state, values and explanations; called by {@link validateConfiguredStudyEvidence}.
+ * @param study - The saved study.
+ * @param descriptor - Its bound article.
+ * @param stops - The declared stops as {@link configuredStops} gives them.
+ * @throws At the first observation that differs from its stop or from what the run could have captured.
+ * @example assertObservations(study, descriptor, configuredStops(study.configuration))
+ */
+function assertObservations(
+  study: Omit<ConfiguredStudy, 'captures'>,
+  descriptor: ConfiguredDescriptor,
+  stops: ReturnType<typeof configuredStops>,
+): void {
+  const continuedIndex = continuedObservationIndexOf(study)
+  const sessions = new PauseSessions(),
+    seenInterpretationIds = new Set<string>()
+  // A study of this format carries the receipt on every observation; one saved by 0.2.27 or older carries none (the legacy rule of isSavedBindingReceiptAtStop).
+  const studyHasBindingReceipts = study.observations.some(
+    (observation) => observation.source.binding !== undefined,
+  )
+  // A completed study whose stops name their participants keeps the native state of every one.
+  const needsDebugger =
+    isCrossRuntimeStudy(study) && study.finalOutcome === 'demonstrated'
+  for (const [index, observation] of study.observations.entries()) {
+    const stop = stopOfObservation(study.observations, stops, index)!
+    if (
+      observation.participant !== stop.participant ||
+      observation.capturePhase !== `paused-${stop.participant}`
+    )
+      throw new Error(
+        'Configured observation changed its declared participant or phase.',
+      )
+    sessions.accept(observation, study.observations[index - 1])
+    // A format 8 stop with `afterOperation: 0` pauses the entry load, before any operation is sent.
+    const isEntryRenderStop =
+      usesServerRenderEvidence(study) && afterOperationOf(stop) === 0
+    if (!study.operation?.inputDispatched && !isEntryRenderStop)
+      throw new Error('Configured observation has no dispatched operation.')
+    assertObservationIdentity(study, descriptor, observation)
+    const source = sealedSourceOf(descriptor, observation, stop)
+    if (
+      !isSavedBindingReceiptAtStop(
+        observation.source,
+        stop.source.line,
+        studyHasBindingReceipts,
+      )
+    )
+      throw new Error(
+        'Configured observation binding receipt is missing or differs from its declared and observed lines.',
+      )
+    if (needsDebugger && !observation.debugger)
+      throw new Error(
+        'Completed cross-runtime history lacks native debugger state.',
+      )
+    assertDebuggerAtPause(observation, source)
+    assertObservationFactsAndInterpretations(
+      study,
+      observation,
+      stop,
+      index,
+      continuedIndex,
+      seenInterpretationIds,
+    )
+  }
+}
+
+/**
+ * Refuses a learning summary that is no saved explanation of this run or cites what the study does not hold; called by {@link validateConfiguredStudyEvidence}. Reloaded learning material cannot introduce links to a foreign run or changed captured source.
+ * @param study - The saved study.
+ * @throws When no committed explanation carries it, a cited stop is absent or of another source, or a cited result was not verified.
+ * @example assertLearningSummary({ ...study, observations: [] }) // throws 'Learning summary has no committed explanation.' for a study with a summary
+ */
+function assertLearningSummary(study: Omit<ConfiguredStudy, 'captures'>): void {
+  const { learningSummary, observations } = study
+  if (!learningSummary) return
+  if (
+    !observations.some(({ interpretations }) =>
+      interpretations.some(
+        ({ id, createdAt }) =>
+          id === learningSummary.explanationId &&
+          createdAt === learningSummary.createdAt,
+      ),
+    )
+  )
+    throw new Error('Learning summary has no committed explanation.')
+  for (const { evidence, reference } of learningSummary.content.steps) {
+    if (!reference) continue
+    if ('snapshotUri' in reference) {
+      if (
+        !observations.some(
+          ({ snapshotUri, source }) =>
+            snapshotUri === reference.snapshotUri &&
+            source.hash === reference.sourceHash,
+        )
+      )
+        throw new Error('Learning summary source reference changed.')
+      continue
+    }
+    if (
+      evidence !== 'observed' ||
+      reference.configurationHash !== study.configurationHash ||
+      !isResultReferable(study) ||
+      !hasObservedOperationResult(study.operation)
+    )
+      throw new Error(
+        'Learning summary result lacks verified terminal evidence.',
+      )
+  }
+}
+
+/**
+ * Refuses receipts of the run's operation that contradict each other or the captured pauses; called by {@link validateConfiguredStudyEvidence}.
+ * @param study - The saved study.
+ * @param stopCount - How many stops the run declared.
+ * @throws When an acknowledgement has no dispatch, a continuation no captured pause, or a verified result no confirmed input and continuation.
+ * @example assertOperationReceipts({ ...study, operation: { ...operation, inputDispatched: false } }, 1) // throws 'Configured input acknowledgement precedes dispatch.'
+ */
+function assertOperationReceipts(
+  study: Omit<ConfiguredStudy, 'captures'>,
+  stopCount: number,
+): void {
+  const { configuration, operation } = study
+  if (!operation) return
+  if (operation.inputAcknowledged && !operation.inputDispatched)
+    throw new Error('Configured input acknowledgement precedes dispatch.')
+  const continuedIndex = continuedObservationIndexOf(study)
+  if (operation.continuedPause && continuedIndex < 0)
+    throw new Error('Configured continuation differs from the captured pause.')
+  if (!operation.afterVerified) return
+  // Only the synthetic record of a run that declares no operation stands without an acknowledged input: it dispatched none.
+  const isEntryOnlyRecord =
+    operation.key === ENTRY_LOAD_OPERATION_KEY &&
+    !operation.inputDispatched &&
+    configuration.version === OPERATIONS_CONFIG_VERSION &&
+    declaredOperationsOf(configuration).length === 0
+  // A stop its operation did not reach owes no observation, and a run that reached none was never continued.
+  const owedObservations = stopCount - (study.stopsNotReached?.length ?? 0)
+  if (
+    (!operation.inputAcknowledged && !isEntryOnlyRecord) ||
+    (!operation.continuedPause && owedObservations > 0) ||
+    study.observations.length !== owedObservations ||
+    // The last captured stop is the one that was continued.
+    continuedIndex !== study.observations.length - 1
+  )
+    throw new Error(
+      'Configured after verification lacks confirmed input and continuation.',
+    )
+}
+
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
   workspaceKey: string,
 ): void {
-  const configuration = study.configuration
+  const { configuration, descriptor } = study
   assertFormatOfDeclaration(study)
   assertTypedCharacters(study)
-  // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // Formats 28 to 32 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 hold version 3 only.
-  if (
-    configuration.version === OPERATIONS_CONFIG_VERSION
-      ? !isReadableStudyFormatOfConfiguration(
-          baseStudyFormatOf(study),
-          configuration,
-        )
-      : isOperationsStudyFormat(study.version) ||
-        (baseStudyFormatOf(study) !== RECORDED_LOCATION_STUDY_VERSION &&
-          study.version !== legacyStudyFormatOfConfiguration(configuration))
-  )
-    throw new Error('Configured archive and intent versions disagree.')
+  assertFormatOfConfiguration(study)
   assertNoFormat28FieldsBelow28(study)
-  // Library facts exist exactly in a format 16, 17 or 18 study, whose configuration declares the library they describe.
-  // Format 21 (a press) keeps the library facts exactly when the format of its configuration without the press does.
-  const rulesVersion = studyRulesVersionOf(study)
-  if (
-    studyHoldsLibraryFacts(rulesVersion, configuration) !==
-    (study.library !== undefined)
-  )
-    throw new Error('Configured library facts and study format disagree.')
-  if (
-    study.library !== undefined &&
-    configuration.version === OPERATIONS_CONFIG_VERSION &&
-    configuration.library?.packageRoot !== study.library.packageRoot
-  )
-    throw new Error('Configured library facts name another library folder.')
+  assertLibraryFacts(study)
   if (
     study.workspaceKey !== workspaceKey ||
     study.id !== `${study.instanceId}_${study.runId}`
@@ -241,7 +561,6 @@ export function validateConfiguredStudyEvidence(
     throw new Error('Configured study belongs to a different workspace or run.')
   if (sha256(JSON.stringify(configuration)) !== study.configurationHash)
     throw new Error('Configured study intent changed.')
-  const descriptor = study.descriptor
   // Preparation failures remain representable without inventing a successfully bound article/source.
   if (
     !descriptor &&
@@ -259,204 +578,13 @@ export function validateConfiguredStudyEvidence(
   assertUnmetDeclarations(study)
   // A version 3 study keeps one record per declared operation; every operation's pauses and result are checked against it.
   validateOperationRecords(study)
-  const continuedIndex = study.observations.findIndex(
-    (observation) =>
-      JSON.stringify(observation.pause) ===
-      JSON.stringify(study.operation?.continuedPause),
-  )
-  const sessionOwners = new Map<string, string>(),
-    participantSessions = new Map<string, string>(),
-    generations = new Map<string, number>(),
-    seenInterpretationIds = new Set<string>()
-  // A study of this format carries the receipt on every observation; one saved by 0.2.27 or older carries none (the legacy rule of isSavedBindingReceiptAtStop).
-  const studyHasBindingReceipts = study.observations.some(
-    (observation) => observation.source.binding !== undefined,
-  )
-  for (const [index, observation] of study.observations.entries()) {
-    const stop = stopOfObservation(study.observations, stops, index)!,
-      previous = study.observations[index - 1]
-    if (
-      observation.participant !== stop.participant ||
-      observation.capturePhase !== `paused-${stop.participant}`
-    )
-      throw new Error(
-        'Configured observation changed its declared participant or phase.',
-      )
-    const session = observation.pause.sessionId,
-      participant = observation.participant
-    if (
-      (previous && previous.elapsedMs > observation.elapsedMs) ||
-      (generations.get(session) ?? 0) >= observation.pause.generation
-    )
-      throw new Error(
-        'Configured observations changed their ordered pause identities.',
-      )
-    if (
-      (sessionOwners.has(session) &&
-        sessionOwners.get(session) !== participant) ||
-      (participantSessions.has(participant) &&
-        participantSessions.get(participant) !== session)
-    )
-      throw new Error(
-        'Configured participant changed its owned debugger session.',
-      )
-    sessionOwners.set(session, participant)
-    participantSessions.set(participant, session)
-    generations.set(session, observation.pause.generation)
-    // A format 8 stop with `afterOperation: 0` pauses the entry load, before any operation is sent.
-    const isEntryRenderStop =
-      usesServerRenderEvidence(study) && afterOperationOf(stop) === 0
-    if (!study.operation?.inputDispatched && !isEntryRenderStop)
-      throw new Error('Configured observation has no dispatched operation.')
-    if (
-      observation.itemId !== descriptor?.itemId ||
-      observation.id !==
-        `${observation.pause.sessionId}:${observation.pause.generation}` ||
-      observation.snapshotUri !==
-        `codebook://${study.instanceId}/runs/${study.runId}/snapshots/${encodeURIComponent(observation.id)}`
-    )
-      throw new Error('Configured observation identity changed.')
-    const source = descriptor.sources.find(
-      (source) => source.path === stop.source.path,
-    )
-    if (
-      !source ||
-      observation.source.text !== source.text ||
-      observation.source.hash !== source.hash ||
-      // The debugger chooses the position: another column of the declared line, or a later line within the stop's citation. A position other than the declared one is kept only when the saved native top frame confirms it, which the debugger check below requires.
-      !isSavedSourceAtStop(
-        observation.source,
-        Boolean(observation.debugger),
-        stop.source,
-        descriptor.anchors[stop.anchorIndex],
-      ) ||
-      // A moved position must still be a place of the cited text, as a declared one must: a column past its line's end names nothing.
-      observation.source.column >
-        (source.text.split(/\r\n|\r|\n/)[observation.source.line - 1]?.length ??
-          -1) +
-          1
-    )
-      throw new Error(
-        'Configured observation source differs from its sealed definition.',
-      )
-    if (
-      !isSavedBindingReceiptAtStop(
-        observation.source,
-        stop.source.line,
-        studyHasBindingReceipts,
-      )
-    )
-      throw new Error(
-        'Configured observation binding receipt is missing or differs from its declared and observed lines.',
-      )
-    if (
-      isCrossRuntimeStudy(study) &&
-      study.finalOutcome === 'demonstrated' &&
-      !observation.debugger
-    )
-      throw new Error(
-        'Completed cross-runtime history lacks native debugger state.',
-      )
-    if (observation.debugger) {
-      const top = observation.debugger.frames[0]
-      if (
-        !top?.source ||
-        top.source.text !== source.text ||
-        top.source.hash !== source.hash ||
-        top.source.name !== stop.source.path ||
-        top.line !== observation.source.line ||
-        top.column !== observation.source.column
-      )
-        throw new Error(
-          'Historical debugger differs from its verified source stop.',
-        )
-      for (const frame of observation.debugger.frames)
-        if (frame.source && sha256(frame.source.text) !== frame.source.hash)
-          throw new Error('Historical debugger source hash changed.')
-    }
-    assertObservationFactsAndInterpretations(
-      study,
-      observation,
-      stop,
-      index,
-      continuedIndex,
-      seenInterpretationIds,
-    )
-  }
-  // Reloaded learning material cannot introduce links to a foreign run or changed captured source.
-  if (study.learningSummary) {
-    if (
-      !study.observations.some((observation) =>
-        observation.interpretations.some(
-          (value) =>
-            value.id === study.learningSummary!.explanationId &&
-            value.createdAt === study.learningSummary!.createdAt,
-        ),
-      )
-    )
-      throw new Error('Learning summary has no committed explanation.')
-    for (const step of study.learningSummary.content.steps) {
-      const reference = step.reference
-      if (!reference) continue
-      if ('snapshotUri' in reference) {
-        if (
-          !study.observations.some(
-            (observation) =>
-              observation.snapshotUri === reference.snapshotUri &&
-              observation.source.hash === reference.sourceHash,
-          )
-        )
-          throw new Error('Learning summary source reference changed.')
-        continue
-      }
-      if (
-        step.evidence !== 'observed' ||
-        reference.configurationHash !== study.configurationHash ||
-        !isResultReferable(study) ||
-        !hasObservedOperationResult(study.operation)
-      )
-        throw new Error(
-          'Learning summary result lacks verified terminal evidence.',
-        )
-    }
-  }
-  const operation = study.operation,
-    observation = study.observations.find(
-      (value) =>
-        JSON.stringify(value.pause) ===
-        JSON.stringify(study.operation?.continuedPause),
-    )
-  if (operation?.inputAcknowledged && !operation.inputDispatched)
-    throw new Error('Configured input acknowledgement precedes dispatch.')
-  if (
-    operation?.continuedPause &&
-    (!observation ||
-      JSON.stringify(operation.continuedPause) !==
-        JSON.stringify(observation.pause))
-  )
-    throw new Error('Configured continuation differs from the captured pause.')
-  // Only the synthetic record of a run that declares no operation stands without an acknowledged input: it dispatched none.
-  const isEntryOnlyRecord =
-    operation?.key === ENTRY_LOAD_OPERATION_KEY &&
-    !operation.inputDispatched &&
-    configuration.version === OPERATIONS_CONFIG_VERSION &&
-    declaredOperationsOf(configuration).length === 0
-  // A stop its operation did not reach owes no observation, and a run that reached none was never continued.
-  const owedObservations = stops.length - (study.stopsNotReached?.length ?? 0)
-  if (
-    operation?.afterVerified &&
-    ((!operation.inputAcknowledged && !isEntryOnlyRecord) ||
-      (!operation.continuedPause && owedObservations > 0) ||
-      study.observations.length !== owedObservations ||
-      observation !== study.observations.at(-1))
-  )
-    throw new Error(
-      'Configured after verification lacks confirmed input and continuation.',
-    )
+  if (descriptor) assertObservations(study, descriptor, stops)
+  assertLearningSummary(study)
+  assertOperationReceipts(study, stops.length)
   if (
     study.finalOutcome === 'demonstrated' &&
     (!study.terminal ||
-      !operation?.afterVerified ||
+      !study.operation?.afterVerified ||
       study.observations.length !== stops.length)
   )
     throw new Error('Configured completed study is missing required evidence.')

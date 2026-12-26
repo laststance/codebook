@@ -55,6 +55,22 @@ const CLOSED_SESSION_ANSWERS: ReadonlyMap<string, unknown> = new Map([
   ['variables', { variables: [] }],
 ])
 
+/** What the adapter offers when the editor asks: reading what was recorded, and nothing that runs or changes a program. */
+const REPLAY_CAPABILITIES = {
+  supportsConfigurationDoneRequest: true,
+  supportsVariablePaging: true,
+  supportsLoadedSourcesRequest: true,
+  supportsEvaluateForHovers: false,
+  supportsSetVariable: false,
+  supportsSetExpression: false,
+  supportsRestartRequest: false,
+}
+
+/** Sends the one response of a request, with the body it has. */
+type Respond = (body?: unknown) => void
+/** Answers one kind of request of the editor from its unchecked arguments; what it throws becomes the failed response. */
+type RequestHandler = (requested: unknown, respond: Respond) => void
+
 /** Serves immutable recorded history to the native debugger; has no live session or execution transport. @example adapter.select(snapshot, 'Recorded at 00:42'); adapter.handleMessage(request) */
 export class ReplayDebugAdapter {
   private sequence = 0
@@ -87,6 +103,59 @@ export class ReplayDebugAdapter {
   private stoppedAtMs?: number
   /** `Date.now()` when native Run and Debug first held the current selection's values ({@link reportInspection}); none for a gap or a scope-less stop. */
   private inspectionReadyAtMs?: number
+  /** The requests a replay answers, by command; {@link handleMessage} refuses every other one. */
+  private readonly requestHandlers: ReadonlyMap<string, RequestHandler> =
+    new Map<string, RequestHandler>([
+      [
+        'initialize',
+        (_requested, respond): void => respond(REPLAY_CAPABILITIES),
+      ],
+      [
+        'launch',
+        (_requested, respond): void => {
+          respond()
+          this.event('initialized')
+        },
+      ],
+      [
+        'configurationDone',
+        (_requested, respond): void => {
+          respond()
+          this.configured = true
+          this.stopped()
+        },
+      ],
+      [
+        'threads',
+        (_requested, respond): void =>
+          respond({ threads: [{ id: this.threadId, name: this.label }] }),
+      ],
+      ['stackTrace', (...request): void => this.answerStackTrace(...request)],
+      ['scopes', (...request): void => this.answerScopes(...request)],
+      ['variables', (...request): void => this.answerVariables(...request)],
+      ['source', (...request): void => this.answerSource(...request)],
+      [
+        'loadedSources',
+        (_requested, respond): void =>
+          respond({
+            sources: [...this.sources].map(([sourceReference, source]) => ({
+              name: source.name,
+              sourceReference,
+            })),
+          }),
+      ],
+      // A replay stops nowhere, so no breakpoint of the editor is taken.
+      [
+        'setBreakpoints',
+        (_requested, respond): void => respond({ breakpoints: [] }),
+      ],
+      [
+        'setExceptionBreakpoints',
+        (_requested, respond): void => respond({ breakpoints: [] }),
+      ],
+      ['disconnect', (_requested, respond): void => this.endSession(respond)],
+      ['terminate', (_requested, respond): void => this.endSession(respond)],
+    ])
 
   /**
    * Serves one owned historical session for {@link ReplayDebugger}.
@@ -395,160 +464,12 @@ export class ReplayDebugAdapter {
       return
     }
     try {
-      switch (request.command) {
-        case 'initialize':
-          respond({
-            supportsConfigurationDoneRequest: true,
-            supportsVariablePaging: true,
-            supportsLoadedSourcesRequest: true,
-            supportsEvaluateForHovers: false,
-            supportsSetVariable: false,
-            supportsSetExpression: false,
-            supportsRestartRequest: false,
-          })
-          return
-        case 'launch':
-          respond()
-          this.event('initialized')
-          return
-        case 'configurationDone':
-          respond()
-          this.configured = true
-          this.stopped()
-          return
-        case 'threads':
-          respond({ threads: [{ id: this.threadId, name: this.label }] })
-          return
-        case 'stackTrace': {
-          const arguments_ = stackArguments.parse(request.arguments)
-          if (arguments_.threadId !== this.threadId)
-            throw new Error('Recorded thread is no longer selected.')
-          const frames = [...this.frames].map(([id, frame]) => ({
-            id,
-            name: frame.name,
-            line: frame.line,
-            column: frame.column,
-            ...(this.isFocusableFrame(frame)
-              ? {
-                  source: {
-                    name: frame.source.name,
-                    ...(this.sourceDocument?.hash === frame.source.hash
-                      ? { path: this.sourceDocument.uri, sourceReference: 0 }
-                      : { sourceReference: this.frameSources.get(id) }),
-                  },
-                }
-              : frame.recordedLocation
-                ? {
-                    source: {
-                      name: frame.recordedLocation.name,
-                      sourceReference: this.frameSources.get(id),
-                      presentationHint: 'deemphasize' as const,
-                      origin: REPLAY_FRAME_TEXT_NOT_RECORDED_ORIGIN,
-                    },
-                  }
-                : {}),
-          }))
-          const start = arguments_.startFrame ?? 0
-          const selectedFrames = frames.slice(
-            start,
-            arguments_.levels ? start + arguments_.levels : undefined,
-          )
-          respond({ stackFrames: selectedFrames, totalFrames: frames.length })
-          // Only a page that continues the loaded frames extends what native Call Stack can focus.
-          if (start <= this.servedFrameCount)
-            this.servedFrameCount = Math.max(
-              this.servedFrameCount,
-              start + selectedFrames.length,
-            )
-          // Frames loaded without the inspection frame cannot confirm that the native client inspected the selected stop.
-          const inspectionFrameIndex = frames.findIndex(
-            (frame) => frame.id === this.inspectionFrameId,
-          )
-          if (
-            !frames.length ||
-            selectedFrames.some(
-              (frame) => frame.id === this.inspectionFrameId,
-            ) ||
-            (inspectionFrameIndex >= 0 &&
-              inspectionFrameIndex < this.servedFrameCount)
-          )
-            this.inspectedStack = true
-          this.reportInspection()
-          return
-        }
-        case 'scopes': {
-          // A just-retired frame answers empty so the invalidated Variables tree shows no rows instead of an error.
-          const { frameId } = frameArguments.parse(request.arguments),
-            scopes =
-              this.frameScopes.get(frameId) ??
-              (this.retiredFrameIds.has(frameId) ? [] : undefined)
-          if (!scopes) throw new Error('Recorded frame is no longer selected.')
-          respond({ scopes })
-          // Only the inspection frame's scopes count; another or retired frame cannot confirm the selected moment.
-          if (frameId === this.inspectionFrameId) this.inspectedScopes = true
-          this.reportInspection()
-          return
-        }
-        case 'variables': {
-          const arguments_ = variablesArguments.parse(request.arguments),
-            variables = this.groups.get(arguments_.variablesReference)
-          if (!variables)
-            throw new Error('Recorded variables are no longer selected.')
-          const start = arguments_.start ?? 0
-          respond({
-            variables: variables.slice(
-              start,
-              arguments_.count ? start + arguments_.count : undefined,
-            ),
-          })
-          const inspectionFrameId = this.inspectionFrameId
-          // Native Variables expands the first scope; other groups or later pages do not establish its initial rows.
-          if (
-            start === 0 &&
-            inspectionFrameId !== undefined &&
-            arguments_.variablesReference ===
-              this.frameScopes.get(inspectionFrameId)?.[0]?.variablesReference
-          )
-            this.inspectedVariables = true
-          this.reportInspection()
-          return
-        }
-        case 'source': {
-          const { sourceReference } = sourceArguments.parse(request.arguments),
-            content =
-              this.sources.get(sourceReference)?.text ??
-              this.placeholderTexts.get(sourceReference)
-          if (content === undefined)
-            throw new Error('Recorded source is no longer selected.')
-          respond({ content, mimeType: 'text/plain' })
-          return
-        }
-        case 'loadedSources':
-          respond({
-            sources: [...this.sources].map(([sourceReference, source]) => ({
-              name: source.name,
-              sourceReference,
-            })),
-          })
-          return
-        case 'setBreakpoints':
-          respond({ breakpoints: [] })
-          return
-        case 'setExceptionBreakpoints':
-          respond({ breakpoints: [] })
-          return
-        case 'disconnect':
-        case 'terminate':
-          respond()
-          this.event('terminated')
-          this.dispose()
-          this.disconnected()
-          return
-        default:
-          throw new Error(
-            'Read-only learning replay. Use its playback controls to select recorded moments.',
-          )
-      }
+      const answer = this.requestHandlers.get(request.command)
+      if (!answer)
+        throw new Error(
+          'Read-only learning replay. Use its playback controls to select recorded moments.',
+        )
+      answer(request.arguments, respond)
     } catch (error) {
       this.send({
         seq: ++this.sequence,
@@ -562,6 +483,160 @@ export class ReplayDebugAdapter {
       // Notify after this request's single response, so a failing listener can never add a second one.
       this.notifyInspection()
     }
+  }
+
+  /**
+   * Answers the page of frames native Call Stack asks for, and notes which ones it now holds; the `stackTrace` request.
+   * @param requested - The request's arguments: the thread and the page.
+   * @param respond - Sends the response.
+   * @throws When the thread is one of an earlier selection.
+   * @example this.answerStackTrace({ threadId: this.threadId, levels: 20 }, respond) // the first page
+   */
+  private answerStackTrace(requested: unknown, respond: Respond): void {
+    const arguments_ = stackArguments.parse(requested)
+    if (arguments_.threadId !== this.threadId)
+      throw new Error('Recorded thread is no longer selected.')
+    const frames = [...this.frames].map(([id, frame]) => ({
+      id,
+      name: frame.name,
+      line: frame.line,
+      column: frame.column,
+      ...this.frameSourceField(id, frame),
+    }))
+    const start = arguments_.startFrame ?? 0
+    const selectedFrames = frames.slice(
+      start,
+      arguments_.levels ? start + arguments_.levels : undefined,
+    )
+    respond({ stackFrames: selectedFrames, totalFrames: frames.length })
+    // Only a page that continues the loaded frames extends what native Call Stack can focus.
+    if (start <= this.servedFrameCount)
+      this.servedFrameCount = Math.max(
+        this.servedFrameCount,
+        start + selectedFrames.length,
+      )
+    // Frames loaded without the inspection frame cannot confirm that the native client inspected the selected stop.
+    const inspectionFrameIndex = frames.findIndex(
+      (frame) => frame.id === this.inspectionFrameId,
+    )
+    if (
+      !frames.length ||
+      selectedFrames.some((frame) => frame.id === this.inspectionFrameId) ||
+      (inspectionFrameIndex >= 0 &&
+        inspectionFrameIndex < this.servedFrameCount)
+    )
+      this.inspectedStack = true
+    this.reportInspection()
+  }
+
+  /**
+   * Gives the `source` of a frame's row in native Call Stack; called by {@link answerStackTrace} for each frame.
+   * @param frameId - The session-local handle of the frame.
+   * @param frame - The recorded frame.
+   * @returns
+   * - The recorded source, as the captured document when the editor shows that one
+   * - A deemphasized placeholder for a caller frame whose text was not recorded
+   * - No field for a frame without a recorded place
+   * @example this.frameSourceField(7, { ...frame, source: undefined, recordedLocation: undefined }) // => {}
+   */
+  private frameSourceField(
+    frameId: number,
+    frame: RecordedFrame,
+  ): Pick<DebugProtocol.StackFrame, 'source'> {
+    if (this.isFocusableFrame(frame))
+      return {
+        source: {
+          name: frame.source.name,
+          ...(this.sourceDocument?.hash === frame.source.hash
+            ? { path: this.sourceDocument.uri, sourceReference: 0 }
+            : { sourceReference: this.frameSources.get(frameId) }),
+        },
+      }
+    if (!frame.recordedLocation) return {}
+    return {
+      source: {
+        name: frame.recordedLocation.name,
+        sourceReference: this.frameSources.get(frameId),
+        presentationHint: 'deemphasize',
+        origin: REPLAY_FRAME_TEXT_NOT_RECORDED_ORIGIN,
+      },
+    }
+  }
+
+  /**
+   * Answers the recorded scopes of a frame; the `scopes` request.
+   * @param requested - The request's arguments: the frame.
+   * @param respond - Sends the response.
+   * @throws When the frame is none of this selection nor of the one just retired.
+   * @example this.answerScopes({ frameId: this.inspectionFrameId }, respond)
+   */
+  private answerScopes(requested: unknown, respond: Respond): void {
+    // A just-retired frame answers empty so the invalidated Variables tree shows no rows instead of an error.
+    const { frameId } = frameArguments.parse(requested),
+      scopes =
+        this.frameScopes.get(frameId) ??
+        (this.retiredFrameIds.has(frameId) ? [] : undefined)
+    if (!scopes) throw new Error('Recorded frame is no longer selected.')
+    respond({ scopes })
+    // Only the inspection frame's scopes count; another or retired frame cannot confirm the selected moment.
+    if (frameId === this.inspectionFrameId) this.inspectedScopes = true
+    this.reportInspection()
+  }
+
+  /**
+   * Answers a page of recorded variables; the `variables` request.
+   * @param requested - The request's arguments: the group and the page.
+   * @param respond - Sends the response.
+   * @throws When the group is one of an earlier selection.
+   * @example this.answerVariables({ variablesReference: 12, start: 0, count: 100 }, respond)
+   */
+  private answerVariables(requested: unknown, respond: Respond): void {
+    const arguments_ = variablesArguments.parse(requested),
+      variables = this.groups.get(arguments_.variablesReference)
+    if (!variables)
+      throw new Error('Recorded variables are no longer selected.')
+    const start = arguments_.start ?? 0
+    respond({
+      variables: variables.slice(
+        start,
+        arguments_.count ? start + arguments_.count : undefined,
+      ),
+    })
+    const inspectionFrameId = this.inspectionFrameId
+    // Native Variables expands the first scope; other groups or later pages do not establish its initial rows.
+    if (
+      start === 0 &&
+      inspectionFrameId !== undefined &&
+      arguments_.variablesReference ===
+        this.frameScopes.get(inspectionFrameId)?.[0]?.variablesReference
+    )
+      this.inspectedVariables = true
+    this.reportInspection()
+  }
+
+  /**
+   * Answers a recorded source's text, or the sentence of a frame whose text was not recorded; the `source` request.
+   * @param requested - The request's arguments: the source.
+   * @param respond - Sends the response.
+   * @throws When the source is one of an earlier selection.
+   * @example this.answerSource({ sourceReference: 8 }, respond)
+   */
+  private answerSource(requested: unknown, respond: Respond): void {
+    const { sourceReference } = sourceArguments.parse(requested),
+      content =
+        this.sources.get(sourceReference)?.text ??
+        this.placeholderTexts.get(sourceReference)
+    if (content === undefined)
+      throw new Error('Recorded source is no longer selected.')
+    respond({ content, mimeType: 'text/plain' })
+  }
+
+  /** Answers the editor's `disconnect` or `terminate`, then retires this adapter and tells {@link ReplayDebugger}. @example this.endSession(respond) */
+  private endSession(respond: Respond): void {
+    respond()
+    this.event('terminated')
+    this.dispose()
+    this.disconnected()
   }
 
   /** Drops references when the editor ends this historical adapter, without touching a live target. @example adapter.dispose() */

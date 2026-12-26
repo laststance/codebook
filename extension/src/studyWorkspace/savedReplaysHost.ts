@@ -1,5 +1,7 @@
 import type { StudyWorkspace } from '../studyWorkspace'
 
+import type { SavedStudyRemoval } from './savedStudyRemoval'
+
 /** What changed for the Learning Library: a row (a study came, went or got its name), or only what the learner marked as understood, which a row's hover text says. */
 export type SavedReplaysChange = 'rows' | 'understanding'
 
@@ -13,11 +15,11 @@ export interface SavedReplaysHost {
   readonly library: StudyWorkspace['library']
   readonly recordings: StudyWorkspace['recordings']
   readonly nodeHistoryRepository: StudyWorkspace['nodeHistoryRepository']
-  readonly studyRemoval: StudyWorkspace['studyRemoval']
+  readonly studyRemoval: SavedStudyRemoval['studyRemoval']
   readonly initialize: StudyWorkspace['initialize']
   readonly listNodeHistoryCatalog: StudyWorkspace['listNodeHistoryCatalog']
-  readonly nodeHistoryCatalogFor: StudyWorkspace['nodeHistoryCatalogFor']
-  readonly unstoppedStudyId: StudyWorkspace['unstoppedStudyId']
+  readonly nodeHistoryCatalogFor: SavedStudyRemoval['nodeHistoryCatalogFor']
+  readonly unstoppedStudyId: SavedStudyRemoval['unstoppedStudyId']
   readonly studyRemovalAvailability: StudyWorkspace['studyRemovalAvailability']
   readonly describeFailure: StudyWorkspace['describeFailure']
   /** Writes the cause of a listing that missed a part, or of a repair that did not help, to Output › Codebook. */
@@ -33,7 +35,7 @@ export interface SavedReplaysHost {
   readonly supersedeReplayEntries: StudyWorkspace['supersedeReplayEntries']
   readonly openLearningReplay: StudyWorkspace['openLearningReplay']
   readonly openNodeHistoryFromHost: StudyWorkspace['openNodeHistoryFromHost']
-  readonly removeSavedStudy: StudyWorkspace['removeSavedStudy']
+  readonly removeSavedStudy: SavedStudyRemoval['removeSavedStudy']
   readonly action: StudyWorkspace['action']
   /** Tells the Learning Library view that its rows, or only the marks its hover text names, may have changed. */
   readonly changed: (change: SavedReplaysChange) => void
@@ -65,7 +67,7 @@ export function createSavedReplaysHost(
       return workspace['nodeHistoryRepository']
     },
     get studyRemoval() {
-      return workspace['studyRemoval']
+      return workspace['savedStudyRemoval'].studyRemoval
     },
     get replayEntryRequest() {
       return workspace['replayEntryRequest']
@@ -75,8 +77,8 @@ export function createSavedReplaysHost(
     listNodeHistoryCatalog: (...args) =>
       workspace['listNodeHistoryCatalog'](...args),
     nodeHistoryCatalogFor: (...args) =>
-      workspace['nodeHistoryCatalogFor'](...args),
-    unstoppedStudyId: () => workspace['unstoppedStudyId'](),
+      workspace['savedStudyRemoval'].nodeHistoryCatalogFor(...args),
+    unstoppedStudyId: () => workspace['savedStudyRemoval'].unstoppedStudyId(),
     studyRemovalAvailability: () => workspace['studyRemovalAvailability'](),
     describeFailure: (...args) => workspace['describeFailure'](...args),
     logFailure: (surface, cause): void =>
@@ -90,7 +92,7 @@ export function createSavedReplaysHost(
     openNodeHistoryFromHost: (...args): Promise<void> =>
       workspace['openNodeHistoryFromHost'](...args),
     removeSavedStudy: (...args): Promise<void> =>
-      workspace['removeSavedStudy'](...args),
+      workspace['savedStudyRemoval'].removeSavedStudy(...args),
     action: (...args): Promise<void> => workspace['action'](...args),
     changed: (change) => workspace['controls'].savedReplaysChanged?.(change),
   }

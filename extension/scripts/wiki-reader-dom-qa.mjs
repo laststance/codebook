@@ -36,7 +36,12 @@ import {
   FIGURES_PAGE,
   FIGURE_SOURCES,
 } from './utils/wikiFigureSample.mjs'
+import { comparing } from './wiki-figures/comparing.mjs'
+import { EARLIER_COMMIT } from './wiki-figures/comparingSample.mjs'
+import { practising } from './wiki-figures/practising.mjs'
+import { reading } from './wiki-figures/reading.mjs'
 import { smallModels } from './wiki-figures/smallModels.mjs'
+import { structure } from './wiki-figures/structure.mjs'
 
 /** What the check expects of its cases: `verify` that all pass, `red` that at least one fails (a new case shown failing before its fix). */
 const mode = process.argv[2] ?? 'verify'
@@ -124,7 +129,13 @@ const otherHostReferences = (origin) =>
 /** How long the check waits on {@link PAGE_WITH_FOREIGN_EDITOR_LINKS} before it reads the page: past the second after which its refresh would move the page. */
 const REFRESH_WAIT_MS = 2_500
 /** The sample page and the cases of each family of figures but the first, whose cases stand in this script, by the family's module. A new family adds one line and its file in `wiki-figures`. */
-const FIGURE_FAMILIES = { 'explainer-models.mjs': smallModels }
+const FIGURE_FAMILIES = {
+  'explainer-models.mjs': smallModels,
+  'explainer-structure.mjs': structure,
+  'explainer-comparing.mjs': comparing,
+  'explainer-reading.mjs': reading,
+  'explainer-practising.mjs': practising,
+}
 /** The hash of the script of a family, as a policy names it. @example figureScriptHashOf('explainer-models.mjs') // => 'Ry1iZvPU…=' */
 const figureScriptHashOf = (module) =>
   createHash('sha256')
@@ -407,6 +418,13 @@ function sampleManifest(projectRoot, sources) {
     assets: [OWN_IMAGE],
     excludedPaths: [],
     includedSources: sources,
+    // The sample is a small Wiki: what a family's figures cite counts for none of the rules of a large one.
+    coverageExceptions: Object.values(FIGURE_FAMILIES)
+      .flatMap((family) => Object.keys(family.sources ?? {}))
+      .filter((path) =>
+        /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rs|swift|sh)$/.test(path),
+      )
+      .map((path) => ({ path, reason: 'The source of a sample figure.' })),
   }
 }
 
@@ -478,6 +496,40 @@ function pageInTheShellOf02290(page, shell, shellOf02290) {
 }
 
 /**
+ * Makes the sample project a repository whose one commit holds the earlier versions that figures compare with ({@link FIGURE_FAMILIES}, `earlier`), and nothing else, so what the project holds now is not committed.
+ * Called by {@link publishSampleWiki} before it writes today's files.
+ * @param projectRoot - The sample project's folder, which exists.
+ * @returns The commit's hash.
+ * @example
+ * await commitEarlierVersions('/tmp/sample') // => '3f2a91c04e…'
+ */
+async function commitEarlierVersions(projectRoot) {
+  const git = async (...args) =>
+    (
+      await promisify(execFile)('git', [
+        '-C',
+        projectRoot,
+        '-c',
+        'user.name=Sample',
+        '-c',
+        'user.email=sample@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ])
+    ).stdout.trim()
+  await git('init', '--quiet')
+  for (const { earlier = {} } of Object.values(FIGURE_FAMILIES))
+    for (const [path, text] of Object.entries(earlier)) {
+      await mkdir(dirname(join(projectRoot, path)), { recursive: true })
+      await writeFile(join(projectRoot, path), text)
+      await git('add', '--', path)
+    }
+  await git('commit', '--quiet', '--message', 'Earlier versions')
+  return git('rev-parse', 'HEAD')
+}
+
+/**
  * Publishes the sample Wiki with the shipped publisher into a new temporary project and changes one cited source afterwards, so the served page settles on the freshness label of a changed source.
  * @returns The project's root, the Wiki's folder and a `remove` that deletes the temporary folder.
  * @throws When a file cannot be written or the publisher refuses the candidate; the temporary folder is removed first.
@@ -513,6 +565,8 @@ async function publishSampleWiki() {
     ),
   }
   try {
+    await mkdir(projectRoot, { recursive: true })
+    const earlierCommit = await commitEarlierVersions(projectRoot)
     const sources = []
     for (const [path, text] of Object.entries(sourceTexts)) {
       await mkdir(dirname(join(projectRoot, path)), { recursive: true })
@@ -525,7 +579,10 @@ async function publishSampleWiki() {
     const { stage } = await prepareWikiStage({ projectRoot, outputDirectory })
     await writeFile(
       join(stage, 'codebook-wiki.json'),
-      JSON.stringify(sampleManifest(projectRoot, sources)),
+      JSON.stringify(sampleManifest(projectRoot, sources)).replaceAll(
+        EARLIER_COMMIT,
+        earlierCommit,
+      ),
     )
     await mkdir(dirname(join(stage, OWN_IMAGE)), { recursive: true })
     await writeFile(join(stage, OWN_IMAGE), OWN_IMAGE_BYTES)

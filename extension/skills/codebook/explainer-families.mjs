@@ -22,18 +22,26 @@
  * - `draw(record, read)`: the body of the figure in its first state, with the sentence for a page without the script
  * - `explanationOf(record)`: the texts that count as explanation for the depth rule
  * - `wordsOf(record, read)`: words Codebook puts together itself, which are compared with what it hides
- * - `filesOf(record, paths)`: indexed files the figure reads beyond those the record names
+ * - `filesOf(record, paths, sourceOf)`: indexed files the figure reads beyond those the record names. `sourceOf(path)` answers those that are read already, so a kind can follow a name from file to file: it is asked again until it names no new one
+ * - `earlierOf(record)`: earlier versions of files the figure shows, each with `commit` and `path` (`read.earlierOf(commit, path)`)
+ * - `isAnsweredFirst`: true for a kind the reader answers before its answer shows: the figure does not begin with `point`, and `draw` puts it behind the reader's answer
+ *
+ * `read` answers every source as a page may show it, behind one gate (`readBehindGate` of `explainer-patterns.mjs`). A kind shows a line only from `shown`, and never a text of `raw`.
  *
  * Read by `explainer-patterns.mjs` for each record, by `render-wiki.mjs` for a page's styles and scripts, by the package's content list, and by `scripts/write-explainer-families.mjs`, which writes what the extension has to know of it.
  */
+import { COMPARING } from './explainer-comparing.mjs';
 import { formOf, identifier, TEXT_LIMITS, textOf } from './explainer-kit.mjs';
 import { LINES } from './explainer-lines.mjs';
 import { MODELS } from './explainer-models.mjs';
+import { PRACTISING } from './explainer-practising.mjs';
+import { STRUCTURE } from './explainer-structure.mjs';
+import { READING } from './explainer-reading.mjs';
 
-export const EXPLAINER_FAMILIES = [LINES, MODELS];
+export const EXPLAINER_FAMILIES = [LINES, MODELS, STRUCTURE, COMPARING, READING, PRACTISING];
 
 /** The modules of the skill that draw figures: the list, what the families share, each family, and the frame that reads a page's records. */
-export const EXPLAINER_MODULES = ['explainer-patterns.mjs', 'explainer-families.mjs', 'explainer-kit.mjs', ...EXPLAINER_FAMILIES.map(({ module }) => module)];
+export const EXPLAINER_MODULES = ['explainer-patterns.mjs', 'explainer-families.mjs', 'explainer-kit.mjs', 'explainer-expressions.mjs', ...EXPLAINER_FAMILIES.map(({ module }) => module)];
 /** The reference files that tell a chat how to choose and to write a pattern. */
 export const EXPLAINER_REFERENCES = EXPLAINER_FAMILIES.map(({ reference }) => reference);
 /** The fields of every record. */

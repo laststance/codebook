@@ -169,6 +169,7 @@ export default defineConfig([
       'src/ownedNodeTestRun.ts',
       'src/server.ts',
       'src/studyWorkspace.ts',
+      'src/studyWorkspace/applicationEditorGroup.ts',
       'src/tests/studyWorkspaceHarness.ts',
     ],
     rules: {

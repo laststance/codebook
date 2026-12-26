@@ -16,7 +16,7 @@ export type KeptTurn = {
  * Builds a turn of the layout queue that stays taken between a reservation and the step that completes it.
  *
  * Why it exists: a run reserves the place of its output terminal, opens the terminal itself, and hands the place back to be locked and labelled. An entry of the Study that got its turn in between took the terminal for a change of the learner (VS Code) or could not prove which editor holds the keyboard (Cursor, whose Agent chat is an editor part of its own).
- * Called by {@link StudyWorkspace.prepareOutputTerminalPlace}.
+ * Called by {@link OutputTerminalColumn.prepareOutputTerminalPlace}.
  * @returns The turn, open until its step, its end or its limit.
  * @example
  * const turn = createKeptTurn()

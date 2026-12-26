@@ -29,7 +29,7 @@ test('the build and the README name MCP API 1.71 as current', async () => {
   )
 })
 
-test('the bundled skill and the README name skill 1.1.15 as current', async () => {
+test('the bundled skill and the README name skill 1.1.16 as current', async () => {
   // Arrange
   const readme = await readReadme()
   const skill = await readBundledSkillFile('SKILL.md')
@@ -37,6 +37,6 @@ test('the bundled skill and the README name skill 1.1.15 as current', async () =
   const update = readme.match(/managed skill updates to \*\*[\d.]+\*\*/)?.[0]
   const metadata = skill.match(/metadata:\n {2}version: "[\d.]+"\n/)?.[0]
   // Assert
-  assert.equal(update, 'managed skill updates to **1.1.15**')
-  assert.equal(metadata, 'metadata:\n  version: "1.1.15"\n')
+  assert.equal(update, 'managed skill updates to **1.1.16**')
+  assert.equal(metadata, 'metadata:\n  version: "1.1.16"\n')
 })

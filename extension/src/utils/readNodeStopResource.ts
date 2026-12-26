@@ -47,7 +47,7 @@ function readStopSource(
 /**
  * Answers the resources of one recorded stop of a Node test run: its facts and names, its whole recorded state, or its source.
  *
- * Why it exists: the chat reads each stop before it explains it while the learner waits, so the stop's own address answers in one page and the debugger's whole state has an address of its own ({@link readStopDetail}). Called by {@link readResource}.
+ * Why it exists: the chat reads each stop before it explains it while the learner waits, so the stop's own address answers in one page and the debugger's whole state has an address of its own ({@link readStopDetail}). Called by {@link readRunPart}.
  * @param service - The service that owns the run and knows the learner's secrets.
  * @param record - The run.
  * @param uri - The address read.

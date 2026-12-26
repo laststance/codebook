@@ -17,7 +17,7 @@ export type OutputTerminalEditor = Pick<typeof vscode, 'EventEmitter'> & {
 }
 
 /**
- * Reserved editor-area column for a non-page run's live output terminal, created by {@link StudyWorkspace.prepareOutputTerminalPlace}.
+ * Reserved editor-area column for a non-page run's live output terminal, created by {@link OutputTerminalColumn.prepareOutputTerminalPlace}.
  * Callers open the terminal in {@link viewColumn} while the group is still unlocked, await terminal readiness, call {@link finalizeAfterOpen} to lock and return focus, and call {@link release} after disposing the terminal on stop or failure.
  */
 export interface OutputTerminalPlacement {

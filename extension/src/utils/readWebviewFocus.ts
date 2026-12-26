@@ -20,7 +20,7 @@ type PaneObservation = Pick<
 >
 
 /**
- * Reads actual owned-document keyboard focus before automatic Application retirement; {@link StudyWorkspace.closeApplicationPaneOfEndedRun} calls it without revealing the pane.
+ * Reads actual owned-document keyboard focus before automatic Application retirement; {@link WorkspaceClosing.closeApplicationPaneOfEndedRun} calls it without revealing the pane.
  *
  * @param panel - The existing owned pane, whose current document must answer this request.
  * @param timeoutMs - The maximum wait for both delivery and the scoped document receipt.

@@ -6,6 +6,7 @@ import type { RecordingIndex } from '../recordingSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
+import { citationContext } from '../utils/citationContext'
 import type { PageRequestsFact } from '../utils/pageRequestsFact'
 import { pageRequestsNoteOf } from '../utils/projectPauseNames'
 import { projectRecording } from '../utils/projectRecording'
@@ -157,6 +158,53 @@ test('the Study view message of a reopened format 26 replay names each moment’
         pageRequestsSentence: 'Page requests were not recorded at this moment.',
       },
     ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=the learner who reads the name of the recorded file on the selected step's link in a page's replay; fails_when=the link gets the path as it was saved, so a direction control in a file's name reorders its words; no_claim=how the page draws the link.
+test('the Study view message of a reopened page replay names the file of each moment without the direction controls in its name', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    const library = await harness.reader.learningStorage()
+    const saved: ConfiguredStudy = JSON.parse(
+      JSON.stringify(createOperationsStudy()).replaceAll(
+        'src/theme.ts',
+        'src/theme-\u202Etxt.ts',
+      ),
+    )
+    const descriptor = saved.descriptor!
+    const study = {
+      ...saved,
+      workspaceKey: library.workspaceKey,
+      configurationHash: sha256(JSON.stringify(saved.configuration)),
+      descriptor: {
+        ...descriptor,
+        citationContext: citationContext(descriptor.anchors),
+      },
+    }
+    await library.saveStudy(study)
+    await harness.reader.open()
+    // Act
+    harness.receive({
+      type: 'history',
+      revision: harness.reader.inspect().view!.revision,
+      studyId: study.id,
+    })
+    await waitUntil(
+      () =>
+        harness.reader.inspect().view!.model.selection.studyId === study.id &&
+        !harness.reader.inspect().view!.loading,
+      'the reopened study is selected',
+      READER_RESULT_BOUND_MS,
+    )
+    // Assert
+    assert.equal(
+      harness.reader.inspect().view!.moments[0]?.sourcePath,
+      'src/theme-txt.ts',
+    )
   } finally {
     await harness.close()
   }

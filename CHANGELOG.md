@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.199.0] - 2026-12-27 (development candidate)
+
+Cycles 0201 and 0202 ([Issue #506](https://github.com/laststance/codebook/issues/506), [Issue #507](https://github.com/laststance/codebook/issues/507)). **A Wiki page can answer with twenty-two more figures that Codebook draws from your source, and the Learning summary of a replay begins with the answer. MCP API stays `1.71`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **How a project is built:** Annotated File Tree, Component Tree, Call Tree, Stack Diagram, Dependency Structure Matrix, UI → Code Map and Semantic Zoom. The editor AI chooses what to show; Codebook reads the calls, the props, the imports and the versions from the source. The matrix counts imports of JavaScript and TypeScript code only.
+- **Versions and things compared:** Before / After Toggle and Literate Diff show a file as it is and as it stood in an earlier commit of your project's own Git history; Comparison Matrix sets things that do the same job side by side, each cell with the line that shows it, or marked as not found or as reasoning; Treemap draws where the code stands, counted by Codebook.
+- **Reading code:** Linked Highlighting, Pseudocode, Details on Demand, Variable Level of Detail, Type Expansion, Faded Worked Example and Railroad Diagram explain lines of your code, each with the link to them.
+- **Questions, scenes and long texts:** Quiz, Parsons Problem, Scene Player and Scrollytelling. An answer is judged at once with its reason; nothing of it is saved, and it marks nothing as understood.
+
+### Changed
+
+- **The Learning summary answers first.** A short answer, then the figures, then the sequence diagram, laid out for the width of the pane, then the selected step; the other steps are titles you press. A run that failed or a recording that is incomplete says so above the explanation, and the titles stand still while you press steps or play, for step texts of up to about ten lines. What does not belong to the open replay stands behind one closed line, **More**.
+- **A hidden value is hidden in more places of a Wiki's figures:** on other lines, in other files a figure reads, in earlier versions and in what a refusal says. An update of a Wiki can be refused for a sentence that was accepted before; the refusal names the line of the source.
+- **Bundled skill `1.1.16`** with four more reference files.
+
+### Inside
+
+- **No function of the shipped code stands at a CRAP score of 25 or above any more;** 147 did. A new one fails the check, in old code too.
+- **The two largest source files are divided by subject.** Every shipped file of `extension/src` is below 1 MiB, and a test holds that.
+- **JavaScript and TypeScript in figures is read with `@babel/parser`**, a new dependency inside the VSIX, so calls, names and the order of lines come from the syntax.
+
 ## [0.2.198.0] - 2026-12-27 (development candidate)
 
 Cycle 0200 ([Issue #505](https://github.com/laststance/codebook/issues/505)), a feature cycle. **A Wiki answers with fewer words, a small model lets you change a number and see what follows, a replay explains with the states, guesses and counts it recorded, and one server run can sign in, write and read. MCP API is `1.71`. Every earlier saved study, history and Wiki stays readable.**

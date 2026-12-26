@@ -239,6 +239,18 @@ export function launchDevelopmentServer(
     stream.on('end', flush)
     flushes.push(flush)
   }
+  /**
+   * Keeps the inspector endpoint the server's own output names; the port is the server's choice, so it is known from there alone.
+   * Called with each part of the server's error output.
+   * @param endpoint - What {@link readNodeInspectorEndpoint} read from the output so far.
+   * @throws When the output names another endpoint than before.
+   * @example acquireInspectorEndpoint('ws://127.0.0.1:9229/3f9a')
+   */
+  const acquireInspectorEndpoint = (endpoint: string | undefined): void => {
+    if (endpoint && inspectorCandidate && endpoint !== inspectorCandidate)
+      throw new Error('Server inspector endpoint changed during acquisition')
+    inspectorCandidate ??= endpoint
+  }
   stderr.on('data', (chunk: Buffer) => {
     // A launcher Codebook wrote says its inspector's address itself ({@link declareInspector}): a child of the app can print a line like Node's too.
     if (!inspectServer || spec || inspectorError) return
@@ -246,10 +258,9 @@ export function launchDevelopmentServer(
       -REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
     )
     try {
-      const candidate = readNodeInspectorEndpoint(inspectorLog.toString('utf8'))
-      if (candidate && inspectorCandidate && candidate !== inspectorCandidate)
-        throw new Error('Server inspector endpoint changed during acquisition')
-      inspectorCandidate ??= candidate
+      acquireInspectorEndpoint(
+        readNodeInspectorEndpoint(inspectorLog.toString('utf8')),
+      )
     } catch (cause) {
       inspectorError = cause instanceof Error ? cause : new Error(String(cause))
     }

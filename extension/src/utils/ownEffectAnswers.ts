@@ -7,7 +7,7 @@ import {
 type OutstandingEffect = { issuedAtMs: number }
 
 /**
- * Follows the native effects Codebook itself issues from their issue until the editor answers them, so a placement guard can tell an editor report that may still answer one of them from a learner's change; fed by {@link StudyWorkspace}'s effect wrappers ({@link StudyWorkspace.noteNativeEffect}) and asked by {@link PresentationGuards}' own-effect window.
+ * Follows the native effects Codebook itself issues from their issue until the editor answers them, so a placement guard can tell an editor report that may still answer one of them from a learner's change; fed by {@link StudyWorkspace}'s effect wrappers ({@link PlacementReport.noteNativeEffect}) and asked by {@link PresentationGuards}' own-effect window.
  * An editor report counts as Codebook's while an effect is not answered yet, for at most the answer wait, and within the noise window after the newest answer. So a busy editor's late report of Codebook's own step is no learner change, and a step the editor never answers keeps no allowance open beyond the wait (Issue 398 Task 21).
  * @example
  * const answers = new OwnEffectAnswers()

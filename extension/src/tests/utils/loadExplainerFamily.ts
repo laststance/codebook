@@ -19,7 +19,7 @@ export type ExplainerFamily = {
  * Called by the tests that hold for every family, and by {@link loadExplainerFamily}.
  * @param skillFolder - The skill whose list is read; this checkout's when omitted.
  * @returns The families in the order of the list.
- * @example (await loadExplainerFamilies()).map(({ module }) => module) // => ['explainer-lines.mjs', 'explainer-models.mjs']
+ * @example (await loadExplainerFamilies()).map(({ module }) => module) // => ['explainer-lines.mjs', 'explainer-models.mjs', …]
  */
 export async function loadExplainerFamilies(
   skillFolder = SKILL_FOLDER,
@@ -34,7 +34,7 @@ export async function loadExplainerFamilies(
  * Tells the newest version of a page's `explainers` field, in which every sample may be drawn.
  * Called by the tests that draw a record of each family.
  * @returns The version of the newest family.
- * @example await newestExplainerVersion() // => 2
+ * @example await newestExplainerVersion() // => 3
  */
 export const newestExplainerVersion = async (): Promise<number> =>
   Math.max(...(await loadExplainerFamilies()).map(({ since }) => since))

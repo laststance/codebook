@@ -605,7 +605,7 @@ export class ReplayDebugger {
   }
 
   /**
-   * Waits until native Variables retrieved the presented stop's scopes or its first values, on behalf of {@link StudyWorkspace.showNativeVariables}, without polling.
+   * Waits until native Variables retrieved the presented stop's scopes or its first values, on behalf of {@link LearningSummaryPlace.showNativeVariables}, without polling.
    *
    * A Variables view that was hidden while the stop changed loads it only in its own deferred refresh (400 ms after it is shown
    * again in VS Code 1.140); its tree holds no row of the stop until then. The adapter serving `scopes` for the stop's inspection

@@ -170,6 +170,11 @@ async function check(page, options, collected) {
         )
       })
   }
+  /** Opens the disclosure at the end of a replay's summary, behind which everything stands that is not about that replay; it stays open until a fresh document. */
+  const openMore = () =>
+    page.evaluate(() => {
+      document.getElementById('replay-more').open = true
+    })
   /** Names the element that holds the keyboard focus: `body`, else its id, its action, or its tag with its text. */
   const focusName = () =>
     page.evaluate(() => {
@@ -1120,6 +1125,7 @@ async function check(page, options, collected) {
         ...replay,
         presentation: openPresentation({ preference: { status: 'failed' } }),
       })
+      await page.locator('#replay-more > summary').click()
       await page.locator('#reader-options > summary').click()
       await page.locator('#presentation-options > summary').click()
       cases.push({
@@ -2702,13 +2708,12 @@ async function check(page, options, collected) {
             rowShownWhenBack: false,
           }),
       })
-      // Arrange: the keyboard alone, from the opened replay (DS17): Step details, a step of the stop, Next stop, Previous stop, End on the slider (the last event, C2) and Pause.
+      // Arrange: the keyboard alone, from the opened replay (DS17): a step's title in the list of all steps, Next stop, Previous stop, End on the slider (the last event, C2) and Pause.
       await publish(atFirstOutput)
       await page.evaluate(() => {
         window.sent = []
       })
-      // Act
-      await toggleByKeyboard('node-learning-steps-details')
+      // Act: the list of all steps is open from the start.
       await page.locator('#node-learning-steps [data-node-step="keep"]').focus()
       await page.keyboard.press('Enter')
       await page.locator('#next-moment').focus()
@@ -2743,9 +2748,9 @@ async function check(page, options, collected) {
       )
       // Assert
       // Moves with D8 (the later region-2 composition): this Study-pane pin follows the test replay section to wherever D8 places it.
-      // Value: protects=the keyboard alone opens Step details, selects a step of the stop, moves by Next stop and Previous stop, seeks and pauses, each press sending the one request the control names; fails_when=a control cannot be pressed by keyboard or sends another request; why_new=PR-B1 (Design 8, DS17) rebuilt the transport and the summary; seam=none; no_claim=the host's answer to each request and the Application pane's output region (the next case reaches it)
+      // Value: protects=the keyboard alone selects a step of the stop in the list of all steps, moves by Next stop and Previous stop, seeks and pauses, each press sending the one request the control names; fails_when=a control cannot be pressed by keyboard or sends another request; why_new=PR-B1 (Design 8, DS17) rebuilt the transport and the summary; seam=none; no_claim=the host's answer to each request and the Application pane's output region (the next case reaches it)
       cases.push({
-        name: 'the keyboard alone opens Step details, selects a step of the stop, moves by Next stop and Previous stop, selects the last event by End and pauses a test replay (Design 8)',
+        name: 'the keyboard alone selects a step of the stop in the list of all steps, moves by Next stop and Previous stop, selects the last event by End and pauses a test replay (Design 8)',
         actual: keyboardRequests,
         passed:
           JSON.stringify(keyboardRequests) ===
@@ -3141,14 +3146,14 @@ async function check(page, options, collected) {
       // Act
       await publish(hostileStop)
       const hostileReading = await page.evaluate(() => {
-        // The summary's learning material spans the section (Cycle 0051, DS-B): the title, the clamped texts, the diagram and Step details.
+        // The summary's learning material spans the section (Cycle 0051, DS-B): the title, the clamped texts, the diagram, the selected step and the titles of all steps.
         const block = document.getElementById('node-history')
         return {
           elements: block.querySelectorAll('img, script, b').length,
           invented: window.invented === true,
           title: document.getElementById('node-learning-title').textContent,
           summary: document.getElementById('node-learning-summary').textContent,
-          explanation: block.querySelector('#node-learning-steps p')
+          title1: block.querySelector('#node-learning-steps button')
             ?.textContent,
         }
       })
@@ -3163,7 +3168,7 @@ async function check(page, options, collected) {
           hostileReading.title === `Title ${hostile}` &&
           hostileReading.summary ===
             'Summary <script>window.invented=true</script>' &&
-          hostileReading.explanation?.endsWith(' <b>bold</b>') === true,
+          hostileReading.title1?.includes(hostile) === true,
       })
       // Value: protects=the shared transport a test replay uses (Cycle 0051, DS-C) stays fixed at the pane's bottom with its own scroll room, so a control of the test replay section reached by Shift+Tab (Step details, a step, the learner's choice, Events) is never scrolled under it, also with the live strip pinned above at 960 x 600 (F294), and in a short pane the transport stays fixed and scrolls inside itself; fails_when=a focused control of the section lies under the transport or the live strip, the two bars cover each other, or the transport stops being fixed in a short pane; why_new=F128 (pass 1b red team) for the removed sticky transport, changed in Cycle 0051 (moves with D8, F123): the test replay uses the browser replay's fixed transport; seam=none; no_claim=native pixels (stand-ins: the Study message of a stop at 960 x 420 px, real Shift+Tab presses)
       // Arrange: the stop's section in a short pane with Step details and the event list open, scrolled to the end.
@@ -5318,9 +5323,9 @@ async function check(page, options, collected) {
       await page.locator('#learning-material').scrollIntoViewIfNeeded()
       const diagram = await page.evaluate(() => ({
         arrows: document.querySelectorAll('#learning-sequence svg path').length,
-        steps: [...document.querySelectorAll('.sequence-steps strong')].map(
-          (value) => value.textContent,
-        ),
+        steps: [
+          ...document.querySelectorAll('#learning-steps .step-title'),
+        ].map((value) => value.textContent),
         unsafeElements: document.querySelectorAll(
           '#learning-material script, #learning-material img',
         ).length,
@@ -5334,16 +5339,18 @@ async function check(page, options, collected) {
         passed:
           diagram.arrows === 3 &&
           diagram.steps.join('|') ===
-            'Observed submission · observed|Source relationship · source-derived|Unknown completion · unknown' &&
+            '1. Observed submission observed|2. Source relationship source-derived|3. Unknown completion unknown' &&
           diagram.unsafeElements === 0 &&
           !diagram.invented &&
           diagram.links === 2 &&
           diagram.summary.includes('<script>'),
       })
       // Golden DOM (Design 5, AC14): the browser's saved sequence renders the markup it rendered before the summary renderer was shared with test replays.
-      // Changed once on purpose (F206, D24): a step that loops on one participant centers its label over that participant's lifeline (x 260 -> 240) so the label of the last participant stays inside the diagram; names and labels wrap at word boundaries inside their boxes, which this sample's short text does not show.
+      // Changed on purpose for the summary that answers first: the drawing takes the width of its pane, marks the selected step by its id, and the steps stand as titles in a place of their own; and before that (F206, D24): a step that loops on one participant centers its label over that participant's lifeline (x 260 -> 240) so the label of the last participant stays inside the diagram; names and labels wrap at word boundaries inside their boxes, which this sample's short text does not show.
       const sequenceMarkup = await page.evaluate(
-        () => document.getElementById('learning-sequence').innerHTML,
+        () =>
+          document.getElementById('learning-sequence').innerHTML +
+          document.getElementById('learning-steps').innerHTML,
       )
       // The diagrams after this one are measured in the page's own font again.
       await page.evaluate((measured) => {
@@ -5460,6 +5467,7 @@ async function check(page, options, collected) {
       wideLearning.recording.learningSummary.positions = [
         { stepId: 'wide', elapsedMs: 2000 },
       ]
+      await page.setViewportSize({ width: 320, height: 800 })
       await publish(wideLearning)
       await page.locator('.sequence-diagram').scrollIntoViewIfNeeded()
       await page.locator('.sequence-diagram').focus()
@@ -5502,6 +5510,12 @@ async function check(page, options, collected) {
             )
             .slice(0, 12),
         }))
+      const firstTwoNamesRight = await page
+        .locator('.sequence-diagram svg')
+        .evaluate((drawing) => {
+          const { x, width } = drawing.querySelectorAll('text')[1].getBBox()
+          return x + width
+        })
       cases.push({
         name: 'wide saved sequence remains reachable by keyboard inside its own scroll area',
         actual: scrolledDiagram,
@@ -5509,11 +5523,15 @@ async function check(page, options, collected) {
           scrolledDiagram.focused &&
           scrolledDiagram.left + scrolledDiagram.width >=
             scrolledDiagram.contentWidth - 1 &&
+          // It does scroll, and what stands in view before that is the first two participants, whole.
+          scrolledDiagram.contentWidth > scrolledDiagram.width &&
+          firstTwoNamesRight <= scrolledDiagram.width &&
           !scrolledDiagram.pageOverflow,
       })
       await page.screenshot({
         path: `${options.output}/wide-sequence-scrolled.png`,
       })
+      await page.setViewportSize({ width: 600, height: 800 })
       /** Reads where a sequence diagram's names and labels lie: outside its bounds, over each other, below their own arrow or beyond its top and bottom. Runs in the page. */
       const readSequenceGeometry = (region) => {
         const svg = region.querySelector('svg'),
@@ -5655,38 +5673,13 @@ async function check(page, options, collected) {
       const namedGeometry = await page
         .locator('#learning-sequence .sequence-diagram')
         .evaluate(readSequenceGeometry)
-      await page.locator('#learning-sequence .sequence-diagram').focus()
-      for (let index = 0; index < 40; index++)
-        await page.keyboard.press('ArrowRight')
-      // The key presses scroll smoothly: wait until the diagram reaches its end, bounded, never a fixed time (F312); the case reads the outcome either way.
-      await page
-        .waitForFunction(
-          () => {
-            const region = document.querySelector(
-              '#learning-sequence .sequence-diagram',
-            )
-            return (
-              region.scrollLeft + region.clientWidth >= region.scrollWidth - 1
-            )
-          },
-          undefined,
-          { timeout: 5_000 },
-        )
-        .catch(() => undefined)
-      const namedDiagramScrolled = await page
-        .locator('#learning-sequence .sequence-diagram')
-        .evaluate((region) => ({
-          focused: document.activeElement === region,
-          reachesEnd:
-            region.scrollLeft + region.clientWidth >= region.scrollWidth - 1,
-        }))
       await page.screenshot({
         path: `${options.output}/named-sequence-study-width.png`,
       })
       // Assert
       cases.push({
-        name: 'a sequence at the Study pane’s width wraps names and labels at word boundaries without an ellipsis, keeps them inside the diagram and scrolls to its last participant by keyboard',
-        actual: { namedDiagram, namedGeometry, namedDiagramScrolled },
+        name: 'a sequence of four participants at the Study pane’s width wraps names and labels at word boundaries without an ellipsis and fits the pane without scrolling sideways',
+        actual: { namedDiagram, namedGeometry },
         passed:
           namedDiagram.lines.some(
             (line) => line.words === 'fetchFilteredInvoices',
@@ -5703,11 +5696,10 @@ async function check(page, options, collected) {
           namedGeometry.belowArrow.length === 0 &&
           namedGeometry.aboveTop.length === 0 &&
           namedGeometry.beyondBottom.length === 0 &&
-          namedDiagram.height > 72 + 3 * 64 &&
-          namedDiagram.regionScrollWidth > namedDiagram.regionWidth &&
-          !namedDiagram.pageOverflow &&
-          namedDiagramScrolled.focused &&
-          namedDiagramScrolled.reachesEnd,
+          // Three labels of two lines under names of two lines.
+          namedDiagram.height > 150 &&
+          namedDiagram.regionScrollWidth === namedDiagram.regionWidth &&
+          !namedDiagram.pageOverflow,
       })
       // Value: protects=a sequence diagram shows Japanese participant names and step labels (text without spaces, about 12 px a glyph) and an upper-case label whole at the Study pane's width: every name and label lies inside the diagram (no clip at the left edge), no two texts overlap, each step's label sits above its own arrow and inside the span of its columns, and the diagram grows taller for the extra lines; fails_when=columns are sized at the width of a lower-case Latin letter and lines break only at spaces, so a Japanese label stays one line wider than its column and overlaps its neighbours, or an upper-case label is cut by the next column; why_new=F293 (OCR batch C, F206's scope; the owner reads Japanese): the renderer measured 6.5 px a character and wrapped at spaces only; seam=none; no_claim=native pixels or the font a host substitutes (stand-ins: the Study message of a browser summary at 420 px)
       // Arrange: Japanese and upper-case participant names and labels, in a Study pane of 420 px.
@@ -5768,7 +5760,7 @@ async function check(page, options, collected) {
           japaneseDiagram.belowArrow.length === 0 &&
           japaneseDiagram.aboveTop.length === 0 &&
           japaneseDiagram.beyondBottom.length === 0 &&
-          japaneseDiagram.diagramHeight > 72 + 3 * 64,
+          japaneseDiagram.diagramHeight > 150,
       })
       // Arrange: the Learning summary as a narrow side bar at default zoom, with a long saved title (Cycle 0044, 0031-U3).
       await page.setViewportSize({ width: 300, height: 720 })
@@ -5849,7 +5841,7 @@ async function check(page, options, collected) {
       await page.locator('.learning-header [data-shortcut-help]').focus()
       await page.keyboard.press('Tab')
       const focusedSummaryTitle = await titleReading('learning-title')
-      await page.locator('#reader-options > summary').focus()
+      await page.locator('#replay-more > summary').focus()
       // A title that fits in two lines, in the same side bar.
       await publish(learning)
       const fittingSummaryTitle = await titleReading('learning-title')
@@ -5892,7 +5884,7 @@ async function check(page, options, collected) {
       const clampedHeading = await titleReading('title')
       await page.locator('#title').focus()
       const focusedHeading = await titleReading('title')
-      await page.locator('#reader-options > summary').focus()
+      await page.locator('#replay-more > summary').focus()
       // Assert
       cases.push({
         name: 'the clamped replay heading carries its whole title as a tooltip and opens the same way',
@@ -6149,7 +6141,7 @@ async function check(page, options, collected) {
           (await page.evaluate(
             () => document.activeElement?.dataset.summaryStep === 'derive',
           )) &&
-          (await page.locator('.sequence-steps li').count()) === 3 &&
+          (await page.locator('#learning-steps li').count()) === 3 &&
           (await inspect()).writes === beforeLearningWrites,
       })
       await publish({
@@ -6187,11 +6179,11 @@ async function check(page, options, collected) {
       const focusAfterSequenceLeft = await focusName()
       // Assert
       cases.push({
-        name: 'in the Study pane, when the learning material leaves while a step’s inspection control holds the keyboard focus, the focus goes to the selected content tab, not to the document body',
+        name: 'in the Study pane, when the learning material leaves while a step’s inspection control holds the keyboard focus, the focus goes to the summary’s title, not to the document body',
         actual: { focusOnSequenceStep, focusAfterSequenceLeft },
         passed:
           focusOnSequenceStep === 'derive' &&
-          focusAfterSequenceLeft === 'recording-tab',
+          focusAfterSequenceLeft === 'title',
       })
 
       // Arrange: one replay moment without its native values and the same moment with them (SD-8, T-3, SD-15).
@@ -6598,7 +6590,7 @@ async function check(page, options, collected) {
             JSON.stringify({
               region: {
                 ...emptyRegion('presentation-status'),
-                text: 'Layout not confirmed. Restore it or focus a pane below.',
+                text: 'Layout not confirmed. Restore it or focus a pane under More.',
               },
               line: {
                 disclosureOpen: false,
@@ -6619,6 +6611,7 @@ async function check(page, options, collected) {
       // Act: disclose an unconfirmed layout, then expand its controls and confirm it.
       await publish({ ...withValues, presentation: presentationOf(false) })
       const compactClosedNotice = await presentationLine()
+      await openMore()
       await page.locator('#reader-options > summary').click()
       const compactOpenNotice = await presentationLine()
       await publish({ ...withValues, presentation: presentationOf(true) })
@@ -7664,16 +7657,18 @@ async function check(page, options, collected) {
       expected: ['stop', 'live-tab', 'outline'],
     },
     {
-      name: 'in the Study pane, when the bottom panel takes the transport over while Play holds the keyboard focus, the focus goes to the selected content tab, not to the document body; a focus outside the transport stays where it was',
+      name: 'in the Study pane, when the bottom panel takes the transport over while Play holds the keyboard focus, the focus goes to the summary’s title, not to the document body; a focus outside the transport stays where it was',
       before: openRecording,
+      opened: ['replay-more'],
       leaving: '#playback-toggle',
       staying: '[data-action="outline"]',
       after: { ...openRecording, playbackPanelVisible: true },
-      expected: ['playback-toggle', 'recording-tab', 'outline'],
+      expected: ['playback-toggle', 'title', 'outline'],
     },
     {
-      name: 'in the Study pane, when the recording is left while Play holds the keyboard focus, the transport leaves and the focus goes to the selected content tab, not to the document body; a focus outside the transport stays where it was',
+      name: 'in the Study pane, when the recording is left while Play holds the keyboard focus, the transport leaves and the focus goes to the selected content tab, not to the document body; a focus on a control behind More is on that control again in its own place',
       before: openRecording,
+      opened: ['replay-more'],
       leaving: '#playback-toggle',
       staying: '[data-action="outline"]',
       after: options.message,
@@ -7703,17 +7698,13 @@ async function check(page, options, collected) {
       expected: ['button: Save preference', 'summary: View options', 'outline'],
     },
     {
-      name: 'in the Study pane, when the Recording tab closes Study view and pane controls while a control inside holds the keyboard focus, the focus goes to that disclosure’s summary, not to the document body; a focus outside the disclosure stays where it was',
+      name: 'in the Study pane, when a recording opens and takes the pane controls behind More while one of them holds the keyboard focus, the focus goes to the summary’s title, not to the document body, also from a control of another part that goes there',
       before: overview,
       opened: ['reader-options'],
       leaving: '[data-action="read-app"]',
       staying: '[data-action="outline"]',
       after: openRecording,
-      expected: [
-        'read-app',
-        'summary: Study view and pane controls',
-        'outline',
-      ],
+      expected: ['read-app', 'title', 'outline', 'title'],
     },
     {
       name: 'in the Study pane, when Recording error details leave because the replay no longer fails while their summary holds the keyboard focus, the focus goes to the summary of Playback details, which holds them, not to the document body; a focus outside stays where it was',
@@ -7725,7 +7716,7 @@ async function check(page, options, collected) {
           reason: 'A recorded frame is missing.',
         },
       },
-      opened: ['playback-options', 'playback-diagnostics'],
+      opened: ['playback-options', 'playback-diagnostics', 'replay-more'],
       leaving: '#playback-diagnostics > summary',
       staying: '[data-action="outline"]',
       after: openRecording,
@@ -7764,12 +7755,12 @@ async function check(page, options, collected) {
       expected: ['source', 'live-tab', 'outline'],
     },
     {
-      name: 'in the Study pane, when a recording opens while the summary of Study controls holds the keyboard focus, Study controls leave and the focus goes to the selected content tab, not to the document body; a focus on a control that stays is left alone',
+      name: 'in the Study pane, when a recording opens while the summary of Study controls holds the keyboard focus, Study controls leave and the focus goes to the summary’s title, not to the document body, also from a control that goes behind More',
       before: options.message,
       leaving: '#study-controls > summary',
       staying: '[data-action="outline"]',
       after: openRecording,
-      expected: ['summary: Study controls', 'recording-tab', 'outline'],
+      expected: ['summary: Study controls', 'title', 'outline', 'title'],
     },
     {
       name: 'in the Study pane, when a study is no longer shown while the summary of Evidence status holds the keyboard focus, Evidence status leaves and the focus goes to the selected content tab, not to the document body; a focus on a control that stays is left alone',
@@ -7797,7 +7788,7 @@ async function check(page, options, collected) {
       expected: ['return-wiki', 'live-tab', 'outline'],
     },
     {
-      name: 'in the Study pane, when Later annotations leave because the recorded time has none while their summary holds the keyboard focus, the focus goes to the selected content tab, not to the document body; a focus on a control that stays is left alone',
+      name: 'in the Study pane, when Later annotations leave because the recorded time has none while their summary holds the keyboard focus, the focus goes to the summary’s title, not to the document body; a focus on a control that stays is left alone',
       before: {
         ...openRecording,
         recording: {
@@ -7807,12 +7798,13 @@ async function check(page, options, collected) {
           ],
         },
       },
+      opened: ['replay-more'],
       leaving: '#later-annotations > summary',
       staying: '[data-action="outline"]',
       after: openRecording,
       expected: [
         'summary: Later annotations — not available at this recorded time',
-        'recording-tab',
+        'title',
         'outline',
       ],
     },
@@ -7869,7 +7861,7 @@ async function check(page, options, collected) {
         JSON.stringify(actual) ===
         JSON.stringify({
           leaving: { held: expected[0], then: expected[1] },
-          staying: { held: expected[2], then: expected[2] },
+          staying: { held: expected[2], then: expected[3] ?? expected[2] },
         }),
     })
 
@@ -10791,6 +10783,8 @@ async function check(page, options, collected) {
     nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
     ...sharedCatalogs,
   })
+  // The list of saved studies stands behind More during a replay.
+  await openMore()
   const sharedTestTitle = await page.locator('#title').textContent()
   const beforeSharedOpen = await readSentProfileMessages()
   await page.evaluate(() => {
@@ -11412,6 +11406,7 @@ async function check(page, options, collected) {
                 sequence,
                 eventIndex: sequence - 1,
                 sourceAvailable: true,
+                sourcePath: 'app/lib/data.ts',
                 debuggerAvailable: true,
               }
             : { sequence, eventIndex: sequence - 1 },
@@ -11537,8 +11532,6 @@ async function check(page, options, collected) {
           heading: document.getElementById('node-history-step-heading').hidden
             ? ''
             : document.getElementById('node-history-step-heading').textContent,
-          detailsOpen: document.getElementById('node-learning-steps-details')
-            .open,
         }
       })
 
@@ -11640,9 +11633,9 @@ async function check(page, options, collected) {
         })
       }
     }
-    // Value: protects=a test replay's Learning summary in region 2's order (DS-B): title, status and question, summary, diagram and Step details, the moment block with its step heading, the understanding check and the event list, for a stop, an output and the result; fails_when=a part is missing, out of order, or the step heading names the step of another moment; why_new=Cycle 0051 AC2: the parts stood in the Study pane's section in another order; seam=none; no_claim=the host's wording of each line (projectNodeTestSection's tests)
+    // Value: protects=a test replay's Learning summary in region 2's order (DS-B): title and question, summary, diagram, the moment block with its step heading, the titles of all steps, the status, the understanding check and the event list, for a stop, an output and the result; fails_when=a part is missing, out of order, or the step heading names the step of another moment; why_new=Cycle 0051 AC2: the parts stood in the Study pane's section in another order; seam=none; no_claim=the host's wording of each line (projectNodeTestSection's tests)
     await regionTwoCase(
-      "a test replay's Learning summary in region 2's order (DS-B): title, status and question, summary, diagram and Step detai",
+      "a test replay's Learning summary in region 2's order (DS-B): title and question, summary, diagram, the selected step",
       async () => {
         await freshPane('context')
         for (const [sequence, kind, expected, heading] of [
@@ -11652,14 +11645,14 @@ async function check(page, options, collected) {
             [
               'title',
               'node-learning-title',
-              'node-history-status',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
-              'node-learning-steps-details',
               'node-history-step-heading',
               'node-history-position',
               'node-history-explanation',
+              'node-learning-steps-details',
+              'node-history-status',
               'node-history-pointer',
               'node-history-understood',
               'node-history-events-details',
@@ -11672,13 +11665,13 @@ async function check(page, options, collected) {
             [
               'title',
               'node-learning-title',
-              'node-history-status',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
-              'node-learning-steps-details',
               'node-history-position',
               'node-history-not-recorded',
+              'node-learning-steps-details',
+              'node-history-status',
               'node-history-pointer',
               'node-history-understood',
               'node-history-events-details',
@@ -11691,15 +11684,15 @@ async function check(page, options, collected) {
             [
               'title',
               'node-learning-title',
-              'node-history-status',
               'node-learning-question',
               'node-learning-summary',
               'node-learning-sequence',
-              'node-learning-steps-details',
               'node-history-step-heading',
               'node-history-position',
               'node-history-explanation',
               'node-history-not-recorded',
+              'node-learning-steps-details',
+              'node-history-status',
               'node-history-pointer',
               'node-history-understood',
               'node-history-events-details',
@@ -11720,6 +11713,845 @@ async function check(page, options, collected) {
               reading.heading === heading,
           })
         }
+      },
+    )
+    /** The checks of the steps of the revenue query, none of them marked. */
+    const c51Checks = (studyId) => ({
+      studyId,
+      status: 'ready',
+      steps: c51Content.steps.map(({ id }) => ({
+        stepId: id,
+        stepHash: 'a'.repeat(64),
+        understood: false,
+        reviewNeeded: false,
+        saving: false,
+      })),
+      understoodCount: 0,
+      selectableCount: 3,
+    })
+    /** A browser recording of the revenue query, presented at the stop of a step; its last step cites nothing, as a step read from the source does. */
+    const revenueRecordingAt = (stepId, extra = {}, content = c51Content) => {
+      const { recording, ...others } = extra
+      const message = browserReplayAt({
+        stepUnderstanding: c51Checks('revenue-recording'),
+        ...others,
+      })
+      const cited = content.steps.filter(({ id }) => id !== 'verdict')
+      message.model = {
+        ...message.model,
+        ...extra.model,
+        observation: {
+          ...options.message.model.observation,
+          snapshotUri: `codebook://${stepId}`,
+        },
+      }
+      message.moments = [
+        {
+          id: message.model.observation.id,
+          itemId: 'repository/revenue',
+          title: 'Revenue query',
+          at: '2026-12-27T00:00:00.000Z',
+          elapsedMs: 5000,
+          sourcePath: 'app/lib/data.ts',
+        },
+      ]
+      message.recording = {
+        ...message.recording,
+        studyId: 'revenue-recording',
+        presentedMs: stepId === 'rows' ? 5000 : 3000,
+        learningSummary: {
+          content: {
+            ...content,
+            steps: content.steps.map(({ reference: _, ...step }) => ({
+              ...step,
+              ...(step.id === 'verdict'
+                ? { evidence: 'source-derived' }
+                : {
+                    reference: {
+                      snapshotUri: `codebook://${step.id}`,
+                      sourceHash: c51Hash,
+                    },
+                  }),
+            })),
+          },
+          positions: cited.map(({ id }) => ({
+            stepId: id,
+            elapsedMs: id === 'rows' ? 5000 : 3000,
+          })),
+        },
+        ...recording,
+      }
+      return message
+    }
+    /** Names the shown ones of these elements from the top of the page down, as the learner meets them; the page's own order has to be the same, because the keyboard and a screen reader follow that one. */
+    const shownFromTop = (ids) =>
+      page.evaluate((ids) => {
+        const shown = ids
+          .map((id) => document.getElementById(id))
+          .filter(
+            (element) =>
+              element?.checkVisibility() &&
+              (element.textContent !== '' || element.tagName === 'INPUT'),
+          )
+        const topOf = (element) => element.getBoundingClientRect().top
+        const inPage = shown.toSorted((a, b) =>
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+        )
+        return {
+          order: inPage.map(({ id }) => id),
+          isSeenInThatOrder: inPage.every(
+            (element, index) =>
+              index === 0 || topOf(inPage[index - 1]) <= topOf(element),
+          ),
+        }
+      }, ids)
+    // protects=the learner who opens a saved replay to get an answer: title and question, the questions that ask first, the answer, the figures, the diagram, the selected step with its link and check, then the titles of all steps, and last what is not about this replay (region 2 of the approved image). Seen natively before: a paragraph of 400 characters, a cut diagram and eight open steps stood above the figure that answers.
+    await regionTwoCase(
+      'the parts of a replay’s summary stand in reading order in both families',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        for (const [family, prefix, message, step, check] of [
+          [
+            'browser',
+            'learning',
+            revenueRecordingAt('rows', { replayFigures: options.asking[4] }),
+            [
+              'learning-step-heading',
+              'learning-step-evidence',
+              'learning-step-explanation',
+              'learning-step-link',
+            ],
+            'learning-step',
+          ],
+          [
+            'test',
+            'node-learning',
+            regionTwoAt(4, {
+              replayFigures: options.asking[4],
+              stepUnderstanding: c51Checks('revenue-study'),
+            }),
+            [
+              'node-history-step-heading',
+              'node-history-step-evidence',
+              'node-history-explanation',
+              'node-step-link',
+            ],
+            'node-step',
+          ],
+        ]) {
+          const expected = [
+            'title',
+            `${prefix}-title`,
+            `${prefix}-question`,
+            `${prefix}-bets`,
+            `${prefix}-summary`,
+            `${prefix}-figures`,
+            `${prefix}-sequence`,
+            ...step,
+            `${check}-understood`,
+            `${check}-progress`,
+            `${prefix}-steps`,
+            'replay-more',
+          ]
+          // Act
+          await publish(message)
+          const actual = await shownFromTop(expected.toReversed())
+          // Assert
+          cases.push({
+            name: `a ${family} replay’s summary answers first: question, questions that ask, answer, figures, diagram, the selected step, the titles of all steps, and the rest of the page last`,
+            actual,
+            passed:
+              JSON.stringify(actual) ===
+              JSON.stringify({ order: expected, isSeenInThatOrder: true }),
+          })
+        }
+      },
+    )
+    // protects=the learner who looks for one step among many: each stands as one title with its number and evidence word, the shown one is marked, and a press moves the replay as the step's link did; a step without a recorded moment, which no press can select, still gives its text; fails_when=the texts of all steps stand open again, a title sends another message, or the text of an uncited step is out of reach.
+    await regionTwoCase(
+      'all steps are titles that select, in both families',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        for (const [family, list, message, sent, ends] of [
+          [
+            'browser',
+            'learning-steps',
+            revenueRecordingAt('rows'),
+            { type: 'playback', action: 'seek', positionMs: 3000 },
+            'false,true,',
+          ],
+          [
+            'test',
+            'node-learning-steps',
+            regionTwoAt(4),
+            { type: 'node-history-event', sequence: 2, stepId: 'call' },
+            'false,true,false',
+          ],
+        ]) {
+          // Act
+          await publish(message)
+          const titles = page.locator(`#${list} .step-title`)
+          const reading = {
+            shown: (await page.locator(`#${list}`).innerText())
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean),
+            current: await titles.evaluateAll((controls) =>
+              controls
+                .map((control) => control.getAttribute('aria-current') ?? '')
+                .join(),
+            ),
+          }
+          await clearSent()
+          await titles.first().press('Enter')
+          const requests = await page.evaluate(() =>
+            window.sent.map(
+              ({ type, action, positionMs, sequence, stepId }) => ({
+                type,
+                action,
+                positionMs,
+                sequence,
+                stepId,
+              }),
+            ),
+          )
+          // Assert
+          cases.push({
+            name: `the steps of a ${family} replay stand as titles alone, with number, label and evidence word, the shown one marked, and a press moves the replay to that step`,
+            actual: { reading, requests },
+            passed:
+              reading.shown.join(' | ') ===
+                `1. Call fetchRevenue observed | 2. Read the rows observed | 3. Return the rows ${family === 'browser' ? 'source-derived' : 'observed'}` &&
+              reading.current === ends &&
+              JSON.stringify(requests) === JSON.stringify([sent]),
+          })
+        }
+        // Act: the browser recording's last step cites nothing.
+        await publish(revenueRecordingAt('rows'))
+        await clearSent()
+        const uncited = page.locator('#learning-steps summary.step-title')
+        await uncited.press('Enter')
+        const opened = {
+          text: await page.locator('#learning-steps details').innerText(),
+          sent: await page.evaluate(() => window.sent.length),
+          selected: await page.locator('#learning-step-heading').textContent(),
+        }
+        // Assert
+        cases.push({
+          name: 'the title of a step without a recorded moment opens its text in place and moves nothing',
+          actual: opened,
+          passed:
+            opened.text.includes('The rows come back and the test passes.') &&
+            opened.text.includes(
+              'No recorded evidence is linked to this step.',
+            ) &&
+            opened.sent === 0 &&
+            opened.selected === 'Step 2 · Read the rows',
+        })
+      },
+    )
+    // protects=the learner whose summary was half controls: during a replay what is not about it stands behind one closed line at the end, while an error, a layout that needs an action, a changed source, a save, a removal and a run that waits are told in the open, and the Study reader has every part back in its place; fails_when=a control stands between the parts of the explanation, a warning is inside the closed disclosure, or a part stays behind it after the replay.
+    await regionTwoCase(
+      'what is not about the open replay stands behind More, and no warning does',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        const readerParts = () =>
+          page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '#study-content :is(section,details,button,p,div)[id]',
+              ),
+            )
+              .filter(({ id }) => id !== 'replay-more')
+              .map(({ id }) => id)
+              .join(),
+          )
+        const reader = {
+          ...options.message,
+          repositoryArticleAvailable: true,
+          presentation: openPresentation({}),
+        }
+        await publish(reader)
+        const partsBefore = await readerParts()
+        const told = {
+          errors: ['History not saved: disk is read-only'],
+          presentation: openPresentation({ layoutConfirmed: false }),
+          removedReplayFolders: ['/removed/one'],
+          repositoryArticleAvailable: true,
+          repositoryReturnAvailable: false,
+          studyRemoval: {
+            status: 'failed',
+            studyId: 'another',
+            text: 'The Trash refused the study.',
+          },
+          liveState: 'paused',
+          liveTitle: 'scripts/count',
+        }
+        const others = [
+          'open-article',
+          'reader-options',
+          'content-tabs',
+          'article-source',
+          'source-flow',
+          'observed-moments',
+          'saved-studies',
+          'workspace-panes',
+        ]
+        for (const [family, message, notices] of [
+          [
+            'browser',
+            revenueRecordingAt('rows', {
+              ...told,
+              model: { ...options.message.model, sourceChanged: true },
+              study: {
+                terminal: true,
+                studyOutcome: 'partial',
+                historyOutcome: 'saved',
+                finalOutcome: 'demonstrated',
+                recordingSave: { status: 'partial', reason: 'One frame.' },
+              },
+            }),
+            [
+              'presentation-status',
+              'runtime',
+              'errors',
+              'recording-save-state',
+              'evidence-summary',
+              'source-drift',
+              'removed-replays',
+              'delete-study-status',
+            ],
+          ],
+          [
+            'test',
+            regionTwoAt(4, told),
+            [
+              'presentation-status',
+              'runtime',
+              'errors',
+              'removed-replays',
+              'delete-study-status',
+            ],
+          ],
+        ]) {
+          // Act
+          await publish(message)
+          const closed = await shownFromTop([...others, ...notices])
+          const more = await page.evaluate((others) => {
+            const disclosure = document.getElementById('replay-more')
+            return {
+              name: disclosure.querySelector(':scope > summary').textContent,
+              isOpen: disclosure.open,
+              isLast:
+                disclosure.nextElementSibling.id === 'recording-transport',
+              outside: others.filter(
+                (id) => !disclosure.contains(document.getElementById(id)),
+              ),
+            }
+          }, others)
+          await page.locator('#replay-more > summary').press('Enter')
+          const opened = await page
+            .getByRole('button', { name: 'Focus application' })
+            .isVisible()
+          await page.locator('#replay-more > summary').press('Enter')
+          // Assert
+          cases.push({
+            name: `a ${family} replay’s summary holds what is not about the replay behind one closed More, and tells errors, the layout, a save, a removal and a waiting run in the open`,
+            actual: { closed, more, opened },
+            passed:
+              JSON.stringify({ closed, more, opened }) ===
+              JSON.stringify({
+                closed: { order: notices, isSeenInThatOrder: true },
+                more: {
+                  name: 'More',
+                  isOpen: false,
+                  isLast: true,
+                  outside: [],
+                },
+                opened: true,
+              }),
+          })
+        }
+        // Act
+        await publish(reader)
+        const partsAfter = await readerParts()
+        const isMoreLeft = await page.locator('#replay-more').isVisible()
+        // Assert
+        cases.push({
+          name: 'after a replay the Study reader has every part back at its own place and no More',
+          actual: { partsBefore, partsAfter, isMoreLeft },
+          passed: partsAfter === partsBefore && !isMoreLeft,
+        })
+      },
+    )
+    // protects=the learner with a narrow side bar: the whole diagram of up to four participants stands in the pane, its letters stay readable, and a wider or narrower pane lays it out again under the same mark and the same keyboard; fails_when=the second participant is cut or the pane scrolls sideways (seen natively at 230 px), a text is smaller than 11 px or leaves the drawing, or the new layout loses the marked step or the focus.
+    await regionTwoCase(
+      'the diagram of two to four participants fits a pane from 230 px on',
+      async () => {
+        const named = [
+          { id: 'test', label: 'app/lib/data.test.ts' },
+          { id: 'query', label: 'fetchFilteredInvoices' },
+          { id: 'db', label: 'PostgreSQL' },
+          { id: 'cache', label: '再検証キャッシュ' },
+        ]
+        const misfits = []
+        for (const [family, place, messageOf] of [
+          [
+            'browser',
+            '#learning-sequence',
+            (content) => revenueRecordingAt('rows', {}, content),
+          ],
+          [
+            'test',
+            '#node-learning-sequence',
+            (content) =>
+              regionTwoAt(4, {
+                nodeHistoryLearningSummary: {
+                  content,
+                  positions: c51Positions,
+                },
+              }),
+          ],
+        ])
+          for (const count of [2, 3, 4]) {
+            await freshPane('context', { width: 480, height: 885 })
+            const participants = named.slice(0, count),
+              known = new Set(participants.map(({ id }) => id))
+            await publish(
+              messageOf({
+                ...c51Content,
+                participants,
+                steps: c51Content.steps.map((step) => ({
+                  ...step,
+                  to: known.has(step.to) ? step.to : step.from,
+                })),
+              }),
+            )
+            const region = page.locator(`${place} .sequence-diagram`)
+            // The region has the keyboard, as while the learner scrolls a tall drawing.
+            await region.evaluate((element) => {
+              element.tabIndex = 0
+              element.focus()
+            })
+            for (const width of [480, 320, 230]) {
+              await page.setViewportSize({ width, height: 885 })
+              await page.evaluate(
+                () =>
+                  new Promise((resolve) =>
+                    requestAnimationFrame(() =>
+                      requestAnimationFrame(() =>
+                        requestAnimationFrame(resolve),
+                      ),
+                    ),
+                  ),
+              )
+              const reading = await region.evaluate((element) => {
+                const drawing = element.querySelector('svg'),
+                  drawnWidth = Number(drawing.getAttribute('width')),
+                  texts = Array.from(drawing.querySelectorAll('text'))
+                return {
+                  sidewaysPx: element.scrollWidth - element.clientWidth,
+                  // A drawing that keeps an earlier, narrower layout leaves room unused.
+                  unusedPx: Math.floor((element.clientWidth - drawnWidth) / 5),
+                  outside: texts
+                    .filter((text) => {
+                      const { x, width } = text.getBBox()
+                      return x < -0.5 || x + width > drawnWidth + 0.5
+                    })
+                    .map((text) => text.textContent),
+                  smallestPx: Math.min(
+                    ...texts.map((text) =>
+                      Number.parseFloat(getComputedStyle(text).fontSize),
+                    ),
+                  ),
+                  marked: Array.from(
+                    drawing.querySelectorAll('[aria-current=step]'),
+                  )
+                    .map((node) => node.dataset.step)
+                    .join(),
+                  hasFocus: document.activeElement === element,
+                }
+              })
+              if (
+                JSON.stringify({
+                  ...reading,
+                  smallestPx: reading.smallestPx >= 11,
+                }) !==
+                JSON.stringify({
+                  sidewaysPx: 0,
+                  unusedPx: 0,
+                  outside: [],
+                  smallestPx: true,
+                  marked: 'rows,rows',
+                  hasFocus: true,
+                })
+              )
+                misfits.push({ family, count, width, ...reading })
+              await region.screenshot({
+                path: `${options.output}/sequence-${family}-${count}-${width}.png`,
+              })
+            }
+          }
+        cases.push({
+          name: 'a diagram of two, three or four participants fits a summary of 480, 320 and 230 px without a sideways scroll, and a new width keeps its marked step and the keyboard',
+          actual: misfits,
+          passed: misfits.length === 0,
+        })
+      },
+    )
+    // protects=the learner who reads why something works before they know that it did not: a failed run and a recording that is not whole are told above the explanation and seen without a scroll, in both families, and a run that ended well stays below the steps; fails_when=the line stands under all steps in each state (found by review: at 1041 of 1429 px), or a passed run takes the first place again.
+    await regionTwoCase(
+      'a failed run and an incomplete recording are told first',
+      async () => {
+        await freshPane('context', { width: 298, height: 885 })
+        /** Says where a line stands: before the question and in the pane without a scroll, or below the steps. */
+        const placeOf = (line, question, steps) =>
+          page.evaluate(
+            ([line, question, steps]) => {
+              const boxOf = (id) =>
+                document.getElementById(id).getBoundingClientRect()
+              if (!document.getElementById(line).checkVisibility())
+                return 'gone'
+              if (boxOf(line).top >= boxOf(steps).bottom)
+                return 'below the steps'
+              return boxOf(line).bottom <= boxOf(question).top &&
+                boxOf(line).bottom <= innerHeight
+                ? 'first'
+                : 'between'
+            },
+            [line, question, steps],
+          )
+        const studyThat = (studyOutcome, recordingSave) => ({
+          study: {
+            terminal: true,
+            studyOutcome,
+            historyOutcome: 'saved',
+            finalOutcome: 'demonstrated',
+            recordingSave,
+          },
+        })
+        const whole = { status: 'finalized', contextStatus: 'saved' }
+        const seen = {}
+        for (const [state, message, line] of [
+          [
+            'browser: evidence missing',
+            revenueRecordingAt('rows', studyThat('not-demonstrated', whole)),
+            'evidence-summary',
+          ],
+          [
+            'browser: recording incomplete',
+            revenueRecordingAt(
+              'rows',
+              studyThat('demonstrated', { status: 'partial', reason: 'EIO.' }),
+            ),
+            'recording-save-state',
+          ],
+          [
+            'browser: demonstrated and saved',
+            revenueRecordingAt('rows', studyThat('demonstrated', whole)),
+            'evidence-summary',
+          ],
+        ]) {
+          await publish(message)
+          seen[state] = await placeOf(
+            line,
+            'learning-question',
+            'learning-steps',
+          )
+        }
+        for (const [state, status, isStatusFirst] of [
+          [
+            'test: failed',
+            'Test failed · exit code 1 · capture complete',
+            true,
+          ],
+          [
+            'test: interrupted without a reason',
+            'Test passed · exit code 0 · capture interrupted',
+            true,
+          ],
+          ['test: passed', 'Test passed · exit code 0 · capture complete'],
+        ]) {
+          await publish(
+            regionTwoAt(4, {
+              nodeHistorySection: {
+                ...regionTwoAt(4).nodeHistorySection,
+                status,
+                ...(isStatusFirst ? { isStatusFirst } : {}),
+              },
+            }),
+          )
+          seen[state] = await placeOf(
+            'node-history-status',
+            'node-learning-question',
+            'node-learning-steps',
+          )
+        }
+        // Assert
+        cases.push({
+          name: 'a failed run and a recording that is not whole are told before the explanation of either replay family, in view, and a run that ended well below the steps',
+          actual: seen,
+          passed:
+            JSON.stringify(seen) ===
+            JSON.stringify({
+              'browser: evidence missing': 'first',
+              'browser: recording incomplete': 'first',
+              'browser: demonstrated and saved': 'below the steps',
+              'test: failed': 'first',
+              'test: interrupted without a reason': 'first',
+              'test: passed': 'below the steps',
+            }),
+        })
+      },
+    )
+    // protects=the learner who presses Delete saved study… behind More and has to learn what became of it: the outcome stands under the button while More is open and in front of More while it is closed; fails_when=the outcome stands above the line More, out of the pane, while the learner looks at the button (found by review: 907 px above it).
+    await regionTwoCase(
+      'the outcome of a deletion stands where the learner looks',
+      async () => {
+        await freshPane('context', { width: 320, height: 800 })
+        const outcomeOf = () =>
+          page.evaluate(() => {
+            const topOf = (id) =>
+              document.getElementById(id).getBoundingClientRect().top
+            const { top, bottom } = document
+              .getElementById('delete-study-status')
+              .getBoundingClientRect()
+            return {
+              isInView: bottom > top && top >= 0 && bottom <= innerHeight,
+              isUnderButton: top >= topOf('delete-study'),
+              isBeforeMore: bottom <= topOf('replay-more'),
+            }
+          })
+        const failed = {
+          studyRemoval: {
+            status: 'failed',
+            studyId: 'another',
+            text: 'The Trash refused the study.',
+          },
+        }
+        const seen = {}
+        for (const [family, messageOf] of [
+          ['browser', (extra) => revenueRecordingAt('rows', extra)],
+          ['test', (extra) => regionTwoAt(4, extra)],
+        ]) {
+          await publish(messageOf({ studies: [savedOne] }))
+          await toggleByKeyboard('replay-more')
+          await page.locator('#delete-study').evaluate((control) => {
+            control.scrollIntoView({ block: 'center', behavior: 'instant' })
+          })
+          // Act: the host answers the press.
+          await publish(messageOf({ studies: [savedOne], ...failed }))
+          const whileOpen = await outcomeOf()
+          await toggleByKeyboard('replay-more')
+          const { isBeforeMore } = await outcomeOf()
+          seen[family] = { ...whileOpen, isBeforeClosedMore: isBeforeMore }
+          await publish(messageOf({ studies: [savedOne] }))
+        }
+        // Assert
+        const expected = {
+          isInView: true,
+          isUnderButton: true,
+          isBeforeMore: false,
+          isBeforeClosedMore: true,
+        }
+        cases.push({
+          name: 'the outcome of a deletion stands under its button while More is open and in front of More once it is closed, in both replay families',
+          actual: seen,
+          passed:
+            JSON.stringify(seen) ===
+            JSON.stringify({ browser: expected, test: expected }),
+        })
+      },
+    )
+    // protects=the learner who came from the Wiki by View recording and wants to go back: Return to Wiki is the first control of the page; fails_when=it stands at the end of the summary (found by review: at 1226 of 1335 px).
+    await regionTwoCase(
+      'Return to Wiki stays on top of a replay’s summary',
+      async () => {
+        await freshPane('context', { width: 320, height: 800 })
+        const seen = {}
+        for (const [family, message, question] of [
+          [
+            'browser',
+            revenueRecordingAt('rows', { repositoryReturnAvailable: true }),
+            'learning-question',
+          ],
+          [
+            'test',
+            regionTwoAt(4, { repositoryReturnAvailable: true }),
+            'node-learning-question',
+          ],
+        ]) {
+          await publish(message)
+          seen[family] = await page.evaluate((question) => {
+            const { top, bottom } = document
+              .getElementById('return-wiki')
+              .getBoundingClientRect()
+            return (
+              bottom > top &&
+              bottom <=
+                document.getElementById(question).getBoundingClientRect().top
+            )
+          }, question)
+        }
+        cases.push({
+          name: 'Return to Wiki stands above the explanation of either replay family',
+          actual: seen,
+          passed: seen.browser && seen.test,
+        })
+      },
+    )
+    // protects=the learner of a step that shares its stop with the one before it: Play shows the first of them only, and the title of the other says that it belongs to this moment, as in a test replay; the note keeps its line, so the titles stand still; fails_when=a browser recording says nothing of the second step (found by review), or the note moves the titles below it.
+    await regionTwoCase(
+      'steps of one recorded moment say so in both families',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        const readTitles = (list) =>
+          page.evaluate((list) => {
+            const rows = Array.from(document.querySelectorAll(`#${list} li`))
+            return {
+              told: rows.flatMap((row, index) =>
+                row
+                  .querySelector('.same-moment')
+                  ?.checkVisibility({ visibilityProperty: true })
+                  ? [index + 1]
+                  : [],
+              ),
+              tops: rows.map((row) => Math.round(row.offsetTop)).join(),
+            }
+          }, list)
+        const recordingAt = (presentedMs) => {
+          const message = revenueRecordingAt(
+            presentedMs === 5000 ? 'rows' : 'call',
+          )
+          const { learningSummary } = message.recording
+          // The last step was read from the source of the stop before it, which it cites.
+          const [call, rows, verdict] = learningSummary.content.steps
+          return {
+            ...message,
+            recording: {
+              ...message.recording,
+              presentedMs,
+              learningSummary: {
+                content: {
+                  ...learningSummary.content,
+                  steps: [
+                    call,
+                    rows,
+                    { ...verdict, reference: rows.reference },
+                  ],
+                },
+                positions: [
+                  ...learningSummary.positions,
+                  { stepId: 'verdict', elapsedMs: 5000 },
+                ],
+              },
+            },
+          }
+        }
+        // Act
+        await publish(recordingAt(3000))
+        const apart = await readTitles('learning-steps')
+        await publish(recordingAt(5000))
+        const together = await readTitles('learning-steps')
+        // Assert
+        cases.push({
+          name: 'a browser replay’s title of a step that shares the shown moment reads Same recorded moment, and the note moves no title',
+          actual: { apart, together },
+          passed:
+            apart.told.length === 0 &&
+            together.told.join() === '3' &&
+            apart.tops === together.tops,
+        })
+      },
+    )
+    // protects=the learner who wants the code of the step they read: the link names the file, as region 2 of the approved image does, and brings the recorded source to the front; fails_when=the link leads to the moment the replay already stands at, or stands there without a recorded source.
+    await regionTwoCase(
+      'the link of the selected step is its source',
+      async () => {
+        await freshPane('context', { width: 320, height: 885 })
+        const seen = {}
+        for (const [family, link, atStop, atResult] of [
+          [
+            'browser',
+            'learning-step-link',
+            revenueRecordingAt('rows'),
+            { ...revenueRecordingAt('rows'), moments: [] },
+          ],
+          ['test', 'node-step-link', regionTwoAt(4), regionTwoAt(5)],
+        ]) {
+          await publish(atStop)
+          await clearSent()
+          const words = await page.locator(`#${link}`).textContent()
+          await page.locator(`#${link}`).press('Enter')
+          const sent = await page.evaluate(() =>
+            window.sent.map(({ type, action }) => `${type} ${action}`),
+          )
+          await publish(atResult)
+          seen[family] = {
+            words,
+            sent,
+            isLeftWithoutSource: !(await page.locator(`#${link}`).isVisible()),
+          }
+        }
+        const expected = {
+          words: 'app/lib/data.ts',
+          sent: ['action source'],
+          isLeftWithoutSource: true,
+        }
+        cases.push({
+          name: 'the selected step’s link names the file its moment paused in and shows its recorded source, in both replay families, and is gone at a moment without one',
+          actual: seen,
+          passed:
+            JSON.stringify(seen) ===
+            JSON.stringify({ browser: expected, test: expected }),
+        })
+      },
+    )
+    // protects=the learner who opens another saved replay from the end of the page: its answer stands before them; a message of the same replay, or of one that loads again, changes neither More nor the reading place; fails_when=More stays open and the page at its end (found by review), or each message closes More under the learner's hands.
+    await regionTwoCase(
+      'another replay starts at its top with More closed',
+      async () => {
+        await freshPane('context', { width: 320, height: 800 })
+        const recording = (studyId) =>
+          revenueRecordingAt('rows', {
+            studies: [savedOne],
+            recording: { studyId },
+          })
+        const stateNow = () =>
+          page.evaluate(() => ({
+            isMoreOpen: document.getElementById('replay-more').open,
+            isAtTop: window.scrollY === 0,
+            keyboard: document.activeElement.id,
+          }))
+        await publish(recording('first'))
+        await page.locator('#replay-more > summary').press('Enter')
+        await page.locator('#studies').focus()
+        // Act
+        await publish(recording('first'))
+        const same = await stateNow()
+        await publish({ ...recording('first'), recording: undefined })
+        await publish(recording('first'))
+        const reloaded = await stateNow()
+        await publish(recording('second'))
+        const other = await stateNow()
+        // Assert
+        cases.push({
+          name: 'another recording opens at the top of its summary with More closed and the keyboard on its title, and the same one leaves More, the place and the keyboard',
+          actual: { same, reloaded, other },
+          passed:
+            JSON.stringify({ same, reloaded, other }) ===
+            JSON.stringify({
+              same: { isMoreOpen: true, isAtTop: false, keyboard: 'studies' },
+              reloaded: {
+                isMoreOpen: true,
+                isAtTop: false,
+                keyboard: 'studies',
+              },
+              other: { isMoreOpen: false, isAtTop: true, keyboard: 'title' },
+            }),
+        })
       },
     )
     // protects=a replay's summary starts with "Runtime — ended", Return to current pause, Continue inspected pause, Stop and the time limit of a run that is over, where region 2 has the title, the sentence and the diagram (seen natively after every saved run); or a run that goes on beside a replay cannot be stopped or returned to.
@@ -11861,19 +12693,19 @@ async function check(page, options, collected) {
           name: 'a replay named by its learning title shows that title once, and a test’s replay shows its own beside the test’s name',
           actual: { order, usualOrder },
           passed:
-            order.slice(0, 2).join() === 'title,node-history-status' &&
+            order.slice(0, 2).join() === 'title,node-learning-question' &&
             usualOrder.slice(0, 2).join() === 'title,node-learning-title',
         })
       },
     )
-    // Value: protects=the drawing marks the selected step on its arrow and label with aria-current="step" and a cue that is not color alone (weight 600, underline), with Step details collapsed, and the moment block's heading names it; fails_when=the mark needs the opened Step details, rides on color alone, or names another step; why_new=Cycle 0051 DS-B (AC2): the PNG marks its current arrow, and only the numbered steps were marked; seam=none; no_claim=native pixels
+    // Value: protects=the drawing marks the selected step on its arrow and label with aria-current="step" and a cue that is not color alone (weight 600, underline), and the moment block's heading names it; fails_when=the mark rides on color alone, or names another step; why_new=Cycle 0051 DS-B (AC2): the PNG marks its current arrow, and only the numbered steps were marked; seam=none; no_claim=native pixels
     await regionTwoCase(
       'the drawing marks the selected step on its arrow and label with aria-current="step" and a cue that is not color alone (w',
       async () => {
         await publish(regionTwoAt(4))
         const markAtStop = await drawingMark()
         cases.push({
-          name: 'a test replay’s drawing marks the selected step’s arrow and label with Step details collapsed, by weight and underline as well as color, and the step heading names it',
+          name: 'a test replay’s drawing marks the selected step’s arrow and label by weight and underline as well as color, and the step heading names it',
           actual: markAtStop,
           passed:
             JSON.stringify(markAtStop) ===
@@ -11883,7 +12715,6 @@ async function check(page, options, collected) {
               weight: '600',
               underline: true,
               heading: 'Step 2 · Read the rows',
-              detailsOpen: false,
             }),
         })
       },
@@ -11898,9 +12729,7 @@ async function check(page, options, collected) {
           name: 'a test replay’s output marks no step in the drawing and shows no step heading after a stop that had one',
           actual: markAtOutput,
           passed:
-            markAtOutput.marked.length === 0 &&
-            markAtOutput.heading === '' &&
-            !markAtOutput.detailsOpen,
+            markAtOutput.marked.length === 0 && markAtOutput.heading === '',
         })
       },
     )
@@ -11937,7 +12766,8 @@ async function check(page, options, collected) {
       "the mark moves by attribute on the drawing that stays, so a move keeps the diagram's own scroll position (and the focus ",
       async () => {
         await page.setViewportSize({ width: 298, height: 885 })
-        await publish(regionTwoAt(2))
+        // Six participants: the drawing is wider than this pane.
+        await publish(longRegionTwo(2))
         await page.evaluate(() => {
           const area = document.querySelector(
             '#node-learning-sequence .sequence-diagram',
@@ -11952,7 +12782,7 @@ async function check(page, options, collected) {
           )
           return { left: area.scrollLeft, top: area.scrollTop }
         })
-        await publish(regionTwoAt(4))
+        await publish(longRegionTwo(4))
         const afterMove = await page.evaluate(() => {
           const area = document.querySelector(
             '#node-learning-sequence .sequence-diagram',
@@ -12029,9 +12859,8 @@ async function check(page, options, collected) {
           actual: hostileRegionTwo,
           passed:
             hostileRegionTwo.elements === 0 &&
-            // The drawing sets a label as one span per word after its number, so its text reads without the spaces; three participants and three steps make its six text elements, none of them the injected one.
-            hostileRegionTwo.drawnLabel ===
-              `2. ${hostileLabel.replace(/\s/g, '')}` &&
+            // The label fits one line of the pane; three participants and three steps make its six text elements, none of them the injected one.
+            hostileRegionTwo.drawnLabel === `2. ${hostileLabel}` &&
             hostileRegionTwo.svgTexts === 6 &&
             hostileRegionTwo.heading === `Step 2 · ${hostileLabel}` &&
             hostileRegionTwo.eventListHoldsText,
@@ -13976,13 +14805,13 @@ async function check(page, options, collected) {
                   'node-learning-question',
                   'node-learning-bets',
                   'node-learning-summary',
-                  'node-learning-sequence',
                   'node-learning-figures',
-                  'node-learning-steps-details',
+                  'node-learning-sequence',
                   'node-history-step-heading',
                   'node-history-position',
                   'node-history-explanation',
                   'node-step',
+                  'node-learning-steps-details',
                   'node-history-events-details',
                 ],
                 figures: ['rows', 'order', 'reads'],
@@ -14116,8 +14945,9 @@ async function check(page, options, collected) {
                 'learning-question',
                 'learning-bets',
                 'learning-summary',
-                'learning-sequence',
                 'learning-figures',
+                'learning-sequence',
+                'learning-step',
                 'interpretation-section',
                 'later-annotations',
               ],

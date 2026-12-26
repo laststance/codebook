@@ -5,7 +5,7 @@
  * Its style and its script are printed into every page that holds a figure, because the style holds what all figures share; the script leaves the figures of other families alone.
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeOf, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
+import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, element, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, WHOLE_PART, wrappable } from './explainer-kit.mjs';
 
 // ---- Decision Table ----
 
@@ -207,16 +207,9 @@ function fileGroupsOf(steps) {
 }
 /** Draws the code of one step: the lines that run, lit, with a few lines around them, and what the step adds in words. Called by {@link drawCodeStepTour}. @example drawStepCode(step, 0, read) */
 function drawStepCode(step, index, read) {
-  const { shown } = read.sourceOf(step.path), endLine = step.endLine ?? step.line;
-  let first = Math.max(1, step.line - CODE_LIMITS.around), last = Math.min(shown.length, endLine + CODE_LIMITS.around);
-  // An empty line at the edge shows nothing.
-  while (first < step.line && !shown[first - 1].trim()) first += 1;
-  while (last > endLine && !shown[last - 1].trim()) last -= 1;
-  const lines = shownLinesOf(shown, first, last, [step]);
-  const isRunning = number => number >= step.line && number <= endLine;
   return element('div', { class: 'xp-panel', 'data-panel': index, hidden: index > 0 || undefined },
     element('p', { class: 'xp-at' }, placeLink(read, step)),
-    codeOf(lines, number => ({ class: isRunning(number) ? 'xp-line xp-lit' : 'xp-line' })),
+    codeAround(read, step),
     step.text === undefined ? undefined : element('p', {}, step.text),
     reasoningOf(step));
 }

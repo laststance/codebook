@@ -309,7 +309,7 @@ test('an unknown field and an unknown kind of the current version are refused, n
   )
   assert.equal(
     recorded,
-    '1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “trace-table” is drawn from a recording and stands only in a saved replay; a Wiki page draws decision-table, code-step-tour, numbered-callouts, live-figure, reactive-document, simulation, small-multiples, side-by-side-mechanism.',
+    `1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “trace-table” is drawn from a recording and stands only in a saved replay; a Wiki page draws ${kinds.join(', ')}.`,
   )
 })
 
@@ -1567,6 +1567,7 @@ const outcomeOfAny = (
   return outcomeOf([record], {
     version,
     sources: samples?.sources ?? DOOR_SOURCES,
+    earlier: samples?.earlier,
   })
 }
 

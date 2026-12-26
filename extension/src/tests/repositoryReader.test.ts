@@ -861,7 +861,7 @@ async function readerHarness(context: TestContext) {
       coldLayout = true
     },
     /**
-     * Makes the arrangement answer a keyboard return the way {@link StudyWorkspace.arrangeRepository} does after its measurement borrowed the keyboard from Cursor's chat tab: `true` gives the chat its keyboard back, `false` says that it stays where the measurement left it.
+     * Makes the arrangement answer a keyboard return the way {@link ArticleLayout.arrangeRepository} does after its measurement borrowed the keyboard from Cursor's chat tab: `true` gives the chat its keyboard back, `false` says that it stays where the measurement left it.
      * @param answer - The return's answer.
      * @param during - What happens in the editor while the return runs, before it answers: a learner's click into a file, for the reader's check of a newer choice (Cycle 0046 T5).
      * @example harness.answerKeyboardReturn(false, () => harness.focusUnrelatedDraft('notes.ts'))
@@ -1349,7 +1349,7 @@ for (const input of ['chat', 'file'] as const)
     assert.equal(harness.reader.inspect().view.loading, false)
   })
 
-// Value: protects=the learner's keyboard when an agent opens an article through codebook_open_book in a window where neither the Wiki nor a Study arrangement is open: StudyWorkspace.arrangeRepository's cold layout keeps a receipt of the learner's focus, and the entry handed that receipt to the cited source and then activated the Wiki, so VS Code's chat view input (and a file the learner typed in) lost the keyboard without a word; fails_when=an agent's cold entry still gives the cited source the keyboard after the cold layout, or activates the Wiki; why_new=Cycle 0046 row 620 (054da12f's test arranged without the cold receipt the real cold layout keeps); seam=readerHarness with useColdLayout (the cold branch's retainCurrentFocus), focusChat (a view's input) and focusUnrelatedDraft, openFromAgent, the focused editor, the source displays and the reveals' preserveFocus
+// Value: protects=the learner's keyboard when an agent opens an article through codebook_open_book in a window where neither the Wiki nor a Study arrangement is open: ArticleLayout.arrangeRepository's cold layout keeps a receipt of the learner's focus, and the entry handed that receipt to the cited source and then activated the Wiki, so VS Code's chat view input (and a file the learner typed in) lost the keyboard without a word; fails_when=an agent's cold entry still gives the cited source the keyboard after the cold layout, or activates the Wiki; why_new=Cycle 0046 row 620 (054da12f's test arranged without the cold receipt the real cold layout keeps); seam=readerHarness with useColdLayout (the cold branch's retainCurrentFocus), focusChat (a view's input) and focusUnrelatedDraft, openFromAgent, the focused editor, the source displays and the reveals' preserveFocus
 for (const input of ['chat', 'file'] as const)
   test(`an agent opening an article where no Wiki and no Study arrangement is open keeps the learner's ${input} input`, async (context) => {
     // Arrange
@@ -1438,7 +1438,7 @@ test('a learner’s own Wiki open in an editor window that does not have the foc
   assert.equal(harness.revealFocus.includes(false), false)
 })
 
-// Value: protects=Cursor's chat tab keyboard when an agent opens an article through codebook_open_book while no Wiki is open and the cold layout's measurement had to give the cited source the keyboard (the chat tab of Cursor's chat editor part had it, and the first group showed nothing the measurement could focus); fails_when=the entry activates the Wiki over the borrowed source and never asks the arrangement to give the chat tab its keyboard back; why_new=Cycle 0046 row 620; seam=readerHarness with useColdLayout, requireSourceFocus (the measurement's citation borrow), answerKeyboardReturn(true) (StudyWorkspace.arrangeRepository's give-back to the chat tab), focusChat, openFromAgent
+// Value: protects=Cursor's chat tab keyboard when an agent opens an article through codebook_open_book while no Wiki is open and the cold layout's measurement had to give the cited source the keyboard (the chat tab of Cursor's chat editor part had it, and the first group showed nothing the measurement could focus); fails_when=the entry activates the Wiki over the borrowed source and never asks the arrangement to give the chat tab its keyboard back; why_new=Cycle 0046 row 620; seam=readerHarness with useColdLayout, requireSourceFocus (the measurement's citation borrow), answerKeyboardReturn(true) (ArticleLayout.arrangeRepository's give-back to the chat tab), focusChat, openFromAgent
 test("an agent's cold Wiki open whose layout borrowed the cited source's focus gives Cursor's chat tab its keyboard back", async (context) => {
   // Arrange
   const harness = await readerHarness(context)

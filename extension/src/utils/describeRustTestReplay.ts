@@ -35,7 +35,6 @@ export const RUST_TEST_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Rust test replay playing',
   pausedStatus: 'Rust test replay paused',
   showMore: 'Show more',

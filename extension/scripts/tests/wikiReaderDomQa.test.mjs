@@ -276,6 +276,10 @@ test('the Wiki reader DOM check runs the cases of every family of figures, each 
   const script = await readFile(scriptUrl, 'utf8')
   const files = {
     'explainer-models.mjs': 'smallModels.mjs',
+    'explainer-structure.mjs': 'structure.mjs',
+    'explainer-comparing.mjs': 'comparing.mjs',
+    'explainer-reading.mjs': 'reading.mjs',
+    'explainer-practising.mjs': 'practising.mjs',
   }
 
   // Act
@@ -304,6 +308,37 @@ test('the Wiki reader DOM check runs the cases of every family of figures, each 
       'a reader that does not know the script of the small models refuses it and still shows the first state of each: its label, its inputs as text, its sentence, its drawing, what it is built from and a sentence that says how to operate it, with no control that does nothing',
       'a small model whose printed words are not what its record gives, as a hand-edited page may hold it, stays as printed without controls while the others start, and one that cannot be calculated for an input keeps its last state and says why',
       'the five small models keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, their fields show whole numbers, their words keep a contrast of at least 4.5, also on a filled mark, and the label of a model stays in view while the reader scrolls through its figure',
+    ],
+    'explainer-structure.mjs': [
+      'in the Wiki reader a row of a tree folds and opens, a chosen prop, part, number, area or level shows its own words and code, lights what belongs to it, and nothing moves',
+      'every button and link of the structure figures is reached with the Tab key and shows its ring, Enter folds a row and Space chooses an area, and the key keeps its place',
+      'a reader that does not know the script of the structure figures still shows every row of the trees, the whole matrix, the sketch and the first level, with no control that does nothing and a sentence that says how to operate each',
+      'the seven structure figures keep inside the article at 1600, 1280, 720 and 340 px in the light and the dark theme, and every word of them keeps a contrast of at least 4.5',
+    ],
+    'explainer-comparing.mjs': [
+      'the pointer switches a Before / After Toggle between both versions while no unchanged line moves, unfolds the lines around a part of a Literate Diff, narrows a Comparison Matrix by a shared value and to two names, and opens and leaves the folders of a Treemap in its list and on its map, while nothing starts by itself',
+      'the keyboard operates the four figures that compare and measure by Enter and by Space with reduced motion as the pointer does, reaches their controls and links in reading order with a visible focus ring, and keeps the focus on the pressed control, or on Back when a folder opens and its name goes away',
+      'a reader that does not know the script of the figures that compare and measure refuses it and still shows the first state of each: both versions with their sentences, every part of the change, the whole table, the map with its list and the described parts, with no control that does nothing',
+      'a Comparison Matrix without one of its cells and a Treemap whose folder leads nowhere, as a hand-edited page may hold them, stay as printed without their controls, and the two figures beside them still start',
+      'the four figures that compare and measure keep inside the article at 1600, 1280 and 720 px and inside 300 px in the light and the dark theme, every label of the map stands inside its cell, the words of a removed and an added line keep a contrast of at least 4.5, and a printed page holds both versions',
+    ],
+    'explainer-reading.mjs': [
+      'the pointer operates the seven figures that help to read code: words and signs light each other, a step lights its lines and keeps them when only the steps are shown, a word opens and closes its lines, the three levels show the lines worked out by hand, a type opens inside a type, an answer gets its reason at once, and the tracks take exactly the texts the browser reads as a JSON number',
+      'the keyboard operates the figures that help to read code as the pointer does: every word, step, level, answer and sample is reached in reading order with a visible focus ring, Enter and Space press it, the focus stays where it was, the page does not move under a pressed word, and each press says what changed',
+      'a reader that does not know the script of this family refuses it and still shows every figure with its words: the list of what belongs together, each step with its lines, every detail and every type open, the names of the code, every example filled in, the samples with their answers, and a sentence that says how to operate it, with no control that does nothing',
+      'a figure of this family whose printed form is not what its kind needs, as a hand-edited page may hold it, stays as printed without controls, while the others start',
+      'the seven figures that help to read code keep inside the article at 1600, 1280, 720 and 340 px in the light and the dark theme with everything open, each rule of the tracks has one drawing for each width with its words inside their stops, and every word keeps a contrast of at least 4.5, also where it is lit, left out or struck through',
+    ],
+    'explainer-practising.mjs': [
+      'the pointer answers a Quiz and a Parsons Problem: nothing of an answer shows before, a press shows at once why the answer is right or wrong with the right one and its line, lines move by dragging and by their buttons, Check names the first place that is not right with the reason of its line, two free lines are right in both orders, and nothing of an answer is kept or sent',
+      'the pointer goes through a Scene Player and a Scrollytelling: Back and Next show each scene with what the things hold, Play goes on only after its press and stops at Pause, at another press and at the last scene, and while the page moves under the wheel the lines stay beside the text and light up part by part, to the last part and back, with every turn of the wheel moving the article, and a part the reader pressed stays lit until the reading comes to it',
+      'where the code beside a text is higher than the window, it shows only the lines around those of the part, which stay in view, and in a higher window all of them again',
+      'a second finger takes no line of a Parsons Problem while the first one holds one, and no line stays held when both are gone',
+      'the keyboard operates the four figures by Enter and by Space with reduced motion as the pointer does: every control and link is reached in reading order with a visible focus ring, each part of a Scrollytelling lights its lines when its heading is reached, and the focus stays on the pressed control, also on a line that moves and at both ends',
+      'a reader that does not know the script of the four figures refuses it and still shows a Quiz with its answers and a Parsons Problem with its lines, each with its solution behind a line the reader opens, every scene with its picture and every part of a text with its own lines, with no control that does nothing',
+      'a Quiz, a Parsons Problem, a Scene Player or a Scrollytelling whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls while the three others start',
+      'the four figures keep inside the article at 1600, 1280 and 720 px and in a column of 300 px in the light and the dark theme, the reader itself does not move with its article, their words keep a contrast of at least 4.5, also on a right, a wrong and a lit place, and the lines of a text stand beside it where there is room and else below their own part',
+      'on paper the four figures show everything: the reasons of a Quiz and of a Parsons Problem, every scene below the one before, and every part of a text with its own lines',
     ],
   })
 })

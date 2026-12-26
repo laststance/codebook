@@ -5,13 +5,12 @@ import {
   lineOfToken,
   tokenBefore,
   type SourceFunction,
-  type TokenizedSource,
 } from './functionBodiesOf'
 import { isBareCall } from './isBareCall'
-import { lineStartsOf } from './maskedSource'
 import { tokenFrom } from './sourcePlaces'
-import { sourceTokensOf, tokenTextOf } from './sourceTokens'
-import { JAVASCRIPT_PATH, textRegionsOf } from './textRegionsOf'
+import { tokenTextOf } from './sourceTokens'
+import { JAVASCRIPT_PATH } from './textRegionsOf'
+import { tokenizedSourceOf } from './tokenizedSourceOf'
 import { truthOfPiece } from './truthOfPiece'
 import {
   handlersByIndentation,
@@ -28,6 +27,18 @@ type SourceExit = {
   isConditional: boolean
   handlers: readonly SourceHandler[]
 }
+/** A place that names a function. */
+export type NamedPlace = {
+  line: number
+  isCall: boolean
+  holder: string | undefined
+  /** The name with what it belongs to, as the code writes it: `$this->load`. */
+  written: string
+  /** Whether it is given back there: `return load`. */
+  isGivenBack: boolean
+  /** The functions it stands in that begin behind the first of the asked lines, the nearest one first. */
+  inners: readonly SourceFunction[]
+}
 /** What the lines of a source do to the function they stand in. */
 export type SourceFlow = {
   /** The function a line runs in; `undefined` outside every function this reader understands. */
@@ -42,6 +53,10 @@ export type SourceFlow = {
   isOnlyItsOwn: (name: string) => boolean
   /** Whether the cited piece begins in an arrow function without braces, or with it: that runs when it is called and not where it is written. */
   isInPlainArrow: (cited: CitedLines) => boolean
+  /** Each place from one line to another that calls a function by its name, or hands it on (`map(load, rows)`), with what the name belongs to there: `queue` of `queue.work()`, an empty text for something without a name. For the languages no parser reads here. */
+  namedIn: (first: number, last: number, name: string) => NamedPlace[]
+  /** The last line of what a line declares under a name: a function, a class, or a value it is given to. `undefined` when the line declares no such name. For the languages no parser reads here. */
+  endOfDeclaration: (line: number, name: string) => number | undefined
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
 }
@@ -78,6 +93,15 @@ const CONDITION_WORDS: ReadonlySet<string> = new Set(
     ' ',
   ),
 )
+/** The words that declare what stands behind them. */
+const DECLARING_WORDS: ReadonlySet<string> = new Set(
+  'const let var val function class fn func fun def struct enum trait impl interface type object module record extension protocol actor'.split(
+    ' ',
+  ),
+)
+/** The first line of a function or a class in a language that is read by indentation. */
+const INDENTED_DECLARATION =
+  /^\s*(?:async\s+)?(?:def|class|module)\s+(?:self\.)?([\w?!\u0080-\uffff]+)/
 /** The first line of a function in a language that is read by indentation. */
 const INDENTED_FUNCTION = /^\s*(?:async\s+)?def\s+(?:self\.)?([\w?!]+)/
 
@@ -102,6 +126,27 @@ function indentedFunctionAt(
   return undefined
 }
 
+/** Finds the last line of what a line declares, by indentation. Called by {@link sourceFlowOf} for Python and Ruby. @example indentedEndOf(['def a():', '    return 1', 'a()'], 1, 'a') // => 2 */
+function indentedEndOf(
+  lines: readonly string[],
+  line: number,
+  name: string,
+): number | undefined {
+  const indentOf = (text: string): number =>
+    text.length - text.trimStart().length
+  const first = lines[line - 1] ?? ''
+  if (INDENTED_DECLARATION.exec(first)?.[1] !== name) return undefined
+  let last = line
+  for (const [offset, text] of lines.slice(line).entries()) {
+    // An empty line and a comment end nothing, wherever they stand.
+    if (!text.trim() || /^\s*#/.test(text)) continue
+    // The brackets of a head over several lines close where the head begins: `) -> None:`.
+    if (indentOf(text) <= indentOf(first) && !/^\s*[)\]}]/.test(text)) break
+    last = line + offset + 1
+  }
+  return last
+}
+
 /**
  * Reads what the lines of a source do to the function they stand in: where one ends, which lines run in one call, and under which condition a line returns.
  *
@@ -122,13 +167,8 @@ export function sourceFlowOf(
   lines: readonly string[],
   path: string,
 ): SourceFlow {
-  const text = lines.join('\n')
-  const tokens = sourceTokensOf(text, textRegionsOf(text, path))
-  const source: TokenizedSource = {
-    text,
-    tokens,
-    lineStarts: lineStartsOf(text),
-  }
+  const source = tokenizedSourceOf(lines, path)
+  const { text, tokens } = source
   const { bodies, blocks, unread } = functionBodiesOf(source, path)
   const nameTokens = new Set(
     Array.from(bodies.values(), ({ nameToken }) => nameToken),
@@ -230,15 +270,15 @@ export function sourceFlowOf(
     tokens.kinds[last] === 'sign' ||
     tokens.kinds[last] === 'comma'
   /** The last line of the statement a token begins. */
-  const lastLineOf = (exit: number): number => {
-    let last = exit
+  const lastLineOf = (first: number): number => {
+    let last = first
     for (
-      let next = besideOf(exit, 1);
+      let next = besideOf(first, 1);
       next !== undefined;
       next = besideOf(last, 1)
     ) {
-      const isEnd =
-        tokens.kinds[next] === 'semicolon' || tokens.kinds[next] === 'close'
+      const kind = tokens.kinds[next]!
+      const isEnd = kind === 'semicolon' || kind === 'close'
       if (isEnd || (lineOf(next) > lineOf(last) && !goesOn(last, next))) break
       // Brackets are passed whole, so what stands in them belongs to the statement.
       last = Math.max(next, tokens.pairs[next]!)
@@ -450,6 +490,131 @@ export function sourceFlowOf(
     )
   }
 
+  /** Whether a name stands at a token. A name of shell code can hold a `-` and one of Ruby end with `?`, which cuts it into several tokens. */
+  const isNameAt = (index: number, name: string): boolean => {
+    if (wordAt(index) === name) return true
+    const start = tokens.starts[index]!
+    const isWhole =
+      !/[\w-]/.test(text[start - 1] ?? '') &&
+      !/[\w-]/.test(text[start + name.length] ?? '')
+    return (
+      /[-?!]/.test(name) &&
+      BARE_CALL_PATH.test(path) &&
+      isWhole &&
+      text.startsWith(name, start)
+    )
+  }
+  /** Whether a name stands where a function goes on as a value: in brackets or a list, behind `=` or `return`, or behind the `trap` of shell code. */
+  const isHandedOnAt = (index: number): boolean => {
+    const before = wordAt(besideOf(index, -1) ?? -1)
+    if (SHELL_PATH.test(path)) return before === 'trap'
+    const after = besideOf(index, 1)
+    return (
+      /^(?:[([,=]|return)$/.test(before) &&
+      (after === undefined ||
+        /^[)\],;}]$/.test(wordAt(after)) ||
+        lineOf(after) > lineOf(index))
+    )
+  }
+  /** Whether a brace behind a name is no block that is handed to it: `for row in rows {`, `struct Home: View {`. */
+  const isBlockOfStatement = (index: number): boolean =>
+    wordAt(besideOf(index, 1) ?? -1) === '{' &&
+    (wordAt(besideOf(index, -1) ?? -1) === ':' ||
+      tokensOn(lineOf(index)).some(
+        (word) =>
+          word < index &&
+          (CONDITION_WORDS.has(wordAt(word)) ||
+            /^(?:match|switch)$/.test(wordAt(word))),
+      ))
+  /** Whether a name is called at its token. `size < load` compares, and a name in angle brackets is a type. */
+  const isCalledAt = (index: number, name: string): boolean => {
+    if (wordAt(index) !== name) {
+      const start = tokens.starts[index]!
+      const line = lineOf(index)
+      return isBareCall(
+        text.slice(source.lineStarts[line - 1], start),
+        text.slice(start + name.length, source.lineStarts[line]),
+        INDENTED_PATH.test(path),
+      )
+    }
+    const isBehindAngle = wordAt(besideOf(index, -1) ?? -1) === '<'
+    return !isBehindAngle && !isBlockOfStatement(index) && isCallOf(index, name)
+  }
+  /** The functions around a token that begin behind a line, the nearest one first. */
+  const functionsAround = (index: number, first: number): SourceFunction[] => {
+    const around: SourceFunction[] = []
+    if (INDENTED_PATH.test(path)) {
+      const outside = (line: number): SourceFunction | undefined =>
+        indentedFunctionAt(indentedLines, line)
+      let at = outside(lineOf(index))
+      for (; at && at.firstLine > first; at = outside(at.firstLine))
+        around.push(at)
+      return around
+    }
+    for (let at = tokens.parents[index]!; at !== -1; at = tokens.parents[at]!) {
+      const body = bodies.get(at)
+      if (body && body.firstLine > first) around.push(body)
+    }
+    return around
+  }
+  const namedIn = (first: number, last: number, name: string): NamedPlace[] =>
+    tokensOn(first, last)
+      .filter(
+        (index) =>
+          isNameAt(index, name) &&
+          !nameTokens.has(index) &&
+          !DECLARING_WORDS.has(wordAt(besideOf(index, -1) ?? -1)),
+      )
+      .map((index) => ({
+        line: lineOf(index),
+        isCall: isCalledAt(index, name),
+        isHandedOn: isHandedOnAt(index),
+        holder: holderOf(index),
+        written: text.slice(
+          tokens.starts[holderOf(index) ? holderEndOf(index)! : index],
+          tokens.starts[index]! + name.length,
+        ),
+        isGivenBack: wordAt(besideOf(index, -1) ?? -1) === 'return',
+        inners: functionsAround(index, first),
+      }))
+      .filter(({ isCall, isHandedOn }) => isCall || isHandedOn)
+  /** Whether a token is declared by the word before it, or by the sign that gives it its value. */
+  const isDeclared = (index: number): boolean => {
+    const before = besideOf(index, -1)
+    if (before !== undefined && DECLARING_WORDS.has(wordAt(before))) return true
+    const after = besideOf(index, 1) ?? -1
+    return wordAt(after) === '=' && wordAt(besideOf(after, 1) ?? -1) !== '='
+  }
+  const endOfDeclaration = (line: number, name: string): number | undefined => {
+    if (INDENTED_PATH.test(path))
+      return indentedEndOf(indentedLines, line, name)
+    const named = tokensOn(line).filter((index) => isNameAt(index, name))
+    const body = Array.from(bodies).find(
+      ([, { nameToken }]) =>
+        nameToken !== undefined && named.includes(nameToken),
+    )
+    if (body) return lineOf(tokens.pairs[body[0]]!)
+    if (SHELL_PATH.test(path)) return endOfLongFunction(line, name)
+    const declared = named.find(isDeclared)
+    return declared === undefined ? undefined : lastLineOf(declared)
+  }
+  /** The end of a function of shell code whose name holds a `-`. */
+  const endOfLongFunction = (
+    line: number,
+    name: string,
+  ): number | undefined => {
+    const head = new RegExp(
+      `^\\s*(?:function\\s+${escapeRegExp(name)}\\b(?!-)|${escapeRegExp(name)}\\s*\\(\\s*\\))`,
+    )
+    if (!head.test(lines[line - 1] ?? '')) return undefined
+    const opener = tokensOn(line, line + 1).find(
+      (index) => wordAt(index) === '{',
+    )
+    return opener === undefined
+      ? undefined
+      : lineOf(Math.max(opener, tokens.pairs[opener]!))
+  }
+
   const truthNeededBy = (
     cited: CitedLines,
     piece: string,
@@ -478,6 +643,8 @@ export function sourceFlowOf(
     isOwnCallIn,
     isOnlyItsOwn,
     isInPlainArrow,
+    namedIn,
+    endOfDeclaration,
     truthNeededBy,
   }
 }

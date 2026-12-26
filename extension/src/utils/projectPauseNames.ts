@@ -41,6 +41,8 @@ type NamedPause<T> = {
   observation: T
   /** `undefined` for a browser pause, which keeps its own name. */
   name: PauseNameParts | undefined
+  /** The repository path of the source it paused in; `undefined` when the configuration names no such stop. */
+  sourcePath: string | undefined
 }
 
 const EXECUTIONS: readonly string[] = [
@@ -73,17 +75,17 @@ function lineOf(fields: PauseFields): number | undefined {
  * @param stops - The configuration's stops in declared order.
  * @param fields - The observation's fields.
  * @param position - The observation's position in the study as saved.
- * @returns The stop's path, or `'unknown source'` when no stop matches.
- * @example pathOfStop([{ participant: 'server', source: { path: 'a.ts', line: 3 } }], { participant: 'server', source: { line: 3 } }) // => 'a.ts'
+ * @returns The stop's path, or `undefined` when no stop matches.
+ * @example pathOfStop([{ participant: 'server', source: { path: 'a.ts', line: 3 } }], { participant: 'server', source: { line: 3 } }, 0) // => 'a.ts'
  */
 function pathOfStop(
   stops: readonly ConfiguredStopPlace[],
   fields: PauseFields,
   position: number,
-): string {
+): string | undefined {
   const declaredIndex = numberOf(fields.declaredIndex)
   // A format 7 study has no declaredIndex: there the observation's position is its declared position.
-  return stops[declaredIndex ?? position]?.source.path ?? 'unknown source'
+  return stops[declaredIndex ?? position]?.source.path
 }
 
 /**
@@ -238,7 +240,7 @@ function nameOf(
     ...apiRouteOf(fields),
     ...apiRequestOf(fields),
     operationIndex: numberOf(fields.operationIndex),
-    path: pathOfStop(stops, fields, position),
+    path: pathOfStop(stops, fields, position) ?? 'unknown source',
     line: lineOf(fields) ?? 1,
   })
 }
@@ -266,6 +268,7 @@ export function projectPauseNames<T extends object>(
   const named = observations.map((observation, position) => ({
     observation,
     name: nameOf(observation, stops, position),
+    sourcePath: pathOfStop(stops, observation, position),
   }))
   const ordered = isOrdered
     ? [...named].sort(
@@ -319,7 +322,7 @@ function withDeclaredPositions<T extends object>(
     if (!pause.name || declared === undefined) return pause
     const { text: _text, ...parts } = pause.name
     return {
-      observation: pause.observation,
+      ...pause,
       name: { ...parts, declared, text: joinPauseName({ ...parts, declared }) },
     }
   })

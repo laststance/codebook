@@ -836,6 +836,11 @@ export function activate(
     step.stoppedAtMs ??= Date.now()
     step.controller.abort(WIKI_SKILL_STEP_STOPPED_REASON)
   }
+  /** Ends the managed skill steps under way, a Wiki start's and a page question's, without waiting for them; called by {@link endWikiSkillSteps} and by {@link stopExtension}. @example abortWikiSkillSteps() // nothing while no step runs */
+  const abortWikiSkillSteps = (): void => {
+    if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
+    questionSkillStepStop?.abort(WIKI_SKILL_STEP_STOPPED_REASON)
+  }
   // One update run per window, shared by the command, the `/update` link and the browser button.
   const wikiUpdateRun = new WikiUpdateRun()
   /** The questions and answers of each Wiki this window opened, over the readers that show them. */
@@ -1280,38 +1285,44 @@ export function activate(
     inTurn: (change) => inDescriptorQueue(change, false),
   })
   context.subscriptions.push(...idleMark.disposables)
-  const stop = async (): Promise<void> => {
-    const attempt = (stopping ??= (async () => {
-      const target = running ?? (await settledStart())
-      if (!target) return
-      hasStoppedServer = true
-      let finalizationError: unknown
-      try {
-        await target.endpoint.close()
-      } catch (error) {
-        // Keep ownership when physical release failed; a persistence-only failure can retire the closed endpoint.
-        if (!target.endpoint.resourcesReleased) throw error
-        finalizationError = error
-      }
-      // The final reader checkpoint must be taken after runtime/explanation shutdown, not the last polling tick.
-      try {
-        await reader?.retire(target.service)
-      } catch (error) {
-        finalizationError ??= error
-      }
-      unregisterCursorServer()
-      // This unique descriptor belongs only to the stopped instance, never to another window; queued after any rewrite of it, and the instance counts as stopped inside the queue.
-      await inDescriptorQueue(async () => {
-        await unlink(target.descriptorPath).catch((error) => {
-          if (error.code !== 'ENOENT') throw error
-        })
-        target.environment.dispose()
-        if (running === target) running = undefined
+  /**
+   * Stops this window's agent server: closes its endpoint, takes the reader's final checkpoint, then takes back its registration and its descriptor; called by {@link stop}, which runs one stop at a time.
+   * @throws At once, the failure of a close that did not release the server, which this window then still owns; after every other step, the failure of a close that released it and that of the reader's checkpoint.
+   * @example await stopRunningServer() // nothing happens without a server
+   */
+  const stopRunningServer = async (): Promise<void> => {
+    const target = running ?? (await settledStart())
+    if (!target) return
+    hasStoppedServer = true
+    let finalizationError: unknown
+    try {
+      await target.endpoint.close()
+    } catch (error) {
+      // Keep ownership when physical release failed; a persistence-only failure can retire the closed endpoint.
+      if (!target.endpoint.resourcesReleased) throw error
+      finalizationError = error
+    }
+    // The final reader checkpoint must be taken after runtime/explanation shutdown, not the last polling tick.
+    try {
+      await reader?.retire(target.service)
+    } catch (error) {
+      finalizationError ??= error
+    }
+    unregisterCursorServer()
+    // This unique descriptor belongs only to the stopped instance, never to another window; queued after any rewrite of it, and the instance counts as stopped inside the queue.
+    await inDescriptorQueue(async () => {
+      await unlink(target.descriptorPath).catch((error) => {
+        if (error.code !== 'ENOENT') throw error
       })
-      void idleMark.update()
-      notifyMcpDefinitions()
-      if (finalizationError) throw finalizationError
-    })())
+      target.environment.dispose()
+      if (running === target) running = undefined
+    })
+    void idleMark.update()
+    notifyMcpDefinitions()
+    if (finalizationError) throw finalizationError
+  }
+  const stop = async (): Promise<void> => {
+    const attempt = (stopping ??= stopRunningServer())
     try {
       await attempt
     } finally {
@@ -3816,8 +3827,7 @@ export function activate(
     stoppedWikiRun?.controller.abort(WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON)
     // A start in the managed skill step has claimed the marker and has no run to abort: ending the step makes it leave the marker (removed, or a taken-over reservation written back), which is waited for below so that the reservation is registered before the reservations are dropped.
     const startInSkillStep = wikiSkillStepStop ? wikiStart?.attempt : undefined
-    if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
-    questionSkillStepStop?.abort(WIKI_SKILL_STEP_STOPPED_REASON)
+    abortWikiSkillSteps()
     const failures: unknown[] = []
     for (const step of [
       // Owned runtimes are released first; an in-flight or failing browser reader close cannot strand them.
@@ -5625,8 +5635,7 @@ export function activate(
    * @example if (!(await endWikiSkillSteps())) return
    */
   const endWikiSkillSteps = (): Promise<boolean> => {
-    if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
-    questionSkillStepStop?.abort(WIKI_SKILL_STEP_STOPPED_REASON)
+    abortWikiSkillSteps()
     return settledWithin(
       wikiSkillStepInFlight,
       WIKI_CURSOR_TERMINATION_GRACE_MS,

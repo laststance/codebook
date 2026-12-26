@@ -577,6 +577,53 @@ const BUN_TEST_WORKING_FOLDER_EXPRESSION = 'process.cwd()'
 /** What a look at a Bun pause at a declared stop's place answers when a resume or step of the pause, still waiting for the adapter's answer, kept it from being judged once its test window was read ({@link OwnedNodeTestRun.stopInsideCitedTest}): the adapter may refuse that request, and the pause then holds the test where it was, so the wait for the stop looks at it again (crf#11). */
 const LOOK_AT_PAUSE_AGAIN = 'look-at-pause-again'
 
+/**
+ * The wait for one declared stop: which pauses were looked at, and how long the test could run meanwhile. Made by {@link OwnedNodeTestRun.captureStop}; {@link OwnedNodeTestRun.lookForStop} moves it on at every look.
+ * Only time the test could run counts against the stop's budget: while a pause holds it the learner decides when it continues, and Codebook's look at a pause, with the wait after that look, is no running time either.
+ * @example
+ * const wait = new StopWait(0, launch.stops[0], 0)
+ * wait.beginLook()
+ * wait.assertWithinBudget() // throws once the test ran for the whole budget without a pause
+ */
+class StopWait {
+  /** The pauses looked at already: each is examined at its first look, the only look that captures, unless a resume or step of it that waited for its answer kept it from being judged ({@link LOOK_AT_PAUSE_AGAIN}). */
+  readonly examined = new Set<NativePause>()
+  private runningMs = 0
+  private lastLookMs = performance.now()
+  /** Whether a pause held the test at the latest look, so the time until the next one does not count. */
+  private isHeld = false
+
+  /**
+   * @param index - The declared stop awaited.
+   * @param selected - That stop.
+   * @param fromIndex - The first native pause that can belong to it.
+   */
+  constructor(
+    readonly index: number,
+    readonly selected: PreparedOwnedTestLaunch['stops'][number],
+    readonly fromIndex: number,
+  ) {}
+
+  /** Begins a look, counting the time since the last one unless a pause held the test then. @example wait.beginLook() */
+  beginLook(): void {
+    const nowMs = performance.now()
+    if (!this.isHeld) this.runningMs += nowMs - this.lastLookMs
+    this.lastLookMs = nowMs
+    this.isHeld = false
+  }
+
+  /** Notes that a pause holds the test at this look. @example wait.holdClock() */
+  holdClock(): void {
+    this.isHeld = true
+  }
+
+  /** Ends the wait once the test ran for the whole budget and no pause holds it. @throws When the budget is spent. @example wait.assertWithinBudget() */
+  assertWithinBudget(): void {
+    if (!this.isHeld && this.runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
+      throw new Error('Timed out waiting for checked Node source stop')
+  }
+}
+
 /** The cited test's window at a pause that began while the hold kept every test waiting. */
 const HELD_BUN_TEST_WINDOW: BunTestWindow = {
   insideTest: false,
@@ -1691,42 +1738,7 @@ export class OwnedNodeTestRun {
         ? launch.workingFolder
         : launch.vitestRoot
     this.bound = await waitUntil(
-      async () => {
-        let folderRefusal: Error | undefined
-        for (const session of this.active.values()) {
-          // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
-          if (!isDebugTargetSession(session)) continue
-          try {
-            return await bindOwnedNodeTestDebugSession(
-              session,
-              this.id,
-              workingDirectory,
-              this.owned!.processGroup!,
-              signal,
-              (sessionId) => this.assertActive(sessionId),
-            )
-          } catch (error) {
-            if (signal.aborted) throw error
-            // A Bun test's own process that runs in another folder moved there while its file loaded: every later read finds that folder, so it is not asked again.
-            if (
-              launch.runner === 'bun-test' &&
-              error instanceof NodeTestInspectorFolderError
-            )
-              folderRefusal = this.bunFolderChangedRefusal(
-                launch,
-                error.workingFolder,
-              )
-          }
-        }
-        // Refused only once no other session of the round bound.
-        if (folderRefusal) throw folderRefusal
-        // A test process that exited binds no session (a Bun test whose file failed at once, before any pause): the wait ends now, and the run explains the exit.
-        if (await this.hasTestExited())
-          throw new Error(
-            'Owned Node test exited before its debugger session was bound.',
-          )
-        return undefined
-      },
+      () => this.bindTestSession(launch, workingDirectory, signal),
       'owned native Node test debugger',
       NODE_TEST_ATTACH_TIMEOUT_MS,
       signal,
@@ -1740,8 +1752,60 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Looks once through the editor's sessions for the one whose target is the launched test process, and binds it; called by {@link attachOwned} until one is bound.
+   * @param launch - The sealed command.
+   * @param workingDirectory - The folder the test was started in, which the process must still run in.
+   * @param signal - The attach budget and the run's cancellation.
+   * @returns The bound session, or `undefined` while none is the launched test's.
+   * @throws When a Bun test's process runs in another folder than its working folder, the test process exited, or the run was cancelled.
+   * @example await this.bindTestSession(launch, '/repo/packages/app', signal)
+   */
+  private async bindTestSession(
+    launch: PreparedOwnedTestLaunch,
+    workingDirectory: string,
+    signal: AbortSignal,
+  ): Promise<
+    Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>> | undefined
+  > {
+    let folderRefusal: Error | undefined
+    for (const session of this.active.values()) {
+      // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
+      if (!isDebugTargetSession(session)) continue
+      try {
+        return await bindOwnedNodeTestDebugSession(
+          session,
+          this.id,
+          workingDirectory,
+          this.owned!.processGroup!,
+          signal,
+          (sessionId) => this.assertActive(sessionId),
+        )
+      } catch (error) {
+        if (signal.aborted) throw error
+        // A Bun test's own process that runs in another folder moved there while its file loaded: every later read finds that folder, so it is not asked again.
+        if (
+          launch.runner === 'bun-test' &&
+          error instanceof NodeTestInspectorFolderError
+        )
+          folderRefusal = this.bunFolderChangedRefusal(
+            launch,
+            error.workingFolder,
+          )
+      }
+    }
+    // Refused only once no other session of the round bound.
+    if (folderRefusal) throw folderRefusal
+    // A test process that exited binds no session (a Bun test whose file failed at once, before any pause): the wait ends now, and the run explains the exit.
+    if (await this.hasTestExited())
+      throw new Error(
+        'Owned Node test exited before its debugger session was bound.',
+      )
+    return undefined
+  }
+
+  /**
    * Words the refusal of a Bun test whose process, as its binding read it, runs in another folder than the working folder it was started in ({@link bunTestFolderChangedText}): a folder of the repository by its repository path, any other only as outside the repository, since its path can name the learner's home.
-   * Called by {@link attachOwned} when the binding of a Bun test reads such a folder, by {@link assertBunTestFolderAtHold} when the folder read once the test reached the hold is another, and by {@link prepareFirstBunStop} when the release found the process in another folder than that read, and released nothing.
+   * Called by {@link bindTestSession} when the binding of a Bun test reads such a folder, by {@link assertBunTestFolderAtHold} when the folder read once the test reached the hold is another, and by {@link prepareFirstBunStop} when the release found the process in another folder than that read, and released nothing.
    * @param launch - The sealed `bun test` command: the repository's real root and the working folder.
    * @param seenFolder - The real folder the test process runs in.
    * @returns The error to throw.
@@ -1761,7 +1825,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Tells whether the owned test process has exited, without waiting for an exit that has not happened.
-   * Called by {@link attachOwned} when no session of the run binds: Bun has no entry pause, so a test file that fails at once (a missing package under `--no-install`, a syntax error) ends the process while the debugger attaches.
+   * Called by {@link bindTestSession} when no session of the run binds: Bun has no entry pause, so a test file that fails at once (a missing package under `--no-install`, a syntax error) ends the process while the debugger attaches.
    * @returns `true` once the process's exit was observed; `false` while it runs.
    * @example await this.hasTestExited() // => true after Bun exited with code 1
    */
@@ -2697,53 +2761,11 @@ export class OwnedNodeTestRun {
     const launch = this.launch!,
       bound = this.bound!,
       selected = launch.stops[index]!
-    /** The pauses looked at already: each is examined at its first look, the only look that captures, unless a resume or step of it that waited for its answer kept it from being judged ({@link LOOK_AT_PAUSE_AGAIN}). */
-    const examined = new Set<NativePause>()
-    let runningMs = 0,
-      lastPollMs = performance.now(),
-      held = false
+    const wait = new StopWait(index, selected, fromIndex)
     // Every runner examines each new pause in turn so hook pauses resumed repeatedly spend no extra event slots (p3/red-team#1).
     this.looksAtEachPause = true
     const target = await waitUntil(
-      async () => {
-        const nowMs = performance.now()
-        // Only time the test could run counts: while a pause holds it the learner decides when it continues, and Codebook's look at a pause, with the wait after that look, is no running time either.
-        if (!held) runningMs += nowMs - lastPollMs
-        lastPollMs = nowMs
-        held = false
-        // Each time a new pause holds the test it is examined at once, one after another, so a hook that runs the declared line in a loop costs no poll interval at each of its pauses; an earlier pause's thread may already be running.
-        for (;;) {
-          // The pause a Bun test was released at, which the learner continued before a look examined it (to a newer pause, or on to the test's end), is journaled first, as not resumed: a look examines only the latest pause.
-          this.settleOwnHoldPause()
-          // A test process that ended can never reach this stop; fail now instead of at the budget.
-          this.assertActive(bound.session.id)
-          // Neither can a stop whose breakpoint the adapter's news put away from the declared position.
-          this.assertNotMovedByNews(selected.source)
-          const latest = this.stops
-            .slice(fromIndex)
-            .filter((candidate) => candidate.sessionId === bound.session.id)
-            .at(-1)
-          // A pause holds the test until it ends, also while a Continue of it waits for the adapter's answer, which can still refuse it: that wait spends no running time (p3 pending-continue-spends-budget).
-          if (!latest || !this.pausedSessions.remainsPaused(bound.session.id))
-            break
-          // A pause holds the test: the learner's, or one Codebook examines now.
-          held = true
-          // Nothing is asked of a pause whose Continue waits for its answer, and a pause seen before was not captured at its first look, the only look that captures: the learner holds it.
-          if (
-            !this.pausedSessions.has(bound.session.id) ||
-            examined.has(latest)
-          )
-            break
-          examined.add(latest)
-          const stopCandidate = await this.examinePause(index, selected, latest)
-          // A pause a resume or step of it kept from being judged is looked at again once the adapter refused that request and the pause still holds the test; an accepted one ends the pause, and a newer pause replaces it (crf#11).
-          if (stopCandidate === LOOK_AT_PAUSE_AGAIN) examined.delete(latest)
-          else if (stopCandidate) return stopCandidate
-        }
-        if (!held && runningMs > NODE_TEST_ATTACH_TIMEOUT_MS)
-          throw new Error('Timed out waiting for checked Node source stop')
-        return undefined
-      },
+      () => this.lookForStop(wait),
       'checked Node source stop',
       Number.POSITIVE_INFINITY,
       this.abort.signal,
@@ -2888,6 +2910,51 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Looks once for the declared stop a wait is for: examines, one after another, each pause that holds the test and was not looked at before. A pause that holds the test is the learner's, or one Codebook examines now.
+   * Each time a new pause holds the test it is examined at once, so a hook that runs the declared line in a loop costs no poll interval at each of its pauses; an earlier pause's thread may already be running.
+   * Called by {@link captureStop} at every poll of its wait.
+   * @param wait - The wait, which keeps what was examined and the time the test ran.
+   * @returns The stop once a pause is the declared stop; `undefined` while none is.
+   * @throws When the session ended, the stop's breakpoint was moved away, a pause cannot be examined ({@link examinePause}), or the running test exceeded the stop budget.
+   * @example await this.lookForStop(wait) // => undefined while the learner's own breakpoint holds the test
+   */
+  private async lookForStop(
+    wait: StopWait,
+  ): Promise<StopCandidate | undefined> {
+    const sessionId = this.bound!.session.id
+    wait.beginLook()
+    for (;;) {
+      // The pause a Bun test was released at, which the learner continued before a look examined it (to a newer pause, or on to the test's end), is journaled first, as not resumed: a look examines only the latest pause.
+      this.settleOwnHoldPause()
+      // A test process that ended can never reach this stop; fail now instead of at the budget.
+      this.assertActive(sessionId)
+      // Neither can a stop whose breakpoint the adapter's news put away from the declared position.
+      this.assertNotMovedByNews(wait.selected.source)
+      const latest = this.stops
+        .slice(wait.fromIndex)
+        .filter((candidate) => candidate.sessionId === sessionId)
+        .at(-1)
+      // A pause holds the test until it ends, also while a Continue of it waits for the adapter's answer, which can still refuse it: that wait spends no running time (p3 pending-continue-spends-budget).
+      if (!latest || !this.pausedSessions.remainsPaused(sessionId)) break
+      wait.holdClock()
+      // Nothing is asked of a pause whose Continue waits for its answer, and a pause seen before was not captured at its first look, the only look that captures: the learner holds it.
+      if (!this.pausedSessions.has(sessionId) || wait.examined.has(latest))
+        break
+      wait.examined.add(latest)
+      const stopCandidate = await this.examinePause(
+        wait.index,
+        wait.selected,
+        latest,
+      )
+      // A pause a resume or step of it kept from being judged is looked at again once the adapter refused that request and the pause still holds the test; an accepted one ends the pause, and a newer pause replaces it (crf#11).
+      if (stopCandidate === LOOK_AT_PAUSE_AGAIN) wait.examined.delete(latest)
+      else if (stopCandidate) return stopCandidate
+    }
+    wait.assertWithinBudget()
+    return undefined
+  }
+
+  /**
    * Reads the call stack that a declared stop's replay records ({@link captureReplayDebugSnapshot}): its frames up to {@link NODE_TEST_STACK_LEVELS} from the top, without the test bootstrap's ({@link withoutBunTestBootstrapFrames}). When the adapter refuses that read, or does not answer it within the active bound, while the stop's pause still holds the test as captured ({@link isCurrentPause}) and the capture goes on, the stop keeps the top frame its look checked, with a total one frame above it, so the replay says "Call stack is truncated.".
    * Why it exists: the look at a pause reads its top frame alone, and the stop's frames are read only once the pause is the stop (Cycle 0157 review round); a refused read then ended the capture after the stop's source and declared values were checked, where the stack that the look had read sufficed before (Cycle 0157 /gstack-ship pass 3, final-range CLI pass).
    * Called by {@link captureStop} once the stop's source and declared values were read and checked.
@@ -2947,7 +3014,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}), whose observed frame, for a pause whose top frame lies outside the declared source, is the declared source's frame among its callers ({@link checkedWithCallers}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
-   * Called by {@link captureStop} each time a new pause holds the test while it waits for a declared stop.
+   * Called by {@link lookForStop} each time a new pause holds the test while it waits for a declared stop.
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
    * @param pause - The pause, current and not looked at before.

@@ -28,19 +28,13 @@ import {
   BOOK_INPUT_LIMIT_BYTES,
   BOOK_MAX_FILES,
   BOOK_MAX_SOURCES,
-  EVENT_DETAIL_LIMIT_BYTES,
-  EVENT_TYPE_LIMIT_CHARS,
   HTTP_BODY_LIMIT_BYTES,
   INVALID_SAVED_STUDY_LIMIT_MESSAGE,
-  MAX_EVENTS,
-  MAX_RETAINED_EVENT_BYTES,
   OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   ACTIVE_TIMEOUT_MS,
   API_VERSION,
   BUN_TEST_API,
-  BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
-  NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS,
   CHROME_EXTENSION_FAILED_STATE_CODES,
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
@@ -135,10 +129,7 @@ import { nodeTestLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 import type { NodeTestLearningMaterialContent } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
 import type { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
-import {
-  NODE_NATIVE_TEST_API,
-  type NodeNativeTestWindowPhase,
-} from './nodeTestNativeConstants'
+import { NODE_NATIVE_TEST_API } from './nodeTestNativeConstants'
 import type {
   OperationsConfirmationSetting,
   OperationsConfirmationState,
@@ -251,6 +242,7 @@ import { configuredStops } from './utils/configuredStops'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import { createChromeExtensionJournal } from './utils/createChromeExtensionJournal'
 import { createNodeServerJournal } from './utils/createNodeServerJournal'
+import { createNodeTestJournal } from './utils/createNodeTestJournal'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { cutTextToFit } from './utils/cutTextToFit'
 import { cutTextToLength } from './utils/cutTextToLength'
@@ -284,7 +276,6 @@ import {
 } from './utils/describeTestRunGaps'
 import { describeUnconfirmedRequests } from './utils/describeUnconfirmedRequests'
 import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
-import { boundedText, integerField } from './utils/eventFieldReaders'
 import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
 import {
   explanationPlace,
@@ -307,7 +298,6 @@ import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNod
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
-import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import {
   listMissingNodeExplanations,
   type NodeLearningCoverage,
@@ -330,6 +320,7 @@ import { nextRustTestState } from './utils/nextRustTestState'
 import { nextSwiftTestState } from './utils/nextSwiftTestState'
 import { nodeServerQuestionsOf } from './utils/nodeServerQuestionsOf'
 import { nodeServerRequestRefusalOf } from './utils/nodeServerRequestRefusalOf'
+import { outputTextOf } from './utils/nodeTestEventDetail'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
@@ -344,6 +335,7 @@ import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
 import { prepareRustBinStudy } from './utils/prepareRustBinStudy'
 import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
 import { prepareSwiftTestStudy } from './utils/prepareSwiftTestStudy'
+import { presentFieldsOf } from './utils/presentFieldsOf'
 import { projectBashScriptState } from './utils/projectBashScriptState'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
@@ -377,6 +369,11 @@ import {
   selectedVitePackageStartPrerequisites,
 } from './utils/repositoryBrowserStartPrerequisites'
 import { resolveCapturedFactPaths } from './utils/resolveCapturedFactPaths'
+import {
+  applicationFieldsOf,
+  releaseFieldsOf,
+  sessionFieldsOf,
+} from './utils/runResourceFields'
 import { sameAcceptedDefinition } from './utils/sameAcceptedDefinition'
 import {
   createRootHider,
@@ -384,6 +381,12 @@ import {
   type CauseRoots,
 } from './utils/sanitizeCause'
 import { sanitizedStack } from './utils/sanitizedStack'
+import {
+  browserRecordingOf,
+  historyOutcomeOf,
+  recordedStudyOutcomeOf,
+  studyOutcomeOf,
+} from './utils/savedStudyOutcomes'
 import {
   SecretWriteGate,
   StaleSecretSnapshotError,
@@ -501,10 +504,6 @@ function learningSummaryAdvice(
       : SAVE_LEARNING_SUMMARY_WITHOUT_RESULT_ADVICE
   return isSavingLearningSummary ? undefined : EXPLANATION_BUDGET_SPENT_ADVICE
 }
-
-/** What the run resource tells an agent beside a browser profile folder that the run's cleanup could not remove: the run is released, and nobody is asked to delete anything. */
-const BROWSER_PROFILE_LEFT_ADVICE =
-  'The run is released and its outcome is unchanged; only the folder of its own browser profile could not be removed. Do nothing: Codebook removes the folder at the start of a later run, after this editor window was closed or reloaded.'
 
 export interface Explanation {
   id: string
@@ -941,76 +940,6 @@ function nodeTestReportLabel(
   return "Vitest's test report"
 }
 
-/** Allowed `phase` values for `node-test.stop-outside-test` emitted by {@link OwnedNodeTestRun} on `adapter: "node-native"`. */
-const NODE_NATIVE_TEST_WINDOW_PHASES: readonly NodeNativeTestWindowPhase[] = [
-  'outside',
-  'hook',
-  'beforeEach',
-  'afterEach',
-  'test',
-]
-
-/**
- * Gives the bounded reason of a run event that names one only sometimes.
- * Called by {@link StudyService} for `node-test.stop-outside-test`, whose reason says why a pause that ran while the cited test ran did not count.
- *
- * @param reason - Raw `reason` of the event's detail.
- * @returns `{ reason }` for a text, or `{}` when the event names none.
- * @example reasonField(undefined) // => {}
- */
-function reasonField(
-  reason: unknown,
-): { reason: string } | Record<string, never> {
-  const text = boundedText(reason, BUN_TEST_WINDOW_REASON_LIMIT_CHARS)
-  return text === null ? {} : { reason: text }
-}
-
-/**
- * Gives the detail of a run event about the time limits of a test runner, and leaves out the detail of an event no answer lists.
- * Called by the `node-test` event journal callback in {@link StudyService} for the events it does not word itself.
- *
- * @param type - The event's type.
- * @param input - Its raw detail.
- * @returns
- * - `{ released }`: how many call limits of a Vitest 3 worker the run ended at a pause
- * - `{ reason }`: why it could not, or why pauses count towards the test's own timeout
- * - `{ omitted: true }` for every other event
- * @example timeLimitDetailOf('node-test.own-timeouts-count-pauses', { reason: 'bun:test imported before the bootstrap' }) // => { reason: 'bun:test imported before the bootstrap' }
- */
-function timeLimitDetailOf(
-  type: string,
-  input: Record<string, unknown>,
-): { released: number } | { reason: string | null } | { omitted: true } {
-  if (
-    type !== 'node-test.worker-call-deadlines' &&
-    type !== 'node-test.own-timeouts-count-pauses'
-  )
-    return { omitted: true }
-  return typeof input.released === 'number'
-    ? { released: input.released }
-    : { reason: boundedText(input.reason, BUN_TEST_WINDOW_REASON_LIMIT_CHARS) }
-}
-
-/**
- * Extracts a validated `phase` property for `node-test.stop-outside-test` run events when present.
- * Called by the `node-test` event journal callback in {@link StudyService}.
- * @param phase - Raw `phase` value emitted by {@link OwnedNodeTestRun}.
- * @returns
- * - `{ phase }` when `phase` matches a valid {@link NodeNativeTestWindowPhase}
- * - `{}` when omitted or not a recognized phase
- * @example
- * nodeNativeTestPhaseField('beforeEach') // => { phase: 'beforeEach' }
- * nodeNativeTestPhaseField(undefined)    // => {}
- */
-function nodeNativeTestPhaseField(
-  phase: unknown,
-): { phase: NodeNativeTestWindowPhase } | Record<string, never> {
-  const matchedPhase = NODE_NATIVE_TEST_WINDOW_PHASES.find(
-    (knownPhase) => knownPhase === phase,
-  )
-  return matchedPhase !== undefined ? { phase: matchedPhase } : {}
-}
-
 /**
  * Returns `{ argCount }` for a `node-script` history header when bounded CLI `args` are declared, or `{}` when omitted/empty so plain runs keep history format 1/2.
  * Triggered by {@link StudyService.beginNodeScriptHistory} when constructing the persisted header without storing raw argument values.
@@ -1388,6 +1317,16 @@ type OwnedRunState = {
   subscription?: { dispose(): void }
 }
 
+/** The record of a browser run. */
+type BrowserStudyRecord = Extract<
+  StudyRecord,
+  { profile: typeof REPOSITORY_BROWSER_PROFILE }
+>
+/** The record of a test run. */
+type TestStudyRecord = Extract<
+  StudyRecord,
+  { profile: typeof NODE_TEST_PROFILE }
+>
 /** The record of a run the service drives through its view (node-server, node-script, rust-test, chrome-extension): every profile but the repository browser's and node-test's. */
 type OwnedRunStudyRecord = Exclude<
   StudyRecord,
@@ -1395,7 +1334,7 @@ type OwnedRunStudyRecord = Exclude<
 >
 
 /**
- * Lists the states of the run a record owns through its view (node-server, node-script, rust-test, chrome-extension), in the order {@link StudyService.stopRecord} releases them; a record holds one at most.
+ * Lists the states of the run a record owns through its view (node-server, node-script, rust-test, chrome-extension), in the order {@link StudyService.releaseRun} releases them; a record holds one at most.
  * @param record - Any run's record.
  * @returns The record's run state, or none for a browser or node-test run.
  * @example ownedRunStatesOf(record).length // => 1 for a rust-test run
@@ -1410,6 +1349,15 @@ function ownedRunStatesOf(record: StudyRecord): OwnedRunState[] {
     record.bashScript,
     record.chromeExtension,
   ].filter((state) => state !== undefined)
+}
+
+/** Lists every run a record holds, of whichever profile, in the order {@link StudyService.releaseRun} cancels them; a run that is still being prepared can hold none yet. @example acquiredRunsOf(record).length // => 1 once the runtime was created */
+function acquiredRunsOf(record: StudyRecord): { stop(): Promise<unknown> }[] {
+  return [
+    record.runtime,
+    record.nodeRun,
+    ...ownedRunStatesOf(record).map((owned) => owned.run),
+  ].filter((run) => run !== undefined)
 }
 
 /**
@@ -1536,37 +1484,82 @@ type StartAnswer = ReturnType<StudyService['start']> & {
   state?: ReturnType<StudyService['state']>
 }
 
-/** The run resource's `message` while a declared reverse-proxy origin is being checked (API 1.40); the agent reads the resource again and starts no other run. */
-const REVERSE_PROXY_CHECKING_MESSAGE =
-  'Codebook is checking that the declared origin reaches the development server it started; read this run resource again in a few seconds and start no other run.'
+/** Says whether a continuation names the stop a test stands at, and not an earlier one; asked by {@link StudyService.continue}. @example namesTestStop({ ...input, generation: 1 }, { ...stop, index: 0 }) // => true */
+function namesTestStop(
+  input: ContinueInput,
+  stop: NodeTestSourceStop | undefined,
+): boolean {
+  return (
+    stop !== undefined &&
+    input.participant === 'server' &&
+    input.sessionId === stop.sessionId &&
+    input.threadId === stop.threadId &&
+    input.generation === stop.index + 1
+  )
+}
+
+/** Gives the inspections that were declared for a stop of a browser run; called by {@link StudyService.explain} to name the captured values. @returns `undefined` for a run without a definition, and for a stop nobody declared. @example declaredInspectionsOf(record, snapshot)?.[0]?.path // => 'nextTheme' */
+function declaredInspectionsOf(record: StudyRecord, snapshot: RuntimeSnapshot) {
+  if (!record.definition || !record.runtime) return undefined
+  return declaredStopOfSnapshot(
+    record.definition.configuration,
+    record.runtime.view().snapshots,
+    snapshot.id,
+  )?.stop.inspections
+}
 
 /**
- * Gives the run resource's reverse-proxy fields: the declaration's state and, while the check is under way, the message that tells the agent to read the resource again.
- *
- * Called by the run resource builder of {@link StudyService}; a run without `reverseProxy` adds nothing.
- * @param runtime - The run's view, when it has one.
- * @param isPreparing - Whether the run resource still reads `preparing`; a run that ended for any other reason while its check was `resolving` or `proving` keeps that last state but carries no message.
- * @returns `{ reverseProxy }` for a declaring run, plus `message` while its state is `resolving` or `proving` and the run is still preparing; an empty object otherwise.
- * @example
- * reverseProxyFieldsOf(undefined, true) // => {}
- * reverseProxyFieldsOf({ reverseProxy: { origin: 'https://app.example.test', upstreamPort: 4310, state: 'proving' } }, false) // => { reverseProxy: { … } } (no message: the run ended)
+ * Takes the values an explanation cites out of its stop; called by {@link StudyService.explain}.
+ * @param snapshot - The stop.
+ * @param valuePaths - The captured keys it cites ({@link resolveCapturedFactPaths}).
+ * @returns Each key with its value.
+ * @throws `INVALID_REFERENCE` for a key the stop did not capture.
+ * @example capturedFactsOf(snapshot, ['value:price']) // => [{ path: 'value:price', value: 24 }]
  */
-function reverseProxyFieldsOf(
-  runtime: { reverseProxy?: ConfiguredRuntimeView['reverseProxy'] } | undefined,
-  isPreparing: boolean,
-): {
-  reverseProxy?: ConfiguredRuntimeView['reverseProxy']
-  message?: string
-} {
-  const reverseProxy = runtime?.reverseProxy
-  if (!reverseProxy) return {}
-  // Only the two checking states hold the message; a proved or refused origin needs none.
-  const isChecking =
-    isPreparing &&
-    (reverseProxy.state === 'resolving' || reverseProxy.state === 'proving')
-  return isChecking
-    ? { reverseProxy, message: REVERSE_PROXY_CHECKING_MESSAGE }
-    : { reverseProxy }
+function capturedFactsOf(
+  snapshot: RuntimeSnapshot,
+  valuePaths: readonly string[],
+): Explanation['capturedFacts'] {
+  const captured = new Map<string, ConfiguredFactValue>(
+    Object.entries(snapshot.values),
+  )
+  return valuePaths.map((path) => {
+    const value = captured.get(path)
+    if (value === undefined)
+      throw new StudyError(
+        'INVALID_REFERENCE',
+        `The selected snapshot did not capture ${path}.`,
+      )
+    return { path, value }
+  })
+}
+
+/** A run as {@link StudyService.state} read it once, for every part of its resource. */
+type RunReading = ReturnType<StudyService['readRun']>
+/** What each projection of a run the service drives through its view reads of the service. */
+type ViewRunProjectionInput = ReturnType<StudyService['viewRunProjectionInput']>
+
+/** The fields that at least one of several shapes has, each optional: what the run resource can hold where each profile gives fields of its own. */
+type AnyFieldOf<Shapes> = {
+  [
+    Field in Shapes extends unknown ? keyof Shapes : never
+  ]?: Shapes extends Record<Field, infer Value> ? Value : never
+}
+
+/**
+ * Adds the save of an explanation to a run's next actions while its sealed history asks for one through `codebook_explain_node_history`; called by {@link StudyService.state} for the runs the service drives through their view.
+ * @param nextActions - What the run itself offers.
+ * @param isLearningIncomplete - Whether the history's learning material does not cover it yet.
+ * @returns The actions the resource lists.
+ * @example withSaveLearning(['stop'], true) // => ['stop', 'save-node-learning']
+ */
+function withSaveLearning(
+  nextActions: readonly string[],
+  isLearningIncomplete: boolean,
+): string[] {
+  return isLearningIncomplete
+    ? [...nextActions, 'save-node-learning']
+    : [...nextActions]
 }
 
 /**
@@ -3795,6 +3788,17 @@ export class StudyService {
     return undefined
   }
 
+  /** Says whether a run still takes a continuation: it is not stopped nor being stopped, has no error, and its deadline has not passed. Asked by {@link StudyService.continue}. @example this.takesContinuation(stoppedRecord) // => false */
+  private takesContinuation(record: StudyRecord): boolean {
+    return (
+      !record.stopping &&
+      !record.stopped &&
+      !record.error &&
+      !record.cleanupError &&
+      this.now() < record.deadlineAt
+    )
+  }
+
   /**
    * Continues the current pause through the runtime's atomic pause reservation, never a focused debug session, and answers once the continuation is acknowledged; called by {@link StudyService.continueToNextState} for the tool and by the Study pane's Continue.
    * `answer` in the arguments is not read here: the pane sends the run resource's arguments as they are and needs the acknowledgement only.
@@ -3807,20 +3811,11 @@ export class StudyService {
     const owned = this.continueOwnedRun(record, input)
     if (owned) return owned
     if (record.profile === NODE_TEST_PROFILE) {
-      const current = record.nodeStops?.at(-1)
       if (
         !record.nodeRun ||
-        !current ||
         record.nodePhase !== 'paused' ||
-        record.stopping ||
-        record.stopped ||
-        record.error ||
-        record.cleanupError ||
-        this.now() >= record.deadlineAt ||
-        input.participant !== 'server' ||
-        input.sessionId !== current.sessionId ||
-        input.threadId !== current.threadId ||
-        input.generation !== current.index + 1
+        !this.takesContinuation(record) ||
+        !namesTestStop(input, record.nodeStops?.at(-1))
       )
         throw new StudyError(
           'STALE_PAUSE',
@@ -3843,12 +3838,8 @@ export class StudyService {
     if (
       !record.runtime ||
       input.participant === 'extension' ||
-      record.stopping ||
-      record.stopped ||
-      record.error ||
-      record.cleanupError ||
-      record.runtime.evidence.failure ||
-      this.now() >= record.deadlineAt
+      !this.takesContinuation(record) ||
+      record.runtime.evidence.failure
     )
       throw new StudyError(
         'STALE_PAUSE',
@@ -4150,14 +4141,7 @@ export class StudyService {
       input.learningSummary &&
       learningSummarySchema.parse(input.learningSummary)
     const snapshot = this.snapshot(record, input.snapshotUri)
-    const stopInspections =
-      record.definition && record.runtime
-        ? declaredStopOfSnapshot(
-            record.definition.configuration,
-            record.runtime.view().snapshots,
-            snapshot.id,
-          )?.stop.inspections
-        : undefined
+    const stopInspections = declaredInspectionsOf(record, snapshot)
     // Every returned receipt projects secret-colliding keys to `inspection:<index>` dynamically against current secrets, including cached idempotent retries.
     const projectReceipt = (receipt: ExplanationReceipt): ExplanationReceipt =>
       projectExplanationReceipt(
@@ -4191,16 +4175,7 @@ export class StudyService {
         ? previous.result
         : previous.result.then(projectReceipt)
     }
-    if (record.stopping)
-      throw new StudyError(
-        'BUSY',
-        'Wait for owned cleanup before adding historical explanations.',
-      )
-    if (record.evidenceHolds)
-      throw new StudyError(
-        'BUSY',
-        "The learner is deleting this run's saved study; wait for it to finish.",
-      )
+    this.assertTakesExplanation(record)
     if (
       snapshotSourceHashes(snapshot).typescript !== input.sourceHash ||
       new Set(valuePaths).size !== valuePaths.length
@@ -4209,89 +4184,16 @@ export class StudyService {
         'INVALID_REFERENCE',
         'Source hash or distinct value paths do not match the snapshot.',
       )
-    const evidenceFailure = this.stoppedRunEvidenceFailure(record)
-    // A stopped run's failed evidence fails every later write: the refusal comes before a key is reserved, so the budget is not spent on it.
-    if (evidenceFailure !== undefined)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        failedEvidenceAdvice(evidenceFailure),
-      )
-    if (record.explanationKeys.size >= MAX_EXPLANATIONS)
-      throw new StudyError(
-        'LIMIT_EXCEEDED',
-        `The run's explanation budget (${MAX_EXPLANATIONS} keys) is spent; Codebook accepts no new explanation key for this run, and a key it already accepted answers its receipt again.`,
-      )
-    // Every diagram link is bound to this run's committed source; prose classifications remain agent-authored claims.
-    for (const [index, step] of (learningSummary?.steps ?? []).entries()) {
-      if (!step.reference) continue
-      if ('snapshotUri' in step.reference) {
-        const referenced = this.snapshot(record, step.reference.snapshotUri)
-        if (
-          snapshotSourceHashes(referenced).typescript !==
-          step.reference.sourceHash
-        )
-          throw new StudyError(
-            'INVALID_REFERENCE',
-            'Learning step source hash does not match its recorded snapshot.',
-          )
-        continue
-      }
-      const runtime = record.runtime?.view()
-      const afterHash = runtime?.captures.after?.renderer?.hash
-      const matchesAfterCapture =
-        runtime?.captures.after?.status === 'captured' &&
-        afterHash !== undefined &&
-        ('captureHash' in step.reference
-          ? step.reference.captureHash === afterHash
-          : maskLearnerSecretText(afterHash, this.learnerSecretsOfRuns()) !==
-            afterHash)
-      if (
-        step.evidence !== 'observed' ||
-        !record.stopped ||
-        !runtime ||
-        !hasReferableResult(runtime) ||
-        !record.definition ||
-        step.reference.configurationHash !==
-          this.canonicalConfigurationHash(record, record.definition) ||
-        !matchesAfterCapture
-      )
-        throw new StudyError(
-          'INVALID_REFERENCE',
-          describeRefusedResultStep(index + 1, step),
-        )
-    }
+    this.assertExplanationRoom(record)
+    if (learningSummary) this.assertSummaryReferences(record, learningSummary)
     const figures = this.summaryFiguresOf(record, input)
-    const captured = new Map<string, ConfiguredFactValue>(
-      Object.entries(snapshot.values),
-    )
-    const capturedFacts = valuePaths.map((path) => {
-      const value = captured.get(path)
-      if (value === undefined)
-        throw new StudyError(
-          'INVALID_REFERENCE',
-          `The selected snapshot did not capture ${path}.`,
-        )
-      return { path, value }
-    })
-    // Codebook's own place of a moved stop is saved with every explanation of it, whatever the interpretation says.
-    const movedPlace = explanationPlace(
-        this.boundPlace(record, snapshot, false),
-      ),
-      placeGuard = record.placeGuards.get(snapshot.id)
-    // Only the first explanation of a moved stop is checked: a later one (the one after the result) is about something else.
-    const placeNamed =
-      movedPlace && placeGuard !== 'explained'
-        ? namesLineNumber(input.interpretation, movedPlace.boundLine)
-        : undefined
+    const capturedFacts = capturedFactsOf(snapshot, valuePaths)
     // The last check before the key is reserved, so the one refusal is never spent on a call that is invalid for another reason.
-    if (movedPlace && placeNamed === false && placeGuard !== 'refused') {
-      record.placeGuards.set(snapshot.id, 'refused')
-      throw new StudyError(
-        'INVALID_REFERENCE',
-        `This stop paused on line ${movedPlace.boundLine} of ${movedPlace.path}; you declared line ${movedPlace.declaredLine}. Name line ${movedPlace.boundLine} as the place of the pause in the interpretation and send codebook_explain again; the same key is free.`,
-      )
-    }
-    if (movedPlace) record.placeGuards.set(snapshot.id, 'explained')
+    const { movedPlace, placeNamed } = this.passPlaceGuard(
+      record,
+      snapshot,
+      input.interpretation,
+    )
     const explanation: Explanation = {
       id: randomUUID(),
       instanceId: this.instanceId,
@@ -4353,6 +4255,143 @@ export class StudyService {
       delete accepted.explanation
     })
     return result
+  }
+
+  /** Refuses a new explanation while the run is cleaned up or the learner deletes its study; called by {@link StudyService.explain} for a key it has not seen. @throws `BUSY`. @example this.assertTakesExplanation(stoppingRecord) // throws 'Wait for owned cleanup before adding historical explanations.' */
+  private assertTakesExplanation(record: StudyRecord): void {
+    if (record.stopping)
+      throw new StudyError(
+        'BUSY',
+        'Wait for owned cleanup before adding historical explanations.',
+      )
+    if (record.evidenceHolds)
+      throw new StudyError(
+        'BUSY',
+        "The learner is deleting this run's saved study; wait for it to finish.",
+      )
+  }
+
+  /**
+   * Refuses a new explanation that could not be saved, before its key is reserved, so the budget is not spent on it; called by {@link StudyService.explain}.
+   * @param record - The run.
+   * @throws `EVIDENCE_UNAVAILABLE` for a stopped run whose evidence failed, which fails every later write; `LIMIT_EXCEEDED` once the run's keys are spent.
+   * @example this.assertExplanationRoom(record) // throws 'The run's explanation budget (32 keys) is spent; …'
+   */
+  private assertExplanationRoom(record: StudyRecord): void {
+    const evidenceFailure = this.stoppedRunEvidenceFailure(record)
+    if (evidenceFailure !== undefined)
+      throw new StudyError(
+        'EVIDENCE_UNAVAILABLE',
+        failedEvidenceAdvice(evidenceFailure),
+      )
+    if (record.explanationKeys.size >= MAX_EXPLANATIONS)
+      throw new StudyError(
+        'LIMIT_EXCEEDED',
+        `The run's explanation budget (${MAX_EXPLANATIONS} keys) is spent; Codebook accepts no new explanation key for this run, and a key it already accepted answers its receipt again.`,
+      )
+  }
+
+  /**
+   * Refuses a learning summary whose steps cite what this run did not commit: every diagram link is bound to its committed source, while prose classifications remain agent-authored claims. Called by {@link StudyService.explain}.
+   * @param record - The run.
+   * @param summary - The summary.
+   * @throws `INVALID_REFERENCE` for a stop that is unknown or of another source, and for a result {@link StudyService.isVerifiedResult} does not confirm.
+   * @example this.assertSummaryReferences(runningRecord, summary) // throws 'Step 1 ("…") cites a result this run does not have. …'
+   */
+  private assertSummaryReferences(
+    record: StudyRecord,
+    summary: LearningSummary,
+  ): void {
+    for (const [index, step] of summary.steps.entries()) {
+      const { evidence, reference } = step
+      if (!reference) continue
+      if ('snapshotUri' in reference) {
+        const referenced = this.snapshot(record, reference.snapshotUri)
+        if (
+          snapshotSourceHashes(referenced).typescript !== reference.sourceHash
+        )
+          throw new StudyError(
+            'INVALID_REFERENCE',
+            'Learning step source hash does not match its recorded snapshot.',
+          )
+      } else if (
+        evidence !== 'observed' ||
+        !this.isVerifiedResult(record, reference)
+      )
+        throw new StudyError(
+          'INVALID_REFERENCE',
+          describeRefusedResultStep(index + 1, step),
+        )
+    }
+  }
+
+  /**
+   * Says whether a reference names the result this run ended with; asked by {@link StudyService.assertSummaryReferences}.
+   * @param record - The run.
+   * @param reference - The reference, as the resource's `terminalReference` gave it; one whose picture's hash holds a learner's secret came without the hash.
+   * @returns `true` for a stopped run whose result was seen, with the reference's configuration and picture.
+   * @example this.isVerifiedResult(record, this.state(record).terminalReference) // => true
+   */
+  private isVerifiedResult(
+    record: StudyRecord,
+    reference: Exclude<
+      NonNullable<LearningSummary['steps'][number]['reference']>,
+      { snapshotUri: string }
+    >,
+  ): boolean {
+    const runtime = record.runtime?.view()
+    if (!record.stopped || !record.definition || !runtime) return false
+    const after = runtime.captures.after
+    const afterHash =
+      after?.status === 'captured' ? after.renderer?.hash : undefined
+    if (afterHash === undefined || !hasReferableResult(runtime)) return false
+    const isSamePicture =
+      'captureHash' in reference
+        ? reference.captureHash === afterHash
+        : maskLearnerSecretText(afterHash, this.learnerSecretsOfRuns()) !==
+          afterHash
+    return (
+      isSamePicture &&
+      reference.configurationHash ===
+        this.canonicalConfigurationHash(record, record.definition)
+    )
+  }
+
+  /**
+   * Holds the first explanation of a moved stop to the line the debugger paused on; called by {@link StudyService.explain} once every other check passed. A later one (the one after the result) is about something else and is not checked.
+   * @param record - The run, which remembers how far the check of each stop has gone ({@link StudyRecordState.placeGuards}).
+   * @param snapshot - The stop.
+   * @param interpretation - The explanation's text.
+   * @returns `movedPlace`: Codebook's own place of a moved stop, which is saved with every explanation of it, whatever the text says; `placeNamed`: whether the first explanation names the paused line, `undefined` when it was not checked.
+   * @throws `INVALID_REFERENCE` once, for a first explanation that does not name the line; the key stays free.
+   * @example this.passPlaceGuard(record, snapshot, 'The theme is dark.') // => { movedPlace: undefined, placeNamed: undefined } for a stop that did not move
+   */
+  private passPlaceGuard(
+    record: StudyRecord,
+    snapshot: RuntimeSnapshot,
+    interpretation: string,
+  ): {
+    movedPlace: ExplanationPlace | undefined
+    placeNamed: boolean | undefined
+  } {
+    const movedPlace = explanationPlace(
+      this.boundPlace(record, snapshot, false),
+    )
+    if (!movedPlace) return { movedPlace, placeNamed: undefined }
+    const placeGuard = record.placeGuards.get(snapshot.id)
+    const placeNamed =
+      placeGuard === 'explained'
+        ? undefined
+        : namesLineNumber(interpretation, movedPlace.boundLine)
+    if (placeNamed === false && placeGuard !== 'refused') {
+      record.placeGuards.set(snapshot.id, 'refused')
+      throw new StudyError(
+        'INVALID_REFERENCE',
+        `This stop paused on line ${movedPlace.boundLine} of ${movedPlace.path}; you declared line ${movedPlace.declaredLine}. Name line ${movedPlace.boundLine} as the place of the pause in the interpretation and send codebook_explain again; the same key is free.`,
+      )
+    }
+    record.placeGuards.set(snapshot.id, 'explained')
+    return { movedPlace, placeNamed }
   }
 
   /**
@@ -4965,26 +5004,6 @@ export class StudyService {
   }
 
   /**
-   * Gives a rust-test run's next actions: the run's own, and `save-node-learning` while its sealed history's explanation is incomplete ({@link StudyService.rustTestLearningIncomplete}), as a script run's.
-   * Called by {@link StudyService.state}.
-   * @param record - The rust-test run.
-   * @param rust - Its projection ({@link projectRustTestState}).
-   * @returns The actions the run resource lists.
-   * @example this.rustTestNextActions(record, rust) // => ['stop', 'save-node-learning'] once the test exited and its history sealed
-   */
-  private rustTestNextActions(
-    record: StudyRecord,
-    rust: ReturnType<typeof projectRustTestState>,
-  ): string[] {
-    return [
-      ...rust.nextActions,
-      ...(this.rustTestLearningIncomplete(record)
-        ? ['save-node-learning']
-        : []),
-    ]
-  }
-
-  /**
    * Reads a Rust test history's verdicts again after its material was saved, or when its resource is read, so the run resource and Save read the coverage of the latest material; a run this window does not hold, or one not sealed yet, keeps nothing to refresh.
    * @param studyId - The history the material explains.
    * @param joinReadInFlight - `true` for a resource read, which may share the read in flight.
@@ -5307,7 +5326,7 @@ export class StudyService {
   }
 
   /**
-   * Gives the declared, requested and bound places of a committed snapshot's stop from the run itself, so every text and field about a moved stop has one source; called by {@link readResource} for the inspection resource, by {@link StudyService.state} for the run resource's observation entries and by {@link StudyService.explain} for its check and the place it saves.
+   * Gives the declared, requested and bound places of a committed snapshot's stop from the run itself, so every text and field about a moved stop has one source; called by {@link readRunPart} for the inspection resource, by {@link StudyService.state} for the run resource's observation entries and by {@link StudyService.explain} for its check and the place it saves.
    * @param record - The run the snapshot belongs to.
    * @param snapshot - A committed snapshot of that run.
    * @param readsJournal - Whether the requested place and the time the binding became known are read from the run's journal ({@link journaledBindingOfSnapshot}); a caller that needs only the lines or the sentence passes `false`.
@@ -5972,10 +5991,19 @@ export class StudyService {
     return isAsking ? { whileAsking: WHILE_EDITOR_ASKS } : {}
   }
 
-  /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
-  state(record: StudyRecord) {
+  /**
+   * Reads a run once for {@link StudyService.state}, so that every part of the resource says the same moment.
+   * @param record - The run.
+   * @returns What the parts are made of:
+   * - `runtime`, `runtimeOutcome`: the runtime as the resource shows it ({@link StudyService.shownRuntimeOf})
+   * - `runtimeFailure`, `terminalReason`: the runtime's own first failure, and what ended the run
+   * - `canControl`: whether the run still takes input
+   * - `nodeOutcome`, `finalOutcome`: a test run's outcomes from its run and history facts (plan version 7, Design 1), and the outcome of any run
+   * - `holdsHistory`: whether there is a history to read or to add to
+   * @example this.readRun(record).canControl // => false once the run stopped
+   */
+  private readRun(record: StudyRecord) {
     const { runtime, runtimeOutcome } = this.shownRuntimeOf(record)
-    const evidenceFailure = this.runEvidenceFailure(record)
     // A runtime failure can quote adapter text of any length; the saved study's reason holds at most MAX_UI_TEXT_CHARS.
     const runtimeFailure = this.runtimeFailureOf(record, runtime)?.slice(
       0,
@@ -5983,7 +6011,7 @@ export class StudyService {
     )
     const terminalReason =
       record.error?.message.slice(0, MAX_UI_TEXT_CHARS) ??
-      evidenceFailure?.slice(0, MAX_UI_TEXT_CHARS) ??
+      this.runEvidenceFailure(record)?.slice(0, MAX_UI_TEXT_CHARS) ??
       runtimeFailure
     // A run whose release failed can no longer continue: only its stop is offered again (F91, D18).
     const canControl =
@@ -5993,156 +6021,278 @@ export class StudyService {
       !record.cleanupError &&
       !terminalReason &&
       this.now() < record.deadlineAt
-    const viewRun = this.viewRunProjectionInput(record, canControl)
-    // A server run's state, actions, participant and request facts come from its run (D1); a request failure shows in `error` but is never the terminal reason.
-    const server = isNodeServerRecord(record)
-      ? projectNodeServerState({
-          ...viewRun,
-          view: record.nodeServer.run?.view(),
-          itemId: record.nodeServer.prepared?.descriptor.itemId,
-        })
-      : undefined
-    // A script run's state, actions and `nodeScript` block come from its run.
-    const script = isNodeScriptRecord(record)
-      ? projectNodeScriptState({
-          ...viewRun,
-          view: record.nodeScript.run?.view(),
-          itemId: record.nodeScript.prepared?.descriptor.itemId,
-        })
-      : undefined
-    // A Rust test run's state, actions and `rustTest` block come from its run; its error, also one from before the run existed, makes a released run read failed.
-    const rust = isRustTestRecord(record)
-      ? projectRustTestState({
-          ...viewRun,
-          view: record.rustTest.run?.view(),
-          itemId: record.rustTest.prepared?.descriptor.itemId,
-          hasError: Boolean(record.error),
-        })
-      : undefined
-    const rustBin = isRustBinRecord(record)
-      ? projectRustBinState({
-          ...viewRun,
-          view: record.rustBin.run?.view(),
-          itemId: record.rustBin.prepared?.descriptor.itemId,
-          hasError: Boolean(record.error),
-        })
-      : undefined
-    const swiftTest = isSwiftTestRecord(record)
-      ? projectSwiftTestState({
-          ...viewRun,
-          view: record.swiftTest.run?.view(),
-          itemId: record.swiftTest.prepared?.descriptor.itemId,
-          hasError: Boolean(record.error),
-        })
-      : undefined
-    const bashScript = isBashScriptRecord(record)
-      ? projectBashScriptState({
-          ...viewRun,
-          view: record.bashScript.run?.view(),
-          itemId: record.bashScript.prepared?.descriptor.itemId,
-          hasError: Boolean(record.error),
-        })
-      : undefined
-    // An extension run's state, actions, pauses and observation come from its run (SR17).
-    const extension = isChromeExtensionRecord(record)
-      ? projectChromeExtensionState({
-          ...viewRun,
-          view: record.chromeExtension.run?.view(),
-        })
-      : undefined
-    const nodeStop = record.nodeStops?.at(-1)
-    const nodeStopUri = nodeStop
-      ? this.uri(record.id, `node-stops/${nodeStop.index}`)
-      : undefined
-    const nodeContinuation =
-      nodeStop && record.nodePhase === 'paused'
+    const nodeOutcome = this.projectNodeOutcome(record)
+    const runtimeFinalOutcome = terminalReason
+      ? ('not-demonstrated' as const)
+      : (runtime?.finalOutcome ?? ('pending-teardown' as const))
+    return {
+      record,
+      runtime,
+      runtimeOutcome,
+      runtimeFailure,
+      terminalReason,
+      canControl,
+      nodeOutcome,
+      finalOutcome: nodeOutcome?.finalOutcome ?? runtimeFinalOutcome,
+      // A refused or removed run has no history to read or to add to; nor has a test run whose history sealed with no entry, which the store removed at its seal (D6, F253).
+      holdsHistory:
+        historyExclusionState(record.historyExcluded) !== 'ended' &&
+        !this.isRemovedEmptyNodeHistory(record),
+    }
+  }
+
+  /**
+   * Gives what a run the service drives through its view says of its resource itself, in place of a browser or test run's; read by {@link StudyService.state}.
+   * @param record - The run.
+   * @param canControl - Whether the run still takes input.
+   * @returns Its participant, its next actions and the fields its material replaces; `undefined` for a browser or test run.
+   * @example this.ownedRunParts(serverRecord, true)?.material.state // => 'responded'
+   */
+  private ownedRunParts(record: StudyRecord, canControl: boolean) {
+    const input = this.viewRunProjectionInput(record, canControl)
+    if (isNodeServerRecord(record)) return this.nodeServerParts(record, input)
+    if (isNodeScriptRecord(record)) return this.nodeScriptParts(record, input)
+    if (isRustTestRecord(record)) return this.rustTestParts(record, input)
+    if (isRustBinRecord(record)) return this.rustBinParts(record, input)
+    if (isSwiftTestRecord(record)) return this.swiftTestParts(record, input)
+    if (isBashScriptRecord(record)) return this.bashScriptParts(record, input)
+    if (isChromeExtensionRecord(record))
+      return this.chromeExtensionParts(record, input)
+    return undefined
+  }
+
+  /** {@link StudyService.ownedRunParts} of a node-server run: its state, actions, participant and request facts come from its run (D1); a request failure shows in `error` but is never the terminal reason. */
+  private nodeServerParts(
+    record: NodeServerStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared } = record.nodeServer
+    const server = projectNodeServerState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+    })
+    return {
+      participants: { server: server.participant },
+      nextActions: withSaveLearning(
+        server.nextActions,
+        this.nodeServerLearningIncomplete(record),
+      ),
+      material: this.nodeServerMaterial(record, server),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a node-script run. */
+  private nodeScriptParts(
+    record: NodeScriptStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared } = record.nodeScript
+    const script = projectNodeScriptState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+    })
+    return {
+      participants: { server: script.participant },
+      nextActions: withSaveLearning(
+        script.nextActions,
+        this.nodeScriptLearningIncomplete(record),
+      ),
+      material: this.nodeScriptMaterial(record, script),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a rust-test run; its error, also one from before the run existed, makes a released run read failed. */
+  private rustTestParts(
+    record: RustTestStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared } = record.rustTest
+    const rust = projectRustTestState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+      hasError: Boolean(record.error),
+    })
+    return {
+      participants: { server: rust.participant },
+      nextActions: withSaveLearning(
+        rust.nextActions,
+        this.rustTestLearningIncomplete(record),
+      ),
+      material: this.rustTestMaterial(record, rust),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a rust-bin run. */
+  private rustBinParts(
+    record: RustBinStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared, history } = record.rustBin
+    const projected = projectRustBinState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+      hasError: Boolean(record.error),
+    })
+    return {
+      participants: {},
+      nextActions: this.confirmedLldbNextActions(record, history, projected),
+      material: this.rustBinMaterial(record, projected),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a swift-test run. */
+  private swiftTestParts(
+    record: SwiftTestStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared, history } = record.swiftTest
+    const projected = projectSwiftTestState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+      hasError: Boolean(record.error),
+    })
+    return {
+      participants: {},
+      nextActions: this.confirmedLldbNextActions(record, history, projected),
+      material: this.swiftTestMaterial(record, projected),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a bash-script run. */
+  private bashScriptParts(
+    record: BashScriptStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const { run, prepared, history } = record.bashScript
+    const projected = projectBashScriptState({
+      ...input,
+      view: run?.view(),
+      itemId: prepared?.descriptor.itemId,
+      hasError: Boolean(record.error),
+    })
+    return {
+      participants: {},
+      nextActions: this.confirmedLldbNextActions(record, history, projected),
+      material: this.bashScriptMaterial(record, projected),
+    }
+  }
+
+  /** {@link StudyService.ownedRunParts} of a chrome-extension run: its state, actions, pauses and observation come from its run (SR17). */
+  private chromeExtensionParts(
+    record: ChromeExtensionStudyRecord,
+    input: ViewRunProjectionInput,
+  ) {
+    const extension = projectChromeExtensionState({
+      ...input,
+      view: record.chromeExtension.run?.view(),
+    })
+    return {
+      participants: { extension: extension.participant },
+      nextActions: withSaveLearning(
+        extension.nextActions,
+        this.extensionLearningIncomplete(record),
+      ),
+      material: this.chromeExtensionMaterial(record, extension),
+    }
+  }
+
+  /**
+   * Gives the last stop of a test run as the resource's `participants.server`; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The stop's addresses, the test's phase and, while it can be continued, the arguments that do; `undefined` before the first stop.
+   * @example this.testRunParticipant(reading)?.resumable // => true at a stop of a run that still takes input
+   */
+  private testRunParticipant({ record, canControl }: RunReading) {
+    const stop = record.nodeStops?.at(-1)
+    if (!stop) return undefined
+    const snapshotUri = this.uri(record.id, `node-stops/${stop.index}`)
+    const resumable = Boolean(
+      canControl && record.nodeRun && record.nodePhase === 'paused',
+    )
+    return {
+      snapshotUri,
+      sourceUri: `${snapshotUri}/source/typescript`,
+      itemId: record.nodePrepared?.descriptor.itemId,
+      actionId: undefined,
+      phase: record.nodePhase,
+      resumable,
+      continueArguments: resumable
         ? {
             instanceId: this.instanceId,
             runId: record.id,
             participant: 'server' as const,
-            sessionId: nodeStop.sessionId,
-            threadId: nodeStop.threadId,
-            generation: nodeStop.index + 1,
+            sessionId: stop.sessionId,
+            threadId: stop.threadId,
+            generation: stop.index + 1,
+          }
+        : undefined,
+    }
+  }
+
+  /**
+   * Gives one participant of a browser run, the page or the server, for the resource's `participants`; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @param name - The participant.
+   * @returns Its last committed stop, its phase and, while it is paused there, the arguments that continue it.
+   * @example this.browserRunParticipant(reading, 'browser').phase // => 'paused'
+   */
+  private browserRunParticipant(
+    { record, runtime, canControl }: RunReading,
+    name: 'server' | 'browser',
+  ) {
+    const participant = runtime?.participants[name],
+      snapshot = participant?.snapshot
+    const snapshotUri = snapshot
+      ? this.uri(record.id, `snapshots/${encodeURIComponent(snapshot.id)}`)
+      : undefined
+    const resumable = Boolean(
+      canControl && snapshot && isPausedAtSnapshot(participant, snapshot),
+    )
+    const continueArguments: ContinueInput | undefined =
+      resumable && snapshot
+        ? {
+            instanceId: this.instanceId,
+            runId: record.id,
+            participant: name,
+            ...snapshot.pause,
+            // Sent back to codebook_continue, it makes the call answer with the run's next state.
+            answer: 'next',
           }
         : undefined
-    const nodeResumable = Boolean(
-      canControl &&
-      record.nodeRun &&
-      nodeContinuation &&
-      record.nodePhase === 'paused',
-    )
-    const nodeParticipants = nodeStop
-      ? {
-          server: {
-            snapshotUri: nodeStopUri,
-            sourceUri: `${nodeStopUri}/source/typescript`,
-            itemId: record.nodePrepared?.descriptor.itemId,
-            actionId: undefined,
-            phase: record.nodePhase,
-            resumable: nodeResumable,
-            continueArguments: nodeResumable ? nodeContinuation : undefined,
-          },
-        }
-      : undefined
-    // A test run's outcomes come from its run and history facts (plan version 7, Design 1); a browser run's from its runtime and saved study.
-    const nodeOutcome = this.projectNodeOutcome(record)
-    const participantView = (name: 'server' | 'browser') => {
-      const participant = runtime?.participants[name],
-        snapshot = participant?.snapshot
-      const snapshotUri = snapshot
-        ? this.uri(record.id, `snapshots/${encodeURIComponent(snapshot.id)}`)
-        : undefined
-      const resumable = Boolean(
-        canControl && snapshot && isPausedAtSnapshot(participant, snapshot),
-      )
-      const continueArguments: ContinueInput | undefined =
-        resumable && snapshot
-          ? {
-              instanceId: this.instanceId,
-              runId: record.id,
-              participant: name,
-              ...snapshot.pause,
-              // Sent back to codebook_continue, it makes the call answer with the run's next state.
-              answer: 'next',
-            }
-          : undefined
-      return {
-        snapshotUri,
-        sourceUri: snapshotUri && `${snapshotUri}/source/typescript`,
-        itemId: snapshot?.itemId,
-        actionId: snapshot?.actionId,
-        // A debugger that has stopped is reported as paused only with its committed observation: while the stop is still inspected, the participant reads as running, like the run's state.
-        phase:
-          participant?.phase === 'paused' && !snapshot
-            ? 'running'
-            : participant?.phase,
-        resumable,
-        continueArguments,
-      }
+    return {
+      snapshotUri,
+      sourceUri: snapshotUri && `${snapshotUri}/source/typescript`,
+      itemId: snapshot?.itemId,
+      actionId: snapshot?.actionId,
+      // A debugger that has stopped is reported as paused only with its committed observation: while the stop is still inspected, the participant reads as running, like the run's state.
+      phase:
+        participant?.phase === 'paused' && !snapshot
+          ? 'running'
+          : participant?.phase,
+      resumable,
+      continueArguments,
     }
-    const participants = {
-      ...(runtime?.participants.server
-        ? { server: participantView('server') }
-        : {}),
-      ...(nodeParticipants ?? {}),
-      ...(server ? { server: server.participant } : {}),
-      ...(script ? { server: script.participant } : {}),
-      ...(rust ? { server: rust.participant } : {}),
-      ...(extension ? { extension: extension.participant } : {}),
-      browser: participantView('browser'),
-    }
-    const finalOutcome =
-      nodeOutcome?.finalOutcome ??
-      (terminalReason
-        ? 'not-demonstrated'
-        : (runtime?.finalOutcome ?? 'pending-teardown'))
-    // A refused or removed run has no history to read or to add to; nor has a test run whose history sealed with no entry, which the store removed at its seal (D6, F253).
-    const holdsHistory =
-      historyExclusionState(record.historyExcluded) !== 'ended' &&
-      !this.isRemovedEmptyNodeHistory(record)
-    // A run that went to its end and saved no learning summary would be saved without a summary and a sequence, also when its declared result was not seen: say so where the agent reads after the end.
-    // Only once the run is released: until then this resource has no terminalReference to cite, and an explanation is refused as busy.
-    const lacksLearningSummary =
+  }
+
+  /**
+   * Says whether a run owes a learning summary, and what keeps {@link StudyService.explain} from taking one; read by {@link StudyService.state}.
+   * A run that went to its end and saved no learning summary would be saved without a summary and a sequence, also when its declared result was not seen: the resource says so where the agent reads after the end. Only once the run is released: until then it has no `terminalReference` to cite, and an explanation is refused as busy.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns `isMissing`; `isBudgetSpent`, when explain refuses every new key; `evidenceFailure`, with which it refuses every new key of a stopped run.
+   * @example this.owedLearningSummary(reading).isMissing // => true for a completed run without an explanation that carries a summary
+   */
+  private owedLearningSummary({
+    record,
+    runtime,
+    terminalReason,
+    holdsHistory,
+  }: RunReading) {
+    const isMissing =
       holdsHistory &&
       record.stopped &&
       runtime?.status === 'completed' &&
@@ -6154,123 +6304,89 @@ export class StudyService {
       ![...record.explanations.values()].some(
         (explanation) => explanation.learningSummary,
       )
-    // explain refuses every new key once the budget is spent, so the step is no longer offered then.
-    const explanationBudgetSpent =
-      record.explanationKeys.size >= MAX_EXPLANATIONS
-    // explain refuses every new key of a stopped run whose evidence failed, so the step is not offered then either.
-    const stoppedEvidenceFailure = this.stoppedRunEvidenceFailure(record)
-    const availableActions = [
+    return {
+      isMissing,
+      isBudgetSpent: record.explanationKeys.size >= MAX_EXPLANATIONS,
+      evidenceFailure: this.stoppedRunEvidenceFailure(record),
+    }
+  }
+
+  /**
+   * Lists what the chat can do next with a browser or test run; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @param canContinue - Which participants are paused and can be continued.
+   * @param owedSummary - Whether a learning summary is owed and taken ({@link StudyService.owedLearningSummary}).
+   * @returns The actions, in the order the chat takes them.
+   * @example this.nextActionsOf(reading, { server: false, browser: true }, owed) // => ['continue-browser', 'stop', 'read-history']
+   */
+  private nextActionsOf(
+    { record, runtime, canControl, holdsHistory }: RunReading,
+    canContinue: { server: boolean; browser: boolean },
+    owedSummary: ReturnType<StudyService['owedLearningSummary']>,
+  ): string[] {
+    // After a stop whose release failed, only the stop is offered again (F91, D18).
+    if (record.cleanupError && !record.stopped) return ['stop']
+    const takesSummary =
+      owedSummary.isMissing &&
+      !owedSummary.isBudgetSpent &&
+      owedSummary.evidenceFailure === undefined
+    // A sealed test history whose learning material does not yet explain every stop and the result asks for codebook_explain_node_history.
+    // Only a history with an entry holds anything to explain or save; a history sealed with none (or removed from Saved studies) has no Save item either.
+    const takesNodeLearning =
+      holdsHistory &&
+      record.nodeLearning !== undefined &&
+      record.nodeLearning.coverage !== 'complete' &&
+      (record.nodeHistoryEntryCount ?? 0) > 0
+    return [
       canControl && record.prepared && runtime?.status === 'ready'
         ? runtime.nextAction
         : undefined,
-      participants.server?.resumable ? 'continue-server' : undefined,
-      participants.browser.resumable ? 'continue-browser' : undefined,
+      canContinue.server ? 'continue-server' : undefined,
+      canContinue.browser ? 'continue-browser' : undefined,
       !record.stopped ? 'stop' : undefined,
-      lacksLearningSummary &&
-      !explanationBudgetSpent &&
-      stoppedEvidenceFailure === undefined
-        ? 'save-learning-summary'
-        : undefined,
-      // A sealed test history whose learning material does not yet explain every stop and the result asks for codebook_explain_node_history.
-      // Only a history with an entry holds anything to explain or save; a history sealed with none (or removed from Saved studies) has no Save item either.
-      holdsHistory &&
-      record.nodeLearning &&
-      record.nodeLearning.coverage !== 'complete' &&
-      (record.nodeHistoryEntryCount ?? 0) > 0
-        ? 'save-node-learning'
-        : undefined,
+      takesSummary ? 'save-learning-summary' : undefined,
+      takesNodeLearning ? 'save-node-learning' : undefined,
       holdsHistory ? 'read-history' : undefined,
     ].filter((value) => value !== undefined)
-    // After a stop whose release failed, only the stop is offered again (F91, D18).
-    const nextActions = extension
-      ? [
-          ...extension.nextActions,
-          // A sealed extension history whose learning material does not cover it yet asks for codebook_explain_node_history, as a server run's does.
-          ...(this.extensionLearningIncomplete(record)
-            ? ['save-node-learning']
-            : []),
-        ]
-      : script
-        ? [
-            ...script.nextActions,
-            // A script history whose learning material does not yet cover it asks for codebook_explain_node_history, as a server run's does.
-            ...(this.nodeScriptLearningIncomplete(record)
-              ? ['save-node-learning']
-              : []),
-          ]
-        : rust
-          ? this.rustTestNextActions(record, rust)
-          : rustBin
-            ? this.confirmedLldbNextActions(
-                record,
-                record.rustBin?.history,
-                rustBin,
-              )
-            : swiftTest
-              ? this.confirmedLldbNextActions(
-                  record,
-                  record.swiftTest?.history,
-                  swiftTest,
-                )
-              : bashScript
-                ? this.confirmedLldbNextActions(
-                    record,
-                    record.bashScript?.history,
-                    bashScript,
-                  )
-                : server
-                  ? [
-                      ...server.nextActions,
-                      // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
-                      ...(this.nodeServerLearningIncomplete(record)
-                        ? ['save-node-learning']
-                        : []),
-                    ]
-                  : record.cleanupError && !record.stopped
-                    ? ['stop']
-                    : availableActions
+  }
+
+  /**
+   * Names where a browser or test run stands, for the resource's `state`; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The end of the run first, then its preparation, then the word of its runtime or test.
+   * @example this.runStateOf(reading) // => 'ready'
+   */
+  private runStateOf({ record, runtime, terminalReason }: RunReading): string {
+    if (record.stopped) return 'stopped'
+    if (record.stopping) return 'stopping'
+    if (terminalReason) return 'failed'
+    // An entry-render pause is published before preparation ends (X14): the learner continues it, then the run reads ready.
+    if (!record.prepared && runtime?.status !== 'paused-server')
+      return 'preparing'
+    return runtime?.status ?? record.nodePhase ?? 'preparing'
+  }
+
+  /**
+   * Gives the resource's fields about the run's operations: the receipt of the last action, every operation's progress in data and in words, and what the run declared and did not get; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The fields; one the run has nothing for stays out.
+   * @example this.operationFieldsOf(reading).operations.length // => 2 for a run that declares two operations
+   */
+  private operationFieldsOf({
+    record,
+    runtime,
+    terminalReason,
+    canControl,
+  }: RunReading) {
+    const outcomeWord = terminalReason ? 'failed' : runtime?.status
     // The words of a version 3 run's progress, for the chat as for the status item (DES-5).
     const operationStatus = describeOperationStatus(
       runtime?.operations,
-      record.stopped ? 'stopped' : terminalReason ? 'failed' : runtime?.status,
+      record.stopped ? 'stopped' : outcomeWord,
       runtime?.operationFailure,
       projectPageLoadStatus(runtime),
     )
-    const confirmation = this.operationsConfirmationOf(record)
-    const runState = record.stopped
-      ? 'stopped'
-      : record.stopping
-        ? 'stopping'
-        : terminalReason
-          ? 'failed'
-          : // An entry-render pause is published before preparation ends (X14): the learner continues it, then the run reads ready.
-            !record.prepared && runtime?.status !== 'paused-server'
-            ? 'preparing'
-            : (runtime?.status ?? record.nodePhase ?? 'preparing')
-    // The words of an entry render under way, for the chat (task 3a).
-    const material = {
-      instanceId: this.instanceId,
-      runId: record.id,
-      studyId: `${this.instanceId}_${record.id}`,
-      runtimeRunId: runtime?.runId ?? record.nodeRun?.id,
-      profile: record.profile,
-      state: runState,
-      runtimeState: runtime?.status ?? record.nodePhase,
-      createdAt: new Date(record.createdAt).toISOString(),
-      deadlineAt: new Date(record.deadlineAt).toISOString(),
-      // The setup deadline moves by the time a preparation pause was held (Cycle 0086), as the runtime's own budget does.
-      preparationDeadlineAt:
-        record.profile === REPOSITORY_BROWSER_PROFILE
-          ? new Date(
-              record.createdAt +
-                REPOSITORY_SETUP_TIMEOUT_MS +
-                (runtime?.preparationHeldMs ?? 0),
-            ).toISOString()
-          : undefined,
-      activeTimeoutMs: ACTIVE_TIMEOUT_MS,
-      nextActions,
-      ...this.explanationDueOf(record, nextActions),
-      participants,
+    return {
       operation: record.action?.receipt,
       // A version 3 run lists each declared operation's progress; the other runs list the receipts of their actions.
       operations:
@@ -6279,16 +6395,21 @@ export class StudyService {
       ...(operationStatus ? { operationStatus } : {}),
       ...this.recordedStopsOf(record, runtime),
       // What the run declared and did not get (API 1.68): the run went on, and its outcome is at most partial.
-      ...(runtime?.stopsNotReached
-        ? { stopsNotReached: runtime.stopsNotReached }
-        : {}),
-      ...(runtime?.unmetDeclarations
-        ? { unmetDeclarations: runtime.unmetDeclarations }
-        : {}),
+      ...presentFieldsOf(runtime, 'stopsNotReached', 'unmetDeclarations'),
       // The next operation was refused before anything reached the page, and the run takes it again with another selector.
-      ...(runtime?.operationRefused && canControl
-        ? { operationRefused: runtime.operationRefused }
-        : {}),
+      ...(canControl ? presentFieldsOf(runtime, 'operationRefused') : {}),
+    }
+  }
+
+  /**
+   * Gives the resource's fields about what the run waits for: a server render, a library's build, and the learner's confirmation of its operations; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The fields; one the run has nothing for stays out.
+   * @example this.waitingFieldsOf(reading).message // => 'Building @demo/lib for the Example…'
+   */
+  private waitingFieldsOf({ record, runtime }: RunReading) {
+    const confirmation = this.operationsConfirmationOf(record)
+    return {
       // A server render in progress says what it waits for, and that its first execution was not observed.
       ...(runtime?.renderMessage ? { message: runtime.renderMessage } : {}),
       ...(runtime?.libraryPhase === 'building' && runtime.library
@@ -6305,392 +6426,393 @@ export class StudyService {
               : {}),
           }
         : {}),
-      // A version 3 run says which profile it used (the saved session or a fresh one), whether it kept the app's data, and the saved-session status it read at its start; the other runs have none of these.
-      ...(runtime?.session
-        ? {
-            session: runtime.session,
-            ...(runtime.appState ? { appState: runtime.appState } : {}),
-            ...(runtime.savedSessionSkipped
-              ? { savedSessionSkipped: runtime.savedSessionSkipped }
-              : {}),
-            ...(runtime.savedSession
-              ? { savedSession: runtime.savedSession }
-              : {}),
-          }
+    }
+  }
+
+  /**
+   * Gives a test run's `nodeTest` block; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns Its stops, result and history; `undefined` for a run of another profile.
+   * @example this.nodeTestBlockOf(reading)?.testResult // => 'passed'
+   */
+  private nodeTestBlockOf({ record, nodeOutcome, holdsHistory }: RunReading) {
+    if (record.profile !== NODE_TEST_PROFILE) return undefined
+    const { nodeResult, nodeRun } = record
+    return {
+      configurationHash: record.nodePrepared?.configurationHash,
+      stops: (record.nodeStops ?? []).map((stop) => {
+        const uri = this.uri(record.id, `node-stops/${stop.index}`)
+        return {
+          index: stop.index,
+          participant: 'server',
+          snapshotUri: uri,
+          sourceUri: `${uri}/source/typescript`,
+          path: stop.source.path,
+          hash: stop.source.hash,
+          line: stop.frame.line,
+          column: stop.frame.column,
+          ...testStopNotesOf(stop),
+        }
+      }),
+      // The same name as a browser run's: the declared stops the run went on without, each with why.
+      ...(nodeRun?.stopsNotReached?.length
+        ? { stopsNotReached: [...nodeRun.stopsNotReached] }
         : {}),
-      observed: runtime?.observed,
-      links: runtime?.links,
-      nodeTest:
-        record.profile === NODE_TEST_PROFILE
-          ? {
-              configurationHash: record.nodePrepared?.configurationHash,
-              stops: (record.nodeStops ?? []).map((stop) => {
-                const uri = this.uri(record.id, `node-stops/${stop.index}`)
-                return {
-                  index: stop.index,
-                  participant: 'server',
-                  snapshotUri: uri,
-                  sourceUri: `${uri}/source/typescript`,
-                  path: stop.source.path,
-                  hash: stop.source.hash,
-                  line: stop.frame.line,
-                  column: stop.frame.column,
-                  ...testStopNotesOf(stop),
-                }
-              }),
-              // The same name as a browser run's: the declared stops the run went on without, each with why.
-              ...(record.nodeRun?.stopsNotReached?.length
-                ? { stopsNotReached: [...record.nodeRun.stopsNotReached] }
-                : {}),
-              result: record.nodeResult && {
-                exitCode: record.nodeResult.exitCode,
-                signal: record.nodeResult.signal,
-                output: record.nodeResult.output,
-              },
-              testResult: nodeTestResultKind(record.nodeResult),
-              ...this.projectNodeTestHistory(
-                record,
-                holdsHistory,
-                nodeOutcome?.replayAvailable ?? false,
-              ),
-            }
-          : undefined,
-      // Dispatch and ACK change recoverable evidence even while the runtime remains in the same acting state.
-      operationProgress:
-        runtime?.profile === REPOSITORY_BROWSER_PROFILE && runtime.operation
-          ? {
-              ...runtime.operation,
-              continuedPause: runtime.operation.continuedPause && {
-                ...runtime.operation.continuedPause,
-              },
-            }
-          : undefined,
-      applicationOrigin: runtime?.applicationOrigin,
-      applicationPortSource: runtime?.applicationPortSource,
-      ...(runtime?.startNotes ? { startNotes: runtime.startNotes } : {}),
-      ...(runtime?.conditionNotes
-        ? { conditionNotes: runtime.conditionNotes }
-        : {}),
-      ...reverseProxyFieldsOf(runtime, runState === 'preparing'),
-      viteVersion: runtime?.viteVersion,
-      expoVersion: runtime?.expoVersion,
-      // A Vite library run states the library facts (API 1.34) and, while it waits or builds, its phase.
-      ...(runtime?.library ? { library: runtime.library } : {}),
-      ...(runtime?.libraryPhase ? { libraryPhase: runtime.libraryPhase } : {}),
-      nextRoute: runtime?.nextRoute,
-      // A Pages run that declares a server stop names its Next version and what became of its hits, and every run that sent Codebook's readiness request records it.
-      ...(runtime?.nextVersion ? { nextVersion: runtime.nextVersion } : {}),
-      ...(runtime?.attributionSummary
-        ? { attributionSummary: runtime.attributionSummary }
-        : {}),
-      ...(runtime?.readinessRequest
-        ? { readinessRequest: runtime.readinessRequest }
-        : {}),
-      // The run's own API block (port, pid, steps, and the masked output tail only after a failure), which the view already sanitized.
-      ...(runtime?.apiServer ? { apiServer: runtime.apiServer } : {}),
+      result: nodeResult && {
+        exitCode: nodeResult.exitCode,
+        signal: nodeResult.signal,
+        output: nodeResult.output,
+      },
+      testResult: nodeTestResultKind(nodeResult),
+      ...this.projectNodeTestHistory(
+        record,
+        holdsHistory,
+        nodeOutcome?.replayAvailable ?? false,
+      ),
+    }
+  }
+
+  /**
+   * Gives the resource's fields about what a run accepted: its manifest, the hash of its declaration and its learning item; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The fields, each `undefined` until the run has it.
+   * @example this.manifestFieldsOf(reading).manifestUri // => undefined while the run prepares
+   */
+  private manifestFieldsOf({ record, runtime }: RunReading) {
+    const nodeHash = record.nodePrepared?.configurationHash
+    const definition =
+      record.profile === REPOSITORY_BROWSER_PROFILE
+        ? record.definition
+        : undefined
+    return {
       manifestUri:
         runtime?.manifest || record.nodePrepared
           ? this.uri(record.id, 'manifest')
           : undefined,
-      manifestHash:
-        runtime?.manifest?.hash ?? record.nodePrepared?.configurationHash,
+      manifestHash: runtime?.manifest?.hash ?? nodeHash,
       configurationHash:
-        record.profile === REPOSITORY_BROWSER_PROFILE
-          ? record.definition &&
-            this.canonicalConfigurationHash(record, record.definition)
+        definition && this.canonicalConfigurationHash(record, definition),
+      itemId: definition?.descriptor.itemId,
+    }
+  }
+
+  /**
+   * Lists the committed stops of a browser run for the resource's `observations`; read by {@link StudyService.state}.
+   * @param record - The run.
+   * @param runtime - Its runtime's view, when it has one.
+   * @returns For each stop what was paused where, and the addresses of its values, source and image.
+   * @example this.observationsOf(record, undefined) // => []
+   */
+  private observationsOf(
+    record: StudyRecord,
+    runtime: RuntimeView | undefined,
+  ) {
+    if (!runtime) return []
+    return runtime.snapshots.map((snapshot) => {
+      const snapshotUri = this.uri(
+        record.id,
+        `snapshots/${encodeURIComponent(snapshot.id)}`,
+      )
+      const dataFunction = runtime.dataFunctions?.[snapshot.id]
+      const capture = runtime.snapshotCaptures?.[snapshot.id]
+      return {
+        id: snapshot.id,
+        itemId: snapshot.itemId,
+        actionId: snapshot.actionId,
+        participant: snapshot.participant,
+        capturePhase: snapshot.capturePhase,
+        // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
+        ...pauseLabelOf(snapshot),
+        // Only at a pause of a text typed key by key: how much of it the page had received.
+        ...typedSoFarOf(snapshot, record.definition),
+        // A live field of a Pages pause only (never saved in a study): the data function the pause is inside.
+        ...(dataFunction ? { dataFunction } : {}),
+        // Present only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
+        place: this.boundPlace(record, snapshot, false)?.place,
+        snapshotUri,
+        inspectionUri: `${snapshotUri}/inspection`,
+        imageWithheldReason: capture?.withheldReason,
+        imageUri:
+          capture?.status === 'captured' ? `${snapshotUri}/image` : undefined,
+        sourceUri: `${snapshotUri}/source/typescript`,
+      }
+    })
+  }
+
+  /** Lists the images a browser run asked for, by phase, for the resource's `captures`; read by {@link StudyService.state}. @example this.captureEntriesOf(record, undefined) // => [] */
+  private captureEntriesOf(
+    record: StudyRecord,
+    runtime: RuntimeView | undefined,
+  ) {
+    return Object.entries(runtime?.captures ?? {}).map(([phase, capture]) => ({
+      phase,
+      status: capture.status,
+      withheldReason: capture.withheldReason,
+      error: capture.error,
+      uri:
+        capture.status === 'captured'
+          ? this.uri(record.id, `images/${phase}`)
           : undefined,
-      itemId:
-        record.profile === REPOSITORY_BROWSER_PROFILE
-          ? record.definition?.descriptor.itemId
-          : undefined,
-      observations:
-        runtime?.snapshots.map((snapshot) => ({
-          id: snapshot.id,
-          itemId: snapshot.itemId,
-          actionId: snapshot.actionId,
-          participant: snapshot.participant,
-          capturePhase: snapshot.capturePhase,
-          // Only the labels the snapshot carries (a server-render pause's labels; `pageRequests` at a pause of a run with operations; `pageDrawn: false` at a server stop the browser had drawn nothing for); a pause without them gains no key.
-          ...pauseLabelOf(snapshot),
-          // Only at a pause of a text typed key by key: how much of it the page had received.
-          ...typedSoFarOf(snapshot, record.definition),
-          // A live field of a Pages pause only (never saved in a study): the data function the pause is inside.
-          ...(runtime.dataFunctions?.[snapshot.id]
-            ? { dataFunction: runtime.dataFunctions[snapshot.id] }
-            : {}),
-          // Present only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
-          place: this.boundPlace(record, snapshot, false)?.place,
-          snapshotUri: this.uri(
-            record.id,
-            `snapshots/${encodeURIComponent(snapshot.id)}`,
-          ),
-          inspectionUri: this.uri(
-            record.id,
-            `snapshots/${encodeURIComponent(snapshot.id)}/inspection`,
-          ),
-          imageWithheldReason:
-            runtime.snapshotCaptures?.[snapshot.id]?.withheldReason,
-          imageUri:
-            runtime.snapshotCaptures?.[snapshot.id]?.status === 'captured'
-              ? this.uri(
-                  record.id,
-                  `snapshots/${encodeURIComponent(snapshot.id)}/image`,
-                )
-              : undefined,
-          sourceUri: this.uri(
-            record.id,
-            `snapshots/${encodeURIComponent(snapshot.id)}/source/typescript`,
-          ),
-        })) ?? [],
-      runtimeOutcome,
+    }))
+  }
+
+  /**
+   * Gives the error of a browser or test run for the resource; read by {@link StudyService.state}. A failure inside the runtime has no tool error of its own; its text becomes the cause an agent can quote.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The run's own error, else the error of its runtime's failure; `undefined` for a run without either.
+   * @example this.runErrorOf(reading)?.code // => 'VITE_PAGE_RELOADED'
+   */
+  private runErrorOf({ record, runtime, runtimeFailure }: RunReading) {
+    if (record.error) return record.error.describe()
+    if (!runtimeFailure) return undefined
+    return withSetupDeadlineSideEffects(
+      this.runtimeFailureError(
+        runtimeFailure,
+        runtime?.operationFailure,
+        this.uri(record.id),
+        {
+          runId: record.id,
+          session: runtime?.session,
+          savedSession: runtime?.savedSession,
+        },
+        runtime?.apiServer?.outputTail,
+      ),
+      runtime,
+    ).describe()
+  }
+
+  /**
+   * Gives the reference with which a learning summary's last step cites the run's result; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The reference for a released browser run whose result was seen and has a picture; `undefined` for any other run.
+   * @example this.terminalReferenceOf(reading)?.kind // => 'terminal'
+   */
+  private terminalReferenceOf({ record, runtime }: RunReading) {
+    if (!record.stopped || !record.definition || !runtime) return undefined
+    const after = runtime.captures.after
+    const captureHash =
+      after?.status === 'captured' ? after.renderer?.hash : undefined
+    if (!captureHash || !hasReferableResult(runtime)) return undefined
+    return {
+      kind: 'terminal' as const,
+      configurationHash: this.canonicalConfigurationHash(
+        record,
+        record.definition,
+      ),
+      captureHash,
+    }
+  }
+
+  /** Hides the hash of a result's picture that holds what the learner typed in secret, only in the returned state, so that `materialSignature` stays the same when a secret becomes known later. Called by {@link StudyService.state}. @example this.shownTerminalReference(undefined) // => undefined */
+  private shownTerminalReference(
+    reference: ReturnType<StudyService['terminalReferenceOf']>,
+  ) {
+    if (!reference) return undefined
+    const { kind, configurationHash, captureHash } = reference
+    return maskLearnerSecretText(captureHash, this.learnerSecretsOfRuns()) ===
+      captureHash
+      ? reference
+      : { kind, configurationHash, captureHashRedacted: true as const }
+  }
+
+  /** Gives the time by which a browser run has to be prepared: the time a preparation pause was held moves it (Cycle 0086), as it moves the runtime's own budget. Read by {@link StudyService.state}. @example this.preparationDeadlineMs(reading) // => record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS while nothing was held */
+  private preparationDeadlineMs({ record, runtime }: RunReading): number {
+    return (
+      record.createdAt +
+      REPOSITORY_SETUP_TIMEOUT_MS +
+      (runtime?.preparationHeldMs ?? 0)
+    )
+  }
+
+  /**
+   * Tells the chat how long a browser run may still prepare, by Codebook's own clock; read by {@link StudyService.state}. A fresh clock reading guides preparation polling without changing durable evidence identity, so it is no part of the material.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @param isPreparing - Whether the resource reads `preparing`.
+   * @returns When the state was read and the time left; neither for a run that does not prepare, or of another profile.
+   * @example this.preparationClock(reading, false) // => { observedAt: undefined, preparationRemainingMs: undefined }
+   */
+  private preparationClock(
+    reading: RunReading,
+    isPreparing: boolean,
+  ): {
+    observedAt: string | undefined
+    preparationRemainingMs: number | undefined
+  } {
+    if (reading.record.profile !== REPOSITORY_BROWSER_PROFILE || !isPreparing)
+      return { observedAt: undefined, preparationRemainingMs: undefined }
+    const observedAtMs = this.now()
+    return {
+      observedAt: new Date(observedAtMs).toISOString(),
+      preparationRemainingMs: Math.max(
+        0,
+        this.preparationDeadlineMs(reading) - observedAtMs,
+      ),
+    }
+  }
+
+  /**
+   * Gives the resource's `participants`: every place the run's code runs in, by the debugger session that pauses it; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @param own - The participant a run the service drives through its view gives itself ({@link StudyService.ownedRunParts}).
+   * @returns `browser` for every run, `server` for one with a server, a test or a program, `extension` for an extension run.
+   * @example this.participantsOf(reading, {}).browser.phase // => 'paused'
+   */
+  private participantsOf(
+    reading: RunReading,
+    own: NonNullable<ReturnType<StudyService['ownedRunParts']>>['participants'],
+  ) {
+    const testParticipant = this.testRunParticipant(reading)
+    return {
+      ...(reading.runtime?.participants.server
+        ? { server: this.browserRunParticipant(reading, 'server') }
+        : {}),
+      ...(testParticipant ? { server: testParticipant } : {}),
+      ...('server' in own ? { server: own.server } : {}),
+      ...('extension' in own ? { extension: own.extension } : {}),
+      browser: this.browserRunParticipant(reading, 'browser'),
+    }
+  }
+
+  /**
+   * Gives the resource's fields about how the run stands or ended: its outcomes, its error and what it still holds; read by {@link StudyService.state}.
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @returns The fields.
+   * @example this.endFieldsOf(reading).cleaned // => true once the run was released
+   */
+  private endFieldsOf(reading: RunReading) {
+    const { record, runtime } = reading
+    return {
+      runtimeOutcome: reading.runtimeOutcome,
       captureOutcome: runtime?.captureOutcome,
       withheldImages: runtime?.withheldImages,
-      finalOutcome,
-      terminalReason,
-      // A failure inside the runtime has no tool error of its own; its text becomes the cause an agent can quote.
-      error:
-        record.error?.describe() ??
-        (runtimeFailure
-          ? withSetupDeadlineSideEffects(
-              this.runtimeFailureError(
-                runtimeFailure,
-                runtime?.operationFailure,
-                this.uri(record.id),
-                {
-                  runId: record.id,
-                  session: runtime?.session,
-                  savedSession: runtime?.savedSession,
-                },
-                runtime?.apiServer?.outputTail,
-              ),
-              runtime,
-            ).describe()
-          : undefined),
+      finalOutcome: reading.finalOutcome,
+      terminalReason: reading.terminalReason,
+      error: this.runErrorOf(reading),
       cleanupError: record.cleanupError?.describe(),
       cleaned: record.stopped,
-      resourcesReleased: runtime?.resourcesReleased ?? record.stopped,
-      // Present only when the run's own browser profile folder could not be removed; the run is released all the same.
-      browserProfileLeft: runtime?.browserProfileLeft && {
-        ...runtime.browserProfileLeft,
-        advice: BROWSER_PROFILE_LEFT_ADVICE,
-      },
-      activeSessionIds: runtime?.activeSessionIds ?? [],
-      captures: Object.entries(runtime?.captures ?? {}).map(
-        ([phase, capture]) => ({
-          phase,
-          status: capture.status,
-          withheldReason: capture.withheldReason,
-          error: capture.error,
-          uri:
-            capture.status === 'captured'
-              ? this.uri(record.id, `images/${phase}`)
-              : undefined,
-        }),
-      ),
-      terminalReference:
-        record.stopped &&
-        runtime !== undefined &&
-        hasReferableResult(runtime) &&
-        runtime.captures.after?.status === 'captured' &&
-        runtime.captures.after.renderer?.hash &&
-        record.definition
-          ? {
-              kind: 'terminal' as const,
-              configurationHash: this.canonicalConfigurationHash(
-                record,
-                record.definition,
-              ),
-              captureHash: runtime.captures.after.renderer.hash,
-            }
+      ...releaseFieldsOf(runtime, record.stopped),
+    }
+  }
+
+  /**
+   * Gives what became of a run's study: its checkpoint, its recording and what both show; read by {@link StudyService.state}. A test run's outcomes come from its run and history facts instead ({@link StudyService.projectNodeOutcome}).
+   * @param reading - The run as it was read ({@link StudyService.readRun}).
+   * @param material - What the resource says of the run itself.
+   * @param materialSignature - The signature of that material.
+   * @returns The resource's fields.
+   * @example this.savedFieldsOf(reading, material, signature).studyOutcome // => 'pending' until the checkpoint is saved
+   */
+  private savedFieldsOf(
+    { record, nodeOutcome }: RunReading,
+    material: {
+      finalOutcome: Parameters<typeof studyOutcomeOf>[0]
+      resourcesReleased: boolean
+    },
+    materialSignature: string,
+  ) {
+    const historyOutcome = historyOutcomeOf(record, materialSignature)
+    const studyOutcome =
+      nodeOutcome?.studyOutcome ??
+      studyOutcomeOf(
+        material.finalOutcome,
+        record.stopped || material.resourcesReleased,
+        historyOutcome.status,
+      )
+    const recording = nodeOutcome
+      ? this.nodeRecording(record, nodeOutcome.recordingStatus)
+      : browserRecordingOf(record, materialSignature)
+    return {
+      historyOutcome,
+      studyOutcome,
+      recording,
+      recordedStudyOutcome:
+        nodeOutcome?.recordedStudyOutcome ??
+        recordedStudyOutcomeOf(studyOutcome, recording),
+    }
+  }
+
+  /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
+  state(record: StudyRecord) {
+    const reading = this.readRun(record)
+    const { runtime } = reading
+    const owned = this.ownedRunParts(record, reading.canControl)
+    const participants = this.participantsOf(reading, owned?.participants ?? {})
+    const ownMaterial: AnyFieldOf<NonNullable<typeof owned>['material']> =
+      owned?.material ?? {}
+    const owedSummary = this.owedLearningSummary(reading)
+    const nextActions =
+      owned?.nextActions ??
+      this.nextActionsOf(
+        reading,
+        {
+          server: Boolean(participants.server?.resumable),
+          browser: participants.browser.resumable,
+        },
+        owedSummary,
+      )
+    const runState = this.runStateOf(reading)
+    const terminalReference = this.terminalReferenceOf(reading)
+    const material = {
+      instanceId: this.instanceId,
+      runId: record.id,
+      studyId: `${this.instanceId}_${record.id}`,
+      runtimeRunId: runtime?.runId ?? record.nodeRun?.id,
+      profile: record.profile,
+      state: runState,
+      runtimeState: runtime?.status ?? record.nodePhase,
+      createdAt: new Date(record.createdAt).toISOString(),
+      deadlineAt: new Date(record.deadlineAt).toISOString(),
+      preparationDeadlineAt:
+        record.profile === REPOSITORY_BROWSER_PROFILE
+          ? new Date(this.preparationDeadlineMs(reading)).toISOString()
           : undefined,
+      activeTimeoutMs: ACTIVE_TIMEOUT_MS,
+      nextActions,
+      ...this.explanationDueOf(record, nextActions),
+      participants,
+      ...this.operationFieldsOf(reading),
+      ...this.waitingFieldsOf(reading),
+      ...sessionFieldsOf(runtime),
+      observed: runtime?.observed,
+      links: runtime?.links,
+      nodeTest: this.nodeTestBlockOf(reading),
+      ...applicationFieldsOf(runtime, runState === 'preparing'),
+      ...this.manifestFieldsOf(reading),
+      observations: this.observationsOf(record, runtime),
+      ...this.endFieldsOf(reading),
+      captures: this.captureEntriesOf(record, runtime),
+      terminalReference,
       explanations: [...record.explanations.values()].map((value) =>
         this.uri(record.id, `explanations/${value.id}`),
       ),
       eventsUri: this.uri(record.id, 'events/0'),
       runUri: this.uri(record.id),
-      ...(server && isNodeServerRecord(record)
-        ? this.nodeServerMaterial(record, server)
-        : {}),
-      ...(script && isNodeScriptRecord(record)
-        ? this.nodeScriptMaterial(record, script)
-        : {}),
-      ...(rust && isRustTestRecord(record)
-        ? this.rustTestMaterial(record, rust)
-        : {}),
-      ...(rustBin && isRustBinRecord(record)
-        ? this.rustBinMaterial(record, rustBin)
-        : {}),
-      ...(swiftTest && isSwiftTestRecord(record)
-        ? this.swiftTestMaterial(record, swiftTest)
-        : {}),
-      ...(bashScript && isBashScriptRecord(record)
-        ? this.bashScriptMaterial(record, bashScript)
-        : {}),
-      ...(extension && isChromeExtensionRecord(record)
-        ? this.chromeExtensionMaterial(record, extension)
-        : {}),
+      ...ownMaterial,
     }
     // Receipt fields are excluded from the signature to avoid a save/report/save feedback loop.
     const materialSignature = sha256(JSON.stringify(material))
-    const receipt = record.historyReceipt,
-      latest = receipt?.signature === materialSignature
-    // A refused or removed run keeps its receipts in memory; none of them may read as saved history.
-    const historyExcluded =
-        historyExclusionState(record.historyExcluded) !== 'kept',
-      exclusionReason = historyExclusionReason(record.historyExcluded)
-    // A receipt for older material is still pending; only the latest one says saved or failed.
-    const receiptStatus =
-        receipt && latest ? receipt.status : ('pending' as const),
-      receiptReason = latest ? receipt?.reason : undefined
-    const historyOutcome = {
-      status:
-        historyExcluded || !receipt ? ('unavailable' as const) : receiptStatus,
-      materialSignature,
-      checkpointRevision: receipt?.revision,
-      savedSignature:
-        !historyExcluded && latest && receipt?.status === 'saved'
-          ? receipt.signature
-          : undefined,
-      reason: historyExcluded ? exclusionReason : receiptReason,
-    }
-    const terminal = record.stopped || material.resourcesReleased
-    const studyOutcome =
-      nodeOutcome?.studyOutcome ??
-      (material.finalOutcome === 'not-demonstrated'
-        ? 'not-demonstrated'
-        : material.finalOutcome === 'partial'
-          ? 'partial'
-          : material.finalOutcome !== 'demonstrated' || !terminal
-            ? 'pending'
-            : historyOutcome.status === 'saved'
-              ? 'demonstrated'
-              : historyOutcome.status === 'pending'
-                ? 'pending'
-                : 'partial')
-    const recordingReceipt = historyExcluded
-      ? undefined
-      : record.recordingReceipt
-    const recordingCurrent =
-      recordingReceipt?.signature === materialSignature &&
-      recordingReceipt?.historyRevision === receipt?.revision
-    const capture = record.recording?.state()
-    // The recording a removed study had went to the system Trash with it.
-    const recordingRemoved =
-      isStudyRemovalExclusion(record.historyExcluded) &&
-      record.recording !== undefined
-    const recording = nodeOutcome
-      ? this.nodeRecording(record, nodeOutcome.recordingStatus)
-      : {
-          capture,
-          status:
-            record.recordingFailure || recordingRemoved
-              ? ('failed' as const)
-              : record.recordingSeal
-                ? record.recordingSeal.status === 'complete'
-                  ? ('finalized' as const)
-                  : ('partial' as const)
-                : capture?.status === 'partial'
-                  ? ('partial' as const)
-                  : record.recording
-                    ? ('recording' as const)
-                    : ('unavailable' as const),
-          reason: recordingRemoved
-            ? exclusionReason
-            : (record.recordingFailure ??
-              record.recordingSeal?.reason ??
-              capture?.reason),
-          endMs: record.recordingSeal?.endMs,
-          contextStatus: recordingCurrent
-            ? recordingReceipt.status
-            : recordingReceipt
-              ? ('pending' as const)
-              : ('unavailable' as const),
-          contextHash:
-            recordingCurrent && recordingReceipt?.status === 'saved'
-              ? recordingReceipt.contextHash
-              : undefined,
-          studyHash:
-            recordingCurrent && recordingReceipt?.status === 'saved'
-              ? recordingReceipt.studyHash
-              : undefined,
-          contextReason: historyExcluded
-            ? exclusionReason
-            : recordingCurrent
-              ? recordingReceipt?.reason
-              : undefined,
-        }
-    const recordedStudyOutcome =
-      nodeOutcome?.recordedStudyOutcome ??
-      (studyOutcome === 'not-demonstrated'
-        ? 'not-demonstrated'
-        : studyOutcome === 'partial'
-          ? 'partial'
-          : studyOutcome !== 'demonstrated'
-            ? 'pending'
-            : recording.status === 'finalized' &&
-                recording.contextStatus === 'saved'
-              ? 'demonstrated'
-              : recording.status === 'recording' ||
-                  recording.contextStatus === 'pending'
-                ? 'pending'
-                : 'partial')
-    // A fresh clock reading guides preparation polling without changing durable evidence identity.
-    const observedAtMs =
-      record.profile === REPOSITORY_BROWSER_PROFILE &&
-      material.state === 'preparing'
-        ? this.now()
-        : undefined
-    const preparationRemainingMs =
-      observedAtMs === undefined
-        ? undefined
-        : Math.max(
-            0,
-            record.createdAt +
-              REPOSITORY_SETUP_TIMEOUT_MS +
-              (runtime?.preparationHeldMs ?? 0) -
-              observedAtMs,
-          )
-    const projectedTerminalReference =
-      material.terminalReference &&
-      maskLearnerSecretText(
-        material.terminalReference.captureHash,
-        this.learnerSecretsOfRuns(),
-      ) !== material.terminalReference.captureHash
-        ? {
-            kind: 'terminal' as const,
-            configurationHash: material.terminalReference.configurationHash,
-            captureHashRedacted: true as const,
-          }
-        : material.terminalReference
+    const saved = this.savedFieldsOf(reading, material, materialSignature)
     return {
       ...material,
       ...this.openQuestionOf(record, material),
-      // Project colliding terminal `captureHash` ONLY on the returned state view so `materialSignature` stays invariant across later secret registrations.
-      terminalReference: projectedTerminalReference,
+      terminalReference: this.shownTerminalReference(terminalReference),
       // Present while the run lacks a learning summary: the step to save one while explain still accepts a new key, the spent budget once it does not; gone once an explanation with a learning summary is saved.
       saveLearningSummary: learningSummaryAdvice(
-        lacksLearningSummary,
-        explanationBudgetSpent,
-        material.terminalReference !== undefined,
+        owedSummary.isMissing,
+        owedSummary.isBudgetSpent,
+        terminalReference !== undefined,
         [...record.explanationKeys.values()].some(
           (accepted) => accepted.isSavingLearningSummary,
         ),
-        stoppedEvidenceFailure,
+        owedSummary.evidenceFailure,
       ),
-      observedAt:
-        observedAtMs === undefined
-          ? undefined
-          : new Date(observedAtMs).toISOString(),
-      preparationRemainingMs,
+      ...this.preparationClock(reading, material.state === 'preparing'),
       materialSignature,
-      historyOutcome,
-      studyOutcome,
-      recording,
-      recordedStudyOutcome,
+      ...saved,
       ...this.replayOpeningOf(
         record,
-        historyOutcome.status,
-        recording.contextStatus,
+        saved.historyOutcome.status,
+        saved.recording.contextStatus,
       ),
     }
   }
@@ -7466,541 +7588,19 @@ export class StudyService {
       return this.prepareOwnedRun(record)
     try {
       // Reserve intent -> immutable article/all citations -> owned adapter -> input; retries never repeat these reads.
-      if (record.profile === REPOSITORY_BROWSER_PROFILE) {
-        this.environment.assertWorkspace?.()
-        if (!this.repository)
-          throw new StudyError(
-            'PREREQUISITE_MISSING',
-            'Repository source/book storage is unavailable in this editor.',
-          )
-        // The admission precedes every awaited read, so no reader checkpoint captures a run the library will refuse, and the learner keeps what they were reading beside the refusal.
-        await this.admitStudy(record)
-        await this.leaveSavedHistory(record)
-        if (this.stopping || record.stopping) return
-        record.definition = await prepareRepositoryStudy(
-          record.configuration,
-          this.repository,
-          {
-            signal: record.cancellation.signal,
-            deadlineAt: Math.min(
-              record.deadlineAt,
-              record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
-            ),
-          },
-          this.now,
-        )
-        this.environment.assertWorkspace?.()
-      } else {
-        await this.leaveSavedHistory(record)
-        this.environment.assertWorkspace?.()
-        if (!this.repository)
-          throw new StudyError(
-            'PREREQUISITE_MISSING',
-            'Repository source/book storage is unavailable in this editor.',
-          )
-        record.nodePrepared = await prepareNodeTestStudy(
-          record.configuration,
-          this.repository,
-          {
-            signal: record.cancellation.signal,
-            deadlineAt: Math.min(
-              record.deadlineAt,
-              record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
-            ),
-          },
-          this.now,
-        )
-        this.environment.assertWorkspace?.()
-      }
-      // A node-test start waits on its own adapter's prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest, or a bun-test start's Bun, which needs no external Node.
-      const selectedPrerequisites =
-        record.profile === NODE_TEST_PROFILE &&
-        this.environment.nodeTestStartPrerequisites
-          ? await this.environment.nodeTestStartPrerequisites(
-              record.nodePrepared?.configuration.adapter ?? 'vitest-node',
-            )
-          : await this.environment.prerequisites().then(
-              async (prerequisites) =>
-                // A nested Next app is judged by its own package, never by the root's readiness.
-                (await selectedNextPackageStartPrerequisites(
-                  prerequisites,
-                  record.profile,
-                  record.configuration,
-                  this.environment.workspace,
-                  record.cancellation.signal,
-                )) ??
-                // A nested Vite app is judged by its own folder the same way.
-                (await selectedVitePackageStartPrerequisites(
-                  prerequisites,
-                  record.profile,
-                  record.configuration,
-                  this.environment.workspace,
-                )) ??
-                // A root static page that declares an entry is judged by that entry, not by `index.html`.
-                (await rootStaticPageEntryStartPrerequisites(
-                  prerequisites,
-                  record.profile,
-                  record.configuration,
-                  this.environment.workspace,
-                )) ??
-                // A root app that declares how its dev server starts is judged with the declaration, by its run.
-                declaredDevServerStartPrerequisites(
-                  prerequisites,
-                  record.profile,
-                  record.configuration,
-                ) ??
-                // Shared Node/Chrome availability alone cannot authorize an unsupported selected profile.
-                repositoryBrowserStartPrerequisites(
-                  prerequisites,
-                  record.profile,
-                  record.configuration,
-                ) ??
-                prerequisites.profiles?.[record.profile] ??
-                prerequisites,
-            )
-      if (!selectedPrerequisites.ready)
-        throw new StudyError(
-          'PREREQUISITE_MISSING',
-          (isRootNextStart(record.profile, record.configuration)
-            ? await pointRootStartToPackages(
-                selectedPrerequisites.missing,
-                this.environment.workspace,
-              )
-            : selectedPrerequisites.missing
-          ).join('; '),
-        )
-      if (this.stopping || record.stopping) return
-      if (record.profile === NODE_TEST_PROFILE) {
-        if (
-          !record.nodePrepared ||
-          !this.environment.createNodeTestRun ||
-          !this.nodeHistoryStore
-        )
-          throw new StudyError(
-            'PREREQUISITE_MISSING',
-            'The owned Node test adapter or durable history store is unavailable.',
-          )
-        // Every deterministic check refuses before the history exists, so a refused run records nothing and holds no slot (EN1).
-        record.nodePrepared.execution =
-          await this.environment.checkNodeTestFiles?.(
-            record.nodePrepared.configuration,
-            record.nodePrepared.descriptor.sources,
-            {
-              signal: record.cancellation.signal,
-              deadlineAt: Math.min(
-                record.deadlineAt,
-                record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
-              ),
-              now: this.now,
-              // Before the history exists the run's events are its only journal: a root listing that may still run is named there, also when a stop ends the start. The run keeps its release, which its stop runs again.
-              onListingNotReleased: (_failure, retryRelease) => {
-                record.nodeEvents?.push({
-                  sequence: record.nodeEvents.length + 1,
-                  type: 'node-test.vitest-listing-not-released',
-                  detail: { omitted: true },
-                })
-                ;(record.unreleasedListings ??= []).push(retryRelease)
-              },
-            },
-          )
-        if (this.stopping || record.stopping) return
-        const studyId = `${this.instanceId}_${record.id}`
-        record.nodeHistoryWriter = await this.nodeHistoryStore
-          .start({
-            profile: NODE_TEST_PROFILE,
-            workspaceKey: this.nodeHistoryStore.workspaceKey,
-            studyId,
-            instanceId: this.instanceId,
-            runId: record.id,
-            createdAt: new Date(record.createdAt).toISOString(),
-            configurationHash: record.nodePrepared.configurationHash,
-            configuration: record.nodePrepared.configuration,
-            descriptor: record.nodePrepared.descriptor,
-            sourceBuild: this.environment.build,
-          })
-          .catch((error: unknown) => {
-            // A full storage is a typed refusal the learner can remedy, worded as the study library's is (D7, F93).
-            if (error instanceof SavedStudyStorageFullError) {
-              if (!record.stopping) record.refusedForCapacity = true
-              throw new StudyError(
-                'PREREQUISITE_MISSING',
-                fullLibraryMessage(
-                  'run',
-                  error.limit,
-                  this.removalAvailability,
-                ),
-              )
-            }
-            if (
-              !record.stopping &&
-              thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE
-            )
-              record.refusedForCapacity = true
-            throw error
-          })
-        record.nodeHistoryStatus = 'recording'
-        // Events journaled before the history began (a root listing that was not released) keep their numbers.
-        let sequence = record.nodeEvents?.length ?? 0,
-          retainedEventBytes = 0,
-          eventsTruncated = false
-        record.nodeRun = await this.environment.createNodeTestRun(
-          record.nodePrepared.configuration,
-          (type, detail) => {
-            const events = record.nodeEvents!
-            const input =
-              detail && typeof detail === 'object'
-                ? (detail as Record<string, unknown>)
-                : {}
-            // A Bun run's withdrawal of its stops goes into the history's journal at once, as a storage-only entry the run's events do not list (/gstack-ship pass 3).
-            if (type === 'node-test.stops-unattributed')
-              return this.journalNodeStopsUnattributed(record, input)
-            let historyWrite: Promise<void> | undefined
-            if (type === 'node-test.output' && record.nodeHistoryWriter) {
-              const output: NodeTestOutputEvent = {
-                sequence: Number(input.sequence),
-                elapsedMs: Number(input.elapsedMs),
-                channel: input.channel === 'stderr' ? 'stderr' : 'stdout',
-                text:
-                  typeof input.text === 'string'
-                    ? input.text.slice(0, 4_096)
-                    : '',
-              }
-              historyWrite = record.nodeHistoryWriter.appendOutput(output)
-            }
-            if (eventsTruncated) return historyWrite
-            // Native adapter events can contain host paths and process identities; publish only learning evidence.
-            const safe =
-              type === 'node-test.output'
-                ? {
-                    sequence: input.sequence,
-                    elapsedMs: input.elapsedMs,
-                    channel: input.channel,
-                    text:
-                      typeof input.text === 'string'
-                        ? input.text.slice(0, 4_096)
-                        : '',
-                  }
-                : type === 'node-test.source-stopped'
-                  ? {
-                      index: input.index,
-                      path: input.path,
-                      line: input.line,
-                      column: input.column,
-                      variableNames: Array.isArray(input.variableNames)
-                        ? input.variableNames.slice(0, 64)
-                        : [],
-                      // Only a stop that counts by its timing names it, with the sentence the chat tells the learner.
-                      ...testStopNotesOf(
-                        input.attribution === 'timing'
-                          ? { attribution: 'timing' }
-                          : {},
-                      ),
-                    }
-                  : type === 'node-test.result'
-                    ? {
-                        exitCode: input.exitCode,
-                        signal: input.signal,
-                        // A Bun run's failed verdict beside its exit code 0, so the events list never reads it as a pass.
-                        ...(input.reportStatus === 'failed'
-                          ? { reportStatus: 'failed' }
-                          : {}),
-                      }
-                    : type === 'node-test.debugger-error'
-                      ? {
-                          message:
-                            typeof input.message === 'string'
-                              ? input.message.slice(0, 1_024)
-                              : 'Debugger error.',
-                        }
-                      : type === 'node-test.dap-stopped'
-                        ? {
-                            reason:
-                              typeof input.reason === 'string'
-                                ? input.reason.slice(0, 128)
-                                : 'stopped',
-                          }
-                        : type === 'node-test.output-surface-ready'
-                          ? { ready: true }
-                          : type === 'node-test.output-surface-closed'
-                            ? { closed: true }
-                            : type === 'node-test.started'
-                              ? {
-                                  started: true,
-                                  // Root-relative, as the manifest names them: no host path leaves the journal.
-                                  vitestRoot:
-                                    typeof input.vitestRoot === 'string'
-                                      ? input.vitestRoot
-                                      : undefined,
-                                  rootClaim:
-                                    typeof input.rootClaim === 'string'
-                                      ? input.rootClaim
-                                      : undefined,
-                                }
-                              : type === 'node-test.closed'
-                                ? { closed: true }
-                                : type === 'node-test.session-started'
-                                  ? { attached: true }
-                                  : type === 'node-test.session-terminated'
-                                    ? { terminated: true }
-                                    : type === 'node-test.worker-verified'
-                                      ? { verified: true }
-                                      : type === 'node-test.breakpoint-ack'
-                                        ? {
-                                            status:
-                                              input.status === 'bound'
-                                                ? 'bound'
-                                                : 'pending',
-                                            elapsedMs: input.elapsedMs,
-                                          }
-                                        : type === 'node-test.entry-continued'
-                                          ? { elapsedMs: input.elapsedMs }
-                                          : type === 'node-test.frame-checked'
-                                            ? {
-                                                index: input.index,
-                                                requestedLine:
-                                                  input.requestedLine,
-                                                requestedColumn:
-                                                  input.requestedColumn,
-                                                observedLine: Number.isInteger(
-                                                  input.observedLine,
-                                                )
-                                                  ? input.observedLine
-                                                  : null,
-                                                observedColumn:
-                                                  Number.isInteger(
-                                                    input.observedColumn,
-                                                  )
-                                                    ? input.observedColumn
-                                                    : null,
-                                                sameSource:
-                                                  input.sameSource === true,
-                                                exact: input.exact === true,
-                                                elapsedMs: input.elapsedMs,
-                                              }
-                                            : type ===
-                                                'node-test.snapshot-started'
-                                              ? {
-                                                  index: input.index,
-                                                  elapsedMs: input.elapsedMs,
-                                                }
-                                              : type ===
-                                                  'node-test.pause-refreshed'
-                                                ? {
-                                                    line: input.line,
-                                                    column: input.column,
-                                                  }
-                                                : // A pause Codebook did not make holds the test until the learner continues it; the agent reads where.
-                                                  type ===
-                                                    'node-test.learner-paused'
-                                                  ? {
-                                                      index: input.index,
-                                                      path:
-                                                        typeof input.path ===
-                                                        'string'
-                                                          ? input.path.slice(
-                                                              0,
-                                                              512,
-                                                            )
-                                                          : null,
-                                                      line: Number.isInteger(
-                                                        input.line,
-                                                      )
-                                                        ? input.line
-                                                        : null,
-                                                      column: Number.isInteger(
-                                                        input.column,
-                                                      )
-                                                        ? input.column
-                                                        : null,
-                                                      reason:
-                                                        typeof input.reason ===
-                                                        'string'
-                                                          ? input.reason.slice(
-                                                              0,
-                                                              128,
-                                                            )
-                                                          : 'paused',
-                                                    }
-                                                  : // A Bun or Node-native pause at a declared stop outside the cited test: which stop, how many tests the runner had entered, whether Codebook resumed it or left it to the learner, and (on node-native) the execution phase.
-                                                    type ===
-                                                      'node-test.stop-outside-test'
-                                                    ? {
-                                                        index: input.index,
-                                                        testsEntered:
-                                                          integerField(
-                                                            input.testsEntered,
-                                                          ),
-                                                        resumed:
-                                                          input.resumed ===
-                                                          true,
-                                                        ...nodeNativeTestPhaseField(
-                                                          input.phase,
-                                                        ),
-                                                        ...reasonField(
-                                                          input.reason,
-                                                        ),
-                                                      }
-                                                    : // A Bun pause whose test window could not be read counts as before; the agent reads why.
-                                                      type ===
-                                                        'node-test.test-window-unconfirmed'
-                                                      ? {
-                                                          index: input.index,
-                                                          reason: boundedText(
-                                                            input.reason,
-                                                            BUN_TEST_WINDOW_REASON_LIMIT_CHARS,
-                                                          ),
-                                                        }
-                                                      : // A final Continue the debugger refused once the test process had ended, which the run took for an accepted one: the debugger's words, private roots replaced, and when they came.
-                                                        type ===
-                                                          'node-test.final-continue-refused'
-                                                        ? {
-                                                            reason: boundedText(
-                                                              typeof input.reason ===
-                                                                'string'
-                                                                ? this.sanitizedCause(
-                                                                    input.reason,
-                                                                  )
-                                                                : undefined,
-                                                              NODE_TEST_FINAL_CONTINUE_REASON_LIMIT_CHARS,
-                                                            ),
-                                                            elapsedMs:
-                                                              input.elapsedMs,
-                                                          }
-                                                        : timeLimitDetailOf(
-                                                            type,
-                                                            input,
-                                                          )
-            const serialized = JSON.stringify(safe)
-            const byteLength = Buffer.byteLength(serialized)
-            if (
-              events.length >= MAX_EVENTS ||
-              byteLength > EVENT_DETAIL_LIMIT_BYTES ||
-              byteLength > MAX_RETAINED_EVENT_BYTES - retainedEventBytes
-            ) {
-              eventsTruncated = true
-              if (events.length < MAX_EVENTS)
-                events.push({
-                  sequence: ++sequence,
-                  type: 'node-test.events-truncated',
-                  detail: { truncated: true },
-                })
-              return historyWrite
-            }
-            retainedEventBytes += byteLength
-            const bounded = safe
-            events.push({
-              sequence: ++sequence,
-              type: type.slice(0, EVENT_TYPE_LIMIT_CHARS),
-              detail: bounded,
-            })
-            return historyWrite
-          },
-          record.nodePrepared.descriptor.sources,
-          record.nodePrepared.execution,
-          // One snapshot of the private roots for this run, as for a server run: its launch hides them in the test's output before the events and the history hold it.
-          this.causeRoots,
-        )
-        if (this.stopping || record.stopping) return
-        const firstStop = await record.nodeRun.prepare()
-        await record.nodeHistoryWriter.appendStop(firstStop)
-        record.nodeStops!.push(firstStop)
-        record.nodePhase = 'paused'
-        record.prepared = true
-      } else {
-        const definition = record.definition
-        if (!definition)
-          throw new StudyError(
-            'RUNTIME_FAILED',
-            'Configured source binding is absent.',
-          )
-        if (this.stopping || record.stopping) return
-        record.runtime = await this.environment.createRuntime(
-          join(this.storageRoot, this.instanceId, record.id),
-          definition,
-          {
-            signal: record.cancellation.signal,
-            deadlineAt: record.deadlineAt,
-            preparationDeadlineAt:
-              record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
-            // A version 3 run names its operations by the service's run id in its log lines and failure fields.
-            runId: record.id,
-            outputLog: (line) => this.writeOutputLine(line),
-            // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
-            learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
-            registerLearnerSecrets: (values) =>
-              this.registerLearnerSecrets(values),
-            snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
-            withSecretWritePermit: (snapshot, work) =>
-              this.withSecretWritePermit(snapshot, work),
-          },
-        )
-        const acquired = record.runtime.view()
-        if (
-          acquired.profile !== record.profile ||
-          !sameAcceptedDefinition(acquired.definition, definition)
-        )
-          throw new StudyError(
-            'RUNTIME_FAILED',
-            'Acquired runtime changed the accepted repository definition.',
-          )
-        if (this.stopping || record.stopping) return
-        if (this.recordings) {
-          // Reserve capture before preparation can receive frames or expose action readiness.
-          try {
-            record.recording = await this.recordings.start(
-              {
-                workspaceKey: this.recordings.workspaceKey,
-                studyId: `${this.instanceId}_${record.id}`,
-                instanceId: this.instanceId,
-                runId: record.id,
-                runtimeId: record.runtime.id,
-                profile: record.profile,
-                sourceBuild: this.environment.build,
-              },
-              record.runtime.evidence.elapsedMs(),
-              // Versions 2 and 3 name a participant for every stop, so their recording is the cross-runtime one.
-              record.definition?.configuration.version === 1 ||
-                record.definition?.configuration.version === undefined
-                ? 2
-                : 3,
-            )
-          } catch (error) {
-            record.recordingFailure = `Recording unavailable before input: ${this.sanitizedCause(error)}`
-          }
-        }
-        if (this.stopping || record.stopping) return
-        await record.runtime.prepare()
-        record.prepared = true
-      }
+      await (record.profile === REPOSITORY_BROWSER_PROFILE
+        ? this.prepareBrowserRun(record)
+        : this.prepareTestRun(record))
     } catch (error) {
       // A failure before the admission answered is saved as an ordinary preparation failure only where the library has room for it.
       if (record.historyExcluded === 'awaiting-admission')
         record.historyExcluded = await this.exclusionAfterEarlyFailure(record)
-      // A stop cancelled this preparation: the run ends as stopped, with no error of its own and no refusal; a stop before the history began gives up its slot and keeps its start key (F97).
+      // A stop cancelled this preparation: the run ends as stopped, with no error of its own and no refusal.
       if (record.profile === NODE_TEST_PROFILE && record.stopping) {
-        record.refusedForCapacity = undefined
-        // An exclusion that already explains the run (a refusal at the admission) stays (F222).
-        if (
-          !record.nodeHistoryWriter &&
-          (record.historyExcluded === undefined ||
-            record.historyExcluded === 'awaiting-admission')
-        )
-          record.historyExcluded = 'stopped-before-history'
-        record.nodePhase = 'failed'
+        this.endCancelledTestPreparation(record)
         return
       }
-      // A test run refused before its history began recorded nothing: it gives up its slot and its start key (EN1).
-      if (record.profile === NODE_TEST_PROFILE && !record.nodeHistoryWriter)
-        record.historyExcluded = 'refused-at-preparation'
-      // A setup deadline after Codebook's readiness request also says what that request may have changed.
-      record.error = this.sanitizedError(
-        withSetupDeadlineSideEffects(
-          this.preparationError(record, error),
-          record.runtime?.view(),
-        ),
-      )
-      record.runtime?.fail(record.error.message)
-      if (record.nodePhase) record.nodePhase = 'failed'
+      this.failPreparation(record, error)
     }
     // Schedule cleanup after preparation settles to avoid awaiting this promise from itself.
     // A release that fails keeps its own error as cleanupError; the run's error stays the preparation's, with its cause (Cycle 0046 row 653).
@@ -8008,6 +7608,404 @@ export class StudyService {
       queueMicrotask(() => {
         void this.stopRecord(record).catch(() => undefined)
       })
+  }
+
+  /** Marks a test run whose preparation a stop cancelled; called by {@link StudyService.prepare}. A stop before the history began gives up the run's slot and keeps its start key (F97). @example this.endCancelledTestPreparation(record) // record.nodePhase === 'failed' */
+  private endCancelledTestPreparation(record: StudyRecord): void {
+    record.refusedForCapacity = undefined
+    // An exclusion that already explains the run (a refusal at the admission) stays (F222).
+    if (
+      !record.nodeHistoryWriter &&
+      (record.historyExcluded === undefined ||
+        record.historyExcluded === 'awaiting-admission')
+    )
+      record.historyExcluded = 'stopped-before-history'
+    record.nodePhase = 'failed'
+  }
+
+  /**
+   * Makes what a preparation threw the run's error; called by {@link StudyService.prepare}, which then stops the run.
+   * @param record - The run.
+   * @param error - What was thrown.
+   * @example this.failPreparation(record, new Error('CDP disconnected')) // record.error names the runtime's own first failure
+   */
+  private failPreparation(record: StudyRecord, error: unknown): void {
+    // A test run refused before its history began recorded nothing: it gives up its slot and its start key (EN1).
+    if (record.profile === NODE_TEST_PROFILE && !record.nodeHistoryWriter)
+      record.historyExcluded = 'refused-at-preparation'
+    // A setup deadline after Codebook's readiness request also says what that request may have changed.
+    record.error = this.sanitizedError(
+      withSetupDeadlineSideEffects(
+        this.preparationError(record, error),
+        record.runtime?.view(),
+      ),
+    )
+    record.runtime?.fail(record.error.message)
+    if (record.nodePhase) record.nodePhase = 'failed'
+  }
+
+  /** Gives the workspace's source and book storage, without which no run is bound to an article; called by the preparations of {@link StudyService.prepare}. @throws `PREREQUISITE_MISSING`. @example const repository = this.repositoryForRun() */
+  private repositoryForRun(): RepositoryBookStore {
+    if (!this.repository)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'Repository source/book storage is unavailable in this editor.',
+      )
+    return this.repository
+  }
+
+  /** Bounds the reads of a run's preparation: they end with the run's cancellation, and at its setup deadline. Called by the preparations of {@link StudyService.prepare}. @example await prepareRepositoryStudy(configuration, repository, this.preparationBound(record), this.now) */
+  private preparationBound(record: StudyRecord) {
+    return {
+      signal: record.cancellation.signal,
+      deadlineAt: Math.min(
+        record.deadlineAt,
+        record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
+      ),
+    }
+  }
+
+  /**
+   * Prepares a browser run: admits its study, binds its article, acquires its runtime, reserves its recording and brings the application up to its first input. Called by {@link StudyService.prepare}.
+   * A stop during any wait ends it before the next acquisition.
+   * @param record - The run.
+   * @throws Whatever refused or failed a step.
+   * @example await this.prepareBrowserRun(record) // record.prepared === true
+   */
+  private async prepareBrowserRun(record: BrowserStudyRecord): Promise<void> {
+    this.environment.assertWorkspace?.()
+    const repository = this.repositoryForRun()
+    // The admission precedes every awaited read, so no reader checkpoint captures a run the library will refuse, and the learner keeps what they were reading beside the refusal.
+    await this.admitStudy(record)
+    await this.leaveSavedHistory(record)
+    if (this.stopping || record.stopping) return
+    record.definition = await prepareRepositoryStudy(
+      record.configuration,
+      repository,
+      this.preparationBound(record),
+      this.now,
+    )
+    this.environment.assertWorkspace?.()
+    await this.assertReadyToStart(record)
+    if (this.stopping || record.stopping) return
+    const runtime = await this.acquireRuntime(record, record.definition)
+    if (this.stopping || record.stopping) return
+    // Reserve capture before preparation can receive frames or expose action readiness.
+    if (this.recordings)
+      await this.startRecording(record, this.recordings, runtime)
+    if (this.stopping || record.stopping) return
+    await runtime.prepare()
+    record.prepared = true
+  }
+
+  /**
+   * Refuses a start whose prerequisites are not met; called by the preparations of {@link StudyService.prepare} once the declaration is bound to its article.
+   * @param record - The run.
+   * @throws `PREREQUISITE_MISSING` naming everything that is missing; for a Next start at the root also the packages below it that hold an app.
+   * @example await this.assertReadyToStart(record)
+   */
+  private async assertReadyToStart(
+    record: BrowserStudyRecord | TestStudyRecord,
+  ): Promise<void> {
+    const { ready, missing } = await this.startPrerequisitesOf(record)
+    if (ready) return
+    const named = isRootNextStart(record.profile, record.configuration)
+      ? await pointRootStartToPackages(missing, this.environment.workspace)
+      : missing
+    throw new StudyError('PREREQUISITE_MISSING', named.join('; '))
+  }
+
+  /**
+   * Finds the prerequisites a start is judged by: those of the one package, page or adapter it names; called by {@link StudyService.assertReadyToStart}.
+   * @param record - The run.
+   * @returns The report of the first rule that fits the start.
+   * @example (await this.startPrerequisitesOf(record)).ready // => true
+   */
+  private async startPrerequisitesOf(
+    record: BrowserStudyRecord | TestStudyRecord,
+  ): Promise<{ ready: boolean; missing: string[] }> {
+    const { profile, configuration } = record
+    const { workspace } = this.environment
+    // A node-test start waits on its own adapter's prerequisites, never on the repository-wide Vitest search: the pre-history check resolves the cited test's own Vitest, or a bun-test start's Bun, which needs no external Node.
+    if (
+      profile === NODE_TEST_PROFILE &&
+      this.environment.nodeTestStartPrerequisites
+    )
+      return this.environment.nodeTestStartPrerequisites(
+        record.nodePrepared?.configuration.adapter ?? 'vitest-node',
+      )
+    const prerequisites = await this.environment.prerequisites()
+    return (
+      // A nested Next app is judged by its own package, never by the root's readiness.
+      (await selectedNextPackageStartPrerequisites(
+        prerequisites,
+        profile,
+        configuration,
+        workspace,
+        record.cancellation.signal,
+      )) ??
+      // A nested Vite app is judged by its own folder the same way.
+      (await selectedVitePackageStartPrerequisites(
+        prerequisites,
+        profile,
+        configuration,
+        workspace,
+      )) ??
+      // A root static page that declares an entry is judged by that entry, not by `index.html`.
+      (await rootStaticPageEntryStartPrerequisites(
+        prerequisites,
+        profile,
+        configuration,
+        workspace,
+      )) ??
+      // A root app that declares how its dev server starts is judged with the declaration, by its run.
+      declaredDevServerStartPrerequisites(
+        prerequisites,
+        profile,
+        configuration,
+      ) ??
+      // Shared Node/Chrome availability alone cannot authorize an unsupported selected profile.
+      repositoryBrowserStartPrerequisites(
+        prerequisites,
+        profile,
+        configuration,
+      ) ??
+      prerequisites.profiles?.[profile] ??
+      prerequisites
+    )
+  }
+
+  /**
+   * Creates the runtime of a browser run and checks that it took the declaration as it was accepted; called by {@link StudyService.prepareBrowserRun}.
+   * @param record - The run, which keeps the runtime at once so that a stop releases it.
+   * @param definition - The declaration bound to its article.
+   * @returns The runtime.
+   * @throws `RUNTIME_FAILED` for a runtime of another declaration.
+   * @example const runtime = await this.acquireRuntime(record, definition)
+   */
+  private async acquireRuntime(
+    record: StudyRecord,
+    definition: ConfiguredDefinition,
+  ): Promise<StudyRuntime> {
+    const runtime = await this.environment.createRuntime(
+      join(this.storageRoot, this.instanceId, record.id),
+      definition,
+      {
+        signal: record.cancellation.signal,
+        deadlineAt: record.deadlineAt,
+        preparationDeadlineAt: record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
+        // A version 3 run names its operations by the service's run id in its log lines and failure fields.
+        runId: record.id,
+        outputLog: (line) => this.writeOutputLine(line),
+        // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
+        learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
+        registerLearnerSecrets: (values) => this.registerLearnerSecrets(values),
+        snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
+        withSecretWritePermit: (snapshot, work) =>
+          this.withSecretWritePermit(snapshot, work),
+      },
+    )
+    record.runtime = runtime
+    const acquired = runtime.view()
+    if (
+      acquired.profile !== record.profile ||
+      !sameAcceptedDefinition(acquired.definition, definition)
+    )
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        'Acquired runtime changed the accepted repository definition.',
+      )
+    return runtime
+  }
+
+  /**
+   * Reserves the recording of a browser run; called by {@link StudyService.prepareBrowserRun} before the runtime prepares. A recording that cannot start leaves the run without one, and the run goes on.
+   * @param record - The run.
+   * @param recordings - The recording store.
+   * @param runtime - The run's runtime, whose clock the recording begins at.
+   * @example await this.startRecording(record, this.recordings, runtime) // record.recording is the writer
+   */
+  private async startRecording(
+    record: BrowserStudyRecord,
+    recordings: RecordingStore,
+    runtime: StudyRuntime,
+  ): Promise<void> {
+    const version = record.definition?.configuration.version
+    try {
+      record.recording = await recordings.start(
+        {
+          workspaceKey: recordings.workspaceKey,
+          studyId: `${this.instanceId}_${record.id}`,
+          instanceId: this.instanceId,
+          runId: record.id,
+          runtimeId: runtime.id,
+          profile: record.profile,
+          sourceBuild: this.environment.build,
+        },
+        runtime.evidence.elapsedMs(),
+        // Versions 2 and 3 name a participant for every stop, so their recording is the cross-runtime one.
+        version === 1 || version === undefined ? 2 : 3,
+      )
+    } catch (error) {
+      record.recordingFailure = `Recording unavailable before input: ${this.sanitizedCause(error)}`
+    }
+  }
+
+  /**
+   * Prepares a test run: binds its article, checks the test's files, begins its history and runs the test to its first stop. Called by {@link StudyService.prepare}.
+   * A stop during any wait ends it before the next acquisition.
+   * @param record - The run.
+   * @throws Whatever refused or failed a step; every deterministic check refuses before the history exists, so a refused run records nothing and holds no slot (EN1).
+   * @example await this.prepareTestRun(record) // record.nodePhase === 'paused'
+   */
+  private async prepareTestRun(record: TestStudyRecord): Promise<void> {
+    await this.leaveSavedHistory(record)
+    this.environment.assertWorkspace?.()
+    const prepared: NonNullable<StudyRecord['nodePrepared']> =
+      await prepareNodeTestStudy(
+        record.configuration,
+        this.repositoryForRun(),
+        this.preparationBound(record),
+        this.now,
+      )
+    record.nodePrepared = prepared
+    this.environment.assertWorkspace?.()
+    await this.assertReadyToStart(record)
+    if (this.stopping || record.stopping) return
+    if (!this.environment.createNodeTestRun || !this.nodeHistoryStore)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned Node test adapter or durable history store is unavailable.',
+      )
+    prepared.execution = await this.environment.checkNodeTestFiles?.(
+      prepared.configuration,
+      prepared.descriptor.sources,
+      {
+        ...this.preparationBound(record),
+        now: this.now,
+        onListingNotReleased: (_failure, retryRelease) =>
+          this.keepUnreleasedListing(record, retryRelease),
+      },
+    )
+    if (this.stopping || record.stopping) return
+    const writer = await this.beginTestHistory(
+      record,
+      prepared,
+      this.nodeHistoryStore,
+    )
+    const run = await this.environment.createNodeTestRun(
+      prepared.configuration,
+      this.testEventListener(record, writer),
+      prepared.descriptor.sources,
+      prepared.execution,
+      // One snapshot of the private roots for this run, as for a server run: its launch hides them in the test's output before the events and the history hold it.
+      this.causeRoots,
+    )
+    record.nodeRun = run
+    if (this.stopping || record.stopping) return
+    const firstStop = await run.prepare()
+    await writer.appendStop(firstStop)
+    record.nodeStops!.push(firstStop)
+    record.nodePhase = 'paused'
+    record.prepared = true
+  }
+
+  /**
+   * Keeps the release of a root listing that may still run, which the run's stop tries again; called while a test's files are checked ({@link StudyService.prepareTestRun}).
+   * Before the history exists the run's events are its only journal: the listing is named there, also when a stop ends the start.
+   * @param record - The test run.
+   * @param retryRelease - Releases the listing.
+   * @example this.keepUnreleasedListing(record, retryRelease) // record.unreleasedListings holds it
+   */
+  private keepUnreleasedListing(
+    record: StudyRecord,
+    retryRelease: RetryVitestListingRelease,
+  ): void {
+    record.nodeEvents?.push({
+      sequence: record.nodeEvents.length + 1,
+      type: 'node-test.vitest-listing-not-released',
+      detail: { omitted: true },
+    })
+    ;(record.unreleasedListings ??= []).push(retryRelease)
+  }
+
+  /**
+   * Begins the durable history of a test run; called by {@link StudyService.prepareTestRun} once every check passed.
+   * @param record - The run, which reads as recording from then on.
+   * @param prepared - Its bound declaration.
+   * @param store - The workspace's test history store.
+   * @returns The history's writer.
+   * @throws A typed refusal for a full storage, which the learner can remedy, worded as the study library's is (D7, F93); any other failure as it came.
+   * @example const writer = await this.beginTestHistory(record, prepared, store)
+   */
+  private async beginTestHistory(
+    record: StudyRecord,
+    prepared: NonNullable<StudyRecord['nodePrepared']>,
+    store: NodeTestHistoryStore,
+  ): Promise<NodeTestHistoryWriter> {
+    const { configurationHash, configuration, descriptor } = prepared
+    try {
+      const writer = await store.start({
+        profile: NODE_TEST_PROFILE,
+        workspaceKey: store.workspaceKey,
+        studyId: `${this.instanceId}_${record.id}`,
+        instanceId: this.instanceId,
+        runId: record.id,
+        createdAt: new Date(record.createdAt).toISOString(),
+        configurationHash,
+        configuration,
+        descriptor,
+        sourceBuild: this.environment.build,
+      })
+      record.nodeHistoryWriter = writer
+      record.nodeHistoryStatus = 'recording'
+      return writer
+    } catch (error) {
+      const isFull = error instanceof SavedStudyStorageFullError
+      const isForCapacity =
+        isFull || thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE
+      if (isForCapacity && !record.stopping) record.refusedForCapacity = true
+      if (!isFull) throw error
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        fullLibraryMessage('run', error.limit, this.removalAvailability),
+      )
+    }
+  }
+
+  /**
+   * Makes the listener a test run reports its events to: its output goes into the history, and what the chat may read into the run's events ({@link createNodeTestJournal}). Called by {@link StudyService.prepareTestRun} once the history began.
+   * @param record - The test run.
+   * @param writer - Its history's writer.
+   * @returns The listener; what it returns settles once the history holds the event, for an event the history keeps.
+   * @example this.testEventListener(record, writer)('node-test.closed', {}) // listed in record.nodeEvents
+   */
+  private testEventListener(
+    record: StudyRecord,
+    writer: NodeTestHistoryWriter,
+  ): (type: string, detail?: unknown) => Promise<void> | undefined {
+    const listEvent = createNodeTestJournal(
+      (record.nodeEvents ??= []),
+      (text) => this.sanitizedCause(text),
+    )
+    return (type, detail) => {
+      const input: Record<string, unknown> =
+        typeof detail === 'object' && detail !== null ? { ...detail } : {}
+      // A Bun run's withdrawal of its stops goes into the history's journal at once, as a storage-only entry the run's events do not list (/gstack-ship pass 3).
+      if (type === 'node-test.stops-unattributed')
+        return this.journalNodeStopsUnattributed(record, input)
+      const historyWrite =
+        type === 'node-test.output'
+          ? writer.appendOutput({
+              sequence: Number(input.sequence),
+              elapsedMs: Number(input.elapsedMs),
+              channel: input.channel === 'stderr' ? 'stderr' : 'stdout',
+              text: outputTextOf(input),
+            })
+          : undefined
+      listEvent(type, input)
+      return historyWrite
+    }
   }
 
   /**
@@ -8119,7 +8117,7 @@ export class StudyService {
   }
 
   /**
-   * Asks the study library whether it can keep this run's study, before a runtime exists or any input can be sent; called first by {@link StudyService.prepare} for a configured run.
+   * Asks the study library whether it can keep this run's study, before a runtime exists or any input can be sent; called first by {@link StudyService.prepareBrowserRun}.
    * Passing clears the record's `awaiting-admission` exclusion; a refusal replaces it with `refused-at-admission`, so the run is never written later.
    * @param record - The configured run that was just reserved.
    * @throws A `PREREQUISITE_MISSING` {@link StudyError} when the limit setting is invalid, the library is full, or the library cannot be read (its message names the read's error, which is also the cause).
@@ -8200,7 +8198,7 @@ export class StudyService {
   }
 
   /**
-   * Words why a browser run's recording ends before its run completed, for the recording's gap and its seal: the run's own failure as its `run.failed` event names it, or a release that did not complete; called by {@link StudyService.stopRecord}.
+   * Words why a browser run's recording ends before its run completed, for the recording's gap and its seal: the run's own failure as its `run.failed` event names it, or a release that did not complete; called by {@link StudyService.sealRecording}.
    * A run refused during its preparation used to read "Runtime interrupted or cleanup incomplete" in its recording although nothing was interrupted (Cycle 0052 task 7a).
    * @param failure - The run's `run.failed` event, if it has one.
    * @param error - The run's error, whose bare cause reads better than its wrapped message ("The study operation failed. Cause: …").
@@ -8236,114 +8234,127 @@ export class StudyService {
     )
   }
 
+  /**
+   * Releases everything a run holds, seals what it recorded and marks it stopped; run once however many callers join the stop ({@link StudyService.stopRecord}).
+   * @param record - The run, already marked as being stopped and cancelled.
+   * @throws The first release that failed, which leaves the run stopping and retryable (D9).
+   * @example await this.releaseRun(record) // record.stopped === true
+   */
+  private async releaseRun(record: StudyRecord): Promise<void> {
+    // A held acquisition may need transport shutdown to settle; drain it only after cancellation is delivered.
+    // A run that is not prepared yet is stopped at once, so a launch it holds settles.
+    const cancelled = record.prepared ? [] : acquiredRunsOf(record)
+    const cancelling = cancelled.map((run) => run.stop())
+    for (const cancellation of cancelling)
+      void cancellation.catch(() => undefined)
+    await record.preparation
+    // Such a run releases what it started before this stop reports stopped; a failed stop fails this stop.
+    for (const cancellation of cancelling) await cancellation
+    await Promise.allSettled(
+      [...record.explanationKeys.values()].map((value) => value.result),
+    )
+    await Promise.allSettled([...record.sourceReveals])
+    if (record.runtime) {
+      try {
+        if (!cancelled.includes(record.runtime)) await record.runtime.stop()
+      } finally {
+        if (record.recording)
+          await this.sealRecording(record, record.recording, record.runtime)
+      }
+    }
+    if (record.nodeRun && !cancelled.includes(record.nodeRun))
+      await record.nodeRun.stop()
+    // Each run the service drives through its view releases what it started (process group, debugger, output terminal, browser and profile folder) in one bounded stop; a failed stop leaves the run stopping and retryable (D9).
+    for (const owned of ownedRunStatesOf(record)) {
+      if (owned.run && !cancelled.includes(owned.run)) await owned.run.stop()
+      owned.subscription?.dispose()
+    }
+    await this.sealChromeExtensionHistory(record)
+    // The history ends with the run: stopped, closed or failed, sealed once however many callers join this stop.
+    await this.sealNodeServerHistory(record)
+    await this.sealNodeScriptHistory(record)
+    await this.sealRustTestHistory(record)
+    await this.sealRustBinHistory(record)
+    await this.sealSwiftTestHistory(record)
+    await this.sealBashScriptHistory(record)
+    await this.endTestRun(record)
+    // What the evidence failed with by the end is the run's; a later write's failure is not (row 699).
+    record.evidenceFailureAtStop = record.runtime?.evidence.failure
+    record.stopped = true
+    this.notifyOperationsReviewChange()
+    record.cleanupError = undefined
+    record.releaseError = undefined
+  }
+
+  /**
+   * Seals the recording of a browser run and reads it back; called by {@link StudyService.releaseRun} once the runtime was stopped, also when that stop failed. A recording that cannot be sealed is no failure of the stop: the run keeps the reason, which `codebook_stop` answers.
+   * @param record - The run.
+   * @param recording - Its recording.
+   * @param runtime - Its runtime, whose events say why the recording ends early.
+   * @example await this.sealRecording(record, recording, runtime) // record.recordingSeal?.status === 'complete'
+   */
+  private async sealRecording(
+    record: StudyRecord,
+    recording: RecordingWriter,
+    runtime: StudyRuntime,
+  ): Promise<void> {
+    const { events, resourcesReleased } = runtime.view()
+    const failure = events.find((event) => event.type === 'run.failed')
+    if (failure || !resourcesReleased)
+      recording.stopFrames(
+        failure?.elapsedMs ?? runtime.evidence.elapsedMs(),
+        this.recordingStopReason(failure, record.error),
+      )
+    try {
+      const seal = await recording.finish(
+        record.recordingEndMs ?? runtime.evidence.elapsedMs(),
+      )
+      await this.recordings?.read(recording.header.studyId)
+      record.recordingSeal = seal
+    } catch (error) {
+      // One sanitized value for both: the recording's reason and the seal failure `codebook_stop` answers (F48).
+      const failureText = this.sanitizedCause(error)
+      record.recordingSealFailure = failureText
+      record.recordingFailure = failureText
+      this.diagnose('HISTORY_SEAL_FAILED', record, error, failureText)
+    }
+  }
+
+  /**
+   * Ends what a test run holds beside its process: the listings its check left, its continuation under way and its history; called by {@link StudyService.releaseRun} for every run and does nothing for another profile's.
+   * @param record - The run.
+   * @throws When a listing still runs.
+   * @example await this.endTestRun(record) // record.nodeHistoryStatus === 'complete'
+   */
+  private async endTestRun(record: StudyRecord): Promise<void> {
+    // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
+    if (record.unreleasedListings)
+      await releaseVitestListings(record.unreleasedListings)
+    // The continuation in flight settles first: its stop or result entry is written, or it failed (EN5).
+    await record.nodeContinuation
+    // A release that failed at an earlier stop is no error of the run once this stop released it (EN4).
+    if (record.nodeRun && record.errorSource?.kind === 'release') {
+      record.error = undefined
+      record.errorSource = undefined
+      record.releaseError = undefined
+    }
+    if (record.nodeHistoryWriter && record.nodeHistoryStatus === 'recording')
+      await this.sealNodeHistory(record, record.nodeHistoryWriter)
+    // A test run stopped before its history began recorded nothing: it reads ended, so it offers no history and frees its slot (F56).
+    if (
+      record.profile === NODE_TEST_PROFILE &&
+      !record.nodeHistoryWriter &&
+      record.historyExcluded === undefined
+    )
+      record.historyExcluded = 'stopped-before-history'
+  }
+
   /** Serializes release after acquisitions and accepted explanation writes settle. @example await this.stopRecord(record) */
   private async stopRecord(record: StudyRecord): Promise<void> {
     if (record.stopped) return
     record.stopping = true
     record.cancellation.abort()
-    const attempt = (record.stopPromise ??= (async () => {
-      // A held acquisition may need transport shutdown to settle; drain it only after cancellation is delivered.
-      const cancelledRuntime = record.prepared ? undefined : record.runtime
-      const cancellingNodeRun = record.prepared ? undefined : record.nodeRun
-      const cancelling = cancelledRuntime?.stop()
-      if (cancelling) void cancelling.catch(() => undefined)
-      const cancellingNode = cancellingNodeRun?.stop()
-      if (cancellingNode) void cancellingNode.catch(() => undefined)
-      // A run the service drives through its view (server, script, Rust test, extension) and that is not prepared yet is stopped at once, so a launch it holds settles.
-      const cancelledOwnedRuns = record.prepared
-        ? []
-        : ownedRunStatesOf(record).flatMap((owned) =>
-            owned.run ? [owned.run] : [],
-          )
-      const cancellingOwnedRuns = cancelledOwnedRuns.map((run) => run.stop())
-      for (const cancellingOwned of cancellingOwnedRuns)
-        void cancellingOwned.catch(() => undefined)
-      await record.preparation
-      await cancelling
-      await cancellingNode
-      // Such a run releases what it started before this stop reports stopped; a failed stop fails this stop.
-      for (const cancellingOwned of cancellingOwnedRuns) await cancellingOwned
-      await Promise.allSettled(
-        [...record.explanationKeys.values()].map((value) => value.result),
-      )
-      await Promise.allSettled([...record.sourceReveals])
-      if (record.runtime) {
-        try {
-          if (record.runtime !== cancelledRuntime) await record.runtime.stop()
-        } finally {
-          if (record.recording) {
-            const runtime = record.runtime.view()
-            const failure = runtime.events.find(
-              (event) => event.type === 'run.failed',
-            )
-            if (failure || !runtime.resourcesReleased)
-              record.recording.stopFrames(
-                failure?.elapsedMs ?? record.runtime.evidence.elapsedMs(),
-                this.recordingStopReason(failure, record.error),
-              )
-            try {
-              const seal = await record.recording.finish(
-                record.recordingEndMs ?? record.runtime.evidence.elapsedMs(),
-              )
-              await this.recordings?.read(record.recording.header.studyId)
-              record.recordingSeal = seal
-            } catch (error) {
-              // One sanitized value for both: the recording's reason and the seal failure `codebook_stop` answers (F48).
-              record.recordingSealFailure = this.sanitizedCause(error)
-              record.recordingFailure = record.recordingSealFailure
-              this.diagnose(
-                'HISTORY_SEAL_FAILED',
-                record,
-                error,
-                record.recordingSealFailure,
-              )
-            }
-          }
-        }
-      }
-      if (record.nodeRun && record.nodeRun !== cancellingNodeRun)
-        await record.nodeRun.stop()
-      // Each run the service drives through its view releases what it started (process group, debugger, output terminal, browser and profile folder) in one bounded stop; a failed stop leaves the run stopping and retryable (D9).
-      for (const owned of ownedRunStatesOf(record)) {
-        if (owned.run && !cancelledOwnedRuns.includes(owned.run))
-          await owned.run.stop()
-        owned.subscription?.dispose()
-      }
-      await this.sealChromeExtensionHistory(record)
-      // The history ends with the run: stopped, closed or failed, sealed once however many callers join this stop.
-      await this.sealNodeServerHistory(record)
-      await this.sealNodeScriptHistory(record)
-      await this.sealRustTestHistory(record)
-      await this.sealRustBinHistory(record)
-      await this.sealSwiftTestHistory(record)
-      await this.sealBashScriptHistory(record)
-      // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
-      if (record.unreleasedListings)
-        await releaseVitestListings(record.unreleasedListings)
-      // The continuation in flight settles first: its stop or result entry is written, or it failed (EN5).
-      await record.nodeContinuation
-      // A release that failed at an earlier stop is no error of the run once this stop released it (EN4).
-      if (record.nodeRun && record.errorSource?.kind === 'release') {
-        record.error = undefined
-        record.errorSource = undefined
-        record.releaseError = undefined
-      }
-      if (record.nodeHistoryWriter && record.nodeHistoryStatus === 'recording')
-        await this.sealNodeHistory(record, record.nodeHistoryWriter)
-      // A test run stopped before its history began recorded nothing: it reads ended, so it offers no history and frees its slot (F56).
-      if (
-        record.profile === NODE_TEST_PROFILE &&
-        !record.nodeHistoryWriter &&
-        record.historyExcluded === undefined
-      )
-        record.historyExcluded = 'stopped-before-history'
-      // What the evidence failed with by the end is the run's; a later write's failure is not (row 699).
-      record.evidenceFailureAtStop = record.runtime?.evidence.failure
-      record.stopped = true
-      this.notifyOperationsReviewChange()
-      record.cleanupError = undefined
-      record.releaseError = undefined
-    })())
+    const attempt = (record.stopPromise ??= this.releaseRun(record))
     try {
       await attempt
     } catch (error) {
@@ -8359,7 +8370,7 @@ export class StudyService {
   }
 
   /**
-   * Seals a test run's history once its release and its continuation have ended; called by {@link StudyService.stopRecord}.
+   * Seals a test run's history once its release and its continuation have ended; called by {@link StudyService.endTestRun}.
    * The seal is `complete` from the test's own facts (EN4, {@link StudyService.nodeHistorySealOutcome}): its last continuation completed, every declared stop was captured with every required fact read, and the result verifiably passed. A run that went on without a required fact (Cycle 0052 task 5) seals partial, naming the facts (task 72). A Bun test run whose report refused the cited test seals partial with its stops attributed to no test ({@link StudyService.markUnattributedStops}, F3), and so does one whose stop paused with its test window unread, with that sentence as its reason when the test otherwise passed. Then the run's learning coverage is counted from the stops and the result the writer wrote and the material this window saved (EN2). A seal that throws leaves the journal as an interrupted prefix and the run's `HISTORY_SEAL_FAILED`, with its sanitized cause and one Output › Codebook entry.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.

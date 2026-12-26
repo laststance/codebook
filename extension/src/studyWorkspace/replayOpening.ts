@@ -154,6 +154,18 @@ function stopInspectionsOfReplay(
 }
 
 /**
+ * Labels the recorded stop {@link ReplayOpening.presentPlayback} presents in Run and Debug.
+ * @param projection - The recorded moment.
+ * @returns The pause's time, or that the moment has no debugger history.
+ * @example recordedStopLabel(bundle.projection) // => 'Recorded pause · 1.50 s'
+ */
+function recordedStopLabel(projection: PlaybackBundle['projection']): string {
+  if (!projection.debugger) return 'Not recorded at this moment'
+  const elapsedMs = projection.observation?.elapsedMs ?? projection.positionMs
+  return `Recorded pause · ${(elapsedMs / MILLISECONDS_PER_SECOND).toFixed(2)} s`
+}
+
+/**
  * The replays an Output › Codebook entry of a failed open names by their own surface, in the order {@link ReplayOpening.replayOpenDiagnosticIdentity} tries them: each with the host catalog that lists its saved replays and the profile of a run this window may have just saved.
  * A replay none of them claims is logged as a test replay.
  */
@@ -2430,16 +2442,9 @@ export class ReplayOpening {
       watch.lap('debuggerOwner')
       inspection = await this.host.replayDebuggers.ensure().present(
         bundle.projection.debugger,
-        bundle.projection.debugger
-          ? `Recorded pause · ${((bundle.projection.observation?.elapsedMs ?? bundle.projection.positionMs) / MILLISECONDS_PER_SECOND).toFixed(2)} s`
-          : 'Not recorded at this moment',
+        recordedStopLabel(bundle.projection),
         signal,
-        this.host.sourceUri && bundle.projection.observation
-          ? {
-              uri: this.host.sourceUri.toString(),
-              hash: this.host.message().model.source.hash,
-            }
-          : undefined,
+        this.shownSourceIdentity(bundle),
         // The stop's recorded inspections, so a declared value outside the captured scopes stays inspectable; one array per stop, so presenting it again is no new selection.
         recordedInspectionsOfObservation(
           bundle.projection.observation,
@@ -2466,30 +2471,7 @@ export class ReplayOpening {
           await viewport.present(image, label)
         } catch (error) {
           if (!(error instanceof ViewportAckTimeoutError)) throw error
-          signal.throwIfAborted()
-          const firstAttempt = this.drainReplayDelivery()
-          // A native pane handoff can lose one paint receipt; re-handshake this read-only renderer before retrying the same frame.
-          try {
-            await viewport.reveal(signal)
-          } catch (revealError) {
-            if (signal.aborted) throw revealError
-            throw new Error(
-              `${VIEWPORT_ACK_TIMEOUT_REASON}; the same-frame retry could not re-handshake the renderer: ${String(revealError)}. First attempt: ${firstAttempt}. Re-handshake: ${this.drainReplayDelivery()}.`,
-            )
-          }
-          signal.throwIfAborted()
-          try {
-            await viewport.present(image, label)
-          } catch (retryError) {
-            if (signal.aborted) throw retryError
-            const retry = this.drainReplayDelivery()
-            // Name both attempts so Recording error details separate a second lost receipt from another retry failure.
-            throw new Error(
-              retryError instanceof ViewportAckTimeoutError
-                ? `${VIEWPORT_ACK_TIMEOUT_REASON} again after one same-frame retry. First attempt: ${firstAttempt}. Retry: ${retry}.`
-                : `${VIEWPORT_ACK_TIMEOUT_REASON}; the same-frame retry then failed: ${String(retryError)}. First attempt: ${firstAttempt}. Retry: ${retry}.`,
-            )
-          }
+          await this.presentFrameAgain(viewport, image, label, signal)
         }
       } else
         await viewport.presentMissing(
@@ -2523,6 +2505,64 @@ export class ReplayOpening {
     } finally {
       signal.removeEventListener('abort', endSupersededPaint)
       this.endReplayPaint(paint)
+    }
+  }
+
+  /**
+   * Names the shown source for the native debugger, whose recorded stop opens at it; asked by {@link presentPlayback}.
+   * @param bundle - The recorded moment.
+   * @returns The source's address and hash, or `undefined` for a moment without an observation.
+   * @example this.shownSourceIdentity(bundle)?.uri // => 'codebook-study:/…/auth.ts'
+   */
+  private shownSourceIdentity(
+    bundle: PlaybackBundle,
+  ): { uri: string; hash: string } | undefined {
+    return this.host.sourceUri && bundle.projection.observation
+      ? {
+          uri: this.host.sourceUri.toString(),
+          hash: this.host.message().model.source.hash,
+        }
+      : undefined
+  }
+
+  /**
+   * Presents a recorded frame once more after its paint receipt was lost: a native pane handoff can lose one, so the read-only renderer shakes hands again before the same frame is retried; called by {@link presentPlayback}.
+   * @param viewport - The replay's viewport.
+   * @param image - The frame, base64.
+   * @param label - The frame's label.
+   * @param signal - The controller's cancellation for a superseded request.
+   * @throws The abort's reason, or an error that names both attempts, so Recording error details separate a second lost receipt from another retry failure.
+   * @example await this.presentFrameAgain(viewport, image, label, signal)
+   */
+  private async presentFrameAgain(
+    viewport: BrowserViewport,
+    image: string,
+    label: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted()
+    const firstAttempt = this.drainReplayDelivery()
+    // A native pane handoff can lose one paint receipt; re-handshake this read-only renderer before retrying the same frame.
+    try {
+      await viewport.reveal(signal)
+    } catch (revealError) {
+      if (signal.aborted) throw revealError
+      throw new Error(
+        `${VIEWPORT_ACK_TIMEOUT_REASON}; the same-frame retry could not re-handshake the renderer: ${String(revealError)}. First attempt: ${firstAttempt}. Re-handshake: ${this.drainReplayDelivery()}.`,
+      )
+    }
+    signal.throwIfAborted()
+    try {
+      await viewport.present(image, label)
+    } catch (retryError) {
+      if (signal.aborted) throw retryError
+      const retry = this.drainReplayDelivery()
+      // Name both attempts so Recording error details separate a second lost receipt from another retry failure.
+      throw new Error(
+        retryError instanceof ViewportAckTimeoutError
+          ? `${VIEWPORT_ACK_TIMEOUT_REASON} again after one same-frame retry. First attempt: ${firstAttempt}. Retry: ${retry}.`
+          : `${VIEWPORT_ACK_TIMEOUT_REASON}; the same-frame retry then failed: ${String(retryError)}. First attempt: ${firstAttempt}. Retry: ${retry}.`,
+      )
     }
   }
 
@@ -2623,7 +2663,7 @@ export class ReplayOpening {
   /**
    * Describes the current replay attempt's receipts plus native panel visibility, then starts a fresh attempt log.
    *
-   * Called by {@link presentPlayback} after a recorded frame's paint receipt, re-handshake or retry fails.
+   * Called by {@link presentFrameAgain} after a recorded frame's paint receipt, re-handshake or retry fails.
    *
    * @returns Summary such as `sent #1; received (hidden, no area); rejected #1: …; panel visible`.
    *

@@ -172,3 +172,65 @@ test('selects nothing when no step matches and none is chosen', () => {
   // Assert
   assert.equal(selected, undefined)
 })
+
+// protects=the learner who opens a replay again at its result, where the summary said that no step stands there although the list names the result at that very time; fails_when=a step without an observation is shown only after its title was pressed.
+test('selects the step of a verified result at its recorded time without a press on its title', () => {
+  // Arrange
+  const input = {
+    steps,
+    positions,
+    presentedSnapshotUri: undefined,
+    presentedMs: 900,
+    chosen: undefined,
+    toleranceMs: tolerance,
+  }
+
+  // Act
+  const atResult = selectedLearningStep(input)
+  const beforeResult = selectedLearningStep({ ...input, presentedMs: 899 })
+
+  // Assert
+  assert.equal(atResult, 'result')
+  assert.equal(beforeResult, undefined)
+})
+
+// protects=the learner who stops the replay a part of a millisecond before the result, where the page still shows the moment before it; fails_when=the result's explanation stands beside that earlier picture (found by review: the result at 900.4 ms was selected at 899.8 ms).
+test('selects no result before its recorded time, not even within a millisecond', () => {
+  // Arrange
+  const input = {
+    steps,
+    positions: [{ stepId: 'result', elapsedMs: 900.4 }],
+    presentedSnapshotUri: undefined,
+    chosen: undefined,
+    toleranceMs: tolerance,
+  }
+
+  // Act
+  const justBefore = selectedLearningStep({ ...input, presentedMs: 899.8 })
+  const atResult = selectedLearningStep({ ...input, presentedMs: 900.4 })
+  const justAfter = selectedLearningStep({ ...input, presentedMs: 901 })
+
+  // Assert
+  assert.equal(justBefore, undefined)
+  assert.equal(atResult, 'result')
+  assert.equal(justAfter, 'result')
+})
+
+// protects=the learner of a moment that is still loading, whose stop is not shown yet; fails_when=a step that cites a stop is told by its time alone, before that stop is shown.
+test('selects no step that cites a stop while that stop is not presented', () => {
+  // Arrange
+  const input = {
+    steps,
+    positions,
+    presentedSnapshotUri: undefined,
+    presentedMs: 500,
+    chosen: undefined,
+    toleranceMs: tolerance,
+  }
+
+  // Act
+  const selected = selectedLearningStep(input)
+
+  // Assert
+  assert.equal(selected, undefined)
+})

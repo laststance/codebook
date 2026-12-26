@@ -4,13 +4,13 @@ import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
-import type * as ConfiguredBrowserRunModule from '../configuredBrowserRun'
 import { StudyError } from '../errors'
 import type * as OwnedRepositoryBreakpointModule from '../ownedRepositoryBreakpoint'
 import { CdnImportRedirect } from '../utils/cdnImportRedirect'
 import { refusalFailureOf } from '../utils/refusalFailureOf'
 
 import { FakePageSession } from './utils/fakePageSession'
+import { loadBrowserRun } from './utils/loadBrowserRun'
 import { loadModule } from './utils/loadModule'
 import { createPackedLibrary } from './utils/packedLibraryFixture'
 import { createStaticPageRepository } from './utils/staticPageFixture'
@@ -24,10 +24,7 @@ async function bareRun(
   const breakpointModule = await loadModule<
     typeof OwnedRepositoryBreakpointModule
   >(resolve(__dirname, '../ownedRepositoryBreakpoint.js'), { vscode })
-  const { ConfiguredBrowserRun } = await loadModule<
-    typeof ConfiguredBrowserRunModule
-  >(
-    resolve(__dirname, '../configuredBrowserRun.js'),
+  const { ConfiguredBrowserRun } = await loadBrowserRun(
     {
       vscode,
       './ownedRepositoryBreakpoint': breakpointModule,

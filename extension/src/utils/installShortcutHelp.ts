@@ -119,13 +119,12 @@ export function installShortcutHelp(
     showNoMatch(list.childElementCount === 0)
     clear.hidden = !query
   }
+  /** Says whether the part of the page the list belongs to is shown; asked by `open` and by the ? key before either acts. @example isRootShown() // => false while another part of the page replaces it */
+  const isRootShown = (): boolean =>
+    Boolean(document.querySelector(rootSelector)?.getClientRects().length)
   const open = (): void => {
     // Repeated ? never replaces the dialog or its original return target.
-    if (
-      dialog.open ||
-      !document.querySelector(rootSelector)?.getClientRects().length
-    )
-      return
+    if (dialog.open || !isRootShown()) return
     previousFocus =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -174,29 +173,31 @@ export function installShortcutHelp(
     render()
     search.focus({ preventScroll: true })
   })
-  document.addEventListener('keydown', (event) => {
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.key !== '?'
-    )
-      return
+  /** Says whether a key press is the plain ? that nothing else took. @example isHelpKey(event) // => false for Ctrl+? */
+  const isHelpKey = (event: KeyboardEvent): boolean =>
+    event.key === '?' &&
+    ![
+      event.defaultPrevented,
+      event.isComposing,
+      event.ctrlKey,
+      event.metaKey,
+      event.altKey,
+    ].some(Boolean)
+  /** Says whether a key press goes into text: editing, selection widgets and nested editable elements retain their ordinary text handling. @example isTyped(event) // => true for a ? typed into the question field */
+  const isTyped = (event: KeyboardEvent): boolean => {
     const target = event
       .composedPath()
       .find((value) => value instanceof HTMLElement)
-    // Editing, selection widgets and nested editable elements retain their ordinary text handling.
-    if (
+    return (
       target instanceof HTMLElement &&
       (target.isContentEditable ||
         target.closest(
           'input,textarea,select,[contenteditable]:not([contenteditable="false"])',
-        ))
+        ) !== null)
     )
-      return
-    if (!document.querySelector(rootSelector)?.getClientRects().length) return
+  }
+  document.addEventListener('keydown', (event) => {
+    if (!isHelpKey(event) || isTyped(event) || !isRootShown()) return
     event.preventDefault()
     open()
   })
@@ -222,18 +223,16 @@ export function installShortcutHelp(
     ),
   )
   controls.add(close)
+  /** Words a control's shortcuts, for its title and its tooltip. @example tooltipTextOf(close) // => 'Close keyboard shortcuts — Esc' */
+  const tooltipTextOf = (control: HTMLElement): string =>
+    control === close
+      ? 'Close keyboard shortcuts — Esc'
+      : entries
+          .filter((entry) => entry.selector && control.matches(entry.selector))
+          .map((entry) => `${entry.action} — ${entry.keys} (${entry.context})`)
+          .join('; ')
   for (const control of controls) {
-    const text =
-      control === close
-        ? 'Close keyboard shortcuts — Esc'
-        : entries
-            .filter(
-              (entry) => entry.selector && control.matches(entry.selector),
-            )
-            .map(
-              (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
-            )
-            .join('; ')
+    const text = tooltipTextOf(control)
     control.title = text
     const show = (): void => {
       hideTooltip()

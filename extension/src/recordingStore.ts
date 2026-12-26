@@ -181,6 +181,156 @@ interface RecordedFrameFacts {
   height: number
 }
 
+/**
+ * What {@link RecordingStore.read} knows of a recording's frame files while it checks one journal: each frame is measured once, also when the journal names it again.
+ * Why: the writer of this session already hashed and measured every frame it put on disk; reading those files again made a reload of a long in-progress recording grow by about 0.6 ms a frame.
+ * @example new FrameMeasurements(disk.frameBytes, undefined, readFrame).known(hash) // => undefined until measure(hash) read it
+ */
+class FrameMeasurements {
+  private readonly measured = new Map<string, RecordedFrameFacts>()
+
+  constructor(
+    private readonly bytesOnDisk: ReadonlyMap<string, number>,
+    private readonly writer: Pick<RecordingWriter, 'writtenFrame'> | undefined,
+    private readonly readFrame: (hash: string) => Promise<Buffer>,
+  ) {}
+
+  /**
+   * Gives what is known of a frame without reading its file.
+   * @param hash - The frame's content hash.
+   * @returns What an earlier line measured, else what this session's writer measured while the folder still holds the file at that size: a frame deleted or cut short since is read, and so ends the verified prefix.
+   * @example frames.known(entry.hash) ?? (await frames.measure(entry.hash))
+   */
+  known(hash: string): RecordedFrameFacts | undefined {
+    const written = this.writer?.writtenFrame(hash)
+    return (
+      this.measured.get(hash) ??
+      (written && this.bytesOnDisk.get(hash) === written.byteLength
+        ? written
+        : undefined)
+    )
+  }
+
+  /** Reads a frame's file and keeps its measures for the next line that names it. @example await frames.measure(entry.hash) // => { byteLength: 35812, width: 1280, height: 800 } */
+  async measure(hash: string): Promise<RecordedFrameFacts> {
+    const png = await this.readFrame(hash)
+    const facts = { byteLength: png.byteLength, ...readPngDimensions(png) }
+    this.measured.set(hash, facts)
+    return facts
+  }
+}
+
+/** Refuses a journal whose bytes are not the ones its seal names; called by {@link RecordingStore.read} and {@link RecordingStore.readResourceIndex}. @example assertSealedJournal(seal, Buffer.alloc(0)) // throws 'Sealed recording journal is corrupt.' */
+function assertSealedJournal(seal: RecordingSeal, journal: Buffer): void {
+  if (
+    seal.journalHash !== sha256(journal) ||
+    seal.journalBytes !== journal.byteLength
+  )
+    throw new Error('Sealed recording journal is corrupt.')
+}
+
+/**
+ * Refuses a journal entry that cannot follow the ones before it; called by {@link RecordingStore.read} for each line.
+ * @param entries - The entries verified so far.
+ * @param entry - The next entry.
+ * @param header - The recording's header, whose profile decides the image phases.
+ * @throws When its number or time is out of order, it stands after the end, or its image phase is none of the profile's.
+ * @example assertNextEntry([], { ...entry, sequence: 2 }, header) // throws 'Recording order or receipt time changed.'
+ */
+function assertNextEntry(
+  entries: readonly RecordingEntry[],
+  entry: RecordingEntry,
+  header: RecordingHeader,
+): void {
+  const previous = entries.at(-1)
+  if (
+    entry.sequence !== entries.length + 1 ||
+    entry.elapsedMs < (previous?.elapsedMs ?? header.startedMs) ||
+    previous?.type === 'end'
+  )
+    throw new Error('Recording order or receipt time changed.')
+  if (
+    entry.type === 'frame' &&
+    entry.phase &&
+    !recordingPhases(header.profile, header.version).some(
+      (phase) => phase === entry.phase,
+    )
+  )
+    throw new Error('Recording contains a foreign image phase.')
+}
+
+/** Refuses a frame entry whose size is not that of its file; called by {@link RecordingStore.read}. @example assertFrameOfEntry(entry, { ...facts, width: 1 }) // throws 'Recording frame metadata differs from its bytes.' */
+function assertFrameOfEntry(
+  entry: RecordingFrame,
+  facts: RecordedFrameFacts,
+): void {
+  if (
+    facts.byteLength !== entry.byteLength ||
+    facts.width !== entry.width ||
+    facts.height !== entry.height
+  )
+    throw new Error('Recording frame metadata differs from its bytes.')
+}
+
+/**
+ * Refuses a sealed recording whose verified entries or frame files are not the ones its seal counted; called by {@link RecordingStore.read} once every line was verified.
+ * @param seal - The recording's seal.
+ * @param entries - Every verified entry.
+ * @param pngBytes - The bytes of all frame files in the folder.
+ * @param incomplete - What follows the journal's last line break.
+ * @throws When a line is unfinished, the end differs from the seal, or a count does, or a recording sealed as complete holds a gap.
+ * @example assertSealedEntries(seal, [], 0, '') // throws 'Recording final checkpoint differs from its journal or stored blobs.'
+ */
+function assertSealedEntries(
+  seal: RecordingSeal,
+  entries: readonly RecordingEntry[],
+  pngBytes: number,
+  incomplete: string | undefined,
+): void {
+  const end = entries.at(-1)
+  const frameCount = entries.filter(({ type }) => type === 'frame').length
+  const hasGap = entries.some(({ type }) => type === 'gap')
+  if (
+    incomplete ||
+    end?.type !== 'end' ||
+    end.elapsedMs !== seal.endMs ||
+    end.status !== seal.status ||
+    end.reason !== seal.reason ||
+    frameCount !== seal.frameCount ||
+    pngBytes !== seal.pngBytes ||
+    (hasGap && seal.status === 'complete')
+  )
+    throw new Error(
+      'Recording final checkpoint differs from its journal or stored blobs.',
+    )
+}
+
+/** Words the state of a sealed recording for a list and a reader: `finalized` for a complete one, else `partial`. @example sealedStatusOf({ ...seal, status: 'partial' }) // => 'partial' */
+function sealedStatusOf(seal: RecordingSeal): 'finalized' | 'partial' {
+  return seal.status === 'complete' ? 'finalized' : 'partial'
+}
+
+/** Says that nothing vouches for the end of a recording without a seal. */
+const NO_FINAL_CHECKPOINT_REASON =
+  'Capture has no verified final checkpoint; end time is unknown.'
+
+/**
+ * Says what a recording whose every whole line was verified tells about its end; called by {@link RecordingStore.read}.
+ * @param seal - The recording's seal, if any.
+ * @param incomplete - What follows the journal's last line break.
+ * @returns The seal's own reason; without a seal, why the end is unknown.
+ * @example endReasonOf(undefined, '{"type":"fr') // => 'Interrupted journal tail; end time unknown.'
+ */
+function endReasonOf(
+  seal: RecordingSeal | undefined,
+  incomplete: string | undefined,
+): string | undefined {
+  if (seal) return seal.reason
+  return incomplete
+    ? 'Interrupted journal tail; end time unknown.'
+    : NO_FINAL_CHECKPOINT_REASON
+}
+
 /** Internal options for lock-held staged context writes routed through {@link RecordingStore.saveContext} so existing test mocks intercept them without deadlocking. */
 export interface SaveContextOptions {
   /** Caller already holds `withStorageLock(this.learningDirectory)`; bypass `this.writes` and nested lock acquisition. */
@@ -579,18 +729,14 @@ export class RecordingStore {
         profile: header.profile,
         createdAt: header.createdAt,
         status: seal
-          ? seal.status === 'complete'
-            ? 'finalized'
-            : 'partial'
+          ? sealedStatusOf(seal)
           : await this.ownerState(header, writer, starts),
         endMs: seal?.endMs,
         lastVerifiedMs: writer?.state().lastWrittenMs ?? header.startedMs,
         reason:
           writer?.state().reason ??
           seal?.reason ??
-          (seal
-            ? undefined
-            : 'Capture has no verified final checkpoint; end time is unknown.'),
+          (seal ? undefined : NO_FINAL_CHECKPOINT_REASON),
       }
     } catch (error) {
       return {
@@ -613,112 +759,44 @@ export class RecordingStore {
       MAX_RECORDING_JOURNAL_BYTES,
       header.version,
     )
-    if (
-      seal &&
-      (seal.journalHash !== sha256(bytes) ||
-        seal.journalBytes !== bytes.byteLength)
-    )
-      throw new Error('Sealed recording journal is corrupt.')
+    if (seal) assertSealedJournal(seal, bytes)
     const lines = bytes.toString('utf8').split('\n'),
       incomplete = lines.pop()
     const entries: RecordingEntry[] = []
-    const verifiedFrames = new Map<string, RecordedFrameFacts>()
-    // The writer of this session already hashed and measured every frame it put on disk; reading those files again made a reload of a long in-progress recording grow by about 0.6 ms a frame.
-    const writer = seal ? undefined : this.ownWriter(studyId, header)
-    // What the writer measured stands for a frame only while the directory still holds that file at its measured size; a frame deleted or cut short since is read, and so ends the verified prefix.
-    const writtenFrameOnDisk = (
-      hash: string,
-    ): RecordedFrameFacts | undefined => {
-      const written = writer?.writtenFrame(hash)
-      return written && disk.frameBytes.get(hash) === written.byteLength
-        ? written
-        : undefined
-    }
-    let lastMs = header.startedMs,
-      frameCount = 0,
-      hasGap = false,
-      reason: string | undefined
+    const frames = new FrameMeasurements(
+      disk.frameBytes,
+      seal ? undefined : this.ownWriter(studyId, header),
+      (hash) => this.readFrame(studyId, hash, header.version),
+    )
+    let interruption: string | undefined
     for (const line of lines) {
       try {
         const entry = recordingEntrySchema.parse(JSON.parse(line))
-        if (
-          entry.sequence !== entries.length + 1 ||
-          entry.elapsedMs < lastMs ||
-          entries.at(-1)?.type === 'end'
-        )
-          throw new Error('Recording order or receipt time changed.')
-        if (entry.type === 'frame') {
-          if (
-            entry.phase &&
-            !recordingPhases(header.profile, header.version).some(
-              (phase) => phase === entry.phase,
-            )
+        assertNextEntry(entries, entry, header)
+        if (entry.type === 'frame')
+          assertFrameOfEntry(
+            entry,
+            frames.known(entry.hash) ?? (await frames.measure(entry.hash)),
           )
-            throw new Error('Recording contains a foreign image phase.')
-          let verified =
-            verifiedFrames.get(entry.hash) ?? writtenFrameOnDisk(entry.hash)
-          if (!verified) {
-            const png = await this.readFrame(
-              studyId,
-              entry.hash,
-              header.version,
-            )
-            verified = { byteLength: png.byteLength, ...readPngDimensions(png) }
-            verifiedFrames.set(entry.hash, verified)
-          }
-          if (
-            verified.byteLength !== entry.byteLength ||
-            verified.width !== entry.width ||
-            verified.height !== entry.height
-          )
-            throw new Error('Recording frame metadata differs from its bytes.')
-          frameCount++
-        }
-        if (entry.type === 'gap') hasGap = true
-        lastMs = entry.elapsedMs
         entries.push(entry)
       } catch (error) {
         // Unsealed recovery exposes only its verified prefix; a sealed mismatch must never certify success.
         if (seal) throw error
-        reason = `Interrupted recording after verified prefix: ${String(error)}`
+        interruption = `Interrupted recording after verified prefix: ${String(error)}`
         break
       }
     }
-    const end = entries.at(-1)
-    if (
-      seal &&
-      (incomplete ||
-        end?.type !== 'end' ||
-        end.elapsedMs !== seal.endMs ||
-        end.status !== seal.status ||
-        end.reason !== seal.reason ||
-        frameCount !== seal.frameCount ||
-        disk.pngBytes !== seal.pngBytes ||
-        (hasGap && seal.status === 'complete'))
-    )
-      throw new Error(
-        'Recording final checkpoint differs from its journal or stored blobs.',
-      )
-    const status = seal
-      ? seal.status === 'complete'
-        ? 'finalized'
-        : 'partial'
-      : await this.ownerState(header, this.active.get(studyId))
+    if (seal) assertSealedEntries(seal, entries, disk.pngBytes, incomplete)
     return {
       header,
       entries,
       seal,
-      status,
+      status: seal
+        ? sealedStatusOf(seal)
+        : await this.ownerState(header, this.active.get(studyId)),
       endMs: seal?.endMs,
-      lastVerifiedMs: lastMs,
-      reason:
-        reason ??
-        seal?.reason ??
-        (incomplete
-          ? 'Interrupted journal tail; end time unknown.'
-          : !seal
-            ? 'Capture has no verified final checkpoint; end time is unknown.'
-            : undefined),
+      lastVerifiedMs: entries.at(-1)?.elapsedMs ?? header.startedMs,
+      reason: interruption ?? endReasonOf(seal, incomplete),
     }
   }
 
@@ -734,11 +812,7 @@ export class RecordingStore {
       MAX_RECORDING_JOURNAL_BYTES,
       header.version,
     )
-    if (
-      sha256(journal) !== seal.journalHash ||
-      journal.byteLength !== seal.journalBytes
-    )
-      throw new Error('Sealed recording journal is corrupt.')
+    assertSealedJournal(seal, journal)
     const key = sha256(JSON.stringify([header, seal]))
     if (this.resourceVerification?.key === key)
       return this.resourceVerification.pending

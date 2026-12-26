@@ -49,6 +49,7 @@ import {
 import type { WikiNotSeen, WikiReadSource } from './describeWikiReading'
 import { fittingExcerpts, type WikiExcerpt } from './fittingExcerpts'
 import { hiddenWikiTurns } from './hiddenWikiTurns'
+import { indexedModuleOf } from './indexedModuleOf'
 import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
 import { maskSecretSourceValues } from './maskSecretSourceValues'
 import { moduleBindingsOf, type ModuleBinding } from './moduleBindingsOf'
@@ -181,41 +182,6 @@ const QUESTION_FILLER_TERMS = new Set([
   'why',
   'with',
 ])
-
-const JS_LOCAL_INDEX_FILES = [
-  'index.ts',
-  'index.tsx',
-  'index.mts',
-  'index.cts',
-  'index.js',
-  'index.jsx',
-  'index.mjs',
-  'index.cjs',
-  'index.svelte',
-  'index.vue',
-  'index.astro',
-] as const
-
-const JS_LOCAL_IMPORT_SUFFIXES = [
-  '',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  ...COMPONENT_SOURCE_EXTENSIONS,
-  ...JS_LOCAL_INDEX_FILES.map((file) => `/${file}`),
-] as const
-
-const ESM_JS_TO_TS_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
-  '.js': ['.ts', '.tsx'],
-  '.jsx': ['.tsx'],
-  '.mjs': ['.mts'],
-  '.cjs': ['.cts'],
-}
 
 /** Returns the width of a JS string line continuation at `cursor` (`3` for `\\\r\n`, `2` for `\\\n` or `\\\r`), or `0` when `text[cursor]` is not a line continuation. Called by {@link scanJsQuotedLiteral}. */
 function lineContinuationWidthAt(text: string, cursor: number): number {
@@ -389,113 +355,6 @@ function extractJsImportSpecifiers(
   return specifiers
 }
 
-/** Normalized local JS/TS/SFC module target and whether the specifier explicitly targeted a directory (`.`, `..`, or trailing `/`). */
-interface NormalizedLocalJsModule {
-  modulePath: string
-  directoryOnly: boolean
-}
-
-/** Tells whether a stripped specifier explicitly targets a directory (`.` / `..` / trailing `/`). Called by {@link resolveLocalJsModulePath}. */
-const isDirectoryOnlySpecifier = (specifier: string): boolean =>
-  specifier === '.' || specifier === '..' || specifier.endsWith('/')
-
-/** Normalizes an `@/` root-alias import specifier into a repository-relative module path, rejecting empty, leading-slash (`@//...`), or escaping paths. Called by {@link resolveLocalJsModulePath}. */
-function normalizeAliasImportPath(specifier: string): string | undefined {
-  const normalized = posix.normalize(specifier.slice(2)).replace(/\/+$/, '')
-  const invalid =
-    !normalized ||
-    normalized === '.' ||
-    normalized === '..' ||
-    normalized.startsWith('/') ||
-    normalized.startsWith('../')
-  return invalid ? undefined : normalized
-}
-
-/** Tells whether a stripped specifier is a local relative path (`.`, `..`, `./…`, `../…`). Called by {@link resolveLocalJsModulePath}. */
-const isRelativeImportSpecifier = (specifier: string): boolean =>
-  specifier === '.' ||
-  specifier === '..' ||
-  specifier.startsWith('./') ||
-  specifier.startsWith('../')
-
-/**
- * Normalizes one local JS/TS/SFC import specifier (relative `.`, `..`, `./`, `../`, or `@/`, stripping `?query`/`#hash` suffixes) into a repository-relative module path without trailing slashes (`""` for the repository root directory) and records directory-only intent for `.`, `..`, and trailing `/`.
- * Called by {@link jsImportTargetsOf}.
- */
-function resolveLocalJsModulePath(
-  sourcePath: string,
-  rawSpecifier: string,
-): NormalizedLocalJsModule | undefined {
-  const specifier = rawSpecifier.replace(/[?#].*$/, '')
-  const directoryOnly = isDirectoryOnlySpecifier(specifier)
-  if (specifier.startsWith('@/')) {
-    const modulePath = normalizeAliasImportPath(specifier)
-    return modulePath === undefined ? undefined : { modulePath, directoryOnly }
-  }
-  if (!isRelativeImportSpecifier(specifier)) return undefined
-  const joined = posix
-    .normalize(posix.join(posix.dirname(sourcePath), specifier))
-    .replace(/\/+$/, '')
-  if (joined === '..' || joined.startsWith('../')) return undefined
-  return { modulePath: joined === '.' ? '' : joined, directoryOnly }
-}
-
-/** Finds the first indexed candidate matching any path in `paths`. Called by {@link resolveLocalJsCandidate} and {@link resolveEsmJsFallbackCandidate}. */
-function firstIndexedCandidate(
-  paths: readonly string[],
-  indexed: ReadonlyMap<string, SourceCandidate>,
-): SourceCandidate | undefined {
-  for (const path of paths) {
-    const candidate = indexed.get(path)
-    if (candidate) return candidate
-  }
-  return undefined
-}
-
-/** Resolves ESM TypeScript `.js`/`.jsx`/`.mjs`/`.cjs` import specifiers to their `.ts`/`.tsx`/`.mts`/`.cts` source files. Called by {@link resolveLocalJsCandidate}. */
-function resolveEsmJsFallbackCandidate(
-  modulePath: string,
-  indexed: ReadonlyMap<string, SourceCandidate>,
-): SourceCandidate | undefined {
-  const entry = Object.entries(ESM_JS_TO_TS_FALLBACKS).find(([jsExt]) =>
-    modulePath.endsWith(jsExt),
-  )
-  if (!entry) return undefined
-  const [jsExt, tsExts] = entry
-  const stem = modulePath.slice(0, -jsExt.length)
-  return firstIndexedCandidate(
-    tsExts.map((tsExt) => `${stem}${tsExt}`),
-    indexed,
-  )
-}
-
-/**
- * Resolves one normalized local module path against indexed Wiki candidates, resolving directory-only specifiers (`.`, `..`, trailing `/`) strictly against index files and file specifiers against exact paths (such as `./Card.svelte` or `./Layout.astro`), extensionless JS/TS/SFC suffixes, directory index files, and ESM `.js`/`.jsx`/`.mjs`/`.cjs` -> `.ts`/`.tsx`/`.mts`/`.cts` mappings.
- * Called by {@link jsImportTargetsOf}.
- *
- * @param resolved - Normalized repository-relative module path and directory-only flag.
- * @param indexed - Hash-verified Wiki candidates keyed by repository path.
- * @returns Matched indexed candidate, or `undefined` when absent.
- */
-function resolveLocalJsCandidate(
-  resolved: NormalizedLocalJsModule,
-  indexed: ReadonlyMap<string, SourceCandidate>,
-): SourceCandidate | undefined {
-  const { modulePath, directoryOnly } = resolved
-  if (modulePath === '')
-    return firstIndexedCandidate(JS_LOCAL_INDEX_FILES, indexed)
-  if (directoryOnly)
-    return firstIndexedCandidate(
-      JS_LOCAL_INDEX_FILES.map((file) => `${modulePath}/${file}`),
-      indexed,
-    )
-  const direct = firstIndexedCandidate(
-    JS_LOCAL_IMPORT_SUFFIXES.map((suffix) => `${modulePath}${suffix}`),
-    indexed,
-  )
-  return direct ?? resolveEsmJsFallbackCandidate(modulePath, indexed)
-}
-
 /** Tells whether a resolved Wiki candidate is an implementation code file (JS/TS/SFC) rather than a style or data asset. Called by {@link pushPrioritizedJsCandidate}. */
 const isImplementationJsCandidate = (candidate: SourceCandidate): boolean =>
   JS_CODE_IMPORT_EXTENSIONS.has(posix.extname(candidate.path).toLowerCase())
@@ -537,9 +396,7 @@ function jsImportTargetsOf(
   const secondary: SourceCandidate[] = []
   const { specifiers } = source.imports ?? jsImportsOf(source)
   for (const { specifier, sideEffect } of specifiers) {
-    const resolved = resolveLocalJsModulePath(source.path, specifier)
-    if (!resolved) continue
-    const target = resolveLocalJsCandidate(resolved, indexed)
+    const target = indexedModuleOf(source.path, specifier, indexed)
     if (target)
       pushPrioritizedJsCandidate(primary, secondary, target, sideEffect)
   }
@@ -1392,8 +1249,7 @@ function importRulesOf(
   )
   return (source, specifier) => {
     if (specifier !== undefined) {
-      const resolved = resolveLocalJsModulePath(source.path, specifier)
-      const target = resolved && resolveLocalJsCandidate(resolved, indexed)
+      const target = indexedModuleOf(source.path, specifier, indexed)
       return target ? [target] : []
     }
     return source.path.toLowerCase().endsWith('.rs')

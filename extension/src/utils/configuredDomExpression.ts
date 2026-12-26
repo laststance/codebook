@@ -206,7 +206,17 @@ function inspectDom(
       `(?<![\\p{L}\\p{N}])${expectedText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`,
       'u',
     ).test(elementText)
-  const textFailure = (element: Element, declaredText: string) => {
+  /** Why a condition or the click target does not hold: its reason, and counts only, never page text or attribute values. */
+  type DomFailure = {
+    reason: string
+    textDifference?: 'surrounding-text'
+    matchedElements?: number
+  }
+  type Condition = (typeof conditions)[number]
+  const textFailure = (
+    element: Element,
+    declaredText: string,
+  ): DomFailure | undefined => {
     const elementText = collapseWhitespace(element.textContent),
       expectedText = collapseWhitespace(declaredText)
     if (elementText === expectedText) return undefined
@@ -221,104 +231,111 @@ function inspectDom(
     matchedElements: number
     readingElements: number
   }[] = []
-  for (const [conditionIndex, condition] of conditions.entries()) {
-    const elements = select(condition.selector, conditionIndex),
-      element = elements?.[0]
-    // Return only the failed predicate, never page text or attribute values.
-    if (!elements)
-      return {
-        ready: false,
-        failure: { conditionIndex, reason: 'invalid-selector' },
-      }
-    if (elements.length === 0)
-      return {
-        ready: false,
-        failure: { conditionIndex, reason: 'selector-missing' },
-      }
-    // A text condition whose selector matches several elements holds when one of them reads the expected text.
-    if (condition.kind === 'text' && elements.length > 1) {
-      const expectedText = collapseWhitespace(condition.equals)
-      const readingElements = Array.from(elements).filter(
-        (candidate) =>
-          collapseWhitespace(candidate.textContent) === expectedText,
-      ).length
-      if (readingElements === 0)
-        return {
-          ready: false,
-          failure: {
-            conditionIndex,
-            reason: 'text-mismatch',
-            matchedElements: elements.length,
-          },
-        }
-      textReadings.push({
-        conditionIndex,
-        matchedElements: elements.length,
-        readingElements,
-      })
-      continue
-    }
-    if (elements.length !== 1 || !element)
-      return {
-        ready: false,
-        failure: { conditionIndex, reason: 'selector-not-unique' },
-      }
-    if (condition.kind === 'visible' && !isVisible(element, conditionIndex))
-      return {
-        ready: false,
-        failure: { conditionIndex, reason: 'not-visible' },
-      }
-    const textMismatch =
-      condition.kind === 'text'
-        ? textFailure(element, condition.equals)
-        : undefined
-    if (textMismatch)
-      return { ready: false, failure: { conditionIndex, ...textMismatch } }
-    if (
-      condition.kind === 'attribute' &&
-      element.getAttribute(condition.attribute) !== condition.equals
-    )
-      return {
-        ready: false,
-        failure: { conditionIndex, reason: 'attribute-mismatch' },
-      }
+  // A text condition whose selector matches several elements holds when one of them reads the expected text.
+  const sharedTextFailure = (
+    declaredText: string,
+    conditionIndex: number,
+    elements: ArrayLike<Element>,
+  ): DomFailure | undefined => {
+    const expectedText = collapseWhitespace(declaredText),
+      matchedElements = elements.length
+    const readingElements = Array.from(elements).filter(
+      (candidate) => collapseWhitespace(candidate.textContent) === expectedText,
+    ).length
+    if (readingElements === 0)
+      return { reason: 'text-mismatch', matchedElements }
+    textReadings.push({ conditionIndex, matchedElements, readingElements })
+    return undefined
   }
-  // The readings and the transparent controls are named only when there are any.
-  const held = {
+  const failureUnless = (
+    holds: boolean,
+    reason: string,
+  ): DomFailure | undefined => (holds ? undefined : { reason })
+  // What a condition asks of the one element its selector matches.
+  const elementFailure = (
+    condition: Condition,
+    conditionIndex: number,
+    element: Element,
+  ): DomFailure | undefined => {
+    if (condition.kind === 'text') return textFailure(element, condition.equals)
+    if (condition.kind === 'visible')
+      return failureUnless(isVisible(element, conditionIndex), 'not-visible')
+    return failureUnless(
+      element.getAttribute(condition.attribute) === condition.equals,
+      'attribute-mismatch',
+    )
+  }
+  const matchedFailure = (
+    condition: Condition,
+    conditionIndex: number,
+    elements: ArrayLike<Element>,
+  ): DomFailure | undefined => {
+    if (elements.length === 1)
+      return elementFailure(condition, conditionIndex, elements[0]!)
+    return condition.kind === 'text'
+      ? sharedTextFailure(condition.equals, conditionIndex, elements)
+      : { reason: 'selector-not-unique' }
+  }
+  const conditionFailure = (
+    condition: Condition,
+    conditionIndex: number,
+  ): DomFailure | undefined => {
+    const elements = select(condition.selector, conditionIndex)
+    if (!elements) return { reason: 'invalid-selector' }
+    return elements.length === 0
+      ? { reason: 'selector-missing' }
+      : matchedFailure(condition, conditionIndex, elements)
+  }
+  for (const [conditionIndex, condition] of conditions.entries()) {
+    const failure = conditionFailure(condition, conditionIndex)
+    if (failure)
+      return { ready: false, failure: { conditionIndex, ...failure } }
+  }
+  // Every condition holds: the readings and the transparent controls are named only when there are any.
+  const heldAnswer = (point: { x?: number; y?: number } = {}) => ({
+    ready: true,
+    ...point,
     ...(textReadings.length ? { textReadings } : {}),
     ...(transparentConditions.length ? { transparentConditions } : {}),
-  }
-  if (selector === undefined) return { ready: true, ...held }
-  const elements = select(selector),
-    element = elements?.[0]
-  if (!elements)
-    return { ready: false, failure: { reason: 'invalid-selector' } }
+  })
   // The selector matched nothing: say how many controls the page has, as counts only, so the agent learns whether the page is the expected one.
-  if (elements.length === 0)
-    return {
-      ready: false,
-      failure: {
-        reason: 'click-target-missing',
-        candidates: {
-          button: document.querySelectorAll(
-            'button,[role="button"],input[type="submit"],input[type="button"]',
-          ).length,
-          link: document.querySelectorAll('a[href]').length,
-          field: document.querySelectorAll('input,select,textarea').length,
-        },
-      },
-    }
-  if (elements.length !== 1 || !element)
-    return { ready: false, failure: { reason: 'click-target-not-unique' } }
-  // The target's own opacity says nothing: whether a click reaches it is what the hit test below answers.
-  if (!hasShownBox(element))
-    return { ready: false, failure: { reason: 'click-target-not-visible' } }
-  if (isDisabled(element))
-    return { ready: false, failure: { reason: 'click-target-disabled' } }
-  const { x, y, meets } = pointerAt(element)
-  // A centre outside the viewport cannot be hit-tested where it lies (a button below the fold would read as obscured): the target holds without a point, and the click step scrolls it into view before it reads the point.
-  if (meets === 'outside') return { ready: true, ...held }
-  return meets === 'other'
-    ? { ready: false, failure: { reason: 'click-target-obscured' } }
-    : { ready: true, x, y, ...held }
+  const missingTarget = () => ({
+    reason: 'click-target-missing',
+    candidates: {
+      button: document.querySelectorAll(
+        'button,[role="button"],input[type="submit"],input[type="button"]',
+      ).length,
+      link: document.querySelectorAll('a[href]').length,
+      field: document.querySelectorAll('input,select,textarea').length,
+    },
+  })
+  const matchedTargetFailure = (elements: ArrayLike<Element>) =>
+    elements.length === 0
+      ? missingTarget()
+      : failureUnless(elements.length === 1, 'click-target-not-unique')
+  // Whether a pointer at the target's middle reaches it. A centre outside the viewport cannot be hit-tested where it lies (a button below the fold would read as obscured): the target holds without a point, and the click step scrolls it into view before it reads the point.
+  const hitAnswer = (element: Element) => {
+    const { x, y, meets } = pointerAt(element)
+    if (meets === 'outside') return heldAnswer()
+    return meets === 'other'
+      ? { ready: false, failure: { reason: 'click-target-obscured' } }
+      : heldAnswer({ x, y })
+  }
+  // The target's own opacity says nothing: whether a click reaches it is what the hit test answers.
+  const operableTargetAnswer = (element: Element) => {
+    const failure =
+      failureUnless(hasShownBox(element), 'click-target-not-visible') ??
+      failureUnless(!isDisabled(element), 'click-target-disabled')
+    return failure ? { ready: false, failure } : hitAnswer(element)
+  }
+  const targetAnswer = (targetSelector: string) => {
+    const elements = select(targetSelector)
+    if (!elements)
+      return { ready: false, failure: { reason: 'invalid-selector' } }
+    const failure = matchedTargetFailure(elements)
+    return failure
+      ? { ready: false, failure }
+      : operableTargetAnswer(elements[0]!)
+  }
+  return selector === undefined ? heldAnswer() : targetAnswer(selector)
 }

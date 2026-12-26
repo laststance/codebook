@@ -133,8 +133,11 @@ const withoutChance = (text: string): string =>
         .split('\n'),
     ),
   ].join('\n')
-/** The places where the script's own shell waits for the one that is stopped. */
-const LEFT_TO_CHANCE = ['a pipeline', 'a $( … )']
+/**
+ * The places where the script's own shell waits for the one that is stopped.
+ * A background job is one of them: on a busy Mac, Bash 3.2 left the report out after 27 of 1,600 plain `kill`s of one script.
+ */
+const LEFT_TO_CHANCE = ['a pipeline', 'a $( … )', 'a background job']
 
 /**
  * Takes out what is left to chance where the script reads from the shell that is stopped: that read ends before the script's own signal is handled, or behind it.

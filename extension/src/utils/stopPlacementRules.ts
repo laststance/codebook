@@ -635,6 +635,74 @@ export function isLibraryModuleIn(
 }
 
 /**
+ * Tells whether a line after a declared stop's line, within its citation, can carry a position, so a stop declared on a line without one is refused before any input only when there is no later place to request it at: the debugger verifies nothing on the declared line itself, and the stop is requested at the first mapped position after it ({@link resolveArmedPlace}), from which its rule is measured.
+ * Called by the declared-line check of preparation. The sealed map decides when it was scanned completely; when it is too large to scan, the sealed source text decides, so a small and an oversized map follow one rule.
+ * @param stop - The declared stop whose own line has no position.
+ * @param endLine - The last line of the stop's citation; a binding after it is refused by the stop's rule anyway.
+ * @returns
+ * - `true` when the map has a position on a later line of the citation, or, for a map too large to scan, when a later line is neither blank nor a comment: arming then decides
+ * - `false` when the declared line is the citation's last, or every later line has no position (blank or comment-only for a map too large to scan)
+ * @example
+ * ```ts
+ * canLaterLineBind(stop, 95) // true for a stop declared on `return (` above `<form>`
+ * ```
+ */
+export function canLaterLineBind(stop: PreparedStop, endLine: number): boolean {
+  if (stop.scan.positions.some((position) => position.line > stop.source.line))
+    return true
+  if (stop.scan.complete) return false
+  // The scan stopped at its size limit before it found a later position: any remaining line that could hold code may be where the stop is requested, which the debugger's break locations decide when it is armed.
+  return hasLaterCodeLine(stop, endLine)
+}
+
+/**
+ * Says whether a stop's rule holds for a pause on a bound line, as the second check of {@link acceptsAsJudged}.
+ * @param stop - The stop whose binding is judged.
+ * @param line - The line the debugger bound the stop on, which the rule accepts.
+ * @param pausedThere - The generated place of the paused top frame on that line.
+ * @returns `true` when the rule was not built for a generated place of this line (the map's rule, or a judgement of another line), and when it was built for exactly this place; `false` when it was built for another generated place of the line.
+ * @example
+ * ```ts
+ * isRuleBuiltForPlace(stop, 32, { lineNumber: 32, columnNumber: 52 }) // true once the rule was built for the binding at generated 32:52
+ * ```
+ */
+export function isRuleBuiltForPlace(
+  stop: PreparedStop,
+  line: number,
+  pausedThere: GeneratedPosition,
+): boolean {
+  const judged = stop.judgedBinding
+  // A rule that was not built for a generated place of this line holds wherever the program stands on it.
+  if (judged?.line !== line || !judged.generated) return true
+  return isSameGeneratedPosition(judged.generated, pausedThere)
+}
+
+/**
+ * Says whether the stop's rule already refused this very binding at the generated place it is judged at, as the third check of {@link acceptsByBreakLocations} and of {@link acceptsUnderBreakLocations}: the refusal then stands, and the debugger is not asked and the journal not written a second time. The first judgement of a binding (when the adapter's news arrives, or the module is announced) keeps the journal entry, because that is when the run learned it; a later read of the receipt, before the input or at the pause, has nothing new to judge.
+ * A pause at another generated place than the refusal was built for is new information and is judged once more, and so is a pause after a refusal that knew no generated place.
+ * @param stop - The stop whose binding is judged.
+ * @param bound - The line and column the debugger bound the stop at.
+ * @param pausedThere - The generated place of the paused top frame on the bound line ({@link pausedOnLine}); `undefined` before any pause.
+ * @returns `true` when the rule refuses the line and was built for this line and column, before a pause or for exactly the place of this pause; `false` otherwise.
+ * @example
+ * ```ts
+ * isRefusalJudged(stop, { line: 7, column: 3 }, undefined) // true once the news that named 7:3 was judged and refused
+ * ```
+ */
+export function isRefusalJudged(
+  stop: PreparedStop,
+  bound: { line: number; column: number },
+  pausedThere: GeneratedPosition | undefined,
+  module: StopModule = stop,
+): boolean {
+  const judged = judgementOf(stop, bound)
+  if (!judged || stop.acceptsBoundLine(bound.line)) return false
+  // A refusal taken in another coexisting instance says nothing about this script's code.
+  if (pausedThere && !isJudgedInScript(stop, module)) return false
+  return !pausedThere || isSameGeneratedPosition(judged.generated, pausedThere)
+}
+
+/**
  * Names how a server stop's paused frame may take the place of its bound place, for {@link attributeFramePlace}, before the pause's breakpoint ids are read.
  * @param stop - The paused server stop, already bound.
  * @param frame - The debugger's top stack frame, if it reported one.
@@ -673,50 +741,4 @@ export function frameAttributionOf(
   return place.line < bound.line && stop.acceptsBoundLine(place.line)
     ? { entry: 'breakpoint.frame-place-attributed', place }
     : undefined
-}
-
-/**
- * Says whether the stop's rule already refused this very binding at the generated place it is judged at, as the third check of {@link acceptsByBreakLocations} and of {@link acceptsUnderBreakLocations}: the refusal then stands, and the debugger is not asked and the journal not written a second time. The first judgement of a binding (when the adapter's news arrives, or the module is announced) keeps the journal entry, because that is when the run learned it; a later read of the receipt, before the input or at the pause, has nothing new to judge.
- * A pause at another generated place than the refusal was built for is new information and is judged once more, and so is a pause after a refusal that knew no generated place.
- * @param stop - The stop whose binding is judged.
- * @param bound - The line and column the debugger bound the stop at.
- * @param pausedThere - The generated place of the paused top frame on the bound line ({@link pausedOnLine}); `undefined` before any pause.
- * @returns `true` when the rule refuses the line and was built for this line and column, before a pause or for exactly the place of this pause; `false` otherwise.
- * @example
- * ```ts
- * isRefusalJudged(stop, { line: 7, column: 3 }, undefined) // true once the news that named 7:3 was judged and refused
- * ```
- */
-export function isRefusalJudged(
-  stop: PreparedStop,
-  bound: { line: number; column: number },
-  pausedThere: GeneratedPosition | undefined,
-  module: StopModule = stop,
-): boolean {
-  const judged = judgementOf(stop, bound)
-  if (!judged || stop.acceptsBoundLine(bound.line)) return false
-  // A refusal taken in another coexisting instance says nothing about this script's code.
-  if (pausedThere && !isJudgedInScript(stop, module)) return false
-  return !pausedThere || isSameGeneratedPosition(judged.generated, pausedThere)
-}
-
-/**
- * Tells whether a line after a declared stop's line, within its citation, can carry a position, so a stop declared on a line without one is refused before any input only when there is no later place to request it at: the debugger verifies nothing on the declared line itself, and the stop is requested at the first mapped position after it ({@link resolveArmedPlace}), from which its rule is measured.
- * Called by the declared-line check of preparation. The sealed map decides when it was scanned completely; when it is too large to scan, the sealed source text decides, so a small and an oversized map follow one rule.
- * @param stop - The declared stop whose own line has no position.
- * @param endLine - The last line of the stop's citation; a binding after it is refused by the stop's rule anyway.
- * @returns
- * - `true` when the map has a position on a later line of the citation, or, for a map too large to scan, when a later line is neither blank nor a comment: arming then decides
- * - `false` when the declared line is the citation's last, or every later line has no position (blank or comment-only for a map too large to scan)
- * @example
- * ```ts
- * canLaterLineBind(stop, 95) // true for a stop declared on `return (` above `<form>`
- * ```
- */
-export function canLaterLineBind(stop: PreparedStop, endLine: number): boolean {
-  if (stop.scan.positions.some((position) => position.line > stop.source.line))
-    return true
-  if (stop.scan.complete) return false
-  // The scan stopped at its size limit before it found a later position: any remaining line that could hold code may be where the stop is requested, which the debugger's break locations decide when it is armed.
-  return hasLaterCodeLine(stop, endLine)
 }

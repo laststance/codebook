@@ -103,7 +103,7 @@ function nodeServerStateWord(
 
 /**
  * Projects a node-server run into the fields the run resource and `codebook_status` show: the state, the next actions, the server participant with the continuation arguments of a pause at a declared stop, and the `nodeServer` block with the stop, request, response and failure facts. A lost response is recovered by reading these, never by sending again.
- * Called by {@link StudyService.state} for a run of the node-server profile.
+ * Called by {@link StudyService.nodeServerParts} for a run of the node-server profile.
  * @param input - The service's record of the run ({@link NodeServerProjectionInput}).
  * @returns
  * - `state`: one of the ten {@link NodeServerState} words

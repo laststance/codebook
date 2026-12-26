@@ -8971,7 +8971,7 @@ test('a Cursor skill in a 3,900-byte home folder with storage inside $HOME insta
           join(homeRoot, '.cursor', 'skills', 'codebook', 'references'),
         )
       ).sort(),
-      receiptWithinLimit: receiptBytes > 0 && receiptBytes <= 16_384,
+      receiptWithinLimit: receiptBytes > 0 && receiptBytes <= 32_768,
       referencesReceiptWithinLimit:
         referencesReceiptBytes > 0 && referencesReceiptBytes <= 16_384,
     },

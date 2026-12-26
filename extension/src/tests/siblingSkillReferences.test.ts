@@ -1157,8 +1157,8 @@ test('reconnect refuses an ordinary learner-deleted sibling reference when no tr
   )
 })
 
-// Value: protects=16,384-byte serialized record budget across 2,800-byte and 3,900-byte home directories (including storage inside $HOME, cross-volume retention, and opted-in symlinked resolvedTargetPath) plus deterministic UPDATE_RECORD_TOO_LARGE refusal and remove-then-setup recovery on every OS; fails_when=compact v2 records exceed 16,384 bytes or over-limit updates mutate live files or break remove-then-setup recovery; why_new=Cycle 0189 Codex [P1] #5; seam=pure byte-size check + loadModule with tightened CURSOR_SKILL_RECEIPT_LIMIT_BYTES
-test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte homes and refuses over-limit updates cleanly with working remove-then-setup recovery', async (context) => {
+// Value: protects=32,768-byte serialized record budget across 2,800-byte and 3,900-byte home directories (including storage inside $HOME, cross-volume retention, and opted-in symlinked resolvedTargetPath) plus deterministic UPDATE_RECORD_TOO_LARGE refusal and remove-then-setup recovery on every OS; fails_when=compact v2 records exceed 32,768 bytes or over-limit updates mutate live files or break remove-then-setup recovery; why_new=Cycle 0189 Codex [P1] #5; seam=pure byte-size check + loadModule with tightened CURSOR_SKILL_RECEIPT_LIMIT_BYTES
+test('keeps serialized v2 records within 32,768 bytes for 2,800- and 3,900-byte homes and refuses over-limit updates cleanly with working remove-then-setup recovery', async (context) => {
   // Part 1: exact serialized byte budgets for 2,800-byte and 3,900-byte long homes (runs on macOS, Linux, and Windows!)
   const fakeSha = 'a'.repeat(64)
   const fakeId = { sha256: fakeSha, device: '16777233', inode: '9001002' }
@@ -1286,17 +1286,17 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     assert.ok(
       serializedRecordBytes(setupJournal) <=
         constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-      `${scenario.name} setupJournal (${serializedRecordBytes(setupJournal)}B) exceeded 16,384B`,
+      `${scenario.name} setupJournal (${serializedRecordBytes(setupJournal)}B) exceeded 32,768B`,
     )
     assert.ok(
       serializedRecordBytes(removalJournal) <=
         constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-      `${scenario.name} removalJournal (${serializedRecordBytes(removalJournal)}B) exceeded 16,384B`,
+      `${scenario.name} removalJournal (${serializedRecordBytes(removalJournal)}B) exceeded 32,768B`,
     )
     assert.ok(
       serializedRecordBytes(refsReceipt) <=
         constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-      `${scenario.name} refsReceipt (${serializedRecordBytes(refsReceipt)}B) exceeded 16,384B`,
+      `${scenario.name} refsReceipt (${serializedRecordBytes(refsReceipt)}B) exceeded 32,768B`,
     )
   }
 
@@ -1308,22 +1308,14 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     paths.homeRoot,
   )
   await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
-  await writeFile(
-    join(paths.sourceDirectory, 'references', 'browser-and-server-runs.md'),
-    '# Updated browser\n',
-    'utf8',
-  )
-  await writeFile(
-    join(paths.sourceDirectory, 'references', 'test-extension-script-runs.md'),
-    '# Updated tests\n',
-    'utf8',
-  )
-  await writeFile(
-    join(paths.sourceDirectory, 'references', 'deepwiki.md'),
-    '# Updated deepwiki\n',
-    'utf8',
-  )
-  // Compute exact serialized byte sizes of this platform's PendingRemovalV2 and 4-replace PendingSkillV2 (including Windows JSON backslash escaping) so the midpoint cap is deterministic on macOS, Linux, and Windows.
+  // Every reference changes, so the record of the update names each file as replaced, however many a version has.
+  for (const path of SKILL_REFERENCES)
+    await writeFile(
+      join(paths.sourceDirectory, path),
+      `# Updated ${path}\n`,
+      'utf8',
+    )
+  // Compute exact serialized byte sizes of this platform's PendingRemovalV2 and all-replace PendingSkillV2 (including Windows JSON backslash escaping) so the midpoint cap is deterministic on macOS, Linux, and Windows.
   const probeOwner = {
     skillSha256: fakeSha,
     skillVersion: '1.1.5',
@@ -1428,7 +1420,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
       join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
       'utf8',
     ),
-    '# Updated deepwiki\n',
+    '# Updated references/deepwiki.md\n',
   )
 })
 

@@ -33,7 +33,6 @@ export const BASH_SCRIPT_REPLAY_TEXT = {
   nextEvent: 'Next event',
   play: 'Play',
   pause: 'Pause',
-  stepDetails: 'Step details',
   playingStatus: 'Bash script replay playing',
   pausedStatus: 'Bash script replay paused',
   showMore: 'Show more',

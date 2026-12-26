@@ -127,6 +127,66 @@ type VerifiedRegistration = {
   unverifiedByNews?: boolean
 }
 
+/** The latest registration request of one session: where this breakpoint stands in it, and what the adapter answered. */
+type Registration = {
+  requestSequence: number
+  index: number
+  count: number
+  receipt?: RegistrationReceipt
+  failure?: string
+  /** Where the adapter's latest `breakpoint` event put the acknowledged breakpoint when the owner refuses that place; while it is set the receipt does not stand. Also where a refused registration reply verified the breakpoint, beside `failure`. */
+  refusedAt?: VerifiedPlace
+} & VerifiedRegistration
+
+/** The removal of the breakpoint from the session it is acknowledged in, until that session's adapter confirms it. */
+type Retirement = {
+  sessionId: string
+  ownedBreakpointId?: number
+  requestSequence?: number
+  confirmed: boolean
+  failure?: string
+} & VerifiedRegistration
+
+/** The parsed body of a setBreakpoints reply; {@link OwnedRepositoryBreakpoint} reads its own entry at the index of its request. */
+type RegistrationReply = ReturnType<typeof registrationResponseSchema.safeParse>
+
+/**
+ * Words what a reply answered for the owned breakpoint, for the refusal of {@link OwnedRepositoryBreakpoint}'s registration.
+ * @param binding - The entry at the owned breakpoint's index; `undefined` when the reply held none there.
+ * @returns The answered position and whether it was verified.
+ * @example answeredPositionText({ id: 8, verified: true, line: 26 }) // => 'answered 26:no column verified'
+ */
+function answeredPositionText(
+  binding: RegistrationBinding | undefined,
+): string {
+  if (!binding) return 'no answer for this breakpoint'
+  return `answered ${binding.line ?? 'no line'}:${binding.column ?? 'no column'} ${binding.verified ? 'verified' : 'unverified'}`
+}
+
+/**
+ * Lists every field a reply gave the owned breakpoint, for the diagnosis part of a refused registration.
+ * @param binding - The entry at the owned breakpoint's index; `undefined` when the reply held none there.
+ * @param path - The source file the breakpoint was requested in.
+ * @returns The fields, each `null` when the reply did not name it.
+ * @example answeredFieldsOf(undefined, '/repo/actions.ts').selectedId // => null
+ */
+function answeredFieldsOf(
+  binding: RegistrationBinding | undefined,
+  path: string,
+) {
+  const answeredPath = binding?.source?.path
+  return {
+    selectedId: binding?.id ?? null,
+    selectedVerified: binding?.verified ?? null,
+    selectedReason: binding?.reason ?? null,
+    selectedLine: binding?.line ?? null,
+    selectedColumn: binding?.column ?? null,
+    selectedSourceMatches: answeredPath
+      ? isSameFileInAnyCase(resolve(answeredPath), resolve(path))
+      : null,
+  }
+}
+
 /**
  * Reads the place a binding is verified at; called by {@link OwnedRepositoryBreakpoint.verifiedPlaces} before it compares that place with the requested line.
  * @param binding - The owned breakpoint's parsed entry of a setBreakpoints reply or `breakpoint` event.
@@ -185,18 +245,7 @@ function retirementWaitState(
 /** Removes only one installed breakpoint and requires its selected adapter's replacement ACK before continuation. @example await owned.retire(selected, signal) */
 export class OwnedRepositoryBreakpoint {
   readonly breakpoint: vscode.SourceBreakpoint
-  private readonly registrations = new Map<
-    string,
-    {
-      requestSequence: number
-      index: number
-      count: number
-      receipt?: RegistrationReceipt
-      failure?: string
-      /** Where the adapter's latest `breakpoint` event put the acknowledged breakpoint when the owner refuses that place; while it is set the receipt does not stand. Also where a refused registration reply verified the breakpoint, beside `failure`. */
-      refusedAt?: VerifiedPlace
-    } & VerifiedRegistration
-  >()
+  private readonly registrations = new Map<string, Registration>()
   /** Every id each session's adapter gave this breakpoint in a registration reply that identified it, whether its owner accepted the place or refused it, kept across later registrations until the breakpoint is removed or retired; read by {@link wasAnsweredWith} and {@link answeredIds}. An adapter that numbers its breakpoints upward (js-debug) never gives another breakpoint an id kept here. */
   private readonly answeredIdsBySession = new Map<string, Set<number>>()
   /** Where this breakpoint stands in each registration request a session's adapter has not answered yet, by session id and request sequence ({@link keepRequestedPosition}): the answer to an earlier request can arrive after the editor sent a later one for the same file, and it is read at the index and count of its own request ({@link rememberEarlierAnswer}). Forgotten with the answer, and by the removal or retirement. */
@@ -205,13 +254,7 @@ export class OwnedRepositoryBreakpoint {
     Map<number, { index: number; count: number }>
   >()
   /** `ownedBreakpointId` is the adapter id acknowledged for this breakpoint; with it, a learner breakpoint left on the same line is told apart from the owned one. */
-  private retirement?: {
-    sessionId: string
-    ownedBreakpointId?: number
-    requestSequence?: number
-    confirmed: boolean
-    failure?: string
-  } & VerifiedRegistration
+  private retirement?: Retirement
   retired = false
   /**
    * Adds the owned breakpoint to the editor at the requested position: the place its owner asks the debugger for. A Node test run requests the position its stop was declared at; a configured run requests the declared position, or the first mapped position after a declared line without one ({@link resolveArmedPlace}).
@@ -305,7 +348,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Tells whether an adapter reply names a position this owner accepts; called by {@link onResponse} for the owned breakpoint's entry.
+   * Tells whether an adapter reply names a position this owner accepts; called by {@link answerRegistration} for the owned breakpoint's entry.
    * A reply may leave a position out while it is pending; a verified one must name the requested line, at any column, because the stop is committed at the position the debugger bound. A verified reply on a line the owner's rule accepts is taken too.
    * @param binding - The owned breakpoint's entry of the setBreakpoints reply.
    * @returns `false` when the reply names another line that the owner's rule does not accept.
@@ -338,7 +381,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Gives {@link onResponse} and {@link onEvent} the places an acknowledged binding names: where it is verified, and the receipt's `movedTo` entry, whose key is absent unless the breakpoint moved so every other receipt keeps its shape.
+   * Gives {@link answerRegistration} and {@link onEvent} the places an acknowledged binding names: where it is verified, and the receipt's `movedTo` entry, whose key is absent unless the breakpoint moved so every other receipt keeps its shape.
    * @param binding - The owned breakpoint's parsed entry of a setBreakpoints reply or `breakpoint` event that {@link acknowledgesPosition} accepted.
    * @returns `verifiedAt` for a verified binding that names its whole position, and `movedTo` when that is another line than requested.
    * @example
@@ -358,7 +401,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Tells whether a breakpoint position of a request or reply may be the owned one, for the two retirement checks: {@link onRequest}, when the adapter never acknowledged the owned breakpoint, and {@link onResponse}, when its reply does not identify every breakpoint.
+   * Tells whether a breakpoint position of a request or reply may be the owned one, for the two retirement checks: {@link onRequest}, when the adapter never acknowledged the owned breakpoint, and {@link mayHoldOwnedBreakpoint}, when the adapter's reply does not identify every breakpoint.
    * @param position - One breakpoint of the editor's replacement request or of the adapter's reply; a position without a column matches any column of its line.
    * @param verifiedAt - Where the adapter verified the owned breakpoint, which also counts as its place; left out by {@link onRequest}, whose owner was never acknowledged and so was verified nowhere.
    * @returns `true` for the requested position and for the verified place.
@@ -391,85 +434,110 @@ export class OwnedRepositoryBreakpoint {
       response,
       registration?.requestSequence,
     )
-    if (
-      !this.retirement &&
-      registration?.requestSequence === response.request_seq &&
-      !registration.failure
-    ) {
-      const parsed = registrationResponseSchema.safeParse(response.body)
-      const binding = parsed.success
-        ? parsed.data.breakpoints[registration.index]
-        : undefined
-      // DAP preserves request order; never select an arbitrary matching line from a truncated/reordered response.
-      const isIdentifiedAnswer =
-        response.success &&
-        parsed.success &&
-        parsed.data.breakpoints.length === registration.count &&
-        this.isIdentifiedBinding(binding, parsed.data.breakpoints)
-      // The entry names the adapter's id of this breakpoint wherever the adapter bound it: a pause that names that id hit this breakpoint, also where its owner refuses the place (F2).
-      if (isIdentifiedAnswer) this.rememberAnsweredId(session.id, binding.id)
-      const isOwnAnswer = isIdentifiedAnswer && this.isInOwnedSource(binding)
-      if (!isOwnAnswer || !this.acknowledgesPosition(binding)) {
-        // The readable positions come first; the JSON keeps every field of the reply for diagnosis.
-        registration.failure = `Selected adapter did not acknowledge the breakpoint registration (requested ${this.line}:${this.column}, ${
-          binding
-            ? `answered ${binding.line ?? 'no line'}:${binding.column ?? 'no column'} ${binding.verified ? 'verified' : 'unverified'}`
-            : 'no answer for this breakpoint'
-        }): ${JSON.stringify({
-          responseSuccess: response.success,
-          responseCount: parsed.success ? parsed.data.breakpoints.length : null,
-          expectedCount: registration.count,
-          expectedLine: this.line,
-          expectedColumn: this.column,
-          selectedId: binding?.id ?? null,
-          selectedVerified: binding?.verified ?? null,
-          selectedReason: binding?.reason ?? null,
-          selectedLine: binding?.line ?? null,
-          selectedColumn: binding?.column ?? null,
-          selectedSourceMatches: binding?.source?.path
-            ? this.isOwnedPath(binding.source.path)
-            : null,
-        })}`
-        registration.refusedAt = this.refusedReplyPlace(binding, isOwnAnswer)
-      } else {
-        const { verifiedAt, ...moved } = this.verifiedPlaces(binding)
-        registration.verifiedAt = verifiedAt
-        // A verified reply without a column still says on which line the breakpoint stands.
-        registration.verifiedLine = binding.verified ? binding.line : undefined
-        registration.receipt = {
-          sessionId: session.id,
-          requestSequence: response.request_seq,
-          breakpointId: binding.id,
-          status: binding.verified ? 'bound' : 'pending',
-          ...moved,
-        }
-      }
+    if (this.retirement) {
+      this.answerRetirement(this.retirement, session, response)
+      return
     }
-    const retirement = this.retirement
+    if (registration?.requestSequence === response.request_seq)
+      this.answerRegistration(registration, session, response)
+  }
+
+  /**
+   * Takes the adapter's answer to the latest registration request: a receipt when it acknowledges this breakpoint at a place the owner accepts, else the refusal {@link registration} throws.
+   * Called by {@link onResponse}; a request that was already refused when it was sent stays refused.
+   * @param registration - The session's latest registration, whose request this answers.
+   * @param session - The session whose adapter answered.
+   * @param response - The adapter's answer.
+   * @example this.answerRegistration(registration, session, response) // registration.receipt?.status === 'bound'
+   */
+  private answerRegistration(
+    registration: Registration,
+    session: vscode.DebugSession,
+    response: DebugProtocol.Response,
+  ): void {
+    if (registration.failure) return
+    const reply = registrationResponseSchema.safeParse(response.body)
+    const breakpoints = reply.success ? reply.data.breakpoints : []
+    // DAP preserves request order; never select an arbitrary matching line from a truncated/reordered response.
+    const binding = breakpoints[registration.index]
+    const isIdentifiedAnswer =
+      response.success &&
+      reply.success &&
+      breakpoints.length === registration.count &&
+      this.isIdentifiedBinding(binding, breakpoints)
+    // The entry names the adapter's id of this breakpoint wherever the adapter bound it: a pause that names that id hit this breakpoint, also where its owner refuses the place (F2).
+    if (isIdentifiedAnswer) this.rememberAnsweredId(session.id, binding.id)
+    const isOwnAnswer = isIdentifiedAnswer && this.isInOwnedSource(binding)
+    if (!isOwnAnswer || !this.acknowledgesPosition(binding)) {
+      registration.failure = this.registrationRefusalText(
+        registration,
+        response,
+        reply,
+      )
+      registration.refusedAt = this.refusedReplyPlace(binding, isOwnAnswer)
+      return
+    }
+    const { verifiedAt, ...moved } = this.verifiedPlaces(binding)
+    registration.verifiedAt = verifiedAt
+    // A verified reply without a column still says on which line the breakpoint stands.
+    registration.verifiedLine = binding.verified ? binding.line : undefined
+    registration.receipt = {
+      sessionId: session.id,
+      requestSequence: response.request_seq,
+      breakpointId: binding.id,
+      status: binding.verified ? 'bound' : 'pending',
+      ...moved,
+    }
+  }
+
+  /**
+   * Words why an answer does not acknowledge the registration: the readable positions come first, and the JSON keeps every field of the reply for diagnosis. Called by {@link answerRegistration}.
+   * @param registration - The registration the answer refuses.
+   * @param response - The adapter's answer.
+   * @param reply - Its parsed body.
+   * @returns The refusal.
+   * @example this.registrationRefusalText(registration, response, reply) // => 'Selected adapter did not acknowledge the breakpoint registration (requested 20:5, answered 26:5 verified): {…}'
+   */
+  private registrationRefusalText(
+    registration: Registration,
+    response: DebugProtocol.Response,
+    reply: RegistrationReply,
+  ): string {
+    const breakpoints = reply.success ? reply.data.breakpoints : undefined
+    const binding = breakpoints?.[registration.index]
+    return `Selected adapter did not acknowledge the breakpoint registration (requested ${this.line}:${this.column}, ${answeredPositionText(binding)}): ${JSON.stringify(
+      {
+        responseSuccess: response.success,
+        responseCount: breakpoints?.length ?? null,
+        expectedCount: registration.count,
+        expectedLine: this.line,
+        expectedColumn: this.column,
+        ...answeredFieldsOf(binding, this.path),
+      },
+    )}`
+  }
+
+  /**
+   * Takes the adapter's answer to the request that removed this breakpoint: the removal is confirmed once the answer holds the breakpoint no more. Called by {@link onResponse} while a retirement is under way; an answer of another session or to another request says nothing about it.
+   * @param retirement - The retirement under way.
+   * @param session - The session whose adapter answered.
+   * @param response - The adapter's answer.
+   * @example this.answerRetirement(retirement, session, response) // retirement.confirmed === true
+   */
+  private answerRetirement(
+    retirement: Retirement,
+    session: vscode.DebugSession,
+    response: DebugProtocol.Response,
+  ): void {
     if (
-      !retirement ||
       session.id !== retirement.sessionId ||
-      response.command !== 'setBreakpoints' ||
       response.request_seq !== retirement.requestSequence
     )
       return
-    const parsed = responseSchema.safeParse(response.body)
-    const ownedBreakpointId = retirement.ownedBreakpointId
-    // With every remaining breakpoint identified, only the owned id counts; otherwise any breakpoint left on the owned position might be it.
-    const identified =
-      parsed.success &&
-      ownedBreakpointId !== undefined &&
-      parsed.data.breakpoints.every((position) => position.id !== undefined)
-    const ownedRemains =
-      !parsed.success ||
-      (identified
-        ? parsed.data.breakpoints.some(
-            (position) => position.id === ownedBreakpointId,
-          )
-        : parsed.data.breakpoints.some((position) =>
-            this.isOwnedPosition(position, retirement.verifiedAt),
-          ))
-    if (!response.success || ownedRemains) {
+    if (
+      !response.success ||
+      this.mayHoldOwnedBreakpoint(response.body, retirement)
+    ) {
       retirement.failure =
         'Selected adapter did not confirm retirement of the owned breakpoint.'
       return
@@ -478,7 +546,31 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Tells {@link onResponse} whether the reply's entry for the owned breakpoint identifies one breakpoint the adapter did not fail: the part of an acknowledgement that does not depend on where the breakpoint was bound.
+   * Tells {@link answerRetirement} whether the owned breakpoint may still stand among the breakpoints an answer lists.
+   * With every remaining breakpoint identified, only the owned id counts; otherwise any breakpoint left on the owned position might be it.
+   * @param body - The answer's body; one that cannot be read may hold it.
+   * @param retirement - The retirement, for the owned id and the place the breakpoint was verified at.
+   * @example this.mayHoldOwnedBreakpoint({ breakpoints: [{ id: 4 }] }, { ownedBreakpointId: 7, … }) // => false
+   */
+  private mayHoldOwnedBreakpoint(
+    body: unknown,
+    { ownedBreakpointId, verifiedAt }: Retirement,
+  ): boolean {
+    const parsed = responseSchema.safeParse(body)
+    if (!parsed.success) return true
+    const { breakpoints } = parsed.data
+    if (
+      ownedBreakpointId !== undefined &&
+      breakpoints.every((position) => position.id !== undefined)
+    )
+      return breakpoints.some((position) => position.id === ownedBreakpointId)
+    return breakpoints.some((position) =>
+      this.isOwnedPosition(position, verifiedAt),
+    )
+  }
+
+  /**
+   * Tells {@link answerRegistration} whether the reply's entry for the owned breakpoint identifies one breakpoint the adapter did not fail: the part of an acknowledgement that does not depend on where the breakpoint was bound.
    * @param binding - The entry at the owned breakpoint's index of the reply; `undefined` when the reply holds none there.
    * @param breakpoints - Every entry of the reply.
    * @returns `true` for an entry with an id that no other entry of the reply carries and whose reason is not `failed`; `false` otherwise.
@@ -497,7 +589,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Tells {@link onRequest} and {@link onResponse} whether a path the editor or the adapter names is the owned file.
+   * Tells {@link onRequest} and {@link answerRegistration} whether a path the editor or the adapter names is the owned file.
    * The editor keeps one source for all spellings of a file on a file system without letter case and sends the one the adapter announced last, which need not be the one the breakpoint was added under.
    * @param path - The named path.
    * @returns `true` for the owned path, and for the same file written in another letter case.
@@ -507,13 +599,13 @@ export class OwnedRepositoryBreakpoint {
     return isSameFileInAnyCase(resolve(path), resolve(this.path))
   }
 
-  /** Tells {@link onResponse} whether the reply's entry lies in the owned source; an entry that names no source is taken as the owned one's. @example this.isInOwnedSource({ verified: true, source: { path: '/other/file.ts' } }) // => false */
+  /** Tells {@link answerRegistration} whether the reply's entry lies in the owned source; an entry that names no source is taken as the owned one's. @example this.isInOwnedSource({ verified: true, source: { path: '/other/file.ts' } }) // => false */
   private isInOwnedSource(binding: RegistrationBinding): boolean {
     return !(binding.source?.path && !this.isOwnedPath(binding.source.path))
   }
 
   /**
-   * Gives {@link onResponse} the place a refused registration reply verified the owned breakpoint at, so the owner can read it with {@link refusedPlace} instead of taking it from the refusal's text.
+   * Gives {@link answerRegistration} the place a refused registration reply verified the owned breakpoint at, so the owner can read it with {@link refusedPlace} instead of taking it from the refusal's text.
    * A place is kept only for a reply that was refused for its place alone: a reply that failed, is incomplete, does not identify the breakpoint or names another source says nothing its owner could request again from.
    * @param binding - The owned breakpoint's entry of the refused reply; `undefined` when the reply held none.
    * @param isOwnAnswer - Whether the reply acknowledged the breakpoint in every respect but its place.
@@ -585,7 +677,7 @@ export class OwnedRepositoryBreakpoint {
     )
   }
 
-  /** Keeps an id a session's adapter gave this breakpoint, for {@link onResponse}. @example this.rememberAnsweredId('page-session', 9) */
+  /** Keeps an id a session's adapter gave this breakpoint, for {@link answerRegistration}. @example this.rememberAnsweredId('page-session', 9) */
   private rememberAnsweredId(sessionId: string, id: number): void {
     const ids = this.answeredIdsBySession.get(sessionId) ?? new Set<number>()
     ids.add(id)
@@ -1120,7 +1212,7 @@ export class OwnedRepositoryBreakpoint {
   }
 
   /**
-   * Judges the place the adapter's latest news put the acknowledged breakpoint at once more, after its owner's rule changed; {@link ConfiguredBrowserRun} calls it when the debugger's own break locations accept a place the source map alone refused ({@link ConfiguredBrowserRun.registeredStop}).
+   * Judges the place the adapter's latest news put the acknowledged breakpoint at once more, after its owner's rule changed; {@link ConfiguredBrowserRun} calls it when the debugger's own break locations accept a place the source map alone refused ({@link StopBinding.registeredStop}).
    * Only news can be judged again: a registration reply that was refused keeps its failure, because the reply's breakpoint was never taken as the owned one, and its owner requests the breakpoint again instead.
    * @param session - The debug session whose adapter sent the news.
    * @returns `true` when the session's acknowledged breakpoint had a refused place that the owner's rule now accepts, and the receipt stands there; `false` otherwise, and nothing changes.

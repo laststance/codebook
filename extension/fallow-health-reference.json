@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "ef4843b6246197868684523116361a64f3bfc95e",
+  "sourceRevision": "4ade367a56254fd14987fa61d611eda08be982ed",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "3cbbbbff9975dd25e68dbc468cdb8679d7d6439e6db3ce612a35891c19de45c6"
+    "sha256": "b1c54be6190bb903f0d3de4b96f50daf8751458057fe82f4b0c64e8e9c26dea5"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -23,17 +23,17 @@
     "extension/.fallowrc.json": "cf8b7fc2a2389c7719f9c32b9d0fc09583085bac51bfa655ceeff0285c820716"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-26",
-    "tests": 20641,
-    "passed": 20611,
+    "recordedOn": "2026-12-27",
+    "tests": 21372,
+    "passed": 21341,
     "failed": 0,
     "cancelled": 0,
-    "skipped": 16,
+    "skipped": 17,
     "todo": 14,
-    "coverageFiles": 2072,
-    "coverageSha256": "3cd23d560ec2971ae85322b3372edc355ece76157aa59255ff26fdb899b7a80e",
-    "suiteLogSha256": "46016793ed1fe0e8dd5d1924d666de5c6b7eb51f6ca5c834db9a4d8fb83d8f70",
-    "baselineEntries": 239
+    "coverageFiles": 2250,
+    "coverageSha256": "9ad6346569750892e5d2c0ce1b5e457cf1a3c106d0aec537282921f1b8b8ed1e",
+    "suiteLogSha256": "57771e98f22d978191b4c4a635786d7bd2103b14efbfbfbfddf21cb027217617",
+    "baselineEntries": 22
   },
   "droppedFixedFindings": [
     {
@@ -549,6 +549,20 @@
       },
       "after": {},
       "reason": "The retake for Fallow 4.0.1 on 06ab7d70a finds the complexity finding of src/repositorySource.ts gone; its source changed in Cycles 0195 to 0197. No file has more findings than in the prior baseline of Fallow 3.59.1; baseline entries move from 190 to 188. Version 4 of the format names the function of each finding."
+    },
+    {
+      "on": "2026-12-27",
+      "cycle": "0201",
+      "file": "53 files",
+      "before": {
+        "entries": 239,
+        "functions with a CRAP finding": 147
+      },
+      "after": {
+        "entries": 22,
+        "functions with a CRAP finding": 0
+      },
+      "reason": "The owner counts every function at CRAP 25 or above as a violation, old code too. The retake on 4ade367a5 finds none left: the functions are split by step and by case (Cycle 0201). What stays are 22 findings of cyclomatic or cognitive complexity in 18 files, each of them in the baseline before; no function is new in it. Scoring against the prior baseline exited 0."
     }
   ]
 }

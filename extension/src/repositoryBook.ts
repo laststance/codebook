@@ -253,12 +253,9 @@ export class RepositoryBookStore {
       if (receipt) return receipt
       this.assertActive(deadlineAt, signal)
       this.assertRevision(current, intent.expectedRevision)
-      if (!current && (await this.entries()).length >= BOOK_MAX_FILES)
-        throw new StudyError(
-          'LIMIT_EXCEEDED',
-          `Repository library already retains ${BOOK_MAX_FILES} books; no book was removed.`,
-        )
-      if ((current?.revisions.length ?? 0) >= BOOK_MAX_REVISIONS)
+      if (!current) await this.assertRoomForBook()
+      const priorRevisions = current?.revisions ?? []
+      if (priorRevisions.length >= BOOK_MAX_REVISIONS)
         throw new StudyError(
           'LIMIT_EXCEEDED',
           'Book already retains 20 revisions; no revision was removed.',
@@ -273,31 +270,17 @@ export class RepositoryBookStore {
         this.assertActive(deadlineAt, signal)
         await this.verifyBinding(binding, checkpoints)
       }
-      const content = {
-        revision: intent.expectedRevision + 1,
-        key: intent.key,
-        inputDigest: digest,
-        expectedRevision: intent.expectedRevision,
-        publishedAt: new Date(this.now()).toISOString(),
-        document: intent.document,
+      const revision = this.sealedRevision(intent, digest, {
         sources: prepared.sources,
         sourceChecks,
         observations,
-      }
-      const revision = { ...content, hash: sha256(JSON.stringify(content)) }
-      if (
-        Buffer.byteLength(JSON.stringify(revision)) > BOOK_REVISION_LIMIT_BYTES
-      )
-        throw new StudyError(
-          'LIMIT_EXCEEDED',
-          `Book revision exceeds ${BOOK_REVISION_LIMIT_BYTES} bytes; previous revisions remain intact.`,
-        )
+      })
       const book = validateRepositoryBook(
         {
           version: BOOK_SCHEMA_VERSION_V2,
           workspaceKey: this.library.workspaceKey,
           bookId: intent.bookId,
-          revisions: [...(current?.revisions ?? []), revision],
+          revisions: [...priorRevisions, revision],
         },
         this.library.workspaceKey,
         intent.bookId,
@@ -317,6 +300,50 @@ export class RepositoryBookStore {
       }
       return this.receipt(intent.bookId, revision)
     })
+  }
+
+  /** Refuses a new book once the library holds as many as it may; called by {@link publishOwned} under the storage lock. @throws A `LIMIT_EXCEEDED` {@link StudyError}. @example await this.assertRoomForBook() */
+  private async assertRoomForBook(): Promise<void> {
+    if ((await this.entries()).length >= BOOK_MAX_FILES)
+      throw new StudyError(
+        'LIMIT_EXCEEDED',
+        `Repository library already retains ${BOOK_MAX_FILES} books; no book was removed.`,
+      )
+  }
+
+  /**
+   * Makes the immutable revision a publication adds, with the hash of its content; called by {@link publishOwned} under the storage lock.
+   * @param intent - What the publication asked for.
+   * @param digest - The digest of that intent ({@link bookIntentDigest}).
+   * @param copied - The copied sources, when each was read and read again, and the bound observations.
+   * @returns The revision that follows the expected one.
+   * @throws A `LIMIT_EXCEEDED` {@link StudyError} for a revision larger than a book may hold.
+   * @example this.sealedRevision(intent, digest, copied).revision // => intent.expectedRevision + 1
+   */
+  private sealedRevision(
+    intent: BookPublishIntent,
+    digest: string,
+    copied: Pick<BookRevision, 'sources' | 'sourceChecks' | 'observations'>,
+  ): BookRevision {
+    // The hash covers the members in this order.
+    const content = {
+      revision: intent.expectedRevision + 1,
+      key: intent.key,
+      inputDigest: digest,
+      expectedRevision: intent.expectedRevision,
+      publishedAt: new Date(this.now()).toISOString(),
+      document: intent.document,
+      sources: copied.sources,
+      sourceChecks: copied.sourceChecks,
+      observations: copied.observations,
+    }
+    const revision = { ...content, hash: sha256(JSON.stringify(content)) }
+    if (Buffer.byteLength(JSON.stringify(revision)) > BOOK_REVISION_LIMIT_BYTES)
+      throw new StudyError(
+        'LIMIT_EXCEEDED',
+        `Book revision exceeds ${BOOK_REVISION_LIMIT_BYTES} bytes; previous revisions remain intact.`,
+      )
+    return revision
   }
 
   /** Pins each exact saved observation and its partial outcome before publication; aliases require matching primary source. @example await this.bindObservations(document, deadlineAt, signal) */
@@ -477,7 +504,7 @@ export class RepositoryBookStore {
   }
 
   /**
-   * Enumerates only bounded book identities beside the shared ledger, without loading all revision payloads; called by {@link list} for the catalog and by {@link publishOwned} for the book count that admits a new book.
+   * Enumerates only bounded book identities beside the shared ledger, without loading all revision payloads; called by {@link list} for the catalog and by {@link assertRoomForBook} for the book count that admits a new book.
    * @returns The ids of the stored books ({@link bookIdOfFileName}), sorted, each once although a book may have a file of both formats. A file with a book suffix whose prefix is no book id (a stray `X.book.v1.json`) is nobody's book: it is skipped and not counted.
    * @throws A {@link StudyError} `LIMIT_EXCEEDED` when the directory holds more books than {@link BOOK_MAX_FILES}.
    * @example await this.entries() // => ['another', 'architecture'] beside a stray 'X.book.v1.json'

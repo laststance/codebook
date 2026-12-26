@@ -65,7 +65,7 @@ export interface LeftoverTabClose {
   capturedSourceKept: boolean
   /** `true` when a dead Codebook pane is still in the window. */
   deadPaneKept: boolean
-  /** Set when the proof of the groups an earlier window recorded focused one of them before the close and so took the keyboard: the cause its give-back tells, which says whether a group was closed (`StudyWorkspace.retireLeftoverApplicationGroup`); `undefined` when no proof ran, and when it needed no focus. */
+  /** Set when the proof of the groups an earlier window recorded focused one of them before the close and so took the keyboard: the cause its give-back tells, which says whether a group was closed (`LeftoverGroups.retireLeftoverApplicationGroup`); `undefined` when no proof ran, and when it needed no focus. */
   proofTookKeyboard: LeftoverProofKeyboard | undefined
 }
 
@@ -85,7 +85,7 @@ export interface KeyboardPauseOfRecord {
 export type ChatKeyboardReturnCause =
   keyof typeof CHAT_KEYBOARD_RETURNED_MESSAGES
 
-/** What a proof of the groups an earlier window recorded owes the tab it took the keyboard from, as the cause of its give-back: `leftoverProof` once it retired a group, `unprovenLeftoverProof` when it focused a group and closed none (`StudyWorkspace.retireLeftoverApplicationGroup`, Cycle 0046 FX-D1-1). */
+/** What a proof of the groups an earlier window recorded owes the tab it took the keyboard from, as the cause of its give-back: `leftoverProof` once it retired a group, `unprovenLeftoverProof` when it focused a group and closed none (`LeftoverGroups.retireLeftoverApplicationGroup`, Cycle 0046 FX-D1-1). */
 export type LeftoverProofKeyboard = Extract<
   ChatKeyboardReturnCause,
   'leftoverProof' | 'unprovenLeftoverProof'
@@ -173,7 +173,7 @@ const noReplayShownRefusalSchema = z.object({
 })
 
 /**
- * Brings the Learning summary of the replay shown now to the front for the button of a keyboard notice, by running the learner's own Show Learning Summary command ({@link SHOW_LEARNING_SUMMARY_COMMAND}); `StudyWorkspace.tellSummaryKeptBehindChat` passes it as its button's step.
+ * Brings the Learning summary of the replay shown now to the front for the button of a keyboard notice, by running the learner's own Show Learning Summary command ({@link SHOW_LEARNING_SUMMARY_COMMAND}); `LearningSummaryPlace.tellSummaryKeptBehindChat` passes it as its button's step.
  *
  * In the extension the command itself answers a window without a replay with the saved replays to choose from; the quiet end below is for a handler that lets the refusal through.
  * The command's handler looks the reader up when it runs, so a press reaches the reader the extension holds now: a notice told by a reader that the extension replaced since (a change of the workspace's folders) shows the current reader's summary, not nothing. A window with no replay shown refuses with `EVIDENCE_UNAVAILABLE` and {@link LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE}, which the command's registration keeps as the rejection's `cause` ({@link registerPlainCommand}); a notice that outlived its replay ends the press quietly on that refusal alone ({@link noReplayShownRefusalSchema}), and every other failure rejects, an {@link EvidenceIntegrityError} with the same code included.
@@ -194,3 +194,45 @@ export const STUDY_PANE_KINDS = [
   'codebook.scopedBrowser',
   'codebook.studyContext',
 ] as const
+
+/**
+ * Lists every tab of the window with its group, for a search that needs both; asked for the preview that stands in a pane's way.
+ * @returns One entry for each tab, group by group.
+ * @example tabsWithGroups().find(({ tab }) => tab.isPreview)?.group.viewColumn // => 2
+ */
+export function tabsWithGroups(): {
+  group: vscode.TabGroup
+  tab: vscode.Tab
+}[] {
+  return vscode.window.tabGroups.all.flatMap((group) =>
+    group.tabs.map((tab) => ({ group, tab })),
+  )
+}
+
+/** How many events of a test replay the Study pane lists on one page. */
+export const NODE_HISTORY_READER_PAGE_SIZE = 20
+
+/** What a presentation change is refused with before a recording showed its first position; {@link StudyWorkspace.clearReadyReplayWarning} takes the line back once it does. */
+export const FIRST_REPLAY_POSITION_WARNING =
+  'Wait for the first confirmed replay position before selecting a presentation.'
+
+/**
+ * Words a hover so the editor, which renders a plain string as Markdown, shows every character of it as text: a recorded path that holds `[text](url)` draws no link (F176).
+ * Called for the end-of-line labels of the recorded-source slot and of a browser replay's source, whose paths come from recordings.
+ * @param text - The words.
+ * @returns A Markdown string whose rendering is the words themselves.
+ * @example hover: plainMarkdownText('Recorded: src/a.ts:1 · 0.20 s')
+ */
+export function plainMarkdownText(text: string): vscode.MarkdownString {
+  return new vscode.MarkdownString().appendText(text)
+}
+
+export type WorkspaceContext = Pick<
+  vscode.ExtensionContext,
+  'extensionPath' | 'subscriptions'
+> & {
+  globalStorageUri: Pick<vscode.Uri, 'fsPath'>
+  workspaceState: Pick<vscode.Memento, 'get' | 'update'>
+  /** The profile-wide state; absent in a host context that gives none, where nothing is moved once-per-profile. */
+  globalState?: Pick<vscode.Memento, 'get' | 'update'>
+}

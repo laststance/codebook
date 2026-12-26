@@ -18,6 +18,7 @@ import { LibraryPackageCancelled, type LibraryPackage } from './libraryPackage'
 import {
   NodeProcessRun,
   type NodeProcessRunDependencies,
+  type NodeProcessRunInput,
   type OwnedNodeProcess,
 } from './nodeProcessRun'
 import { NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS } from './nodeScriptArgsConstants'
@@ -582,19 +583,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       input.configuration.args ?? [],
       (bytes) => this.recordFromCore('node-server.output-withheld', { bytes }),
     )
-    this.fixedSecretValues = new Set(
-      this.bunScriptHoldToken
-        ? [
-            this.bunScriptHoldToken,
-            ...bootstrapMaskForms(
-              BUN_SCRIPT_BOOTSTRAP,
-              input.workspace,
-              undefined,
-              this.privateRootHider,
-            ),
-          ]
-        : [],
-    )
+    this.fixedSecretValues = this.bunHoldSecrets()
     this.textMask = this.buildStructuredTextMask()
     const { clock } = input.dependencies
     this.runningTime = new RunningTimeLimit(
@@ -619,13 +608,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       privateRoots: input.privateRoots,
       dependencies: input.dependencies,
       notify: () => this.onCoreChange(),
-      ...(this.argMask ? { knownValues: this.argMask.knownValues } : {}),
-      ...(this.textMask
-        ? {
-            // Normalize private roots BEFORE masking so truncation at 4,096 chars or failure cause limits never leaks a partial secret prefix.
-            maskKnownText: (text: string) => this.maskArgText(text),
-          }
-        : {}),
+      ...this.coreMasks(),
       ...(this.bunScriptHoldToken
         ? {
             bunScriptHoldToken: this.bunScriptHoldToken,
@@ -660,6 +643,36 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         onStopped: () => this.outputTerminal.close(),
       },
     })
+  }
+
+  /** Lists every spelling of a Bun script's hold that no reader may see: its token, and the bootstrap file that waits for it; empty for a Node script. Called once by the constructor. @example this.bunHoldSecrets().size // => 0 for a Node script */
+  private bunHoldSecrets(): ReadonlySet<string> {
+    if (!this.bunScriptHoldToken) return new Set()
+    return new Set([
+      this.bunScriptHoldToken,
+      ...bootstrapMaskForms(
+        BUN_SCRIPT_BOOTSTRAP,
+        this.input.workspace,
+        undefined,
+        this.privateRootHider,
+      ),
+    ])
+  }
+
+  /** Gives the core the masks this run has: the known values of its output, and the text of its events and failures; none for a run without a value to hide. Called once by the constructor. @example this.coreMasks() // => {} for a Node script without a secret argument */
+  private coreMasks(): Pick<
+    NodeProcessRunInput,
+    'knownValues' | 'maskKnownText'
+  > {
+    return {
+      ...(this.argMask ? { knownValues: this.argMask.knownValues } : {}),
+      ...(this.textMask
+        ? {
+            // Normalize private roots BEFORE masking so truncation at 4,096 chars or failure cause limits never leaks a partial secret prefix.
+            maskKnownText: (text: string) => this.maskArgText(text),
+          }
+        : {}),
+    }
   }
 
   /** Builds the synchronous masker for views, captures, errors, and events combining CLI args (if any) and fixed Bun secret forms without activating 1-second output buffering. */

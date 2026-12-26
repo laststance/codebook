@@ -1002,3 +1002,129 @@ test('a word is a call without brackets only where its language runs it', () => 
   assert.deepEqual(found, [shellCalls, rubyCalls])
   assert.deepEqual(continued, [true, false])
 })
+
+/** The last line of a declaration in a source that is written as one text; `undefined` when the line declares no such name. */
+const endOf = (
+  source: string,
+  { line, name, path }: { line: number; name: string; path: string },
+): number | undefined =>
+  sourceFlowOf(source.split('\n'), path).endOfDeclaration(line, name)
+
+// Value: protects=the reader of a Call Tree in a language no parser reads here: a call is looked for in the lines of the function that is said to make it; fails_when=a declaration ends too early or too late, as at the closing bracket of a Python head over several lines; why_new=Cycle 0211 (1,056 of 5,113 functions of pip ended in their own parameters); seam=none
+test('a declaration of another language ends where its body ends, also behind a head over several lines', () => {
+  // Act / Assert
+  assert.equal(
+    endOf(
+      'def load(id):\n    if id:\n        return 1\n\n    return 2\n\nload(1)',
+      { line: 1, name: 'load', path: 'a.py' },
+    ),
+    5,
+  )
+  assert.equal(
+    endOf(
+      'def load(\n    id,\n) -> None:\n    text = """\nselect\n"""\n# note\n    run(text)\n\ndef next():\n    pass',
+      { line: 1, name: 'load', path: 'a.py' },
+    ),
+    8,
+  )
+  assert.equal(
+    endOf('def größe():\n    return 1', {
+      line: 1,
+      name: 'größe',
+      path: 'a.py',
+    }),
+    2,
+  )
+  assert.equal(
+    endOf('def valid?\n  true\nend', { line: 1, name: 'valid?', path: 'a.rb' }),
+    2,
+  )
+  assert.equal(
+    endOf('pub fn load(id: u8) -> u8 {\n    id\n}\nfn next() {}', {
+      line: 1,
+      name: 'load',
+      path: 'a.rs',
+    }),
+    3,
+  )
+  assert.equal(
+    endOf(
+      'struct Home: View {\n  var body: some View { Row() }\n}\nlet a = 1',
+      {
+        line: 1,
+        name: 'Home',
+        path: 'a.swift',
+      },
+    ),
+    3,
+  )
+  assert.equal(
+    endOf('load() {\n  echo 1\n}\nload', {
+      line: 1,
+      name: 'load',
+      path: 'run.sh',
+    }),
+    3,
+  )
+  assert.equal(
+    endOf('function load-all {\n  echo 1\n}\nload-all', {
+      line: 1,
+      name: 'load-all',
+      path: 'run.sh',
+    }),
+    3,
+  )
+  // A line that calls a name declares nothing.
+  assert.equal(
+    endOf('load(1)', { line: 1, name: 'load', path: 'a.py' }),
+    undefined,
+  )
+  assert.equal(
+    endOf('load-all 1', { line: 1, name: 'load-all', path: 'run.sh' }),
+    undefined,
+  )
+})
+
+// Value: protects=the same reader, who is told that a function is called or handed on; fails_when=a word that only stands there counts as a use, or what a call belongs to is lost; why_new=Cycle 0211; seam=none
+test('a word of another language is a call or a value that is handed on, and nothing else', () => {
+  // Arrange
+  const usesOf = (source: string, name: string, path: string): string[] => {
+    const lines = source.split('\n')
+    return sourceFlowOf(lines, path)
+      .namedIn(1, lines.length, name)
+      .map(
+        ({ line, isCall, written }) =>
+          `${line} ${isCall ? 'calls' : 'hands on'} ${written}`,
+      )
+  }
+
+  // Act / Assert
+  assert.deepEqual(
+    usesOf(
+      'load()\njson.load(a)\nmap(load, rows)\nstart(target=load)\nif a < load: pass\nload = 1\n# load()\nprint("load()")',
+      'load',
+      'a.py',
+    ),
+    ['1 calls load', '2 calls json.load', '3 hands on load', '4 hands on load'],
+  )
+  assert.deepEqual(
+    usesOf(
+      'load-all "$1"\necho load-all\nload-all-files\ntrap load-all EXIT\nx && load-all',
+      'load-all',
+      'run.sh',
+    ),
+    ['1 calls load-all', '4 hands on load-all', '5 calls load-all'],
+  )
+  assert.deepEqual(
+    usesOf('<?php\n$this->load();\nBooks::load();\nload();', 'load', 'a.php'),
+    ['2 calls $this->load', '3 calls Books::load', '4 calls load'],
+  )
+  assert.deepEqual(
+    usesOf(
+      'for row in rows {\n  rows { $0 }\n  let all: Array<rows> = []\n}',
+      'rows',
+      'a.swift',
+    ),
+    ['2 calls rows'],
+  )
+})

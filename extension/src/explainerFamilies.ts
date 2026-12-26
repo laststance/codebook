@@ -18,13 +18,22 @@ export const WIKI_FIGURE_MODULES: readonly string[] = [
   'explainer-patterns.mjs',
   'explainer-families.mjs',
   'explainer-kit.mjs',
+  'explainer-expressions.mjs',
   'explainer-lines.mjs',
   'explainer-models.mjs',
+  'explainer-structure.mjs',
+  'explainer-comparing.mjs',
+  'explainer-reading.mjs',
+  'explainer-practising.mjs',
 ]
 /** The reference files that tell a chat how to choose and to write a figure of a Wiki page, by their names in the skill's `references` folder. */
 export const WIKI_FIGURE_REFERENCES: readonly string[] = [
   'explainer-patterns.md',
   'explainer-models.md',
+  'explainer-structure.md',
+  'explainer-comparing.md',
+  'explainer-reading.md',
+  'explainer-practising.md',
 ]
 
 const SHARED_1 = {
@@ -151,4 +160,266 @@ export const WIKI_FIGURE_FORMS: Readonly<Record<string, WikiFigureForm>> = {
   'simulation': SHARED_4,
   'small-multiples': SHARED_5,
   'side-by-side-mechanism': SHARED_5,
+  'annotated-file-tree': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      files: { fields: { path: {}, role: {}, line: {}, has: {}, inferred: {} } },
+    },
+  },
+  'component-tree': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      components: { fields: { id: {}, name: {}, in: {}, path: {}, line: {}, has: {}, text: {}, inferred: {} } },
+      props: {},
+    },
+  },
+  'call-tree': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      calls: { fields: { id: {}, name: {}, in: {}, path: {}, line: {}, has: {}, text: {}, inferred: {} } },
+    },
+  },
+  'stack-diagram': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      places: { fields: { id: {}, label: {} } },
+      parts: { fields: { id: {}, name: {}, in: {}, role: {}, path: {}, line: {}, has: {} } },
+      links: { fields: { from: {}, to: {}, label: {}, path: {}, line: {}, has: {}, inferred: {} } },
+    },
+  },
+  'dependency-structure-matrix': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      modules: { fields: { label: {}, paths: {} } },
+    },
+  },
+  'ui-to-code-map': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      areas: { fields: { id: {}, label: {}, in: {}, beside: {}, path: {}, line: {}, has: {}, endLine: {}, text: {}, inferred: {} } },
+    },
+  },
+  'semantic-zoom': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      levels: {
+        fields: {
+          label: {},
+          boxes: { fields: { id: {}, label: {}, text: {}, path: {}, line: {}, has: {}, opens: {}, inferred: {} } },
+          arrows: { fields: { from: {}, to: {}, label: {}, path: {}, line: {}, has: {}, inferred: {} } },
+          code: { fields: { path: {}, line: {}, endLine: {} } },
+        },
+      },
+    },
+  },
+  'before-after-toggle': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      commit: {},
+      oldPath: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      before: {},
+      after: {},
+      inferred: {},
+    },
+  },
+  'literate-diff': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      commit: {},
+      parts: { fields: { title: {}, text: {}, change: {}, path: {}, line: {}, has: {}, endLine: {}, oldPath: {}, inferred: {} } },
+    },
+  },
+  'comparison-matrix': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      things: { fields: { id: {}, label: {}, path: {}, line: {}, has: {}, endLine: {} } },
+      rows: {
+        fields: {
+          property: {},
+          cells: { fields: { thing: {}, value: {}, path: {}, line: {}, has: {}, absent: {}, inferred: {} } },
+        },
+      },
+    },
+  },
+  'treemap': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      root: {},
+      measure: {},
+      depth: {},
+      parts: { fields: { part: {}, text: {}, path: {}, line: {}, has: {}, inferred: {} } },
+      leaveOut: {},
+    },
+  },
+  'linked-highlighting': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      text: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      links: {
+        fields: {
+          words: {},
+          pieces: { fields: { line: {}, has: {}, nth: {} } },
+          inferred: {},
+        },
+      },
+    },
+  },
+  'pseudocode': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      steps: { fields: { line: {}, has: {}, endLine: {}, text: {}, inferred: {} } },
+    },
+  },
+  'details-on-demand': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      text: {},
+      details: { fields: { words: {}, path: {}, line: {}, has: {}, endLine: {}, text: {}, inferred: {} } },
+    },
+  },
+  'variable-level-of-detail': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      parts: { fields: { line: {}, has: {}, text: {}, inferred: {} } },
+    },
+  },
+  'type-expansion': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      declarations: { fields: { path: {}, line: {}, has: {} } },
+      notes: { fields: { type: {}, field: {}, text: {}, inferred: {} } },
+    },
+  },
+  'faded-worked-example': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      steps: {},
+      examples: {
+        fields: {
+          title: {},
+          lines: { fields: { path: {}, line: {}, has: {}, why: {}, inferred: {} } },
+        },
+      },
+    },
+  },
+  'railroad-diagram': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      rules: { fields: { name: {}, is: {}, path: {}, line: {}, has: {}, text: {}, inferred: {} } },
+      samples: { fields: { text: {}, fits: {} } },
+    },
+  },
+  'quiz': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      question: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      right: { fields: { text: {}, path: {}, line: {}, has: {}, inferred: {} } },
+      wrong: { fields: { text: {}, why: {}, inferred: {} } },
+    },
+  },
+  'parsons-problem': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      task: {},
+      code: { fields: { path: {}, line: {}, endLine: {} } },
+      pieces: { fields: { id: {}, line: {}, has: {}, endLine: {}, why: {}, inferred: {} } },
+      anyOrder: { fields: { pieces: {}, inferred: {} } },
+    },
+  },
+  'scene-player': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      things: { fields: { id: {}, label: {}, path: {}, line: {}, has: {} } },
+      scenes: {
+        fields: {
+          text: {},
+          path: {},
+          line: {},
+          has: {},
+          arrows: { fields: { from: {}, to: {}, label: {} } },
+          holds: {
+            named: {},
+          },
+          inferred: {},
+        },
+      },
+    },
+  },
+  'scrollytelling': {
+    fields: {
+      id: {},
+      kind: {},
+      title: {},
+      point: {},
+      parts: { fields: { heading: {}, text: {}, path: {}, line: {}, has: {}, endLine: {}, inferred: {} } },
+    },
+  },
 }

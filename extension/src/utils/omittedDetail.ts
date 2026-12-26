@@ -1,5 +1,5 @@
 import { sha256 } from '../runtimeSupport/utils/sha256'
-/** Fingerprints oversized event detail when {@link readResource} creates a bounded page. @example omittedDetail({large:'value'}).truncated // true */
+/** Fingerprints oversized event detail when {@link readRunPart} creates a bounded page. @example omittedDetail({large:'value'}).truncated // true */
 export function omittedDetail(detail: unknown) {
   const text = JSON.stringify(detail)
   return {

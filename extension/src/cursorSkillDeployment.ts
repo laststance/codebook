@@ -1085,6 +1085,54 @@ function parseRecordText(
   }
 }
 
+/**
+ * Says whether a parsed record has the first schema and stands for this managed skill, for {@link parseReceipt}, {@link readPending} and {@link readPendingRemoval}.
+ * @param value - The parsed record.
+ * @param targetPath - The managed skill path.
+ * @returns `true` for an object of schema 1 that names the path.
+ * @example isRecordOfTarget({ schemaVersion: 1, targetPath: '/other/SKILL.md' }, '/home/user/.cursor/skills/codebook/SKILL.md') // => false
+ */
+function isRecordOfTarget(
+  value: unknown,
+  targetPath: string,
+): value is Pick<SkillReceipt, 'schemaVersion' | 'targetPath'> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'schemaVersion' in value &&
+    value.schemaVersion === 1 &&
+    'targetPath' in value &&
+    value.targetPath === targetPath
+  )
+}
+
+/**
+ * Says whether a record identifies the skill file it stands for: its bytes, the versions that wrote it and the file itself; for {@link parseReceipt} and {@link readPending}, whose records both hold these fields.
+ * @param record - The parsed record.
+ * @returns `true` when every field is there and well formed.
+ * @example identifiesSkillFile({ skillSha256: 'not a digest' }) // => false
+ */
+function identifiesSkillFile(
+  record: object,
+): record is Pick<
+  SkillReceipt,
+  'skillSha256' | 'skillVersion' | 'extensionVersion' | 'device' | 'inode'
+> {
+  return (
+    'skillSha256' in record &&
+    typeof record.skillSha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(record.skillSha256) &&
+    'skillVersion' in record &&
+    typeof record.skillVersion === 'string' &&
+    'extensionVersion' in record &&
+    typeof record.extensionVersion === 'string' &&
+    'device' in record &&
+    isRecordedFileId(record.device) &&
+    'inode' in record &&
+    isRecordedFileId(record.inode)
+  )
+}
+
 /** Validates a private owner receipt before {@link deployCursorSkill} trusts prior installation. @param value - Parsed journal data. @param targetPath - Expected managed skill path. @param recordPath - The file the value was read from (the receipt, or the setup or removal record that holds it as its previous owner), which the refusal names. @param commandToRunAgain - The command the learner ran, which the refusal names as the one to run again. @returns A validated receipt. @throws With the sentence of an invalid record ({@link invalidSkillRecord}). @example parseReceipt(record, '/home/user/.cursor/skills/codebook/SKILL.md', '/private/cursor-skill/receipt.json', 'Codebook: Set Up AI Chat') // => SkillReceipt */
 function parseReceipt(
   value: unknown,
@@ -1093,25 +1141,10 @@ function parseReceipt(
   commandToRunAgain: string,
 ): SkillReceipt {
   if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('schemaVersion' in value) ||
-    value.schemaVersion !== 1 ||
-    !('targetPath' in value) ||
-    value.targetPath !== targetPath ||
-    !('skillSha256' in value) ||
-    typeof value.skillSha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(value.skillSha256) ||
-    !('skillVersion' in value) ||
-    typeof value.skillVersion !== 'string' ||
-    !('extensionVersion' in value) ||
-    typeof value.extensionVersion !== 'string' ||
+    !isRecordOfTarget(value, targetPath) ||
+    !identifiesSkillFile(value) ||
     !('installed' in value) ||
-    typeof value.installed !== 'boolean' ||
-    !('device' in value) ||
-    !isRecordedFileId(value.device) ||
-    !('inode' in value) ||
-    !isRecordedFileId(value.inode)
+    typeof value.installed !== 'boolean'
   ) {
     throw invalidSkillRecord(
       `${hostLabel()} skill ownership receipt`,
@@ -1372,6 +1405,24 @@ function isRetiredPath(
   )
 }
 
+/** Says whether a record's displaced file lies beside the managed skill under the name Codebook gives it, for {@link readPending} and {@link readPendingRemoval}. @example isDisplacedPath('/home/.cursor/skills/codebook/.codebook-displaced-1a2b.tmp', '/home/.cursor/skills/codebook/SKILL.md') // => true */
+function isDisplacedPath(candidate: unknown, targetPath: string): boolean {
+  return (
+    typeof candidate === 'string' &&
+    dirname(candidate) === dirname(targetPath) &&
+    /^\.codebook-displaced-[a-f0-9-]+\.tmp$/.test(basename(candidate))
+  )
+}
+
+/** Says whether a pending setup's staged file lies where Codebook stages one: beside the skill folder, under a staged name ({@link STAGED_NAME_PATTERN}); for {@link readPending}. @example isStagedPath('/tmp/skill.md', '/home/.cursor/skills/codebook/SKILL.md') // => false */
+function isStagedPath(candidate: unknown, targetPath: string): boolean {
+  return (
+    typeof candidate === 'string' &&
+    dirname(candidate) === dirname(dirname(targetPath)) &&
+    STAGED_NAME_PATTERN.test(basename(candidate))
+  )
+}
+
 /** Validates interrupted setup coordinates before {@link deployCursorSkill} resumes publication. @param path - Pending setup journal. @param destination - Verified skill destination. @returns A validated pending setup, or undefined. @example await readPending('/private/pending.json', destination) // => undefined when absent */
 async function readPending(
   path: string,
@@ -1406,63 +1457,31 @@ async function readPending(
       SET_UP_AI_CHAT_COMMAND,
     )
   }
-  const stagedDirectory = dirname(dirname(workingTargetPath))
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('schemaVersion' in value) ||
-    value.schemaVersion !== 1 ||
-    !('targetPath' in value) ||
-    value.targetPath !== targetPath ||
-    !('stagedPath' in value) ||
-    typeof value.stagedPath !== 'string' ||
-    dirname(value.stagedPath) !== stagedDirectory ||
-    !STAGED_NAME_PATTERN.test(basename(value.stagedPath)) ||
-    !('skillSha256' in value) ||
-    typeof value.skillSha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(value.skillSha256) ||
-    !('skillVersion' in value) ||
-    typeof value.skillVersion !== 'string' ||
-    !('extensionVersion' in value) ||
-    typeof value.extensionVersion !== 'string' ||
-    !('device' in value) ||
-    !isRecordedFileId(value.device) ||
-    !('inode' in value) ||
-    !isRecordedFileId(value.inode)
-  ) {
-    throw invalidSkillRecord(
-      `${hostLabel()} skill pending ownership record`,
+  /** Refuses the record for one part of it. */
+  const refusal = (part: string): Error =>
+    invalidSkillRecord(
+      `${hostLabel()} skill pending ${part}`,
       path,
       targetPath,
       SET_UP_AI_CHAT_COMMAND,
     )
-  }
+  if (
+    !isRecordOfTarget(value, targetPath) ||
+    !identifiesSkillFile(value) ||
+    !('stagedPath' in value) ||
+    !isStagedPath(value.stagedPath, workingTargetPath)
+  )
+    throw refusal('ownership record')
   if (
     'displacedPath' in value &&
-    (typeof value.displacedPath !== 'string' ||
-      dirname(value.displacedPath) !== dirname(workingTargetPath) ||
-      !/^\.codebook-displaced-[a-f0-9-]+\.tmp$/.test(
-        basename(value.displacedPath),
-      ))
-  ) {
-    throw invalidSkillRecord(
-      `${hostLabel()} skill pending displacement path`,
-      path,
-      targetPath,
-      SET_UP_AI_CHAT_COMMAND,
-    )
-  }
+    !isDisplacedPath(value.displacedPath, workingTargetPath)
+  )
+    throw refusal('displacement path')
   if (
     'retiredPath' in value &&
     !isRetiredPath(value.retiredPath, path, workingTargetPath)
-  ) {
-    throw invalidSkillRecord(
-      `${hostLabel()} skill pending private retention path`,
-      path,
-      targetPath,
-      SET_UP_AI_CHAT_COMMAND,
-    )
-  }
+  )
+    throw refusal('private retention path')
   if ('previous' in value && value.previous !== undefined) {
     const previous = parseReceipt(
       value.previous,
@@ -1515,18 +1534,9 @@ async function readPendingRemoval(
     )
   }
   if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('schemaVersion' in value) ||
-    value.schemaVersion !== 1 ||
-    !('targetPath' in value) ||
-    value.targetPath !== targetPath ||
+    !isRecordOfTarget(value, targetPath) ||
     !('displacedPath' in value) ||
-    typeof value.displacedPath !== 'string' ||
-    dirname(value.displacedPath) !== dirname(workingTargetPath) ||
-    !/^\.codebook-displaced-[a-f0-9-]+\.tmp$/.test(
-      basename(value.displacedPath),
-    ) ||
+    !isDisplacedPath(value.displacedPath, workingTargetPath) ||
     !('retiredPath' in value) ||
     !isRetiredPath(value.retiredPath, path, workingTargetPath) ||
     !('owner' in value)

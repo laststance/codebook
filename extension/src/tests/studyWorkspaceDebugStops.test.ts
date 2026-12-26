@@ -283,6 +283,52 @@ for (const scenario of [
   })
 }
 
+// Value: protects=the Continue control of a live pause: it resumes the run from exactly the pause the reader shows; fails_when=Continue sends another pause's identity to the runtime, or presses without an effect; why_new=Cycle 0201: no test of the reader pressed Continue; seam=the configured runtime fake, whose pause gate admits only the pause it stands at
+test('Continue resumes a live run from the pause whose source the reader shows', async () => {
+  // Arrange: a run that stands at its first pause.
+  const harness = await configuredWorkspaceHarness()
+  try {
+    await harness.start()
+    readerSeams(harness).stopOwnTimer()
+    await harness.reader.action('click')
+    const runtime = harness.configuredRuntimes[0]!
+    assert.equal(runtime.status, 'paused-browser')
+    // Act
+    await harness.reader.action('continue')
+    // Assert
+    assert.equal(runtime.status, 'running')
+    assert.deepEqual(
+      { ...runtime.operation?.continuedPause },
+      { sessionId: 'browser-session', threadId: 1, generation: 1 },
+    )
+    assert.equal(harness.reader['errors'].get('control'), undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a run that stands at no pause from a Continue the learner pressed on an earlier view, and the reason on the control's line; fails_when=the refusal is dropped or the runtime is asked to resume; why_new=Cycle 0201: no test of the reader pressed Continue; seam=the configured runtime fake
+test('Continue before the first pause of a live run is refused with the step that comes first', async () => {
+  // Arrange: a prepared run whose page nobody has clicked.
+  const harness = await configuredWorkspaceHarness()
+  try {
+    await harness.start()
+    readerSeams(harness).stopOwnTimer()
+    const runtime = harness.configuredRuntimes[0]!
+    // Act / Assert
+    await assert.rejects(harness.reader.action('continue'), {
+      message: 'Inspect the current pause before continuing.',
+    })
+    assert.equal(runtime.status, 'ready')
+    assert.equal(
+      harness.reader['errors'].get('control'),
+      'Error: Inspect the current pause before continuing.',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 test('captured source capacity preserves every pinned view and recovers after an older view is unpinned', async () => {
   // Arrange: one real reader boundary has captured a valid source and the learner pins each explicitly opened view.
   const harness = await configuredWorkspaceHarness()

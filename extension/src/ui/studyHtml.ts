@@ -45,7 +45,9 @@ import { selectedLearningStep } from '../utils/selectedLearningStep'
 
 import { STUDY_STYLES, STUDY_UI_OPTIONS, STUDY_SHORTCUTS } from './constants'
 import { installReplayFigures, REPLAY_FIGURE_STYLES } from './replayFigures'
+import { breakWideWord } from './utils/breakWideWord'
 import { oneLineText } from './utils/oneLineText'
+import { sequenceColumns } from './utils/sequenceColumns'
 
 /**
  * The learner's last removal of a saved study, from its confirmation dialog to its outcome.
@@ -131,6 +133,8 @@ export interface StudyViewMessage {
     title: string
     /** A server pause's name in the pieces the pane lays out by priority (task 3a); absent for a browser pause. */
     pauseName?: PauseNameParts
+    /** The repository path of the source the moment paused in; absent when the study names none. */
+    sourcePath?: string
     /** The sentence a format 19 API server stop saved about the page request it was tied to; absent for every other stop. */
     apiRequestSentence?: string
     /** The sentence of the page requests a format 26 study saved for this moment, or the sentence that they were not recorded here; absent in a study of any other format. */
@@ -214,6 +218,8 @@ export interface StudyViewMessage {
     eventIndex: number
     /** The stop's captured source is verified and matches it; unlike {@link debuggerAvailable}, ending the session never clears it. */
     sourceAvailable?: boolean
+    /** The path of that verified source; absent with it. */
+    sourcePath?: string
     /** The owned native session shows this stop now. */
     debuggerAvailable?: boolean
     nativeValuesUninspected?: boolean
@@ -295,29 +301,36 @@ export function studyHtml(
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
   // Stands behind the questions of an explanation in each family's summary; the page shows it while the rest waits.
   const heldExplanationHtml = `<div class="held-explanation"><p class="muted">${STUDY_UI_OPTIONS.heldExplanation.note}</p><button type="button" data-action="show-explanation">${STUDY_UI_OPTIONS.heldExplanation.show}</button></div>`
+  /** Holds a long text to three lines above the control that shows it whole ({@link offerShowMore}). */
+  const clampedText = (id: string, className: string): string =>
+    `<div class="clamped-text"><p id="${id}" class="${className}"></p><button type="button" class="link show-more" data-show-more="${id}" aria-controls="${id}" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div>`
+  /** The titles of all steps of an explanation, open, with the sentence that says what they prove; the same in each family's summary. */
+  const allSteps = (pane: 'learning' | 'node-learning'): string =>
+    `<details id="${pane}-steps-details" class="all-steps" open><summary id="${pane}-steps-summary">${STUDY_UI_OPTIONS.learningSteps.all}</summary><div id="${pane}-steps"></div><p class="muted">${STUDY_UI_OPTIONS.learningSteps.note}</p></details>`
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><style nonce="${nonce}">${STUDY_STYLES}${REPLAY_FIGURE_STYLES}</style></head><body class="${markupOnlyIn(kind, 'moments', 'moments-only')}">
 <p id="bootstrap-status" class="status" role="status" aria-live="polite">${escapeHtml(firstWords)}</p><main id="study-content" hidden inert>
 <header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><span class="shortcut-help-label">Keyboard shortcuts </span><kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
-<button data-action="return-wiki" hidden>← Return to Wiki</button><button data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
+<button id="return-wiki" data-action="return-wiki" hidden>← Return to Wiki</button><button id="open-article" data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
 <p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
-
+<div id="replay-notices"></div>
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden><h2 id="learning-title"></h2><p id="learning-question" class="muted"></p><div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation"><p id="learning-summary"></p><p class="muted">Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.</p><div id="learning-sequence"></div><div id="learning-figures"></div><div id="learning-step" hidden><h3 id="learning-step-heading"></h3><p id="learning-step-explanation"></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div></div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden><h2 id="learning-title"></h2>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
-<div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
+<div id="moment-room"><div><div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
-<section><div class="row"><button class="link" data-action="source">Captured / source-derived document</button><button class="link" data-action="current-file">Open current file</button></div><p id="source-version" class="muted"></p><p id="source-drift" class="error"></p><label><input id="understood" type="checkbox" aria-describedby="understanding-description"><span><span id="understanding-label">I understand this source revision</span><span id="save-state" class="muted"></span></span></label><p id="understanding-description" class="muted" hidden>Applies to this article and every captured citation shown here.</p><p id="progress" class="muted"></p></section></div>
+<section id="article-source"><div class="row"><button class="link" data-action="source">Captured / source-derived document</button><button class="link" data-action="current-file">Open current file</button></div><p id="source-version" class="muted"></p><p id="source-drift" class="error"></p><label><input id="understood" type="checkbox" aria-describedby="understanding-description"><span><span id="understanding-label">I understand this source revision</span><span id="save-state" class="muted"></span></span></label><p id="understanding-description" class="muted" hidden>Applies to this article and every captured citation shown here.</p><p id="progress" class="muted"></p></section></div></div></div>
 <section id="source-flow"><h2>Source-linked flow</h2><div id="flow"></div><p id="correspondence" class="muted"></p></section>
 <details id="study-controls"><summary>Study controls</summary><div id="next-scenario"><div class="row"><button class="primary" data-action="connect">Connect your editor agent</button><button data-action="click">Perform configured action once</button></div><p class="muted" id="profile-description">Ask your editor agent to explain a code path in the open repository.</p></div></details>
-<section><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
+<section id="workspace-panes"><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
 <p id="recording-save-state" class="status" role="status" aria-live="polite"></p><details id="evidence-details" hidden><summary id="evidence-summary">Evidence status</summary><p id="study-state" class="status" hidden></p></details>
-<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><p id="node-history-library" class="muted"></p><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-status" class="status" role="status"></p><div class="clamped-text"><p id="node-history-capture-reason" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-history-capture-reason" aria-controls="node-history-capture-reason" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden><div class="clamped-text"><p id="node-learning-question" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-question" aria-controls="node-learning-question" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation"><div class="clamped-text"><p id="node-learning-summary" class="clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-summary" aria-controls="node-learning-summary" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div><div id="node-learning-figures"></div><details id="node-learning-steps-details"><summary id="node-learning-steps-summary">${STUDY_UI_OPTIONS.testReplay.stepDetails}</summary><div id="node-learning-steps"></div></details></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" tabindex="-1" data-focus-fallback hidden></h3><p id="node-history-position" class="status"></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation"></p></div><div id="node-step" hidden><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
+<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-library" class="muted"></p>${clampedText('node-history-capture-reason', 'muted clamp')}<p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden>${clampedText('node-learning-question', 'muted clamp')}<div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation">${clampedText('node-learning-summary', 'clamp')}<div id="node-learning-figures"></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-step-place" class="step-place"><div><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" class="step-heading" tabindex="-1" data-focus-fallback hidden></h3><small id="node-history-step-evidence" class="step-evidence"></small><p id="node-history-position" class="status" tabindex="-1" data-focus-fallback></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation" class="step-text"></p></div><div id="node-step" hidden><div class="step-links"><button id="node-step-link" type="button" class="link" hidden></button></div><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p></div></div>${allSteps('node-learning')}<div id="node-inspect-room" class="kept-room"><div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button></div></div><p id="node-history-status" class="status" role="status"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
 <section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
+<details id="replay-more" hidden><summary>${STUDY_UI_OPTIONS.replayMore}</summary></details>
 <section id="recording-transport">${markupOnlyIn(kind, 'context', valuesHint)}<div class="playback-row"><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">?</button><button data-playback="start" title="Replay from start" aria-label="Replay from start">↤</button><button id="previous-moment" data-playback="previous" title="Previous recorded stop" aria-label="Previous recorded stop">◀|</button><button class="primary" id="playback-toggle" data-playback="play">Play</button><button id="next-moment" data-playback="next" title="Next recorded stop" aria-label="Next recorded stop">|▶</button><label for="playhead" class="visually-hidden">Recorded position</label><div class="timeline-track"><div id="operation-row" class="operation-row" role="group" aria-label="${STUDY_UI_OPTIONS.operations.groupName}" hidden></div><input id="playhead" type="range" min="0" max="0" step="1" value="0"><div id="history-coverage" role="img" aria-label="${STUDY_UI_OPTIONS.coverage.unknownName}" hidden></div><span id="history-coverage-label" class="muted">History coverage unknown</span></div><span id="playback-position"></span><span id="playback-events" class="playback-events" role="group" aria-label="${STUDY_UI_OPTIONS.testReplay.eventsGroup}" hidden><button id="previous-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.previousEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.previousEvent}</button><button id="next-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.nextEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.nextEvent}</button><button id="previous-operation" type="button" title="${STUDY_UI_OPTIONS.operations.previous}" hidden disabled>${STUDY_UI_OPTIONS.operations.previous}</button><button id="next-operation" type="button" title="${STUDY_UI_OPTIONS.operations.next}" hidden disabled>${STUDY_UI_OPTIONS.operations.next}</button></span></div><p id="operation-caption" class="muted" hidden></p><div id="first-execution-note" class="first-execution-note" hidden><span id="first-execution-text">${STUDY_UI_OPTIONS.pauses.firstExecutionNote}</span> <details id="first-execution-details"><summary>${STUDY_UI_OPTIONS.pauses.firstExecutionDetailsSummary}</summary><p>${STUDY_UI_OPTIONS.pauses.firstExecutionDetails}</p></details></div><span id="pause-announcement" class="visually-hidden" role="status" aria-live="polite"></span><span id="operation-status" class="visually-hidden" role="status" aria-live="polite"></span><div class="playback-status-row"><span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="${markupOnlyIn(kind, 'context', 'visually-hidden')}${markupOnlyIn(kind, 'moments', 'muted')}" role="status" aria-live="polite"></span><details id="playback-options"><summary>Playback details</summary><button data-action="reload-recording">Reload saved recording</button><p>Recorded history only. Playback does not run application code or mark understanding.</p><details id="playback-diagnostics" hidden><summary>Recording error details</summary><p id="playback-diagnostic" class="error"></p></details></details>${markupOnlyIn(kind, 'moments', learningSummaryButton)}</div><p id="playback-pending" class="muted"></p><p id="playback-reason" class="error"></p>${markupOnlyIn(kind, 'moments', valuesHint)}</section>
 </main>
-<script nonce="${nonce}">(${installShortcutHelp.toString()})(${JSON.stringify(STUDY_SHORTCUTS)}, '#study-content');(${studyClient.toString()})(${JSON.stringify(STUDY_UI_OPTIONS)}, ${kind === 'context' ? installWebviewFocus.toString() : 'undefined'}, ${savedStudyLabel.toString()}, ${savedLaterNote.toString()}, ${installPaneFocusMemory.toString()}, ${selectedLearningStep.toString()}, ${presentedInHistoryGap.toString()}, ${oneLineText.toString()}, ${installReplayFigures.toString()})</script></body></html>`
+<script nonce="${nonce}">(${installShortcutHelp.toString()})(${JSON.stringify(STUDY_SHORTCUTS)}, '#study-content');(${studyClient.toString()})(${JSON.stringify(STUDY_UI_OPTIONS)}, ${kind === 'context' ? installWebviewFocus.toString() : 'undefined'}, ${savedStudyLabel.toString()}, ${savedLaterNote.toString()}, ${installPaneFocusMemory.toString()}, ${selectedLearningStep.toString()}, ${presentedInHistoryGap.toString()}, ${oneLineText.toString()}, ${installReplayFigures.toString()}, ${sequenceColumns.toString()}, ${breakWideWord.toString()})</script></body></html>`
 }
 
 /** Keeps control DOM stable on state updates so native webview messages do not discard keyboard focus. @example studyClient() */
@@ -331,9 +344,11 @@ function studyClient(
   isInHistoryGap: typeof presentedInHistoryGap,
   oneLine: typeof oneLineText,
   installFigures: typeof installReplayFigures,
+  columnsOf: typeof sequenceColumns,
+  breakWord: typeof breakWideWord,
 ): void {
   const api = acquireVsCodeApi(),
-    visited = new Set(api.getState()?.visited ?? [])
+    visited = new Set(api.getState()?.visited)
   installFocus?.(api)
   let current: StudyViewMessage | undefined
   // A saved study that cannot be opened is chosen in this pane only; the host hears of it when the learner deletes it or opens Remove by hand.
@@ -377,22 +392,24 @@ function studyClient(
         restoring: boolean
       }
     | undefined
-  // Real input retires the captured pose; native resize/focus events alone are not a new learner reading choice.
-  for (const eventName of ['keydown', 'pointerdown', 'wheel', 'touchstart'])
-    document.addEventListener(
-      eventName,
-      (event) => {
-        if (!event.isTrusted) return
-        inputRevision++
-        if (!poseTransaction || poseTransaction.invalidated) return
-        poseTransaction.invalidated = true
-        api.postMessage({
-          type: 'presentation-pose-invalidated',
-          captureId: poseTransaction.request.captureId,
-        })
-      },
-      { capture: true, passive: true },
-    )
+  /** Tells the host that a captured pose cannot be restored any more: the learner has chosen another reading place, or the page no longer shows the pose's. @example reportPoseInvalidated(request.captureId) */
+  const reportPoseInvalidated = (captureId: string): void =>
+    api.postMessage({ type: 'presentation-pose-invalidated', captureId })
+  /** Retires the captured pose at the learner's own input; native resize/focus events alone are not a new learner reading choice. Listens on the document ahead of every control. @example document.addEventListener('wheel', retirePoseAtInput, { capture: true, passive: true }) */
+  const retirePoseAtInput = (event: Event): void => {
+    if (!event.isTrusted) return
+    inputRevision++
+    if (!poseTransaction || poseTransaction.invalidated) return
+    poseTransaction.invalidated = true
+    reportPoseInvalidated(poseTransaction.request.captureId)
+  }
+  const learnerInputs = ['keydown', 'pointerdown', 'wheel', 'touchstart']
+  learnerInputs.forEach((eventName) =>
+    document.addEventListener(eventName, retirePoseAtInput, {
+      capture: true,
+      passive: true,
+    }),
+  )
   const element = (id: string) => {
     const found = document.getElementById(id)
     if (!found) throw new Error(`Missing reader element ${id}`)
@@ -437,8 +454,12 @@ function studyClient(
     const explanation = element(`${pane}-explanation`)
     const opener = element(`${pane}-bets`).nextElementSibling
     const focused = keyboardControl()
-    const left = isHeld ? explanation : opener
-    if (!focused || !left?.contains(focused)) return
+    if (!focused) return
+    // A held part is hidden by the style sheet, wherever it stands; the control that opened it is known by its place.
+    const hasLeft = isHeld
+      ? !focused.checkVisibility()
+      : opener?.contains(focused)
+    if (!hasLeft) return
     moveFocusOf(focused, () => {
       if (isHeld) return opener?.querySelector('button')
       // Named and focusable only here, so that an explanation without questions stays as it was.
@@ -497,6 +518,8 @@ function studyClient(
     )
       return
     owed.target()?.focus(owed.focusOptions)
+    // The control that left is owed no other place once this one took the focus.
+    if (document.activeElement !== document.body) focusHolder = undefined
   }
   // Added ahead of the pane's general rule for a focus that lost its control, so a part's own choice comes first.
   window.addEventListener('focus', payPartFocus)
@@ -678,7 +701,7 @@ function studyClient(
       ? soughtOperation
       : undefined
   /**
-   * Forgets the sought operation once the page shows another replay than the one it was sought in; called by the Study message handler as each Study message becomes the page's current one.
+   * Forgets the sought operation once the page shows another replay than the one it was sought in; called by {@link renderStudy} as each Study message becomes the page's current one.
    * @param message - The Study message the page now shows.
    * @example forgetSoughtOperationOfOtherReplay(message) // an operation sought in study A is forgotten when study B's message arrives
    */
@@ -756,18 +779,16 @@ function studyClient(
    * @returns The step's elapsed milliseconds, or `undefined` when the replay is not ready or the step has no recorded position.
    * @example readySummaryStepPosition('result') // => 1250 in a ready replay, undefined while it loads
    */
-  const readySummaryStepPosition = (
-    stepId: string | undefined,
-  ): number | undefined =>
-    current?.recording?.readiness === 'ready'
-      ? current.recording.learningSummary?.positions.find(
-          (value) => value.stepId === stepId,
-        )?.elapsedMs
+  const readySummaryStepPosition = (stepId: string): number | undefined => {
+    const recording = current?.recording
+    return recording?.readiness === 'ready' && recording.learningSummary
+      ? positionOfStep(stepId, recording.learningSummary)
       : undefined
-  /** Says whether a control stands for a moment of a browser recording; asked by the page's click handler before {@link seekToMarkedMoment}. @example isMarkedMoment(button) // => true for a button with data-recorded-ms="1250.5" */
+  }
+  /** Says whether a control stands for a moment of a browser recording; asked by {@link followPress} before {@link seekToMarkedMoment}. @example isMarkedMoment(button) // => true for a button with data-recorded-ms="1250.5" */
   const isMarkedMoment = ({ dataset }: HTMLElement): boolean =>
     Boolean(dataset.operationMark || dataset.summaryStep || dataset.recordedMs)
-  /** Says whether a control that selects a moment stands at the selected one already, so its press sends nothing; asked by the page's click handler. @example isIdleMoment(button) // => true for aria-disabled="true" */
+  /** Says whether a control that selects a moment stands at the selected one already, so its press sends nothing; asked by the page's click listener. @example isIdleMoment(button) // => true for aria-disabled="true" */
   const isIdleMoment = (control: HTMLElement): boolean =>
     Boolean(
       control.dataset.nodeHistorySequence || control.dataset.recordedMs,
@@ -780,7 +801,7 @@ function studyClient(
     if (canMove && recording?.range) playback('seek', recordedMs)
   }
   /**
-   * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position, and a press in a figure to the recorded time it carries; called by the page's click handler.
+   * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position, and a press in a figure to the recorded time it carries; called by {@link followPress}.
    * @param target - The clicked button, carrying `data-operation-mark`, `data-summary-step` or `data-recorded-ms`.
    * @example seekToMarkedMoment(button) // a button with data-operation-mark="3" moves to operation 3
    */
@@ -794,15 +815,36 @@ function studyClient(
       seekToRecordedMs(Number(target.dataset.recordedMs))
       return
     }
-    const position = readySummaryStepPosition(target.dataset.summaryStep)
+    const stepId = target.dataset.summaryStep ?? ''
+    const position = readySummaryStepPosition(stepId)
     if (position === undefined) return
     chosenStep = {
-      stepId: target.dataset.summaryStep ?? '',
+      stepId,
       positionMs: position,
       studyId: current?.recording?.studyId,
     }
     playback('seek', position)
   }
+  /**
+   * Picks the moment nearest to the replay's position on one side of it; called by {@link operationStep} and {@link recordedStep}, whose controls step from moment to moment.
+   * @param moments - The moments to step between, in any order.
+   * @param positionMs - The replay's position, which is no step itself.
+   * @param direction - Which way to step.
+   * @returns The nearest moment that way, or `undefined` when none is left.
+   * @example nearestMoment([{ atMs: 100 }, { atMs: 400 }], 400, 'previous') // => { atMs: 100 }
+   */
+  const nearestMoment = <Moment extends { atMs: number }>(
+    moments: Moment[],
+    positionMs: number,
+    direction: 'previous' | 'next',
+  ): Moment | undefined =>
+    direction === 'previous'
+      ? moments
+          .filter((moment) => moment.atMs < positionMs)
+          .sort((left, right) => right.atMs - left.atMs)[0]
+      : moments
+          .filter((moment) => moment.atMs > positionMs)
+          .sort((left, right) => left.atMs - right.atMs)[0]
   /**
    * Finds the sent operation before or after the replay's position, for Previous and Next operation.
    * @param direction - Which way to step.
@@ -818,13 +860,7 @@ function studyClient(
     const timed = (recording.operations ?? []).flatMap((mark) =>
       mark.atMs === undefined ? [] : [{ index: mark.index, atMs: mark.atMs }],
     )
-    return direction === 'previous'
-      ? timed
-          .filter((mark) => mark.atMs < position)
-          .sort((left, right) => right.atMs - left.atMs)[0]
-      : timed
-          .filter((mark) => mark.atMs > position)
-          .sort((left, right) => left.atMs - right.atMs)[0]
+    return nearestMoment(timed, position, direction)
   }
   /**
    * Shows the shared transport's event buttons (a test replay) or its operation buttons (a browser replay), never both; called by the renderers of both transports.
@@ -1084,7 +1120,7 @@ function studyClient(
     setDisabled('next-operation', !operationStep('next'))
   }
   /**
-   * Takes the last browser replay's operation row away when a Study message opens no replay, so neither its marks nor its cached input stay for the width observer; called by the Study message handler after a browser recording's parts would be drawn.
+   * Takes the last browser replay's operation row away when a Study message opens no replay, so neither its marks nor its cached input stay for the width observer; called by {@link renderTransport} after a browser recording's parts would be drawn.
    * A browser replay draws the row with {@link renderOperationRow}, and a test replay hides it with its own transport.
    * @param recording - The message's browser recording, `undefined` when none is open.
    * @param replayFamily - The message's replay family, `undefined` outside a replay.
@@ -1102,137 +1138,107 @@ function studyClient(
     replace('operation-row', 'hidden', () => [])
   }
   /**
-   * The input the learning sequence is drawn from, so {@link replace} draws the sequence again when the summary or the operations its steps link to change; read by the Study message handler.
+   * The input the titles of the steps are drawn from, so {@link replace} draws them again when the summary or the operations they link to change; read by {@link drawBrowserLearning}.
    * @param learning - The replay's learning summary.
    * @param recording - The browser replay's state, whose operation marks the summary steps link to.
    * @returns The summary and the replay's operation marks, in that order.
-   * @example learningSequenceInput(learning, recording) // => [learning, recording.operations]
+   * @example learningStepsInput(learning, recording) // => [learning, recording.operations]
    */
-  const learningSequenceInput = (
+  const learningStepsInput = (
     learning: NonNullable<StudyViewMessage['recording']>['learningSummary'],
     recording: StudyViewMessage['recording'],
   ): unknown[] => [learning, recording?.operations]
-  /** A browser replay's projected learning summary, whose steps {@link learningStepAction} links to recorded moments and operation marks. */
+  /** A browser replay's projected learning summary, whose steps are linked to recorded moments and operations. */
   type ReplayLearningSummary = NonNullable<
     NonNullable<StudyViewMessage['recording']>['learningSummary']
   >
-  /** One step of a {@link ReplayLearningSummary}, as {@link sequenceView} hands it to {@link learningStepAction}. */
+  /** One step of a {@link ReplayLearningSummary}. */
   type ReplayLearningStep = ReplayLearningSummary['content']['steps'][number]
   /**
-   * Builds a Learning summary step's link to the mark of the operation of this run it names, so the learner can move to the moment that input was sent; called by {@link learningStepAction}.
+   * Finds the operation of this run a Learning summary step names, so the learner can move to the moment that input was sent; read by {@link unlinkedStepAction} and {@link linkShownStep}.
    * @param stepId - The summary step's id.
    * @param learning - The replay's learning summary, which names each linked step's operation.
-   * @param recording - The browser replay's state, whose operation marks the link moves to.
-   * @returns
-   * - A `Go to operation <n> · <title>` button carrying `data-operation-mark` when the step names an operation the replay has
-   * - `undefined` when the step names no operation, or one the replay does not have
-   * @example learningOperationLink('amount', learning, recording) // => <button data-operation-mark="2">Go to operation 2 · Amount</button>
+   * @param recording - The browser replay's state, which holds the operations.
+   * @returns The operation, or `undefined` when the step names none or one the replay does not have.
+   * @example operationOfStep('amount', learning, recording)?.title // => 'Amount'
    */
-  const learningOperationLink = (
+  const operationOfStep = (
     stepId: string,
     learning: ReplayLearningSummary,
     recording: StudyViewMessage['recording'],
-  ): HTMLButtonElement | undefined => {
-    const operation = learning.operationLinks?.find(
+  ) => {
+    const link = learning.operationLinks?.find(
       (value) => value.stepId === stepId,
     )
-    const operationMark = recording?.operations?.find(
-      (value) => value.index === operation?.operationIndex,
+    return recording?.operations?.find(
+      ({ index }) => index === link?.operationIndex,
     )
-    // An operation number the replay does not have leaves the step unlinked.
-    if (!operationMark) return undefined
-    const operationLink = document.createElement('button')
-    operationLink.className = 'link'
-    operationLink.dataset.operationMark = String(operationMark.index)
-    operationLink.textContent = `Go to operation ${operationMark.index} · ${operationMark.title}`
-    return operationLink
   }
+  /** The operation a Learning summary step can name. */
+  type StepOperation = NonNullable<ReturnType<typeof operationOfStep>>
+  /** Turns a button into the link to an operation's moment. @example linkToOperation(link, operation) // Go to operation 2 · Amount */
+  const linkToOperation = (
+    link: HTMLElement,
+    { index, title }: StepOperation,
+  ): void => {
+    link.dataset.operationMark = String(index)
+    link.textContent = `Go to operation ${index} · ${title}`
+  }
+  /** Finds the recorded position a Learning summary step stands for; a step without one cannot be selected. @example positionOfStep('submit', learning) // => 2000 */
+  const positionOfStep = (
+    stepId: string,
+    { positions }: ReplayLearningSummary,
+  ): number | undefined =>
+    positions.find((value) => value.stepId === stepId)?.elapsedMs
   /**
-   * Builds a Learning summary step's link to its recorded position, worded for a verified result frame or a referenced stop; called by {@link learningStepAction} for a step with a recorded position.
+   * Words a Learning summary step's link to its recorded position: a verified result frame or a referenced stop; the tooltip of the step's title, read by {@link learningStepRow}.
    * @param step - The summary step.
    * @param positionMs - The recorded position the step stands for, in milliseconds.
-   * @returns A button carrying `data-summary-step`, such as `Inspect referenced stop · 2.00 s`.
-   * @example learningStepSeekLink(step, 2000) // => <button data-summary-step="submit">Inspect referenced stop · 2.00 s</button>
+   * @example stepLinkLabel(step, 2000) // => 'Inspect referenced stop · 2.00 s'
    */
-  const learningStepSeekLink = (
-    step: ReplayLearningStep,
+  const stepLinkLabel = (
+    { reference }: ReplayLearningStep,
     positionMs: number,
-  ): HTMLButtonElement => {
-    const link = document.createElement('button')
-    link.className = 'link'
-    link.dataset.summaryStep = step.id
-    link.textContent = `${step.reference && ('captureHash' in step.reference || 'captureHashRedacted' in step.reference) ? 'Inspect verified result' : 'Inspect referenced stop'} · ${seconds(positionMs)}`
-    return link
+  ): string => {
+    const isResult =
+      reference &&
+      ('captureHash' in reference || 'captureHashRedacted' in reference)
+    return `${isResult ? 'Inspect verified result' : 'Inspect referenced stop'} · ${seconds(positionMs)}`
   }
   /**
-   * Builds the note a Learning summary step shows when it links to no recorded position and no operation; called by {@link learningStepAction}.
-   * @param text - Optional override text (e.g. {@link STUDY_UI_OPTIONS.captureHashWithheld} for a hash-withheld terminal step).
-   * @returns A muted paragraph with the note text.
-   * @example learningStepWithoutEvidence().textContent // => 'No recorded evidence is linked to this step.'
-   */
-  const learningStepWithoutEvidence = (
-    text = 'No recorded evidence is linked to this step.',
-  ): HTMLParagraphElement => {
-    const missing = document.createElement('p')
-    missing.className = 'muted'
-    missing.textContent = text
-    return missing
-  }
-  /**
-   * Joins a Learning summary step's seek link and its operation link, separated by a space, when it has both; called by {@link learningStepAction}.
-   * @param seekLink - The step's link to its recorded position.
-   * @param operationLink - The step's link to its operation mark, if it names one of this run.
-   * @returns
-   * - `seekLink` alone when there is no operation link
-   * - A span holding `seekLink`, a space and `operationLink` otherwise
-   * @example withOperationLink(seekLink, undefined) // => seekLink
-   */
-  const withOperationLink = (
-    seekLink: HTMLButtonElement,
-    operationLink: HTMLButtonElement | undefined,
-  ): HTMLButtonElement | HTMLSpanElement => {
-    if (!operationLink) return seekLink
-    const both = document.createElement('span')
-    both.append(seekLink, ' ', operationLink)
-    return both
-  }
-  /**
-   * Builds the action that follows a browser replay's Learning summary step: its seek link, its operation link, both, or a note that no recorded evidence is linked; the Study message handler passes it to {@link sequenceView} for the learning sequence.
+   * Builds what a Learning summary step without a recorded position shows under its text: why there is none, and the link to the operation it names; {@link learningStepRow} puts it there.
    * @param step - The summary step.
-   * @param learning - The replay's learning summary, which holds the steps' recorded positions and operation links.
-   * @param recording - The browser replay's state, whose operation marks the steps link to.
-   * @returns
-   * - The seek link, joined with the operation link when the step names an operation of this run, for a step with a recorded position
-   * - The operation link alone for a step with no recorded position that names an operation of this run
-   * - The `No recorded evidence is linked to this step.` note otherwise
-   * @example learningStepAction(step, learning, recording) // => <span><button data-summary-step="amount">…</button> <button data-operation-mark="2">…</button></span>
+   * @param learning - The replay's learning summary, which holds the steps' operation links.
+   * @param recording - The browser replay's state, whose operations the steps link to.
+   * @returns The note of a withheld result frame, the link to the step's operation, both, or the note that no recorded evidence is linked.
+   * @example unlinkedStepAction(step, learning, recording) // => [<p>No recorded evidence is linked to this step.</p>]
    */
-  const learningStepAction = (
+  const unlinkedStepAction = (
     step: ReplayLearningStep,
     learning: ReplayLearningSummary,
     recording: StudyViewMessage['recording'],
-  ): Node => {
-    const position = learning.positions.find(
-      (value) => value.stepId === step.id,
-    )?.elapsedMs
-    const operationLink = learningOperationLink(step.id, learning, recording)
-    // A step with no recorded position either displays its hash-withheld note, links to its operation alone, or says no evidence is linked.
-    if (position === undefined) {
-      if (step.reference && 'captureHashRedacted' in step.reference) {
-        const withheld = learningStepWithoutEvidence(
-          options.captureHashWithheld,
-        )
-        if (!operationLink) return withheld
-        const both = document.createElement('div')
-        both.append(withheld, operationLink)
-        return both
-      }
-      return operationLink ?? learningStepWithoutEvidence()
-    }
-    return withOperationLink(
-      learningStepSeekLink(step, position),
-      operationLink,
+  ): Node[] => {
+    const isWithheld = Boolean(
+      step.reference && 'captureHashRedacted' in step.reference,
     )
+    const operation = operationOfStep(step.id, learning, recording)
+    const link = document.createElement('button')
+    link.className = 'link'
+    if (operation) linkToOperation(link, operation)
+    return [
+      ...(isWithheld ? [mutedNote(options.captureHashWithheld)] : []),
+      ...(operation ? [link] : []),
+      ...(isWithheld || operation
+        ? []
+        : [mutedNote('No recorded evidence is linked to this step.')]),
+    ]
+  }
+  /** Builds a muted line under a step's text. @example mutedNote(replayWords.noLinkedEvent) */
+  const mutedNote = (value: string): HTMLParagraphElement => {
+    const note = document.createElement('p')
+    note.className = 'muted'
+    note.textContent = value
+    return note
   }
   const nodeHistoryPlayback = (
     action: 'play' | 'pause' | 'seek',
@@ -1375,22 +1381,30 @@ function studyClient(
     announcedPauseKey = key
     text('pause-announcement', name ? `Selected stop: ${name.text}` : '')
   }
+  /** Clears the stop announcement as the learner leaves the replay, so a screen reader reads no stale stop and reopening the same replay announces it again; called by {@link renderTransport}. @example forgetAnnouncedPause() */
+  const forgetAnnouncedPause = (): void => {
+    if (announcedPauseKey === undefined) return
+    announcedPauseKey = undefined
+    text('pause-announcement', '')
+  }
   /** Finds a real captured stop for toolbar stepping; never synthesizes runtime state between observations. @example recordedStep('next') */
   const recordedStep = (direction: 'previous' | 'next'): number | undefined => {
-    const recording = current?.recording,
-      position = recording?.presentedMs,
-      range = recording?.range
-    if (!range || position === undefined || recording.readiness !== 'ready')
+    const message = current
+    if (
+      !message?.recording?.range ||
+      message.recording.presentedMs === undefined ||
+      message.recording.readiness !== 'ready'
+    )
       return
-    const times = (current?.moments ?? [])
-      .map((moment) => moment.elapsedMs)
-      .filter(
-        (time): time is number =>
-          time !== undefined && time >= range.startMs && time <= range.endMs,
-      )
-    return direction === 'previous'
-      ? times.filter((time) => time < position).sort((a, b) => b - a)[0]
-      : times.filter((time) => time > position).sort((a, b) => a - b)[0]
+    const { presentedMs, range } = message.recording
+    const stops = message.moments.flatMap(({ elapsedMs }) =>
+      elapsedMs !== undefined &&
+      elapsedMs >= range.startMs &&
+      elapsedMs <= range.endMs
+        ? [{ atMs: elapsedMs }]
+        : [],
+    )
+    return nearestMoment(stops, presentedMs, direction)?.atMs
   }
   const presentation = (
     mode: string,
@@ -1410,48 +1424,137 @@ function studyClient(
   let selectedContentTab: StudyViewMessage['contentTab']
   let revealedFollowedObservationId: string | undefined
   let scrolledNodeHistoryToken: number | undefined
-  // The open of a test replay whose clamped texts the learner may have expanded; another open collapses them ({@link collapseShowMoreOnOpen}).
-  let showMoreOpenToken: number | undefined
+  // The open of a replay whose clamped texts the learner may have expanded; another open collapses them ({@link collapseShowMoreOnOpen}).
+  let showMoreOpenedFor: ReturnType<typeof openedReplayOf>
   let readerOptionsOpenedByLearner = false
-  readerOptions.querySelector('summary')?.addEventListener('click', () => {
+  readerOptions.querySelector('summary')!.addEventListener('click', () => {
     readerOptionsOpenedByLearner = !readerOptions.hasAttribute('open')
   })
-  let paneControlsStandBelow = false
-  /**
-   * Puts the pane controls where a replay's summary leaves them, folded below the explanation, and back on top of the Study pane; called for every Study message, and moves nothing while the page stays the same kind.
-   * Why: region 2 of the approved image starts with the title, the sentence and the diagram; the controls stood open above them at the first replay after a window reload (seen natively).
-   * They are moved in the page, not by the stylesheet, so the keyboard reaches them where they are seen.
-   * @param isReplay - Whether the page is a replay's Learning summary.
-   * @example placePaneControls(true)
-   */
-  const placePaneControls = (isReplay: boolean): void => {
-    if (isReplay === paneControlsStandBelow) return
-    paneControlsStandBelow = isReplay
-    element(isReplay ? 'node-history' : 'study-library-line').after(
-      readerOptions,
-    )
-    if (!isReplay) return
-    readerOptions.removeAttribute('open')
-    readerOptionsOpenedByLearner = false
+  /** The parts of the page that are not about an open replay, in the order they stand behind More ({@link STUDY_UI_OPTIONS.replayMore}) while a replay's Learning summary is shown. */
+  const partsBehindMore = [
+    'open-article',
+    'content-tabs',
+    'article-source',
+    'source-flow',
+    'observed-moments',
+    'saved-studies',
+    'workspace-panes',
+    'reader-options',
+  ]
+  /** The lines of those parts that tell of a changed source or of deleted replays still on disk: they stand in front of More during a replay, never inside it while it is closed. */
+  const partsBesideMore = ['source-drift', 'removed-replays']
+  /** The lines that say how a replay's run and its recording ended. They stand below the steps, and lead the summary while they tell of a failure or of a recording that is not whole ({@link leadWithFailure}). */
+  const statusLines = [
+    'node-history-status',
+    'recording-save-state',
+    'evidence-details',
+  ]
+  // The place each of them has in the Study reader, where it goes back to when the replay is left.
+  const homesOfParts = new Map(
+    [
+      ...partsBehindMore,
+      ...partsBesideMore,
+      ...statusLines,
+      'delete-study-status',
+    ].map((id) => {
+      const home = document.createComment(id)
+      element(id).before(home)
+      return [id, home]
+    }),
+  )
+  /** Puts a part of the page back to its place in the Study reader. @example goHome('saved-studies') */
+  const goHome = (id: string): void => homesOfParts.get(id)?.after(element(id))
+  /** Puts the answer to Delete saved study… under that button while the learner has it before them, and in front of More while More hides it; called as More opens or closes, and for every Study message, which can come first. @example placeRemovalOutcome() */
+  const placeRemovalOutcome = (): void => {
+    const more = element('replay-more'),
+      outcome = element('delete-study-status'),
+      isHidden = arePartsBehindMore && !more.hasAttribute('open')
+    // Moved only when it has to: a status region that moves with its text can be read out again.
+    if (isHidden !== element('saved-studies').contains(outcome)) return
+    if (isHidden) more.before(outcome)
+    else goHome('delete-study-status')
+  }
+  element('replay-more').addEventListener('toggle', placeRemovalOutcome)
+  /** Lists the lines of a page's recording that tell of missing evidence or of a recording that is not whole; read by {@link failuresOf}. @example failuresOfRecording(message) // => ['recording-save-state'] */
+  const failuresOfRecording = ({ study }: StudyViewMessage): string[] => [
+    ...(isRecordingIncomplete(study?.recordingSave)
+      ? ['recording-save-state']
+      : []),
+    ...(study && options.failedOutcomes.includes(study.studyOutcome)
+      ? ['evidence-details']
+      : []),
+  ]
+  /** Lists the lines of the shown replay that tell of a failure; none outside a replay. Read by {@link leadWithFailure}. @example failuresOf(message) // => ['node-history-status'] for a failed test */
+  const failuresOf = (message: StudyViewMessage): string[] => {
+    const family = replayFamilyOf(message)
+    if (family === 'browser') return failuresOfRecording(message)
+    return family === 'test' && message.nodeHistorySection?.isStatusFirst
+      ? ['node-history-status']
+      : []
   }
   /**
+   * Tells before the explanation that a replay's run failed or that its recording is not whole, so that nobody reads the answer without it; a run that ended well is told below the steps. Called for every Study message once its lines are written; a line moves only when that changes.
+   * @param message - The current Study message.
+   * @example leadWithFailure(message) // 'Test failed · exit code 1 · capture complete · …' stands under the test's name
+   */
+  const leadWithFailure = (message: StudyViewMessage): void => {
+    if (isBottomPanel) return
+    const failures = failuresOf(message),
+      notices = element('replay-notices')
+    for (const id of statusLines) {
+      const isLeading = failures.includes(id)
+      if (isLeading === notices.contains(element(id))) continue
+      if (isLeading) notices.append(element(id))
+      else goHome(id)
+    }
+  }
+  let arePartsBehindMore = false
+  /**
+   * Leaves a replay's Learning summary to what is about that replay: every other part of the page stands behind one closed disclosure at its end, and is back at its place in the Study reader. Called for every Study message, and moves nothing while the page stays the same kind.
+   * Why: region 2 of the approved image holds the title, the sentence, the diagram and the selected step; the controls stood between and above them (seen natively).
+   * They are moved in the page, not by the stylesheet, so the keyboard reaches them where they are seen. The bottom panel shows no summary and keeps its order.
+   * @param isReplay - Whether the page is a replay's Learning summary.
+   * @example placePartsForReplay(true)
+   */
+  const placePartsForReplay = (isReplay: boolean): void => {
+    if (isBottomPanel || isReplay === arePartsBehindMore) return
+    const focused = keyboardControl(),
+      more = element('replay-more')
+    arePartsBehindMore = isReplay
+    more.hidden = !isReplay
+    if (isReplay) {
+      more.removeAttribute('open')
+      for (const id of partsBesideMore) more.before(element(id))
+      more.append(...partsBehindMore.map(element))
+      readerOptions.removeAttribute('open')
+      readerOptionsOpenedByLearner = false
+    } else for (const id of [...partsBehindMore, ...partsBesideMore]) goHome(id)
+    // A part that moves drops the keyboard's focus. A replay is read from its title on; the Study reader has the same control again.
+    if (focused && document.activeElement !== focused)
+      moveFocusOf(focused, () =>
+        focused.checkVisibility() ? focused : element('title'),
+      )
+  }
+  /** Says whether a tab's first visible content is the captured evidence: Recording always, Live in a narrow reader. Read by {@link foldPaneControlsForTab}. @example showsEvidenceFirst('recording') // => true */
+  const showsEvidenceFirst = (
+    contentTab: StudyViewMessage['contentTab'],
+  ): boolean =>
+    contentTab === 'recording' ||
+    (contentTab === 'live' &&
+      window.innerWidth <= options.compactReaderMaxWidthPx)
+  /**
    * Opens or folds the pane controls for the page that comes; called for every Study message, and changes nothing while the tab stays the same.
-   * On the Recording tab and on a narrow Live reader the captured evidence is the first visible content; the controls stay one click away, and open where the learner opened them.
+   * Where the captured evidence comes first ({@link showsEvidenceFirst}) the controls stay one click away, and open where the learner opened them.
    * @param contentTab - The tab the message shows.
-   * @param isReplay - Whether the page is a replay's Learning summary, which keeps them folded ({@link placePaneControls}).
+   * @param isReplay - Whether the page is a replay's Learning summary, which keeps them folded ({@link placePartsForReplay}).
    * @example foldPaneControlsForTab('overview', false) // open again after a visit to Live
    */
   const foldPaneControlsForTab = (
     contentTab: StudyViewMessage['contentTab'],
     isReplay: boolean,
   ): void => {
-    placePaneControls(isReplay)
     if (contentTab === selectedContentTab) return
-    const showsEvidenceFirst =
-      contentTab === 'recording' ||
-      (contentTab === 'live' &&
-        window.innerWidth <= options.compactReaderMaxWidthPx)
-    if (showsEvidenceFirst && !readerOptionsOpenedByLearner)
+    if (showsEvidenceFirst(contentTab) && !readerOptionsOpenedByLearner)
       readerOptions.removeAttribute('open')
     const leavesLive =
       contentTab === 'overview' && selectedContentTab === 'live'
@@ -1508,116 +1611,121 @@ function studyClient(
     if (playbackDiagnostics.hasAttribute('open'))
       revealInTransport(playbackDiagnostics)
   })
-  const strip = document.querySelector<HTMLElement>('.live-strip')
-  // The sticky bars this page has: the live strip (a replay's transport is the shared one, fixed or in the bottom panel).
-  const stickyBars = [strip].filter((bar): bar is HTMLElement => bar !== null)
+  // The one sticky bar of this page (a replay's transport is the shared one, fixed or in the bottom panel).
+  const strip = document.querySelector<HTMLElement>('.live-strip')!
   // Oversized sticky controls must not hide keyboard focus at narrow widths or enlarged text.
-  // A bar taller than the fraction of the pane flows with the page instead, and the focus scroll room counts the bars that stay.
+  // A strip taller than the fraction of the pane flows with the page instead, and the focus scroll room counts the strip only while it stays.
   const adaptStrip = (): void => {
-    let stickyHeight = 0
-    for (const bar of stickyBars) {
-      const height = bar.getBoundingClientRect().height
-      bar.classList.toggle(
-        'flowing',
-        height > window.innerHeight * options.maxStickyFraction,
-      )
-      if (getComputedStyle(bar).position === 'sticky') stickyHeight += height
-    }
-    // Native focus scrolling must leave room for the visible sticky bars and their outline.
+    const { height } = strip.getBoundingClientRect()
+    strip.classList.toggle(
+      'flowing',
+      height > window.innerHeight * options.maxStickyFraction,
+    )
+    const isSticky = getComputedStyle(strip).position === 'sticky'
+    // Native focus scrolling must leave room for the visible sticky strip and its outline.
     document.documentElement.style.setProperty(
       '--codebook-sticky-height',
-      `${stickyHeight}px`,
+      `${isSticky ? height : 0}px`,
     )
   }
-  // One observer measures every bar again when any of them changes size.
-  const stickyBarObserver = new ResizeObserver(adaptStrip)
-  for (const bar of stickyBars) stickyBarObserver.observe(bar)
+  new ResizeObserver(adaptStrip).observe(strip)
   window.addEventListener('resize', adaptStrip)
+  /** Selects the event a pressed control of a test replay stands for: an Inspect selects the stop in the native debugger, a summary step's action its event and that step (DS21), any other its event. Called by {@link followPress}. @example selectHistoryMoment(button) // node-history-event for a button with data-node-history-sequence="4" */
+  const selectHistoryMoment = ({ dataset, id }: HTMLButtonElement): void => {
+    if (!current?.nodeHistory) return
+    const { studyId } = current.nodeHistory.header,
+      sequence = Number(dataset.nodeHistorySequence)
+    if (dataset.inspectNodeHistoryStop || id === 'node-history-inspect')
+      send({ type: 'node-history-stop', studyId, sequence })
+    else
+      send({
+        type: 'node-history-event',
+        studyId,
+        sequence,
+        ...(dataset.nodeStep ? { stepId: dataset.nodeStep } : {}),
+      })
+  }
+  /** Restores the shown presentation or saves it as the preference; called by {@link followPress} for a `data-presentation` button. @example pressPresentation('restore') */
+  const pressPresentation = (action: string): void => {
+    if (action !== 'restore' && action !== 'save-preference') return
+    if (current?.presentation) presentation(current.presentation.mode, action)
+  }
+  /** Asks the host for the action a button names and marks a pressed link as visited; called by {@link followPress} for a `data-action` button. @example pressAction(button, 'source') */
+  const pressAction = (target: HTMLButtonElement, action: string): void => {
+    if (target.classList.contains('link')) {
+      visited.add(action)
+      target.classList.add('visited')
+      api.setState({ visited: [...visited] })
+    }
+    send({ type: 'action', action })
+  }
+  /** Carries out the press of a button by the one `data-` field that says what it stands for; called by the page's click listener. @example followPress(button) // a button with data-tab="live" asks for the Live tab */
+  const followPress = (target: HTMLButtonElement): void => {
+    const { dataset } = target
+    if (dataset.nodeHistorySequence) selectHistoryMoment(target)
+    // An operation mark, a Learning summary step or a figure's press moves the replay to the moment it stands for.
+    else if (isMarkedMoment(target)) seekToMarkedMoment(target)
+    else if (dataset.presentation) pressPresentation(dataset.presentation)
+    else if (dataset.action) pressAction(target, dataset.action)
+    else if (dataset.playback) playTransportControl(dataset.playback)
+    else if (dataset.tab) send({ type: 'tab', tab: dataset.tab })
+    else if (dataset.item) send({ type: 'select', itemId: dataset.item })
+  }
   document.addEventListener('click', (event) => {
     const target =
-      event.target instanceof Element
-        ? event.target.closest<HTMLElement>('button')
-        : null
-    if (!target || (target instanceof HTMLButtonElement && target.disabled))
-      return
+      event.target instanceof Element ? event.target.closest('button') : null
     // The selected event's control, a figure's row at the playhead and the Inspect of a stop already shown in the native debugger stay focusable, and send nothing.
-    if (isIdleMoment(target)) return
-    if (target.dataset.nodeHistorySequence && current?.nodeHistory) {
-      // A summary step's action selects its event and that step (DS21); an Inspect selects the stop in the native debugger.
-      send(
-        target.dataset.inspectNodeHistoryStop ||
-          target.id === 'node-history-inspect'
-          ? {
-              type: 'node-history-stop',
-              studyId: current.nodeHistory.header.studyId,
-              sequence: Number(target.dataset.nodeHistorySequence),
-            }
-          : {
-              type: 'node-history-event',
-              studyId: current.nodeHistory.header.studyId,
-              sequence: Number(target.dataset.nodeHistorySequence),
-              ...(target.dataset.nodeStep
-                ? { stepId: target.dataset.nodeStep }
-                : {}),
-            },
-      )
-    } else if (isMarkedMoment(target))
-      // An operation mark, a Learning summary step or a figure's press moves the replay to the moment it stands for.
-      seekToMarkedMoment(target)
-    else if (
-      target.dataset.presentation === 'restore' ||
-      target.dataset.presentation === 'save-preference'
-    ) {
-      if (current?.presentation)
-        presentation(current.presentation.mode, target.dataset.presentation)
-    } else if (target.dataset.action) {
-      if (target.classList.contains('link')) {
-        visited.add(target.dataset.action)
-        target.classList.add('visited')
-        api.setState({ visited: [...visited] })
-      }
-      send({ type: 'action', action: target.dataset.action })
-    } else if (target.dataset.playback)
-      playTransportControl(target.dataset.playback)
-    else if (target.dataset.tab) send({ type: 'tab', tab: target.dataset.tab })
-    else if (target.dataset.item)
-      send({ type: 'select', itemId: target.dataset.item })
+    if (!target || target.disabled || isIdleMoment(target)) return
+    askForStep(target)
+    followPress(target)
   })
-  element('understood').addEventListener('change', (event) => {
-    if (!(event.target instanceof HTMLInputElement)) return
-    const understood = event.target.checked
-    event.target.checked =
-      current?.model.selectedUnderstanding.understood ?? false
-    // Keep pending writes focusable while rejecting repeated keyboard/pointer input until the host settles.
-    if (
+  /**
+   * Lets one of the learner's checks ask the host to keep a decision; called once for each check: the article's, a test replay's and the two per-step ones.
+   * A check shows the host's state and not the press, so it goes back to that state at once and changes with the host's answer.
+   * @param checkId - The check's element id.
+   * @param isUnderstood - Reads the state the host gave.
+   * @param requestOf - Builds the request for the learner's decision, or nothing while the host cannot keep one (no material, loading, a save under way).
+   * @example wireCheck('understood', () => current?.model.selectedUnderstanding.understood, (understood) => ({ type: 'understanding', understood }))
+   */
+  const wireCheck = (
+    checkId: string,
+    isUnderstood: () => boolean | undefined,
+    requestOf: (understood: boolean) => object | undefined,
+  ): void => {
+    element(checkId).addEventListener('change', (event) => {
+      if (!(event.target instanceof HTMLInputElement)) return
+      const request = requestOf(event.target.checked)
+      event.target.checked = isUnderstood() ?? false
+      if (!request || event.target.getAttribute('aria-disabled') === 'true')
+        return
+      // Keep pending writes focusable while rejecting repeated keyboard/pointer input until the host settles.
+      event.target.setAttribute('aria-disabled', 'true')
+      send(request)
+    })
+  }
+  wireCheck(
+    'understood',
+    () => current?.model.selectedUnderstanding.understood,
+    (understood) =>
       !current ||
       current.saving ||
       current.loading ||
-      !current.model.selectedUnderstanding.known ||
-      event.target.getAttribute('aria-disabled') === 'true'
-    )
-      return
-    event.target.setAttribute('aria-disabled', 'true')
-    send({ type: 'understanding', understood })
-  })
-  element('node-history-understood').addEventListener('change', (event) => {
-    if (!(event.target instanceof HTMLInputElement)) return
-    const understood = event.target.checked
-    event.target.checked =
-      current?.nodeHistoryLearningDecision?.understood ?? false
-    if (
-      !current?.nodeHistory ||
-      current.loading ||
-      event.target.getAttribute('aria-disabled') === 'true'
-    )
-      return
-    event.target.setAttribute('aria-disabled', 'true')
-    send({
-      type: 'node-history-understanding',
-      studyId: current.nodeHistory.header.studyId,
-      understood,
-    })
-  })
+      !current.model.selectedUnderstanding.known
+        ? undefined
+        : { type: 'understanding', understood },
+  )
+  wireCheck(
+    'node-history-understood',
+    () => current?.nodeHistoryLearningDecision?.understood,
+    (understood) =>
+      !current?.nodeHistory || current.loading
+        ? undefined
+        : {
+            type: 'node-history-understanding',
+            studyId: current.nodeHistory.header.studyId,
+            understood,
+          },
+  )
   element('studies').addEventListener('change', (event) => {
     if (!(event.target instanceof HTMLSelectElement) || !event.target.value)
       return
@@ -1725,7 +1833,7 @@ function studyClient(
       })
   }
   /**
-   * Runs a shared transport control for the replay family the page shows (DS-C): a test replay's moves by event and stop, a browser recording's seeks and Play; called by the page's click handler for a `data-playback` button.
+   * Runs a shared transport control for the replay family the page shows (DS-C): a test replay's moves by event and stop, a browser recording's seeks and Play; called by {@link followPress} for a `data-playback` button.
    * @param control - The button's `data-playback` value: `start`, `previous`, `next`, `play` or `pause`.
    * @example playTransportControl('next') // a test replay: node-history-step to the next stop
    */
@@ -1767,7 +1875,7 @@ function studyClient(
       nodeHistoryPlayback(control)
   }
   /**
-   * Draws the operation marks again when the row is no longer as wide as the width they stand on; called by the row's resize observer when the pane's width changes, and by the Study message handler once the content is shown, before the page reports the message rendered.
+   * Draws the operation marks again when the row is no longer as wide as the width they stand on; called by the row's resize observer when the pane's width changes, and by {@link renderStudy} once the content is shown, before the page reports the message rendered.
    * A page's first Study message arrives while its content is hidden, so {@link renderOperationRow} measures a row of no width and stacks every mark at the row's start; the resize observer would place them only at the next frame, after the page had reported the message rendered.
    * @example fitOperationRowToWidth() // marks placed on a hidden row of 0 px are placed again on the shown row's 272 px
    */
@@ -1801,43 +1909,40 @@ function studyClient(
     stepTestReplay('next', 'event'),
   )
   // Only a moved thumb holds the playhead: a press without a drag fires no input and no change, and must not stop it from following later seeks.
-  element('playhead').addEventListener('input', () => {
+  playheadInput.addEventListener('input', () => {
     scrubbing = true
     // Assistive technology hears the test time under the thumb while it moves, before the host answers the seek.
     if (current?.replayFamily === 'test')
       describeTestReplayPlayhead(Number(playheadInput.value), '')
   })
-  // A scrub that ends without a change event (focus lost, pointer cancelled) releases the playhead and restores the confirmed readout if scrubbing had moved it.
-  for (const scrubEnd of ['blur', 'pointercancel'])
-    element('playhead').addEventListener(scrubEnd, () => {
-      if (!scrubbing) return
-      scrubbing = false
-      if (current?.replayFamily === 'test')
-        renderTestReplayPlayhead(
-          current.nodeHistoryPlayback,
-          current.nodeHistoryEventCount ?? 0,
-        )
-    })
-  element('playhead').addEventListener('change', (event) => {
+  /** Releases the playhead of a scrub that ends without a change event (focus lost, pointer cancelled) and restores the confirmed readout if scrubbing had moved it. @example playheadInput.addEventListener('blur', endAbandonedScrub) */
+  const endAbandonedScrub = (): void => {
+    if (!scrubbing) return
     scrubbing = false
-    if (!(event.target instanceof HTMLInputElement)) return
-    // A test replay's drag seeks its recorded test time; with no time range (every event at one time) there is no time to seek (DS-C).
-    if (current?.replayFamily === 'test') {
-      const playbackState = current.nodeHistoryPlayback
-      if (
-        playbackState?.startMs !== undefined &&
-        playbackState.endMs !== undefined &&
-        playbackState.endMs > playbackState.startMs
+    if (current?.replayFamily === 'test')
+      renderTestReplayPlayhead(
+        current.nodeHistoryPlayback,
+        current.nodeHistoryEventCount ?? 0,
       )
-        nodeHistoryPlayback('seek', Number(event.target.value))
-      else
-        renderTestReplayPlayhead(
-          playbackState,
-          current.nodeHistoryEventCount ?? 0,
-        )
-      return
-    }
-    playback('seek', Number(event.target.value))
+  }
+  playheadInput.addEventListener('blur', endAbandonedScrub)
+  playheadInput.addEventListener('pointercancel', endAbandonedScrub)
+  /** Seeks the recorded test time a drag ended at; with no time range (every event at one time) there is no time to seek and the slider goes back (DS-C). Called at the slider's change event while it shows a test replay. @example seekTestReplayTo(420) */
+  const seekTestReplayTo = (positionMs: number): void => {
+    const playbackState = current?.nodeHistoryPlayback
+    const { startMs, endMs } = testReplayPlayheadRange(playbackState)
+    if (endMs > startMs) nodeHistoryPlayback('seek', positionMs)
+    else
+      renderTestReplayPlayhead(
+        playbackState,
+        current?.nodeHistoryEventCount ?? 0,
+      )
+  }
+  playheadInput.addEventListener('change', () => {
+    scrubbing = false
+    const positionMs = Number(playheadInput.value)
+    if (current?.replayFamily === 'test') seekTestReplayTo(positionMs)
+    else playback('seek', positionMs)
   })
   /** The keys the shared slider handles itself, for both families (C2). */
   const timelineKeys = [
@@ -1850,21 +1955,23 @@ function studyClient(
     'Home',
     'End',
   ]
-  /**
-   * Says whether a keydown on the shared slider is one the page handles: one of its keys, with no modifier, outside IME composition and not handled already (C2).
-   * @param event - The keydown.
-   * @returns `true` when the slider's own handler moves the replay for this key.
-   * @example isTimelineKey(new KeyboardEvent('keydown', { key: 'End' })) // => true
-   */
-  const isTimelineKey = (event: Event): event is KeyboardEvent =>
+  /** Says whether a keydown is a key pressed alone: with no modifier, outside IME composition and not handled already; read by the slider's keys and the content tabs'. @example isPlainKey(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true })) // => false */
+  const isPlainKey = (event: Event): event is KeyboardEvent =>
     event instanceof KeyboardEvent &&
     !event.defaultPrevented &&
     !event.isComposing &&
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey &&
-    !event.shiftKey &&
-    timelineKeys.includes(event.key)
+    !event.shiftKey
+  /**
+   * Says whether a keydown on the shared slider is one the page handles: one of its keys, pressed alone ({@link isPlainKey}) (C2).
+   * @param event - The keydown.
+   * @returns `true` when the slider's own handler moves the replay for this key.
+   * @example isTimelineKey(new KeyboardEvent('keydown', { key: 'End' })) // => true
+   */
+  const isTimelineKey = (event: Event): event is KeyboardEvent =>
+    isPlainKey(event) && timelineKeys.includes(event.key)
   /**
    * Says whether a keydown on the shared slider is one of its keys pressed with a modifier, or one already handled, outside IME composition; read by the slider's keydown listener, which moves a test replay by none of these and holds back the native step they would take (C2).
    * @param event - The keydown.
@@ -1880,229 +1987,267 @@ function studyClient(
       event.metaKey ||
       event.altKey ||
       event.shiftKey)
+  /** Says whether a key of the shared slider moves a replay forward; Page Up does, as Arrow Up. @example isForwardKey('PageUp') // => true */
+  const isForwardKey = (key: string): boolean =>
+    ['ArrowRight', 'ArrowUp', 'PageUp'].includes(key)
   /**
-   * Moves a test replay for a key on the shared slider (C2, DS-C): arrows step by event and Page keys by stop (Page Up forward, as for a recording), Home and End select the first and last event by sequence; a time step would land on the same event again, as a test replay's seek selects the event at or before the time. Called by the slider's one keydown listener while it shows a test replay.
+   * Moves a test replay for a key on the shared slider (C2, DS-C): arrows step by event and Page keys by stop (Page Up forward, as for a recording), Home and End select the first and last event by sequence; a time step would land on the same event again, as a test replay's seek selects the event at or before the time. Called by {@link followTestReplayKey}.
    * @param key - The key, one of {@link timelineKeys}.
    * @example moveTestReplayByKey('ArrowRight')
    */
   const moveTestReplayByKey = (key: string): void => {
-    const forward = ['ArrowRight', 'ArrowUp', 'PageUp'].includes(key)
     const playbackState = current?.nodeHistoryPlayback
     if (key === 'Home') selectTestReplayEvent(playbackState?.firstSequence)
     else if (key === 'End') selectTestReplayEvent(playbackState?.lastSequence)
     else
       stepTestReplay(
-        forward ? 'next' : 'previous',
+        isForwardKey(key) ? 'next' : 'previous',
         key.startsWith('Page') ? 'stop' : 'event',
       )
   }
-  // One listener reads the family shown when the key is pressed, so a family change with the slider focused uses no stale handler (DS-C).
-  element('playhead').addEventListener('keydown', (event) => {
-    // A test replay's slider has no time step of its own: a chord of its keys moves nothing, and the native step it would take is held back (C2).
-    if (current?.replayFamily === 'test' && isTimelineChord(event)) {
+  /** Moves a test replay for a keydown on the shared slider. It has no time step of its own: a chord of the slider's keys moves nothing, and the native step it would take is held back (C2). Called by the slider's one keydown listener. @example followTestReplayKey(event) */
+  const followTestReplayKey = (event: Event): void => {
+    if (isTimelineChord(event)) {
       event.preventDefault()
       return
     }
     if (!isTimelineKey(event)) return
-    if (current?.replayFamily === 'test') {
-      event.preventDefault()
-      moveTestReplayByKey(event.key)
-      return
-    }
-    if (!current?.recording?.range) return
     event.preventDefault()
-    const { startMs, endMs } = current.recording.range,
-      position = current.recording.presentedMs ?? startMs
-    const distance = event.key.startsWith('Page')
+    moveTestReplayByKey(event.key)
+  }
+  /**
+   * Gives the recorded time a key of the shared slider leads to; called by {@link followBrowserReplayKey}.
+   * @param key - The key, one of {@link timelineKeys}.
+   * @param positionMs - The time the key is pressed at.
+   * @param range - The recording's range, which no key leaves.
+   * @returns The range's start for Home and its end for End, else the time one second away, or a page step away for a Page key.
+   * @example positionAfterKey('ArrowRight', 1500, { startMs: 0, endMs: 8000 }) // => 2500
+   */
+  const positionAfterKey = (
+    key: string,
+    positionMs: number,
+    { startMs, endMs }: { startMs: number; endMs: number },
+  ): number => {
+    if (key === 'Home') return startMs
+    if (key === 'End') return endMs
+    const distance = key.startsWith('Page')
       ? options.pageStepMs
       : options.secondMs
-    const forward = ['ArrowRight', 'ArrowUp', 'PageUp'].includes(event.key)
+    return Math.min(
+      endMs,
+      Math.max(
+        startMs,
+        positionMs + (isForwardKey(key) ? distance : -distance),
+      ),
+    )
+  }
+  /** Moves a browser recording for a keydown on the shared slider, by recorded time; called by the slider's one keydown listener. @example followBrowserReplayKey(event) */
+  const followBrowserReplayKey = (event: Event): void => {
+    const recording = current?.recording
+    if (!recording?.range || !isTimelineKey(event)) return
+    event.preventDefault()
+    const { presentedMs, range } = recording
     playback(
       'seek',
-      event.key === 'Home'
-        ? startMs
-        : event.key === 'End'
-          ? endMs
-          : Math.min(
-              endMs,
-              Math.max(startMs, position + (forward ? distance : -distance)),
-            ),
+      positionAfterKey(event.key, presentedMs ?? range.startMs, range),
     )
+  }
+  // One listener reads the family shown when the key is pressed, so a family change with the slider focused uses no stale handler (DS-C).
+  playheadInput.addEventListener('keydown', (event) => {
+    if (current?.replayFamily === 'test') followTestReplayKey(event)
+    else followBrowserReplayKey(event)
   })
-  document
-    .querySelector('[role="tablist"]')
-    ?.addEventListener('keydown', (event) => {
-      if (
-        !(event instanceof KeyboardEvent) ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.shiftKey ||
-        !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
-      )
-        return
-      event.preventDefault()
-      const tabs = ['overview', 'live', 'recording'],
-        selected = tabs.indexOf(
-          current?.contentTab ?? current?.model.selection.tab ?? 'overview',
-        )
-      const tab =
-        event.key === 'Home'
-          ? tabs[0]
-          : event.key === 'End'
-            ? tabs.at(-1)
-            : tabs[
-                (selected +
-                  (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) %
-                  tabs.length
-              ]
-      document.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)?.focus()
-      send({ type: 'tab', tab })
-    })
+  /** Gives the tab a Study message shows: the one the host names, else the selection's. @example contentTabOf(message) // => 'live' */
+  const contentTabOf = (
+    message: StudyViewMessage,
+  ): NonNullable<StudyViewMessage['contentTab']> =>
+    message.contentTab ?? message.model.selection.tab
+  /** Gives the content tab a key leads to from the shown one: the neighbour for an arrow, going round at the ends, the first for Home and the last for End; `undefined` for any other key. Called by the content tabs' keydown listener. @example tabAfterKey('End') // => 'recording' */
+  const tabAfterKey = (key: string): string | undefined => {
+    const tabs = ['overview', 'live', 'recording']
+    const selected = current ? tabs.indexOf(contentTabOf(current)) : 0
+    if (key === 'Home') return tabs[0]
+    if (key === 'End') return tabs.at(-1)
+    if (key === 'ArrowRight') return tabs[(selected + 1) % tabs.length]
+    if (key === 'ArrowLeft') return tabs.at(selected - 1)
+    return undefined
+  }
+  element('content-tabs').addEventListener('keydown', (event) => {
+    const tab = isPlainKey(event) ? tabAfterKey(event.key) : undefined
+    if (!tab) return
+    event.preventDefault()
+    document.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)?.focus()
+    send({ type: 'tab', tab })
+  })
 
-  /** Names only known controls for panel replacement; captures no HTML or executable selector. @example focusLocator(keyboardControl()) */
-  const focusLocator = (
-    target: Element | null | undefined,
-  ): PresentationReadingPose['focus'] => {
-    if (!(target instanceof HTMLElement) || target === document.body) return
+  /** The control a reading pose names, by what the page knows of it and never by a selector. */
+  type PoseFocus = NonNullable<PresentationReadingPose['focus']>
+  /** Finds the page's controls that carry a value in one `data-` attribute, in the page's order; called by {@link locatorByMark} and {@link markedControl}. @example controlsMarked('data-action', 'source').length // => 3 */
+  const controlsMarked = (attribute: string, value: string): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).filter(
+      (control) => control.getAttribute(attribute) === value,
+    )
+  /** Names the article's list a control is an item of: the source-linked flow or the observed moments, which are drawn again as they change. @example itemListOf(control) // => 'moments' */
+  const itemListOf = (control: HTMLElement): 'flow' | 'moments' | undefined => {
+    const list = control.parentElement?.id
+    return control.dataset.item && (list === 'flow' || list === 'moments')
+      ? list
+      : undefined
+  }
+  /** Names a control by an element id a pose may carry: its own, or for a summary its disclosure's; called by {@link focusLocator}. @example locatorById(element('playback-toggle')) // => { kind: 'id', id: 'playback-toggle' } */
+  const locatorById = (target: HTMLElement): PoseFocus | undefined => {
     const id = options.focusIds.find((id) => id === target.id)
     if (id) return { kind: 'id', id }
     const detail = options.readingDetails.find(
       (id) => id === target.parentElement?.id,
     )
-    if (target.tagName === 'SUMMARY' && detail)
-      return { kind: 'summary', id: detail }
+    return target.tagName === 'SUMMARY' && detail
+      ? { kind: 'summary', id: detail }
+      : undefined
+  }
+  /** Names a control by what its press does or shows; called by {@link focusLocator} for a control without a known id. @example locatorByMark(button('source')!) // => { kind: 'action', action: 'source', index: 0 } */
+  const locatorByMark = (target: HTMLElement): PoseFocus | undefined => {
+    const { dataset } = target
     const action = options.focusActions.find(
-      (action) => action === target.dataset.action,
+      (action) => action === dataset.action,
     )
     if (action)
       return {
         kind: 'action',
         action,
-        index: Array.from(document.querySelectorAll('[data-action]'))
-          .filter(
-            (element) =>
-              element instanceof HTMLElement &&
-              element.dataset.action === action,
-          )
-          .indexOf(target),
+        index: controlsMarked('data-action', action).indexOf(target),
       }
     if (
-      target.dataset.presentation === 'restore' ||
-      target.dataset.presentation === 'save-preference'
+      dataset.presentation === 'restore' ||
+      dataset.presentation === 'save-preference'
     )
-      return { kind: 'presentation', action: target.dataset.presentation }
-    if (target.dataset.playback === 'start') return { kind: 'playback-start' }
-    if (target.dataset.summaryStep)
-      return { kind: 'summary-step', id: target.dataset.summaryStep }
-    const region = target.parentElement?.id
-    if (target.dataset.item && (region === 'flow' || region === 'moments'))
-      return {
-        kind: 'item',
-        region,
-        itemId: target.dataset.item,
-        observationId: target.dataset.observation,
-      }
+      return { kind: 'presentation', action: dataset.presentation }
+    if (dataset.playback === 'start') return { kind: 'playback-start' }
+    if (dataset.summaryStep)
+      return { kind: 'summary-step', id: dataset.summaryStep }
+    return itemLocator(target)
+  }
+  /** Names an item of the article's lists by its article and observation; called by {@link locatorByMark}. @example itemLocator(control) // => { kind: 'item', region: 'moments', itemId: 'repository/theme', observationId: 'obs-1' } */
+  const itemLocator = (target: HTMLElement): PoseFocus | undefined => {
+    const region = itemListOf(target),
+      { item: itemId, observation: observationId } = target.dataset
+    return region && itemId
+      ? { kind: 'item', region, itemId, observationId }
+      : undefined
+  }
+  /** Names only known controls for panel replacement; captures no HTML or executable selector. @example focusLocator(keyboardControl()) */
+  const focusLocator = (
+    target: HTMLElement | undefined,
+  ): PoseFocus | undefined =>
+    target && (locatorById(target) ?? locatorByMark(target))
+  /** Finds the control a pose names by what its press does or shows; called by {@link resolveFocus}, and reads what {@link locatorByMark} wrote. @example markedControl({ kind: 'playback-start' }) */
+  const markedControl = (
+    focus: Exclude<PoseFocus, { kind: 'id' | 'summary' | 'values' }>,
+  ): HTMLElement | undefined => {
+    switch (focus.kind) {
+      case 'action':
+        return controlsMarked('data-action', focus.action)[focus.index]
+      case 'presentation':
+        return controlsMarked('data-presentation', focus.action)[0]
+      case 'playback-start':
+        return controlsMarked('data-playback', 'start')[0]
+      case 'summary-step':
+        return controlsMarked('data-summary-step', focus.id)[0]
+      case 'item':
+        return controlsMarked('data-item', focus.itemId).find(
+          (control) =>
+            itemListOf(control) === focus.region &&
+            control.dataset.observation === focus.observationId,
+        )
+    }
   }
   /** Resolves semantic reading controls after model rendering, without interpolating captured selectors. @example resolveFocus(pose.focus) */
   const resolveFocus = (
     focus: PresentationReadingPose['focus'],
-  ): HTMLElement | undefined => {
-    if (!focus) return
-    if (focus.kind === 'id')
-      return (
-        document.getElementById(
+  ): HTMLElement | null | undefined => {
+    if (!focus) return undefined
+    switch (focus.kind) {
+      case 'id':
+        return document.getElementById(
           focus.id === 'presentation-mode' ? 'interpretations' : focus.id,
-        ) ?? undefined
-      )
-    if (focus.kind === 'summary')
-      return (
-        document.getElementById(focus.id)?.querySelector('summary') ?? undefined
-      )
-    if (focus.kind === 'action')
-      return Array.from(
-        document.querySelectorAll<HTMLElement>('[data-action]'),
-      ).filter((element) => element.dataset.action === focus.action)[
-        focus.index
-      ]
-    if (focus.kind === 'presentation')
-      return Array.from(
-        document.querySelectorAll<HTMLElement>('[data-presentation]'),
-      ).find((element) => element.dataset.presentation === focus.action)
-    if (focus.kind === 'playback-start')
-      return (
-        document.querySelector<HTMLElement>('[data-playback="start"]') ??
-        undefined
-      )
-    if (focus.kind === 'summary-step')
-      return Array.from(
-        document.querySelectorAll<HTMLElement>('[data-summary-step]'),
-      ).find((element) => element.dataset.summaryStep === focus.id)
-    // Old reading poses retain a useful focus destination after the duplicate value surface is removed.
-    if (focus.kind === 'values') return element('interpretations')
-    return Array.from(
-      document
-        .getElementById(focus.region)
-        ?.querySelectorAll<HTMLElement>('[data-item]') ?? [],
-    ).find(
-      (element) =>
-        element.dataset.item === focus.itemId &&
-        element.dataset.observation === focus.observationId,
-    )
+        )
+      case 'summary':
+        return document.getElementById(focus.id)?.querySelector('summary')
+      // Old reading poses retain a useful focus destination after the duplicate value surface is removed.
+      case 'values':
+        return element('interpretations')
+      default:
+        return markedControl(focus)
+    }
   }
+  /** The facts by which a pose request names the reading place it was made for. */
+  const readingPlaceFields = [
+    'revision',
+    'itemId',
+    'sourceHash',
+    'studyId',
+    'observationId',
+    'contentTab',
+  ] as const
+  /** Gives the reading place a Study message shows, in the words of a pose request; read by {@link matchesPose}. @example readingPlaceOf(message).itemId // => 'repository/theme' */
+  const readingPlaceOf = (
+    message: StudyViewMessage,
+  ): Pick<PresentationPoseCapture, (typeof readingPlaceFields)[number]> => ({
+    revision: message.revision,
+    itemId: message.model.selection.itemId,
+    sourceHash: message.model.source.hash,
+    studyId: message.model.selection.studyId,
+    observationId: message.model.observation?.id,
+    contentTab: contentTabOf(message),
+  })
+  /** Says whether the host is still making the change of presentation a pose was asked for; read by {@link matchesPose} and as each Study message arrives. @example isAskedPresentation(message.presentation, request) // => false once the change is over */
+  const isAskedPresentation = (
+    shown: PresentationState | undefined,
+    request: PresentationPoseCapture | PresentationPoseRestore,
+  ): boolean =>
+    shown?.state === 'applying' &&
+    shown.presentationId === request.presentationId &&
+    shown.presentationControlRevision === request.expectedRevision
   /** Binds capture/restore to the currently rendered learning item and admitted mode operation. @example matchesPose(request) */
   const matchesPose = (
     request: PresentationPoseCapture | PresentationPoseRestore,
-  ): boolean =>
-    Boolean(
-      current &&
-      current.revision === request.revision &&
-      current.model.selection.itemId === request.itemId &&
-      current.model.source.hash === request.sourceHash &&
-      current.model.selection.studyId === request.studyId &&
-      current.model.observation?.id === request.observationId &&
-      (current.contentTab ?? current.model.selection.tab) ===
-        request.contentTab &&
-      current.presentation?.state === 'applying' &&
-      current.presentation.presentationId === request.presentationId &&
-      current.presentation.presentationControlRevision ===
-        request.expectedRevision,
+  ): boolean => {
+    if (!current || !isAskedPresentation(current.presentation, request))
+      return false
+    const shown = readingPlaceOf(current)
+    return readingPlaceFields.every((field) => shown[field] === request[field])
+  }
+  /** Measures where the learner reads: the first anchor of the page that is still in view, how far it is scrolled away, or how far below the top it stands; called by {@link capturePose}. @example measureReadingAnchor() // => { anchorId: 'overview', fraction: 0.25, leadingOffsetPx: 0 } */
+  const measureReadingAnchor = (): Pick<
+    PresentationReadingPose,
+    'anchorId' | 'fraction' | 'leadingOffsetPx'
+  > => {
+    const anchorId = options.readingAnchors.find(
+      (id) =>
+        element(id).offsetHeight > 0 &&
+        element(id).getBoundingClientRect().bottom > 0,
     )
+    if (!anchorId) return { anchorId, fraction: 0, leadingOffsetPx: 0 }
+    const anchor = element(anchorId),
+      { top } = anchor.getBoundingClientRect()
+    return {
+      anchorId,
+      fraction: Math.max(0, -top) / anchor.offsetHeight,
+      leadingOffsetPx: Math.max(0, top),
+    }
+  }
   /** Captures bounded reading data for the host only after its exact model is displayed. @example capturePose(request) */
   const capturePose = (request: PresentationPoseCapture): void => {
     if (!installFocus || !matchesPose(request)) return
-    const anchorId = options.readingAnchors.find((id) => {
-      const candidate = element(id)
-      return (
-        candidate.offsetHeight > 0 &&
-        candidate.getBoundingClientRect().bottom > 0
-      )
-    })
     // While the learner is away the keyboard's place is the control the pane was left at: the active element is the page body then.
-    const anchor = anchorId ? element(anchorId) : undefined,
-      focus = focusLocator(keyboardControl())
+    const focus = focusLocator(keyboardControl())
     // A focused control the pose cannot name ends the capture; a control the learner left that it cannot name is only not carried over.
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      !focus
-    ) {
-      api.postMessage({
-        type: 'presentation-pose-invalidated',
-        captureId: request.captureId,
-      })
+    if (focusedControl() && !focus) {
+      reportPoseInvalidated(request.captureId)
       return
     }
     const pose: PresentationReadingPose = {
-      anchorId,
-      fraction: anchor
-        ? Math.max(0, -anchor.getBoundingClientRect().top) / anchor.offsetHeight
-        : 0,
-      leadingOffsetPx: anchor
-        ? Math.max(0, anchor.getBoundingClientRect().top)
-        : 0,
+      ...measureReadingAnchor(),
       scrollY: Math.max(0, window.scrollY),
       valuesScrollLeft: 0,
       expanded: options.readingDetails.filter(
@@ -2122,13 +2267,13 @@ function studyClient(
     api.postMessage({ ...request, type: 'presentation-pose', pose })
   }
   /**
-   * Gives the control a pose names the keyboard; called by {@link restorePose} once the pose's page is rendered.
+   * Gives the control a pose names the keyboard; called by {@link placePose} once the pose's page is rendered.
    * Restoring reading context never focuses a different native pane: a document that does not have the focus (the pane's document was replaced while the learner was away) keeps the control as the one the learner left ({@link holdAsLeft}), so the learner's return to the pane gives it the keyboard under the pane's rules for a left control.
    * @param target - The control the pose names, if it names one.
    * @returns `false` only when the document has the focus and the control did not take it; `true` otherwise, also for a pose that names no control.
    * @example if (!placePoseFocus(resolveFocus(pose.focus))) reject()
    */
-  const placePoseFocus = (target: HTMLElement | undefined): boolean => {
+  const placePoseFocus = (target: HTMLElement | null | undefined): boolean => {
     if (!target) return true
     if (!document.hasFocus()) {
       holdAsLeft(target)
@@ -2137,28 +2282,76 @@ function studyClient(
     target.focus({ preventScroll: true })
     return document.activeElement === target
   }
+  /** Says whether the learner did nothing in this document since a pose was captured in it. A fresh renderer may adopt one host-owned pose only before any learner input in that document. Read by {@link restorePose}. @example mayRestorePose(message) // => false after a key press */
+  const mayRestorePose = (message: PresentationPoseRestore): boolean =>
+    poseTransaction
+      ? poseTransaction.request.captureId === message.captureId &&
+        isPoseUntouched(poseTransaction)
+      : inputRevision === 0
+  /** Says whether no input of the learner came since a pose transaction began; read before the pose is restored and again in the frame that places it. @example isPoseUntouched(poseTransaction) */
+  const isPoseUntouched = ({
+    invalidated,
+    inputRevision: capturedRevision,
+  }: NonNullable<typeof poseTransaction>): boolean =>
+    !invalidated && capturedRevision === inputRevision
+  /** Marks the links the learner has opened, which the page's state keeps; called for every Study message and as a pose is restored. @example markVisitedLinks() */
+  const markVisitedLinks = (): void => {
+    for (const link of Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.link[data-action]'),
+    ))
+      link.classList.toggle('visited', visited.has(link.dataset.action ?? ''))
+  }
+  /** Opens the disclosures a pose had open and marks the links it had visited, before the page is laid out for its place; called by {@link restorePose}. @example showPoseDisclosures(message.pose) */
+  const showPoseDisclosures = (pose: PresentationReadingPose): void => {
+    for (const id of options.readingDetails) {
+      const details = element(id)
+      if (details instanceof HTMLDetailsElement)
+        details.open = pose.expanded.includes(id)
+    }
+    visited.clear()
+    for (const action of pose.visited) visited.add(action)
+    api.setState({ visited: [...visited] })
+    markVisitedLinks()
+  }
+  /**
+   * Gives the scroll position that brings a pose's reading place back; called by {@link placePose}.
+   * @param pose - The pose.
+   * @param anchor - Its anchor in this page, if it names one.
+   * @returns The top for a pose taken there, the anchor's place as it was read, or the pose's own position without an anchor.
+   * @example poseScrollTop(pose, element('overview')) // => 640
+   */
+  const poseScrollTop = (
+    pose: PresentationReadingPose,
+    anchor: HTMLElement | null,
+  ): number =>
+    pose.scrollY === 0 || !anchor
+      ? pose.scrollY
+      : window.scrollY +
+        anchor.getBoundingClientRect().top +
+        pose.fraction * anchor.offsetHeight -
+        pose.leadingOffsetPx
+  /** Puts the keyboard and the reading place where a pose had them; called by {@link restorePose} in the frame after the page was laid out. @returns `false` when the page has no longer the control or the anchor the pose names, or the control does not take the focus. @example placePose(message.pose) // => true */
+  const placePose = (pose: PresentationReadingPose): boolean => {
+    const target = resolveFocus(pose.focus),
+      anchor = pose.anchorId ? document.getElementById(pose.anchorId) : null
+    if (pose.focus && !target) return false
+    // A hidden anchor has no height to read a place from.
+    if (pose.anchorId && !anchor?.offsetHeight) return false
+    if (!placePoseFocus(target)) return false
+    window.scrollTo({ top: poseScrollTop(pose, anchor), behavior: 'instant' })
+    return true
+  }
   /** Restores a same-item pose once after replacement/layout; later learner input invalidates the queued animation frame. @example restorePose(message) */
   const restorePose = (message: PresentationPoseRestore): void => {
     if (!installFocus || !matchesPose(message)) return
-    const reject = (): void =>
-      api.postMessage({
-        type: 'presentation-pose-invalidated',
-        captureId: message.captureId,
-      })
+    const { captureId } = message
     if (
       poseTransaction?.restoring &&
-      poseTransaction.request.captureId === message.captureId
+      poseTransaction.request.captureId === captureId
     )
       return
-    // A fresh renderer may adopt one host-owned pose only before any learner input in that document.
-    if (
-      poseTransaction
-        ? poseTransaction.invalidated ||
-          poseTransaction.request.captureId !== message.captureId ||
-          poseTransaction.inputRevision !== inputRevision
-        : inputRevision !== 0
-    ) {
-      reject()
+    if (!mayRestorePose(message)) {
+      reportPoseInvalidated(captureId)
       return
     }
     poseTransaction ??= {
@@ -2168,59 +2361,17 @@ function studyClient(
       restoring: false,
     }
     poseTransaction.restoring = true
-    const transaction = poseTransaction,
-      pose = message.pose
-    for (const id of options.readingDetails) {
-      const details = element(id)
-      if (details instanceof HTMLDetailsElement)
-        details.open = pose.expanded.includes(id)
-    }
-    visited.clear()
-    for (const action of pose.visited) visited.add(action)
-    api.setState({ visited: [...visited] })
-    for (const link of Array.from(
-      document.querySelectorAll<HTMLButtonElement>('.link[data-action]'),
-    ))
-      link.classList.toggle('visited', visited.has(link.dataset.action ?? ''))
+    const transaction = poseTransaction
+    showPoseDisclosures(message.pose)
     requestAnimationFrame(() => {
-      if (
-        !matchesPose(message) ||
-        transaction !== poseTransaction ||
-        transaction.invalidated ||
-        transaction.inputRevision !== inputRevision
-      ) {
-        reject()
-        return
-      }
-      const target = resolveFocus(pose.focus),
-        anchor = pose.anchorId ? document.getElementById(pose.anchorId) : null
-      if (
-        (pose.focus && !target) ||
-        (pose.anchorId && (!anchor || !anchor.offsetHeight))
-      ) {
-        reject()
-        return
-      }
-      if (!placePoseFocus(target)) {
-        reject()
-        return
-      }
-      window.scrollTo({
-        top:
-          pose.scrollY === 0
-            ? 0
-            : anchor
-              ? window.scrollY +
-                anchor.getBoundingClientRect().top +
-                pose.fraction * anchor.offsetHeight -
-                pose.leadingOffsetPx
-              : pose.scrollY,
-        behavior: 'instant',
-      })
-      api.postMessage({
-        type: 'presentation-pose-restored',
-        captureId: message.captureId,
-      })
+      const isPlaced =
+        matchesPose(message) &&
+        transaction === poseTransaction &&
+        isPoseUntouched(transaction) &&
+        placePose(message.pose)
+      if (isPlaced)
+        api.postMessage({ type: 'presentation-pose-restored', captureId })
+      else reportPoseInvalidated(captureId)
     })
   }
   type SavedStudyEntry = StudyViewMessage['studies'][number]
@@ -2230,24 +2381,22 @@ function studyClient(
   type ChoiceTarget =
     | { kind: 'browser'; studyId: string }
     | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+  /** The history profiles whose replays Saved studies lists beside the browser studies. */
+  const nodeProfiles: readonly NodeHistoryProfile[] = [
+    'node-test',
+    'node-server',
+    'chrome-extension',
+    'node-script',
+    'rust-test',
+    'rust-bin',
+    'swift-test',
+    'bash-script',
+  ]
   /** Narrows a string to a non-browser history profile, or `undefined` for browser profiles. */
   const toNodeProfile = (
     value: string | undefined,
-  ): NodeHistoryProfile | undefined => {
-    switch (value) {
-      case 'node-test':
-      case 'node-server':
-      case 'chrome-extension':
-      case 'node-script':
-      case 'rust-test':
-      case 'rust-bin':
-      case 'swift-test':
-      case 'bash-script':
-        return value
-      default:
-        return undefined
-    }
-  }
+  ): NodeHistoryProfile | undefined =>
+    nodeProfiles.find((profile) => profile === value)
   /** Returns the non-browser history profile of a Saved studies entry, or `undefined` for browser studies. */
   const nodeProfileOf = (
     entry: SavedStudyEntry | undefined,
@@ -2650,10 +2799,16 @@ function studyClient(
     message: StudyViewMessage,
   ): keyof typeof options.studyNotes.unopenable =>
     message.removalWithoutTrash ? 'withoutTrash' : 'withTrash'
+  /** Offers Repair saved study beside the repair note; when the button leaves while it holds the keyboard focus (the repair succeeded), the focus returns to the Saved studies list instead of falling to the document body. Called by {@link showStudyNote}. @example offerStudyRepair(false) */
+  const offerStudyRepair = (isOffered: boolean): void => {
+    const repair = element('repair-study'),
+      heldFocus = keyboardControl() === repair
+    repair.hidden = !isOffered
+    if (heldFocus && !isOffered) moveFocusOf(repair, () => element('studies'))
+  }
   /**
    * Shows the one note of the chosen entry, describes the list and the delete button by it, and offers Repair saved study beside the repair note.
    * The notes of an entry that cannot be opened and of one that can be repaired end with what the learner can still do, which a window without a Trash words differently: nothing can be deleted there, so they name the removal by hand.
-   * When the repair button leaves while it holds the keyboard focus (the repair succeeded), the focus returns to the Saved studies list instead of falling to the document body.
    * Called by {@link renderStudyRemoval} before the delete control is shown.
    * @param message - The current Study message; it says whether the window has a Trash.
    * @param chosen - The entry chosen in the list, if any.
@@ -2687,11 +2842,7 @@ function studyClient(
       'aria-describedby',
       `${shownNote ? `${shownNote} ` : ''}delete-study-reason delete-study-status`,
     )
-    const repair = element('repair-study'),
-      heldFocus = keyboardControl() === repair
-    repair.hidden = shownNote !== 'study-repairable'
-    if (heldFocus && repair.hidden)
-      moveFocusOf(repair, () => element('studies'))
+    offerStudyRepair(shownNote === 'study-repairable')
   }
   /** Reports whether two removal targets identify the same Saved studies entry. */
   const sameRemovalTarget = (
@@ -3049,23 +3200,28 @@ function studyClient(
     )
   }
   /**
-   * Follows this pane's own delete request by the number the host echoes, so that only the pane the learner used moves focus, once: a removal in progress under that number has started the request, and one under another number means the host did not take it (it takes one removal at a time and never answers the second); the request is answered when a state that is not in progress carries its number, or when Cancel clears the field after it started.
-   * A refusal that was shown before, also one with the same words, carries another number and answers nothing.
-   * @param removal - The removal the host reports.
-   * @param inProgress - Whether that removal is confirming or moving.
-   * @example answerRemovalRequest(message.studyRemoval, false)
+   * Follows this pane's own delete request while the host confirms or carries out a removal, by the number the host echoes; called by {@link renderStudyRemoval}.
+   * A removal under that number has started the request, and one under another number means the host did not take it (it takes one removal at a time and never answers the second).
+   * @param removal - The removal in progress.
+   * @example startRemovalRequest(message.studyRemoval)
    */
-  const answerRemovalRequest = (
-    removal: StudyRemoval,
-    inProgress: boolean,
-  ): void => {
+  const startRemovalRequest = (removal: StudyRemoval): void => {
+    const asked = removalRequest
+    removalRequest =
+      asked && removal?.request === asked.request
+        ? { ...asked, started: true }
+        : undefined
+  }
+  /**
+   * Answers this pane's own delete request when no removal is in progress, so that only the pane the learner used moves focus, once: the request is answered when the host's removal carries its number, or when Cancel clears the field after it started; called by {@link renderStudyRemoval}.
+   * A refusal that was shown before, also one with the same words, carries another number and answers nothing.
+   * @param removal - The removal the host reports, which has ended.
+   * @example answerRemovalRequest(message.studyRemoval)
+   */
+  const answerRemovalRequest = (removal: StudyRemoval): void => {
     const asked = removalRequest
     if (!asked) return
     const isOwn = removal?.request === asked.request
-    if (inProgress) {
-      removalRequest = isOwn ? { ...asked, started: true } : undefined
-      return
-    }
     // No state of this request yet: the host has not answered it.
     if (!isOwn && !asked.started) return
     removalRequest = undefined
@@ -3088,7 +3244,8 @@ function studyClient(
     showRemovalStatus(message, shownRemoval)
     showStudyFiles(message, chosen, reason)
     showRemovedReplays(message)
-    answerRemovalRequest(message.studyRemoval, inProgress)
+    if (inProgress) startRemovalRequest(message.studyRemoval)
+    else answerRemovalRequest(message.studyRemoval)
   }
   /**
    * Shows or hides a Show Variables button, and remembers where the keyboard focus goes when the button leaves while it holds this pane's focus; called for the replay's and the Node history's button on every Study message.
@@ -3111,16 +3268,21 @@ function studyClient(
     control.hidden = !isOffered
   }
   /**
-   * Finds the control that takes the focus of a Show Variables button that left: the first preferred transport control that is shown and enabled (Play can be disabled at a recording's end or on a history's last event), else the first such control of the section. A preferred disclosure summary counts too (a test replay's collapsed event list, whose selected event is not shown).
+   * Finds the control that takes the focus of a control that left, such as a Show Variables button: the first preferred one that is shown and enabled (Play can be disabled at a recording's end or on a history's last event), else the first such control of the section. A preferred disclosure summary counts too (a test replay's collapsed event list, whose selected event is not shown).
+   * What the learner has before them comes first: a focus above the pane would scroll the page at the next Tab, and nobody sees one behind the transport.
    * @param owed - The button that left, the preferred selectors and the section.
    * @returns The control, or nothing when the section shows no enabled control.
    * @example usableTransportControl(transportFocusOwed)?.id // => 'playback-toggle'
    */
   const usableTransportControl = (
     owed: NonNullable<typeof transportFocusOwed>,
-  ): HTMLElement | undefined =>
-    [
-      ...owed.preferred.map((selector) => document.querySelector(selector)),
+  ): HTMLElement | undefined => {
+    const preferred = owed.preferred
+      .map((selector) => document.querySelector(selector))
+      .filter((control) => control instanceof HTMLElement)
+    return [
+      ...preferred.filter(isWholeInReadingView),
+      ...preferred,
       ...Array.from(element(owed.section).querySelectorAll('button,input')),
     ].find(
       (control): control is HTMLElement =>
@@ -3131,6 +3293,7 @@ function studyClient(
         // Shown: a control inside a closed disclosure still has boxes, and cannot take the focus.
         control.checkVisibility(),
     )
+  }
   /** Moves the focus a Show Variables button left behind to its transport, once; called after a Study message was rendered while this document has the focus, and at the document's next focus event otherwise. A learner who already put the focus on another control keeps it. @example payTransportFocus() */
   const payTransportFocus = (): void => {
     const owed = transportFocusOwed
@@ -3184,7 +3347,7 @@ function studyClient(
    * Gives the control of the pane that stays and takes a lost focus when no disclosure around the control that left is shown; read by {@link focusTargetFor}.
    * @param leaving - The control that left while it held the focus.
    * @returns
-   * - In the Study pane and the Learning summary: the selected content tab while it is shown; while a selected test replay hides the content tabs ({@link hideArticleForTestReplay}), the moment block's step heading, else the summary's title heading (DS-E)
+   * - In the Study pane: the selected content tab while it is shown; in a replay's Learning summary, the moment block's step heading, the list of all steps, the summary's title heading or the line at the top of the step's place (DS-E), the first of them that is whole in view ({@link usableTransportControl})
    * - In the bottom panel's pane, which has no content tabs: Play or the next transport control that can be used while the transport is shown, else the first control the pane shows
    * @example stayingControl(button('stop')!)?.id // => 'live-tab'
    */
@@ -3198,8 +3361,9 @@ function studyClient(
     const tab = document.querySelector<HTMLElement>(
       '[role=tab][aria-selected=true]',
     )
-    // A hidden tab cannot take the focus, which would then rest on the document body.
-    if (tab?.checkVisibility()) return tab
+    // A hidden tab cannot take the focus, which would then rest on the document body; during a replay the tabs stand behind More, away from what the learner reads.
+    if (tab?.checkVisibility() && document.body.dataset.replay !== 'true')
+      return tab
     return usableTransportControl({
       leaving,
       preferred: options.summaryFocusFallback,
@@ -3343,12 +3507,15 @@ function studyClient(
       return
     element('title').focus({ preventScroll: true })
   }
+  /** The browser recording a Study message shows. */
+  type BrowserReplay = NonNullable<StudyViewMessage['recording']>
+  /** Says whether a browser replay left the moment it showed and has not shown the requested one yet. @example isMomentPending(recording) // => true while a seek loads its frame and stop */
+  const isMomentPending = (recording: BrowserReplay): boolean =>
+    recording.cleared && recording.readiness === 'loading'
   /** Says whether the transport's status describes a shown moment, which is when it carries the covered label: not while the replay failed, nor while a requested moment is pending. Read by {@link coveredAnnouncement}. @example showsMomentStatus(recording) // => false for a failed replay */
   const showsMomentStatus = (
     recording: NonNullable<StudyViewMessage['recording']>,
-  ): boolean =>
-    recording.readiness !== 'failed' &&
-    !(recording.cleared && recording.readiness === 'loading')
+  ): boolean => recording.readiness !== 'failed' && !isMomentPending(recording)
   /**
    * Gives what the transport's second status region says for a replay: the remedy for a recorded application another tab covers, exactly while the transport's status carries the covered label for a moment that is shown (the observation is not loading, the moment is neither failed nor pending).
    * The region is written with {@link text} on every Study message that carries a recording, in the pane that shows the transport, so a screen reader hears the remedy once, when the cover begins, after the status that names the label; the summary's visible line stays in `#loading`, which is no live region.
@@ -3380,9 +3547,9 @@ function studyClient(
     presentation.preference.reason ??
     (presentation.layoutConfirmed
       ? ''
-      : 'Layout not confirmed. Restore it or focus a pane below.')
+      : `Layout not confirmed. Restore it or focus a pane ${document.body.dataset.replay === 'true' ? `under ${options.replayMore}` : 'below'}.`)
   /**
-   * Hides the Repository article's tabs, observation, current-source block and flow while a test replay is selected, so its own section is the first thing under the controls and no source warning that is not about the replay is shown (D32, F390); called by the Study render after it set the article block's visibility.
+   * Hides the Repository article's tabs, observation, current-source block and flow while a test replay is selected, so its own section is the first thing under the controls and no source warning that is not about the replay is shown (D32, F390); called by {@link renderLoadingLine} after it set the article block's visibility.
    * @param message - The current Study message; a test replay is selected when it carries its index.
    * @example hideArticleForTestReplay(message) // the "Current source unavailable" lines are hidden
    */
@@ -3391,8 +3558,9 @@ function studyClient(
     element('content-tabs').hidden = replay
     element('source-flow').hidden = replay
     // The article's source links and its own understanding check describe the article, not the replay, whose check stands in its summary (Cycle 0051, DS-B).
-    const articleSource = element('source-version').closest('section')
-    if (articleSource) articleSource.hidden = replay
+    element('article-source').hidden = replay
+    // The warning about that source stands outside its section during a replay.
+    element('source-drift').hidden = replay
     // The loading line and the selected block were just set from the article's own state; a shown test replay only hides them.
     if (!replay) return
     element('loading').hidden = true
@@ -3400,7 +3568,7 @@ function studyClient(
   }
   /**
    * Hides what belongs to an article while no study is open: its observation line, its source links, its understanding check and its flow.
-   * Why: a chat that starts a test, script or server run opens this pane without an article, and "Current source unavailable" in red then blamed a source nobody had chosen (Cycle 0192 native check). Called by the Study render after it set the article's texts and after {@link hideArticleForTestReplay}, which shows the last two again for the next study.
+   * Why: a chat that starts a test, script or server run opens this pane without an article, and "Current source unavailable" in red then blamed a source nobody had chosen (Cycle 0192 native check). Called by {@link renderStudy} after the article's texts were set and after {@link hideArticleForTestReplay}, which shows the last two again for the next study.
    * @param isNoStudyOpen - {@link StudyProjection.noStudySelected} of the current Study message.
    * @example hideArticleWithoutStudy(message.model.noStudySelected)
    */
@@ -3412,8 +3580,8 @@ function studyClient(
       part.hidden = isNoStudyOpen
     if (!isNoStudyOpen) return
     element('source-flow').hidden = true
-    const articleSource = element('source-version').closest('section')
-    if (articleSource) articleSource.hidden = true
+    element('article-source').hidden = true
+    element('source-drift').hidden = true
   }
   /**
    * Gives what the status line under "Study view and pane controls" says about the presentation; read on every Study message that carries a presentation.
@@ -3447,7 +3615,7 @@ function studyClient(
     generalName: string,
   ): string => message.liveTitle ?? profileTitle ?? generalName
   /**
-   * Splits a name or label into the pieces a sequence diagram may break between: a run of letters without a space is one piece, and every Japanese, Chinese or Korean character or full-width form is a piece of its own (such text has no spaces), with a closing mark such as `、` or `。` kept on the character before it; called by {@link wrapSequenceText} and {@link sequenceView}.
+   * Splits a name or label into the pieces a sequence diagram may break between: a run of letters without a space is one piece, and every Japanese, Chinese or Korean character or full-width form is a piece of its own (such text has no spaces), with a closing mark such as `、` or `。` kept on the character before it; called by {@link wrapSequenceText} and {@link sequenceNameNeedPx}.
    * @param value - The text to split.
    * @returns The pieces, each with whether a space came before it.
    * @example sequencePieces('Ask 取得。') // => [{ text: 'Ask', spaceBefore: false }, { text: '取', spaceBefore: true }, { text: '得。', spaceBefore: false }]
@@ -3479,7 +3647,7 @@ function studyClient(
     return pieces
   }
   /**
-   * Measures text in the diagram's font, so a Japanese, Chinese or upper-case label is sized as it is drawn (F293); called by {@link wrapSequenceText} and {@link sequenceView}.
+   * Measures text in the diagram's font, so a Japanese, Chinese or upper-case label is sized as it is drawn (F293); called by {@link wrapSequenceText}, {@link sequenceNameNeedPx} and {@link placeSteps}.
    * The width comes from a canvas set to the diagram's font; where no canvas is available (a test document), it is estimated from the kind of each character: a Japanese, Chinese or Korean glyph and a full-width form is about one em wide, an upper-case Latin letter wider than a lower-case one.
    * @param value - The text to measure.
    * @returns The width in pixels.
@@ -3515,32 +3683,39 @@ function studyClient(
         // A document without canvas support falls back to the estimate.
         sequenceMeasure = null
       }
+      // Measured bold, as the label of the selected step is drawn, so that no mark makes a text wider than its place.
       if (sequenceMeasure)
-        sequenceMeasure.font = `${options.sequence.fontSizePx}px ${getComputedStyle(document.body).fontFamily}`
+        sequenceMeasure.font = `600 ${options.sequence.fontSizePx}px ${getComputedStyle(document.body).fontFamily}`
     }
     return sequenceMeasure
   }
   /**
-   * Breaks a name or label into lines no wider than `maxPx` between words, and between the characters of text without spaces (Japanese, Chinese), so a sequence diagram never cuts a Latin word or ends a label with an ellipsis (F206, F293); called by {@link sequenceView}.
-   * A piece wider than the limit keeps a line of its own: the caller widens its column for the widest piece.
+   * Breaks a name or label into lines no wider than `maxPx` between words, and between the characters of text without spaces (Japanese, Chinese), so a sequence diagram never ends a label with an ellipsis (F206, F293); called by {@link placeParticipants} and {@link placeSteps}.
+   * A word that is wider than the place itself, as in a narrow pane, is broken between its parts ({@link breakWideWord}).
    * @param value - The text to break.
    * @param maxPx - The most pixels a line holds.
    * @returns The lines, one empty line for empty text.
    * @example wrapSequenceText('fetch filtered invoices', 80) // => ['fetch', 'filtered', 'invoices']
    */
   const wrapSequenceText = (value: string, maxPx: number): string[] => {
+    const fits = (text: string): boolean => sequenceTextWidthPx(text) <= maxPx
     const lines: string[] = []
-    for (const piece of sequencePieces(value)) {
+    const pieces = sequencePieces(value).flatMap((piece) =>
+      breakWord(piece.text, fits).map((text, index) => ({
+        text,
+        spaceBefore: index === 0 && piece.spaceBefore,
+      })),
+    )
+    for (const { text, spaceBefore } of pieces) {
       const last = lines.length - 1,
-        joined = `${lines[last] ?? ''}${piece.spaceBefore ? ' ' : ''}${piece.text}`
-      if (last >= 0 && sequenceTextWidthPx(joined) <= maxPx)
-        lines[last] = joined
-      else lines.push(piece.text)
+        joined = `${lines[last] ?? ''}${spaceBefore ? ' ' : ''}${text}`
+      if (last >= 0 && fits(joined)) lines[last] = joined
+      else lines.push(text)
     }
     return lines.length ? lines : ['']
   }
   /**
-   * Writes the lines of a sequence name or label into an SVG text element; called by {@link sequenceView}.
+   * Writes the lines of a sequence name or label into an SVG text element; called by {@link sequenceDrawing}.
    * @param text - The SVG text element.
    * @param x - The lines' horizontal anchor.
    * @param lines - The wrapped lines.
@@ -3563,161 +3738,699 @@ function studyClient(
         'tspan',
       )
       span.setAttribute('x', String(x))
-      span.setAttribute(
-        'dy',
-        String(index ? options.sequence.nameLineHeightPx : 0),
-      )
+      span.setAttribute('dy', String(index ? options.sequence.lineHeightPx : 0))
       span.textContent = value
       text.append(span)
     })
   }
-  /**
-   * Draws a saved learning sequence, a browser replay's and a test replay's alike (Design 5): the participants' lifelines, one numbered arrow per step, then the numbered steps with their evidence, explanation and action. Participant names, labels and explanations are text nodes; agent-authored markup never becomes executable content. Names and labels wrap at word boundaries inside their boxes and the diagram grows taller; a longer word widens its column, and a diagram wider than the pane scrolls inside its own region (F206).
-   * The browser replay passes its seek link as the action, a test replay its event selection; called for the Learning summary and the test replay section.
-   * @param content - The material's participants and steps.
-   * @param label - The diagram's accessible name.
-   * @param stepAction - Builds the node that follows a step's explanation.
-   * @returns The diagram, then the numbered step list.
-   * @example replace('learning-sequence', learning, () => sequenceView(learning.content, label, linkFor))
-   */
-  const sequenceView = <
-    Step extends {
-      id: string
-      from: string
-      to: string
-      label: string
-      explanation: string
-      evidence: string
-    },
-  >(
-    content: {
-      participants: readonly { id: string; label: string }[]
-      steps: readonly Step[]
-    },
-    label: string,
-    stepAction: (step: Step) => Node,
-    marksSteps = false,
-  ): [visual: HTMLDivElement, steps: HTMLOListElement] => {
-    const namespace = 'http://www.w3.org/2000/svg',
-      diagram = document.createElementNS(namespace, 'svg')
-    const layout = options.sequence
-    const stepLabels = content.steps.map(
-      (step, index) => `${index + 1}. ${step.label}`,
-    )
-    // A column is wide enough for the longest word of any name or label, so no word is ever broken inside its box (F206).
-    const widestPiecePx = Math.max(
-      0,
-      ...[...content.participants.map((value) => value.label), ...stepLabels]
-        .flatMap((value) => sequencePieces(value))
-        .map((piece) => sequenceTextWidthPx(piece.text)),
-    )
-    const columnWidth = Math.max(
-      layout.columnWidthPx,
-      Math.ceil(widestPiecePx + layout.columnPaddingPx),
-    )
-    const textWithin = (spanPx: number): number =>
-      spanPx - layout.columnPaddingPx
-    const width = Math.max(
-      layout.minWidthPx,
-      content.participants.length * columnWidth,
-    )
-    const column = (id: string) =>
-      columnWidth / 2 +
-      content.participants.findIndex((value) => value.id === id) * columnWidth
-    const nameLines = content.participants.map((participant) =>
-      wrapSequenceText(participant.label, textWithin(columnWidth)),
-    )
-    // The diagram grows taller for every extra line of a name or a label.
-    const namesExtraPx =
-      (Math.max(1, ...nameLines.map((lines) => lines.length)) - 1) *
-      layout.nameLineHeightPx
-    const stepLines = content.steps.map((step, index) =>
-      wrapSequenceText(
-        stepLabels[index] ?? '',
-        textWithin(
-          Math.max(columnWidth, Math.abs(column(step.to) - column(step.from))),
-        ),
-      ),
-    )
-    const rowOffsetsPx: number[] = []
-    let rowsHeightPx = 0
-    for (const lines of stepLines) {
-      rowOffsetsPx.push(rowsHeightPx)
-      rowsHeightPx +=
-        layout.rowHeightPx + (lines.length - 1) * layout.nameLineHeightPx
-    }
-    const height = layout.topPaddingPx + namesExtraPx + rowsHeightPx
-    diagram.setAttribute('viewBox', `0 0 ${width} ${height}`)
-    diagram.setAttribute('width', String(width))
-    diagram.setAttribute('height', String(height))
-    diagram.setAttribute('role', 'img')
-    diagram.setAttribute('aria-label', label)
-    content.participants.forEach((participant, index) => {
-      const x = column(participant.id),
-        name = document.createElementNS(namespace, 'text'),
-        line = document.createElementNS(namespace, 'line')
-      name.setAttribute('x', String(x))
-      name.setAttribute('y', String(layout.nameYpx))
-      name.setAttribute('text-anchor', 'middle')
-      writeSequenceLines(name, x, nameLines[index] ?? [], true)
-      line.setAttribute('x1', String(x))
-      line.setAttribute('x2', String(x))
-      line.setAttribute('y1', String(layout.lifelineYpx + namesExtraPx))
-      line.setAttribute('y2', String(height))
-      line.setAttribute('class', 'sequence-lifeline')
-      diagram.append(name, line)
-    })
-    const list = document.createElement('ol')
-    list.className = 'sequence-steps'
-    content.steps.forEach((step, index) => {
-      const lines = stepLines[index] ?? [],
-        x1 = column(step.from),
-        x2 = column(step.to),
-        y =
-          layout.firstArrowYpx +
-          namesExtraPx +
-          (rowOffsetsPx[index] ?? 0) +
-          (lines.length - 1) * layout.nameLineHeightPx,
-        arrow = document.createElementNS(namespace, 'path'),
-        number = document.createElementNS(namespace, 'text')
-      const direction = x2 >= x1 ? 1 : -1
-      arrow.setAttribute(
-        'd',
-        x1 === x2
-          ? `M ${x1} ${y} h ${layout.loopWidthPx} v ${layout.loopHeightPx} h ${-layout.loopWidthPx} m ${layout.arrowWidthPx} ${-layout.arrowHeightPx} l ${-layout.arrowWidthPx} ${layout.arrowHeightPx} l ${layout.arrowWidthPx} ${layout.arrowHeightPx}`
-          : `M ${x1} ${y} H ${x2} m ${-layout.arrowWidthPx * direction} ${-layout.arrowHeightPx} l ${layout.arrowWidthPx * direction} ${layout.arrowHeightPx} l ${-layout.arrowWidthPx * direction} ${layout.arrowHeightPx}`,
-      )
-      arrow.setAttribute('class', `sequence-arrow ${step.evidence}`)
-      // The label is centered over its arrow (a loop's over its lifeline), so a last participant's label stays inside the diagram; its lines stack upward from the arrow.
-      const labelX = (x1 + x2) / 2
-      number.setAttribute('x', String(labelX))
-      number.setAttribute(
-        'y',
-        String(
-          y - layout.numberGapPx - (lines.length - 1) * layout.nameLineHeightPx,
-        ),
-      )
-      number.setAttribute('text-anchor', 'middle')
-      writeSequenceLines(number, labelX, lines, false)
-      // A drawing that marks its steps names each arrow and label by its step as it draws them, so no marker pairs them by their order in the drawing (Cycle 0052 task 19).
-      if (marksSteps) {
-        arrow.dataset.step = step.id
-        number.dataset.step = step.id
-      }
-      diagram.append(arrow, number)
-      const row = document.createElement('li'),
-        heading = document.createElement('strong'),
-        detail = document.createElement('p')
-      heading.textContent = `${step.label} · ${step.evidence}`
-      detail.textContent = step.explanation
-      row.append(heading, detail, stepAction(step))
-      list.append(row)
-    })
-    const visual = document.createElement('div')
-    visual.className = 'sequence-diagram'
-    visual.append(diagram)
-    return [visual, list]
+  /** What a sequence diagram is drawn from: the participants and steps of an explanation, of either replay family. */
+  type SequenceContent = {
+    title: string
+    participants: readonly { id: string; label: string }[]
+    steps: readonly SequenceStep[]
   }
+  /** One step of a {@link SequenceContent}, with the words its title in the list of steps and the selected step's place show. */
+  type SequenceStep = {
+    id: string
+    from: string
+    to: string
+    label: string
+    explanation: string
+    evidence: string
+  }
+  /** Gives the width a participant's name asks for: its longest word whole, and half of the name, so that a Japanese name, whose words are single characters, stands on two lines; read by {@link placeParticipants}. @example sequenceNameNeedPx('Invoice form') // => 49, the width of `Invoice` and the gap to the next name */
+  const sequenceNameNeedPx = (label: string): number => {
+    const wordsPx = sequencePieces(label).map(({ text }) =>
+      sequenceTextWidthPx(text),
+    )
+    const widestPx = Math.max(sequenceTextWidthPx(label) / 2, ...wordsPx)
+    return Math.max(
+      options.sequence.minNamePx,
+      Math.ceil(widestPx + options.sequence.columnGapPx),
+    )
+  }
+  /**
+   * Places the participants of a sequence diagram side by side in the width it has ({@link sequenceColumns}); called by {@link sequenceDrawing}.
+   * @param participants - The explanation's participants, in order.
+   * @param paneWidthPx - The width of the diagram's region.
+   * @returns Each participant's lifeline and the lines of its name, and the width of them all.
+   * @example placeParticipants(content.participants, 206).placed[0] // => { id: 'form', xPx: 25, halfPx: 25, lines: ['Invoice', 'form'] }
+   */
+  const placeParticipants = (
+    participants: SequenceContent['participants'],
+    paneWidthPx: number,
+  ) => {
+    const columns = columnsOf(
+      participants.map(({ label }) => sequenceNameNeedPx(label)),
+      paneWidthPx,
+      options.sequence.columns,
+    )
+    let widthPx = 0
+    const placed = participants.map(({ id, label }, index) => {
+      const columnPx = columns[index] ?? 0
+      widthPx += columnPx
+      return {
+        id,
+        xPx: widthPx - columnPx / 2,
+        halfPx: columnPx / 2,
+        lines: wrapSequenceText(label, columnPx - options.sequence.columnGapPx),
+      }
+    })
+    return { placed, widthPx }
+  }
+  /** The participants of a drawing in their places. */
+  type PlacedParticipants = ReturnType<typeof placeParticipants>
+  /**
+   * Places the steps of a sequence diagram under each other: each label over its own arrow (over the lifeline for a step that loops on one participant), as wide as the arrow or as a short sentence, and inside the drawing; called by {@link sequenceDrawing}.
+   * @param steps - The explanation's steps, in order.
+   * @param participants - The participants in their places.
+   * @param topPx - Where the lifelines begin.
+   * @returns Each step's arrow and label, and where the last one ends.
+   * @example placeSteps(content.steps, participants, 34).rows[0] // => { id: 'submit', lines: ['1. Submit'], x1: 25, x2: 77, arrowYpx: 64, labelXpx: 51, … }
+   */
+  const placeSteps = (
+    steps: readonly SequenceStep[],
+    { placed, widthPx }: PlacedParticipants,
+    topPx: number,
+  ) => {
+    const layout = options.sequence
+    const lifelineOf = (id: string) =>
+      placed.find((participant) => participant.id === id) ?? {
+        xPx: 0,
+        halfPx: 0,
+      }
+    let bottomPx = topPx
+    const rows = steps.map((step, index) => {
+      const from = lifelineOf(step.from),
+        to = lifelineOf(step.to)
+      const room = Math.max(
+        Math.abs(to.xPx - from.xPx),
+        Math.min(widthPx, layout.labelWidthPx),
+      )
+      const lines = wrapSequenceText(
+        `${index + 1}. ${step.label}`,
+        room - layout.columnGapPx,
+      )
+      const halfLabelPx = Math.max(...lines.map(sequenceTextWidthPx)) / 2 + 1
+      const arrowYpx =
+        bottomPx + lines.length * layout.lineHeightPx + layout.rowGapPx
+      bottomPx = arrowYpx + (from === to ? layout.loopHeightPx : 0)
+      return {
+        id: step.id,
+        evidence: step.evidence,
+        lines,
+        x1: from.xPx,
+        x2: to.xPx,
+        loopPx: Math.min(layout.loopWidthPx, from.halfPx - 2),
+        arrowYpx,
+        labelXpx: Math.min(
+          Math.max((from.xPx + to.xPx) / 2, halfLabelPx),
+          widthPx - halfLabelPx,
+        ),
+      }
+    })
+    return { rows, bottomPx }
+  }
+  /** Gives the path of a step's arrow: to the other participant's lifeline, or a loop back to the same one; called by {@link sequenceDrawing}. @example sequenceArrow(row) // => 'M 80 64 H 240 m -7 -5 l 7 5 l -7 5' */
+  const sequenceArrow = ({
+    x1,
+    x2,
+    arrowYpx,
+    loopPx,
+  }: ReturnType<typeof placeSteps>['rows'][number]): string => {
+    const {
+      arrowWidthPx: headPx,
+      arrowHeightPx: sidePx,
+      loopHeightPx,
+    } = options.sequence
+    if (x1 === x2)
+      return `M ${x1} ${arrowYpx} h ${loopPx} v ${loopHeightPx} h ${-loopPx} m ${headPx} ${-sidePx} l ${-headPx} ${sidePx} l ${headPx} ${sidePx}`
+    const back = x2 > x1 ? -headPx : headPx
+    return `M ${x1} ${arrowYpx} H ${x2} m ${back} ${-sidePx} l ${-back} ${sidePx} l ${back} ${sidePx}`
+  }
+  /** Makes an element of a drawing with its attributes; called by {@link sequenceDrawing}. @example drawingPart('line', { x1: 80, x2: 80, y1: 34, y2: 200 }) */
+  const drawingPart = <Name extends keyof SVGElementTagNameMap>(
+    name: Name,
+    attributes: Record<string, string | number>,
+  ): SVGElementTagNameMap[Name] => {
+    const part = document.createElementNS('http://www.w3.org/2000/svg', name)
+    for (const [attribute, value] of Object.entries(attributes))
+      part.setAttribute(attribute, String(value))
+    return part
+  }
+  /**
+   * Draws a saved learning sequence for one width, a browser replay's and a test replay's alike (Design 5): the participants' lifelines and one numbered arrow per step, each arrow and label named by its step (Cycle 0052 task 19). Participant names and labels are text nodes; agent-authored markup never becomes executable content.
+   * Called by {@link fitSequence}, again when the pane's width changes.
+   * @param content - The explanation's participants and steps.
+   * @param paneWidthPx - The width of the diagram's region.
+   * @returns The drawing, no wider than that width unless it has to scroll ({@link sequenceColumns}).
+   * @example region.replaceChildren(sequenceDrawing(learning.content, region.clientWidth))
+   */
+  const sequenceDrawing = (
+    content: SequenceContent,
+    paneWidthPx: number,
+  ): SVGSVGElement => {
+    const layout = options.sequence
+    const participants = placeParticipants(content.participants, paneWidthPx)
+    const { placed, widthPx } = participants
+    const nameLineCount = Math.max(
+      1,
+      ...placed.map(({ lines }) => lines.length),
+    )
+    const lifelineYpx =
+      layout.nameYpx +
+      (nameLineCount - 1) * layout.lineHeightPx +
+      layout.nameGapPx
+    const { rows, bottomPx } = placeSteps(
+      content.steps,
+      participants,
+      lifelineYpx,
+    )
+    const heightPx = bottomPx + layout.bottomGapPx
+    const drawing = drawingPart('svg', {
+      viewBox: `0 0 ${widthPx} ${heightPx}`,
+      width: widthPx,
+      height: heightPx,
+      role: 'img',
+      'aria-label': `Sequence for ${content.title}. Numbered interactions are described below.`,
+    })
+    for (const { xPx, lines } of placed) {
+      const name = drawingPart('text', {
+        x: xPx,
+        y: layout.nameYpx,
+        'text-anchor': 'middle',
+      })
+      writeSequenceLines(name, xPx, lines, true)
+      drawing.append(
+        name,
+        drawingPart('line', {
+          x1: xPx,
+          x2: xPx,
+          y1: lifelineYpx,
+          y2: heightPx,
+          class: 'sequence-lifeline',
+        }),
+      )
+    }
+    for (const row of rows) {
+      const labelYpx =
+        row.arrowYpx -
+        layout.numberGapPx -
+        (row.lines.length - 1) * layout.lineHeightPx
+      const arrow = drawingPart('path', {
+          d: sequenceArrow(row),
+          class: `sequence-arrow ${row.evidence}`,
+          'data-step': row.id,
+        }),
+        label = drawingPart('text', {
+          x: row.labelXpx,
+          y: labelYpx,
+          'text-anchor': 'middle',
+          'data-step': row.id,
+        })
+      writeSequenceLines(label, row.labelXpx, row.lines, false)
+      drawing.append(arrow, label)
+    }
+    return drawing
+  }
+  /** The sequence diagrams that stand in the page, by the id of their place: what each shows, the width it was drawn for and the step it marks, so that another width can draw it again ({@link fitSequence}). */
+  const drawnSequences = new Map<
+    string,
+    { content: SequenceContent; widthPx: number; markedStepId?: string }
+  >()
+  /**
+   * Shows an explanation's sequence diagram, drawn again only when the explanation changes; called by {@link drawBrowserLearning} and {@link renderTestReplayLearning}.
+   * @param placeId - The element id of the diagram's place.
+   * @param content - The explanation, or nothing to take the diagram away.
+   * @example showSequence('learning-sequence', learning.content)
+   */
+  const showSequence = (
+    placeId: string,
+    content: SequenceContent | undefined,
+  ): void => {
+    replace(placeId, content, () => {
+      drawnSequences.delete(placeId)
+      if (!content) return []
+      drawnSequences.set(placeId, { content, widthPx: 0 })
+      const region = document.createElement('div')
+      region.className = 'sequence-diagram'
+      return [region]
+    })
+    fitSequence(placeId)
+  }
+  /** Draws a sequence diagram for the width its region has now, and says whether it was drawn; a region that is not shown has no width and keeps its drawing. Called by {@link fitSequence}. @example drawAtWidth(region, drawn) // => false while the width is the same */
+  const drawAtWidth = (
+    region: Element,
+    drawn: { content: SequenceContent; widthPx: number },
+  ): boolean => {
+    const widthPx =
+      region.clientWidth || drawn.widthPx || options.sequence.unmeasuredWidthPx
+    if (widthPx === drawn.widthPx) return false
+    drawn.widthPx = widthPx
+    region.replaceChildren(sequenceDrawing(drawn.content, widthPx))
+    return true
+  }
+  /**
+   * Lays a sequence diagram out again when its region is no longer as wide as the width it was drawn for, and marks its selected step again. The region stays, and with it the keyboard's focus and the place it was scrolled to. Called as the diagram is shown, once the content is shown and when the pane's width changes ({@link fitToWidth}).
+   * @param placeId - The element id of the diagram's place.
+   * @example fitSequence('node-learning-sequence')
+   */
+  const fitSequence = (placeId: string): void => {
+    const drawn = drawnSequences.get(placeId),
+      region = element(placeId).firstElementChild
+    if (!drawn || !region || !drawAtWidth(region, drawn)) return
+    // A drawing taller than its region gets a scroll bar, which takes some of the width it was drawn for.
+    drawAtWidth(region, drawn)
+    markSequence(placeId, drawn.markedStepId)
+  }
+  /**
+   * Marks the selected step on a sequence diagram by setting `aria-current="step"` and a class on its existing arrow and label, never by drawing again, so a move keeps the diagram's scroll position and the focus (DS-B, Eng); a pending moment or one with no step marks none. Called for every Study message, and by {@link fitSequence} for a new drawing.
+   * @param placeId - The element id of the diagram's place.
+   * @param stepId - The selected step, if any.
+   * @example markSequence('learning-sequence', 'submit')
+   */
+  const markSequence = (placeId: string, stepId: string | undefined): void => {
+    const drawn = drawnSequences.get(placeId)
+    if (!drawn) return
+    drawn.markedStepId = stepId
+    for (const node of Array.from(
+      element(placeId).querySelectorAll<SVGElement>('[data-step]'),
+    )) {
+      const isSelected = stepId !== undefined && node.dataset.step === stepId
+      node.classList.toggle('current-step', isSelected)
+      if (isSelected) node.setAttribute('aria-current', 'step')
+      else node.removeAttribute('aria-current')
+    }
+  }
+  /** Builds the evidence word of a step, which its outline repeats; called by {@link stepRow}. @example evidenceWord('source-derived') */
+  const evidenceWord = (evidence: string): HTMLElement => {
+    const word = document.createElement('small')
+    word.className = 'step-evidence'
+    word.dataset.evidence = evidence
+    word.textContent = evidence
+    return word
+  }
+  /**
+   * Builds the row of a step in the list of all steps: its number, label and evidence word as one control, which selects the step's moment. A step without a recorded moment has none to select: its title opens the step's text in place instead, so no text is out of reach. Called for each step by {@link learningStepRow} and {@link testReplayStepRow}.
+   * @param step - The step.
+   * @param index - Its place in the explanation.
+   * @param control - The button that selects the step's moment, or nothing for a step without one.
+   * @param after - What follows the control, or the text of a step without one.
+   * @example stepRow(step, 0, control, []) // => <li><button>1. Submit <small>observed</small></button></li>
+   */
+  const stepRow = (
+    step: SequenceStep,
+    index: number,
+    control: HTMLButtonElement | undefined,
+    after: Node[],
+  ): HTMLLIElement => {
+    const row = document.createElement('li'),
+      title = control ?? document.createElement('summary')
+    title.classList.add('step-title')
+    const name = document.createElement('span')
+    name.textContent = `${index + 1}. ${step.label}`
+    title.append(name, ' ', evidenceWord(step.evidence))
+    if (control) {
+      row.append(control, ...after)
+      return row
+    }
+    const details = document.createElement('details'),
+      words = document.createElement('p')
+    words.className = 'step-text'
+    words.textContent = step.explanation
+    details.append(title, words, ...after)
+    row.append(details)
+    return row
+  }
+  /** Builds the note of a step that shares its recorded moment with another one, told while that moment is shown and another step is the selected one (DS21). Only such a step has it, and it keeps its line while it is not told, so the titles stand still. Called by {@link learningStepRow} and {@link testReplayStepRow}. @example sameMomentNote() */
+  const sameMomentNote = (): HTMLSpanElement => {
+    const note = document.createElement('span')
+    note.className = 'same-moment'
+    note.textContent = replayWords.sameMoment
+    note.hidden = true
+    return note
+  }
+  /** Puts the rows of the steps into a list; the numbers stand in the titles. Called by {@link drawBrowserLearning} and {@link drawTestReplaySteps}. @example stepList([row]) */
+  const stepList = (rows: HTMLLIElement[]): HTMLOListElement => {
+    const list = document.createElement('ol')
+    list.className = 'step-list'
+    list.append(...rows)
+    return list
+  }
+  /** What was measured of the place of a selected step, by its element id: for which steps and width, the height of the tallest heading with its text, and the most the lines around them took. */
+  const measuredStepPlaces = new Map<
+    string,
+    { key: string; tallestPx: number; aroundPx: number }
+  >()
+  /** Measures the tallest heading and text any of the steps has at the place's width, in a copy no reader sees; called by {@link reserveStepPlace}. @example tallestStepPx(place, learning.content.steps) // => 168 */
+  const tallestStepPx = (
+    place: Element,
+    steps: readonly SequenceStep[],
+  ): number => {
+    const ruler = document.createElement('div')
+    ruler.className = 'step-ruler'
+    ruler.setAttribute('aria-hidden', 'true')
+    const copies = steps.map(({ label, explanation }, index) => {
+      const copy = document.createElement('div'),
+        heading = document.createElement('h3'),
+        words = document.createElement('p')
+      heading.className = 'step-heading'
+      heading.textContent = `${options.stepUnderstanding.stepHeading} ${index + 1} · ${label}`
+      words.className = 'step-text'
+      words.textContent = explanation
+      copy.append(heading, words)
+      return copy
+    })
+    ruler.append(...copies)
+    place.append(ruler)
+    const tallestPx = Math.max(...copies.map(shownStepWordsPx))
+    ruler.remove()
+    return tallestPx
+  }
+  /** Gives the height of the heading and text of a step inside an element, 0 while none is shown; read by {@link tallestStepPx} and {@link reserveStepPlace}. @example shownStepWordsPx(element('learning-step')) // => 96 */
+  const shownStepWordsPx = (within: Element): number => {
+    const heading = within.querySelector<HTMLElement>('.step-heading'),
+      words = within.querySelector<HTMLElement>('.step-text')
+    return heading?.offsetHeight
+      ? heading.offsetHeight + (words?.offsetHeight ?? 0)
+      : 0
+  }
+  /** Gives what was measured of a selected step's place, measured again for other steps or another width; called by {@link reserveStepPlace}. @example measuredStepPlace('learning-step-place', content, steps).tallestPx // => 168 */
+  const measuredStepPlace = (
+    placeId: string,
+    content: Element,
+    steps: readonly SequenceStep[],
+  ) => {
+    const key = JSON.stringify([
+      content.clientWidth,
+      steps.map(({ label, explanation }) => [label, explanation]),
+    ])
+    const known = measuredStepPlaces.get(placeId)
+    if (known?.key === key) return known
+    const measured = {
+      key,
+      tallestPx: tallestStepPx(content, steps),
+      aroundPx: 0,
+    }
+    measuredStepPlaces.set(placeId, measured)
+    return measured
+  }
+  /**
+   * Keeps a place whose content changes with the moment as high as its highest content, so what stands below it does not move. Never more than half the pane is kept ({@link STUDY_UI_OPTIONS.emptyRoom}): a short text would stand over an empty screen. What is given back beyond that moves nothing the learner reads ({@link keepReadingPlace}). Called by {@link reserveStepPlace} and {@link keepRoom}.
+   * @param place - The place, whose one child holds what changes.
+   * @param highestPx - The height of its highest content.
+   * @example reserveHeight(element('moment-room'), 2561) // the room keeps 360 px
+   */
+  const reserveHeight = (place: HTMLElement, highestPx: number): void => {
+    const { maxPx, maxOfPane } = options.emptyRoom
+    place.style.minHeight = `${Math.min(highestPx, maxPx, window.innerHeight * maxOfPane)}px`
+  }
+  /**
+   * Keeps for the selected step the height its tallest step needs, so the titles below it stand still while the replay goes from step to step and through moments without one ({@link reserveHeight}). It begins with the first step that is shown; called by {@link fitToWidth}.
+   * @param placeId - The element id of the place.
+   * @param steps - The steps of the shown explanation, none without one.
+   * @example reserveStepPlace('learning-step-place', learning.content.steps)
+   */
+  const reserveStepPlace = (
+    placeId: string,
+    steps: readonly SequenceStep[] = [],
+  ): void => {
+    const place = element(placeId),
+      content = place.firstElementChild
+    if (!steps.length) place.style.minHeight = ''
+    // A place that is not shown has no width to measure for.
+    if (!content?.clientWidth || !steps.length) return
+    const measured = measuredStepPlace(placeId, content, steps),
+      wordsPx = shownStepWordsPx(content)
+    if (wordsPx)
+      measured.aroundPx = Math.max(
+        measured.aroundPx,
+        content.getBoundingClientRect().height - wordsPx,
+      )
+    if (!measured.aroundPx) return
+    reserveHeight(place, measured.aroundPx + measured.tallestPx)
+  }
+  /** The most height the parts of a moment took so far, by the element id of their room, with the width that was measured at. */
+  const keptRooms = new Map<string, { widthPx: number; heightPx: number }>()
+  /**
+   * Keeps for the parts that come and go with a moment the most height they took in this replay, so what stands below them stays where it is while a moment loads, and when the next one says less ({@link reserveHeight}); called by {@link fitToWidth}. A disclosure the learner opened inside is not counted.
+   * @param roomId - The element id of the room, whose one child holds the parts.
+   * @example keepRoom('moment-room')
+   */
+  const keepRoom = (roomId: string): void => {
+    const room = element(roomId),
+      parts = room.firstElementChild
+    if (!parts?.clientWidth || parts.querySelector('details[open]')) return
+    const widthPx = parts.clientWidth,
+      kept = keptRooms.get(roomId)
+    const heightPx = Math.max(
+      parts.getBoundingClientRect().height,
+      kept?.widthPx === widthPx ? kept.heightPx : 0,
+    )
+    keptRooms.set(roomId, { widthPx, heightPx })
+    reserveHeight(room, heightPx)
+  }
+  /** Gives the rooms of the moments back as a replay is left or another one opened; called by {@link followReplayOpen}. @example forgetRooms() */
+  const forgetRooms = (): void => {
+    keptRooms.clear()
+    for (const roomId of options.momentRooms)
+      element(roomId).style.minHeight = ''
+  }
+  /**
+   * Keeps the page as long as the learner's view reaches, so that a part that becomes shorter or leaves cannot pull the page down under the pointer: the browser moves a view that reaches past the end of its page. The room is given back when it would be more than half the pane ({@link STUDY_UI_OPTIONS.emptyRoom}), and the browser then shows the end of the page instead of an empty screen. Called around every change of a replay's summary, and once the learner stopped scrolling, when less may do.
+   * @param topPx - Where the view stands, 0 at the top of the page, which needs no hold.
+   * @example holdView(window.scrollY)
+   */
+  const holdView = (topPx: number): void => {
+    const contentEndPx =
+      window.scrollY + element('study-content').getBoundingClientRect().bottom
+    const viewEndPx = topPx + document.documentElement.clientHeight
+    const isHeld =
+      topPx > 0 &&
+      viewEndPx - contentEndPx <
+        window.innerHeight * options.emptyRoom.maxOfPane
+    document.body.style.minHeight = isHeld ? `${Math.ceil(viewEndPx)}px` : ''
+  }
+  /** Gives back what a hold keeps beyond the learner's view as it stands now; called once the learner stopped scrolling and by {@link keepReadingPlace}. @example releaseView() */
+  const releaseView = (): void => {
+    if (document.body.style.minHeight) holdView(window.scrollY)
+  }
+  window.addEventListener('scrollend', releaseView)
+  /** Lays out what depends on the width of the pane: both sequence diagrams and the place of the selected step; called by {@link renderStudy} once the content is shown, and when the width changes. @example fitToWidth() */
+  const fitToWidth = (): void => {
+    for (const placeId of drawnSequences.keys()) fitSequence(placeId)
+    const stepsIn = (placeId: string) =>
+      drawnSequences.get(placeId)?.content.steps
+    reserveStepPlace('learning-step-place', stepsIn('learning-sequence'))
+    reserveStepPlace('node-step-place', stepsIn('node-learning-sequence'))
+    if (current && isReplaySummary(current))
+      options.momentRooms.forEach(keepRoom)
+  }
+  let isFitPending = false
+  // Drawn in the next frame: a drawing changes its own height, which an observer that draws at once would be told of again.
+  const sequenceWidth = new ResizeObserver(() => {
+    if (isFitPending) return
+    isFitPending = true
+    requestAnimationFrame(() => {
+      isFitPending = false
+      const places = readingPlace()
+      fitToWidth()
+      keepReadingPlace(places)
+    })
+  })
+  sequenceWidth.observe(element('learning-sequence'))
+  sequenceWidth.observe(element('node-learning-sequence'))
+  /** Gives the line the learner reads at, a quarter down the pane; read by {@link contentAtReadingLine} and {@link movedOf}. @example readingLinePx() // => 190 in a pane of 760 px */
+  const readingLinePx = (): number =>
+    window.innerHeight * options.readingLine.fraction
+  /** Gives the lower edge of what the learner can read: the transport that stays at the bottom of the Learning summary covers the rest. Read by {@link isInReadingView}. @example readingEndPx() // => 578 above a transport of 182 px in a pane of 760 px */
+  const readingEndPx = (): number =>
+    // The bottom panel's pane has its transport at the top, and is no page to read.
+    isBottomPanel
+      ? window.innerHeight
+      : Math.min(transport.getBoundingClientRect().top, window.innerHeight)
+  /** Finds what stands at the line the learner reads at; the parts around the selected step's place are passed over, because they hold both what stays and what moves. Called by {@link readingPlace}. @example contentAtReadingLine()?.id // => 'learning-steps-summary' */
+  const contentAtReadingLine = (): Element | undefined => {
+    const stepPlaces = Array.from(document.querySelectorAll('.step-place'))
+    const endPx = Math.min(window.innerHeight / 2, readingEndPx())
+    for (let y = readingLinePx(); y < endPx; y += options.readingLine.stepPx) {
+      const found = document.elementFromPoint(window.innerWidth / 2, y)
+      if (found && !stepPlaces.some((place) => found.contains(place)))
+        return found
+    }
+    return undefined
+  }
+  /** Says whether a part of a control is in view in the part of the page that scrolls; read by {@link readingPlace}. @example isInReadingView(element('playhead')) // => false for a control of the fixed transport, and for one behind it */
+  const isInReadingView = (control: Element): boolean => {
+    const { top, bottom } = control.getBoundingClientRect()
+    return !transport.contains(control) && bottom > 0 && top < readingEndPx()
+  }
+  /** Says whether the learner sees the whole of a control, with the ring of its focus; read by {@link usableTransportControl}. @example isWholeInReadingView(element('learning-steps-summary')) // => false while the transport covers its lower half */
+  const isWholeInReadingView = (control: Element): boolean => {
+    const { top, bottom } = control.getBoundingClientRect()
+    return top >= 0 && bottom <= readingEndPx()
+  }
+  /** Gives the control the learner is at: the title they just pressed, also while the replay loads its moment, which disables it and takes its focus, else the one that has the keyboard. Read by {@link readingPlace}. @example heldControl()?.textContent // => '4. Insert invoice observed' */
+  const heldControl = (): HTMLElement | undefined =>
+    askedStep?.control ?? focusedControl()
+  /** Something the learner has before them, and where it stood before a change of the page. */
+  type HeldPlace = {
+    held: Element
+    /** The edge that stays: the lower one of a part that began above the pane, so what the learner sees below it stays too. */
+    edge: 'top' | 'bottom'
+    atPx: number
+    /** Whether the part began above the pane and ended below it, so the learner saw nothing but it. */
+    fillsView: boolean
+  }
+  /** Notes where a part of the page stands; called by {@link readingPlace}. @example placeOf(element('moment-room')).edge // => 'bottom' once its top was scrolled out of view */
+  const placeOf = (held: Element): HeldPlace => {
+    const { top, bottom } = held.getBoundingClientRect()
+    const fillsView = top < 0 && bottom > readingEndPx()
+    const edge = top < 0 && !fillsView ? 'bottom' : 'top'
+    return { held, edge, atPx: { top, bottom }[edge], fillsView }
+  }
+  /**
+   * Remembers what the learner reads and where it stands, before a message or a new width changes the page: the control that has the keyboard while it is in view, else what stands at the reading line. The selected step counts as one, because its text changes under its heading; the room of a moment stands in for a text that leaves with its moment.
+   * While the place of the errors is in view nothing is held: an error, the layout or a run that waits has to show there.
+   * @returns What is held, the nearest first; empty when nothing is.
+   * @example const places = readingPlace(); fitToWidth(); keepReadingPlace(places)
+   */
+  const readingPlace = (): HeldPlace[] => {
+    if (element('errors').getBoundingClientRect().bottom >= 0) return []
+    const control = heldControl()
+    const read =
+      control && isInReadingView(control) ? control : contentAtReadingLine()
+    const rooms = options.momentRooms.map((roomId) => `#${roomId}`).join()
+    return [read?.closest('.step-place') ?? read, read?.closest(rooms)]
+      .filter((held) => held instanceof Element)
+      .map(placeOf)
+  }
+  /**
+   * Says how far the page has to move after a change for a part to stand where it stood. A text that filled the pane and gave way to a shorter one that ends above it is gone: the shorter one is read from its beginning, and nothing else has to stand still. Called by {@link keepReadingPlace}.
+   * @param place - The part and where it stood.
+   * @returns How far to scroll, and whether what the learner saw is still there to be kept.
+   * @example movedOf(place) // => { movedPx: -48, isKept: true } after what stands above it became 48 px shorter
+   */
+  const movedOf = ({
+    held,
+    edge,
+    atPx,
+    fillsView,
+  }: HeldPlace): { movedPx: number; isKept: boolean } => {
+    const { top, bottom } = held.getBoundingClientRect()
+    const movedPx = { top, bottom }[edge] - atPx
+    const isGone = fillsView && bottom - movedPx < readingLinePx()
+    return { movedPx: isGone ? top : movedPx, isKept: !isGone }
+  }
+  /**
+   * Scrolls what the learner reads back to where it stood when something above it became taller or shorter, and settles how much of the page's end is kept ({@link holdView}); called after the change {@link readingPlace} was read for.
+   * @param places - What was held, or nothing for another page or another open, which starts at its own place.
+   * @example keepReadingPlace(places)
+   */
+  const keepReadingPlace = (places: readonly HeldPlace[] | undefined): void => {
+    if (!places) return
+    const place = places.find(({ held }) => held.checkVisibility())
+    const { movedPx, isKept } = place
+      ? movedOf(place)
+      : { movedPx: 0, isKept: true }
+    // Less than a pixel is rounding, and a scroll for it would stop a scroll of the learner's own.
+    if (Math.abs(movedPx) < 1) {
+      releaseView()
+      return
+    }
+    // Read before the page may become shorter, which would move the view itself.
+    const topPx = window.scrollY + movedPx
+    holdView(isKept ? topPx : 0)
+    window.scrollTo({ top: topPx, behavior: 'instant' })
+  }
+  // The title the learner pressed last, until the replay shows its step.
+  let askedStep:
+    | {
+        control: HTMLElement
+        stepId: string
+        sequenceId: string
+        headingId: string
+      }
+    | undefined
+  // The text that stands under a pressed title, because the selected step's own place was out of view.
+  let toldText: HTMLElement | undefined
+  /** Remembers a press on the title of a step, whose text the learner asks for by it, and forgets it at a press on anything else, such as Play; called by the page's click listener before the press is carried out. @example askForStep(control) // a title under "All steps" */
+  const askForStep = (control: HTMLElement): void => {
+    const { summaryStep, nodeStep } = control.dataset
+    const stepId = summaryStep ?? nodeStep
+    askedStep = undefined
+    if (stepId === undefined) return
+    askedStep = {
+      control,
+      stepId,
+      ...(summaryStep
+        ? {
+            sequenceId: 'learning-sequence',
+            headingId: 'learning-step-heading',
+          }
+        : {
+            sequenceId: 'node-learning-sequence',
+            headingId: 'node-history-step-heading',
+          }),
+    }
+  }
+  /** Says whether the heading of the selected step stands above the pane, where a press on a title far down the list does not lead the eye; read by {@link tellAskedStep}. @example isStepPlaceAbove('node-history-step-heading') // => true with the list's 20th title in view */
+  const isStepPlaceAbove = (headingId: string): boolean =>
+    element(headingId).getBoundingClientRect().top < 0
+  /**
+   * Gives a pressed title its step's text once the replay shows that step: in the selected step's place while its heading is in view, else right under the title, so a list longer than the pane neither moves under the pointer nor leaves the press without an answer. The text stays there until the next title is pressed. Called after every Study message.
+   * @example tellAskedStep()
+   */
+  const tellAskedStep = (): void => {
+    if (!askedStep) return
+    const { control, stepId, sequenceId, headingId } = askedStep,
+      shown = drawnSequences.get(sequenceId)
+    if (shown?.markedStepId !== stepId) return
+    askedStep = undefined
+    toldText?.remove()
+    const step = shown.content.steps.find(({ id }) => id === stepId)
+    if (!step || !isStepPlaceAbove(headingId)) return
+    toldText = document.createElement('p')
+    toldText.className = 'step-text step-told'
+    toldText.textContent = step.explanation
+    control.after(toldText)
+  }
+  // The replay the page showed last, which another one is told apart from; a replay that loads again names none meanwhile.
+  let lastOpenedReplay: ReturnType<typeof openedReplayOf>
+  /**
+   * Starts another replay at the top with More closed, because its answer stands there; a message of the same replay, and one that loads again, changes nothing. Called for every Study message, before its parts are drawn.
+   * @param message - The current Study message.
+   * @example followReplayOpen(message) // the page at its top after a choice in Saved studies
+   */
+  const followReplayOpen = (message: StudyViewMessage): void => {
+    const opened = openedReplayOf(message)
+    if (!isReplaySummary(message)) {
+      forgetRooms()
+      holdView(0)
+      lastOpenedReplay = undefined
+    }
+    if (opened === undefined || opened === lastOpenedReplay) return
+    lastOpenedReplay = opened
+    forgetRooms()
+    askedStep = undefined
+    toldText?.remove()
+    holdView(0)
+    const more = element('replay-more'),
+      focused = keyboardControl()
+    more.removeAttribute('open')
+    if (focused && more.contains(focused))
+      moveFocusOf(focused, () => element('title'))
+    // A test replay goes to its top once its section is there ({@link revealNodeHistoryOnOpen}).
+    if (message.nodeHistoryScrollToken === undefined)
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  }
+  /** Names the open of the replay a Study message shows, which changes when another replay is opened or the same test replay again; read by {@link renderStudy} and {@link collapseShowMoreOnOpen}. @example openedReplayOf(message) // => undefined outside a replay */
+  const openedReplayOf = (
+    message: StudyViewMessage | undefined,
+  ): string | number | undefined =>
+    message?.nodeHistoryScrollToken ??
+    message?.recording?.studyId ??
+    message?.nodeHistory?.header.studyId
   /**
    * Gives the replay family a Study message shows, which decides the summary composition's page (Cycle 0051, DS-A): the host's `replayFamily`, else a browser replay when the message carries a recording, as the page decided before the host named the family.
    * @param message - The current Study message.
@@ -3728,6 +4441,9 @@ function studyClient(
     message: StudyViewMessage,
   ): StudyViewMessage['replayFamily'] =>
     message.replayFamily ?? (message.recording ? 'browser' : undefined)
+  /** Says whether the page is a replay's Learning summary, of either family, and not the Study reader; read by the parts whose words or controls differ there. @example isReplaySummary(message) // => true while a recording is shown */
+  const isReplaySummary = (message: StudyViewMessage): boolean =>
+    Boolean(replayFamilyOf(message))
   /**
    * Says whether a Study message shows a replay in the bottom panel's pane, which shows one transport; read by {@link showsLiveStrip} and before the save state and unrelated Node history are written.
    * The live strip and the save state are left out there by keeping their status regions empty, not by taking them from the page: when the replay is left, the run's state and the save state are written into regions that exist. Both say how things stand at that moment, so their announcement then is no old news.
@@ -3735,7 +4451,7 @@ function studyClient(
    * @example isReplayInBottomPanel(message) // => false in the Study pane, which shows the strip beside a replay
    */
   const isReplayInBottomPanel = (message: StudyViewMessage): boolean =>
-    isBottomPanel && Boolean(replayFamilyOf(message))
+    isBottomPanel && isReplaySummary(message)
   /**
    * Draws the shared transport for the replay family the summary composition shows (DS-C): a test replay's controls, or a browser recording's, which give the slider back; called on every Study message.
    * @param message - The current Study message.
@@ -3819,7 +4535,6 @@ function studyClient(
       replayWords.sequenceLabel,
     )
     text('node-history-no-material', replayWords.noMaterial)
-    text('node-learning-steps-summary', replayWords.stepDetails)
     const showOutput = element('node-history-closed').querySelector('button')
     if (showOutput) showOutput.textContent = replayWords.showRecordedOutput
     text('node-history-understanding-label', replayWords.understanding)
@@ -3914,8 +4629,16 @@ function studyClient(
     )
   }
   /**
-   * Renders the Study pane's test replay section for a Study message (Designs 5 and 6, DS16): status, the selected moment and its explanation, the transport, the summary with the selected step, the learner's decision and the collapsed event list; called by the message listener, which holds no branch of the section's own.
-   * During a browser replay in the bottom panel the section's status regions stay empty and in the page.
+   * Says whether this page leaves the place of a test replay empty: a browser recording is shown and no moment of a test replay is selected, or the bottom panel's pane shows a replay's transport; read by {@link renderTestReplay}. Its status regions stay in the page, so that their first text is a change of a region that exists.
+   * @param message - The current Study message.
+   * @example leavesTestReplayOut(message) // => true while a recording is shown
+   */
+  const leavesTestReplayOut = (message: StudyViewMessage): boolean =>
+    isReplayInBottomPanel(message) ||
+    (replayFamilyOf(message) === 'browser' && !message.nodeHistoryPosition)
+  /**
+   * Renders the Study pane's test replay section for a Study message (Designs 5 and 6, DS16): status, the selected moment and its explanation, the transport, the summary with the selected step, the learner's decision and the collapsed event list; called by {@link renderStudy}, which holds no branch of the section's own.
+   * During a browser replay the section's status regions stay empty and in the page ({@link leavesTestReplayOut}).
    * @param message - The current Study message.
    * @param replaying - Whether a browser recording is shown, which disables the section's controls.
    * @example renderTestReplay(message, false)
@@ -3924,7 +4647,8 @@ function studyClient(
     message: StudyViewMessage,
     replaying: boolean,
   ): void => {
-    const suppressed = isReplayInBottomPanel(message)
+    const suppressed = leavesTestReplayOut(message)
+    element('node-history').classList.toggle('left-out', suppressed)
     const section = suppressed ? undefined : message.nodeHistorySection
     renderTestReplayMoment(message, section, suppressed, replaying)
     renderTestReplayLearning(message, section, replaying, suppressed)
@@ -3934,7 +4658,7 @@ function studyClient(
   /**
    * Says whether the section shows a committed stop whose controls may be offered, so the values hint, Show Variables and Inspect never ride on a selection that has left the committed moment and not committed the new one (D29, F370); called by {@link renderTestReplayMoment}.
    * @param message - The current Study message.
-   * @param suppressed - Whether a browser replay holds the bottom panel.
+   * @param suppressed - Whether the page leaves the section empty ({@link leavesTestReplayOut}).
    * @returns `false` while suppressed or while the position is pending, even when a host sent the earlier stop's fields with `pending: true`.
    * @example isTestReplayStopSettled(message, false) // => false for a position { pending: true, sourceAvailable: true, nativeValuesUninspected: true }
    */
@@ -3956,7 +4680,7 @@ function studyClient(
    * Writes the section's status, the selected moment's locator and explanation (one polite live region), the not-recorded lines, where the output is, and the values hint; called by {@link renderTestReplay}.
    * @param message - The current Study message.
    * @param section - The section's worded view, absent while suppressed or without a test replay.
-   * @param suppressed - Whether a browser replay holds the bottom panel.
+   * @param suppressed - Whether the page leaves the section empty ({@link leavesTestReplayOut}).
    * @example renderTestReplayMoment(message, message.nodeHistorySection, false)
    */
   const renderTestReplayMoment = (
@@ -4079,7 +4803,7 @@ function studyClient(
     section: StudyViewMessage['nodeHistorySection'],
   ): string => (section ? (section.position ?? replayWords.noSelection) : '')
   /**
-   * Writes a test replay into the shared transport (Cycle 0051, DS-C): the status line, Replay from start, Previous and Next recorded stop, Play or Pause, the slider with its coverage and the readout, and the event group; a browser recording's own parts (playback details, pending and reason lines, the covered-application remedy) stay out. Called by the message listener while the summary composition shows a test replay.
+   * Writes a test replay into the shared transport (Cycle 0051, DS-C): the status line, Replay from start, Previous and Next recorded stop, Play or Pause, the slider with its coverage and the readout, and the event group; a browser recording's own parts (playback details, pending and reason lines, the covered-application remedy) stay out. Called by {@link renderFamilyTransport} while the summary composition shows a test replay.
    * The status regions carry text only in the pane that shows the transport, as for a recording.
    * @param message - The current Study message.
    * @param isTransportShown - Whether this pane shows the transport ({@link showsTransport}).
@@ -4145,14 +4869,18 @@ function studyClient(
       testReplayMoveLimits(message)
     setDisabled('previous-moment', noMove || !section?.previousStop)
     setDisabled('next-moment', noMove || !section?.nextStop)
-    setDisabled('previous-event', noEventMove || atFirst)
+    // Replay from start is wanted, as Previous event is, unless the first event is selected.
+    const noEarlierEvent = noEventMove || atFirst
+    setDisabled('previous-event', noEarlierEvent)
+    setReplayStartDisabled(noEarlierEvent)
     setDisabled('next-event', noEventMove || atLast)
-    const start = document.querySelector<HTMLButtonElement>(
-      '[data-playback="start"]',
-    )
-    // Replay from start is wanted unless the first event is selected.
-    if (start) start.disabled = noEventMove || atFirst
   }
+  /** Gives the sequence of a test replay's selected event: the selected moment's, else the one the playback stands at; read by {@link testReplayMoveLimits}. @example selectedEventSequence(message) // => 4 */
+  const selectedEventSequence = (
+    message: StudyViewMessage,
+  ): number | undefined =>
+    message.nodeHistoryPosition?.sequence ??
+    message.nodeHistoryPlayback?.sequence
   /**
    * Says which moves a test replay's transport has, from the selected event's place among the whole history's first and last events (compared by sequence: several events may share a time); read by {@link renderTestReplayMoves}.
    * @param message - The current Study message.
@@ -4162,9 +4890,7 @@ function studyClient(
   const testReplayMoveLimits = (message: StudyViewMessage) => {
     const eventCount = message.nodeHistoryEventCount ?? 0
     const noMove = !message.nodeHistory || eventCount === 0
-    const selected =
-      message.nodeHistoryPosition?.sequence ??
-      message.nodeHistoryPlayback?.sequence
+    const selected = selectedEventSequence(message)
     const ends = message.nodeHistoryPlayback
     return {
       noMove,
@@ -4223,6 +4949,33 @@ function studyClient(
     )
       control.disabled = disabled
   }
+  /** Enables or disables Replay from start, the one control of the shared transport without an id; called by both families' renderers. @example setReplayStartDisabled(true) */
+  const setReplayStartDisabled = (disabled: boolean): void => {
+    document.querySelector<HTMLButtonElement>(
+      '[data-playback="start"]',
+    )!.disabled = disabled
+  }
+  /**
+   * Draws the shared transport's one Play or Pause; called by {@link renderBrowserToggle} and {@link renderTestReplayToggle}.
+   * @param action - What a press asks for.
+   * @param word - The control's visible word.
+   * @param label - Its accessible name and tooltip.
+   * @param isDisabled - Whether a press could do nothing.
+   * @example drawPlaybackToggle('pause', 'Pause', 'Pause playback', false)
+   */
+  const drawPlaybackToggle = (
+    action: 'play' | 'pause',
+    word: string,
+    label: string,
+    isDisabled: boolean,
+  ): void => {
+    const toggle = element('playback-toggle')
+    toggle.dataset.playback = action
+    toggle.textContent = word
+    toggle.setAttribute('aria-label', label)
+    toggle.title = label
+    setDisabled('playback-toggle', isDisabled)
+  }
   /**
    * Sets the shared Play or Pause for a test replay: Pause while it plays, Play otherwise, which cannot start at the last event or while loading; called by {@link renderTestReplaySharedTransport}.
    * @param message - The current Study message.
@@ -4233,14 +4986,21 @@ function studyClient(
     message: StudyViewMessage,
     playing: boolean,
   ): void => {
-    const toggle = element('playback-toggle')
-    if (!(toggle instanceof HTMLButtonElement)) return
-    toggle.dataset.playback = playing ? 'pause' : 'play'
-    toggle.textContent = playing ? replayWords.pause : replayWords.play
-    const label = playing ? replayWords.pauseLabel : replayWords.playLabel
-    toggle.setAttribute('aria-label', label)
-    toggle.title = label
-    toggle.disabled = !canToggleTestReplay(message, playing)
+    const isDisabled = !canToggleTestReplay(message, playing)
+    if (playing)
+      drawPlaybackToggle(
+        'pause',
+        replayWords.pause,
+        replayWords.pauseLabel,
+        isDisabled,
+      )
+    else
+      drawPlaybackToggle(
+        'play',
+        replayWords.play,
+        replayWords.playLabel,
+        isDisabled,
+      )
   }
   /** Says whether an event lies ahead of a test replay's playhead: always in front of the first one, where a replay stands that opened with none selected, but not while the replay is still opening. Read by {@link canToggleTestReplay}. @example hasEventAhead({ sequence: 4, lastSequence: 9 }, false) // => true */
   const hasEventAhead = (
@@ -4328,7 +5088,7 @@ function studyClient(
     )
   }
   /**
-   * Gives the shared slider back to a browser recording: its family mark, its keys and its tooltip as the shortcut help set them; called by the message listener whenever the summary composition does not show a test replay.
+   * Gives the shared slider back to a browser recording: its family mark, its keys and its tooltip as the shortcut help set them; called by {@link renderFamilyTransport} whenever the summary composition does not show a test replay.
    * @example releaseTestReplayPlayhead()
    */
   const releaseTestReplayPlayhead = (): void => {
@@ -4416,11 +5176,28 @@ function studyClient(
   ): boolean =>
     replayFamilyOf(message) === 'test' && testReplayTitle(message) === title
   /**
-   * Draws the test replay's learning material with the one renderer the browser replay uses (Design 5): the diagram, the numbered steps under Step details, the selected step marked `aria-current` and the selected event's other steps marked `Same recorded moment` (DS21); without material, the line that none was saved. Called by {@link renderTestReplay}.
+   * Lists the titles of a test replay's steps, again only when the material or the steps' actions change; called by {@link renderTestReplayLearning}.
+   * @param learning - The projected material.
+   * @param section - The section's worded view, which holds each step's action label.
+   * @example drawTestReplaySteps(message.nodeHistoryLearningSummary, message.nodeHistorySection)
+   */
+  const drawTestReplaySteps = (
+    learning: NonNullable<StudyViewMessage['nodeHistoryLearningSummary']>,
+    section: StudyViewMessage['nodeHistorySection'],
+  ): void =>
+    replace('node-learning-steps', [learning, section?.stepActions], () => [
+      stepList(
+        learning.content.steps.map((step, index) =>
+          testReplayStepRow(step, index, learning, section),
+        ),
+      ),
+    ])
+  /**
+   * Draws the test replay's learning material with the one renderer the browser replay uses (Design 5): the figures, the diagram, the selected step, and the titles of all steps, where the selected one is marked `aria-current` and the selected event's other steps read `Same recorded moment` (DS21); without material, the line that none was saved. Called by {@link renderTestReplay}.
    * @param message - The current Study message.
    * @param section - The section's worded view.
    * @param replaying - Whether a browser recording is shown.
-   * @param suppressed - Whether a browser replay holds the bottom panel, which hides the block.
+   * @param suppressed - Whether the page leaves the section empty ({@link leavesTestReplayOut}).
    * @example renderTestReplayLearning(message, message.nodeHistorySection, false, false)
    */
   const renderTestReplayLearning = (
@@ -4433,91 +5210,97 @@ function studyClient(
     const learning = suppressed ? undefined : message.nodeHistoryLearningSummary
     element('node-history-learning').hidden = !learning
     element('node-history-material').hidden = !learning
+    element('node-learning-steps-details').hidden = !learning
     element('node-history-no-material').hidden =
       suppressed || !message.nodeHistory || Boolean(learning)
-    renderTestReplayStepHeading(message, section, learning)
-    renderNodeStepCheck(message, section, learning)
     // The host sends figures only with their explanation, so a message without one keeps none of an earlier replay; the block above hides both together.
     showHistoryFigures(figuresWith(learning, message))
+    // A message without material keeps no earlier replay's diagram or steps in the page, hidden or not.
+    showSequence('node-learning-sequence', learning?.content)
+    renderTestReplayStep(message, section, learning)
     if (!learning) {
-      // A message without material keeps no earlier replay's diagram or steps in the page, hidden or not.
-      renderKeys.delete('node-learning-sequence')
-      element('node-learning-sequence').replaceChildren()
-      element('node-learning-steps').replaceChildren()
+      replace('node-learning-steps', undefined, () => [])
       return
     }
-    text('node-learning-title', learning.content.title)
+    writeLearningWords('node-learning', learning.content)
     element('node-learning-title').hidden = isHeadingLearningTitle(
       message,
       learning.content.title,
     )
-    // The title is clamped to two lines (DS19); its tooltip keeps the whole sentence.
-    element('node-learning-title').title = learning.content.title
-    text('node-learning-question', `Question: ${learning.content.question}`)
-    text('node-learning-summary', learning.content.summary)
-    const key = JSON.stringify([learning, section?.stepActions])
-    if (renderKeys.get('node-learning-sequence') !== key) {
-      renderKeys.set('node-learning-sequence', key)
-      const [visual, list] = sequenceView(
-        learning.content,
-        `Sequence for ${learning.content.title}. Numbered interactions are described below.`,
-        (step) => testReplayStepAction(step.id, learning, section),
-        true,
-      )
-      element('node-learning-sequence').replaceChildren(visual)
-      element('node-learning-steps').replaceChildren(list)
-    }
+    drawTestReplaySteps(learning, section)
     markTestReplaySteps(section, replaying)
-    markTestReplayDrawing(
-      message.nodeHistoryPosition?.pending ? undefined : section,
-    )
   }
-  /**
-   * Marks the selected step on the test replay's drawing by setting `aria-current="step"` and a class on its existing arrow and label, never by drawing again, so a move keeps the diagram's scroll position and the focus (DS-B, Eng); a pending moment or an event with no step marks none. Called by {@link renderTestReplayLearning} for every Study message.
-   * @param section - The section's worded view, which names the selected step; absent while the moment is pending.
-   * @example markTestReplayDrawing(message.nodeHistorySection)
-   */
-  const markTestReplayDrawing = (
-    section: StudyViewMessage['nodeHistorySection'] | undefined,
+  /** Writes the title, the question and the answer of an explanation; called by {@link renderTestReplayLearning} and {@link drawBrowserLearning}. @example writeLearningWords('learning', learning.content) */
+  const writeLearningWords = (
+    pane: 'learning' | 'node-learning',
+    {
+      title,
+      question,
+      summary,
+    }: { title: string; question: string; summary: string },
   ): void => {
-    const selected = section?.selectedStepId
-    for (const node of Array.from(
-      element('node-learning-sequence').querySelectorAll<SVGElement>(
-        '[data-step]',
-      ),
-    )) {
-      const isSelected =
-        selected !== undefined && node.dataset.step === selected
-      node.classList.toggle('current-step', isSelected)
-      if (isSelected) node.setAttribute('aria-current', 'step')
-      else node.removeAttribute('aria-current')
-    }
+    text(`${pane}-title`, title)
+    // The title is clamped to two lines in a narrow summary (DS19); its tooltip keeps the whole sentence.
+    element(`${pane}-title`).title = title
+    text(`${pane}-question`, `Question: ${question}`)
+    text(`${pane}-summary`, summary)
   }
   /**
-   * Heads the moment block with the selected step's number and label (`Step <n> · <label>`, DS-B), so the moment shows which step of the diagram it is; a pending moment or an event with no step shows none. Called by {@link renderTestReplayLearning} for every Study message.
+   * Draws the selected step of a test replay around the moment's own lines: the heading `Step <n> · <label>` (DS-B) and the evidence word over them, the step's link and its check below; a pending moment or an event with no step shows none. Called by {@link renderTestReplayLearning} for every Study message.
    * @param message - The current Study message.
    * @param section - The section's worded view, which names the selected step.
    * @param learning - The test replay's learning material, if any.
-   * @example renderTestReplayStepHeading(message, message.nodeHistorySection, message.nodeHistoryLearningSummary)
+   * @example renderTestReplayStep(message, message.nodeHistorySection, message.nodeHistoryLearningSummary)
    */
-  const renderTestReplayStepHeading = (
+  const renderTestReplayStep = (
     message: StudyViewMessage,
     section: StudyViewMessage['nodeHistorySection'],
     learning: StudyViewMessage['nodeHistoryLearningSummary'],
   ): void => {
-    const steps = learning?.content.steps ?? []
-    const index = message.nodeHistoryPosition?.pending
-      ? -1
-      : steps.findIndex((step) => step.id === section?.selectedStepId)
-    const step = steps[index]
-    const heading = element('node-history-step-heading')
-    heading.hidden = !step
-    heading.textContent = step
-      ? `${replayWords.stepHeading} ${index + 1} · ${step.label}`
-      : ''
+    const step = message.nodeHistoryPosition?.pending
+      ? undefined
+      : learning?.content.steps.find(({ id }) => id === section?.selectedStepId)
+    element('node-history-step-heading').hidden = !step
+    writeStepHeading('node-history', replayWords.stepHeading, learning, step)
+    markSequence('node-learning-sequence', step?.id)
+    linkToSource(
+      'node-step-link',
+      step && message.nodeHistoryPosition?.sourcePath,
+    )
+    element('node-step').hidden = !step
+    drawStepCheck(
+      {
+        check: 'node-step-understood',
+        state: 'node-step-state',
+        progress: 'node-step-progress',
+      },
+      message,
+      step?.id,
+    )
   }
   /**
-   * Offers Show more under each clamped text of the test replay's summary (the question, the processing summary and the capture reason) whose three-line clamp cuts it, and keeps an expanded text expanded (DS-B, Eng); called after every Study message once the content is shown, at a press of the control and when the pane is resized.
+   * Heads the selected step with its number and label and its evidence word, or empties both without one; called by {@link renderTestReplayStep} and {@link renderLearningStep}.
+   * @param pane - The first part of the element ids.
+   * @param word - The replay family's word for a step.
+   * @param learning - The explanation the step belongs to.
+   * @param step - The selected step, if any.
+   * @example writeStepHeading('learning', 'Step', learning, step) // 'Step 4 · Insert invoice' and 'observed'
+   */
+  const writeStepHeading = (
+    pane: 'learning' | 'node-history',
+    word: string,
+    learning: { content: SequenceContent } | undefined,
+    step: SequenceStep | undefined,
+  ): void => {
+    const number =
+      1 + (learning?.content.steps.findIndex(({ id }) => id === step?.id) ?? -1)
+    const { label, evidence } = step ?? { label: '', evidence: '' }
+    text(`${pane}-step-heading`, step ? `${word} ${number} · ${label}` : '')
+    text(`${pane}-step-evidence`, evidence)
+    element(`${pane}-step-evidence`).dataset.evidence = evidence
+  }
+  /**
+   * Offers Show more under each clamped text of a replay's summary (the question, the processing summary and a test replay's capture reason) whose three-line clamp cuts it, and keeps an expanded text expanded (DS-B, Eng); called after every Study message once the content is shown, at a press of the control and when the pane is resized.
    * @example offerShowMore()
    */
   const offerShowMore = (): void => {
@@ -4538,14 +5321,14 @@ function studyClient(
   }
   window.addEventListener('resize', offerShowMore)
   /**
-   * Collapses every clamped text of the test replay's summary when the message names another open of a test replay than the one its texts were expanded for (another replay, or the same one opened again), so an open never starts with an earlier open's expanded texts; a move inside the open keeps them (Cycle 0052 task 20). Called for every Study message, before {@link offerShowMore}.
-   * @param message - The current Study message; its `nodeHistoryScrollToken` names the open.
+   * Collapses every clamped text of the summary when the message names another open of a replay than the one its texts were expanded for (another replay, or the same test replay opened again), so an open never starts with an earlier open's expanded texts; a move inside the open keeps them (Cycle 0052 task 20). Called for every Study message, before {@link offerShowMore}.
+   * @param message - The current Study message, whose open {@link openedReplayOf} names.
    * @example collapseShowMoreOnOpen(message) // every Show more reads aria-expanded="false" after open 8 follows open 7
    */
   const collapseShowMoreOnOpen = (message: StudyViewMessage): void => {
-    const token = message.nodeHistoryScrollToken
-    if (token === undefined || token === showMoreOpenToken) return
-    showMoreOpenToken = token
+    const opened = openedReplayOf(message)
+    if (opened === undefined || opened === showMoreOpenedFor) return
+    showMoreOpenedFor = opened
     for (const control of Array.from(
       document.querySelectorAll<HTMLButtonElement>('[data-show-more]'),
     ))
@@ -4590,43 +5373,59 @@ function studyClient(
     }
   }
   /**
-   * Builds a test replay step's action: a control that selects the event its reference names, and that step (DS21), with the hidden `Same recorded moment` note; a step that names no event of the history says so. Called by {@link renderTestReplayLearning} through {@link sequenceView}.
+   * Finds the event a test replay's step names and the host's words for selecting it; read by {@link testReplayStepRow}.
    * @param stepId - The step.
    * @param learning - The projected material.
    * @param section - The section's worded view, which holds each step's action label.
-   * @returns The action's node.
-   * @example testReplayStepAction('stop-1', learning, section)
+   * @returns The step, its event and the label, or `undefined` for a step that names no event of the history.
+   * @example testReplayStepEvent('stop-1', learning, section)?.label // => 'Inspect stop 1 · 0.30 s'
    */
-  const testReplayStepAction = (
+  const testReplayStepEvent = (
     stepId: string,
-    learning: NonNullable<StudyViewMessage['nodeHistoryLearningSummary']>,
+    learning: StudyViewMessage['nodeHistoryLearningSummary'],
     section: StudyViewMessage['nodeHistorySection'],
-  ): Node => {
-    const position = learning.positions.find((value) => value.stepId === stepId)
+  ): { stepId: string; sequence: number; label: string } | undefined => {
+    const position = learning?.positions.find(
+      (value) => value.stepId === stepId,
+    )
     // Only the section's own labels: a step id such as `__proto__` must not read the object's prototype.
     const label =
       section && Object.hasOwn(section.stepActions, stepId)
         ? section.stepActions[stepId]
         : undefined
-    if (!position || !label) {
-      const missing = document.createElement('p')
-      missing.className = 'muted'
-      missing.textContent = replayWords.noLinkedEvent
-      return missing
-    }
-    const action = document.createElement('div'),
-      control = document.createElement('button'),
-      note = document.createElement('span')
+    return position && label
+      ? { stepId, sequence: position.sequence, label }
+      : undefined
+  }
+  /**
+   * Builds the row of a test replay's step in the list of all steps: a title that selects the event its reference names, and that step (DS21), with the hidden `Same recorded moment` note; a step that names no event of the history opens in place and says so. Called by {@link drawTestReplaySteps}.
+   * @param step - The step.
+   * @param index - Its place in the material.
+   * @param learning - The projected material.
+   * @param section - The section's worded view, which holds each step's action label.
+   * @example testReplayStepRow(step, 0, learning, section)
+   */
+  const testReplayStepRow = (
+    step: SequenceStep,
+    index: number,
+    learning: StudyViewMessage['nodeHistoryLearningSummary'],
+    section: StudyViewMessage['nodeHistorySection'],
+  ): HTMLLIElement => {
+    const event = testReplayStepEvent(step.id, learning, section)
+    if (!event)
+      return stepRow(step, index, undefined, [
+        mutedNote(replayWords.noLinkedEvent),
+      ])
+    const control = document.createElement('button')
     control.type = 'button'
-    control.className = 'link'
-    control.dataset.nodeHistorySequence = String(position.sequence)
-    control.dataset.nodeStep = stepId
-    control.textContent = label
-    note.className = 'same-moment'
-    note.textContent = replayWords.sameMoment
-    note.hidden = true
-    action.append(control, ' ', note)
-    return action
+    control.title = event.label
+    control.dataset.nodeHistorySequence = String(event.sequence)
+    control.dataset.nodeStep = step.id
+    const isShared = learning?.positions.some(
+      ({ stepId, sequence }) =>
+        stepId !== step.id && sequence === event.sequence,
+    )
+    return stepRow(step, index, control, isShared ? [sameMomentNote()] : [])
   }
   /**
    * Sets the learner's own understanding decision for the test replay; success never marks it. Called by {@link renderTestReplay}.
@@ -4730,7 +5529,7 @@ function studyClient(
     )
   }
   /**
-   * Draws one per-step check: the check, its state line and the progress line, for the selected step only, so a result can never be drawn on another step. Called by {@link renderLearningStep} for a browser replay and {@link renderNodeStepCheck} for every Node family.
+   * Draws one per-step check: the check, its state line and the progress line, for the selected step only, so a result can never be drawn on another step. Called by {@link renderLearningStep} for a browser replay and {@link renderTestReplayStep} for every Node family.
    * The check is disabled while the replay loads or its decisions are unknown; a pending save only sets aria-disabled, so the keyboard focus stays on the check. The progress line is hidden while the counts are unknown.
    * @param ids - The element ids of the check, its state line and its progress line.
    * @param message - The current Study message.
@@ -4757,40 +5556,30 @@ function studyClient(
     text(ids.progress, known && view ? stepProgressLine(view) : '')
   }
   /**
-   * Tells whether a press of a per-step check must send nothing because the replay is missing, loading, or the check is already disabled; called by {@link wireStepCheck}.
-   * @param input - The pressed check.
-   * @returns `true` when nothing may be sent.
-   * @example if (stepPressBlocked(input)) return
-   */
-  const stepPressBlocked = (input: HTMLInputElement): boolean =>
-    !current ||
-    current.loading ||
-    input.getAttribute('aria-disabled') === 'true'
-  /**
-   * Sends the learner's press of a per-step check; the check shows the extension's state, so it goes back to it at once, and a press while that step saves, loads or is unknown sends nothing.
+   * Lets the learner mark the step a per-step check shows; a press while the replay loads or the step is unknown sends nothing ({@link wireCheck}).
    * @param checkId - The check's element id.
    * @example wireStepCheck('learning-step-understood')
    */
   const wireStepCheck = (checkId: string): void => {
-    element(checkId).addEventListener('change', (event) => {
-      if (!(event.target instanceof HTMLInputElement)) return
-      const understood = event.target.checked
-      const stepId = shownStepChecks.get(checkId)
-      const view = current?.stepUnderstanding
-      const entry = findStepEntry(view, stepId)
-      event.target.checked = entry?.understood ?? false
-      if (!view || stepId === undefined || stepPressBlocked(event.target))
-        return
-      // The hash of the step as drawn, so the extension refuses the press when the step changed before it arrived.
-      event.target.setAttribute('aria-disabled', 'true')
-      send({
-        type: 'step-understanding',
-        studyId: view.studyId,
-        stepId,
-        stepHash: entry?.stepHash,
-        understood,
-      })
-    })
+    const shownEntry = (): ReturnType<typeof findStepEntry> =>
+      findStepEntry(current?.stepUnderstanding, shownStepChecks.get(checkId))
+    wireCheck(
+      checkId,
+      () => shownEntry()?.understood,
+      (understood) => {
+        const view = current?.stepUnderstanding,
+          stepId = shownStepChecks.get(checkId)
+        if (!view || stepId === undefined || current?.loading) return undefined
+        return {
+          type: 'step-understanding',
+          studyId: view.studyId,
+          stepId,
+          // The hash of the step as drawn, so the extension refuses the press when the step changed before it arrived.
+          stepHash: shownEntry()?.stepHash,
+          understood,
+        }
+      },
+    )
   }
   wireStepCheck('learning-step-understood')
   wireStepCheck('node-step-understood')
@@ -4823,8 +5612,44 @@ function studyClient(
       toleranceMs: options.operations.momentToleranceMs,
     })
   }
+  /** Names a selected step's link after the file its moment paused in, as region 2 of the approved image does; a press brings the recorded source to the front. A moment without a recorded source has no such link. Called by {@link linkShownStep} and {@link renderTestReplayStep}. @example linkToSource('node-step-link', 'app/lib/actions.ts') */
+  const linkToSource = (linkId: string, path: string | undefined): void => {
+    const link = element(linkId)
+    link.hidden = !path
+    // Set only here: the page's other source controls are found by their order.
+    link.dataset.action = 'source'
+    if (!path) delete link.dataset.action
+    text(linkId, path ?? '')
+    link.title = options.learningSteps.showSource
+  }
   /**
-   * Draws a browser replay's selected-step block below the sequence: `Step <n> · <label>`, the step's explanation and its check. The step is the learner's chosen one while its position is presented, else the first step with a recorded position that matches the presented observation; with none the block is hidden. Called by the Study message handler for every message.
+   * Points the links of the selected step at the source of its moment and at the operation it names; called by {@link renderLearningStep}.
+   * @param step - The selected step, if any.
+   * @param learning - The browser replay's learning summary, if any.
+   * @param message - The current Study message, whose recording the operation's link can move only while it is ready.
+   * @example linkShownStep(step, learning, message) // 'app/lib/actions.ts'
+   */
+  const linkShownStep = (
+    step: ReplayLearningStep | undefined,
+    learning: ReplayLearningSummary | undefined,
+    message: StudyViewMessage,
+  ): void => {
+    linkToSource(
+      'learning-step-link',
+      step && selectedMoment(message)?.sourcePath,
+    )
+    const operationLink = element('learning-step-operation')
+    const operation =
+      step && learning && operationOfStep(step.id, learning, message.recording)
+    operationLink.hidden = !operation
+    if (operation) linkToOperation(operationLink, operation)
+    setDisabled(
+      'learning-step-operation',
+      message.recording?.readiness !== 'ready',
+    )
+  }
+  /**
+   * Draws a browser replay's selected-step block below the sequence: `Step <n> · <label>`, the evidence word, the step's explanation, its links and its check. The step is the learner's chosen one while its position is presented, else the first step with a recorded position that matches the presented observation; with none a line says so in its place. The diagram marks the same step. Called by {@link renderBrowserLearning} for every message.
    * @param message - The current Study message.
    * @param learning - The browser replay's learning summary, if any.
    * @param recording - The browser replay's state, if any.
@@ -4835,18 +5660,21 @@ function studyClient(
     learning: NonNullable<StudyViewMessage['recording']>['learningSummary'],
     recording: StudyViewMessage['recording'],
   ): void => {
-    const steps = learning?.content.steps ?? []
     const stepId = pickShownLearningStep(message, learning, recording)
-    const index = steps.findIndex((step) => step.id === stepId)
-    const step = steps[index]
+    const step = learning?.content.steps.find(({ id }) => id === stepId)
     element('learning-step').hidden = !step
-    text(
-      'learning-step-heading',
-      step
-        ? `${options.stepUnderstanding.stepHeading} ${index + 1} · ${step.label}`
-        : '',
+    // While a moment loads, whether it has a step is not known yet.
+    element('learning-step-none').hidden = Boolean(step) || message.loading
+    writeStepHeading(
+      'learning',
+      options.stepUnderstanding.stepHeading,
+      learning,
+      step,
     )
     text('learning-step-explanation', step?.explanation ?? '')
+    linkShownStep(step, learning, message)
+    markSequence('learning-sequence', stepId)
+    markLearningSteps(stepId, learning, recording)
     drawStepCheck(
       {
         check: 'learning-step-understood',
@@ -4854,34 +5682,7 @@ function studyClient(
         progress: 'learning-step-progress',
       },
       message,
-      step?.id,
-    )
-  }
-  /**
-   * Draws a Node family replay's per-step check below the moment block: the check, its state line and the progress line for the selected step; hidden while no step is selected or a moment is pending. Called by {@link renderTestReplayLearning} for every Study message.
-   * @param message - The current Study message.
-   * @param section - The section's worded view, which names the selected step.
-   * @param learning - The replay's learning material, if any.
-   * @example renderNodeStepCheck(message, message.nodeHistorySection, message.nodeHistoryLearningSummary)
-   */
-  const renderNodeStepCheck = (
-    message: StudyViewMessage,
-    section: StudyViewMessage['nodeHistorySection'],
-    learning: StudyViewMessage['nodeHistoryLearningSummary'],
-  ): void => {
-    const steps = learning?.content.steps ?? []
-    const step = message.nodeHistoryPosition?.pending
-      ? undefined
-      : steps.find((value) => value.id === section?.selectedStepId)
-    element('node-step').hidden = !step
-    drawStepCheck(
-      {
-        check: 'node-step-understood',
-        state: 'node-step-state',
-        progress: 'node-step-progress',
-      },
-      message,
-      step?.id,
+      stepId,
     )
   }
   /**
@@ -5214,7 +6015,7 @@ function studyClient(
     Boolean(message.liveState) &&
     message.liveState !== 'stopped' &&
     !isReplayInBottomPanel(message) &&
-    !(replayFamilyOf(message) && isLiveRunOver(message))
+    !(isReplaySummary(message) && isLiveRunOver(message))
   /**
    * Shows of the live strip's controls those that can act on the run; called on every Study message.
    * A recorded moment is no pause of the run, so a replay's summary offers Continue only where it acts. A run without a page is explained in the chat and continued there or in the debugger: the strip offers its Stop while it goes on, and Return to current pause only to leave a replay.
@@ -5224,7 +6025,7 @@ function studyClient(
   const offerLiveControls = (message: StudyViewMessage): void => {
     const hasNoPage = message.liveRunHasNoPage === true
     button('continue')!.hidden =
-      (hasNoPage || Boolean(replayFamilyOf(message))) &&
+      (hasNoPage || isReplaySummary(message)) &&
       !message.model.continueArguments
     button('return-current')!.hidden = hasNoPage && !message.nodeHistory
     button('stop')!.hidden = hasNoPage && isLiveRunOver(message)
@@ -5254,13 +6055,13 @@ function studyClient(
    * Says whether this pane shows the replay transport for a Study message; read on every Study message before the transport is written.
    * @param message - The current Study message.
    * @returns
-   * - No replay of either family is shown ({@link replayFamilyOf}): `false`
+   * - No replay of either family is shown ({@link isReplaySummary}): `false`
    * - The Study pane while the bottom panel is visible, which owns the transport then: `false`
    * - Otherwise: `true`
    * @example showsTransport(message) // => true in the bottom panel's pane during a replay
    */
   const showsTransport = (message: StudyViewMessage): boolean =>
-    Boolean(replayFamilyOf(message)) &&
+    isReplaySummary(message) &&
     !(message.playbackPanelVisible && !isBottomPanel)
   /**
    * Shows the replay transport or leaves it out without taking it from the page; called on every Study message before the transport's parts are written.
@@ -5335,406 +6136,511 @@ function studyClient(
         behavior: 'instant',
       })
   }
-  // Listeners of one event run in the order they were added: this one reads the focus before the message changes the page.
-  window.addEventListener('message', readFocusHolder)
-  window.addEventListener('message', (event) => {
-    const message:
-      | StudyViewMessage
-      | PresentationPoseCapture
-      | PresentationPoseRestore
-      | OpenRequestSettled
-      | StudyFilesCopied = event.data
-    if (message?.type === 'open-request-settled') {
-      settleOpenRequest(message)
-      return
-    }
-    if (message?.type === 'study-files-copied') {
-      showStudyFilesCopied(message)
-      return
-    }
-    if (message?.type === 'capture-presentation-pose') {
-      capturePose(message)
-      return
-    }
-    if (message?.type === 'restore-presentation-pose') {
-      restorePose(message)
-      return
-    }
-    if (message?.type !== 'study') return
-    const incoming = message.presentation
-    if (
-      poseTransaction &&
-      (incoming?.state !== 'applying' ||
-        incoming.presentationId !== poseTransaction.request.presentationId ||
-        incoming.presentationControlRevision !==
-          poseTransaction.request.expectedRevision)
-    )
-      poseTransaction = undefined
-    current = message
-    forgetSoughtOperationOfOtherReplay(message)
-    useReplayWords(message)
-    // The summary composition lays out either replay family alike (Cycle 0051, DS-A); `recording` is read for a browser recording's own parts only.
-    const { model, recording } = message,
-      replayFamily = replayFamilyOf(message),
-      contentTab = message.contentTab ?? model.selection.tab
-    document.body.dataset.contentTab = contentTab
+  /** Says whether the selected article is one of a Repository book, whose check covers every citation it shows; read by the source and understanding lines. @example isRepositoryArticle(message) // => true for the profile 'repository-browser' */
+  const isRepositoryArticle = (message: StudyViewMessage): boolean =>
+    message.model.selection.profile === 'repository-browser'
+  /** Finds the article the learner selected, whose title heads the Study reader and whose overview it shows. @example selectedArticle(message)?.title */
+  const selectedArticle = ({
+    model,
+  }: StudyViewMessage):
+    StudyViewMessage['model']['progressByItem'][number] | undefined =>
+    model.progressByItem.find((value) => value.id === model.selection.itemId)
+  /** Gives the title of the live run's profile, when the message lists that profile; read by the live strip and its Stop. @example liveProfileTitle(message) // => 'Repository operation' */
+  const liveProfileTitle = (message: StudyViewMessage): string | undefined =>
+    message.profiles.find((profile) => profile.id === message.liveProfile)
+      ?.title
+  /** Marks on the body which tab and which kind of page is shown, which the stylesheet lays the page out by; called by {@link renderStudy}. @example markPageKind(message) // body: data-replay="true" data-replay-family="browser" */
+  const markPageKind = (message: StudyViewMessage): void => {
+    const replayFamily = replayFamilyOf(message)
+    document.body.dataset.contentTab = contentTabOf(message)
     document.body.dataset.replay = String(Boolean(replayFamily))
     document.body.dataset.replayFamily = replayFamily ?? ''
     text('reader-kind', replayFamily ? 'Learning summary' : 'Codebook study')
-    const shouldRevealFollowedPause =
-      contentTab === 'live' &&
-      !replayFamily &&
-      model.selection.follow &&
-      Boolean(model.observation) &&
-      model.observation?.id !== revealedFollowedObservationId &&
-      window.innerWidth <= options.compactReaderMaxWidthPx
-    foldPaneControlsForTab(contentTab, Boolean(replayFamily))
-    const mode = message.presentation,
-      applying = mode?.state === 'applying'
-    if (mode) {
-      document.body.dataset.presentation = mode.mode
-      const descriptor = options.presentations.find(
-        (descriptor) => descriptor.mode === mode.mode,
-      )
-      text(
-        'presentation-caption',
-        replayFamily
-          ? 'Recorded application and source stay in the editor; learning summary stays in the sidebar.'
-          : (descriptor?.description ?? ''),
-      )
-      text('presentation-status', presentationStatus(mode))
-      for (const control of Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[data-presentation]'),
-      )) {
-        control.disabled = applying
-        if (control.dataset.presentation === 'save-preference')
-          control.hidden =
-            Boolean(replayFamily) ||
-            mode.preference.status !== 'failed' ||
-            !mode.layoutConfirmed
-      }
-      button('arrange')!.textContent =
-        `Restore ${descriptor?.title ?? 'presentation'} layout`
+  }
+  /** Says whether the host is changing the presentation, during which nothing that moves the run or the panes can be pressed. @example isPresentationChanging(message) // => true for the state 'applying' */
+  const isPresentationChanging = (message: StudyViewMessage): boolean =>
+    message.presentation?.state === 'applying'
+  /**
+   * Enables the presentation's own controls and offers Save preference only where the preference could not be saved with a confirmed layout; called by {@link renderPresentation}.
+   * @param message - The current Study message.
+   * @param shown - Its presentation.
+   * @example offerPresentationControls(message, message.presentation)
+   */
+  const offerPresentationControls = (
+    message: StudyViewMessage,
+    shown: PresentationState,
+  ): void => {
+    for (const control of Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-presentation]'),
+    )) {
+      control.disabled = isPresentationChanging(message)
+      if (control.dataset.presentation === 'save-preference')
+        control.hidden =
+          isReplaySummary(message) ||
+          shown.preference.status !== 'failed' ||
+          !shown.layoutConfirmed
     }
+  }
+  /** Writes the presentation's caption, status and controls under "Study view and pane controls"; called by {@link renderStudy}, and leaves them as they are for a message without a presentation. @example renderPresentation(message) */
+  const renderPresentation = (message: StudyViewMessage): void => {
+    const shown = message.presentation
+    if (!shown) return
+    const descriptor = options.presentations.find(
+      ({ mode }) => mode === shown.mode,
+    )
+    document.body.dataset.presentation = shown.mode
+    text(
+      'presentation-caption',
+      isReplaySummary(message)
+        ? 'Recorded application and source stay in the editor; learning summary stays in the sidebar.'
+        : (descriptor?.description ?? ''),
+    )
+    text('presentation-status', presentationStatus(shown))
+    offerPresentationControls(message, shown)
+    button('arrange')!.textContent =
+      `Restore ${descriptor?.title ?? 'presentation'} layout`
+  }
+  /** Names the pane controls for the page's kind and offers those that lead somewhere: a replay's summary has no scenario to run and nothing to enlarge. Called by {@link renderStudy}. @example renderPaneControls(message) // 'Focus learning summary' during a replay */
+  const renderPaneControls = (message: StudyViewMessage): void => {
+    const isReplay = isReplaySummary(message)
     // A native sidebar cannot use the retired central explanation pane's enlargement action.
-    button('enlarge-context')!.hidden = Boolean(replayFamily)
-    button('read-context')!.textContent = replayFamily
-      ? 'Summary'
-      : 'Explanation'
+    button('enlarge-context')!.hidden = isReplay
+    button('read-context')!.textContent = isReplay ? 'Summary' : 'Explanation'
     button('read-context')!.setAttribute(
       'aria-label',
-      replayFamily ? 'Read learning summary' : 'Read explanation',
+      isReplay ? 'Read learning summary' : 'Read explanation',
     )
-    button('focus-context')!.textContent = replayFamily
+    button('focus-context')!.textContent = isReplay
       ? 'Focus learning summary'
       : 'Focus explanation'
     button('return-wiki')!.hidden = !message.repositoryReturnAvailable
     button('open-article')!.hidden =
       !message.repositoryArticleAvailable ||
       Boolean(message.repositoryReturnAvailable)
-    element('next-scenario').hidden = Boolean(replayFamily)
-    element('study-controls').hidden = Boolean(replayFamily)
-    // A visible bottom panel owns transport; closing it restores the summary fallback.
-    const isTransportShown = showsTransport(message)
+    element('next-scenario').hidden = isReplay
+    element('study-controls').hidden = isReplay
+  }
+  /** Says whether a browser replay presents a moment whose source and debugger were not recorded; read by {@link renderBrowserTransport}. @example isInUnrecordedInterval(recording) // => true inside a striped part of the timeline */
+  const isInUnrecordedInterval = ({
+    historyTimeline: timeline,
+    presentedMs,
+    range,
+  }: BrowserReplay): boolean =>
+    timeline?.status === 'mapped' &&
+    isInHistoryGap({
+      presentedMs,
+      gaps: timeline.gaps,
+      recordedPoints: timeline.recordedPoints,
+      recordingEndMs: range?.endMs,
+    })
+  /**
+   * Words the shared transport's status line for a browser replay; called by {@link renderBrowserTransport}.
+   * @param recording - The browser replay's state.
+   * @param isUnrecorded - Whether the shown moment lies in an unrecorded interval.
+   * @returns
+   * - A failed replay, or a requested moment that is not shown yet: that alone
+   * - Otherwise: playing or paused, the recording's status, and what the moment lacks
+   * @example browserTransportStatus(recording, true) // => 'Paused · finalized · Not recorded at this moment'
+   */
+  const browserTransportStatus = (
+    recording: BrowserReplay,
+    isUnrecorded: boolean,
+  ): string => {
+    if (recording.readiness === 'failed')
+      return 'Playback stopped — presentation unavailable'
+    if (isMomentPending(recording))
+      return 'Loading matching image, source and values…'
+    return [
+      recording.mode === 'playing' ? 'Playing' : 'Paused',
+      recording.recordingStatus ?? 'Loading recording',
+      ...(isUnrecorded ? ['Not recorded at this moment'] : []),
+      ...(recording.applicationCovered
+        ? [options.applicationCovered.label]
+        : []),
+    ].join(' · ')
+  }
+  /** Says which moment a browser replay waits for, or nothing once it is shown; called by {@link renderPresentedPosition}. @example pendingMomentLine(recording) // => 'Requested 2.00 s. Waiting for a matching presentation.' */
+  const pendingMomentLine = (recording: BrowserReplay): string => {
+    if (!isMomentPending(recording)) return ''
+    const requested =
+      recording.requestedMs === undefined
+        ? 'saved position'
+        : seconds(recording.requestedMs)
+    return `Requested ${requested}. Waiting for a matching presentation.`
+  }
+  /** Writes a browser replay's presented and requested time beside the timeline; called by {@link renderBrowserTransport}. @example renderPresentedPosition(recording) // 'Presented 1.50 s / 8.00 s' */
+  const renderPresentedPosition = (recording: BrowserReplay): void => {
+    const { presentedMs, range } = recording
+    positionReadout(
+      presentedMs === undefined ? undefined : seconds(presentedMs),
+      range
+        ? `${seconds(range.endMs)}${range.endKnown ? '' : ' — last verified time; end unknown'}`
+        : undefined,
+      range ? seconds(range.endMs).length : 0,
+    )
+    text('playback-pending', pendingMomentLine(recording))
+  }
+  /**
+   * Writes what a browser replay lacks and what the learner can do about it: the recovery of a failed one with its copyable detail, the warnings of a partial one, and the hint for a moment whose native values are not loaded; called by {@link renderBrowserTransport}.
+   * @param recording - The browser replay's state.
+   * @param isTransportShown - Whether this pane shows the transport, whose status region alone says the hint.
+   * @example renderBrowserRecovery(recording, true)
+   */
+  const renderBrowserRecovery = (
+    recording: BrowserReplay,
+    isTransportShown: boolean,
+  ): void => {
+    const isFailed = recording.readiness === 'failed',
+      // Unloaded native values are guidance, not an error; a failed moment shows only its recovery.
+      needsValues = !isFailed && Boolean(recording.nativeValuesUninspected),
+      diagnostic = [
+        recording.reason,
+        recording.recordingReason,
+        recording.contextReason,
+        recording.missing,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    // Keep recovery readable while preserving copyable technical detail and nonfailed partial-recording warnings.
+    text(
+      'playback-reason',
+      isFailed ? options.playbackFailureRecovery : diagnostic,
+    )
+    if (isTransportShown)
+      text('playback-hint', needsValues ? options.nativeValuesHint : '')
+    // The hint comes with a control that opens Run and Debug and expands Variables in one click.
+    offerShowVariables(
+      'playback-show-variables',
+      needsValues,
+      options.replayTransportFocus,
+      'recording-transport',
+    )
+    text('playback-diagnostic', isFailed ? diagnostic : '')
+    element('playback-diagnostics').hidden = !isFailed || !diagnostic
+  }
+  /** Sets the shared Play or Pause for a browser replay: Pause while it plays or a requested moment loads, else Play, which cannot start at the recording's end; called by {@link renderBrowserTransport}. @example renderBrowserToggle(recording) */
+  const renderBrowserToggle = (recording: BrowserReplay): void => {
+    const { mode, presentedMs, range, readiness } = recording
+    if (mode === 'playing' || isMomentPending(recording))
+      drawPlaybackToggle('pause', 'Pause', 'Pause playback', false)
+    else
+      drawPlaybackToggle(
+        'play',
+        'Play',
+        'Play recording',
+        readiness !== 'ready' || !range || presentedMs === range.endMs,
+      )
+  }
+  /** Enables Previous and Next recorded stop where a browser replay has one and names the stop each leads to; called by {@link renderBrowserTransport}. @example renderRecordedStopMoves(message) // 'Next recorded stop: Page load · Server render · app/page.tsx:12' */
+  const renderRecordedStopMoves = (message: StudyViewMessage): void => {
+    for (const direction of ['previous', 'next'] as const) {
+      const control = element(`${direction}-moment`),
+        step = recordedStep(direction),
+        base = `${direction === 'previous' ? 'Previous' : 'Next'} recorded stop`
+      // A server stop's name is part of the control's name, so the learner hears where the move goes; a disabled control has no target and keeps its plain label.
+      const target =
+        step === undefined
+          ? undefined
+          : message.moments.find((moment) => moment.elapsedMs === step)
+              ?.pauseName
+      const label = target ? `${base}: ${target.text}` : base
+      setDisabled(control.id, step === undefined)
+      control.setAttribute('aria-label', label)
+      control.title = label
+    }
+  }
+  /** Places the shared slider at a browser replay's presented time, unless the learner drags it; called by {@link renderBrowserTransport}. @example renderBrowserPlayhead(recording) */
+  const renderBrowserPlayhead = ({
+    presentedMs,
+    range,
+  }: BrowserReplay): void => {
+    const { startMs, endMs } = range ?? { startMs: 0, endMs: 0 }
+    playheadInput.disabled = !range
+    playheadInput.min = String(startMs)
+    playheadInput.max = String(endMs)
+    if (!scrubbing) playheadInput.value = String(presentedMs ?? startMs)
+    playheadInput.setAttribute(
+      'aria-valuetext',
+      presentedMs === undefined
+        ? 'No recorded position presented'
+        : `${seconds(presentedMs)} presented${range?.endKnown === false ? '; recording end unknown' : ''}`,
+    )
+  }
+  /** Gives the range, gaps and stops of a browser replay whose source and debugger history is known, for {@link renderTimelineCoverage}; `undefined` for an unknown history or a recording without a duration. @example browserCoverageMarks(recording)?.recordedPoints // => [420] */
+  const browserCoverageMarks = ({
+    historyTimeline: timeline,
+    range,
+  }: BrowserReplay): CoverageMarks | undefined =>
+    timeline?.status === 'mapped' && range && range.endMs > range.startMs
+      ? {
+          startMs: range.startMs,
+          endMs: range.endMs,
+          gaps: timeline.gaps,
+          recordedPoints: timeline.recordedPoints,
+        }
+      : undefined
+  /**
+   * Writes a browser recording into the shared transport: its status, times, recovery, moves, slider, coverage and operations; called by {@link renderTransport}, as {@link renderTestReplaySharedTransport} is for a test replay.
+   * @param message - The current Study message.
+   * @param recording - Its browser replay.
+   * @param isTransportShown - Whether this pane shows the transport ({@link showsTransport}).
+   * @example renderBrowserTransport(message, message.recording, true)
+   */
+  const renderBrowserTransport = (
+    message: StudyViewMessage,
+    recording: BrowserReplay,
+    isTransportShown: boolean,
+  ): void => {
+    const isUnrecorded = isInUnrecordedInterval(recording),
+      coverageMarks = browserCoverageMarks(recording)
+    // The transport's status regions carry text only in the pane that shows the transport; in the other pane they stay as empty as {@link offerTransport} left them.
+    if (isTransportShown) {
+      text('recording-status', browserTransportStatus(recording, isUnrecorded))
+      text(
+        'application-covered-remedy',
+        coveredAnnouncement(recording, message.loading),
+      )
+    }
+    renderPresentedPosition(recording)
+    renderBrowserRecovery(recording, isTransportShown)
+    renderBrowserToggle(recording)
+    renderRecordedStopMoves(message)
+    announceSelectedPause(message, isTransportShown)
+    setReplayStartDisabled(!recording.range)
+    renderBrowserPlayhead(recording)
+    renderTimelineCoverage(
+      element('history-coverage'),
+      element('history-coverage-label'),
+      coverageMarks,
+      browserCoverageLegend(coverageMarks),
+    )
+    renderOperationRow(recording, isTransportShown, isUnrecorded)
+  }
+  /** Draws the shared transport for what the message shows and takes away what a replay it no longer shows left there; called by {@link renderStudy}. @example renderTransport(message) */
+  const renderTransport = (message: StudyViewMessage): void => {
+    const { recording } = message,
+      // A visible bottom panel owns transport; closing it restores the summary fallback.
+      isTransportShown = showsTransport(message)
     offerTransport(isTransportShown)
     renderFamilyTransport(message, isTransportShown)
     // The run-level note shows once, in the transport, whether the Learning summary is open or collapsed.
     element('first-execution-note').hidden = !(
       isTransportShown && recording?.firstExecutionNote
     )
-    if (recording) {
-      const range = recording.range,
-        pending = recording.cleared && recording.readiness === 'loading'
-      const timeline = recording.historyTimeline ?? {
-        status: 'unknown' as const,
-      }
-      const presentedMs = recording.presentedMs
-      const selectedHistoryGap =
-        timeline.status === 'mapped' &&
-        isInHistoryGap({
-          presentedMs,
-          gaps: timeline.gaps,
-          recordedPoints: timeline.recordedPoints,
-          recordingEndMs: range?.endMs,
-        })
-      // The transport's status regions carry text only in the pane that shows the transport; in the other pane they stay as empty as {@link offerTransport} left them.
-      if (isTransportShown) {
-        text(
-          'recording-status',
-          recording.readiness === 'failed'
-            ? 'Playback stopped — presentation unavailable'
-            : pending
-              ? 'Loading matching image, source and values…'
-              : `${recording.mode === 'playing' ? 'Playing' : 'Paused'} · ${recording.recordingStatus ?? 'Loading recording'}${selectedHistoryGap ? ' · Not recorded at this moment' : ''}${recording.applicationCovered ? ` · ${options.applicationCovered.label}` : ''}`,
-        )
-        text(
-          'application-covered-remedy',
-          coveredAnnouncement(recording, message.loading),
-        )
-      }
-      positionReadout(
-        recording.presentedMs === undefined
-          ? undefined
-          : seconds(recording.presentedMs),
-        range
-          ? `${seconds(range.endMs)}${range.endKnown ? '' : ' — last verified time; end unknown'}`
-          : undefined,
-        range ? seconds(range.endMs).length : 0,
-      )
-      text(
-        'playback-pending',
-        pending
-          ? `Requested ${recording.requestedMs === undefined ? 'saved position' : seconds(recording.requestedMs)}. Waiting for a matching presentation.`
-          : '',
-      )
-      const failed = recording.readiness === 'failed',
-        diagnostic = [
-          recording.reason,
-          recording.recordingReason,
-          recording.contextReason,
-          recording.missing,
-        ]
-          .filter(Boolean)
-          .join('\n')
-      // Keep recovery readable while preserving copyable technical detail and nonfailed partial-recording warnings.
-      text(
-        'playback-reason',
-        failed ? options.playbackFailureRecovery : diagnostic,
-      )
-      // Unloaded native values are guidance, not an error; a failed moment shows only its recovery.
-      if (isTransportShown)
-        text(
-          'playback-hint',
-          !failed && recording.nativeValuesUninspected
-            ? options.nativeValuesHint
-            : '',
-        )
-      // The hint comes with a control that opens Run and Debug and expands Variables in one click.
-      offerShowVariables(
-        'playback-show-variables',
-        !failed && Boolean(recording.nativeValuesUninspected),
-        options.replayTransportFocus,
-        'recording-transport',
-      )
-      text('playback-diagnostic', failed ? diagnostic : '')
-      element('playback-diagnostics').hidden = !failed || !diagnostic
-      const toggle = element('playback-toggle')
-      if (toggle instanceof HTMLButtonElement) {
-        const pause = recording.mode === 'playing' || pending
-        toggle.dataset.playback = pause ? 'pause' : 'play'
-        toggle.textContent = pause ? 'Pause' : 'Play'
-        toggle.setAttribute(
-          'aria-label',
-          pause ? 'Pause playback' : 'Play recording',
-        )
-        toggle.title = pause ? 'Pause playback' : 'Play recording'
-        toggle.disabled =
-          !pause &&
-          (recording.readiness !== 'ready' ||
-            !range ||
-            recording.presentedMs === range.endMs)
-      }
-      for (const direction of ['previous', 'next'] as const) {
-        const control = element(`${direction}-moment`)
-        if (control instanceof HTMLButtonElement) {
-          const step = recordedStep(direction)
-          control.disabled = step === undefined
-          // A server stop's name is part of the control's name, so the learner hears where the move goes; a disabled control has no target and keeps its plain label.
-          const target =
-            step === undefined
-              ? undefined
-              : current?.moments.find((moment) => moment.elapsedMs === step)
-                  ?.pauseName
-          const base = `${direction === 'previous' ? 'Previous' : 'Next'} recorded stop`
-          const label = target ? `${base}: ${target.text}` : base
-          control.setAttribute('aria-label', label)
-          control.title = label
-        }
-      }
-      announceSelectedPause(message, isTransportShown)
-      const start = document.querySelector<HTMLButtonElement>(
-        '[data-playback="start"]',
-      )
-      if (start) start.disabled = !range
-      const playhead = element('playhead')
-      if (playhead instanceof HTMLInputElement) {
-        playhead.disabled = !range
-        playhead.min = String(range?.startMs ?? 0)
-        playhead.max = String(range?.endMs ?? 0)
-        if (!scrubbing)
-          playhead.value = String(recording.presentedMs ?? range?.startMs ?? 0)
-        playhead.setAttribute(
-          'aria-valuetext',
-          recording.presentedMs === undefined
-            ? 'No recorded position presented'
-            : `${seconds(recording.presentedMs)} presented${range?.endKnown === false ? '; recording end unknown' : ''}`,
-        )
-      }
-      const mapped =
-        timeline.status === 'mapped' && range && range.endMs > range.startMs
-      const marks = mapped
-        ? {
-            startMs: range.startMs,
-            endMs: range.endMs,
-            gaps: timeline.gaps,
-            recordedPoints: timeline.recordedPoints,
-          }
-        : undefined
-      renderTimelineCoverage(
-        element('history-coverage'),
-        element('history-coverage-label'),
-        marks,
-        browserCoverageLegend(marks),
-      )
-      renderOperationRow(recording, isTransportShown, selectedHistoryGap)
-    }
-    // Leaving the replay clears the stop announcement, so a screen reader reads no stale stop and reopening the same replay announces it again.
-    if (!recording && announcedPauseKey !== undefined) {
-      announcedPauseKey = undefined
-      text('pause-announcement', '')
-    }
+    if (recording) renderBrowserTransport(message, recording, isTransportShown)
+    else forgetAnnouncedPause()
     // Outside a replay, the last browser replay's operation row must not stay, nor its cached input.
-    clearOperationRowOutsideReplay(recording, replayFamily)
-    const item = model.progressByItem.find(
-      (value) => value.id === model.selection.itemId,
-    )
-    const heading = readerHeading(message, item?.title)
+    clearOperationRowOutsideReplay(recording, replayFamilyOf(message))
+  }
+  /** Heads the page with the replay or the article it shows; called by {@link renderStudy}. @example renderReaderHeading(message) */
+  const renderReaderHeading = (message: StudyViewMessage): void => {
+    const heading = readerHeading(message, selectedArticle(message)?.title)
     text('title', heading)
     // The heading is clamped to two lines in a narrow replay; its tooltip keeps the whole title for the pointer.
     element('title').title = heading
     // A saved Vite library run says under its title whether the page ran on the checked-out library.
     text('study-library-line', message.study?.libraryLine ?? '')
-    const selectedProfile = message.profiles.find(
-        (profile) => profile.id === model.selection.profile,
-      ),
-      liveProfile = message.profiles.find(
-        (profile) => profile.id === message.liveProfile,
-      )
+  }
+  /** Says what the selected profile runs, beside the configured action; called by {@link renderStudy}. @example renderProfileDescription(message) */
+  const renderProfileDescription = (message: StudyViewMessage): void => {
+    const profile = message.profiles.find(
+      ({ id }) => id === message.model.selection.profile,
+    )
     text(
       'profile-description',
-      model.selection.profile === 'repository-browser'
+      isRepositoryArticle(message)
         ? 'Ask your agent to prepare a new operation in this article. Reading saved configuration never starts it.'
-        : (selectedProfile?.description ?? 'Scenario unavailable.'),
+        : (profile?.description ?? 'Scenario unavailable.'),
     )
+  }
+  /** Writes the live strip's status and the run's time limit; called by {@link renderStudy}. @example renderLiveStrip(message) */
+  const renderLiveStrip = (message: StudyViewMessage): void => {
     // Offline replay prioritizes its own controls; an independently active runtime keeps its explicit stop/return strip.
-    text('runtime', liveStripStatus(message, liveProfile?.title))
+    text('runtime', liveStripStatus(message, liveProfileTitle(message)))
     text(
       'deadline',
       message.deadlineAt && !message.study?.terminal && !isLiveRunOver(message)
         ? `Study wall limit: ${new Date(message.deadlineAt).toLocaleTimeString()}. History remains readable after expiry.`
         : 'Reading history does not restart execution.',
     )
-    const outcome = message.study?.studyOutcome
-    const scenario = model.scenarioProgress
-    const outcomeLabel =
-      outcome === 'demonstrated'
-        ? 'Observation saved'
-        : outcome === 'partial'
-          ? 'Partial evidence'
-          : outcome === 'not-demonstrated'
-            ? message.study?.isResultNotSeen
-              ? 'Completed, declared result not seen'
-              : 'Evidence not demonstrated'
-            : 'Evidence checks pending'
-    const endedProgress =
-      message.study?.terminal && !replayFamily
-        ? ` Last observed stop: ${scenario?.lastObservedTitle ?? 'none'}.`
-        : ''
-    const missingEvidence =
-      message.study?.terminal && scenario
-        ? [
-            scenario.missingImageTitles.length
-              ? `Missing images: ${scenario.missingImageTitles.join(', ')}.`
-              : '',
-            scenario.unverifiedLinkCount
-              ? `${scenario.unverifiedLinkCount} runtime connections unverified.`
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
-        : ''
+  }
+  /** Words how far a study shows what it was run for; read by {@link studyStateLine} and {@link renderEvidence}. @example evidenceLabelOf(message.study) // => 'Observation saved' */
+  const evidenceLabelOf = (study: StudyViewMessage['study']): string => {
+    switch (study?.studyOutcome) {
+      case 'demonstrated':
+        return 'Observation saved'
+      case 'partial':
+        return 'Partial evidence'
+      case 'not-demonstrated':
+        return study.isResultNotSeen
+          ? 'Completed, declared result not seen'
+          : 'Evidence not demonstrated'
+      default:
+        return 'Evidence checks pending'
+    }
+  }
+  /**
+   * Names where an ended study stopped and what it did not capture; called by {@link studyStateLine}.
+   * @param message - The current Study message.
+   * @param study - Its study.
+   * @returns The sentences, none for a study that goes on; a replay names no last observed stop.
+   * @example endedStudySentences(message, study) // => ['Last observed stop: Theme.', '2 runtime connections unverified.']
+   */
+  const endedStudySentences = (
+    message: StudyViewMessage,
+    study: NonNullable<StudyViewMessage['study']>,
+  ): string[] => {
+    if (!study.terminal) return []
+    const scenario: NonNullable<StudyViewMessage['model']['scenarioProgress']> =
+      message.model.scenarioProgress ?? {
+        missingImageTitles: [],
+        unverifiedLinkCount: 0,
+      }
+    return [
+      ...(isReplaySummary(message)
+        ? []
+        : [`Last observed stop: ${scenario.lastObservedTitle ?? 'none'}.`]),
+      ...(scenario.missingImageTitles.length
+        ? [`Missing images: ${scenario.missingImageTitles.join(', ')}.`]
+        : []),
+      ...(scenario.unverifiedLinkCount
+        ? [`${scenario.unverifiedLinkCount} runtime connections unverified.`]
+        : []),
+    ]
+  }
+  /**
+   * Words the state of the shown study under Evidence status; called by {@link renderStudyState}.
+   * @param message - The current Study message.
+   * @param study - Its study.
+   * @returns The study's phase, evidence and outcomes, then what an ended one lacks and the host's reason.
+   * @example studyStateLine(message, study) // => 'Study ended — Observation saved · runtime: completed · history: sealed. Last observed stop: Theme.'
+   */
+  const studyStateLine = (
+    message: StudyViewMessage,
+    study: NonNullable<StudyViewMessage['study']>,
+  ): string => {
+    const runPhase = study.terminal ? 'Study ended' : 'Study in progress'
+    const phase = message.recording ? 'Recorded study (whole run)' : runPhase
+    return [
+      `${phase} — ${evidenceLabelOf(study)} · runtime: ${study.finalOutcome} · history: ${study.historyOutcome}.`,
+      ...endedStudySentences(message, study),
+      ...(study.reason ? [study.reason] : []),
+    ].join(' ')
+  }
+  /** Shows the state of the shown study, which the bottom panel leaves to the Study pane during a browser replay; called by {@link renderStudy}. @example renderStudyState(message) */
+  const renderStudyState = (message: StudyViewMessage): void => {
+    const { recording, study } = message
     element('study-state').hidden =
-      !message.study ||
-      Boolean(recording && document.body.classList.contains('moments-only'))
-    text(
-      'study-state',
-      message.study
-        ? `${recording ? 'Recorded study (whole run)' : message.study.terminal ? 'Study ended' : 'Study in progress'} — ${outcomeLabel} · runtime: ${message.study.finalOutcome} · history: ${message.study.historyOutcome}.${endedProgress}${missingEvidence ? ` ${missingEvidence}` : ''}${message.study.reason ? ` ${message.study.reason}` : ''}`
-        : '',
-    )
-    const savedRecording = message.study?.recordingSave
-    const recordingLabel = !savedRecording
-      ? 'Recording not verified in this reader. Open Recording to inspect its saved evidence.'
-      : savedRecording.status === 'partial' ||
-          savedRecording.status === 'failed' ||
-          savedRecording.contextStatus === 'failed'
-        ? `Recording incomplete: ${savedRecording.reason ?? savedRecording.contextReason ?? 'Matching recording evidence is unavailable.'} Use Retry storage / refresh or open Recording to inspect retained evidence.`
-        : savedRecording.status === 'finalized' &&
-            savedRecording.contextStatus === 'saved'
-          ? 'Recording saved.'
-          : savedRecording.status === 'recording'
-            ? 'Recording in progress; saving is not complete.'
-            : savedRecording.status === 'finalized'
-              ? 'Recording frames saved; matching source and explanation context is pending.'
-              : 'Recording unavailable for this study.'
+      !study || (Boolean(recording) && isBottomPanel)
+    text('study-state', study ? studyStateLine(message, study) : '')
+  }
+  /** Says whether a run's recording or its source and explanations could not be saved whole, which Retry storage / refresh may answer; read by {@link recordingSaveLabel} and {@link renderErrors}. @example isRecordingIncomplete({ status: 'partial' }) // => true */
+  const isRecordingIncomplete = (
+    saved: NonNullable<StudyViewMessage['study']>['recordingSave'],
+  ): boolean =>
+    saved?.status === 'partial' ||
+    saved?.status === 'failed' ||
+    saved?.contextStatus === 'failed'
+  /** Words how far the shown study's recording is saved; called by {@link renderEvidence}. @example recordingSaveLabel({ status: 'finalized', contextStatus: 'saved' }) // => 'Recording saved.' */
+  const recordingSaveLabel = (
+    saved: NonNullable<StudyViewMessage['study']>['recordingSave'],
+  ): string => {
+    if (!saved)
+      return 'Recording not verified in this reader. Open Recording to inspect its saved evidence.'
+    if (isRecordingIncomplete(saved))
+      return `Recording incomplete: ${saved.reason ?? saved.contextReason ?? 'Matching recording evidence is unavailable.'} Use Retry storage / refresh or open Recording to inspect retained evidence.`
+    if (saved.status === 'recording')
+      return 'Recording in progress; saving is not complete.'
+    if (saved.status !== 'finalized')
+      return 'Recording unavailable for this study.'
+    return saved.contextStatus === 'saved'
+      ? 'Recording saved.'
+      : 'Recording frames saved; matching source and explanation context is pending.'
+  }
+  /** Writes the shown study's save state and evidence summary; called by {@link renderStudy} after {@link renderStudyState}, whose line a test replay hides with them. @example renderEvidence(message) */
+  const renderEvidence = (message: StudyViewMessage): void => {
+    const { study } = message
     // Without a study, and in the bottom panel during a replay, the line is empty and takes no room; it stays rendered, so the first label is a change of a status region that exists.
     text(
       'recording-save-state',
-      message.study && !isReplayInBottomPanel(message) ? recordingLabel : '',
+      study && !isReplayInBottomPanel(message)
+        ? recordingSaveLabel(study.recordingSave)
+        : '',
     )
-    element('evidence-details').hidden = !message.study
-    hideSavedStudyForTestReplay(replayFamily)
-    text('evidence-summary', `Evidence status · ${outcomeLabel}`)
+    element('evidence-details').hidden = !study
+    hideSavedStudyForTestReplay(replayFamilyOf(message))
+    text('evidence-summary', `Evidence status · ${evidenceLabelOf(study)}`)
+  }
+  /** Shows what went wrong and offers Retry storage / refresh where that can answer it; called by {@link renderStudy}. @example renderErrors(message) */
+  const renderErrors = (message: StudyViewMessage): void => {
+    const { errors, runRefusal } = message
     // Why the last run did not start comes first; Retry storage / refresh cannot fix it, so it does not count for that button.
-    text(
-      'errors',
-      (message.runRefusal
-        ? [message.runRefusal, ...message.errors]
-        : message.errors
-      ).join('\n'),
-    )
+    text('errors', (runRefusal ? [runRefusal, ...errors] : errors).join('\n'))
     // A layout notice or a refused control is nothing Retry storage can answer.
     button('retry')!.hidden =
-      message.errors.length <= (message.unretryableErrorCount ?? 0) &&
-      savedRecording?.contextStatus !== 'failed' &&
-      savedRecording?.status !== 'failed' &&
-      savedRecording?.status !== 'partial'
+      errors.length <= (message.unretryableErrorCount ?? 0) &&
+      !isRecordingIncomplete(message.study?.recordingSave)
+  }
+  /** Offers Continue and Return to current pause while they act on the run; called by {@link renderStudy}. @example renderPauseControls(message) */
+  const renderPauseControls = (message: StudyViewMessage): void => {
+    const { model } = message
     button('continue')!.disabled =
-      applying || message.busy || message.loading || !model.continueArguments
+      isPresentationChanging(message) ||
+      message.busy ||
+      message.loading ||
+      !model.continueArguments
     offerLiveControls(message)
     // A selected Node history masks the live application even while following, so leaving it is always available.
     button('return-current')!.disabled =
       !message.nodeHistory &&
       (!model.currentParticipant || (model.matching && model.selection.follow))
+  }
+  /** Names and enables Stop for the live run; called by {@link renderStudy}. @example renderStopControl(message) // 'Stop Repository operation' */
+  const renderStopControl = (message: StudyViewMessage): void => {
+    const profileTitle = liveProfileTitle(message)
     button('stop')!.disabled =
       message.busy || !message.liveState || message.liveState === 'stopped'
-    button('click')!.disabled = applying || message.busy || !message.canClick
+    button('stop')!.textContent =
+      profileTitle === undefined
+        ? 'Stop'
+        : `Stop ${message.liveTitle ?? profileTitle}`
+  }
+  /** Names and enables the one configured action of the run; called by {@link renderStudy}. @example renderConfiguredAction(message) // 'Switch theme once' */
+  const renderConfiguredAction = (message: StudyViewMessage): void => {
+    button('click')!.disabled =
+      isPresentationChanging(message) || message.busy || !message.canClick
     button('click')!.textContent = message.nextAction
       ? `${message.nextAction.title} once`
       : 'No action available'
-    button('stop')!.textContent = liveProfile
-      ? `Stop ${message.liveTitle ?? liveProfile.title}`
-      : 'Stop'
+  }
+  /** Shows the selected observation, or the line that says why it cannot be read now; called by {@link renderStudy}. @example renderLoadingLine(message) */
+  const renderLoadingLine = (message: StudyViewMessage): void => {
+    const { loading, recording } = message
     // A recorded moment another tab covers is recorded and only hidden: the line says that and what brings it back, and the selected observation stays readable.
-    const isApplicationCovered =
-      Boolean(recording?.applicationCovered) && !message.loading
-    element('loading').hidden = !message.loading && !isApplicationCovered
+    const isCovered = Boolean(recording?.applicationCovered) && !loading
+    const line = isCovered
+      ? options.applicationCovered.remedy
+      : 'Loading the selected observation…'
+    element('loading').hidden = !loading && !isCovered
     text(
       'loading',
       recording?.readiness === 'failed'
         ? 'Recorded context unavailable. Reload after resolving the reported problem.'
-        : isApplicationCovered
-          ? options.applicationCovered.remedy
-          : 'Loading the selected observation…',
+        : line,
     )
-    element('selected').hidden = message.loading
+    element('selected').hidden = loading
     hideArticleForTestReplay(message)
+  }
+  /** Selects the tab the message shows and its panel; called by {@link renderStudy}. @example showContentTab('live') */
+  const showContentTab = (
+    contentTab: ReturnType<typeof contentTabOf>,
+  ): void => {
     for (const tab of Array.from(
       document.querySelectorAll<HTMLButtonElement>('[data-tab]'),
     )) {
-      const selected = tab.dataset.tab === contentTab
-      tab.setAttribute('aria-selected', String(selected))
-      tab.tabIndex = selected ? 0 : -1
+      const isSelected = tab.dataset.tab === contentTab
+      tab.setAttribute('aria-selected', String(isSelected))
+      tab.tabIndex = isSelected ? 0 : -1
     }
     element('overview').hidden = contentTab !== 'overview'
     element('live-content').hidden = contentTab === 'overview'
@@ -5742,55 +6648,100 @@ function studyClient(
       'aria-labelledby',
       contentTab === 'recording' ? 'recording-tab' : 'live-tab',
     )
-    text('overview-text', item?.overview ?? 'Source unavailable.')
-    text(
-      'observation',
-      recording
-        ? model.observation
-          ? selectedObservationText(
-              message,
-              `${selectedPauseName(message)?.text ? `${selectedPauseName(message)?.text} · ` : ''}Recorded observation · ${seconds(model.observation.elapsedMs)}${recording.pauseConfirmed ? ' · pause verified' : ''}${recording.rendererConfirmed ? ' · original renderer receipt available' : ''}${selectedApiRequestNote(message)}`,
-            )
-          : 'No source or values were observed by this recorded position.'
-        : !model.observation && !model.currentSourceAvailable
-          ? 'Current source unavailable — read a captured observation or retry.'
-          : model.observation
-            ? selectedObservationText(
-                message,
-                `${model.matching ? 'Observed in this run — current inspected pause' : 'Captured observation — history'} · ${new Date(model.observation.capturedAt).toLocaleString()}${selectedApiRequestNote(message)}`,
-              )
-            : message.study?.terminal
-              ? 'Not observed before this study ended — source-derived material only'
-              : 'Not observed — source-derived material only',
+  }
+  /**
+   * Words what a browser replay observed at the presented moment; called by {@link observationText}.
+   * @param message - The current Study message.
+   * @param recording - Its browser replay.
+   * @returns The stop's name, time and receipts with its saved notes, or the line that nothing was observed yet.
+   * @example recordedObservationText(message, recording) // => 'Recorded observation · 2.00 s · pause verified'
+   */
+  const recordedObservationText = (
+    message: StudyViewMessage,
+    recording: BrowserReplay,
+  ): string => {
+    const { observation } = message.model
+    if (!observation)
+      return 'No source or values were observed by this recorded position.'
+    const pauseText = selectedPauseName(message)?.text
+    return selectedObservationText(
+      message,
+      `${pauseText ? `${pauseText} · ` : ''}Recorded observation · ${seconds(observation.elapsedMs)}${recording.pauseConfirmed ? ' · pause verified' : ''}${recording.rendererConfirmed ? ' · original renderer receipt available' : ''}${selectedApiRequestNote(message)}`,
     )
+  }
+  /** Words what was observed of the selected article, or why nothing is; called by {@link renderObservation}. @example observationText(message) // => 'Not observed — source-derived material only' */
+  const observationText = (message: StudyViewMessage): string => {
+    const { model, recording } = message
+    if (recording) return recordedObservationText(message, recording)
+    if (model.observation)
+      return selectedObservationText(
+        message,
+        `${model.matching ? 'Observed in this run — current inspected pause' : 'Captured observation — history'} · ${new Date(model.observation.capturedAt).toLocaleString()}${selectedApiRequestNote(message)}`,
+      )
+    if (!model.currentSourceAvailable)
+      return 'Current source unavailable — read a captured observation or retry.'
+    return message.study?.terminal
+      ? 'Not observed before this study ended — source-derived material only'
+      : 'Not observed — source-derived material only'
+  }
+  /** Writes the selected article's overview and observation; called by {@link renderStudy}. @example renderObservation(message) */
+  const renderObservation = (message: StudyViewMessage): void => {
     text(
-      'source-version',
-      recording && !model.observation
-        ? 'No captured source at this time. The source pane shows an explicit placeholder.'
-        : !model.observation && !model.currentSourceAvailable
-          ? 'No current source version could be verified.'
-          : // A stop the debugger moved names the line it paused on and the line it was declared on.
-            `${model.observation ? 'Captured source' : 'Source-derived document'} · line ${model.source.line}${model.sourceDeclaredLine === undefined ? '' : ` (declared on line ${model.sourceDeclaredLine})`} · ${model.source.hash.slice(0, 12)}`,
+      'overview-text',
+      selectedArticle(message)?.overview ?? 'Source unavailable.',
     )
+    text('observation', observationText(message))
+  }
+  /** Names the source revision the page shows, or says that there is none; called by {@link renderSourceState}. @example sourceVersionLine(message) // => 'Captured source · line 12 · 3f2a9c1b7d40' */
+  const sourceVersionLine = (message: StudyViewMessage): string => {
+    const { currentSourceAvailable, observation, source, sourceDeclaredLine } =
+      message.model
+    if (!observation && message.recording)
+      return 'No captured source at this time. The source pane shows an explicit placeholder.'
+    if (!observation && !currentSourceAvailable)
+      return 'No current source version could be verified.'
+    // A stop the debugger moved names the line it paused on and the line it was declared on.
+    const declared =
+      sourceDeclaredLine === undefined
+        ? ''
+        : ` (declared on line ${sourceDeclaredLine})`
+    return `${observation ? 'Captured source' : 'Source-derived document'} · line ${source.line}${declared} · ${source.hash.slice(0, 12)}`
+  }
+  /** Warns when the shown source is not the current one; called by {@link renderSourceState}. @example sourceDriftLine(message) // => '' while the source is unchanged */
+  const sourceDriftLine = (message: StudyViewMessage): string => {
+    if (!message.model.currentSourceAvailable)
+      return 'Current source unavailable. Historical source and understanding are retained.'
+    if (!message.model.sourceChanged) return ''
+    return isRepositoryArticle(message)
+      ? 'Review needed — a cited source changed. Historical understanding still refers to the complete captured citation set.'
+      : 'Review needed — source changed. This is the captured older revision.'
+  }
+  /** Writes which source revision the page shows and what the learner's check covers; called by {@link renderStudy}. @example renderSourceState(message) */
+  const renderSourceState = (message: StudyViewMessage): void => {
+    const isRepository = isRepositoryArticle(message)
+    text('source-version', sourceVersionLine(message))
     text(
       'understanding-label',
-      model.selection.profile === 'repository-browser'
-        ? 'understand'
-        : 'I understand this source revision',
+      isRepository ? 'understand' : 'I understand this source revision',
     )
-    element('understanding-description').hidden =
-      model.selection.profile !== 'repository-browser'
-    text(
-      'source-drift',
-      !model.currentSourceAvailable
-        ? 'Current source unavailable. Historical source and understanding are retained.'
-        : model.sourceChanged
-          ? model.selection.profile === 'repository-browser'
-            ? 'Review needed — a cited source changed. Historical understanding still refers to the complete captured citation set.'
-            : 'Review needed — source changed. This is the captured older revision.'
-          : '',
-    )
-    const checkbox = element('understood')
+    element('understanding-description').hidden = !isRepository
+    text('source-drift', sourceDriftLine(message))
+  }
+  /** Words the learner's own decision about the shown source; called by {@link renderUnderstanding}. @example understandingStateLine(message) // => 'Checked only by you; execution never changes this.' */
+  const understandingStateLine = (message: StudyViewMessage): string => {
+    const { observation, selectedUnderstanding } = message.model
+    if (message.saving) return 'Saving…'
+    if (message.recording && !observation)
+      return 'Seek to an observed moment to check understanding.'
+    if (!selectedUnderstanding.known) return 'Understanding storage unavailable'
+    return selectedUnderstanding.understood
+      ? `Learner marked understood · ${selectedUnderstanding.at ?? ''}`
+      : 'Checked only by you; execution never changes this.'
+  }
+  /** Sets the learner's check for the shown source, its state line and the progress; called by {@link renderStudy}. @example renderUnderstanding(message) */
+  const renderUnderstanding = (message: StudyViewMessage): void => {
+    const { model } = message,
+      checkbox = element('understood')
     // Native disabled blurs a focused checkbox; saving retains its focus and exposes the temporary ARIA state.
     if (checkbox instanceof HTMLInputElement) {
       checkbox.checked = model.selectedUnderstanding.understood
@@ -5800,214 +6751,391 @@ function studyClient(
         String(message.saving || checkbox.disabled),
       )
     }
-    text(
-      'save-state',
-      message.saving
-        ? 'Saving…'
-        : recording && !model.observation
-          ? 'Seek to an observed moment to check understanding.'
-          : !model.selectedUnderstanding.known
-            ? 'Understanding storage unavailable'
-            : model.selectedUnderstanding.understood
-              ? `Learner marked understood · ${model.selectedUnderstanding.at ?? ''}`
-              : 'Checked only by you; execution never changes this.',
-    )
+    text('save-state', understandingStateLine(message))
     text(
       'progress',
-      !model.currentSourceAvailable
-        ? 'Current source unavailable — historical understanding retained.'
-        : `${model.understoodCount} of ${model.progressByItem.length} understood for current source · ${model.reviewCount} needs review`,
+      model.currentSourceAvailable
+        ? `${model.understoodCount} of ${model.progressByItem.length} understood for current source · ${model.reviewCount} needs review`
+        : 'Current source unavailable — historical understanding retained.',
     )
-    hideArticleWithoutStudy(model.noStudySelected)
+  }
+  /** Builds the paragraph of one explanation; called by {@link renderInterpretations} and {@link laterInterpretation}. @example interpretationParagraph('The store seeds itself.') */
+  const interpretationParagraph = (value: string): HTMLParagraphElement => {
+    const paragraph = document.createElement('p')
+    paragraph.className = 'interpretation'
+    paragraph.textContent = value
+    return paragraph
+  }
+  /** Builds a shown explanation, followed by the note that says when it was saved if that was after the shown moment; called by {@link renderInterpretations}. @example shownInterpretation(value).length // => 2 for an explanation shown before its saved time */
+  const shownInterpretation = (
+    value: ShownInterpretation,
+  ): HTMLParagraphElement[] => {
+    const paragraph = interpretationParagraph(value.text)
+    if (!value.savedLater) return [paragraph]
+    const note = document.createElement('p')
+    note.className = 'muted'
+    note.textContent = savedNote(value.savedLater)
+    return [paragraph, note]
+  }
+  /**
+   * Builds an explanation that was added after the shown moment, with the time it was; called by {@link renderInterpretations}.
+   * @param value - The explanation with the time it was available from, `null` when that is not known.
+   * @param endMs - The recording's last time, if known.
+   * @example laterInterpretation(value, 8000).textContent // => 'Added at 9.00 s — after recording ended · The store seeds itself.'
+   */
+  const laterInterpretation = (
+    value: NonNullable<BrowserReplay['laterInterpretations']>[number],
+    endMs = Infinity,
+  ): HTMLParagraphElement => {
+    const { availableMs, text: explanation } = value
+    const added =
+      availableMs === null
+        ? 'Availability time unknown'
+        : `Added at ${seconds(availableMs)}${availableMs > endMs ? ' — after recording ended' : ''}`
+    return interpretationParagraph(`${added} · ${explanation}`)
+  }
+  /** Writes the explanations of the selected observation, and apart from them those a replay's moment did not have yet; called by {@link renderStudy}. @example renderInterpretations(message) */
+  const renderInterpretations = (message: StudyViewMessage): void => {
+    const { model, recording } = message
     // In a replay the selected observation is the projection's: an explanation shown before its saved time says when it was saved.
     const interpretations: ShownInterpretation[] =
       model.observation?.interpretations ?? []
+    const none = recording
+      ? 'No explanation was available by this recorded time.'
+      : 'No agent explanation attached. Inspect captured state in the editor debugger.'
     replace('interpretations', [Boolean(recording), interpretations], () =>
       interpretations.length
-        ? interpretations.flatMap((value) => {
-            const paragraph = document.createElement('p')
-            paragraph.className = 'interpretation'
-            paragraph.textContent = value.text
-            if (!value.savedLater) return [paragraph]
-            const note = document.createElement('p')
-            note.className = 'muted'
-            note.textContent = savedNote(value.savedLater)
-            return [paragraph, note]
-          })
-        : [
-            document.createTextNode(
-              recording
-                ? 'No explanation was available by this recorded time.'
-                : 'No agent explanation attached. Inspect captured state in the editor debugger.',
-            ),
-          ],
+        ? interpretations.flatMap(shownInterpretation)
+        : [document.createTextNode(none)],
     )
     const later = recording?.laterInterpretations ?? []
     element('later-annotations').hidden = !later.length
     replace('later-interpretations', later, () =>
-      later.map((value) => {
-        const paragraph = document.createElement('p')
-        paragraph.className = 'interpretation'
-        paragraph.textContent = `${value.availableMs === null ? 'Availability time unknown' : `Added at ${seconds(value.availableMs)}${recording?.range && value.availableMs > recording.range.endMs ? ' — after recording ended' : ''}`} · ${value.text}`
-        return paragraph
-      }),
+      later.map((value) => laterInterpretation(value, recording?.range?.endMs)),
     )
-    const learning = recording?.learningSummary
+  }
+  /**
+   * Writes a browser replay's learning material: title, question, summary, the sequence and the titles of its steps; called by {@link renderBrowserLearning}.
+   * @param learning - The replay's learning summary.
+   * @param recording - The browser replay's state, whose operation marks the steps link to.
+   * @example drawBrowserLearning(recording.learningSummary, recording)
+   */
+  const drawBrowserLearning = (
+    learning: ReplayLearningSummary,
+    recording: StudyViewMessage['recording'],
+  ): void => {
+    const { content } = learning
+    writeLearningWords('learning', content)
+    showSequence('learning-sequence', content)
+    replace('learning-steps', learningStepsInput(learning, recording), () => [
+      stepList(
+        content.steps.map((step, index) =>
+          learningStepRow(step, index, learning, recording),
+        ),
+      ),
+    ])
+  }
+  /**
+   * Builds the row of a browser replay's step in the list of all steps: a title that seeks to the step's recorded position, or one that opens the text of a step without a position; called by {@link drawBrowserLearning}.
+   * @param step - The step.
+   * @param index - Its place in the material.
+   * @param learning - The replay's learning summary, which holds the steps' positions.
+   * @param recording - The browser replay's state, whose operations the steps link to.
+   * @example learningStepRow(step, 0, learning, recording)
+   */
+  const learningStepRow = (
+    step: ReplayLearningStep,
+    index: number,
+    learning: ReplayLearningSummary,
+    recording: StudyViewMessage['recording'],
+  ): HTMLLIElement => {
+    const positionMs = positionOfStep(step.id, learning)
+    if (positionMs === undefined)
+      return stepRow(
+        step,
+        index,
+        undefined,
+        unlinkedStepAction(step, learning, recording),
+      )
+    const control = document.createElement('button')
+    control.type = 'button'
+    control.title = stepLinkLabel(step, positionMs)
+    control.dataset.summaryStep = step.id
+    const isShared = learning.positions.some(
+      ({ stepId, elapsedMs }) => stepId !== step.id && elapsedMs === positionMs,
+    )
+    return stepRow(step, index, control, isShared ? [sameMomentNote()] : [])
+  }
+  /**
+   * Enables the titles of a browser replay's steps while it can move, marks the selected one, and says of the other steps of its moment that they share it, as a test replay's titles do; called by {@link renderLearningStep} for every message, also when the titles were drawn before.
+   * @param selectedStepId - The step the summary shows, if any.
+   * @param learning - The replay's learning summary, which holds the steps' positions.
+   * @param recording - The browser replay's state.
+   * @example markLearningSteps('submit', learning, recording)
+   */
+  const markLearningSteps = (
+    selectedStepId: string | undefined,
+    learning: ReplayLearningSummary | undefined,
+    recording: StudyViewMessage['recording'],
+  ): void => {
+    const isReady = recording?.readiness === 'ready'
+    const positionOf = (stepId: string | undefined): number | undefined =>
+      stepId && learning ? positionOfStep(stepId, learning) : undefined
+    const shownMs = positionOf(selectedStepId)
+    const titles = element('learning-steps')
+    for (const link of Array.from(
+      titles.querySelectorAll<HTMLButtonElement>('[data-operation-mark]'),
+    ))
+      link.disabled = !isReady
+    for (const control of Array.from(
+      titles.querySelectorAll<HTMLButtonElement>('[data-summary-step]'),
+    )) {
+      const { summaryStep } = control.dataset
+      const isSelected = summaryStep === selectedStepId
+      control.disabled = !isReady
+      control.setAttribute('aria-current', String(isSelected))
+      const note =
+        control.parentElement?.querySelector<HTMLElement>('.same-moment')
+      if (note)
+        note.hidden =
+          isSelected ||
+          shownMs === undefined ||
+          positionOf(summaryStep) !== shownMs
+    }
+  }
+  /** Shows a browser replay's learning material and figures with its selected step, or the line that none was saved; called by {@link renderStudy}, as {@link renderTestReplayLearning} is for a test replay. @example renderBrowserLearning(message) */
+  const renderBrowserLearning = (message: StudyViewMessage): void => {
+    const { recording } = message,
+      learning = recording?.learningSummary
     element('learning-material').hidden = !learning
     element('learning-unavailable').hidden = !recording || Boolean(learning)
     holdExplanation(message)
     showBrowserFigures(figuresWith(learning, message))
-    if (learning) {
-      text('learning-title', learning.content.title)
-      // The title is clamped to two lines in a narrow summary; its tooltip keeps the whole sentence.
-      element('learning-title').title = learning.content.title
-      text('learning-question', `Question: ${learning.content.question}`)
-      text('learning-summary', learning.content.summary)
-      const sequenceInput = learningSequenceInput(learning, recording)
-      replace('learning-sequence', sequenceInput, () =>
-        sequenceView(
-          learning.content,
-          `Sequence for ${learning.content.title}. Numbered interactions are described below.`,
-          (step) => learningStepAction(step, learning, recording),
-        ),
-      )
-      for (const control of Array.from(
-        element('learning-sequence').querySelectorAll<HTMLButtonElement>(
-          '[data-summary-step],[data-operation-mark]',
-        ),
-      )) {
-        control.disabled = recording?.readiness !== 'ready'
-        const step = learning.content.steps.find(
-          (value) => value.id === control.dataset.summaryStep,
-        )
-        control.setAttribute(
-          'aria-current',
-          String(
-            Boolean(
-              step?.reference &&
-              'snapshotUri' in step.reference &&
-              step.reference.snapshotUri === model.observation?.snapshotUri,
-            ),
-          ),
-        )
-      }
-    }
+    if (learning) drawBrowserLearning(learning, recording)
+    else showSequence('learning-sequence', undefined)
     renderLearningStep(message, learning, recording)
-    const focusedListControl = keyboardControl()
-    const focusedItem = focusedListControl?.dataset.item
-    const focusedRegion = focusedListControl?.parentElement?.id
+  }
+  /** Builds an article's link in the source-linked flow; called by {@link renderArticleLists}. @example articleLink({ id: 'repository/theme', title: 'Theme' }) */
+  const articleLink = (
+    article: Pick<
+      StudyViewMessage['model']['progressByItem'][number],
+      'id' | 'title'
+    >,
+  ): HTMLButtonElement => {
+    const link = document.createElement('button')
+    link.className = 'link'
+    link.dataset.item = article.id
+    link.textContent = article.title
+    return link
+  }
+  /**
+   * Builds the control that selects an observed moment, named by its pause where it has one; called by {@link renderArticleLists}.
+   * @param moment - The moment.
+   * @param isRecorded - Whether a browser replay is shown, whose moments are named by recorded time.
+   * @param isShown - Whether the moment is the shown observation.
+   * @example momentControl(moment, true, false).textContent // => 'Theme · 2.00 s'
+   */
+  const momentControl = (
+    moment: StudyViewMessage['moments'][number],
+    isRecorded: boolean,
+    isShown: boolean,
+  ): HTMLButtonElement => {
+    const control = document.createElement('button')
+    control.dataset.item = moment.itemId
+    control.dataset.observation = moment.id
+    const momentTime =
+      isRecorded && moment.elapsedMs !== undefined
+        ? seconds(moment.elapsedMs)
+        : new Date(moment.at).toLocaleTimeString()
+    if (moment.pauseName) {
+      const time = document.createElement('span')
+      time.className = 'pause-time'
+      time.textContent = ` · ${momentTime}`
+      control.className = 'pause-moment'
+      control.append(...pauseNameNodes(moment.pauseName), time)
+      // Kind and attribution are in the accessible name as words, never colour alone.
+      control.setAttribute(
+        'aria-label',
+        `${moment.pauseName.text} · ${momentTime}`,
+      )
+    } else control.textContent = `${moment.title} · ${momentTime}`
+    control.setAttribute('aria-current', String(isShown))
+    return control
+  }
+  /** Says how the source-linked flow relates to what ran; called by {@link renderArticleLists}. @example correspondenceLine(message) */
+  const correspondenceLine = (message: StudyViewMessage): string => {
+    if (message.recording)
+      return 'Select an observed moment to seek. Source relationships are not inferred from video frames.'
+    return message.study?.profile === 'repository-browser'
+      ? 'One browser action is declared. Article relationships remain source-derived interpretations.'
+      : 'Source-derived link; execution correspondence has not been observed.'
+  }
+  /** Lists the study's articles and its observed moments; a list drawn again gives the keyboard back to the same item. Called by {@link renderStudy}. @example renderArticleLists(message) */
+  const renderArticleLists = (message: StudyViewMessage): void => {
+    const { model, moments } = message,
+      isRecorded = Boolean(message.recording),
+      shownId = model.observation?.id
+    // Read before the lists are drawn again.
+    const focused = keyboardControl(),
+      list = focused && itemListOf(focused)
     replace(
       'flow',
       model.progressByItem.map((value) => [value.id, value.title]),
-      () =>
-        model.progressByItem.map((value) => {
-          const link = document.createElement('button')
-          link.className = 'link'
-          link.dataset.item = value.id
-          link.textContent = value.title
-          return link
-        }),
+      () => model.progressByItem.map(articleLink),
     )
-    text(
-      'correspondence',
-      recording
-        ? 'Select an observed moment to seek. Source relationships are not inferred from video frames.'
-        : message.study?.profile === 'repository-browser'
-          ? 'One browser action is declared. Article relationships remain source-derived interpretations.'
-          : 'Source-derived link; execution correspondence has not been observed.',
+    text('correspondence', correspondenceLine(message))
+    replace('moments', [moments, shownId, isRecorded], () =>
+      moments.map((moment) =>
+        momentControl(moment, isRecorded, moment.id === shownId),
+      ),
     )
-    replace(
-      'moments',
-      [message.moments, model.observation?.id, Boolean(recording)],
-      () =>
-        message.moments.map((moment) => {
-          const control = document.createElement('button')
-          control.dataset.item = moment.itemId
-          control.dataset.observation = moment.id
-          const momentTime = `${recording && moment.elapsedMs !== undefined ? seconds(moment.elapsedMs) : new Date(moment.at).toLocaleTimeString()}`
-          if (moment.pauseName) {
-            control.className = 'pause-moment'
-            control.append(...pauseNameNodes(moment.pauseName))
-            const time = document.createElement('span')
-            time.className = 'pause-time'
-            time.textContent = ` · ${momentTime}`
-            control.append(time)
-            // Kind and attribution are in the accessible name as words, never colour alone.
-            control.setAttribute(
-              'aria-label',
-              `${moment.pauseName.text} · ${momentTime}`,
-            )
-          } else control.textContent = `${moment.title} · ${momentTime}`
-          control.setAttribute(
-            'aria-current',
-            String(moment.id === model.observation?.id),
-          )
-          return control
-        }),
-    )
-    if (!message.moments.length) text('moments', 'No observed moments yet.')
+    if (!moments.length) text('moments', 'No observed moments yet.')
     // The same item's control of a list that was rendered again takes the focus its old control held.
-    if (
-      focusedListControl &&
-      focusedItem &&
-      (focusedRegion === 'flow' || focusedRegion === 'moments')
-    )
-      moveFocusOf(focusedListControl, () =>
-        element(focusedRegion).querySelector<HTMLButtonElement>(
-          `[data-item="${focusedItem}"]`,
+    if (focused && list)
+      moveFocusOf(focused, () =>
+        element(list).querySelector<HTMLButtonElement>(
+          `[data-item="${focused.dataset.item}"]`,
         ),
       )
-    const studies = element('studies')
-    if (studies instanceof HTMLSelectElement) {
-      const previous = selectedOptionTarget(studies)
-      replace('studies', message.studies, () => {
-        if (!message.studies.length) {
-          const placeholder = document.createElement('option')
-          placeholder.value = ''
-          placeholder.textContent = 'No saved study yet'
-          return [placeholder]
-        }
-        // With studies listed and none chosen (after a removal) the list reads this prompt instead of a blank; it cannot be picked and is left out of the open list.
-        const prompt = document.createElement('option')
-        prompt.value = ''
-        prompt.textContent = 'Choose a saved study'
-        prompt.disabled = true
-        prompt.hidden = true
-        return [
-          prompt,
-          ...message.studies.map((study) => {
-            const option = document.createElement('option')
-            option.value = study.id
-            option.dataset.studyProfile = study.profile ?? ''
-            option.dataset.studyFormat = study.format
-            option.textContent = studyLabel(
-              study,
-              studyKindLabel(study, message.profiles),
-            )
-            return option
-          }),
-        ]
-      })
-      // An entry that cannot be opened stays chosen until the learner chooses another or it leaves the list.
-      if (
-        unopenableChoice &&
-        !message.studies.some((study) =>
-          entryMatchesChoiceTarget(study, unopenableChoice!),
+  }
+  /** Builds the options of the Saved studies list, led by a prompt that cannot be chosen; called by {@link renderSavedStudies}. @example savedStudyOptions(message)[0]?.textContent // => 'Choose a saved study' */
+  const savedStudyOptions = (
+    message: StudyViewMessage,
+  ): HTMLOptionElement[] => {
+    // With studies listed and none chosen (after a removal) the list reads this prompt instead of a blank; it cannot be picked and is left out of the open list.
+    const isEmpty = message.studies.length === 0,
+      prompt = document.createElement('option')
+    prompt.value = ''
+    prompt.textContent = isEmpty ? 'No saved study yet' : 'Choose a saved study'
+    prompt.disabled = !isEmpty
+    prompt.hidden = !isEmpty
+    return [
+      prompt,
+      ...message.studies.map((study) => {
+        const option = document.createElement('option')
+        option.value = study.id
+        option.dataset.studyProfile = study.profile ?? ''
+        option.dataset.studyFormat = study.format
+        option.textContent = studyLabel(
+          study,
+          studyKindLabel(study, message.profiles),
         )
-      )
-        unopenableChoice = undefined
-      followOpeningChoice(message)
-      showChosenEntry(message, previous)
-      renderTestReplay(message, Boolean(recording))
-    }
-    for (const link of Array.from(
-      document.querySelectorAll<HTMLButtonElement>('.link[data-action]'),
-    ))
-      link.classList.toggle('visited', visited.has(link.dataset.action ?? ''))
+        return option
+      }),
+    ]
+  }
+  /** Lists the saved studies and keeps the entry this pane chose; called by {@link renderStudy}. @example renderSavedStudies(message) */
+  const renderSavedStudies = (message: StudyViewMessage): void => {
+    const studies = element('studies')
+    if (!(studies instanceof HTMLSelectElement)) return
+    const previous = selectedOptionTarget(studies)
+    replace('studies', message.studies, () => savedStudyOptions(message))
+    // An entry that cannot be opened stays chosen until the learner chooses another or it leaves the list.
+    unopenableChoice = listedTargetOrNone(message, unopenableChoice)
+    followOpeningChoice(message)
+    showChosenEntry(message, previous)
+  }
+  /** Shows the page's content in place of the loading line; called by {@link renderStudy} once every part is drawn. @example showContent() */
+  const showContent = (): void => {
     // A replacement must not expose placeholder facts or actions before its complete host snapshot.
     element('study-content').inert = false
     element('study-content').hidden = false
     element('bootstrap-status').hidden = true
+  }
+  /** Says whether a narrow Live reader follows a pause it has not brought into view yet; read by {@link revealFollowedPause}. @example isNewFollowedPause(message) // => false once the pause was revealed */
+  const isNewFollowedPause = (message: StudyViewMessage): boolean => {
+    const { observation, selection } = message.model
+    return (
+      contentTabOf(message) === 'live' &&
+      !isReplaySummary(message) &&
+      selection.follow &&
+      observation !== undefined &&
+      observation.id !== revealedFollowedObservationId &&
+      window.innerWidth <= options.compactReaderMaxWidthPx
+    )
+  }
+  /** Brings a newly followed pause's interpretation and facts into view, so the learner does not scroll past the run controls; once for each pause, by {@link renderStudy}. @example revealFollowedPause(message) */
+  const revealFollowedPause = (message: StudyViewMessage): void => {
+    if (message.loading || !isNewFollowedPause(message)) return
+    element('live-content').scrollIntoView({
+      block: 'start',
+      inline: 'nearest',
+      behavior: 'instant',
+    })
+    revealedFollowedObservationId = message.model.observation?.id
+  }
+  /** Tells the host which state the page shows now, which its captures and presentations wait for; the last thing {@link renderStudy} does. @example reportRendered(message) */
+  const reportRendered = (message: StudyViewMessage): void => {
+    const { model, presentation: shown, recording } = message
+    api.postMessage({
+      type: 'rendered',
+      revision: message.revision,
+      itemId: model.selection.itemId,
+      snapshotUri: model.observation?.snapshotUri,
+      ...(recording
+        ? { presentationRevision: recording.presentationRevision }
+        : {}),
+      ...(shown
+        ? {
+            presentationControlRevision: shown.presentationControlRevision,
+            presentationMode: shown.mode,
+          }
+        : {}),
+    })
+  }
+  /**
+   * Draws a Study message, the host's whole state of the page; called by {@link followHostMessage}.
+   * The parts are drawn from the top of the page down and each reads the message alone. What measures, scrolls or focuses comes once the content is shown, and the host is told last.
+   * @param message - The Study message, which becomes the page's current one.
+   * @example renderStudy(message) // posts { type: 'rendered', revision: 4, … } when the page shows it
+   */
+  const renderStudy = (message: StudyViewMessage): void => {
+    // A pose belongs to the change of presentation it was captured for.
+    if (
+      poseTransaction &&
+      !isAskedPresentation(message.presentation, poseTransaction.request)
+    )
+      poseTransaction = undefined
+    const isSameOpen =
+      openedReplayOf(message) !== undefined &&
+      openedReplayOf(message) === openedReplayOf(current)
+    // Read before anything of the page changes: another page or another open starts at its own place.
+    const places = isSameOpen ? readingPlace() : undefined
+    if (isSameOpen) holdView(window.scrollY)
+    current = message
+    forgetSoughtOperationOfOtherReplay(message)
+    useReplayWords(message)
+    markPageKind(message)
+    placePartsForReplay(isReplaySummary(message))
+    followReplayOpen(message)
+    foldPaneControlsForTab(contentTabOf(message), isReplaySummary(message))
+    renderPresentation(message)
+    renderPaneControls(message)
+    renderTransport(message)
+    renderReaderHeading(message)
+    renderProfileDescription(message)
+    renderLiveStrip(message)
+    renderStudyState(message)
+    renderEvidence(message)
+    renderErrors(message)
+    renderPauseControls(message)
+    renderStopControl(message)
+    renderConfiguredAction(message)
+    renderLoadingLine(message)
+    showContentTab(contentTabOf(message))
+    renderObservation(message)
+    renderSourceState(message)
+    renderUnderstanding(message)
+    hideArticleWithoutStudy(message.model.noStudySelected)
+    renderInterpretations(message)
+    renderBrowserLearning(message)
+    renderArticleLists(message)
+    renderSavedStudies(message)
+    renderTestReplay(message, Boolean(message.recording))
+    leadWithFailure(message)
+    placeRemovalOutcome()
+    markVisitedLinks()
+    showContent()
     // Placed once the content is shown: the row a page's first message drew on was hidden and had no width.
     fitOperationRowToWidth()
     // Every control is in its state for this message now; a pane without the focus (the learner is in Run and Debug) waits for its next focus event.
@@ -6017,33 +7145,43 @@ function studyClient(
     collapseShowMoreOnOpen(message)
     // Measured once the content is shown: a hidden page has no lines to count.
     offerShowMore()
-    // A newly followed pause should reveal its interpretation and facts without requiring a learner scroll past run controls.
-    if (shouldRevealFollowedPause && !message.loading) {
-      element('live-content').scrollIntoView({
-        block: 'start',
-        inline: 'nearest',
-        behavior: 'instant',
-      })
-      revealedFollowedObservationId = model.observation?.id
-    }
+    fitToWidth()
+    tellAskedStep()
+    keepReadingPlace(places)
+    revealFollowedPause(message)
     revealNodeHistoryOnOpen(message)
-    api.postMessage({
-      type: 'rendered',
-      revision: message.revision,
-      itemId: model.selection.itemId,
-      snapshotUri: model.observation?.snapshotUri,
-      ...(recording
-        ? { presentationRevision: recording.presentationRevision }
-        : {}),
-      ...(message.presentation
-        ? {
-            presentationControlRevision:
-              message.presentation.presentationControlRevision,
-            presentationMode: message.presentation.mode,
-          }
-        : {}),
-    })
-  })
+    reportRendered(message)
+  }
+  /** Gives each kind of message the host posts to the part of the page that takes it; a message of any other kind is not for this page. Called by the page's message listener. @example followHostMessage({ type: 'open-request-settled', openRequest: 3 }) */
+  const followHostMessage = (
+    message:
+      | StudyViewMessage
+      | PresentationPoseCapture
+      | PresentationPoseRestore
+      | OpenRequestSettled
+      | StudyFilesCopied
+      | undefined,
+  ): void => {
+    switch (message?.type) {
+      case 'open-request-settled':
+        settleOpenRequest(message)
+        return
+      case 'study-files-copied':
+        showStudyFilesCopied(message)
+        return
+      case 'capture-presentation-pose':
+        capturePose(message)
+        return
+      case 'restore-presentation-pose':
+        restorePose(message)
+        return
+      case 'study':
+        renderStudy(message)
+    }
+  }
+  // Listeners of one event run in the order they were added: this one reads the focus before the message changes the page.
+  window.addEventListener('message', readFocusHolder)
+  window.addEventListener('message', (event) => followHostMessage(event.data))
   // Added after the listener that handles the message, so every part of the page is in its state for the message.
   window.addEventListener('message', settleFocus)
   /** Tells the host whether this document holds the keyboard focus, which the host cannot ask a webview view; called at the window's focus and blur events and once at load. The host reads the Learning summary's last report when that view is hidden. @example reportFocus(true) */

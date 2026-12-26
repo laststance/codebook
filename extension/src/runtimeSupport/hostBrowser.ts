@@ -288,62 +288,7 @@ export class HostBrowser {
       internalConsoleOptions: 'neverOpen',
     }
     if (this.host.browserBackend === 'managed') {
-      if (!this.host.chrome)
-        throw new Error('Managed Chrome installation is missing')
-      const runtimeExecutable =
-        this.scenario === 'missing-browser'
-          ? '/codebook-missing-chrome'
-          : this.host.chrome.binary
-      // js-debug opens a modal for missing executables; reject before an interactive launch is acquired.
-      await access(runtimeExecutable, filesystemConstants.X_OK).catch(
-        (error) => {
-          throw new Error(
-            `Managed Chrome executable unavailable: ${String(error)}`,
-          )
-        },
-      )
-      signal.throwIfAborted()
-      const owner = await currentStorageOwner()
-      // A launch cancelled while its owner was read removes nothing and creates nothing.
-      signal.throwIfAborted()
-      if (this.closing) throw new Error('Owned browser is closing')
-      this.startAbandonedProfileSweep(owner)
-      await this.makeManagedProfile(owner)
-      signal.throwIfAborted()
-      const { BrowserViewport } = await import('./browserViewport.js')
-      signal.throwIfAborted()
-      // Keep the raw preparation tracked after request cancellation so a late native viewport cannot escape cleanup.
-      const preparingViewport = this.trackAcquisition(
-        Promise.resolve()
-          .then(() => {
-            signal.throwIfAborted()
-            if (this.closing) throw new Error('Owned browser is closing')
-            return this.createViewport
-              ? this.createViewport(
-                  this.runId,
-                  this.record,
-                  this.fail,
-                  this.scenario,
-                  signal,
-                )
-              : new BrowserViewport(
-                  this.runId,
-                  this.record,
-                  this.fail,
-                  this.scenario,
-                )
-          })
-          .then((viewport) => {
-            this.viewport = viewport
-            // The accepting request can be gone while the native resource still finishes creating.
-            if (this.closing || signal.aborted) this.closeViewport()
-          }),
-      )
-      await awaitResponse(
-        preparingViewport,
-        'owned App viewport preparation',
-        signal,
-      )
+      const runtimeExecutable = await this.prepareManagedChrome(signal)
       signal.throwIfAborted()
       if (this.closing) throw new Error('Owned browser is closing')
       // The fresh listing and the removal of stale Chrome locks come right before the launch, after the viewport and the dev server took their time.
@@ -359,125 +304,7 @@ export class HostBrowser {
         browserLaunchLocation: 'workspace',
       }
     } else if (this.host.id === 'cursor') {
-      const commands = await awaitResponse(
-        vscode.commands.getCommands(true),
-        'Cursor browser capabilities',
-        signal,
-      )
-      const required = ['newTab', 'selectTab', 'closeTab', 'listTabs'].map(
-        (operation) => `cursor.browserView.${operation}`,
-      )
-      if (this.scenario === 'missing-capability') {
-        required.push('codebook.deliberately-missing-browser')
-        this.record('fault.capability-missing')
-      }
-      for (const command of required)
-        if (!commands.includes(command))
-          throw new Error(`Missing Cursor browser capability: ${command}`)
-      if (this.scenario === 'missing-endpoint')
-        this.record('fault.endpoint-missing')
-      if (!this.host.endpointPath || this.scenario === 'missing-endpoint')
-        throw new Error('Cursor debugging endpoint descriptor is missing')
-      const endpoint: unknown = JSON.parse(
-        await readFile(this.host.endpointPath, 'utf8'),
-      )
-      if (
-        !endpoint ||
-        typeof endpoint !== 'object' ||
-        !('port' in endpoint) ||
-        typeof endpoint.port !== 'number' ||
-        !Number.isInteger(endpoint.port) ||
-        endpoint.port <= 0
-      )
-        throw new Error('Invalid Cursor debugging endpoint descriptor')
-      const origin = `http://127.0.0.1:${endpoint.port}`
-      signal.throwIfAborted()
-      await awaitResponse(this.createCursorTab(), 'Cursor browser creation')
-      signal.throwIfAborted()
-      if (this.scenario === 'cancel-browser') {
-        this.record('fault.browser-acquisition-held')
-        await delay(INTERFERENCE_DELAY_MS, undefined, { signal })
-      }
-      if (this.scenario === 'ambiguous-target') {
-        const duplicate = await awaitResponse(
-          this.createCursorTab(),
-          'duplicate owned browser creation',
-        )
-        // The native tab command returns before Chromium finishes navigation; observe the actual duplicate targets.
-        await waitUntil(
-          async () => {
-            const response = await fetch(`${origin}/json/list`, {
-              signal: AbortSignal.any([
-                signal,
-                AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-              ]),
-            })
-            const targets: unknown = await response.json()
-            try {
-              selectPageTarget(targets, this.url)
-              return false
-            } catch (error) {
-              if (
-                String(error).includes('Ambiguous application browser targets')
-              ) {
-                this.record('fault.duplicate-targets-observed', targets)
-                return true
-              }
-              throw error
-            }
-          },
-          'duplicate page navigation',
-          ACTIVE_TIMEOUT_MS,
-          signal,
-        )
-        this.record('fault.duplicate-target-created', { browserId: duplicate })
-      }
-      let previousTargets = ''
-      const target = await waitUntil(
-        async () => {
-          const response = await fetch(`${origin}/json/list`, {
-            signal: AbortSignal.any([
-              signal,
-              AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-            ]),
-          })
-          if (!response.ok)
-            throw new Error(
-              `Cursor debugging endpoint returned ${response.status}`,
-            )
-          const targets: unknown = await response.json()
-          const serialized = JSON.stringify(targets)
-          if (serialized !== previousTargets) {
-            this.record('browser.targets-observed', targets)
-            previousTargets = serialized
-          }
-          return selectPageTarget(targets, this.url)
-        },
-        'unique Cursor page target',
-        ACTIVE_TIMEOUT_MS,
-        signal,
-      )
-      this.record('browser.target-discovered', target)
-      const versionResponse = await fetch(`${origin}/json/version`, {
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-        ]),
-      })
-      const version: { webSocketDebuggerUrl?: string } =
-        await versionResponse.json()
-      if (
-        !version.webSocketDebuggerUrl ||
-        new URL(version.webSocketDebuggerUrl).host !==
-          `127.0.0.1:${endpoint.port}`
-      )
-        throw new Error('Cursor upstream debugging endpoint changed')
-      this.bridge = new CursorCdpBridge(
-        version.webSocketDebuggerUrl,
-        target.id,
-        this.record,
-      )
-      const bridgePort = await this.bridge.listen()
+      const bridgePort = await this.bridgeCursorPage(signal)
       debugConfiguration = {
         ...debugConfiguration,
         type: 'pwa-chrome',
@@ -489,6 +316,28 @@ export class HostBrowser {
       }
     }
     signal.throwIfAborted()
+    await this.startOwnedDebugger(debugConfiguration, signal)
+    if (
+      (this.host.id === 'vscode' || this.host.browserBackend === 'managed') &&
+      this.scenario === 'cancel-browser'
+    ) {
+      await this.reveal(signal)
+      this.record('fault.browser-acquisition-held')
+      await delay(INTERFERENCE_DELAY_MS, undefined, { signal })
+    }
+  }
+
+  /**
+   * Starts the debugger session of a prepared browser and waits until the editor accepted it; called last by {@link launch}.
+   * @param debugConfiguration - The complete configuration of the selected host route.
+   * @param signal - The run's cancellation; a launch that was issued is still drained ({@link drainAcquisitions}).
+   * @throws When the editor refused the session.
+   * @example await this.startOwnedDebugger({ name: 'codebook run', type: 'pwa-chrome', request: 'attach', port: 9222 }, signal)
+   */
+  private async startOwnedDebugger(
+    debugConfiguration: vscode.DebugConfiguration,
+    signal: AbortSignal,
+  ): Promise<void> {
     // Owned fixed builds never require saving unrelated learner documents before launch.
     const launching = this.trackAcquisition(
       vscode.debug.startDebugging(
@@ -519,18 +368,238 @@ export class HostBrowser {
       host: this.host.id,
       type: debugConfiguration.type,
     })
-    if (
-      (this.host.id === 'vscode' || this.host.browserBackend === 'managed') &&
-      this.scenario === 'cancel-browser'
-    ) {
-      await this.reveal(signal)
-      this.record('fault.browser-acquisition-held')
-      await delay(INTERFERENCE_DELAY_MS, undefined, { signal })
-    }
   }
 
   /**
-   * Starts the removal of the profile folders a killed editor left ({@link removeAbandonedProfiles}) beside a managed run's start, which does not wait for it; called by {@link launch} once its owner is read and its signal is still not aborted.
+   * Prepares everything a managed Chrome needs before its debugger starts: checks the executable, starts the sweep of abandoned profile folders, makes this run's own folder and the App viewport; called by {@link launch}.
+   * @param signal - The run's cancellation.
+   * @returns The Chrome executable to launch.
+   * @throws When Chrome is missing or cannot be run, or the browser is closing.
+   * @example await this.prepareManagedChrome(signal) // => '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+   */
+  private async prepareManagedChrome(signal: AbortSignal): Promise<string> {
+    if (!this.host.chrome)
+      throw new Error('Managed Chrome installation is missing')
+    const runtimeExecutable =
+      this.scenario === 'missing-browser'
+        ? '/codebook-missing-chrome'
+        : this.host.chrome.binary
+    // js-debug opens a modal for missing executables; reject before an interactive launch is acquired.
+    await access(runtimeExecutable, filesystemConstants.X_OK).catch((error) => {
+      throw new Error(`Managed Chrome executable unavailable: ${String(error)}`)
+    })
+    signal.throwIfAborted()
+    const owner = await currentStorageOwner()
+    // A launch cancelled while its owner was read removes nothing and creates nothing.
+    signal.throwIfAborted()
+    if (this.closing) throw new Error('Owned browser is closing')
+    this.startAbandonedProfileSweep(owner)
+    await this.makeManagedProfile(owner)
+    signal.throwIfAborted()
+    await this.prepareViewport(signal)
+    return runtimeExecutable
+  }
+
+  /**
+   * Makes the App viewport a managed browser is shown in and adopts it; called by {@link prepareManagedChrome} once the profile folder is made.
+   * @param signal - The run's cancellation: a viewport that finishes after it is closed at once.
+   * @example await this.prepareViewport(signal)
+   */
+  private async prepareViewport(signal: AbortSignal): Promise<void> {
+    const { BrowserViewport } = await import('./browserViewport.js')
+    signal.throwIfAborted()
+    // Keep the raw preparation tracked after request cancellation so a late native viewport cannot escape cleanup.
+    const preparingViewport = this.trackAcquisition(
+      Promise.resolve()
+        .then(() => {
+          signal.throwIfAborted()
+          if (this.closing) throw new Error('Owned browser is closing')
+          return this.createViewport
+            ? this.createViewport(
+                this.runId,
+                this.record,
+                this.fail,
+                this.scenario,
+                signal,
+              )
+            : new BrowserViewport(
+                this.runId,
+                this.record,
+                this.fail,
+                this.scenario,
+              )
+        })
+        .then((viewport) => {
+          this.viewport = viewport
+          // The accepting request can be gone while the native resource still finishes creating.
+          if (this.closing || signal.aborted) this.closeViewport()
+        }),
+    )
+    await awaitResponse(
+      preparingViewport,
+      'owned App viewport preparation',
+      signal,
+    )
+  }
+
+  /**
+   * Opens the app in a Cursor browser tab of this run and puts the bridge between that one target and the debugger; called by {@link launch} for Cursor's own browser.
+   * @param signal - The run's cancellation.
+   * @returns The bridge's port, which the debugger attaches to.
+   * @throws When Cursor lacks a browser command or its debugging endpoint, or no single target shows the app.
+   * @example await this.bridgeCursorPage(signal) // => 50312
+   */
+  private async bridgeCursorPage(signal: AbortSignal): Promise<number> {
+    await this.requireCursorCommands(signal)
+    const origin = `http://127.0.0.1:${await this.readCursorEndpointPort()}`
+    signal.throwIfAborted()
+    await awaitResponse(this.createCursorTab(), 'Cursor browser creation')
+    signal.throwIfAborted()
+    if (this.scenario === 'cancel-browser') {
+      this.record('fault.browser-acquisition-held')
+      await delay(INTERFERENCE_DELAY_MS, undefined, { signal })
+    }
+    if (this.scenario === 'ambiguous-target')
+      await this.duplicateCursorTarget(origin, signal)
+    const target = await this.uniqueCursorTarget(origin, signal)
+    this.record('browser.target-discovered', target)
+    this.bridge = new CursorCdpBridge(
+      await this.readCursorDebuggerUrl(origin, signal),
+      target.id,
+      this.record,
+    )
+    return this.bridge.listen()
+  }
+
+  /** Requires every browser command of Cursor this browser uses, before a tab is opened; called by {@link bridgeCursorPage}. @throws The first missing command's name. @example await this.requireCursorCommands(signal) */
+  private async requireCursorCommands(signal: AbortSignal): Promise<void> {
+    const commands = await awaitResponse(
+      vscode.commands.getCommands(true),
+      'Cursor browser capabilities',
+      signal,
+    )
+    const required = ['newTab', 'selectTab', 'closeTab', 'listTabs'].map(
+      (operation) => `cursor.browserView.${operation}`,
+    )
+    if (this.scenario === 'missing-capability') {
+      required.push('codebook.deliberately-missing-browser')
+      this.record('fault.capability-missing')
+    }
+    for (const command of required)
+      if (!commands.includes(command))
+        throw new Error(`Missing Cursor browser capability: ${command}`)
+  }
+
+  /** Reads the port of Cursor's debugging endpoint from the descriptor the host configuration names; called by {@link bridgeCursorPage}. @throws When there is no descriptor or it names no port. @example await this.readCursorEndpointPort() // => 9222 */
+  private async readCursorEndpointPort(): Promise<number> {
+    if (this.scenario === 'missing-endpoint')
+      this.record('fault.endpoint-missing')
+    if (!this.host.endpointPath || this.scenario === 'missing-endpoint')
+      throw new Error('Cursor debugging endpoint descriptor is missing')
+    const endpoint: unknown = JSON.parse(
+      await readFile(this.host.endpointPath, 'utf8'),
+    )
+    if (
+      !endpoint ||
+      typeof endpoint !== 'object' ||
+      !('port' in endpoint) ||
+      typeof endpoint.port !== 'number' ||
+      !Number.isInteger(endpoint.port) ||
+      endpoint.port <= 0
+    )
+      throw new Error('Invalid Cursor debugging endpoint descriptor')
+    return endpoint.port
+  }
+
+  /** Asks Cursor's debugging endpoint for its targets or its version, each request bounded. @example await this.askCursorEndpoint(origin, 'version', signal) */
+  private askCursorEndpoint(
+    origin: string,
+    question: 'list' | 'version',
+    signal: AbortSignal,
+  ): Promise<Response> {
+    return fetch(`${origin}/json/${question}`, {
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
+      ]),
+    })
+  }
+
+  /**
+   * Opens the app in a second tab, for the `ambiguous-target` scenario: the search for the one target must then refuse. Called by {@link bridgeCursorPage}.
+   * The native tab command returns before Chromium finishes navigation, so the actual duplicate targets are observed first.
+   * @example await this.duplicateCursorTarget(origin, signal)
+   */
+  private async duplicateCursorTarget(
+    origin: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const duplicate = await awaitResponse(
+      this.createCursorTab(),
+      'duplicate owned browser creation',
+    )
+    await waitUntil(
+      async () => {
+        const response = await this.askCursorEndpoint(origin, 'list', signal)
+        const targets: unknown = await response.json()
+        try {
+          selectPageTarget(targets, this.url)
+          return false
+        } catch (error) {
+          if (!String(error).includes('Ambiguous application browser targets'))
+            throw error
+          this.record('fault.duplicate-targets-observed', targets)
+          return true
+        }
+      },
+      'duplicate page navigation',
+      ACTIVE_TIMEOUT_MS,
+      signal,
+    )
+    this.record('fault.duplicate-target-created', { browserId: duplicate })
+  }
+
+  /** Waits until exactly one target of Cursor's browser shows the app, and journals each change of the target list; called by {@link bridgeCursorPage}. @throws When several targets show it, the endpoint refuses, or none shows it in time. @example (await this.uniqueCursorTarget(origin, signal)).id */
+  private uniqueCursorTarget(origin: string, signal: AbortSignal) {
+    let previousTargets = ''
+    return waitUntil(
+      async () => {
+        const response = await this.askCursorEndpoint(origin, 'list', signal)
+        if (!response.ok)
+          throw new Error(
+            `Cursor debugging endpoint returned ${response.status}`,
+          )
+        const targets: unknown = await response.json()
+        const serialized = JSON.stringify(targets)
+        if (serialized !== previousTargets) {
+          this.record('browser.targets-observed', targets)
+          previousTargets = serialized
+        }
+        return selectPageTarget(targets, this.url)
+      },
+      'unique Cursor page target',
+      ACTIVE_TIMEOUT_MS,
+      signal,
+    )
+  }
+
+  /** Reads the browser-level debugger address of Cursor's endpoint, which must still be the endpoint the tab was found at; called by {@link bridgeCursorPage}. @throws When the endpoint names no address or another host. @example await this.readCursorDebuggerUrl('http://127.0.0.1:9222', signal) // => 'ws://127.0.0.1:9222/devtools/browser/3f9a' */
+  private async readCursorDebuggerUrl(
+    origin: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const response = await this.askCursorEndpoint(origin, 'version', signal)
+    const version: { webSocketDebuggerUrl?: string } = await response.json()
+    if (
+      !version.webSocketDebuggerUrl ||
+      `http://${new URL(version.webSocketDebuggerUrl).host}` !== origin
+    )
+      throw new Error('Cursor upstream debugging endpoint changed')
+    return version.webSocketDebuggerUrl
+  }
+
+  /**
+   * Starts the removal of the profile folders a killed editor left ({@link removeAbandonedProfiles}) beside a managed run's start, which does not wait for it; called by {@link prepareManagedChrome} once its owner is read and its signal is still not aborted.
    * This run's own folder is never removed by the sweep, because its marker names this running process. The sweep never fails the launch, and {@link close} waits for it at most {@link ABANDONED_PROFILE_SWEEP_CLOSE_WAIT_MS} ({@link awaitSweepWithinBound}) before it removes this run's own folder.
    * A browser that is closing starts none: its close may already have passed the step that waits for a sweep, and a sweep started after it would outlive the run. A browser starts at most one sweep, and a launch whose root has a sweep running, one that outlived an earlier run's close, joins it instead of starting another ({@link sweepOfRoot}).
    * @param owner - The machine, the boot and the start of this process, by which a folder's marker is judged.
@@ -841,36 +910,54 @@ export class HostBrowser {
       await this.viewport.reveal(signal)
       return
     }
-    if (this.host.id === 'cursor') {
-      const browserId = [...this.cursorIds][0]
-      if (!browserId) throw new Error('Owned Cursor browser is missing')
-      const selected = await awaitResponse(
-        vscode.commands.executeCommand<CursorCommandResult>(
-          'cursor.browserView.selectTab',
-          browserId,
-          this.ownerOptions,
-        ),
-        'owned Cursor browser reveal',
-        signal,
+    if (this.host.id === 'cursor') await this.revealCursorTab(signal)
+    else await this.revealEditorTab(signal)
+  }
+
+  /** Selects this run's tab of Cursor's browser, for {@link reveal}. @throws When this run has no tab, or Cursor cannot select it. @example await this.revealCursorTab(signal) */
+  private async revealCursorTab(signal: AbortSignal): Promise<void> {
+    const browserId = [...this.cursorIds][0]
+    if (!browserId) throw new Error('Owned Cursor browser is missing')
+    await this.selectCursorTab(browserId, signal)
+    this.record('browser.revealed', { browserId })
+  }
+
+  /** Brings one tab of Cursor's browser to the front. @throws With Cursor's own reason when it cannot. @example await this.selectCursorTab(browserId, signal) */
+  private async selectCursorTab(
+    browserId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const selected = await awaitResponse(
+      vscode.commands.executeCommand<CursorCommandResult>(
+        'cursor.browserView.selectTab',
+        browserId,
+        this.ownerOptions,
+      ),
+      'owned Cursor browser reveal',
+      signal,
+    )
+    if (!selected?.success)
+      throw new Error(`Owned Cursor browser disappeared: ${selected?.error}`)
+  }
+
+  /** Finds the tab js-debug opened for this run's browser: the one a former reveal adopted, else the one that carries the run's name. Polled by {@link revealEditorTab}. @example this.findOwnedTab()?.tab.label // => 'codebook 3f9a1b2c' */
+  private findOwnedTab():
+    { group: vscode.TabGroup; tab: vscode.Tab } | undefined {
+    for (const group of vscode.window.tabGroups.all) {
+      const tab = group.tabs.find((candidate) =>
+        this.tab
+          ? candidate === this.tab
+          : candidate.label === `codebook ${this.runId.slice(0, 8)}`,
       )
-      if (!selected?.success)
-        throw new Error(`Owned Cursor browser disappeared: ${selected?.error}`)
-      this.record('browser.revealed', { browserId })
-      return
+      if (tab) return { group, tab }
     }
+    return undefined
+  }
+
+  /** Brings the editor's own browser tab of this run to the front of the first group, for {@link reveal}. @throws When no such tab shows up in time, or it stands in another group. @example await this.revealEditorTab(signal) */
+  private async revealEditorTab(signal: AbortSignal): Promise<void> {
     const browser = await waitUntil(
-      () => {
-        for (const group of vscode.window.tabGroups.all) {
-          const tab = group.tabs.find(
-            (candidate) =>
-              candidate === this.tab ||
-              (!this.tab &&
-                candidate.label === `codebook ${this.runId.slice(0, 8)}`),
-          )
-          if (tab) return { group, tab }
-        }
-        return undefined
-      },
+      () => this.findOwnedTab(),
       'owned browser tab',
       ACTIVE_TIMEOUT_MS,
       signal,
@@ -986,7 +1073,7 @@ export class HostBrowser {
 
   /**
    * Makes this run's own profile folder and marks it as this editor's, journaling it; does nothing for a saved profile, which the setup made and the lease holds, so nothing of it is made, marked or journaled by path here.
-   * Called by {@link launch} once its owner is read.
+   * Called by {@link prepareManagedChrome} once its owner is read.
    * @param owner - This process's owner identity, for the marker.
    * @example await this.makeManagedProfile(owner) // journal: browser.managed-profile
    */

@@ -1,7 +1,7 @@
 import { WIKI_HIDDEN_VALUE_MIN_CHARS } from '../constants'
 
-import { escapeRegExp } from './escapeRegExp'
 import { isSecretName } from './isSecretName'
+import { isWordIn } from './isWordIn'
 import { knownSecretRangesOf } from './knownSecretRangesOf'
 import { rangesByLine, type LineRange } from './rangesByLine'
 import { splitNameIntoWords } from './splitNameIntoWords'
@@ -61,24 +61,17 @@ function saidOf(value: string): string {
   return said.length < WIKI_HIDDEN_VALUE_MIN_CHARS ? value : said
 }
 
-/** Whether a text is only the common word for a secret (`password`, `token`), which names what is hidden and is no value; `myToken` is not. Called by {@link createHiddenTextCheck}. @example isWordForSecrets('Password') // => true */
-const isWordForSecrets = (text: string): boolean =>
+/** Whether a text is only the common word for a secret (`password`, `token`), which names what is hidden and is no value; `myToken` is not. Called by {@link createHiddenTextCheck} and {@link createShownWords}. @example isWordForSecrets('Password') // => true */
+export const isWordForSecrets = (text: string): boolean =>
   PLAIN_WORD.test(text) &&
   splitNameIntoWords(text).length === 1 &&
   isSecretName(text)
-
-/** Whether a text stands somewhere as a word of its own, in the same letters: `pine` does not in `pineapple`. Called by {@link createHiddenTextCheck}, so a hidden value is excused only by itself. @example isWordIn('const pineapple = 1', 'pine') // => false */
-const isWordIn = (text: string, word: string): boolean =>
-  new RegExp(
-    `(?<![\\p{L}\\p{N}_$])${escapeRegExp(word)}(?![\\p{L}\\p{N}_$])`,
-    'u',
-  ).test(text)
 
 /**
  * Makes the search for the hidden line of a source that a text written about it repeats.
  *
  * Why: a figure hides those lines where it shows the source, but its author reads the file itself and can write a value into a sentence, an id or a field's name.
- * How: every text without a blank between two signs of a hidden part counts as a value ({@link valueStartsIn}, {@link wholeValuesIn}), whatever stands around it, unless it is provably none: a plain word of a sentence or a public address ({@link withoutOrdinaryWords}), a text the source also shows as a word of its own, the common word for a secret, or `Bearer`. A harmless part excuses itself alone: `password` may be written, `password=1234` of the same line may not. So a password of several words, or one of plain letters inside a sentence, is not found here; the drawn lines hide it all the same.
+ * How: every text without a blank between two signs of a hidden part counts as a value ({@link valueStartsIn}, {@link wholeValuesIn}), whatever stands around it, unless it is provably none: a plain word of a sentence or a public address ({@link withoutOrdinaryWords}), a text the source also shows as a word of its own, the common word for a secret, or `Bearer`. A harmless part excuses itself alone: `password` may be written, `password=1234` of the same line may not. So a password of several words, or one of plain letters inside a sentence, is not found here; {@link createFigureGate} finds the first, and the drawn lines hide both.
  * Called by {@link readFigureSource} once for a source, before anything of a figure is drawn or refused.
  *
  * @param text - The source's lines joined by line feeds.

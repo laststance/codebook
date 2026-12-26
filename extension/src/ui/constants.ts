@@ -33,28 +33,40 @@ import type { ShortcutHelpEntry } from '../utils/installShortcutHelp'
 import { nodeReplayRecordingRefusal } from '../utils/studyRemovalMessages'
 const STUDY_FOCUS_MARGIN_PX = 4
 const STUDY_COMPACT_READER_MAX_WIDTH_PX = 759
-/** The height a test replay's sequence diagram takes in its Learning summary before its own area scrolls (DS-B), so the moment block starts in the first viewport at the measured summary sizes (VS Code 298 × 885 px, Cursor 440 × 965 px); the whole drawing stays reachable by that area's scroll. */
-const TEST_REPLAY_DIAGRAM_MAX_HEIGHT_PX = 150
+/** The height a sequence diagram takes in the Learning summary before its own area scrolls (DS-B), so the selected step below it stays near; the whole drawing stays reachable by that area's scroll. */
+const SEQUENCE_DIAGRAM_MAX_HEIGHT_PX = 320
 const STUDY_SEQUENCE_LAYOUT = {
-  minWidthPx: 320,
-  columnWidthPx: 160,
-  topPaddingPx: 72,
-  rowHeightPx: 64,
-  nameYpx: 24,
-  // The width of one character of the diagram's 12 px text by kind and the room a name or label leaves at both sides of its box; a line holds the characters whose widths fit in (box width - padding) (F206, F293); the widths below estimate a diagram that cannot measure its text. A Japanese, Chinese or Korean glyph and a full-width form is about one em wide, an upper-case Latin letter wider than a lower-case one.
+  /** How the width of the pane is shared among the participants ({@link sequenceColumns}): four fit a pane of 230 px, whose diagram has about 190 px beside the pane's edges and scroll bars. */
+  columns: {
+    fittedParticipants: 4,
+    minColumnPx: 44,
+    scrolledColumnPx: 96,
+    scrolledShare: 0.44,
+  },
+  /** The width a diagram is drawn for while its page is not shown yet and has none. */
+  unmeasuredWidthPx: 320,
+  /** The least room a name asks for, so that a loop beside its lifeline can be seen. */
+  minNamePx: 40,
+  /** The room between two names, and beside a label. */
+  columnGapPx: 6,
+  /** A label may be this wide although its arrow is shorter: it crosses a lifeline then, whose dashes stop around the letters. */
+  labelWidthPx: 168,
+  nameYpx: 14,
+  nameGapPx: 6,
+  lineHeightPx: 14,
+  // The room between an arrow and the label below it, with the room between that label and its own arrow.
+  rowGapPx: 18,
+  numberGapPx: 7,
+  bottomGapPx: 10,
+  // The width of one character of the diagram's 12 px text by kind; a line holds the characters whose widths fit (F206, F293); the widths below estimate a diagram that cannot measure its text. A Japanese, Chinese or Korean glyph and a full-width form is about one em wide, an upper-case Latin letter wider than a lower-case one.
   fontSizePx: 12,
   charWidthPx: 6.5,
   wideCharWidthPx: 13,
   upperCharWidthPx: 8.5,
-  columnPaddingPx: 16,
-  nameLineHeightPx: 14,
-  lifelineYpx: 66,
-  firstArrowYpx: 92,
   loopWidthPx: 36,
-  loopHeightPx: 20,
+  loopHeightPx: 16,
   arrowWidthPx: 7,
   arrowHeightPx: 5,
-  numberGapPx: 8,
 }
 /** The shared slider while it shows a browser recording: the page marks it `data-replay-family="test"` during a test replay (DS-C), so each family's shortcut entries name only its own slider. */
 const BROWSER_PLAYHEAD_SELECTOR = '#playhead:not([data-replay-family="test"])'
@@ -269,6 +281,24 @@ export const STUDY_UI_OPTIONS = {
     opened: 'The explanation is open below.',
     region: 'Explanation',
   },
+  /** The disclosure that holds, at the end of a replay's Learning summary, what is not about that replay. */
+  replayMore: 'More',
+  /** The steps of an explanation in a replay's Learning summary: the list of their titles and the line in place of the selected step while there is none. */
+  learningSteps: {
+    all: 'All steps',
+    note: 'Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.',
+    none: 'No step of this explanation stands at this moment.',
+    /** The tooltip of the selected step's link, whose words are the path of the file. */
+    showSource: 'Show the recorded source',
+  },
+  /** The parts of a replay's Learning summary that come and go with each moment; each keeps the height it needed most, up to {@link STUDY_UI_OPTIONS.emptyRoom}. */
+  momentRooms: ['moment-room', 'node-inspect-room'],
+  /** How much of a replay's Learning summary may be kept empty so that nothing moves under the learner: a place whose content changes with the moment keeps at most the height of a step with about ten lines of text, and neither such a place nor the end of the page keeps more than half the pane, so there is always something to read. */
+  emptyRoom: { maxPx: 360, maxOfPane: 0.5 },
+  /** The outcomes of a study that tell of a failure or of missing evidence, which a replay says before its explanation. */
+  failedOutcomes: ['partial', 'not-demonstrated'],
+  /** Where the learner reads: the first text from a quarter down the pane, looked for in steps smaller than a line. */
+  readingLine: { fraction: 0.25, stepPx: 8 },
   /** The states in which this window's run is over, whichever profile it has: the summary of a replay offers no control of such a run ({@link studyHtml}'s live strip). */
   overRunStates: ['completed', 'ended', 'failed', 'stopped'],
   /** A test replay's fixed words (the String catalog); the pane's client code imports nothing, so they arrive here. */
@@ -489,8 +519,15 @@ export const STUDY_UI_OPTIONS = {
     '#previous-event',
     '#next-event',
   ],
-  // Where a lost focus goes in a test replay's Learning summary when no disclosure around the control that left is shown (DS-E): the moment block's step heading, else the summary's title heading, both focusable by script only.
-  summaryFocusFallback: ['#node-history-step-heading', '#title'],
+  // Where a lost focus goes in a replay's Learning summary when no disclosure around the control that left is shown (DS-E): a test replay's step heading, which is focusable by script only, else the list of all steps that stands beside the selected step, else the summary's title heading, else the line at the top of the selected step's place.
+  summaryFocusFallback: [
+    '#node-history-step-heading',
+    '#learning-steps-summary',
+    '#node-learning-steps-summary',
+    '#title',
+    '#learning-step-none',
+    '#node-history-position',
+  ],
 }
 export const STUDY_STYLES = `
 .shortcut-dialog{width:min(640px,90vw);max-height:85vh;overflow:auto;background:var(--vscode-editor-background,#181818);color:var(--vscode-foreground,#ddd);border:1px solid var(--vscode-panel-border,#777);border-radius:8px;padding:20px}.shortcut-dialog::backdrop{background:rgb(0 0 0 / .5)}.shortcut-dialog input{display:block;width:100%;padding:10px;margin:16px 0;background:var(--vscode-input-background,#333);color:var(--vscode-input-foreground,#fff);border:1px solid var(--vscode-input-border,#777)}.shortcut-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--vscode-panel-border,#444)}.shortcut-list section{padding:12px 0;border:0}.shortcut-list h3{font-size:13px;color:var(--vscode-descriptionForeground,#aaa);margin:0 0 8px}kbd{font:inherit;white-space:nowrap;border:1px solid var(--vscode-panel-border,#777);border-radius:4px;padding:2px 6px}.shortcut-tooltip{position:fixed;z-index:10;left:16px;right:16px;bottom:12px;max-height:40vh;overflow:auto;padding:8px 12px;background:var(--vscode-editorHoverWidget-background,#333);color:var(--vscode-editorHoverWidget-foreground,#fff);border:1px solid var(--vscode-editorHoverWidget-border,#777);pointer-events:none}
@@ -508,8 +545,8 @@ export const STUDY_STYLES = `
 .learning-header{margin-bottom:12px}.learning-header p{margin:0}.learning-header h1{margin:4px 0 8px}
 /* During a replay the bottom panel shows the transport alone. The live strip and the recording's save state are left out there by their own emptiness, not by this rule: both are status regions, which stay rendered so that their text, written when the replay is left, changes a region that exists. */
 body.moments-only[data-replay=true] .learning-header,body.moments-only[data-replay=true] #study-library-line,body.moments-only[data-replay=true] #observed-moments,body.moments-only[data-replay=true] #saved-studies,body.moments-only[data-replay=true] [data-action="open-article"],body.moments-only[data-replay=true] [data-action="return-wiki"],body.moments-only[data-replay=true] #evidence-details{display:none}
-/* Application replay owns the bottom transport; unrelated Node controls leave while their empty status regions remain rendered. */
-body.moments-only[data-replay=true] #node-history{padding:0;margin:0;border:0}body.moments-only[data-replay=true] #node-history>:not([role=status]){display:none}
+/* A browser recording has no use for the empty place of a test replay, nor has the bottom panel during any replay: its controls leave while its status regions remain rendered. */
+body #node-history.left-out,.left-out #node-step-place{padding:0;margin:0;border:0}#node-history.left-out>:not([role=status],.step-place,.kept-room),.left-out :is(.step-place,.kept-room)>div>:not([role=status]){display:none}
 body[data-replay=true]{padding-bottom:calc(var(--playback-height,150px) + 20px)}
 body[data-replay=true] #recording-transport{position:fixed;z-index:3;bottom:0;left:0;right:0;margin:0;padding:10px 16px;border-top:1px solid var(--vscode-panel-border,#444);background:var(--vscode-editor-background,#181818);max-height:60vh;overflow:auto}
 /* While the recovery details are open the summary above keeps at least 60% of the pane; the closed footer may grow to 60vh, so the values hint never makes it scroll. The bottom panel's transport is not bounded. */
@@ -525,7 +562,10 @@ body.moments-only #recording-transport{display:flex;flex-wrap:wrap;align-items:c
 .live-strip:has(>#runtime:empty),#recording-transport:has(#recording-status:empty){padding:0;border:0}.live-strip:has(>#runtime:empty)>:not(#runtime),#recording-transport:has(#recording-status:empty)>:not(.playback-status-row,[role=status]),#recording-transport:has(#recording-status:empty) #playback-options,#recording-transport:has(#recording-status:empty) #show-learning-summary{display:none}.playback-status-row>#recording-status:empty{margin:0}
 
 #saved-studies select{width:100%}#delete-study-row,#study-unopenable,#study-newer,#study-repairable,#delete-study-reason,#delete-study-status,#study-files,#removed-replays{margin:8px 0 0}#delete-study-reason:empty{display:none}#delete-study-status:empty{margin:0}#study-files-list,#removed-replays-list{margin:0 0 8px;padding-left:20px}#study-files-note{margin:0 0 8px}#copy-study-files-status{margin:8px 0 0}#copy-study-files-status:empty{margin:0}
-#learning-summary,.sequence-steps p{white-space:pre-wrap}.sequence-diagram{overflow:auto;max-height:420px;border:1px solid var(--vscode-panel-border,#444);padding:8px}.sequence-diagram svg{display:block;max-width:none;font-size:12px}.sequence-diagram text{fill:var(--vscode-foreground,#ddd)}.sequence-lifeline{stroke:var(--vscode-descriptionForeground,#aaa);stroke-dasharray:4 4}.sequence-arrow{fill:none;stroke:var(--vscode-textLink-foreground,#4daafc);stroke-width:2}.sequence-arrow.source-derived{stroke-dasharray:6 4}.sequence-arrow.unknown{stroke-dasharray:2 5;stroke:var(--vscode-descriptionForeground,#aaa)}.sequence-steps{padding-left:24px}.sequence-steps li{padding:10px 0}.sequence-steps p{margin:6px 0}.sequence-steps [aria-current=true]{font-weight:bold}
+#learning-summary,.step-text{white-space:pre-wrap}.sequence-diagram{overflow:auto;max-height:${SEQUENCE_DIAGRAM_MAX_HEIGHT_PX}px;margin:16px 0}.sequence-diagram svg{display:block;max-width:none;font-size:${STUDY_SEQUENCE_LAYOUT.fontSizePx}px}/* A label can cross a lifeline: the page's colour around its letters keeps it readable there. */.sequence-diagram text{fill:var(--vscode-foreground,#ddd);paint-order:stroke;stroke:var(--vscode-editor-background,#181818);stroke-width:4px;stroke-linejoin:round}.sequence-lifeline{stroke:var(--vscode-descriptionForeground,#aaa);stroke-dasharray:4 4}.sequence-arrow{fill:none;stroke:var(--vscode-textLink-foreground,#4daafc);stroke-width:2}.sequence-arrow.source-derived{stroke-dasharray:6 4}.sequence-arrow.unknown{stroke-dasharray:2 5;stroke:var(--vscode-descriptionForeground,#aaa)}
+/* The selected step and the titles of all steps, in either family's summary. The evidence word is outlined as its arrow is drawn: whole, dashed or dotted. The selected title is marked by a bar and an underline, not by colour alone, and by nothing that changes its width: a title that wrapped anew would move the ones below it. */
+.step-heading{font-size:16px;line-height:1.3;margin:8px 0 4px}.step-text{margin:4px 0}.step-evidence{display:inline-block;padding:0 5px;border:1px solid var(--vscode-descriptionForeground,#aaa);border-radius:3px;color:var(--vscode-descriptionForeground,#aaa);font-size:11px;font-weight:400;line-height:16px;white-space:nowrap}.step-evidence[data-evidence=source-derived]{border-style:dashed}.step-evidence[data-evidence=unknown]{border-style:dotted}.step-evidence:empty{display:none}.step-links{display:flex;flex-wrap:wrap;gap:0 16px}.step-links button{min-height:32px;text-align:left}.step-place{position:relative}body[data-replay=true] .step-place{margin:16px 0 0}body[data-replay=true] :is(#moment-room,#node-inspect-room)>div{display:flow-root}.step-place label{margin:4px 0}.step-place .muted{margin:4px 0}.step-ruler{position:absolute;inset:0 0 auto;height:0;overflow:hidden;visibility:hidden}
+.all-steps{margin:8px 0 0}.all-steps>summary{font-weight:600}.step-list{list-style:none;margin:0 0 8px;padding:0}.step-list .step-title{display:block;width:100%;min-height:32px;padding:6px 8px;border:0;border-radius:0;background:none;text-align:left}.step-list button.step-title{color:var(--vscode-textLink-foreground,#4daafc)}.step-list summary.step-title{display:list-item;list-style-position:inside}.step-list .step-title:focus-visible{outline-offset:-2px}.step-list [aria-current=true]>span{text-decoration:underline}.step-list [aria-current=true]{box-shadow:inset 3px 0 0 var(--vscode-focusBorder,#007fd4)}.step-list details>:not(summary){margin:4px 8px}.step-list .same-moment{display:block;padding:0 8px 4px}.step-list .same-moment[hidden]{display:block!important;visibility:hidden}.step-list .step-told{margin:0 0 4px;padding:0 8px 4px;box-shadow:inset 3px 0 0 var(--vscode-panel-border,#444)}
 /* Each event card's text wraps inside the reader, and scrolls there if a line still cannot, instead of widening the page (Cycle 0044, 0031-W1 and 0038-W). */
 .node-history-event pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto}
 /* A test replay's transport stays in view while its summary and steps scroll under it (DS16); Previous stop and Next stop lead it (DS12). */
@@ -533,12 +573,12 @@ body.moments-only #recording-transport{display:flex;flex-wrap:wrap;align-items:c
 #node-history-moment>p:empty{margin:0;padding:0;border:0}
 #node-learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#node-learning-title:focus{display:block;overflow:visible}#node-learning-title:focus-visible,#test-output-test:focus-visible,#test-output-request-line:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* A test replay's Learning summary (Cycle 0051, DS-B, DS-E): long texts clamped to three lines with Show more, a capped diagram, the moment's step heading, the drawing's step mark (not color alone) and the summary's focusable headings. */
-.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.clamped-text>p{margin:4px 0}.clamped-text>.show-more{min-height:24px;padding:0;margin:0 0 8px}#node-learning-sequence .sequence-diagram{max-height:${TEST_REPLAY_DIAGRAM_MAX_HEIGHT_PX}px}.sequence-diagram text.current-step{fill:var(--vscode-textLink-foreground,#4daafc);font-weight:600;text-decoration:underline}.sequence-arrow.current-step{stroke-width:3}#node-history-step-heading{font-size:14px;margin:8px 0 4px}#node-history-step-heading:focus-visible,#title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}body[data-replay=true] #node-history-heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.clamped-text>p{margin:4px 0}.clamped-text>.show-more{min-height:24px;padding:0;margin:0 0 8px}.sequence-diagram text.current-step{fill:var(--vscode-textLink-foreground,#4daafc);font-weight:600;text-decoration:underline}.sequence-arrow.current-step{stroke-width:3}[data-focus-fallback]:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}body[data-replay=true] #node-history-heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* An explanation that asks first (Cycle 0213): the questions stand in front, and what names a recorded value waits behind one control. */
 :is(#learning-bets,#node-learning-bets):not(:empty)~:is(#learning-explanation,#node-learning-explanation){margin:20px 0 0;padding:12px 0 0;border-top:1px solid var(--vscode-panel-border,#444)}.held-explanation{display:none;margin:20px 0 0;padding:12px 0 0;border-top:1px solid var(--vscode-panel-border,#444)}.held-explanation p{margin:0 0 8px}body[data-explanation-held=browser] #learning-material .held-explanation,body[data-explanation-held=history] #node-history-material .held-explanation{display:block}
-body[data-explanation-held=browser] :is(#learning-explanation,#interpretation-section,#later-annotations),body[data-explanation-held=history] :is(#node-learning-explanation,#node-history-step-heading,#node-history-explanation,#node-step,#node-history-events-details){display:none}
-/* A test replay's summary leads with its own content (DS-B): the learning title has no section padding of its own, and the article's sections follow the summary instead of standing above it. In either family's summary the keyboard help is the small ? in the title's row, as in region 2 of the approved image; its accessible name and its tooltip say what it is. */
-#node-history-learning{padding:0;border:0}body[data-replay-family=test] #node-history{padding-top:0}#node-learning-title{margin-top:0}body[data-replay=true] .learning-header{display:flex;flex-wrap:wrap;align-items:start;gap:0 8px}body[data-replay=true] #reader-kind{flex-basis:100%}body[data-replay=true] .learning-header h1{flex:1}body[data-replay=true] .learning-header [data-shortcut-help]{flex:none;min-width:24px;min-height:24px;padding:0 6px}body[data-replay=true] .shortcut-help-label{display:none}body[data-replay-family=test] #study-content{display:flex;flex-direction:column}body[data-replay-family=test] #study-content>div:has(>#content-tabs){order:1}
+body[data-explanation-held=browser] :is(#learning-explanation,#interpretation-section,#later-annotations),body[data-explanation-held=history] :is(#node-learning-explanation,#node-learning-steps-details,#node-history-step-heading,#node-history-step-evidence,#node-history-explanation,#node-step,#node-history-events-details){display:none}body[data-explanation-held=history] #node-step-place{min-height:0!important}
+/* A test replay's summary leads with its own content (DS-B): the learning title has no section padding of its own, and the moment's locator stands beside its evidence word. In either family's summary the keyboard help is the small ? in the title's row, as in region 2 of the approved image; its accessible name and its tooltip say what it is. */
+#node-history-learning{padding:0;border:0}body[data-replay-family=test] #node-history{padding-top:0}#node-learning-title{margin-top:0}body[data-replay=true] .learning-header{display:flex;flex-wrap:wrap;align-items:start;gap:0 8px}body[data-replay=true] #reader-kind{flex-basis:100%}body[data-replay=true] .learning-header h1{flex:1}body[data-replay=true] .learning-header [data-shortcut-help]{flex:none;min-width:24px;min-height:24px;padding:0 6px}body[data-replay=true] .shortcut-help-label{display:none}body[data-replay=true] #node-history-position:not(:empty){display:inline-block;margin:0 0 0 8px;border:0;padding:0;color:var(--vscode-descriptionForeground,#aaa);font-size:12px}body[data-replay=true] .step-evidence:empty+#node-history-position{margin-left:0}#replay-more{border-top:1px solid var(--vscode-panel-border,#444)}#replay-more>summary{font-weight:600}
 /* The shared transport's event group wraps as one: it takes its own line before the slider shrinks below its minimum width (DS-C); the 5A button ends the status row, apart from the move controls. */
 .playback-events{display:inline-flex;gap:6px;flex:none}
 .first-execution-note{margin:2px 8px;font-size:.9em;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}.first-execution-note details{display:inline}.first-execution-note summary{cursor:pointer;display:inline}.moments button.pause-moment{display:flex;flex-wrap:wrap;align-items:baseline;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-align:left}.pause-moment .pause-state,.pause-moment .pause-attribution,.pause-moment .pause-declared,.pause-moment .pause-time{flex:none}.pause-moment .pause-kind{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path{display:flex;flex:0 1000 auto;min-width:6em;max-width:100%;overflow:hidden}.pause-moment .pause-path-head{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-attribution{font-weight:600}
@@ -550,7 +590,7 @@ body.test-output{height:100vh;padding:0;overflow:hidden}body.test-output main{di
 /* A Learning summary in a narrow side bar keeps a long title to two lines and its sequence in view; the full title stays in its tooltip, and a title the clamp cuts is a tab stop that is shown whole while it has the keyboard focus. A wider summary shows the title whole. */
 #title:focus-visible,#learning-title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* Compact replay keeps its empty header spacing; a disclosed layout notice uses the shared gap. */
-@media(max-width:420px){#learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#learning-title:focus,body[data-replay=true] .learning-header h1:focus{display:block;overflow:visible}body[data-replay=true]{padding-top:8px;padding-left:12px;padding-right:12px}body[data-replay=true] .learning-header{margin-bottom:4px}body[data-replay=true] #reader-kind{display:none}body[data-replay=true] .learning-header h1{font-size:16px;margin:0 0 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}body[data-replay=true] #presentation-status:not(:empty){margin-top:8px}body[data-replay=true] #reader-options>summary{font-size:13px}body[data-replay=true] #learning-material h2{margin:0 0 4px}body[data-replay=true] #learning-material p{margin:4px 0 8px}body[data-replay=true] #learning-material p.muted{font-size:12px;line-height:1.35}}
+@media(max-width:420px){#learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#learning-title:focus,body[data-replay=true] .learning-header h1:focus{display:block;overflow:visible}body[data-replay=true]{padding-top:8px;padding-left:12px;padding-right:12px}body[data-replay=true] .learning-header{margin-bottom:4px}body[data-replay=true] #reader-kind{display:none}body[data-replay=true] .learning-header h1{font-size:16px;margin:0 0 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}body[data-replay=true] #presentation-status:not(:empty){margin-top:8px}body[data-replay=true] #reader-options>summary{font-size:13px}body[data-replay=true] #learning-material h2{margin:0 0 4px}/* A figure keeps the places of its own lines. */body[data-replay=true] #learning-material p:not(.replay-figure *){margin:4px 0 8px}body[data-replay=true] :is(#learning-material,#node-history) p.muted{font-size:12px;line-height:1.35}}
 `
 
 /**

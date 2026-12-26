@@ -3214,6 +3214,29 @@ test('the slot’s hover escapes Markdown in a recorded path', async () => {
   }
 })
 
+// protects=the learner who reads the name of the recorded file on the selected step's link: it reads as the event list names it; fails_when=the link gets the path as it was recorded, so a direction control in a file's name reorders its words (found by review); no_claim=how the page draws the link.
+test('the link of the selected step names a recorded file without the direction controls in its name', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const history = await saveTwoFileNodeHistory(
+      harness.service.nodeHistoryStore!,
+      'src/theme-\u202Etxt.ts',
+    )
+    await openReplayAt(harness, history.studyId, 2)
+
+    // Act
+    await selectMoment(harness, history.studyId, 4)
+
+    // Assert
+    const view = lastView(harness)
+    assert.equal(view?.nodeHistoryPosition?.sourceAvailable, true)
+    assert.equal(view?.nodeHistoryPosition?.sourcePath, 'src/theme-txt.ts')
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=two files with the same base name in different folders get different slot tabs, so a stop in the other file renames the tab; fails_when=both files share the address Captured-<basename>, so the tab keeps the first file's name while it shows the second file's bytes; why_new=F200 (the slot name was only the base name); seam=none; no_claim=how the editor titles two tabs of the same name
 test('a stop in another folder’s file of the same name renames the slot', async () => {
   // Arrange

@@ -3,7 +3,7 @@ import {
   RECORDING_FRAME_PAGE_SIZE,
 } from '../constants'
 import { StudyError } from '../errors'
-import type { RecordingContext } from '../recordingSchemas'
+import type { RecordingContext, RecordingIndex } from '../recordingSchemas'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
 
@@ -351,13 +351,35 @@ function finalizedLearningPayload(
   }
 }
 
-/** Resolves only current-instance canonical library/recording resources, using bounded pages and pinned context hashes. @example await readRecordingResource(service, recordingUri) */
-export async function readRecordingResource(
-  service: StudyService,
+/** A saved recording that a resource read names: the service that answers, the store that holds it, its study and the addresses of the read. */
+interface NamedRecording {
+  service: StudyService
+  store: NonNullable<StudyService['recordings']>
+  studyId: string
+  /** The address that was asked for. */
+  uri: string
+  /** The recording's own address, which every address of its parts begins with. */
+  base: string
+}
+
+/** Answers a value as one JSON resource; called for every recording and library read that is not a page. @example jsonResource(uri, { historical: true }).mimeType // => 'application/json' */
+function jsonResource(
   uri: string,
-): Promise<ResourceContent> {
-  const url = new URL(uri),
-    store = service.recordings
+  value: unknown,
+): Extract<ResourceContent, { text: string }> {
+  return { uri, mimeType: 'application/json', text: JSON.stringify(value) }
+}
+
+/**
+ * Refuses an address of another window's service, or one that is not written as a read returned it; called by {@link readRecordingResource} first.
+ * @param service - The service that is asked.
+ * @param uri - The address.
+ * @returns The parsed address.
+ * @throws `STALE_INSTANCE` for another service, `INVALID_REFERENCE` for any other spelling.
+ * @example canonicalRecordingUrl(service, `codebook://${service.instanceId}/library?x`) // throws 'Use a returned canonical recording URI.'
+ */
+function canonicalRecordingUrl(service: StudyService, uri: string): URL {
+  const url = new URL(uri)
   if (url.hostname !== service.instanceId)
     throw new StudyError(
       'STALE_INSTANCE',
@@ -376,25 +398,203 @@ export async function readRecordingResource(
       'INVALID_REFERENCE',
       'Use a returned canonical recording URI.',
     )
+  return url
+}
+
+/**
+ * Answers a recording's saved study: the whole context, or the learning made from it; called by {@link readRecordingResource} for a `context/` address.
+ * @param recording - The recording.
+ * @param suffix - The address after the recording's own: the context's hash, and `learning` with its page.
+ * @returns The masked context, or one page of the learning.
+ * @example await readSavedContext(recording, `context/${contextHash}/learning`) // the first page of the learning
+ */
+async function readSavedContext(
+  { service, store, studyId, uri, base }: NamedRecording,
+  suffix: string,
+): Promise<ResourceContent> {
+  const [, contextHash, selection, ...page] = suffix.split('/')
+  const saved = await store.readContext(studyId, contextHash)
+  // Sample learner secrets after disk I/O completes so secrets registered mid-read are never missed.
+  const secretSnapshot = service.snapshotLearnerSecrets()
+  const { context } = saved
+  if (!selection) {
+    assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
+    return {
+      ...jsonResource(
+        uri,
+        projectContextForResource(context, secretSnapshot.secrets),
+      ),
+      masked: true,
+      maskedEpoch: secretSnapshot.epoch,
+    }
+  }
+  return readMaskedJsonPage(
+    service,
+    `${base}/context/${contextHash}/learning`,
+    finalizedLearningPayload(
+      studyId,
+      contextHash!,
+      context,
+      secretSnapshot.secrets,
+    ),
+    page.length ? page.join('/') : undefined,
+    { secretSnapshot, alreadyMaskedPayload: true },
+  )
+}
+
+/**
+ * Answers what a recording holds and where its parts are read; called by {@link readRecordingResource} for the recording's own address.
+ * @param recording - The recording.
+ * @returns Its header, state and addresses; without a context's addresses, and with the reason, when the saved study cannot be read.
+ * @example JSON.parse((await readRecordingOverview(recording)).text).framesUri // => `${recording.base}/frames/0`
+ */
+async function readRecordingOverview({
+  service,
+  store,
+  studyId,
+  uri,
+  base,
+}: NamedRecording): Promise<ResourceContent> {
+  const index = await store.read(studyId)
+  let contextHash: string | undefined, contextReason: string | undefined
+  try {
+    contextHash = (await store.readContext(studyId)).hash
+  } catch (error) {
+    contextReason = String(error)
+  }
+  return jsonResource(uri, {
+    header: index.header,
+    status: index.status,
+    reason: index.reason,
+    endMs: index.endMs,
+    lastVerifiedMs: index.lastVerifiedMs,
+    frameCount: index.entries.filter((entry) => entry.type === 'frame').length,
+    lastSequence: index.entries.at(-1)?.sequence ?? 0,
+    framesUri: `${base}/frames/0`,
+    contextUri: contextHash ? `${base}/context/${contextHash}` : undefined,
+    learningUri: contextHash
+      ? `${base}/context/${contextHash}/learning`
+      : undefined,
+    contextReason,
+    playbackUri: `codebook://${service.instanceId}/playback`,
+    historical: true,
+  })
+}
+
+/**
+ * Answers one page of a recording's journal entries; called by {@link readRecordingResource} for a `frames/` address.
+ * @param recording - The recording.
+ * @param index - Its verified journal.
+ * @param cursor - The sequence number the page begins after.
+ * @returns The entries, each frame with its picture's address, and the next page's address while entries are left.
+ * @throws `INVALID_REFERENCE` for a number no sequence can have.
+ * @example readJournalPage(recording, index, 0) // the first page
+ */
+function readJournalPage(
+  { uri, base }: NamedRecording,
+  index: RecordingIndex,
+  cursor: number,
+): ResourceContent {
+  if (!Number.isSafeInteger(cursor))
+    throw new StudyError(
+      'INVALID_REFERENCE',
+      'Frame cursor is outside its integer range.',
+    )
+  const entries = index.entries
+      .filter((entry) => entry.sequence > cursor)
+      .slice(0, RECORDING_FRAME_PAGE_SIZE),
+    last = entries.at(-1)?.sequence ?? cursor
+  return jsonResource(uri, {
+    entries: entries.map((entry) =>
+      entry.type === 'frame'
+        ? { ...entry, uri: `${base}/frame/${entry.hash}` }
+        : entry,
+    ),
+    afterSequence: cursor,
+    lastSequence: last,
+    verification:
+      'Current sealed journal identity with a pinned verified index; individual PNG bytes are reverified when fetched. Recording metadata and playback Open perform fresh full verification.',
+    nextUri: index.entries.some((entry) => entry.sequence > last)
+      ? `${base}/frames/${last}`
+      : undefined,
+    status: index.status,
+    endMs: index.endMs,
+  })
+}
+
+/**
+ * Answers one frame's picture; called by {@link readRecordingResource} for a `frame/` address.
+ * @param recording - The recording.
+ * @param index - Its verified journal.
+ * @param hash - The picture's hash.
+ * @returns The PNG.
+ * @throws `INVALID_REFERENCE` when no frame of the journal has the hash.
+ * @example await readFramePicture(recording, index, frame.hash)
+ */
+async function readFramePicture(
+  { store, studyId, uri }: NamedRecording,
+  index: RecordingIndex,
+  hash: string,
+): Promise<ResourceContent> {
+  if (
+    !index.entries.some(
+      (entry) => entry.type === 'frame' && entry.hash === hash,
+    )
+  )
+    throw new StudyError(
+      'INVALID_REFERENCE',
+      'This frame does not belong to the recording journal.',
+    )
+  return {
+    uri,
+    mimeType: 'image/png',
+    blob: (await store.readFrame(studyId, hash)).toString('base64'),
+  }
+}
+
+/**
+ * Answers one part of a recording; called by {@link readRecordingResource}, which words any failure of it for the chat.
+ * @param recording - The recording.
+ * @param suffix - The address after the recording's own; `undefined` for the recording itself.
+ * @returns The part's content.
+ * @example await readRecordingPart(recording, 'frames/0')
+ */
+async function readRecordingPart(
+  recording: NamedRecording,
+  suffix: string | undefined,
+): Promise<ResourceContent> {
+  if (!suffix) return readRecordingOverview(recording)
+  if (suffix.startsWith('context/')) return readSavedContext(recording, suffix)
+  const index = await recording.store.readResourceIndex(recording.studyId)
+  if (suffix.startsWith('frames/'))
+    return readJournalPage(
+      recording,
+      index,
+      Number(suffix.slice('frames/'.length)),
+    )
+  return readFramePicture(recording, index, suffix.slice('frame/'.length))
+}
+
+/** Resolves only current-instance canonical library/recording resources, using bounded pages and pinned context hashes. @example await readRecordingResource(service, recordingUri) */
+export async function readRecordingResource(
+  service: StudyService,
+  uri: string,
+): Promise<ResourceContent> {
+  const url = canonicalRecordingUrl(service, uri),
+    store = service.recordings
   if (!store)
     throw new StudyError(
       'EVIDENCE_UNAVAILABLE',
       'Recording storage is unavailable in this workspace.',
     )
-  const json = (value: unknown): ResourceContent => ({
-    uri,
-    mimeType: 'application/json',
-    text: JSON.stringify(value),
-  })
-  const recordingUri = (studyId: string) =>
-    `codebook://${service.instanceId}/studies/${studyId}/recording`
   const libraryPage = /^\/library(?:\/([^/]+))?$/.exec(url.pathname)
   if (libraryPage)
-    return json(
+    return jsonResource(
+      uri,
       await readLibraryPage(store, service.instanceId, libraryPage[1]),
     )
   if (url.pathname === '/playback')
-    return json({
+    return jsonResource(uri, {
       instanceId: service.instanceId,
       ...service.playbackController?.state(),
       available: Boolean(service.playbackController),
@@ -411,108 +611,12 @@ export async function readRecordingResource(
       'Unknown recording resource; copy a returned canonical URI.',
     )
   const studyId = match[1],
-    suffix = match[2],
-    base = recordingUri(studyId)
+    base = `codebook://${service.instanceId}/studies/${studyId}/recording`
   try {
-    if (suffix?.startsWith('context/')) {
-      const [, contextHash, selection, ...page] = suffix.split('/')
-      const saved = await store.readContext(studyId, contextHash)
-      // Sample learner secrets after disk I/O completes so secrets registered mid-read are never missed.
-      const secretSnapshot = service.snapshotLearnerSecrets()
-      const { context } = saved
-      if (!selection) {
-        assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
-        return {
-          ...json(projectContextForResource(context, secretSnapshot.secrets)),
-          masked: true,
-          maskedEpoch: secretSnapshot.epoch,
-        }
-      }
-      return readMaskedJsonPage(
-        service,
-        `${base}/context/${contextHash}/learning`,
-        finalizedLearningPayload(
-          studyId,
-          contextHash!,
-          context,
-          secretSnapshot.secrets,
-        ),
-        page.length ? page.join('/') : undefined,
-        { secretSnapshot, alreadyMaskedPayload: true },
-      )
-    }
-    const index = await (suffix
-      ? store.readResourceIndex(studyId)
-      : store.read(studyId))
-    if (!suffix) {
-      let contextHash: string | undefined, contextReason: string | undefined
-      try {
-        contextHash = (await store.readContext(studyId)).hash
-      } catch (error) {
-        contextReason = String(error)
-      }
-      return json({
-        header: index.header,
-        status: index.status,
-        reason: index.reason,
-        endMs: index.endMs,
-        lastVerifiedMs: index.lastVerifiedMs,
-        frameCount: index.entries.filter((entry) => entry.type === 'frame')
-          .length,
-        lastSequence: index.entries.at(-1)?.sequence ?? 0,
-        framesUri: `${base}/frames/0`,
-        contextUri: contextHash ? `${base}/context/${contextHash}` : undefined,
-        learningUri: contextHash
-          ? `${base}/context/${contextHash}/learning`
-          : undefined,
-        contextReason,
-        playbackUri: `codebook://${service.instanceId}/playback`,
-        historical: true,
-      })
-    }
-    if (suffix.startsWith('frames/')) {
-      const cursor = Number(suffix.slice('frames/'.length))
-      if (!Number.isSafeInteger(cursor))
-        throw new StudyError(
-          'INVALID_REFERENCE',
-          'Frame cursor is outside its integer range.',
-        )
-      const entries = index.entries
-          .filter((entry) => entry.sequence > cursor)
-          .slice(0, RECORDING_FRAME_PAGE_SIZE),
-        last = entries.at(-1)?.sequence ?? cursor
-      return json({
-        entries: entries.map((entry) =>
-          entry.type === 'frame'
-            ? { ...entry, uri: `${base}/frame/${entry.hash}` }
-            : entry,
-        ),
-        afterSequence: cursor,
-        lastSequence: last,
-        verification:
-          'Current sealed journal identity with a pinned verified index; individual PNG bytes are reverified when fetched. Recording metadata and playback Open perform fresh full verification.',
-        nextUri: index.entries.some((entry) => entry.sequence > last)
-          ? `${base}/frames/${last}`
-          : undefined,
-        status: index.status,
-        endMs: index.endMs,
-      })
-    }
-    const hash = suffix.slice('frame/'.length)
-    if (
-      !index.entries.some(
-        (entry) => entry.type === 'frame' && entry.hash === hash,
-      )
+    return await readRecordingPart(
+      { service, store, studyId, uri, base },
+      match[2],
     )
-      throw new StudyError(
-        'INVALID_REFERENCE',
-        'This frame does not belong to the recording journal.',
-      )
-    return {
-      uri,
-      mimeType: 'image/png',
-      blob: (await store.readFrame(studyId, hash)).toString('base64'),
-    }
   } catch (error) {
     if (error instanceof StudyError) throw error
     throw new StudyError(

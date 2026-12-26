@@ -572,7 +572,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.198'
+export const EXTENSION_VERSION = '0.2.199'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -679,7 +679,8 @@ export const CURSOR_MCP_CATALOG_LOCK_RETRY_JITTER_MS = 100
 /** How long a staged Cursor MCP config (`~/.cursor/.codebook-<uuid>.mcp.json`) that no record names must have stood unchanged before it counts as left by a killed window and is removed; a running window, also one whose catalog has a lock of its own, holds its staged file for an instant. */
 export const CURSOR_MCP_STAGED_CONFIG_GRACE_MS = 60_000
 export const CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS = 120_000
-export const CURSOR_SKILL_RECEIPT_LIMIT_BYTES = 16_384
+/** The most bytes of a record the setup of a chat's skill writes and reads. Each reference file adds up to 700 bytes to it: 32 KiB hold fifteen of them also where the home folder's path is close to the longest a system takes. Until Cycle 0211 it was 16 KiB, which seven files passed there; an earlier Codebook therefore refuses such a record, and reads every one of an ordinary home. */
+export const CURSOR_SKILL_RECEIPT_LIMIT_BYTES = 32_768
 /** The most bytes of one reference file that a reconnect reads when it judges a newer Codebook's skill copy, whatever size limit that copy's receipt records (`isRecordedReferenceUnusable` in `cursorSkillDeployment.ts` reads up to the smaller of the two): a damaged receipt cannot make a reconnect hold a huge file in memory. The cap bounds the read only: a reference larger than it but within the receipt's limit is not read, and the reconnect cannot tell, so it keeps the newer copy. 1 MiB: no bound in the code fits better, since this version's own limit (46,080 bytes, `SKILL_REFERENCE_MAX_BYTES`) is what a later version may raise, and 1 MiB leaves it more than twenty times that room while a reconnect, which reads one reference at a time, holds at most 1 MiB and one byte of it. */
 export const SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES = 1_048_576
 /** The largest receipt or pending record of the Devin Desktop MCP entry ({@link writeManagedDevinMcpEntry}) that is written. */
@@ -1444,6 +1445,8 @@ export const PRESENTATION_READING_DETAILS = [
   'later-annotations',
   'study-controls',
   'evidence-details',
+  'learning-steps-details',
+  'replay-more',
 ] as const
 export const PRESENTATION_READING_VISITED = ['source', 'current-file'] as const
 export const PRESENTATION_FOCUS_IDS = [
@@ -1458,6 +1461,8 @@ export const PRESENTATION_FOCUS_IDS = [
   'recording-tab',
   'understood',
   'learning-step-understood',
+  'learning-step-link',
+  'learning-step-operation',
   'profiles',
   'studies',
   'delete-study',
@@ -1897,8 +1902,10 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
 } as const
 /** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
-/** The fewest characters of a hidden value of a source that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
+/** The fewest characters of a hidden part of a source, or of one hidden word, that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
 export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
+/** The fewest characters of a hidden value that is looked for in the other lines, files and versions of a page's figures: fewer stand in any line. */
+export const WIKI_HIDDEN_CODE_VALUE_MIN_CHARS = 3
 /** The fewest plain words that make a comment of code or a text in quotes a sentence, whose words a Wiki figure may say: `Token expired`. */
 export const WIKI_SENTENCE_MIN_WORDS = 2
 /** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
@@ -1914,6 +1921,8 @@ export const WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON = 'WikiUpdateWindowClosing'
 export const WIKI_MANIFEST_FILE = 'codebook-wiki.json'
 /** File name of a generated Wiki's overview page: the page the browser entry opens, the one every Wiki owns and the one a request without a page falls back to. */
 export const WIKI_ENTRY_FILE = 'index.html'
+/** How deep the syntax of a script may be nested to be read. The readers of a figure walk it by calls, and a sum of 3,000 names is the first that overflows the stack of Node 24 in one of them; the deepest of 7,443 scripts of ten projects has 77 levels. */
+export const SCRIPT_SYNTAX_MAX_DEPTH = 1_000
 /** The SHA-256 hashes (base64), as a Content-Security-Policy names them, of the inline script the publisher's page shell carries: the Wiki reader lets exactly these inline scripts of a page run, so a script written straight into a page file runs nowhere on the reader's origin. A shell whose script changes adds its hash here, and older ones stay, so the Wikis earlier builds published keep their theme button and their offline note. */
 export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   // Every shell from the first reader (0.2.12.0) until Cycle 0046 D2.
@@ -1936,6 +1945,14 @@ export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
   // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
+  // The structure of a project since Cycle 0211.
+  'rItHkG3Mc+dUwaNTPMoDK1ELaG10MUqoA29j633woug=',
+  // Before / After Toggle, Literate Diff, Comparison Matrix and Treemap (Cycle 0211).
+  'KbfQ/iMTuWKi4KiY+wvA1GIe6E8d5yV7Ab2rENEvGbc=',
+  // The seven figures that help to read code, from Linked Highlighting to Railroad Diagram (Cycle 0211).
+  'm9u8HWgOLhnDzWfGM6bE+yVfj5Tl+GzEZknTXDYuNoM=',
+  // Quiz, Parsons Problem, Scene Player and Scrollytelling (Cycle 0211).
+  'WLfE9pxU/kou+TbiNDHzA21XQzzDxSqsI1Z5EULDHQ8=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
@@ -5589,7 +5606,7 @@ export const VITE_CACHE_BUSTING_QUERY_PARAMS = ['t', 'v', 'import'] as const
 
 /**
  * What an agent reads as the recovery when the Study placement guard refuses a presentation or an arrangement because the editor changed a group, a tab or the focus while Codebook arranged the Study.
- * Set as the {@link StudyError.recoveryOverride} by {@link StudyWorkspace.refusePlacement}; names the two real controls (the Study pane's Restore button, the Open Study Workspace command), what was not done, and that the learner's arrangement stays as it is.
+ * Set as the {@link StudyError.recoveryOverride} by {@link PlacementReport.refusePlacement}; names the two real controls (the Study pane's Restore button, the Open Study Workspace command), what was not done, and that the learner's arrangement stays as it is.
  */
 export const PLACEMENT_REFUSED_RECOVERY = `The editor changed the layout (a group, a tab or the focus) while Codebook arranged the Study, so Codebook stopped; no run was started, no application input was sent, and the learner\u2019s own tabs and groups were left as they are. Do not invent a command. Ask the learner to choose ${STUDY_RESTORE_CONTROL_LABEL} in the Study pane, or to run Codebook: Open Study Workspace from the Command Palette, then call codebook_presentation once more with fresh identities from codebook_status. Never start or continue a run to repair the layout.`
 
