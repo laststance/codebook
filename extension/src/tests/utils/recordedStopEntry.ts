@@ -12,6 +12,13 @@ export type WrittenVariable =
       unavailable?: string
     }
 
+/** A scope as a test writes it: its name, its variables, and why some of them were not recorded, if any were not. */
+export type WrittenScope = [
+  name: string,
+  variables: Record<string, WrittenVariable>,
+  unavailable?: string,
+]
+
 /**
  * Builds the debugger state of a stop from nested names, so a test says what the stopped frame holds and nothing else.
  * Used by the figure tests, for a stop of any profile.
@@ -22,7 +29,7 @@ export type WrittenVariable =
  */
 export function debuggerStateOf(
   functionName: string,
-  scopes: readonly [string, Record<string, WrittenVariable>][],
+  scopes: readonly WrittenScope[],
 ): ReplayDebugSnapshot {
   const variables: ReplayDebugSnapshot['variables'] = []
   const write = (written: Record<string, WrittenVariable>): number[] => {
@@ -48,9 +55,10 @@ export function debuggerStateOf(
     }
     return places.map(({ index }) => index)
   }
-  const drawnScopes = scopes.map(([name, written]) => ({
+  const drawnScopes = scopes.map(([name, written, unavailable]) => ({
     name,
     variables: write(written),
+    ...(unavailable === undefined ? {} : { unavailable }),
   }))
   return {
     version: 1,
