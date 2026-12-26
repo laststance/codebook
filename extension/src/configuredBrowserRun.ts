@@ -455,6 +455,7 @@ import {
   matchSignInPath,
   type SignInPageLocation,
 } from './utils/matchSignInPath'
+import { moduleNotLoadedReason } from './utils/moduleNotLoadedReason'
 import { navigatedDocumentOf } from './utils/navigatedDocumentOf'
 import {
   nextEntryLeftMessage,
@@ -8857,6 +8858,44 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Waits until the page has loaded the file of a stop, called by {@link armStop} for a page stop.
+   * A page that stands paused loads nothing: Chrome parses no script before it goes on, whatever is under way. So a file it has not loaded by then is not waited for.
+   * @param stop - The page stop being armed.
+   * @param phase - When it is armed, for the text of a run that ends here.
+   * @param beforeOperation - Whether it is armed before its operation is sent, or inside the preceding continuation.
+   * @throws {@link StopNotPlacedError} when the page has not loaded the file: nothing was sent and no breakpoint stands, so a run that has begun goes on without the stop ({@link giveUpUnplacedStop}). A cancelled run keeps its own failure.
+   * @example await this.untilModuleIsLoaded(stop, 'before input', true) // throws for a component that only the server renders
+   */
+  private async untilModuleIsLoaded(
+    stop: PreparedStop,
+    phase: string,
+    beforeOperation: boolean,
+  ): Promise<void> {
+    if (stop.script) return
+    const place = this.declaredAt(stop)
+    try {
+      await waitUntil(
+        () => stop.script,
+        `the loaded module of declared stop ${place} (${phase})`,
+        this.participants.browser.runtimePaused ? 0 : ACTIVE_TIMEOUT_MS,
+        this.abort.signal,
+      )
+    } catch (error) {
+      if (!(error instanceof WaitTimeoutError)) throw error
+      throw new StopNotPlacedError(
+        error.message,
+        moduleNotLoadedReason(
+          { place, declaredIndex: stop.declaredIndex },
+          this.definition.configuration,
+          beforeOperation
+            ? `when operation ${afterOperationOf(stop) ?? 1} was sent`
+            : 'when the stop before it was continued',
+        ),
+      )
+    }
+  }
+
+  /**
    * Arms the next expected stop before any input or resume can reach it, called by {@link prepareOwned} for the first stop and by {@link continue} for each later one.
    * The breakpoint is requested at {@link PreparedStop.armed}: the declared position, or, because the debugger verifies nothing on a line without a mapped position, the first mapped position after such a declared line ({@link resolveArmedPlace}). The stop's rule is measured from that requested line. The requested column is a preference: a browser stop records the debugger's verified binding as its position, on the requested line or on a line the rule accepts, and a server stop's owned breakpoint is given the same rule for its acknowledgement.
    * For both participants, a binding acknowledged on a later line although the requested line can pause is answered with one more request, at that line's break location before the requested column ({@link rearmOnRequestedLine}), whether the stop's rule accepts that later line or refuses it; the stop is refused only when the second request is bound on a later line again, or no break location lies before the requested column. A later line the rule refuses is refused as such only when the requested line cannot pause, or the debugger cannot say.
@@ -8883,12 +8922,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           ? 'before input'
           : 'while arming it inside the preceding continuation'
       this.refuseLazyLibraryModule(stop, beforeOperation)
-      await waitUntil(
-        () => stop.script,
-        `the loaded module of declared stop ${this.declaredAt(stop)} (${phase})`,
-        ACTIVE_TIMEOUT_MS,
-        this.abort.signal,
-      )
+      await this.untilModuleIsLoaded(stop, phase, beforeOperation)
       await this.assertExecutedModuleSealed(stop, phase)
     }
     // A map too large to scan left the place of a stop on a line it found no position for undecided; the parsed module's break locations decide it now.
@@ -10666,7 +10700,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Gives every declared stop of a participant the script its sealed module was parsed as, for the `Debugger.scriptParsed` handler of {@link observeParticipant}.
-   * A module that is parsed again under another script id after it was sealed fails the run, and no later stop is given the script.
+   * A module that is parsed again under another script id after it was sealed fails the run, and no later stop is given the script. The file of a stop the run went on without ({@link giveUpUnplacedStop}) may load as often as it likes: nothing the run says rests on it.
    * News about a stop's owned breakpoint that the source map alone refused before the module was announced is judged now ({@link judgeNewsRefusedBeforeModule}).
    * @param name - The participant whose runtime announced the script.
    * @param event - The announced script.
@@ -10681,30 +10715,47 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): void {
     // A Fast Refresh hot-update chunk is never a module a Pages run sealed.
     if (this.pagesRun && isHotUpdateScriptUrl(event.url)) return
-    for (const stop of this.stops) {
-      // A server stop in a workspace library of an App Router app is told from its `(ssr)` and React copies by the script's own text.
-      if (name === 'server' && this.isAppLibraryServerStop(stop)) {
-        this.bindAppLibraryServerScript(stop, event)
-        continue
-      }
-      // The same module parsed for another webpack layer is a further instance of the stop's module, placed by its own map.
-      if (isModuleInAnotherLayerOfStop(stop, name, event))
-        this.track(this.adoptInstance(stop, name, event))
-      if (!this.isModuleOfStop(stop, name, event)) continue
+    for (const stop of this.stops)
       if (
-        isSealedAsAnotherScript(stop, event) &&
-        isCoexistingModule(stop, name)
-      ) {
-        // A server module parsed again under a new script id (a route's first compile) lives beside the sealed script for the whole run.
-        this.track(this.adoptInstance(stop, name, event, true))
-        continue
-      }
-      if (isSealedAsAnotherScript(stop, event)) {
-        this.fail(this.changedAfterSealingText(stop))
+        !this.wentOnWithout(stop) &&
+        !this.bindScriptToStop(stop, name, event)
+      )
         return
-      }
-      this.acceptParsedModule(stop, name, event)
+  }
+
+  /**
+   * Gives one declared stop a script that is its module, or a further instance of it, for {@link bindParsedScript}.
+   * @param stop - The stop.
+   * @param name - The participant whose runtime announced the script.
+   * @param event - The announced script.
+   * @returns `false` once the run failed, because the stop's sealed module was parsed again under another script id; `true` otherwise, also for a script that is not the stop's.
+   * @example if (!this.bindScriptToStop(stop, 'browser', event)) return
+   */
+  private bindScriptToStop(
+    stop: PreparedStop,
+    name: Participant,
+    event: Protocol.Debugger.ScriptParsedEvent,
+  ): boolean {
+    // A server stop in a workspace library of an App Router app is told from its `(ssr)` and React copies by the script's own text.
+    if (name === 'server' && this.isAppLibraryServerStop(stop)) {
+      this.bindAppLibraryServerScript(stop, event)
+      return true
     }
+    // The same module parsed for another webpack layer is a further instance of the stop's module, placed by its own map.
+    if (isModuleInAnotherLayerOfStop(stop, name, event))
+      this.track(this.adoptInstance(stop, name, event))
+    if (!this.isModuleOfStop(stop, name, event)) return true
+    if (!isSealedAsAnotherScript(stop, event)) {
+      this.acceptParsedModule(stop, name, event)
+      return true
+    }
+    if (isCoexistingModule(stop, name)) {
+      // A server module parsed again under a new script id (a route's first compile) lives beside the sealed script for the whole run.
+      this.track(this.adoptInstance(stop, name, event, true))
+      return true
+    }
+    this.fail(this.changedAfterSealingText(stop))
+    return false
   }
 
   /**
@@ -17856,7 +17907,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Gives up a stop of a version 3 operation that the debugger could not place, so a run that already stands at a pause, or between two operations, goes on without it: its breakpoint is retired, and the stop is listed as not reached with what the placement said, the positions that would work included.
+   * Gives up a stop of a version 3 operation that the debugger could not place, or whose file the page has not loaded ({@link untilModuleIsLoaded}), so a run that already stands at a pause, or between two operations, goes on without it: its breakpoint is retired, and the stop is listed as not reached with what the placement said, the positions that would work included.
    * Called by {@link armNextStop} during a continuation and by {@link armStopsOfOperation} before an operation's input. A stop of the entry load, and one of a version 1 or 2 run, still ends the run.
    * @param startIndex - The index in {@link stops} from which the failed arming took its set.
    * @param error - What ended the arming.

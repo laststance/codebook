@@ -466,6 +466,8 @@ export async function configuredRuntimeHarness(
     additionalStopFile?: string
     /** With `additionalStopFile`: the additional stops (0-based) declared in that file; the others stay in the first file. Default: every additional stop. */
     additionalStopFileStops?: number[]
+    /** With `additionalStopFile` in a run of the Vite stand-in: the page has not loaded that file, as one that runs on the server only. It is sealed under an address of its own, which no script carries until {@link loadStopFile} is called. */
+    isStopFileUnloaded?: boolean
     /** The configuration's entry path (default: none, so `/`). */
     entryPath?: string
     /** Makes the stand-in browser's first `close` fail, as a close that could not confirm Chrome's exit does; the second succeeds. */
@@ -913,6 +915,26 @@ export async function configuredRuntimeHarness(
     chunkPath: join(packageDirectory, '.next/dev/chunk.js'),
     chunkHash: '0'.repeat(64),
   }
+  // The sealed module of a stop file the page has not loaded: its own address, and its own text.
+  const unloadedStopBundle = (): BundleSource => {
+    const { path, text } = reference.descriptor!.sources[1]!
+    const absolutePath = join(sourceRoot, path)
+    return {
+      ...bundle,
+      sourcePath: absolutePath,
+      source: text,
+      javascript: text,
+      sourceMap: JSON.stringify({
+        version: 3,
+        sources: [absolutePath],
+        sourcesContent: [text],
+        names: [],
+        mappings: 'AAAA,MAAM',
+      }),
+      mapSource: absolutePath,
+      scriptUrl: `http://127.0.0.1:4321/${path}`,
+    }
+  }
   // The folder each Next reader of the mocked seam received, so a nested run proves the package root reached it.
   const developmentBundleRoots: string[] = [],
     assertedWorkspaceRoots: string[] = [],
@@ -936,7 +958,9 @@ export async function configuredRuntimeHarness(
     listeners = new Map<string, (event: unknown) => void>()
   const clock = createManualClock()
   let requestSequence = 0
-  const bindingWaitBudgetsMs: (number | undefined)[] = []
+  const bindingWaitBudgetsMs: (number | undefined)[] = [],
+    moduleWaitBudgetsMs: (number | undefined)[] = []
+  let areStopModulesWithheld = false
   let heldBindingWait: Promise<void> | undefined
   const navigations: string[] = []
   // Every expression the run evaluated in the owned page, in order.
@@ -2097,8 +2121,8 @@ export async function configuredRuntimeHarness(
           }
           // js-debug can resume internal source-map stops without exposing a DAP stop.
           if (emitPreparationResume) emitCdpPause()
-          // A library module that only the operation loads is not parsed with the page.
-          if (!options.viteLibrary?.lazy)
+          // A library module that only the operation loads is not parsed with the page, and neither is a file a test keeps from it.
+          if (!options.viteLibrary?.lazy && !areStopModulesWithheld)
             listeners.get('Debugger.scriptParsed')?.({
               scriptId: 'actual',
               url: announcedPageUrlOf(bundle.scriptUrl),
@@ -3158,6 +3182,11 @@ export async function configuredRuntimeHarness(
                   reject(request.signal.reason),
                 ),
               )
+            if (
+              options.isStopFileUnloaded &&
+              request.source.path === options.additionalStopFile
+            )
+              return { bundle: unloadedStopBundle(), discovery: {} }
             return {
               bundle: { ...bundle, javascript: servedJavascript },
               discovery: {},
@@ -3208,6 +3237,16 @@ export async function configuredRuntimeHarness(
             await read()
             signal?.throwIfAborted()
             return waitUntil(read, description, 0, signal)
+          }
+          // The wait for a file the page has not loaded ends at once here too, and the budget the run asked for is kept.
+          if (
+            options.isStopFileUnloaded &&
+            description.startsWith('the loaded module of declared stop')
+          ) {
+            moduleWaitBudgetsMs.push(timeoutMs)
+            // A wait without a budget never looks, as the real one.
+            const value = timeoutMs === 0 ? undefined : await read()
+            return value || waitUntil(read, description, 0, signal)
           }
           // A test that lets an operation's own after conditions never hold does not wait the real 20 s for it: the wait reads once and then times out by the real contract.
           if (
@@ -3780,6 +3819,20 @@ export async function configuredRuntimeHarness(
     },
     /** The budget the run gave each binding wait that {@link rejectBreakpointBinding} ended at once, in milliseconds. */
     bindingWaitBudgetsMs,
+    /** The budget the run gave each wait for the module of a stop file the page has not loaded (`isStopFileUnloaded`), in milliseconds. */
+    moduleWaitBudgetsMs,
+    /** Keeps the entry page from loading the file of any declared stop. @example harness.withholdStopModules(); await harness.run.prepare() // rejects for a stop of the first operation */
+    withholdStopModules(): void {
+      areStopModulesWithheld = true
+    },
+    /** Makes the page load the stop file it had not loaded, as a lazy chunk or a new document does. @example harness.loadStopFile('late') */
+    loadStopFile(scriptId: string): void {
+      listeners.get('Debugger.scriptParsed')?.({
+        scriptId,
+        url: unloadedStopBundle().scriptUrl,
+        executionContextId: 1,
+      })
+    },
     /** Makes the page report other executed bytes for the selected module than the sealed bundle holds, as a rebuild between sealing and arming does. */
     replaceExecutedModule(scriptSource: string): void {
       executedScriptSource = scriptSource

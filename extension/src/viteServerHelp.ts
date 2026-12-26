@@ -74,6 +74,7 @@ export function viteServerStopsHelp() {
       'Put the stop inside the function that serves the request, never on a top-level line: those run once, when the module loads.',
       'A JavaScript or TypeScript file anywhere in the repository, never in node_modules. A file with a server function may hold a page stop and a server stop; each pauses on its own side.',
       'Order the stops as they run: the page code that sends the request, the server code, then the page code that takes the answer.',
+      'A component that only the server renders (a root document, a layout without page code) is no page stop: the page never loads its file. Stop in a function it calls, with participant "server".',
       'Several server stops may follow one operation: the function, then the store it calls.',
       'Not together with library or apiServer in one run.',
     ],
