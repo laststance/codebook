@@ -272,9 +272,39 @@ function checkNumberedCallouts({ code, callouts }, read, report) {
 
 // ---- Code Step Tour ----
 
-/** Whether a later step can stand in a function an earlier one left: another path begins between them, or a step between them cites a line that calls the function again. Called by {@link checkOnePath}. @param between - The steps after the one that left it, up to the later one. @example isEnteredAgain([{ otherPath: 'Nobody is known' }], { name: 'load' }, read) // => true */
-const isEnteredAgain = (between, { name }, read) => between.some((step, index) => step.otherPath !== undefined
-  || (index < between.length - 1 && name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name)));
+/** Whether the cited lines of a step call a function, so it is entered again. Called by {@link stepBehindExit} and {@link meaningAfterExit}. @example isCalledBy({ path: 'a.ts', line: 3, has: 'load(' }, { name: 'load' }, read) // => true */
+const isCalledBy = (step, { name }, read) => name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name);
+/** Whether a line lies in a range of lines. Called by {@link meaningAfterExit}. @example isWithin(3, 3, 5) // => true */
+const isWithin = (line, first, last) => line >= first && line <= last;
+/**
+ * Tells what a later step means for a function that an earlier one has ended.
+ * Called by {@link stepBehindExit}.
+ * @param left - The function, and the file and the statement it was left in (`path`, `exit`).
+ * @returns `behind` for a line of the function that no path reaches from there, `again` when the function goes on: a `catch` around the statement holds the line, or the line calls the function; else undefined, also for a `finally`, behind which it stays left.
+ * @example meaningAfterExit({ path: 'a.ts', line: 9, has: 'close()' }, left, read) // => 'behind'
+ */
+function meaningAfterExit(later, left, read) {
+  const { path, line } = later, { exit } = left;
+  // A line inside the returned expression still belongs to that statement.
+  const isInFunction = path === left.path && !isWithin(line, exit.line, exit.lastLine) && read.sourceOf(path).flow().functionAt(line)?.firstLine === left.firstLine;
+  const handler = isInFunction ? exit.handlers.find(({ firstLine, lastLine }) => isWithin(line, firstLine, lastLine)) : undefined;
+  if (isInFunction && !handler) return 'behind';
+  return handler?.goesOn || isCalledBy(later, left, read) ? 'again' : undefined;
+}
+/**
+ * Finds the later step that goes on in a function which a step has ended. Another path, or a call of the function, also in the returned expression, begins anew.
+ * Called by {@link checkOnePath} for each step that ends one.
+ * @returns The place of the later step, or -1.
+ * @example stepBehindExit(steps, 1, left, read) // => 2
+ */
+function stepBehindExit(steps, index, left, read) {
+  if (isCalledBy(steps[index], left, read)) return -1;
+  for (let at = index + 1; at < steps.length && steps[at].otherPath === undefined; at += 1) {
+    const meaning = meaningAfterExit(steps[at], left, read);
+    if (meaning) return meaning === 'behind' ? at : -1;
+  }
+  return -1;
+}
 /**
  * Refuses a tour that goes on in a function after a step that ended it: a tour is one path that can really happen, and two returns of one function are two paths.
  * What the lines do is read with the tokens of the extension's source search (`sourceFlowOf`); no word of the author decides it.
@@ -282,14 +312,11 @@ const isEnteredAgain = (between, { name }, read) => between.some((step, index) =
  * @example checkOnePath(steps, read, report) // notes "steps[2].line: goes on in the function that steps[1] left at auth.ts:42. …"
  */
 function checkOnePath(steps, read, report) {
-  const flowOf = step => read.sourceOf(step.path).flow(), functionOf = step => flowOf(step).functionAt(step.line);
   steps.forEach((step, index) => {
-    const exit = flowOf(step).exitIn(step), left = functionOf(step);
+    const flow = read.sourceOf(step.path).flow(), exit = flow.exitIn(step), left = flow.functionAt(step.line);
     if (!exit || !left) return;
-    // A line inside the returned expression still belongs to that statement.
-    const isBehind = later => later.path === step.path && (later.line < exit.line || later.line > exit.lastLine) && functionOf(later)?.firstLine === left.firstLine;
-    const again = steps.findIndex((later, at) => at > index && isBehind(later));
-    if (again === -1 || isEnteredAgain(steps.slice(index + 1, again + 1), left, read)) return;
+    const again = stepBehindExit(steps, index, { ...left, path: step.path, exit }, read);
+    if (again === -1) return;
     const hint = exit.isConditional ? ` If line ${exit.line} does not return on this path, let “has” of steps[${index}] end before the return.` : '';
     report.add(`steps[${again}].line`, `goes on in the function that steps[${index}] left at ${step.path}:${exit.line}. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath.${hint}`);
   });

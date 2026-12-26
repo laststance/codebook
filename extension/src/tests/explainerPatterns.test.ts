@@ -867,6 +867,146 @@ test('no word of the author and no bracket in a text lets a tour go on behind a 
     )
 })
 
+// Value: protects=the author of a tour through a failure: what is thrown is caught, and what is cleaned up runs after a return; fails_when=a step in the `catch` or `finally` around a cited `throw` or `return` is refused, or what follows the caught error; why_new=review of 0.2.196 (explainer-patterns.mjs:274; check-package.mjs throws on line 19 and prints it on line 36); seam=the lines of an invented function
+test('a tour may go from a throw or a return in a try to what catches it or cleans up after it', async () => {
+  // Arrange
+  const body = [
+    '  try {',
+    '    if (isEmpty) throw stop',
+    '    return send()',
+    '  } catch (error) {',
+    '    report(error)',
+    '  } finally {',
+    '    close()',
+    '  }',
+    '  log()',
+  ]
+  const thrown = { line: 7, has: 'throw stop' }
+  const returned = { line: 8, has: 'return send()' }
+  const caught = { line: 10, has: 'report(error)' }
+  const closed = { line: 12, has: 'close()' }
+  const after = { line: 14, has: 'log()' }
+
+  // Act
+  const drawn = [
+    await tourOf(body, [thrown, caught, closed, after]),
+    await tourOf(body, [thrown, after]),
+    await tourOf(body, [returned, closed]),
+    await tourOf(body, [returned, caught, after]),
+  ]
+  const refused = [
+    await tourOf(body, [thrown, returned]),
+    await tourOf(body, [returned, after]),
+    await tourOf(body, [returned, closed, after]),
+  ]
+
+  // Assert
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
+  assert.deepEqual(
+    refused.map(
+      (outcome) =>
+        /steps\[\d\]\.line: goes on in the function that steps\[1\] left at src\/work\.ts:\d+/.exec(
+          outcome,
+        )?.[0],
+    ),
+    [
+      'steps[2].line: goes on in the function that steps[1] left at src/work.ts:7',
+      'steps[2].line: goes on in the function that steps[1] left at src/work.ts:8',
+      'steps[3].line: goes on in the function that steps[1] left at src/work.ts:8',
+    ],
+  )
+})
+
+// Value: protects=the author of the same tour in Python, whose blocks have no braces; fails_when=a step in the `except` or `finally` around a cited `raise` is refused, or one that no error reaches is drawn; why_new=review of 0.2.196 (explainer-patterns.mjs:274); seam=the lines of an invented module
+test('a tour may go from a raise to its except in Python, and not on inside the try', async () => {
+  // Arrange
+  const sources = {
+    'src/save.py': [
+      'def caller():',
+      '    save(1)',
+      '',
+      'def save(note):',
+      '    try:',
+      '        if note:',
+      '            raise ValueError(note)',
+      '        send(note)',
+      '    except ValueError as error:',
+      '        report(error)',
+      '    finally:',
+      '        close()',
+    ],
+  }
+  const tourThroughSave = (...lines: { line: number; has: string }[]) => {
+    const cite = (line: number, has: string) => ({
+      path: 'src/save.py',
+      line,
+      has,
+    })
+    return outcomeOf(
+      [
+        {
+          id: 'save',
+          kind: 'code-step-tour',
+          title: 'A note that fails',
+          point: 'The error is reported.',
+          parts: [
+            { id: 'caller', label: 'caller', ...cite(1, 'def caller') },
+            { id: 'save', label: 'save', ...cite(4, 'def save') },
+          ],
+          steps: [
+            {
+              from: 'caller',
+              to: 'save',
+              label: 'saves',
+              ...cite(2, 'save(1)'),
+            },
+            ...lines.map(({ line, has }) => ({
+              from: 'save',
+              to: 'save',
+              label: 'goes on',
+              ...cite(line, has),
+            })),
+          ],
+        },
+      ],
+      { sources },
+    )
+  }
+  const raised = { line: 7, has: 'raise ValueError' }
+
+  // Act
+  const caught = await tourThroughSave(
+    raised,
+    { line: 10, has: 'report(error)' },
+    { line: 12, has: 'close()' },
+  )
+  const inside = await tourThroughSave(raised, { line: 8, has: 'send(note)' })
+
+  // Assert
+  assert.match(caught, /^<figure class="codebook-explainer"/)
+  assert.match(
+    inside,
+    /steps\[2\]\.line: goes on in the function that steps\[1\] left at src\/save\.py:7\./,
+  )
+})
+
+// Value: protects=the author of a tour through a function that calls itself in what it returns; fails_when=the returned call does not count as entering the function again; why_new=review of 0.2.196 (explainer-patterns.mjs:274); seam=the lines of an invented function
+test('a tour may go from a return that calls its own function to the first line of that function', async () => {
+  // Act
+  const outcome = await tourOf(
+    ['  if (isDone) return 0', '  return 1 + work(next)'],
+    [
+      { line: 6, has: 'if (isDone)' },
+      { line: 7, has: 'work(next)' },
+      { line: 6, has: 'return 0' },
+    ],
+  )
+
+  // Assert
+  assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
 // Value: protects=a password of one file that the words beside another file's figure repeat, on the same page, also where a newer Codebook names the file with its line; fails_when=each figure is checked against its own files only, or `src/door.ts:2` names no file; why_new=review of 0.2.196 (explainer-patterns.mjs:138); seam=the door's file with hidden values
 test('words that repeat a hidden value are refused in every figure of the page, whichever of them names the file', async () => {
   // Arrange

@@ -73,9 +73,10 @@ One action through several files. Codebook draws the files with their steps, an 
 - `parts`: 2 to 6, who acts, from left to right: each `id`, `label` (at most 24 characters) and a cited line that shows the part (its function, its component, its table).
 - `steps`: 2 to 12 in the order they run, each `from` and `to` (ids of `parts`; the same id twice is a step inside one part), `label` (what happens, at most 40 characters), the cited line that makes it happen (the call, not the function it calls), and where useful `endLine` (the lines of this step, at most 8), `text` (at most 200 characters), `inferred` and `otherPath`.
 - Every step starts at a part an earlier step reached, and every part is reached.
-- **A tour follows one path that can really happen.** A step that cites a `return` or a `throw` leaves its function, and no later step goes on in it. No word of yours changes that; three things do:
+- **A tour follows one path that can really happen.** A step that cites a `return` or a `throw` leaves its function, and no later step goes on in it. No word of yours changes that; four things do:
   - The line does not return on this path: end `has` before the return, `if (!user)` of `if (!user) return null`. Leave such a check out when it only stops another case.
-  - The function runs again: cite the line that calls it, between the two steps.
+  - The function runs again: cite the line that calls it, between the two steps. A `return` that calls its own function (`return 1 + walk(next)`) does so itself.
+  - A `try` stands around the line: a step in its `catch`, `except` or `finally` may follow, and behind a `catch` the function goes on.
   - The tour also shows another case: the first step of that case carries `otherPath` with its name, at most 60 characters (“Nobody has this e-mail”). Codebook draws it as another path. Often a `decision-table` or a sentence beside the figure says it sooner.
 
 ```json

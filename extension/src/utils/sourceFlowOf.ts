@@ -1,3 +1,4 @@
+import { escapeRegExp } from './escapeRegExp'
 import {
   functionBodiesOf,
   lineOfToken,
@@ -9,11 +10,21 @@ import { tokenFrom } from './sourcePlaces'
 import { sourceTokensOf, tokenTextOf } from './sourceTokens'
 import { textRegionsOf } from './textRegionsOf'
 import { truthOfPiece } from './truthOfPiece'
+import {
+  handlersByIndentation,
+  handlersInBraces,
+  type SourceHandler,
+} from './tryHandlersOf'
 
 /** Lines a figure cites, counted from 1, with the piece of the first one that its author named. */
 type CitedLines = { line: number; endLine?: number | undefined; has: string }
-/** The end of a function in cited lines: the line of the statement, the last line it reaches, and whether a condition on its line decides it. */
-type SourceExit = { line: number; lastLine: number; isConditional: boolean }
+/** The end of a function in cited lines: the line of the statement, the last line it reaches, whether a condition on its line decides it, and the lines of a `try` around it that can run after it. */
+type SourceExit = {
+  line: number
+  lastLine: number
+  isConditional: boolean
+  handlers: readonly SourceHandler[]
+}
 /** What the lines of a source do to the function they stand in. */
 export type SourceFlow = {
   /** The function a line runs in; `undefined` outside every function this reader understands. */
@@ -33,6 +44,8 @@ const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** Languages that write the condition of a statement behind it. */
 const TRAILING_CONDITION_PATH = /\.rb$/i
 const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw', 'raise'])
+/** The brackets of a call behind the name, with the types it is given: `<User>(`, in Rust `::<User>(`. */
+const CALL_WITH_TYPES = /(?:::)?<[^;]{0,200}?>\(/y
 /** What a statement can begin behind on its line. */
 const BEFORE_A_STATEMENT: ReadonlySet<string> = new Set([
   ...'{};):&|',
@@ -95,7 +108,7 @@ export function sourceFlowOf(
     tokens,
     lineStarts: lineStartsOf(text),
   }
-  const bodies = functionBodiesOf(source, path)
+  const { bodies, blocks, unread } = functionBodiesOf(source, path)
   const wordAt = (index: number): string => tokenTextOf(text, tokens, index)
   const lineOf = (index: number): number => lineOfToken(source, index)
 
@@ -117,12 +130,27 @@ export function sourceFlowOf(
       (_unused, offset) => from + offset,
     ).filter((index) => tokens.kinds[index] !== 'comment')
   }
-  /** The brace that opens the function a token runs in, or `undefined`. */
+  /** Whether a brace is one nobody can read. */
+  const isUnread = (holder: number): boolean =>
+    unread.has(holder) ||
+    (wordAt(holder) === '{' && tokens.pairs[holder] === -1)
+  /** The brace that opens the function a token runs in, `-1` outside every function, and `undefined` where a brace around it cannot be read. */
   const bodyOf = (token: number | undefined): number | undefined => {
     let holder = token === undefined ? -1 : tokens.parents[token]!
-    while (holder !== -1 && !bodies.has(holder))
+    while (holder !== -1 && !bodies.has(holder)) {
+      if (isUnread(holder)) return undefined
       holder = tokens.parents[holder]!
-    return holder === -1 ? undefined : holder
+    }
+    return holder
+  }
+  /** The same for a statement, which stands in a function or a block: in an object or a type it belongs to a function this reader does not know. */
+  const bodyOfStatement = (token: number): number | undefined => {
+    let holder = tokens.parents[token]!
+    while (holder !== -1 && !bodies.has(holder)) {
+      if (wordAt(holder) === '{' && !blocks.has(holder)) return undefined
+      holder = tokens.parents[holder]!
+    }
+    return holder
   }
   const functionAt = (line: number): SourceFunction | undefined => {
     if (INDENTED_PATH.test(path)) return indentedFunctionAt(lines, line)
@@ -166,46 +194,77 @@ export function sourceFlowOf(
     }
     return lineOf(last)
   }
+  /** Whether a token stands right behind `&&` or `||`. */
+  const isBehindEither = (token: number): boolean => {
+    const before = besideOf(token, -1) ?? -1
+    return /^(?:&&|\|\|)$/.test(
+      wordAt(besideOf(before, -1) ?? -1) + wordAt(before),
+    )
+  }
+  /** Whether a block opens on the line of a statement and holds it: `check() || { return 1; }`, or the last line of a long condition. */
+  const isInBlockOfLine = (token: number): boolean => {
+    let holder = tokens.parents[token]!
+    while (holder !== -1 && lineOf(holder) === lineOf(token)) {
+      if (blocks.has(holder)) return true
+      holder = tokens.parents[holder]!
+    }
+    return false
+  }
   /** Whether a statement on a line depends on a condition the same line holds. */
   const isConditional = (exit: number): boolean =>
+    isBehindEither(exit) ||
+    isInBlockOfLine(exit) ||
     tokensOn(lineOf(exit)).some(
       (index) =>
         CONDITION_WORDS.has(wordAt(index)) &&
         (index < exit || TRAILING_CONDITION_PATH.test(path)),
-    ) || /[&|]{2}\s*$/.test(text.slice(0, tokens.starts[exit]))
-  /** Whether the piece an author named of a line reaches a token of it: the piece says which part of the line runs. */
-  const doesPieceReach = (cited: CitedLines, token: number): boolean => {
-    const squeezed = (part: string): string => part.replace(/\s+/g, ' ')
-    const lineStart = source.lineStarts[cited.line - 1]!
-    const line = squeezed(lines[cited.line - 1]!).trimStart()
-    const before = squeezed(
-      text.slice(lineStart, tokens.starts[token]),
-    ).trimStart()
-    const piece = squeezed(cited.has).trim()
+    )
+  /** The place behind the piece an author named of a line: the piece says which part of the line runs. */
+  const pieceEndOf = ({ line, has }: CitedLines): number => {
+    const piece = has.trim().split(/\s+/).map(escapeRegExp).join('\\s+')
     // The last place the piece stands at: where it could mean both parts, it means the return.
-    return line.lastIndexOf(piece) + piece.length > before.length
+    const last = Array.from(
+      lines[line - 1]!.matchAll(new RegExp(`(?=(${piece}))`, 'g')),
+    ).at(-1)
+    return (
+      source.lineStarts[line - 1]! + (last ? last.index + last[1]!.length : 0)
+    )
   }
   /** Whether a token of the cited lines ends the function the first of them runs in, on the part of the line the author named. */
   const isExitOf = (
     cited: CitedLines,
-    first: number | undefined,
+    { first, pieceEnd }: { first: number | undefined; pieceEnd: number },
     index: number,
   ): boolean =>
     isExit(index) &&
     // A return of a function written inside the line ends that one alone.
-    bodyOf(index) === bodyOf(first) &&
+    bodyOfStatement(index) !== undefined &&
+    bodyOfStatement(index) === bodyOf(first) &&
     (lineOf(index) > cited.line ||
       !isConditional(index) ||
-      doesPieceReach(cited, index))
+      tokens.starts[index]! < pieceEnd)
+  /** The lines of the `try` statements around a statement that can run after it. */
+  const handlersOf = (exit: number): SourceHandler[] => {
+    const isThrow = wordAt(exit) === 'throw' || wordAt(exit) === 'raise'
+    return INDENTED_PATH.test(path)
+      ? handlersByIndentation(lines, lineOf(exit), isThrow)
+      : handlersInBraces(source, exit, {
+          path,
+          isThrow,
+          body: bodyOf(exit) ?? -1,
+        })
+  }
   const exitIn = (cited: CitedLines): SourceExit | undefined => {
     const cites = tokensOn(cited.line, cited.endLine)
-    const exit = cites.find((index) => isExitOf(cited, cites[0], index))
+    const named = { first: cites[0], pieceEnd: pieceEndOf(cited) }
+    const exit = cites.find((index) => isExitOf(cited, named, index))
     return exit === undefined
       ? undefined
       : {
           line: lineOf(exit),
           lastLine: lastLineOf(exit),
           isConditional: isConditional(exit),
+          handlers: handlersOf(exit),
         }
   }
 
@@ -220,9 +279,11 @@ export function sourceFlowOf(
       return false
     const before = besideOf(index, -1)
     const after = besideOf(index, 1)
+    CALL_WITH_TYPES.lastIndex = tokens.ends[index]!
     // A component is called by its element.
     return (
       (after !== undefined && wordAt(after) === '(') ||
+      CALL_WITH_TYPES.test(text) ||
       (before !== undefined && wordAt(before) === '<')
     )
   }
@@ -239,7 +300,8 @@ export function sourceFlowOf(
     const [exit, another] = onLine.filter((index) => isExit(index))
     if (word === undefined || exit === undefined || another !== undefined)
       return undefined
-    if (exit < word || !doesPieceReach(cited, exit)) return undefined
+    if (exit < word || tokens.starts[exit]! >= pieceEndOf(cited))
+      return undefined
     // The condition ends before the return, its brace, colon and `else`.
     const condition = text
       .slice(tokens.ends[word], tokens.starts[exit])

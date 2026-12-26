@@ -253,3 +253,126 @@ test('a line tells what the piece of its own condition has to be for its return,
     false,
   ])
 })
+
+// Value: protects=the reader of a tour through a function with functions in it: a return of the inner one ends that one alone; fails_when=a type or an object written in braces hides where an inner function begins, or an object behind a call is taken for a function; why_new=review of 0.2.196 (functionBodiesOf.ts:48); seam=none (the real tokens)
+test('an inner function is known whatever type it returns, and an object behind a call is none', () => {
+  // Act
+  const typescript = functionsOf(
+    [
+      'export function createStore(cache) {',
+      '  function read(id: string): { value: number } {',
+      '    return cache.get(id)',
+      '  }',
+      '  async function load(): Promise<{ value: number }> {',
+      '    return cache.first',
+      '  }',
+      '  async function find(): Promise<',
+      '    { value: number } | undefined',
+      '  > {',
+      '    return cache.last',
+      '  }',
+      '  send(urlOf(cache), {',
+      '    body: 1,',
+      '  })',
+      '  return {',
+      '    match<T>(path: T) {',
+      '      return path',
+      '    },',
+      '  }',
+      '}',
+    ],
+    'src/store.ts',
+  )
+  const rust = functionsOf(
+    [
+      'fn serve(x: u32) {',
+      '    spawn(async move {',
+      '        return;',
+      '    });',
+      '    let double = |y: u32| -> u32 {',
+      '        return y;',
+      '    };',
+      '    match x {',
+      '        1 | 2 => {',
+      '            listen();',
+      '        }',
+      '    }',
+      '}',
+    ],
+    'src/main.rs',
+  )
+
+  // Assert
+  assert.deepEqual(
+    [3, 6, 11, 14, 16, 18, 20].map((line) => typescript[line - 1]),
+    [
+      '2 read',
+      '5 load',
+      '8 find',
+      '1 createStore',
+      '1 createStore',
+      '17 match',
+      '1 createStore',
+    ],
+  )
+  assert.deepEqual(
+    [3, 5, 6, 10].map((line) => rust[line - 1]),
+    ['2 ?', '1 serve', '5 double', '1 serve'],
+  )
+})
+
+// Value: protects=the author of a true tour in a language or a layout this reader knows little of: it says nothing instead of something wrong; fails_when=a return inside a brace nobody can read ends the function around it; why_new=review of 0.2.196 (functionBodiesOf.ts:125); seam=none (the real tokens)
+test('a return inside a brace the reader cannot read ends no function it knows', () => {
+  // Arrange
+  const flow = sourceFlowOf(
+    [
+      'int load(int x) {',
+      '  run(x)',
+      '  {',
+      '    return 1;',
+      '  }',
+      '  return 2;',
+      '}',
+    ],
+    'src/load.c',
+  )
+
+  // Act
+  const ends = [
+    flow.exitIn({ line: 4, has: 'return 1' }),
+    flow.exitIn({ line: 6, has: 'return 2' }),
+  ].map((exit) => exit?.line)
+
+  // Assert
+  assert.deepEqual(ends, [undefined, 6])
+})
+
+// Value: protects=the reader of a tour that passes a shell check, and of one that enters a function again by a call with types; fails_when=`|| { …; return 1; }` ends the function although its command went well, or a call with the types it is given is none; why_new=review of 0.2.196 (sourceFlowOf.ts:134); seam=none (the real tokens)
+test('a group behind || ends its function only where the cited piece reaches it, and a call may carry types', () => {
+  // Arrange
+  const shell = sourceFlowOf(
+    [
+      'save() {',
+      '  mkdir -p "$dir" || { echo "no folder"; return 1; }',
+      '  cp note "$dir"',
+      '}',
+    ],
+    'bin/save.sh',
+  )
+  const calls = sourceFlowOf(
+    ['load<User>(id)', 'load::<User>(id)', 'if (load < most) run(id)'],
+    'src/a.ts',
+  )
+
+  // Act
+  const ends = ['mkdir -p', 'return 1'].map(
+    (has) => shell.exitIn({ line: 2, has })?.line,
+  )
+  const isCall = [1, 2, 3].map((line) =>
+    calls.isCallIn({ line, has: 'load' }, 'load'),
+  )
+
+  // Assert
+  assert.deepEqual(ends, [undefined, 2])
+  assert.deepEqual(isCall, [true, true, false])
+})
