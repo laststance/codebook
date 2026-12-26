@@ -10,7 +10,7 @@ metadata:
 Use this skill for the user's request in the current editor workspace. First route the request:
 
 - **DeepWiki generation, update, reading or repository questions:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. Use normal editor-agent workspace capabilities. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
-- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, identify the missing capability and direct the user to **Codebook: Set Up AI Chat**. A generic source explanation is not an observed Codebook result.
+- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**. A generic source explanation is not an observed Codebook result.
 
 **Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal, and do not send requests with your own commands (`curl`), also when that looks quicker. When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
 
