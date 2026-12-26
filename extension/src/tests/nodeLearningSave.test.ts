@@ -280,6 +280,36 @@ test('a partially saved test replay names each missing part and raises one notif
   ])
 })
 
+// Value: protects=a passed test whose run went on without a declared stop, or without a required value: partially saved with the reason; fails_when=the item reads "Learning saved" with "capture complete" beside a replay that reads "Capture partial"; why_new=such a history lacks no part a new save could name, so only its status tells (review of 0.2.197); seam=the store's summary is a fake; no_claim=how the store words the reason (nodeTestRunGaps tests)
+test('a passed test whose run went on without a declared stop is partially saved and says which', async () => {
+  // Arrange
+  const reason = 'The test passed, but the run has no pause at src/theme.ts:9.'
+  const recorder = recordingHost({
+    summaries: [async () => summary({ status: 'partial', reason })],
+  })
+  const save = new NodeLearningSave(recorder.host)
+  const record = testRun({ nodePhase: 'completed' })
+  recorder.use(record)
+
+  // Act
+  await save.save(record)
+
+  // Assert
+  const item = save.item(record)
+  assert.equal(item?.text, '$(warning) Learning partially saved · Open replay')
+  assert.equal(
+    item?.tooltip,
+    'Saved available learning · Test passed · exit code 0 · Capture partial: The test passed, but the run has no pause at src/theme.ts:9. Open replay to inspect retained evidence.',
+  )
+  assert.deepEqual(recorder.notified, [
+    {
+      severity: 'warning',
+      text: 'Learning partially saved. The test passed, but the run has no pause at src/theme.ts:9.',
+      actions: ['Open replay'],
+    },
+  ])
+})
+
 // Value: protects=a failing test whose replay lacks nothing: partially saved with its verdict only, and a notification that says the test did not pass; fails_when=a failing test reads saved, or reads "Missing" with nothing missing; why_new=a failing test read as missing evidence (DS9, X16); seam=the run's result and the store's summary are fakes; no_claim=none beyond protects
 test('a failing test with nothing missing is partially saved with its verdict only', async () => {
   // Arrange

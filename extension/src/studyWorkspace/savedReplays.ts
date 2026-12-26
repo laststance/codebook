@@ -11,11 +11,11 @@ import {
   type NodeHistoryProfile,
 } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
-import type { RecordingCatalogEntry } from '../recordingSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
+import { describeBrowserCapture } from '../utils/describeBrowserCapture'
 import { describeHistoryReplayRow } from '../utils/describeHistoryReplayRow'
 import { describeLibraryReadFailure } from '../utils/describeLibraryReadFailure'
 import { describeRunGaps } from '../utils/describeRunGaps'
@@ -65,16 +65,6 @@ export type SavedReplayList = {
   /** Why a part of the storage could not be read; the replays are then those that could. */
   failure?: string
 }
-
-/** The words a recording's status gives the hover text of a browser replay. */
-const RECORDING_STATUS_WORDS: Record<RecordingCatalogEntry['status'], string> =
-  {
-    recording: 'recording',
-    finalized: 'capture complete',
-    partial: 'capture partial',
-    interrupted: 'capture partial',
-    unfinalized: 'capture partial',
-  }
 
 /** Names a row: its profile, or `browser`, and its study id. @example keyOf('a_b', 'rust-test') // => 'rust-test:a_b' */
 function keyOf(studyId: string, profile?: NodeHistoryProfile): string {
@@ -694,6 +684,7 @@ export class SavedReplays {
     const recording = (await recordings?.list().catch(() => []))?.find(
       ({ studyId }) => studyId === replay.studyId,
     )
+    const gaps = study && describeRunGaps(study)
     const summary = study?.learningSummary?.content
     const cited = new Set(
       summary?.steps.flatMap(({ reference }) =>
@@ -705,11 +696,11 @@ export class SavedReplays {
       result: [
         replay.kind,
         ...(study ? [outcomeWordsOf(study)] : []),
-        recording ? RECORDING_STATUS_WORDS[recording.status] : 'no recording',
+        describeBrowserCapture(recording?.status, gaps),
       ].join(' · '),
       ...(study
         ? {
-            gaps: describeRunGaps(study),
+            gaps,
             stops: {
               total: study.observations.length,
               explained: study.observations.filter(

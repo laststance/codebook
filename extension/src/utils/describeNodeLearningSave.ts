@@ -22,6 +22,8 @@ export type NodeLearningSaveMessage =
       kind: 'partial'
       verdict: NodeTestVerdict
       missing: readonly NodeLearningPart[]
+      /** What a passed test's run went on without, when no missing part names it. */
+      captureReason?: string
     }
   | { kind: 'stop-rejected'; cause: string }
   | { kind: 'read-failed'; cause: string }
@@ -32,6 +34,8 @@ export type NodeLearningSaveMessage =
       result: NodeTestResultFacts | undefined
       explanations: readonly NodeLearningExplanationPart[]
       capture: readonly NodeLearningCapturePart[]
+      /** What a passed test's run went on without, when no capture part names it. */
+      captureReason?: string
     }
   | { kind: 'nothing-yet' }
   | { kind: 'open-refused'; profile?: OpenFailedProfile }
@@ -73,7 +77,7 @@ function wordParts(parts: readonly NodeLearningPart[]): string {
 }
 
 /**
- * Composes the partial-save notification from the sentences that apply, in the String catalog's order: the verdict of a test that did not pass, the explanations to ask the chat for, and the capture no explanation can add.
+ * Composes the partial-save notification from the sentences that apply, in the String catalog's order: the verdict of a test that did not pass, what a passed one went on without, the explanations to ask the chat for, and the capture no explanation can add.
  * @param message - The notice's result and missing parts.
  * @returns The notification's text.
  * @example
@@ -93,6 +97,8 @@ function partialNotice(
     sentences.push(
       `The test ended by signal ${String(message.result?.signal)}; the replay holds the run up to it.`,
     )
+  if (message.captureReason)
+    sentences.push(cutCauseForDisplay(message.captureReason))
   // Only an explanation gap is offered to the chat: no explanation adds a recording.
   if (message.explanations.length)
     sentences.push(
@@ -103,6 +109,28 @@ function partialNotice(
       `Not recorded: ${wordParts(message.capture)}. An explanation cannot add them; only a new test run records them.`,
     )
   return sentences.join(' ')
+}
+
+/**
+ * Joins what the tooltip of a partial Save names: the verdict, the missing parts, and what a passed test's run went on without, whose sentence ends the line itself.
+ * @param message - The partial state.
+ * @returns The line, with its period.
+ * @example partialParts({ kind: 'partial', verdict: 'Test failed · exit code 1', missing: [] }) // => 'Saved available learning · Test failed · exit code 1.'
+ */
+function partialParts({
+  verdict,
+  missing,
+  captureReason,
+}: Extract<NodeLearningSaveMessage, { kind: 'partial' }>): string {
+  const line = [
+    'Saved available learning',
+    verdict,
+    ...(missing.length ? [`Missing: ${wordParts(missing)}`] : []),
+    ...(captureReason
+      ? [`Capture partial: ${cutCauseForDisplay(captureReason)}`]
+      : []),
+  ].join(' · ')
+  return line.endsWith('.') ? line : `${line}.`
 }
 
 /**
@@ -152,7 +180,7 @@ export function describeNodeLearningSave(
     case 'partial':
       return {
         text: '$(warning) Learning partially saved · Open replay',
-        tooltip: `Saved available learning · ${message.verdict}${message.missing.length ? ` · Missing: ${wordParts(message.missing)}` : ''}. Open replay to inspect retained evidence.`,
+        tooltip: `${partialParts(message)} Open replay to inspect retained evidence.`,
       }
     case 'stop-rejected':
       return {

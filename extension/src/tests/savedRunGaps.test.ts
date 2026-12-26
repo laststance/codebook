@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { ConfiguredStudy } from '../configuredStudySchemas'
+import { describeBrowserCapture } from '../utils/describeBrowserCapture'
 import { describeRunGaps } from '../utils/describeRunGaps'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
@@ -58,6 +59,24 @@ test('what a saved run went on without is counted in words, and a run that got e
     'Went on without 2 pictures',
     'Went on without 1 declared stop and 2 pictures',
   ])
+})
+
+// Protects from: a hover text that reads "capture complete" right above "Went on without 1 declared stop", because the page itself was recorded to the end (review of 0.2.197).
+test('a browser replay whose run went on without something never reads capture complete', () => {
+  // Act and Assert
+  assert.equal(
+    describeBrowserCapture('finalized', 'Went on without 1 declared stop'),
+    'capture partial',
+  )
+  assert.equal(
+    describeBrowserCapture('finalized', undefined),
+    'capture complete',
+  )
+  assert.equal(
+    describeBrowserCapture('recording', 'Went on without 1 declared stop'),
+    'recording',
+  )
+  assert.equal(describeBrowserCapture(undefined, undefined), 'no recording')
 })
 
 // Protects from: a learner who picks a replay in the Learning Library and finds out only inside it that a stop is missing, or who reads that a completed run failed because its declared result was not seen.
