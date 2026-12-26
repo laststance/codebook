@@ -234,6 +234,8 @@ export async function devinWindow(
     failTakeBackRecord?: boolean
     /** The position (1 for the window load's own) of the one look for an owed take-back that waits at `holds.owedTakeBackLook` before it reads the real record, as a read stuck on a failing disk until the test releases it. */
     holdOwedTakeBackLookAt?: number
+    /** Opens the window in Restricted Mode: the extension runs, and no folder counts as its workspace until `grantTrust`. */
+    startsUntrusted?: boolean
   } = {},
 ) {
   const directory =
@@ -336,6 +338,10 @@ export async function devinWindow(
   let currentWorkspace = directory
   // The listeners the window registered for a change of the workspace's folders; {@link changeFolder} fires them as the editor does.
   const folderListeners: Array<() => void> = []
+  // The learner's word on the folder, and the listeners the window registered for it and for its own focus.
+  let isTrusted = options.startsUntrusted !== true
+  const trustListeners: Array<() => void> = []
+  const focusListeners: Array<(state: { focused: boolean }) => void> = []
   /** Switches the folder the window serves and fires the window's registered folder-change listeners, as the editor does. */
   const changeFolder = (folder: string): void => {
     currentWorkspace = folder
@@ -415,11 +421,21 @@ export async function devinWindow(
         folderListeners.push(listener)
         return { dispose(): void {} }
       },
+      onDidGrantWorkspaceTrust: (listener: () => void) => {
+        trustListeners.push(listener)
+        return { dispose(): void {} }
+      },
       getConfiguration: () => ({
         get: (_name: string, fallback: string) => fallback,
       }),
     },
     window: {
+      onDidChangeWindowState: (
+        listener: (state: { focused: boolean }) => void,
+      ) => {
+        focusListeners.push(listener)
+        return { dispose(): void {} }
+      },
       createOutputChannel: () => ({
         info(line: string): void {
           outputLines.push(line)
@@ -504,7 +520,11 @@ export async function devinWindow(
         },
       }),
       './environment': {
-        requireWorkspace: () => currentWorkspace,
+        requireWorkspace: (): string => {
+          if (!isTrusted)
+            throw new Error('Trust this workspace before starting the server.')
+          return currentWorkspace
+        },
         createEnvironment: async () => ({
           workspace: options.serverFollowsFolder ? currentWorkspace : directory,
           dispose(): void {},
@@ -1048,6 +1068,15 @@ export async function devinWindow(
     releaseRewrite,
     /** Switches the folder the window serves and fires the registered folder-change listeners. */
     changeFolder,
+    /** Trusts the folder of a window opened with `startsUntrusted`, as the learner's "Yes, I trust the authors" does; the editor starts no extension anew for it. */
+    grantTrust: (): void => {
+      isTrusted = true
+      for (const listener of trustListeners) listener()
+    },
+    /** Tells the window that the learner came to it or left it. */
+    changeWindowFocus: (focused: boolean): void => {
+      for (const listener of focusListeners) listener({ focused })
+    },
     /** How many reads of the setup receipts the window started. */
     receiptReadCount: (): number => receiptReadCount,
     /** When each read of the setup receipts started (`performance.now()`), in order. */

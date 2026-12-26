@@ -210,6 +210,30 @@ test('a window leaves no mark, and makes no folder, where the agent folder is ab
   await assert.rejects(stat(agentDir), { code: 'ENOENT' })
 })
 
+// protects=each visit to a window takes its mark away for a moment, and a bridge that looks just then takes the window for one that starts slowly.
+test('a mark that stands is left as it is, and one of an earlier process with this id is written again', async (context) => {
+  // Arrange
+  const { agentDir, workspace } = await createFolders(context)
+  const path = join(agentDir, `${process.pid}.idle.json`)
+  await setIdleMark(agentDir, workspace)
+  const first = await stat(path)
+
+  // Act
+  await setIdleMark(agentDir, workspace)
+  const second = await stat(path)
+  await writeMark(agentDir, {
+    ...JSON.parse(await readFile(path, 'utf8')),
+    processStart: 'an earlier process',
+  })
+  await setIdleMark(agentDir, workspace)
+  const mark = JSON.parse(await readFile(path, 'utf8'))
+
+  // Assert
+  assert.equal(second.ino, first.ino)
+  assert.equal(second.mtimeMs, first.mtimeMs)
+  assert.equal(mark.processStart, (await currentStorageOwner()).processStart)
+})
+
 // protects=the marks of crashed windows gather in the folder every bridge lists.
 test('a new mark takes away the mark of a window that is gone, and its own names no token', async (context) => {
   // Arrange

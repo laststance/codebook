@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, realpath } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -120,6 +128,57 @@ test('the mark follows a change of the window’s folder', async (context) => {
       'the mark of the new folder',
       10_000,
     )
+  } finally {
+    await window.loaded.deactivate()
+  }
+})
+
+// protects=the chat of a project the learner has just opened for the first time waits, because the window was not trusted yet as Codebook started in it.
+test('a project that the learner trusts after its window opened leaves its mark', async (context) => {
+  // Arrange
+  const { storage, marks, markedFolder } = await usedStorage(context)
+  const window = await devinWindow(context, {
+    storageDirectory: storage,
+    startsUntrusted: true,
+  })
+  try {
+    await window.whenReconnected()
+    const beforeTrust = await marks()
+
+    // Act
+    window.grantTrust()
+
+    // Assert
+    await waitUntil(async () => (await marks()).length > 0, 'the mark', 10_000)
+    assert.deepEqual(beforeTrust, [])
+    assert.equal(await markedFolder(), storage)
+  } finally {
+    await window.loaded.deactivate()
+  }
+})
+
+// protects=the chat of a window that was open when AI chat was set up for the first time in another one waits, because there was no folder for its mark then.
+test('a window that was open before the first setup of any project leaves its mark once the learner comes to it', async (context) => {
+  // Arrange
+  const { storage, marks } = await usedStorage(context)
+  // not cleanup: before the first setup of any project the storage has no agent folder.
+  await rm(join(storage, 'agent'), { recursive: true })
+  const window = await devinWindow(context, { storageDirectory: storage })
+  try {
+    await window.whenReconnected()
+    // The window's own attempt at its start ends before the folder appears.
+    await delay(300)
+    // Another window sets AI chat up for its own project.
+    await mkdir(join(storage, 'agent'))
+    window.changeWindowFocus(false)
+    const beforeTheVisit = await marks()
+
+    // Act
+    window.changeWindowFocus(true)
+
+    // Assert
+    await waitUntil(async () => (await marks()).includes(MARK), 'the mark')
+    assert.deepEqual(beforeTheVisit, [])
   } finally {
     await window.loaded.deactivate()
   }

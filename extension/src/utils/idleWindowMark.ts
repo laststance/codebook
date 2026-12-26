@@ -29,10 +29,34 @@ function idleMarkPath(agentDir: string, pid: number): string {
 }
 
 /**
+ * Reads the mark at `path`: a regular file of a bounded size, never a link; called by {@link setIdleMark} for the window's own and by {@link isMarkedIdle}.
+ * @param path - The mark's path ({@link idleMarkPath}).
+ * @returns The mark; `undefined` for none, for one being written and for one of another version.
+ * @example (await readMark('/storage/agent/4242.idle.json'))?.workspace // => '/repo'
+ */
+async function readMark(
+  path: string,
+): Promise<z.infer<typeof idleWindowMarkSchema> | undefined> {
+  const file = await readWikiRegularFile(
+    path,
+    undefined,
+    DEVIN_DESCRIPTOR_LIMIT_BYTES,
+  )
+  try {
+    return (
+      file &&
+      idleWindowMarkSchema.parse(JSON.parse(file.bytes.toString('utf8')))
+    )
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Leaves or takes away the mark with which this window says that it runs no Codebook server because AI chat is not set up for its folder.
  *
- * Why it exists: the editor starts the bridge of a chat in every project once Set Up AI Chat ran in one, and only the window knows that its folder has no setup. Without the mark the bridge took such a window for one that starts slowly, and the chat waited two and a half minutes. Called by the extension after activation, after its server stopped or started, and after a change of the workspace's folder.
- * Nothing is written while the agent folder is absent: it comes with the first setup of any project, and so does the bridge that reads the mark.
+ * Why it exists: the editor starts the bridge of a chat in every project once Set Up AI Chat ran in one, and only the window knows that its folder has no setup. Without the mark the bridge took such a window for one that starts slowly, and the chat waited two and a half minutes. Called by {@link keepIdleMark} whenever a fact it depends on changed, and by the extension once its server's descriptor stands.
+ * Nothing is written while the agent folder is absent: it comes with the first setup of any project, and so does the bridge that reads the mark. A mark that stands already is left as it is, so no bridge finds it gone for a moment.
  * @param agentDir - The `agent` folder of Codebook's private storage.
  * @param workspace - The real path of the window's folder; left out to take the mark away.
  * @throws A file system failure of the write; the bridge then waits as it does without a mark.
@@ -43,12 +67,21 @@ export async function setIdleMark(
   agentDir: string,
   workspace?: string,
 ): Promise<void> {
+  const path = idleMarkPath(agentDir, process.pid)
+  if (workspace === undefined) return unlink(path).catch(() => undefined)
   const names = await readdir(agentDir).catch(() => undefined)
   if (!names) return
-  const path = idleMarkPath(agentDir, process.pid)
-  await unlink(path).catch(() => undefined)
-  if (workspace === undefined) return
   const identity = await currentStorageOwner()
+  const mark = { workspace, pid: process.pid, ...identity }
+  const standing = await readMark(path)
+  // One of an earlier process with this id names another start.
+  if (
+    standing?.workspace === workspace &&
+    standing.processStart === identity.processStart &&
+    standing.hostname === identity.hostname
+  )
+    return
+  await unlink(path).catch(() => undefined)
   // A window that crashed left its mark: nobody else takes it away.
   for (const name of names)
     if (
@@ -56,11 +89,10 @@ export async function setIdleMark(
       (await isDescriptorOwnerGone(join(agentDir, name), identity))
     )
       await unlink(join(agentDir, name)).catch(() => undefined)
-  await writeFile(
-    path,
-    JSON.stringify({ workspace, pid: process.pid, ...identity }),
-    { mode: PRIVATE_FILE_MODE, flag: 'wx' },
-  )
+  await writeFile(path, JSON.stringify(mark), {
+    mode: PRIVATE_FILE_MODE,
+    flag: 'wx',
+  })
 }
 
 /**
@@ -80,25 +112,12 @@ export async function isMarkedIdle(
   identity: StorageOwnerIdentity,
 ): Promise<boolean> {
   const path = idleMarkPath(agentDir, pid)
-  const file = await readWikiRegularFile(
-    path,
-    undefined,
-    DEVIN_DESCRIPTOR_LIMIT_BYTES,
+  const mark = await readMark(path)
+  return (
+    mark?.pid === pid &&
+    mark.workspace === realCwd &&
+    mark.hostname !== undefined &&
+    isSameStorageMachine(mark, identity) &&
+    !(await isDescriptorOwnerGone(path, identity))
   )
-  if (!file) return false
-  try {
-    const mark = idleWindowMarkSchema.parse(
-      JSON.parse(file.bytes.toString('utf8')),
-    )
-    return (
-      mark.pid === pid &&
-      mark.workspace === realCwd &&
-      mark.hostname !== undefined &&
-      isSameStorageMachine(mark, identity) &&
-      !(await isDescriptorOwnerGone(path, identity))
-    )
-  } catch {
-    // A mark being written, or one of another version.
-    return false
-  }
 }
