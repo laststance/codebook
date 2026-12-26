@@ -149,6 +149,29 @@ export function isOtherValue(above: FactReadings, here: FactReadings): boolean {
   return one !== undefined && other !== undefined && one !== other
 }
 
+/** Writes a path one way for a comparison with another: `stats["hits"]` as `stats.hits`. Called by {@link isOneValueAt}. @example comparablePathOf("stats['hits']") // => 'stats.hits' */
+const comparablePathOf = (path: string): string =>
+  plainPathOf(path).replace(/\[(["'`])([^"'`\]]+)\1\]/g, '.$2')
+/**
+ * Says whether two paths lead to one recorded value of a stop: a path can write a member, or the scope of a variable, in more than one way.
+ * Called by {@link resolveFlowDots}, whose lines each need a count of their own.
+ * @example isOneValueAt(stop, 'stats.hits', 'stats["hits"]') // => true
+ */
+export function isOneValueAt(
+  stop: RecordedStop,
+  path: string,
+  other: string,
+): boolean {
+  const [one] = variablesAt(stop, path)
+  return (
+    comparablePathOf(path) === comparablePathOf(other) ||
+    (one !== undefined &&
+      variablesAt(stop, other).some(
+        ({ variable }) => variable === one.variable,
+      ))
+  )
+}
+
 /** One member of a list or an object as the debugger recorded it. */
 export type RecordedMember = {
   name: string

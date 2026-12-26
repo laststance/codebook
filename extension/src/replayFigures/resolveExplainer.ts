@@ -1,6 +1,7 @@
 import { resolveCarry, type CarryFigure } from './carry'
 import type { ExplainerRecord } from './explainerRecords'
 import type { Report, StopsBySequence } from './figureParts'
+import { resolveFlowDots, type FlowDotsFigure } from './flowDots'
 import {
   resolveOperationStateChain,
   type OperationStateChainFigure,
@@ -22,6 +23,7 @@ import { resolveTraceTable, type TraceTableFigure } from './traceTable'
 /** A figure of a saved replay with the values Codebook read for it from the history; the words are the author's, the values, their order and their moments never are. */
 export type DrawnFigure =
   | CarryFigure
+  | FlowDotsFigure
   | OperationStateChainFigure
   | PlaceYourBetsFigure
   | ScenarioSwitchFigure
@@ -35,6 +37,7 @@ export const PART_NAMES = {
   'place-your-bets': 'answer',
   'scenario-switch': 'line',
   'operation-state-chain': 'state',
+  'flow-dots': 'way',
 } as const satisfies Record<DrawnFigure['kind'], string>
 /** A figure of a saved replay, or what stands in its place. */
 export type SavedFigure =
@@ -66,6 +69,8 @@ function figureOf(
       return resolveScenarioSwitch(record, stops, report)
     case 'operation-state-chain':
       return resolveOperationStateChain(record, stops, report)
+    case 'flow-dots':
+      return resolveFlowDots(record, stops, report)
   }
 }
 /**
@@ -112,6 +117,8 @@ export function momentsOf(figure: SavedFigure): number[] {
       return passesOf(figure).map(({ moment }) => moment)
     case 'operation-state-chain':
       return figure.states.map(({ moment }) => moment)
+    case 'flow-dots':
+      return figure.ways.map(({ moment }) => moment)
   }
 }
 /** Names one part of a figure for the sentence about the playhead. Called by {@link projectReplayFigures}. @example partNameOf(figure, 0) // => 'row 1' */

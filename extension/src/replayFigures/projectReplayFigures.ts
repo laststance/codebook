@@ -1,6 +1,7 @@
 import { viewOfCarry, type CarryView } from './carry'
 import { NOT_RECORDED } from './figureParts'
 import { shownWords, type FigurePositions } from './figureViews'
+import { viewOfFlowDots, type FlowDotsView } from './flowDots'
 import {
   viewOfOperationStateChain,
   type OperationStateChainView,
@@ -23,6 +24,7 @@ import { viewOfTraceTable, type TraceTableView } from './traceTable'
 /** A drawn figure of any kind as the page draws it. */
 type DrawnView =
   | CarryView
+  | FlowDotsView
   | OperationStateChainView
   | PlaceYourBetsView
   | ScenarioSwitchView
@@ -83,6 +85,8 @@ function drawnViewOf(
       return viewOfScenarioSwitch(figure, positions)
     case 'operation-state-chain':
       return viewOfOperationStateChain(figure, positions)
+    case 'flow-dots':
+      return viewOfFlowDots(figure, positions)
   }
 }
 /** Gives a figure, or what stands in its place, its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).title // => 'How long each try waits' */
@@ -102,6 +106,8 @@ function figureViewOf(
   }
 }
 
+/** Writes several numbers in a sentence: `1, 2 and 3`. */
+const NUMBERS = new Intl.ListFormat('en-GB')
 /** Says in words where the playhead stands in a figure. Called by {@link stateOf}. @example nowOf(figure, { count: 5, current: [], reached: 2 }, timeline) // => 'Not recorded at this moment · after row 2' */
 function nowOf(
   figure: DrawnFigure,
@@ -118,7 +124,7 @@ function nowOf(
   if (current.length > 0 && figure.kind === 'scenario-switch')
     return `At ${current.map((index) => partNameOf(figure, index)).join(' and ')}`
   if (current.length > 0)
-    return `At ${part}${current.length > 1 ? 's' : ''} ${current.map((index) => index + 1).join(' and ')} of ${count}`
+    return `At ${part}${current.length > 1 ? 's' : ''} ${NUMBERS.format(current.map((index) => String(index + 1)))} of ${count}`
   const what =
     shownStop === undefined ? NOT_RECORDED : `This stop has no ${part} here`
   return `${what} · ${reached === 0 ? `before ${partNameOf(figure, 0)}` : `after ${partNameOf(figure, reached - 1)}`}`

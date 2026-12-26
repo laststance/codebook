@@ -13952,6 +13952,109 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who asks which way most of it goes: every line holds dots in proportion to its recorded count, and they move only while the reader lets them; fails_when=a line holds more dots than it has room for or none for a small count, the dots move by themselves or against reduced motion, or a press does not lead to the recorded moment; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a Flow Dots figure draws the recorded counts and moves its dots only on request',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        await publish(regionTwoAt(4, { replayFigures: options.flowDots[4] }))
+        const movingDots = () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector('.replay-figure')
+                .getAnimations({ subtree: true })
+                .filter((animation) => animation.playState === 'running')
+                .length,
+          )
+        const drawn = await page.evaluate(() => {
+          const figure = document.querySelector('.replay-figure')
+          return {
+            now: figure.querySelector('.figure-now').textContent,
+            ways: Array.from(figure.querySelectorAll('li'), (way) => {
+              const line = way.querySelector('.figure-line')
+              const room = line.getBoundingClientRect().right
+              const dots = Array.from(line.querySelectorAll('i'))
+              return {
+                ends: way.querySelector('.figure-ends').innerText.split('\n'),
+                count: way.querySelector('.figure-change').textContent,
+                dots: dots.length,
+                isLess: dots.some((dot) =>
+                  dot.classList.contains('figure-less'),
+                ),
+                fits: dots.every(
+                  (dot) => dot.getBoundingClientRect().right <= room,
+                ),
+              }
+            }),
+            overflowPx:
+              document.documentElement.scrollWidth - window.innerWidth,
+          }
+        })
+        const still = await movingDots()
+        const run = page.getByRole('button', { name: 'Let it flow' })
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await run.press('Enter')
+        const flowing = await movingDots()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/flow-dots-300.png`,
+        })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        const reduced = {
+          moving: await movingDots(),
+          isButtonShown: await run.isVisible(),
+        }
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await run.press('Enter')
+        const stopped = await movingDots()
+        await clearSent()
+        await publish(regionTwoAt(5, { replayFigures: options.flowDots[5] }))
+        await clearSent()
+        await page.locator('.figure-press').first().press('Enter')
+        const byWay = await nodeRequests()
+        await page.emulateMedia({ reducedMotion: null })
+        const actual = { ...drawn, still, flowing, reduced, stopped, byWay }
+        cases.push({
+          name: 'a Flow Dots figure draws dots in proportion to the recorded counts inside its lines, moves them only while the reader lets them and never under reduced motion',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              now: 'At ways 1, 2 and 3 of 3',
+              ways: [
+                {
+                  ends: ['app', 'cache'],
+                  count: 'requests: 80',
+                  dots: 20,
+                  isLess: false,
+                  fits: true,
+                },
+                {
+                  ends: ['cache', 'database'],
+                  count: 'requests: 19',
+                  dots: 5,
+                  isLess: false,
+                  fits: true,
+                },
+                {
+                  ends: ['database', 'archive'],
+                  count: 'requests: 1',
+                  dots: 1,
+                  isLess: true,
+                  fits: true,
+                },
+              ],
+              overflowPx: 0,
+              still: 0,
+              flowing: 26,
+              reduced: { moving: 0, isButtonShown: false },
+              stopped: 0,
+              byWay: [{ type: 'node-history-event', sequence: 4 }],
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -14325,6 +14428,33 @@ const operationStateChainViews = viewsAtEachEvent({
     },
   ],
 })
+/** The counts of a cache that the fourth event recorded. */
+const flowDotsViews = viewsAtEachEvent({
+  kind: 'flow-dots',
+  id: 'cache',
+  title: 'What reaches the database',
+  point: 'One request in four goes past the cache.',
+  unit: 'requests',
+  perDot: 4,
+  ways: [
+    { from: 'app', to: 'cache', fact: 'stats.asked', count: '80', dots: 20 },
+    {
+      from: 'cache',
+      to: 'database',
+      label: 'not stored yet',
+      fact: 'stats.missed',
+      count: '19',
+      dots: 5,
+    },
+    {
+      from: 'database',
+      to: 'archive',
+      fact: 'stats.archived',
+      count: '1',
+      dots: 0,
+    },
+  ].map((way) => ({ ...momentAt(4), ...way })),
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
 const browserFigureViews = Object.fromEntries(
   [2000, 4000].map((positionMs) => [
@@ -14400,6 +14530,7 @@ try {
       placeYourBets: placeYourBetsViews,
       scenarioSwitch: scenarioSwitchViews,
       operationStateChain: operationStateChainViews,
+      flowDots: flowDotsViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

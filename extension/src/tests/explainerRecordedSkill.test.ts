@@ -36,16 +36,17 @@ test('every kind this version draws in a replay stands in the reference with an 
       'place-your-bets',
       'scenario-switch',
       'operation-state-chain',
+      'flow-dots',
     ],
   )
   assert.deepEqual(
     read.map(({ status }) => status),
-    ['known', 'known', 'known', 'known', 'known', 'known'],
+    ['known', 'known', 'known', 'known', 'known', 'known', 'known'],
   )
   assert.deepEqual(drawnKinds, {
     status: 'wrong',
     problems: [
-      'kind: “none” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain.',
+      'kind: “none” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain, flow-dots.',
     ],
   })
 })

@@ -457,6 +457,168 @@ test('of two saves with the replay open the later one stays, whichever ends firs
   }
 })
 
+// Value: protects=the learner who closes the window and opens the replay again: every kind of figure is there with its recorded values; fails_when=a kind is saved but not drawn by a new window, or loses what it names; why_new=Cycle 0209; seam=the editor's API is the reader harness; no_claim=drawing (Reader DOM)
+test('a replay reopened after a window reload shows a figure of every kind with its recorded values', async () => {
+  // Arrange: two passes of a handler; only the first reaches its second line.
+  const harness = await workspaceHarness()
+  try {
+    const { header, sequences } = await writeServerHistory(
+      repositoryOf(harness),
+      {
+        workspaceKey: workspaceKeyOf(harness),
+        declaredStops: 2,
+        hits: [
+          [0, 1],
+          [1, 1],
+          [0, 2],
+        ],
+        facts: [
+          { 'value:state': 'idle', 'value:user': 'ada', 'value:kept': '0' },
+          { 'value:state': 'busy', 'value:user': 'ada', 'value:kept': '0' },
+          {
+            'value:state': 'idle',
+            'value:user': 'bob',
+            'value:kept': '30',
+            'value:asked': '10',
+          },
+        ],
+      },
+    )
+    const { studyId } = header
+    const [first, second, third] = sequences.stops
+    const words = { title: 'About the handler', point: 'It is recorded.' }
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: serverMaterialCiting([
+        { type: 'request', sequence: sequences.request },
+      ]),
+      explainers: [
+        {
+          ...words,
+          id: 'table',
+          kind: 'trace-table',
+          columns: [{ label: 'user', fact: 'user' }],
+          rows: [{ stop: first }, { stop: third }],
+        },
+        {
+          ...words,
+          id: 'carry',
+          kind: 'carry',
+          steps: [
+            { stop: first, fact: 'user', label: 'First' },
+            { stop: third, fact: 'user', label: 'Second' },
+          ],
+        },
+        {
+          ...words,
+          id: 'machine',
+          kind: 'state-machine-replay',
+          fact: 'state',
+          events: [
+            { stop: first, label: 'starts' },
+            { stop: second, label: 'works' },
+            { stop: third, label: 'starts again' },
+          ],
+        },
+        {
+          ...words,
+          id: 'bet',
+          kind: 'place-your-bets',
+          question: 'Who comes second?',
+          stop: third,
+          fact: 'user',
+          guesses: ['ada'],
+        },
+        {
+          ...words,
+          id: 'switch',
+          kind: 'scenario-switch',
+          scenarios: [
+            { label: 'ada', given: { stop: first, fact: 'user' } },
+            { label: 'bob', given: { stop: third, fact: 'user' } },
+          ],
+          lines: [
+            { label: 'asks', stops: [first, third] },
+            { label: 'answers', stops: [second, null] },
+          ],
+        },
+        {
+          ...words,
+          id: 'chain',
+          kind: 'operation-state-chain',
+          fact: 'kept',
+          states: [{ stop: first }, { stop: third, operation: 'keep(30)' }],
+        },
+        {
+          ...words,
+          id: 'flow',
+          kind: 'flow-dots',
+          stop: third,
+          unit: 'items',
+          ways: [
+            { from: 'handler', to: 'store', fact: 'kept' },
+            { from: 'store', to: 'handler', fact: 'asked' },
+          ],
+        },
+      ],
+    })
+
+    // Act
+    await harness.reader.dispose()
+    const fresh = harness.createReader()
+    await fresh.attach(harness.service)
+    await fresh.openLearningReplay(studyId)
+    await waitUntil(
+      () =>
+        lastView(harness)?.nodeHistory?.header.studyId === studyId &&
+        !lastView(harness)?.loading,
+      'the new window shows the replay',
+      READER_RESULT_BOUND_MS,
+    )
+    const { figures = [], states = [] } = lastView(harness)?.replayFigures ?? {}
+    await fresh.dispose()
+
+    // Assert
+    const [table, carry, machine, bet, scenarios, chain, flow] = figures
+    assert.equal(figures.length, 7)
+    assert.ok(table?.kind === 'trace-table')
+    assert.deepEqual(
+      table.rows.map(({ cells }) => cells[0]?.text),
+      ['ada', 'bob'],
+    )
+    assert.ok(carry?.kind === 'carry')
+    assert.equal(carry.steps[1]?.cell.text, 'bob')
+    assert.ok(machine?.kind === 'state-machine-replay')
+    assert.deepEqual(machine.states, ['idle', 'busy'])
+    assert.equal(machine.events[2]?.change, 'busy → idle')
+    assert.ok(bet?.kind === 'place-your-bets')
+    assert.deepEqual(bet.choices, ['ada', 'bob'])
+    assert.equal(bet.recorded, 1)
+    assert.ok(scenarios?.kind === 'scenario-switch')
+    assert.deepEqual(
+      scenarios.scenarios.map(({ given, passes }) => [given, passes.length]),
+      [
+        ['user = ada', 2],
+        ['user = bob', 1],
+      ],
+    )
+    assert.ok(chain?.kind === 'operation-state-chain')
+    assert.equal(chain.states[1]?.cell.text, '30')
+    assert.ok(flow?.kind === 'flow-dots')
+    assert.deepEqual(
+      flow.ways.map(({ count, dots }) => [count, dots]),
+      [
+        ['30', 15],
+        ['10', 5],
+      ],
+    )
+    assert.equal(states[0]?.now, 'At row 1 of 2')
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the learner of a Chrome extension replay, whose stop is a pause that lasts over frames; fails_when=a row leads to the capture, which is no moment of the replay, or goes out while the pause lasts; why_new=Cycle 0199; seam=the editor's API is the reader harness
 test('a figure of an Extension replay stands at its pauses and stays lit as long as each lasts', async () => {
   // Arrange: a page pause (event 1, capture 2) with a frame inside it, then a worker pause (event 5, capture 6).
