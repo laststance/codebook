@@ -19,7 +19,7 @@ export class HeldServerHistory implements NodeServerHistorySink {
 
   constructor(
     private readonly sink: NodeServerHistorySink,
-    /** Masks the values the run knows by the time a stop is written. */
+    /** Masks the values the run knows by the time a report is written. */
     private readonly mask: <Value>(value: Value) => Value,
   ) {}
 
@@ -65,11 +65,24 @@ export class HeldServerHistory implements NodeServerHistorySink {
       sink.stop(elapsedMs, pause, generation, this.mask(read), cause),
     )
 
-  startResponse: NodeServerHistorySink['startResponse'] = (...input) =>
-    this.report((sink) => sink.startResponse(...input))
+  startResponse: NodeServerHistorySink['startResponse'] = (
+    elapsedMs,
+    head,
+    ...rest
+  ) =>
+    // The headers of an answer are reported before its body says which token it holds.
+    this.report((sink) =>
+      sink.startResponse(elapsedMs, this.mask(head), ...rest),
+    )
 
-  response: NodeServerHistorySink['response'] = (...input) =>
-    this.report((sink) => sink.response(...input))
+  response: NodeServerHistorySink['response'] = (
+    elapsedMs,
+    response,
+    ...rest
+  ) =>
+    this.report((sink) =>
+      sink.response(elapsedMs, this.mask(response), ...rest),
+    )
 
   failRequest: NodeServerHistorySink['failRequest'] = (...input) =>
     this.report((sink) => sink.failRequest(...input))

@@ -434,6 +434,32 @@ test('a stop before the answer that gives a carried cookie is saved after it, wi
   assert.equal(JSON.stringify(stops).includes(CART), false)
 })
 
+// protects=an answer whose headers repeat the token its body gives (an etag, for example): the headers are reported before anybody knows the token; fails_when=the saved head of that answer holds it; no_claim=a header the run never shows
+test('the head of an answer that repeats its own token is saved with the token masked', async () => {
+  // Arrange
+  const heads: unknown[] = []
+  const history = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (...input: unknown[]): void => {
+        if (name === 'startResponse') heads.push(input[1])
+      },
+  })
+  const harness = await readyHarness({
+    additionalRequests: [...CARRIES_TOKEN],
+    history,
+  })
+  await sendRequest(harness, 'first')
+  const first = harness.sender.exchanges[0]
+  assert.ok(first?.onHead && first.onBody)
+  // Act
+  first.onSetCookie?.([])
+  first.onHead({ status: 200, headers: { etag: `"${OPAQUE_VALUE}"` } })
+  first.onBody(Buffer.from(JSON.stringify({ token: OPAQUE_VALUE })))
+  // Assert
+  assert.deepEqual(heads, [{ status: 200, headers: { etag: '"[masked]"' } }])
+})
+
 // protects=a run that is stopped before the answer still saves what it recorded; fails_when=the held stop is lost with the run; no_claim=a value the answer never gave
 test('a run stopped before a carried cookie was answered saves the stop it held back', async () => {
   // Arrange

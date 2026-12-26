@@ -42,10 +42,19 @@ function answer(
   response.end(JSON.stringify(body))
 }
 
-/** Opens a cart and names it in a cookie, as a shop does for a guest. */
-function openCart(response: ServerResponse): void {
+/** Opens a cart and names it in a cookie, as a shop does for a guest; a form's route sends the browser on to the cart's own page. */
+function openCart(response: ServerResponse, redirects = false): void {
   const cartId = issue('cart')
   const setCookie = `cart=${cartId}; Path=/` // stop: cart
+  if (redirects) {
+    answer(
+      response,
+      303,
+      {},
+      { 'Set-Cookie': setCookie, Location: `/cart/${cartId}` },
+    )
+    return
+  }
   answer(response, 201, { items: 1 }, { 'Set-Cookie': setCookie })
 }
 
@@ -91,6 +100,7 @@ function answerWhoAmI(
 createServer((request, response) => {
   const url = request.url ?? '/'
   if (url === '/cart') openCart(response)
+  else if (url === '/cart/form') openCart(response, true)
   else if (url === '/cart/late') setTimeout(() => openCart(response), 400)
   else if (url === '/login') void signIn(request, response, false)
   else if (url === '/token') void signIn(request, response, true)

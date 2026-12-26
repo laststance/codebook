@@ -274,15 +274,16 @@ export function sendDeclaredRequest(
   outgoing.once('response', (incoming: IncomingMessage) => {
     const contentType = incoming.headers['content-type']
     const { location } = incoming.headers
+    const { sanitize = (text: string): string => text } = input
     /** The status and headers as the run shows them. */
     const describeHead = (): ResponseHead => {
-      const shown = shownResponseHeadersOf(incoming.headers, input.sanitize)
+      const shown = shownResponseHeadersOf(incoming.headers, sanitize)
       return {
         status: incoming.statusCode ?? 0,
         ...(contentType === undefined
           ? {}
           : {
-              contentType: redactSecretText(contentType).slice(
+              contentType: sanitize(redactSecretText(contentType)).slice(
                 0,
                 NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
               ),
@@ -290,7 +291,12 @@ export function sendDeclaredRequest(
         ...(shown ? { headers: shown } : {}),
         ...(location === undefined
           ? {}
-          : { location: describeRedirectLocation(location, input.port) }),
+          : {
+              // An address often names what a cookie of the same answer holds (`/cart/<id>`).
+              location: sanitize(
+                describeRedirectLocation(location, input.port),
+              ),
+            }),
       }
     }
     const startReadingBody = (): void => {
