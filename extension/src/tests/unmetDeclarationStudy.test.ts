@@ -255,7 +255,7 @@ test('a run without its first picture is summed up with its result, saved, and r
 
   // Assert
   const notRecorded =
-    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on and ends partial.'
+    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on, and its outcome is at most partial.'
   assert.equal(ended.finalOutcome, 'partial')
   assert.ok(ended.nextActions.includes('save-learning-summary'))
   assert.ok(reopened.profile === 'repository-browser')

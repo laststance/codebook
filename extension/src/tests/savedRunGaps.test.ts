@@ -13,6 +13,7 @@ import { typedTextStudy } from './utils/typedTextStudy'
 import {
   withoutDeclaredResult,
   withoutLastStop,
+  withoutPictures,
   withUnreadValue,
 } from './utils/unmetStudies'
 
@@ -42,6 +43,8 @@ test('what a saved run went on without is counted in words, and a run that got e
     both,
     all,
     withoutDeclaredResult(complete),
+    withoutPictures(complete),
+    withoutPictures(withoutLastStop(complete)),
   ].map(describeRunGaps)
 
   // Assert: that the declared result was not seen is said by the outcome.
@@ -52,6 +55,8 @@ test('what a saved run went on without is counted in words, and a run that got e
     'Went on without 1 declared stop and 1 required value',
     'Went on without 2 declared stops, 1 required value and the declared effect of 1 operation',
     undefined,
+    'Went on without 2 pictures',
+    'Went on without 1 declared stop and 2 pictures',
   ])
 })
 

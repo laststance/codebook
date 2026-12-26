@@ -200,7 +200,7 @@ test('reopening a recording whose stop failed its required inspection reads that
 test('a recording without the first picture of its run reopens, shows no picture at that moment and keeps why', async (context) => {
   // Arrange
   const lateSentence =
-    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on and ends partial.'
+    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on, and its outcome is at most partial.'
   const directory = await mkdtemp(join(tmpdir(), 'codebook-first-picture-'))
   context.after(() => removeTestFolder(directory))
   const complete = createCrossRuntimeStudy()

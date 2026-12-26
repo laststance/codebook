@@ -1,4 +1,8 @@
 import type { ConfiguredStudy } from '../../configuredStudySchemas'
+import {
+  FIRST_IMAGE_UNAVAILABLE_TEXT,
+  IMAGE_NOT_SHOWN_TEXT,
+} from '../../constants'
 
 /** Why {@link withUnreadValue}'s first stop lacks its value. */
 export const UNREAD_REASON =
@@ -74,5 +78,23 @@ export function withoutDeclaredResult(study: ConfiguredStudy): ConfiguredStudy {
           }
         : record,
     ),
+  }
+}
+
+/** The same run, whose page answered its first picture too late and whose last picture the Application pane did not show. @example withoutPictures(createOperationsStudy()).captures[0]?.status // => 'failed' */
+export function withoutPictures(study: ConfiguredStudy): ConfiguredStudy {
+  const reasons = new Map([
+    ['before', FIRST_IMAGE_UNAVAILABLE_TEXT],
+    ['after', IMAGE_NOT_SHOWN_TEXT],
+  ])
+  return {
+    ...study,
+    finalOutcome: 'partial',
+    captures: study.captures.map((capture) => {
+      const reason = reasons.get(capture.phase)
+      return reason
+        ? { phase: capture.phase, status: 'failed' as const, reason }
+        : capture
+    }),
   }
 }

@@ -149,10 +149,41 @@ test('a run whose page answers the picture of the result too late completes with
   assert.equal(view.operation?.afterVerified, true)
   assert.equal(view.captures.after?.status, 'failed')
   assert.deepEqual(plain(view.unmetDeclarations), [
-    'The page drew no picture of the result within 10 s, so that moment is not recorded; the result conditions held all the same, and the run ends partial.',
+    'The page drew no picture after the last operation within 10 s, so that moment is not recorded; Codebook read the result conditions from the page, not from a picture, and the outcome is at most partial.',
   ])
   assert.equal(view.snapshotCaptures?.[stop.id]?.status, 'captured')
   assert.equal(view.finalOutcome, 'partial')
+})
+
+// Protects from: a chat, a replay and a saved study that say that the result conditions held, beside the sentence that they did not, because the last picture came late too.
+test('a run whose declared result was not seen and whose last picture came late says nowhere that the result held', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    timedOutScreenshots: [3],
+    operations: { operations: [showMore], stopOperations: [1] },
+  })
+  const { run } = harness
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop of the Show more click',
+  )
+  harness.failAfterWith({ conditionIndex: 0, reason: 'selector-missing' })
+  // Act
+  await run.continue('browser', stop.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the end')
+  await run.stop()
+  // Assert
+  const view = run.view()
+  const [notSeen, noPicture] = view.unmetDeclarations ?? []
+  assert.match(notSeen ?? '', /the declared result was not seen/)
+  assert.equal(
+    noPicture,
+    'The page drew no picture after the last operation within 10 s, so that moment is not recorded; Codebook read the result conditions from the page, not from a picture, and the outcome is at most partial.',
+  )
+  assert.equal(view.captures.after?.error, noPicture)
+  assert.equal(view.finalOutcome, 'not-demonstrated')
 })
 
 // protects=the run of a learner whose editor window is minimized or whose computer is busy: the picture is taken, only the Application pane did not show it; fails_when=an unpainted pane ends the run, or the picture counts as shown; seam=fake
@@ -177,7 +208,7 @@ test('a run whose Application pane paints no picture in time goes on to its resu
   const view = run.view()
   assert.deepEqual(plain(view.failures), [])
   const notShown =
-    "The page's picture of this moment was taken, but the Application pane showed none within 3 s, so Codebook does not count it as shown; the run goes on and ends partial. Keep the editor window and the Application pane visible."
+    "The page's picture of this moment was taken, but the Application pane showed none within 3 s, so Codebook does not count it as shown; the outcome of the run is at most partial. Keep the editor window and the Application pane visible."
   assert.deepEqual(plain(view.unmetDeclarations), [notShown, notShown])
   assert.equal(view.snapshotCaptures?.[stop.id]?.status, 'failed')
   assert.equal(view.finalOutcome, 'partial')
@@ -207,7 +238,7 @@ test('a run whose page answers its first picture too late still sends its operat
   assert.equal(view.captures.before?.status, 'failed')
   assert.equal(view.captures.after?.status, 'captured')
   assert.deepEqual(plain(view.unmetDeclarations), [
-    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on and ends partial.',
+    'The page drew no picture before the first operation within 10 s, so that moment is not recorded; the run goes on, and its outcome is at most partial.',
   ])
   assert.equal(view.finalOutcome, 'partial')
 })
