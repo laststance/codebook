@@ -88,6 +88,11 @@ test('the Wiki reader DOM check measures the open control and its states, the ro
     'a reader that does not know the script of the figures refuses it and still shows the first state of each: every case, every step, the code of the first step, every reason, every link and a sentence that says how to operate them, with no button that does nothing, while the theme button works',
     'a figure whose printed parts are not whole, as a hand-edited page may hold it, stays as printed without its controls, and the two figures beside it still start',
     'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
+    'the pointer operates the five small models: each slider, each button in a sentence and Reset give the sentence that the rule gives for the shown inputs, the figures of the cases follow, the clock of a Simulation runs only after Run and stops at Pause and at its end, and every model says all the time that it is not real execution',
+    'the keyboard operates the small models with reduced motion as the pointer does: every control is reached in reading order with a visible focus ring, the arrow keys, Home, End and typed numbers give the sentence of the rule, a number an input does not take changes nothing and is answered with the ones it takes, Run shows the end at once, and the focus stays on its control',
+    'a reader that does not know the script of the small models refuses it and still shows the first state of each: its label, its inputs as text, its sentence, its drawing, what it is built from and a sentence that says how to operate it, with no control that does nothing',
+    'a small model whose printed words are not what its record gives, as a hand-edited page may hold it, stays as printed without controls while the others start, and one that cannot be calculated for an input keeps its last state and says why',
+    'the five small models keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, their fields show whole numbers, their words keep a contrast of at least 4.5, also on a filled mark, and the label of a model stays in view while the reader scrolls through its figure',
     'a page without a figure, as this publisher prints it and as a Wiki published by 0.2.29.0 holds it, is served without a part or a script of the figures, runs its one script and has nothing refused',
   ])
 })
@@ -116,6 +121,7 @@ test('the Wiki reader DOM check loads its flow from a file without eval, and rea
   ])
   assert.deepEqual(productImports, [
     '../dist/deepWikiReader.js',
+    '../skills/codebook/explainer-models.mjs',
     '../skills/codebook/explainer-patterns.mjs',
     '../skills/codebook/publish-wiki.mjs',
   ])
