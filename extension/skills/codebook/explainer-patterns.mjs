@@ -412,18 +412,35 @@ const markOf = index => element('b', { class: 'xp-mark' }, index + 1);
 /** The number of characters before a line's first word. Called by {@link shownLinesOf}. @example indentOf('  a') // => 2 */
 const indentOf = line => line.length - line.trimStart().length;
 /**
- * Reads lines of a file as a figure shows them: possible secrets hidden, the indentation they share taken off, a very long line cut.
+ * Cuts a very long line so that the piece a figure cites of it stays in view.
+ * Called by {@link shownLinesOf}.
+ * @param piece - The cited piece; undefined for a line nothing cites, of which the start is shown.
+ * @example cutLine('a'.repeat(300), undefined).length // => 240
+ */
+function cutLine(text, piece) {
+  const most = CODE_LIMITS.line, width = most - 2;
+  if (text.length <= most) return text;
+  const words = squeezed(piece ?? '').split(' ').map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const found = new RegExp(words.join('\\s+')).exec(text), start = found?.index ?? 0, end = start + (found?.[0].length ?? 0);
+  if (!start || end < most) return `${text.slice(0, most - 1)}…`;
+  // The piece stands in the middle, or as far right as the line's end lets it.
+  const from = Math.min(start, Math.max(1, Math.round((start + end - width) / 2)), text.length - width);
+  return `…${text.slice(from, from + width)}${from + width < text.length ? '…' : ''}`;
+}
+/**
+ * Reads lines of a file as a figure shows them: possible secrets hidden, the indentation they share taken off, a very long line cut around the piece the figure cites.
  * Called by {@link codeOf} and by the source column of {@link drawDecisionTable}.
  * @param shown - The file's lines, already with possible secrets hidden.
+ * @param cited - What the figure cites of these lines, each with `line` and `has`.
  * @returns Each line with its number.
- * @example shownLinesOf(['a', '  b', '    c'], 2, 3) // => [{ number: 2, text: 'b' }, { number: 3, text: '  c' }]
+ * @example shownLinesOf(['a', '  b', '    c'], 2, 3, []) // => [{ number: 2, text: 'b' }, { number: 3, text: '  c' }]
  */
-function shownLinesOf(shown, first, last) {
+function shownLinesOf(shown, first, last, cited) {
   const lines = shown.slice(first - 1, last);
   const shared = Math.min(...lines.filter(line => line.trim()).map(indentOf), CODE_LIMITS.line);
   return lines.map((line, index) => {
-    const text = line.slice(shared).trimEnd();
-    return { number: first + index, text: text.length > CODE_LIMITS.line ? `${text.slice(0, CODE_LIMITS.line - 1)}…` : text };
+    const number = first + index;
+    return { number, text: cutLine(line.slice(shared).trimEnd(), cited.find(item => item.line === number)?.has) };
   });
 }
 /** Draws lines of code. `lineOf` gives a line its class, attributes and mark. Called by {@link drawNumberedCallouts} and {@link drawCodeStepTour}. @example codeOf(lines, () => ({ class: 'xp-line' })) */
@@ -442,14 +459,14 @@ function drawDecisionTable({ conditions, rows }, read) {
   const drawnRow = row => element('tr', { 'data-when': answersTextOf(row.when, conditions) },
     conditions.map(({ id }) => element('td', {}, words[row.when[id]])),
     element('td', {}, row.result, reasoningOf(row)),
-    element('td', {}, element('code', {}, shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line)[0].text), element('span', { class: 'xp-at' }, placeLink(read, row))));
+    element('td', {}, element('code', {}, shownLinesOf(read.sourceOf(row.path).shown, row.line, row.line, [row])[0].text), element('span', { class: 'xp-at' }, placeLink(read, row))));
   return [element('div', { class: 'xp-scroll' }, element('table', {}, element('thead', {}, head, tried), element('tbody', {}, rows.map(drawnRow))))];
 }
 /** The longest shown line that still stands beside its callouts in a column of the Wiki; longer code gets the whole width. */
 const CODE_BESIDE_NOTES = 46;
 /** Draws Numbered Callouts: the code with a number at each line that matters, and the notes with the same numbers. Called by {@link drawFigure}. @example drawNumberedCallouts(record, read) */
 function drawNumberedCallouts({ code, callouts }, read) {
-  const lines = shownLinesOf(read.sourceOf(code.path).shown, code.line, code.endLine);
+  const lines = shownLinesOf(read.sourceOf(code.path).shown, code.line, code.endLine, callouts);
   // Numbered from top to bottom, whatever order the record has.
   const notes = callouts.toSorted((one, other) => one.line - other.line);
   const noteAt = number => notes.findIndex(({ line }) => line === number);
@@ -478,7 +495,7 @@ function drawStepCode(step, index, read) {
   // An empty line at the edge shows nothing.
   while (first < step.line && !shown[first - 1].trim()) first += 1;
   while (last > endLine && !shown[last - 1].trim()) last -= 1;
-  const lines = shownLinesOf(shown, first, last);
+  const lines = shownLinesOf(shown, first, last, [step]);
   const isRunning = number => number >= step.line && number <= endLine;
   return element('div', { class: 'xp-panel', 'data-panel': index, hidden: index > 0 || undefined },
     element('p', { class: 'xp-at' }, placeLink(read, step)),

@@ -1096,6 +1096,32 @@ test('every hidden line carries the mask, and citing one names all the lines tha
   )
 })
 
+// Value: protects=the reader who looks for the cited piece in a very long line, such as an element with many classes; fails_when=the line is cut before the piece; why_new=review of 0.2.196 (explainer-patterns.mjs:375); seam=an invented file with one long line
+test('a very long line is cut around the piece a figure cites of it, in all three patterns', async () => {
+  // Arrange
+  const lines = [...DOOR_SOURCES['src/door.ts']!]
+  lines[9] = `  await motor.turn(${'1 + '.repeat(100)}90, openSlowly) // ${'x'.repeat(200)}`
+  const cited = 'openSlowly'
+  const table = withValueAt(
+    withValueAt(DOOR_TABLE, 'rows.2.line', 10),
+    'rows.2.has',
+    cited,
+  )
+  const tour = withValueAt(DOOR_TOUR, 'steps.2.has', cited)
+  const callouts = withValueAt(DOOR_CALLOUTS, 'callouts.0.has', cited)
+
+  // Act
+  const html = await outcomeOf([table, tour, callouts], {
+    sources: { ...DOOR_SOURCES, 'src/door.ts': lines },
+  })
+  const cuts = [...html.matchAll(/…[^<\n]*openSlowly[^<\n]*…/g)].map(
+    ([line]) => line.length,
+  )
+
+  // Assert: the row, the lit line of the step and the numbered line.
+  assert.deepEqual(cuts, [240, 240, 240])
+})
+
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
 test('a row that cites a return for the opposite of the condition on its line is refused', async () => {
   // Arrange
