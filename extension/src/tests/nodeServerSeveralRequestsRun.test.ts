@@ -417,7 +417,12 @@ test('a stop before the answer that gives a carried cookie is saved after it, wi
       sourceHash: 'cited-hash',
       facts: [{ path: 'cartId', mode: 'value', display: CART }],
       unavailable: [],
-      snapshot: { version: 1, frames: [], variables: [], limitations: [] },
+      snapshot: {
+        version: 1,
+        frames: [],
+        variables: [{ name: 'cartId', value: `'${CART}'`, children: [] }],
+        limitations: [],
+      },
     }),
   })
   await sendRequest(harness, 'first')
@@ -427,9 +432,13 @@ test('a stop before the answer that gives a carried cookie is saved after it, wi
   // Act
   harness.sender.exchanges[0]?.onSetCookie?.([`cart=${CART}; Path=/`])
   // Assert
-  const sent = ['output', 'openRequest', 'markRequestSent']
-  assert.deepEqual(beforeTheAnswer, sent)
-  assert.deepEqual(reports, [...sent, 'stop'])
+  assert.deepEqual(beforeTheAnswer, [])
+  assert.deepEqual(reports, [
+    'output',
+    'openRequest',
+    'markRequestSent',
+    'stop',
+  ])
   assert.match(JSON.stringify(stops), /"display":"\[masked\]"/)
   assert.equal(JSON.stringify(stops).includes(CART), false)
 })
@@ -458,6 +467,45 @@ test('the head of an answer that repeats its own token is saved with the token m
   first.onBody(Buffer.from(JSON.stringify({ token: OPAQUE_VALUE })))
   // Assert
   assert.deepEqual(heads, [{ status: 200, headers: { etag: '"[masked]"' } }])
+})
+
+// protects=output that names a value before anybody knows that it is a secret, such as a log line of the request that makes it; fails_when=the saved output holds it, or the request behind the teaching one no longer lets the history be written; no_claim=a value cut in two by the server's own writes
+test('output printed two requests before the answer that gives a token is saved with the token masked', async () => {
+  // Arrange
+  const saved: unknown[] = []
+  const history = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (...input: unknown[]): void => {
+        if (name === 'output') saved.push(input[2])
+      },
+  })
+  const harness = await readyHarness({
+    additionalRequests: [
+      { method: 'POST', path: '/login' },
+      {
+        method: 'GET',
+        path: '/me',
+        carries: { token: { request: 2, field: 'token' } },
+      },
+    ],
+    history,
+  })
+  await sendRequest(harness, 'register')
+  await harness.emitOutput(`account made with ${OPAQUE_VALUE}\n`)
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  const afterTheFirstAnswer = [...saved]
+  await sendRequest(harness, 'login')
+  // Act
+  harness.sender.exchanges[1]?.onSetCookie?.([])
+  harness.sender.exchanges[1]?.onBody?.(
+    Buffer.from(JSON.stringify({ token: OPAQUE_VALUE })),
+  )
+  // Assert
+  assert.deepEqual(afterTheFirstAnswer, [])
+  assert.ok(saved.includes('account made with [masked]\n'))
+  assert.equal(JSON.stringify(saved).includes(OPAQUE_VALUE), false)
 })
 
 // protects=a run that is stopped before the answer still saves what it recorded; fails_when=the held stop is lost with the run; no_claim=a value the answer never gave

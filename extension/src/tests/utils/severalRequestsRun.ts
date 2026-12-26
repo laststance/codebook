@@ -35,6 +35,8 @@ const STOP_VALUES = {
   message: 'message',
   late: 'note',
   cart: 'cartId',
+  register: 'made',
+  renew: 'made',
   token: 'made',
   who: 'brought',
 } as const
@@ -165,6 +167,8 @@ export async function severalRequestsRun(
     const reopened = await openServerRepository(t, { learningDirectory })
     const { serverHistories } = reopened.repository
     return {
+      studyId: header.studyId,
+      serverHistories,
       history: await serverHistories.read(header.studyId),
       summary: await serverHistories.summarize(header.studyId),
     }

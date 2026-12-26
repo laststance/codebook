@@ -46,6 +46,11 @@ async function carriedRun(
   return { ...started, registered, issued }
 }
 
+/** What a run gives once it was stopped and its history read again. */
+type SavedRun = Awaited<
+  ReturnType<Awaited<ReturnType<typeof carriedRun>>['sealAndRead']>
+>
+
 /** Continues each pause of a request until it reads its answer. */
 async function throughStops(run: NodeServerRuntime): Promise<NodeServerView> {
   for (;;) {
@@ -80,6 +85,55 @@ async function savedBytesOf(directory: string): Promise<string> {
     files.map((entry) => readFile(join(entry.parentPath, entry.name), 'utf8')),
   )
   return texts.join('\n')
+}
+
+/**
+ * Saves an explanation whose figure is a Trace Table, as a chat does: it names stops and facts, never a value.
+ * @param input - The store and the history, the stop its one step cites, and the table's columns and rows.
+ */
+async function explainWithTraceTable(input: {
+  serverHistories: SavedRun['serverHistories']
+  studyId: string
+  cited: { sequence: number; source: { hash: string } }
+  columns: { label: string; fact: string }[]
+  rows: { stop: number; gaps?: string[] }[]
+}): Promise<void> {
+  const { serverHistories, studyId, cited, columns, rows } = input
+  await serverHistories.saveLearningMaterial(
+    studyId,
+    0,
+    {
+      question: 'Where does the value come from?',
+      title: 'From the server to the next request',
+      summary: 'The server makes it, the next request brings it.',
+      participants: [{ id: 'server', label: 'Server' }],
+      steps: [
+        {
+          id: 'made',
+          from: 'server',
+          to: 'server',
+          label: 'Made',
+          explanation: 'The server made the value.',
+          evidence: 'observed',
+          reference: {
+            type: 'stop',
+            sequence: cited.sequence,
+            sourceHash: cited.source.hash,
+          },
+        },
+      ],
+    },
+    [
+      {
+        id: 'course',
+        kind: 'trace-table',
+        title: 'The value',
+        point: 'It is made before it is sent.',
+        columns,
+        rows,
+      },
+    ],
+  )
 }
 
 // protects=a question that goes over two requests of one client, such as a cart: the second one arrives with the cookie the first answer set, and the cookie's value stands in no file, output or later stop; fails_when=the cookie does not go along, a request that asks for none gets it, the value is saved from the stop that made it, or the reopened replay does not say that it went along; no_claim=what the chat reads at the stop that makes the value
@@ -414,5 +468,141 @@ test(
     assert.equal(first.response?.location, '/cart/[masked]')
     assert.equal(JSON.stringify(events).includes(cart), false)
     assert.equal((await savedBytesOf(savedDirectory)).includes(cart), false)
+  },
+)
+
+// protects=register, sign in, read: the account's token stands in a variable two requests before anybody can know that it is one; fails_when=the first stop or the output of the first request is saved with it, or a figure of the replay draws it; no_claim=what the learner and the chat read live at that stop
+test(
+  'a value that a later answer turns out to give is hidden at every stop before it, also in a figure',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, issued, sealAndRead, savedDirectory } = await carriedRun(t, {
+      request: { method: 'POST', path: '/register' },
+      additionalRequests: [
+        { method: 'POST', path: '/account' },
+        {
+          ...WHO,
+          carries: { token: { request: 2, field: 'data.accessToken' } },
+        },
+      ],
+      stops: [{ at: 'register' }, { at: 'who' }],
+    })
+    for (const key of ['first', 'second', 'third']) {
+      await run.sendRequest(key)
+      await throughStops(run)
+    }
+    const { history, serverHistories, studyId } = await sealAndRead()
+    const [registered, asked] = history.entries.filter(
+      (entry) => entry.type === 'stop',
+    )
+    assert.ok(registered && asked)
+
+    // Act
+    await explainWithTraceTable({
+      serverHistories,
+      studyId,
+      cited: registered,
+      columns: [
+        { label: 'Made', fact: 'made' },
+        { label: 'Brought', fact: 'brought' },
+      ],
+      rows: [
+        { stop: registered.sequence, gaps: ['brought'] },
+        { stop: asked.sequence, gaps: ['made'] },
+      ],
+    })
+    const figures = await serverHistories.readFigures(studyId, 1)
+    const [account] = await issued()
+
+    // Assert
+    assert.ok(account)
+    assert.equal(registered.facts['value:made'], '[masked]')
+    assert.equal((await savedBytesOf(savedDirectory)).includes(account), false)
+    assert.equal(figures?.[0]?.kind, 'trace-table')
+    assert.match(JSON.stringify(figures), /\[masked\]/)
+    assert.equal(JSON.stringify(figures).includes(account), false)
+  },
+)
+
+// protects=the last request of a run that signs in renews the session: no request comes after it, and its stop holds the new session before the answer names it; fails_when=that stop, or a figure drawn from it, shows the session; no_claim=a run without a sign-in, whose last answer teaches nothing
+test(
+  'a session that the last request renews is hidden at its own stop and in a figure',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, issued, sealAndRead, savedDirectory } = await carriedRun(t, {
+      signIn: SIGN_IN,
+      request: { method: 'POST', path: '/renew' },
+      additionalRequests: [{ method: 'POST', path: '/renew' }],
+      stops: [{ at: 'renew' }],
+    })
+    await run.sendRequest('first', { secret: 'learner-password' })
+    await throughStops(run)
+    await run.sendRequest('second')
+    await throughStops(run)
+    const { history, serverHistories, studyId } = await sealAndRead()
+    const [first, last] = history.entries.filter(
+      (entry) => entry.type === 'stop',
+    )
+    assert.ok(first && last)
+
+    // Act
+    await explainWithTraceTable({
+      serverHistories,
+      studyId,
+      cited: last,
+      columns: [{ label: 'Session', fact: 'made' }],
+      rows: [{ stop: first.sequence }, { stop: last.sequence }],
+    })
+    const figures = await serverHistories.readFigures(studyId, 1)
+
+    // Assert
+    const sessions = await issued()
+    assert.equal(sessions.length, 3)
+    assert.equal(first.facts['value:made'], '[masked]')
+    assert.equal(last.facts['value:made'], '[masked]')
+    const texts = [
+      JSON.stringify(figures),
+      await savedBytesOf(savedDirectory),
+    ].join('\n')
+    assert.match(texts, /\[masked\]/)
+    assert.deepEqual(
+      sessions.filter((made) => texts.includes(made)),
+      [],
+    )
+  },
+)
+
+// protects=a learner who stops a run after its first request, while a later one could still have given a value to mask; fails_when=the replay is empty because its records still waited for that answer; no_claim=a value that nobody could know by then
+test(
+  'a run that is stopped before all its requests went out saves what it recorded',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, sealAndRead } = await carriedRun(t, {
+      request: { method: 'POST', path: '/register' },
+      additionalRequests: [
+        { method: 'POST', path: '/account' },
+        {
+          ...WHO,
+          carries: { token: { request: 2, field: 'data.accessToken' } },
+        },
+      ],
+      stops: [{ at: 'register' }],
+    })
+    await run.sendRequest('first')
+    await throughStops(run)
+
+    // Act
+    const { history } = await sealAndRead()
+
+    // Assert
+    assert.deepEqual(
+      history.entries
+        .map(({ type }) => type)
+        .filter((type) => ['request', 'stop', 'response'].includes(type)),
+      ['request', 'stop', 'response'],
+    )
   },
 )
