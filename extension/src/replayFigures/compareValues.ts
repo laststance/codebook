@@ -211,6 +211,16 @@ export function compareMember(
     isWhole && !members.some((one) => one.name.includes(REDACTION_MASK))
   return isTold ? 'other' : 'unknown'
 }
+/** Sums up what the members of two values prove of the values. Called by {@link compareInsides}. @param isWhole - Whether the recording holds all members of both. @example provenBy(['same', 'other'], false) // => 'other' */
+function provenBy(proofs: readonly Comparison[], isWhole: boolean): Comparison {
+  if (proofs.includes('other')) return 'other'
+  // A preview without members can still hold what it does not list, as a date does.
+  return isWhole &&
+    proofs.length > 0 &&
+    proofs.every((proof) => proof === 'same')
+    ? 'same'
+    : 'unknown'
+}
 /** Compares what is inside two values whose texts read alike. Called by {@link compareReadings}. @example compareInsides(cartBefore, cartAfter, 0) // => 'other' when one amount differs */
 function compareInsides(
   one: HeldVariable | undefined,
@@ -227,14 +237,7 @@ function compareInsides(
       .filter(({ name }) => !here.members.some((one) => one.name === name))
       .map((member) => compareMember(member, here, level)),
   ]
-  if (proofs.includes('other')) return 'other'
-  // A preview without members can still hold what it does not list, as a date does.
-  return above.isWhole &&
-    here.isWhole &&
-    proofs.length > 0 &&
-    proofs.every((proof) => proof === 'same')
-    ? 'same'
-    : 'unknown'
+  return provenBy(proofs, above.isWhole && here.isWhole)
 }
 /**
  * Says what two readings prove of their values. This one rule serves every kind of figure that compares: a mark, a state and an arrow stand on `other` and `same`, and nothing on `unknown`.
