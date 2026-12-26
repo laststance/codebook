@@ -232,7 +232,7 @@ export function installReplayFigures(
       draw(
         'small',
         '',
-        `Values come from the recording. Press a ${part} to move the replay there.${hasChange ? ' Bold: changed since the row above.' : ''}`,
+        `Values come from the recording. Press a ${part} to move the replay there.${hasChange ? ' Bold: a recorded change since the row above, in the same function.' : ''}`,
       ),
     )
     return { key, element, parts, scroller, bar: { back, next, now } }

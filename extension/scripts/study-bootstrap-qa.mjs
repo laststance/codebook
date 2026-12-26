@@ -13109,6 +13109,7 @@ async function check(page, options, collected) {
           return {
             gap: figure.querySelector('.figure-gap').textContent,
             changed: figure.querySelector('.figure-changed').textContent,
+            legend: figure.querySelector(':scope > small').textContent,
             markup: document.querySelectorAll('#node-learning-figures img')
               .length,
             point: figure.querySelector('figcaption p').textContent,
@@ -13177,6 +13178,8 @@ async function check(page, options, collected) {
               drawn: {
                 gap: 'Not recorded at this moment',
                 changed: '12 (changed)',
+                legend:
+                  'Values come from the recording. Press a row to move the replay there. Bold: a recorded change since the row above, in the same function.',
                 markup: 0,
                 point: 'Twelve rows come back, <img src=x> in none.',
                 notice: 'Flame Graph: this figure needs a newer Codebook.',
