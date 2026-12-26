@@ -945,6 +945,15 @@ const formula = reading('formula', (value, place, report) => {
 const amount = reading('amount', (value, place, report) => { if (!Number.isFinite(value)) formula(value, place, report); });
 /** A colour's meaning: one of {@link TONES}, or a formula that gives one. @example tone('hot', 'tone', report) */
 const tone = reading('tone', (value, place, report) => { if (!TONES.includes(value)) formula(value, place, report); });
+/** What a field does with a formula nobody marked as one: it keeps it as text. For each kind of field, how to write it instead. Read by {@link checkKeptTexts}. */
+const KEPT_ADVICE = {
+  braces: text => `write it in braces: "{${text}}".`,
+  cell: text => `begin it with “=”: "=${text}".`,
+  constant: () => 'write it under “values”, whose formulas are calculated.',
+  words: () => 'write plain words, because only the texts of “show”, “say” and “cases” calculate.',
+};
+/** Marks a form whose field keeps a text as it is. @param stands - Where a result belongs: `row` for a text beside each row, `result` for a sentence; none for a name. @example keeping('words', textOf(40)).keeps // => 'words' */
+const keeping = (keeps, check, stands) => Object.assign(check, { keeps, stands });
 
 /**
  * Builds the forms of the small models and their kinds.
@@ -953,41 +962,43 @@ const tone = reading('tone', (value, place, report) => { if (!TONES.includes(val
  * @example modelKinds().get('live-figure').namesAllAtOnce // => true
  */
 function modelKinds() {
-  /** A text with `{formulas}` in it; `most` bounds its own words. */
-  const shownText = most => reading('template', (value, place, report) => {
+  /** A text with `{formulas}` in it; `most` bounds its own words, and `stands` says where a result belongs ({@link keeping}). */
+  const shownText = (most, stands) => keeping('braces', reading('template', (value, place, report) => {
     const before = report.problems.length;
     textOf(MODEL_LIMITS.text)(value, place, report);
     if (report.problems.length > before) return;
     const pieces = piecesOf(value), written = pieces.reduce((sum, { words = '' }) => sum + words.length, 0);
     if (written > most) report.add(place, `has ${written} characters beside its formulas; at most ${most} fit.`);
     for (const piece of pieces) checkPiece(piece, place, report);
-  });
+  }), stands);
+  /** A plain text, which takes no formula. */
+  const plainText = most => keeping('words', textOf(most));
   /** An object whose names the author chooses. */
   const namedForm = named => Object.assign((value, place, report) => checkNamed(value, named, place, report), { named });
 
   const laneForm = objectOf({
     label: shownText(RECORD_LIMITS.label),
-    marks: optional(objectOf({ rows: formula, at: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
-    spans: optional(objectOf({ rows: formula, from: formula, to: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
+    marks: optional(objectOf({ rows: formula, at: formula, text: optional(shownText(RECORD_LIMITS.label, 'row')), when: optional(formula), tone: optional(tone) })),
+    spans: optional(objectOf({ rows: formula, from: formula, to: formula, text: optional(shownText(RECORD_LIMITS.label, 'row')), when: optional(formula), tone: optional(tone) })),
   });
   /** The form of one variant; its `type` has chosen it already. */
   const part = fields => objectOf({ type: textOf(20), ...fields });
   const partForm = variantForm({
-    timeline: part({ from: amount, to: amount, unit: optional(textOf(RECORD_LIMITS.unit)), lanes: listForm(1, RECORD_LIMITS.lanes, laneForm) }),
-    bars: part({ rows: formula, label: shownText(RECORD_LIMITS.label), size: formula, to: optional(amount), text: shownText(RECORD_LIMITS.label), tone: optional(tone) }),
-    prose: part({ text: shownText(600) }),
+    timeline: part({ from: amount, to: amount, unit: optional(plainText(RECORD_LIMITS.unit)), lanes: listForm(1, RECORD_LIMITS.lanes, laneForm) }),
+    bars: part({ rows: formula, label: shownText(RECORD_LIMITS.label), size: formula, to: optional(amount), text: shownText(RECORD_LIMITS.label, 'row'), tone: optional(tone) }),
+    prose: part({ text: shownText(600, 'result') }),
   });
-  const inputFields = { id: modelName, label: textOf(RECORD_LIMITS.label), min: plainNumber, max: plainNumber, step: plainNumber, start: plainNumber, unit: optional(textOf(RECORD_LIMITS.unit)) };
+  const inputFields = { id: modelName, label: plainText(RECORD_LIMITS.label), min: plainNumber, max: plainNumber, step: plainNumber, start: plainNumber, unit: optional(plainText(RECORD_LIMITS.unit)) };
   const inputForm = variantForm({ number: part(inputFields), clock: part(inputFields) });
   const casesForm = ([least, most]) => objectOf({ id: modelName, values: listForm(least, most, objectOf({ is: caseValue, label: shownText(RECORD_LIMITS.label) })) });
-  const sayText = shownText(RECORD_LIMITS.sentence), sayLines = listForm(1, 8, objectOf({ when: optional(formula), text: sayText, tone: optional(tone) }));
+  const sayText = shownText(RECORD_LIMITS.sentence, 'result'), sayLines = listForm(1, 8, objectOf({ when: optional(formula), text: sayText, tone: optional(tone) }));
   const sayForm = Object.assign((value, place, report) => (Array.isArray(value) ? sayLines : sayText)(value, place, report), sayLines, sayText);
   const modelFields = ({ inputs, cases }) => ({
     sources: listForm(1, RECORD_LIMITS.sources, objectOf(CITED_FIELDS)),
-    simplifies: textOf(RECORD_LIMITS.simplifies),
+    simplifies: plainText(RECORD_LIMITS.simplifies),
     inputs: listForm(1, inputs, inputForm),
     ...(cases && { cases: casesForm(cases) }),
-    lists: optional(namedForm(constant)),
+    lists: optional(namedForm(keeping('constant', (value, place, report) => constant(value, place, report)))),
     tables: optional(namedForm(objectOf({ from: optional(formula), rows: optional(listForm(1, MODEL_LIMITS.list, writtenRow)), columns: optional(namedForm(formula)) }))),
     values: optional(namedForm(formula)),
     show: listForm(1, RECORD_LIMITS.parts, partForm),
@@ -1069,18 +1080,23 @@ function formulasOfValue(value, form) {
   if (form.reads === 'template') return piecesOf(value).flatMap(({ formula: text }) => text === undefined ? [] : [text]);
   return form.reads ? [value] : [];
 }
-/** Lists every formula of a record that can be read, with its place and its tree. Called by {@link checkNames}. @example formulasIn(record, fields)[0] // => { place: 'tables.keys.from', tree: ['name', 'times'] } */
-function formulasIn(record, fields) {
-  const found = [], waiting = [{ value: record, form: { fields }, place: '' }];
-  for (const entry of waiting) {
-    for (const text of formulasOfValue(entry.value, entry.form)) {
-      try { found.push({ place: entry.place, text, tree: readTree(text) }); } catch { /* Its form has said so. */ }
-    }
-    waiting.push(...formsBelow(entry.value, entry.form, entry.place));
-  }
-  return found;
+/** Lists every value of a record, however deep, with its form and its place. Called by {@link formulasIn} and {@link checkKeptTexts}. @example entriesIn(record, fields)[1].place // => 'id' */
+function entriesIn(record, fields) {
+  const entries = [{ value: record, form: { fields }, place: '' }];
+  // The list grows while it is read, until nothing holds another value.
+  for (const { value, form, place } of entries) entries.push(...formsBelow(value, form, place));
+  return entries;
 }
-/** Lists the names, the columns and the calls of a tree. Called by {@link checkNames}. @example usedIn(['call', 'min', [['name', 'a']]]) // => { names: ['a'], columns: [], calls: [['min', 1]] } */
+/** Reads a text as a formula. Called by {@link formulasIn} and {@link unmarkedIn}. @returns Its tree, or undefined for a text that is none. @example treeOf('3 to 4') // => undefined */
+function treeOf(text) {
+  try { return readTree(text); }
+  catch (error) { if (!error.isSaid) throw error; return undefined; }
+}
+/** Lists every formula of a record that can be read, with its place and its tree; the form of any other has said so. Called by {@link checkNames}. @example formulasIn(record, fields)[0] // => { place: 'tables.keys.from', tree: ['name', 'times'] } */
+const formulasIn = (record, fields) => entriesIn(record, fields)
+  .flatMap(({ value, form, place }) => formulasOfValue(value, form).map(text => ({ place, text, tree: treeOf(text) })))
+  .filter(({ tree }) => tree !== undefined);
+/** Lists the names, the columns and the calls of a tree, and what else its nodes are. Called by {@link checkNames} and {@link unmarkedIn}. @example usedIn(['call', 'min', [['name', 'a']]]) // => { names: ['a'], columns: [], calls: [['min', 1]], kinds: ['call', 'name'] } */
 function usedIn(tree) {
   const names = [], columns = [], calls = [], waiting = [tree];
   for (const node of waiting) {
@@ -1089,7 +1105,7 @@ function usedIn(tree) {
     if (node[0] === 'call') calls.push([node[1], node[2].length]);
     if (node[0] !== 'value') waiting.push(...node.slice(1).flatMap(part => Array.isArray(part) ? (Array.isArray(part[0]) ? part : [part]) : []).filter(part => part.length));
   }
-  return { names, columns, calls };
+  return { names, columns, calls, kinds: waiting.map(([kind]) => kind) };
 }
 /** The own names of an object the author wrote, or none. @example ownNames({ a: 1 }) // => ['a'] */
 const ownNames = value => typeof value === 'object' && value !== null ? Object.keys(value) : [];
@@ -1128,6 +1144,56 @@ function checkNames(record, fields, report) {
   const isIdle = named => typeof named?.id === 'string' && !used.has(named.id);
   listed(record.inputs).forEach((input, index) => { if (isIdle(input)) report.add(`inputs[${index}]`, `no formula reads “${input.id}”, so it changes nothing.`); });
   if (isIdle(record.cases)) report.add('cases.id', `no formula reads “${record.cases.id}”, so every case is the same.`);
+}
+/** What a person writes in words too: names and numbers with these signs between them, such as `price + tax` or `people >= 10`. */
+const WORDY_KINDS = ['name', 'value', 'list', 'negative', 'not', 'and', 'or', '+', '-', '*', '/', '%', '<', '>', '<=', '>='];
+/** Whether everything a formula reads is the model's own, at least one name among it. Called by {@link unmarkedIn}. @example isOfModel(usedIn(readTree('text(it)')), { own: [], columns: [] }) // => true */
+const isOfModel = ({ names, columns: read, calls }, { own, columns }) => names.length > 0
+  && names.every(name => [...own, ...columns, ...ITEM_NAMES].includes(name))
+  && read.every(name => ['it', ...columns].includes(name))
+  && calls.every(([name]) => Object.hasOwn(FUNCTIONS, name) || Object.hasOwn(ITEM_FUNCTIONS, name));
+/**
+ * Whether nobody writes a formula's form as words: it chooses with `?`, reads the item of a row, or calls and looks up something where a result belongs.
+ * A name alone can be a word; only `it` beside each row is none. A name of a part may quote code, so a call says nothing there.
+ * Called by {@link unmarkedIn}.
+ * @example isNeverWords(usedIn(readTree('price + tax')), 'row') // => false
+ */
+function isNeverWords({ names, kinds }, stands) {
+  const readsItem = names.includes('it');
+  if (kinds.length === 1) return readsItem && stands === 'row';
+  return readsItem || kinds.includes('if') || (stands !== undefined && kinds.some(kind => !WORDY_KINDS.includes(kind)));
+}
+/**
+ * Finds the formula a kept text is by its form, or, in a plain text, holds in braces. Braces of code (`${…}`, `width={…}`) and of a power (`x^{…}`) are not taken for one.
+ * Called by {@link checkKeptTexts}.
+ * @returns The formula and how the refusal begins, or undefined for a text somebody may mean.
+ * @example unmarkedIn({ text: 'text(it)', keeps: 'braces', stands: 'row' }, { own: [], columns: [] }).formula // => 'text(it)'
+ */
+function unmarkedIn({ text, keeps, stands }, names) {
+  const readsModel = piece => { const tree = treeOf(piece), used = tree && usedIn(tree); return used && isOfModel(used, names) ? used : undefined; };
+  const whole = text.trim().replace(/^=\s*/, ''), used = readsModel(whole);
+  if (used && isNeverWords(used, stands)) return { formula: whole, said: 'is a formula' };
+  if (keeps !== 'words') return undefined;
+  const held = [...text.matchAll(/(?<![$=^_])\{([^{}]+)\}/g)].map(([, piece]) => piece).find(piece => readsModel(piece)?.kinds.length > 1);
+  return held && { formula: held, said: `holds the formula {${held}}` };
+}
+/** The texts one value keeps as they are, each with its place and what its field does with it. Called by {@link checkKeptTexts}. @example keptTextsOf({ value: 'ms', form: { keeps: 'words' }, place: 'unit' }) // => [{ text: 'ms', keeps: 'words', stands: undefined, place: 'unit' }] */
+function keptTextsOf({ value, form: { isRow, keeps, stands }, place }) {
+  const texts = isRow ? Object.entries(value ?? {}).map(([name, text]) => ({ text, keeps: 'cell', place: `${place}.${name}` })) : [{ text: value, keeps, stands, place }];
+  return texts.filter(({ text, keeps: isKept }) => isKept && typeof text === 'string' && !(isRow && text.startsWith('=')));
+}
+/**
+ * Refuses a formula that would stand on the page as it is written, because nothing in its field marks it as one.
+ * Why: a chat writes `rows`, `size` and `tone` as bare formulas and `text` beside them the same way; the page then showed `it == -1 ? '…' : text(it)` beside every bar.
+ * Called by {@link checkModel}, also beside other mistakes.
+ * @example checkKeptTexts(record, fields, report) // notes "show[1].text: is a formula, but here it stays the text it is; write it in braces: …"
+ */
+function checkKeptTexts(record, fields, report) {
+  const names = namesOf(record), common = ['title', 'point'].map(name => ({ value: record[name], form: { keeps: 'words' }, place: name }));
+  for (const kept of [...entriesIn(record, fields), ...common].flatMap(keptTextsOf)) {
+    const unmarked = unmarkedIn(kept, names);
+    if (unmarked) report.add(kept.place, `${unmarked.said}, but here it stays the text it is; ${KEPT_ADVICE[kept.keeps](unmarked.formula)}`);
+  }
 }
 /** Checks what the numbers of an input say together. Called by {@link checkParts}. @example checkRangeOf({ min: 5, max: 1, step: 1, start: 1 }, 'inputs[0]', report) */
 function checkRangeOf(input, place, report) {
@@ -1252,6 +1318,7 @@ function checkModel(record, fields, report, checkKind, checkSource) {
   const hasForm = !report.problems.length;
   listed(record.sources).forEach((source, index) => { if (isCited(source)) checkSource(source, `sources[${index}]`); });
   checkNames(record, fields, report);
+  checkKeptTexts(record, fields, report);
   if (!hasForm) return;
   checkParts(record, report);
   checkKind();
