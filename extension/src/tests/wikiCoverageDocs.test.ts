@@ -311,7 +311,7 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   // Assert
   assert.ok(
     skill.includes(
-      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a figure on every page (flow, sequence or an Explainer Pattern), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself gives a page about three diagrams and 2,500–7,000 characters, so aim above them. The sentences of a figure count as explanation, its code does not. Choose a figure by its page's question, never for a number.",
+      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a figure on every page (flow, sequence or an Explainer Pattern), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki's pages hold 2,500–7,000 characters. Reach its depth with more questions answered, never with longer sentences. The sentences of a figure count as explanation, its code does not. Choose a figure by its page's question, never for a number.",
     ),
   )
   assert.ok(
@@ -700,6 +700,79 @@ test('the bundled skill and the README document .svelte, .vue, and .astro SFC so
   assert.ok(
     readme.includes(
       'In single-file components (`.svelte`, `.vue`, `.astro`), browser Q&A scopes declared names, declaration priority, code-unit extraction and local import resolution to Astro frontmatter and executable `<script>` blocks (ignoring `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks) while preserving exact 1-based physical file line numbers across frontmatter and multiple `<script>` blocks.',
+    ),
+  )
+})
+
+// Value: protects=a figure is chosen by the question of its page, in a plan that stands before the script that fills the pages; fails_when=step 3 loses the question, the soonest answer, the meeting of two mechanisms or the sentence that puts the script after the plan; why_new=Cycle 0210: a chat drew the same kind of figure on all 30 pages of a measured Wiki, and a fact that crossed three pages cost its reader 1,780 words; seam=none; no_claim=that a chat model follows the plan
+test('the bundled skill asks for a plan with each page’s question and soonest answer before any script, and one section where two mechanisms meet', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      '**Soonest answer:** the pattern that answers this question soonest, by the table of `references/explainer-patterns.md`. Decide it page by page from the shape of the code. When all pages come out with one kind of figure, you have not decided yet.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      '**Where two mechanisms meet** (one wraps, calls, replaces or goes around the other): one section, on one page, says what passes through both and what goes around one of them. Its heading names both, and the other pages link to it (`page.html#section-id`) instead of telling it again.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      'Then write the pages, or the script that fills them, from this file: one function for each kind of figure the plan names, never one function that draws the same figure for every page.',
+    ),
+  )
+})
+
+// Value: protects=a reader is not told at every paragraph that a Wiki comes from source; fails_when=the skill asks for a label of source-derived statements again, or no longer asks to name reasoning; why_new=Cycle 0210: “Label statements as source-derived” made a chat start all 180 paragraphs and captions with it; seam=none; no_claim=that no chat writes the label
+test('the bundled skill asks for no label of source-derived statements, only for reasoning to be named as reasoning', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.equal(skill.includes('Label statements as source-derived'), false)
+  assert.ok(
+    skill.includes(
+      'Everything in a Wiki comes from source, so no sentence says so: never open one with “Source-derived”. Only where a statement goes beyond its cited lines (why somebody wrote it, what a library does with it), say there that it is reasoning.',
+    ),
+  )
+})
+
+// Value: protects=a learner who changes the source of a library knows whether an example of the same repository shows the change; fails_when=the skill no longer asks what the examples run and for the line that decides it; why_new=Cycle 0210: no page of a measured Wiki said it, and its reader gave up after 39 searches; seam=none; no_claim=that the line a chat cites is the one that decides
+test('the bundled skill asks the overview of a repository’s examples to say whether they run this checkout or a published version', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      "Where the repository holds examples, demos or templates of itself, their overview says what they run: this checkout, or a published version of it. Cite the line that decides it (the version in an example's manifest, a workspace or alias setting, a script address), so that a reader who changes the source knows whether an example shows the change.",
+    ),
+  )
+})
+
+// Value: protects=the learner's README says what Codebook does for a wide diagram and for code in backticks, and what the refusal of a publish asks to look at again; fails_when=the README loses one of these sentences while the publisher still does it; why_new=Cycle 0210; seam=none; no_claim=the drawing itself (wikiDiagramLayout.test.mjs)
+test('the README says that a diagram wider than the article is laid out anew, that backticks show as code, and what the publish check asks to look at twice', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'A flow that is wider than the article, or whose arrow would pass behind a part and read as two arrows, is laid out anew with the same parts and arrows, so that it fits an article in a window of 1300 pixels; a sequence diagram of up to six participants fits it too.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "Code that the editor AI marked with Markdown's backticks is shown as code.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'The refusal that shows the chapter tree also names, for a second look, the pages whose flow diagram has no branch, once three or more pages draw one, and words that more than half of all paragraphs and captions start with; the editor AI may publish them as they are.',
     ),
   )
 })

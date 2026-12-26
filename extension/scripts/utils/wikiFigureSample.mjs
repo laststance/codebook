@@ -265,6 +265,104 @@ export const FIGURES_PAGE = {
   explainers: { version: 1, records: FIGURE_RECORDS },
 }
 
+/** The citation every node and arrow of the sample drawings carries; the check looks at their places, not at what they say. */
+const DRAWN_SOURCE = {
+  path: 'src/a.ts',
+  line: 1,
+  endLine: 1,
+  quote: 'export const value = 1',
+}
+
+/**
+ * A sample diagram record.
+ * Called below for {@link DIAGRAMS_PAGE}.
+ * @param {string} id - The diagram's id.
+ * @param {'flow' | 'sequence'} kind - What it draws.
+ * @param {(string | number)[][]} nodes - Each node's name with, for a flow, its row and its column.
+ * @param {string[][]} arrows - Each arrow's start, end, label and, for a branch, its condition.
+ * @returns {object} The record.
+ * @example
+ * drawingRecord('talk', 'sequence', [['Form'], ['Server']], [['Form', 'Server', 'sends the text']])
+ */
+const drawingRecord = (id, kind, nodes, arrows) => ({
+  id,
+  title: `The drawing ${id}`,
+  caption: 'Only `value` decides.',
+  kind,
+  nodes: nodes.map(([name, row, column]) => ({
+    id: name,
+    label: name,
+    ...(kind === 'flow' ? { row, column } : {}),
+    sources: [DRAWN_SOURCE],
+  })),
+  edges: arrows.map(([from, to, label, condition], index) => ({
+    id: `arrow-${index + 1}`,
+    from,
+    to,
+    label,
+    kind: condition ? 'branch' : 'call',
+    ...(condition ? { condition } : {}),
+    sources: [DRAWN_SOURCE],
+  })),
+})
+
+/** The drawings of {@link DIAGRAMS_PAGE}: four steps in three columns, as a script that fills many pages lays every flow; a grid that leads one arrow behind a node; and four parts that talk to each other. */
+const DRAWING_RECORDS = [
+  drawingRecord(
+    'three-columns',
+    'flow',
+    [
+      ['Request', 0, 0],
+      ['RequestDispatcher', 0, 1],
+      ['StoredEntry', 0, 2],
+      ['Answer', 1, 0],
+    ],
+    [
+      ['Request', 'RequestDispatcher', 'METHOD NOT ALLOWED'],
+      ['RequestDispatcher', 'StoredEntry', 'reads the entry', 'it is stored'],
+      ['StoredEntry', 'Answer', 'returns the stored value'],
+    ],
+  ),
+  drawingRecord(
+    'behind-a-node',
+    'flow',
+    [
+      ['Map', 0, 0],
+      ['State', 0, 1],
+      ['Actions', 0, 2],
+      ['Result', 1, 0],
+    ],
+    [
+      ['Map', 'State', 'gives the state'],
+      ['Map', 'Actions', 'gives the actions'],
+      ['State', 'Result', 'is read'],
+      ['Actions', 'Result', 'are accepted'],
+    ],
+  ),
+  drawingRecord(
+    'four-parts',
+    'sequence',
+    [['Form'], ['Server'], ['Session'], ['Database']],
+    [
+      ['Form', 'Server', 'sends the password'],
+      ['Server', 'Session', 'METHOD NOT ALLOWED'],
+      ['Session', 'Database', 'reads the user by e-mail'],
+      ['Session', 'Form', 'sets the cookie', 'the password fits'],
+    ],
+  ),
+]
+
+/** The sample page that holds the drawings of the diagram renderer; the Reader DOM check publishes it with its sample Wiki. */
+export const DIAGRAMS_PAGE = {
+  path: 'pages/diagrams.html',
+  title: 'Drawings',
+  section: 'Guide',
+  contentHtml: `<h2 id="drawings">What \`value\` decides</h2>${DRAWING_RECORDS.map(({ id }) => `<figure data-codebook-diagram="${id}"></figure>`).join('')}`,
+  sources: [{ path: 'src/a.ts', line: 1 }],
+  outline: [{ id: 'drawings', label: 'What `value` decides' }],
+  diagrams: DRAWING_RECORDS,
+}
+
 /** Two sources the small models cite: the wait before the search replaces the URL, and the timer that a new letter clears. */
 const WAIT_SOURCE = {
   path: 'app/ui/search.tsx',

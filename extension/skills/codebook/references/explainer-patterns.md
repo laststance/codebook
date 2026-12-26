@@ -6,22 +6,27 @@ An Explainer Pattern is a figure that answers one question about code sooner tha
 
 ## Choose
 
-1. Write down the question the figure answers. Without a question there is no figure; a Wiki of twelve or more explained code files needs one on every page, and no page needs more than its questions do.
+1. Write down the question the figure answers, for a Wiki in the plan and before any page or script exists. Without a question there is no figure; a Wiki of twelve or more explained code files needs one on every page, and no page needs more than its questions do.
 2. Take the simplest pattern that answers it. When a sentence answers it as soon, write the sentence.
 3. Put the answer into `point`. Prose beside the figure adds to it and never repeats it, so shorten a paragraph the figure replaces.
 
-| The question | Pattern |
-| --- | --- |
-| Several conditions decide together: what happens in each case, and is one forgotten? | `decision-table` |
-| Which files and lines does one action pass through, and who calls whom? | `code-step-tour` |
-| One piece of code: which three to six lines matter, and why? | `numbered-callouts` |
-| Which branch does this function take, and where does it end? | a flowchart: a `flow` diagram of `references/deepwiki.md` |
-| Who asks whom, in which order, without the code? | a sequence diagram: a `sequence` diagram of `references/deepwiki.md` |
-| A number decides: what changes when the reader takes another one? | a small model: `references/explainer-models.md` |
+| The question | What the code looks like | Pattern |
+| --- | --- | --- |
+| Several conditions decide together: what happens in each case, and is one forgotten? | guards one after the other, `&&` and `\|\|`, nested `if`, options that exclude each other | `decision-table` |
+| Which files and lines does one action pass through, and who calls whom? | one call that goes on through two or more files | `code-step-tour` |
+| One piece of code: which three to six lines matter, and why? | a function whose order matters: a check before a write, a copy, a `finally` | `numbered-callouts` |
+| Who asks whom, in which order, without the code? | calls that go forth and come back between parts: client and server, a hook and its caller | a sequence diagram: a `sequence` diagram of `references/deepwiki.md` |
+| Which branch is taken, and where does each one end? | ways that part and meet again, a loop, a state that leads to several others | a flowchart: a `flow` diagram of `references/deepwiki.md` |
+| What consists of what, and what uses what? | folders, packages, components, imports | a `flow` diagram with `containment` or `data` arrows |
+| A number decides: what changes when the reader takes another one? | a limit, a delay, a size, a rate | a small model: `references/explainer-models.md` |
+
+**Four boxes in a row are a sentence.** A flowchart in which each box only follows the one before leaves nothing to decide: write the sentence, and give the figure to a question of the page that has a branch, an order between parts or lines that matter.
 
 These are all patterns this version draws in a Wiki page. A figure of recorded values stands only in a saved replay: `references/explainer-recorded.md` has those.
 
 ## Put a figure into a Wiki page
+
+A flowchart and a sequence diagram go into the page's `diagrams`, as `references/deepwiki.md` says; the last example below is one. Every other pattern is a record.
 
 The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` (2 when it holds a small model) beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
 
@@ -108,6 +113,22 @@ One piece of code with a number at each line that matters, and the same numbers 
     { "line": 4, "has": "tries < 3", "text": "The third failure is the last one." },
     { "line": 9, "has": "2 ** tries", "text": "The wait doubles with each try." },
     { "line": 12, "has": "throw error", "text": "The caller gets the last error unchanged." }] }
+```
+
+## A sequence diagram
+
+It stands in `diagrams`, not in `explainers`, and quotes the whole text of each cited line. `nodes` are the parts from left to right, `edges` the messages in their order.
+
+```json
+{ "id": "save-error", "kind": "sequence", "title": "What the form learns when the disk is full",
+  "caption": "The form gets the error of the write; the list is never told.",
+  "nodes": [
+    { "id": "form", "label": "NoteForm", "sources": [{ "path": "src/note-form.tsx", "line": 8, "endLine": 8, "quote": "export function NoteForm() {" }] },
+    { "id": "store", "label": "saveNote", "sources": [{ "path": "src/store.ts", "line": 20, "endLine": 20, "quote": "export async function saveNote(text: string) {" }] }],
+  "edges": [
+    { "id": "send", "from": "form", "to": "store", "label": "saveNote(text)", "kind": "call", "sources": [{ "path": "src/note-form.tsx", "line": 15, "endLine": 15, "quote": "    await saveNote(text)" }] },
+    { "id": "write", "from": "store", "to": "store", "label": "writes the file", "kind": "call", "sources": [{ "path": "src/store.ts", "line": 23, "endLine": 23, "quote": "  await writeFile(notesPath, text)" }] },
+    { "id": "fail", "from": "store", "to": "form", "label": "throws the error on", "kind": "return", "condition": "the write fails", "sources": [{ "path": "src/store.ts", "line": 23, "endLine": 23, "quote": "  await writeFile(notesPath, text)" }] }] }
 ```
 
 ## Before you publish

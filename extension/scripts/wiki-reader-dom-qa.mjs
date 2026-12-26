@@ -29,6 +29,7 @@ import { readerDomCommandOptions } from './utils/readerDomCommandOptions.mjs'
 import { readerDomFlowText } from './utils/readerDomFlowText.mjs'
 import { readerDomSessionName } from './utils/readerDomSessionName.mjs'
 import {
+  DIAGRAMS_PAGE,
   FIGURES_PAGE,
   FIGURE_SOURCES,
   MODELS_PAGE,
@@ -384,9 +385,10 @@ function sampleManifest(projectRoot, sources) {
         sources: [{ path: 'src/a.ts', line: 1 }],
         outline: READER_IDS.map((id) => ({ id, label: `Section ${id}` })),
       })),
-      // One figure of each Explainer Pattern drawn from source, and one of each small model.
+      // One figure of each Explainer Pattern drawn from source, one of each small model, and flows and a sequence of the diagram renderer.
       FIGURES_PAGE,
       MODELS_PAGE,
+      DIAGRAMS_PAGE,
     ],
     assets: [OWN_IMAGE],
     excludedPaths: [],
@@ -3360,6 +3362,106 @@ async function check(page, options, collected) {
       },
     )
   }
+  const layOutDrawings = async () => {
+    const measured = {}
+    // Act: the narrowest ordinary desktop window, in which a third column stood outside the article, and a wide one.
+    for (const width of [1300, 1600])
+      for (const theme of ['light', 'dark']) {
+        await openWiki(width, 850, options.diagramsPage)
+        if (theme === 'dark') await page.click('button#theme-toggle')
+        measured[`${width} ${theme}`] = await page.evaluate(() => {
+          /** Where a drawing's box lies in the window, 1 px smaller on each side, so a shared edge covers nothing. */
+          const insideOf = (element) => {
+            const { left, right, top, bottom } = element.getBoundingClientRect()
+            return {
+              left: left + 1,
+              right: right - 1,
+              top: top + 1,
+              bottom: bottom - 1,
+            }
+          }
+          const holds = (box, { x, y }) =>
+            x > box.left && x < box.right && y > box.top && y < box.bottom
+          return [...document.querySelectorAll('.codebook-diagram')].map(
+            (figure) => {
+              const canvas = figure.querySelector('.diagram-canvas')
+              const nodes = [...figure.querySelectorAll('[data-node-id]')]
+              const arrows = [...figure.querySelectorAll('[data-edge-id]')]
+              const passedNodesOf = (arrow) => {
+                const path = arrow.querySelector('path')
+                const matrix = path.getScreenCTM()
+                const points = Array.from({ length: 49 }, (_unused, index) =>
+                  path
+                    .getPointAtLength(
+                      (path.getTotalLength() * (index + 1)) / 50,
+                    )
+                    .matrixTransform(matrix),
+                )
+                return nodes.filter(
+                  (node) =>
+                    node.dataset.nodeId !== arrow.dataset.from &&
+                    node.dataset.nodeId !== arrow.dataset.to &&
+                    points.some((point) =>
+                      holds(insideOf(node.querySelector('rect')), point),
+                    ),
+                ).length
+              }
+              const isTextInItsBox = (group) => {
+                const box = group.querySelector('rect').getBoundingClientRect()
+                const text = group.querySelector('text').getBoundingClientRect()
+                return text.left >= box.left && text.right <= box.right
+              }
+              return {
+                id: figure.id,
+                hiddenPx: canvas.scrollWidth - canvas.clientWidth,
+                nodesBehindArrows: arrows.reduce(
+                  (sum, arrow) => sum + passedNodesOf(arrow),
+                  0,
+                ),
+                textsWiderThanTheirBox: [...nodes, ...arrows].filter(
+                  (group) => !isTextInItsBox(group),
+                ).length,
+                fontSizes: [
+                  ...new Set(
+                    [...figure.querySelectorAll('text')].map(
+                      (text) => getComputedStyle(text).fontSize,
+                    ),
+                  ),
+                ].join(),
+                caption: figure.querySelector('figcaption').innerHTML,
+              }
+            },
+          )
+        })
+        await page.screenshot({
+          path: `${options.output}/drawings-${width}-${theme}.png`,
+          fullPage: false,
+        })
+      }
+    const drawings = Object.values(measured).flat()
+    // Assert
+    record(
+      'a flow of three columns, a flow whose own grid leads an arrow behind a node and a sequence of four parts stand whole in the article at 1300 and 1600 px in the light and the dark theme: nothing scrolls sideways, no arrow passes behind a node it neither leaves nor reaches, the words stay inside their boxes at 13 px, and code a chat marked with backticks is shown as code',
+      { measured, heading: await page.innerHTML('#drawings') },
+      {
+        areAllDrawn: drawings.length === 12,
+        doesNothingScroll: drawings.every(({ hiddenPx }) => hiddenPx <= 0),
+        isNoArrowHidden: drawings.every(
+          ({ nodesBehindArrows }) => nodesBehindArrows === 0,
+        ),
+        areWordsInTheirBoxes: drawings.every(
+          ({ textsWiderThanTheirBox, fontSizes }) =>
+            textsWiderThanTheirBox === 0 && fontSizes === '13px',
+        ),
+        isCodeShownAsCode:
+          drawings.every(
+            ({ caption }) => caption === 'Only <code>value</code> decides.',
+          ) &&
+          (await page.innerHTML('#drawings')) ===
+            'What <code>value</code> decides',
+      },
+    )
+  }
   /** Opens the page with the small models and gives what the steps below read of it. @example await openModels(1280) */
   const openModels = (width) => openWiki(width, 800, options.modelsPage)
   /** Reads a small model as it stands: its label, its sentence, its note, its inputs, its cases, its bars and which control has the focus. @example (await modelState('live-figure')).said */
@@ -4018,6 +4120,7 @@ async function check(page, options, collected) {
     readFiguresWithoutTheirScript,
     startFiguresBesideABrokenOne,
     layOutFigures,
+    layOutDrawings,
     operateModelsWithThePointer,
     operateModelsWithTheKeyboard,
     readModelsWithoutTheirScript,
@@ -4191,6 +4294,7 @@ try {
         .update(explainerScript())
         .digest('base64'),
       modelsPage: MODELS_PAGE.path,
+      diagramsPage: DIAGRAMS_PAGE.path,
       modelScriptHash: createHash('sha256')
         .update(modelScript())
         .digest('base64'),
