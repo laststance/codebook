@@ -43,3 +43,109 @@ test('a chatty server fills no memory while an answer is awaited, and what else 
   // Five of the 64 lines: more than a history keeps, so it says that it was cut.
   assert.equal(savedOutputChars, 5 * 1_048_576 + 'after the answer'.length)
 })
+
+/** A sink that keeps each report's name with its time and, for output, its text. */
+function timedReports() {
+  const reports: { name: string; elapsedMs: number; text?: string }[] = []
+  const sink = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (elapsedMs: number, _channel: unknown, text: unknown): void => {
+        reports.push({
+          name: String(name),
+          elapsedMs,
+          ...(name === 'output' ? { text: String(text) } : {}),
+        })
+      },
+  })
+  const history = new HeldServerHistory(sink, {
+    text: (text) => text,
+    data: (value) => value,
+  })
+  return { history, reports }
+}
+
+// protects=the save of a run that logged a line each half second while it waited for an answer: a history is sealed within 10 s, and every entry takes about 10 ms; fails_when=a thousand lines become a thousand entries, a line is lost or moves to the other side of a request, or a line stands at a time before the first of its neighbours; no_claim=the seal's own time on a given disk
+test('a thousand log lines that waited are saved as few entries, in their order and near their own time', () => {
+  // Arrange
+  const { history, reports } = timedReports()
+  for (let line = 0; line < 1_000; line += 1)
+    history.output(
+      line * 500,
+      line % 2 === 0 ? 'stdout' : 'stderr',
+      `line ${line}\n`,
+    )
+  history.markRequestSent(500_000, 1)
+  history.output(500_100, 'stdout', 'after the request\n')
+
+  // Act
+  history.release()
+
+  // Assert
+  const outputs = reports.filter(({ name }) => name === 'output')
+  assert.ok(outputs.length <= 201, `${outputs.length} entries`)
+  assert.deepEqual(
+    outputs
+      .flatMap(({ text }) => text?.match(/\d+/g) ?? [])
+      .map(Number)
+      .sort((a, b) => a - b),
+    Array.from({ length: 1_000 }, (_, line) => line),
+  )
+  assert.equal(reports.at(-2)?.name, 'markRequestSent')
+  assert.equal(reports.at(-1)?.text, 'after the request\n')
+  // Each entry stands at the time of its first line, and its last one is at most 10 s later.
+  for (const { elapsedMs, text } of outputs.slice(0, -1)) {
+    const lines = (text?.match(/\d+/g) ?? []).map(Number)
+    assert.equal(lines[0]! * 500, elapsedMs)
+    assert.ok(lines.at(-1)! * 500 - elapsedMs <= 12_800)
+  }
+})
+
+// protects=the times of an ordinary server's few log lines; fails_when=lines that were printed a second apart are saved as one; no_claim=lines printed within 50 ms, which every history joins
+test('a few log lines that waited keep their own times', () => {
+  // Arrange
+  const { history, reports } = timedReports()
+  history.output(10, 'stdout', 'listening\n')
+  history.output(1_010, 'stdout', 'request\n')
+  history.output(1_015, 'stderr', 'warning\n')
+
+  // Act
+  history.release()
+
+  // Assert
+  assert.deepEqual(reports, [
+    { name: 'output', elapsedMs: 10, text: 'listening\n' },
+    { name: 'output', elapsedMs: 1_010, text: 'request\n' },
+    { name: 'output', elapsedMs: 1_015, text: 'warning\n' },
+  ])
+})
+
+// protects=an answer whose stop is still being read when the run ends: the sink waits for that stop and writes the answer in any case; fails_when=the answer is written ahead of the stop, or stays behind with the held history; no_claim=how the sink orders the two
+test('an answer whose stop is still being read when the run ends is handed on with its wait', () => {
+  // Arrange
+  const waits: unknown[] = []
+  const sink = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (...input: unknown[]): void => {
+        if (name === 'response') waits.push(input[2])
+      },
+  })
+  const history = new HeldServerHistory(sink, {
+    text: (text) => text,
+    data: (value) => value,
+  })
+  const stopIsRead = new Promise<void>(() => undefined)
+  history.response(
+    60,
+    { status: 200, body: '', bodyBytes: 0, readCut: false, elapsedMs: 50 },
+    stopIsRead,
+    1,
+  )
+
+  // Act
+  history.release()
+
+  // Assert
+  assert.deepEqual(waits, [stopIsRead])
+})

@@ -3341,6 +3341,8 @@ export const NODE_SERVER_OUTPUT_BUDGET_BYTES = 2_097_152
 /** How much server output waits in memory while a run may still learn a value to mask ({@link HeldServerHistory}): twice what a history keeps ({@link NODE_SERVER_OUTPUT_BUDGET_BYTES}), because a mask shortens it and the history's own cut is what says that some is missing. */
 export const NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS =
   2 * NODE_SERVER_OUTPUT_BUDGET_BYTES
+/** How many output entries a history that waited may write at once before neighbouring ones are joined over a longer time ({@link joinHeldOutput}): each takes about 10 ms on a busy disk, and the seal behind them has {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS}. */
+export const NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT = 200
 /** Journal bytes kept free of output for the request, sources, stops, terminal entry and `end`. */
 export const NODE_SERVER_STRUCTURAL_HEADROOM_BYTES = 1_048_576
 /** Journal entries kept free of output for the request, sources, stops, terminal entry and `end`. */

@@ -23,6 +23,7 @@ import {
   type RequestAttemptState,
 } from './utils/requestAttemptState'
 import type { ResponseHead } from './utils/sendDeclaredRequest'
+import { StopsFirstQueue } from './utils/stopsFirstQueue'
 
 /**
  * What a live node-server run tells its history, in the run's own words and on the run's own clock (milliseconds since the launch). The run calls it synchronously at the moment each thing happens and never waits for it; a sink that fails marks its history failed and never reaches the run.
@@ -105,12 +106,6 @@ type RequestProgress = {
   hasOutcome: boolean
 }
 
-/** An entry about an answer that waits for the captures of the stops that arrived before it. */
-type PendingAnswer = {
-  write: () => Promise<void> | void
-  isReady: boolean
-}
-
 /** What {@link NodeServerHistorySinkImpl} needs from outside. */
 export type NodeServerHistorySinkInput =
   NodeRunHistorySinkInput<NodeServerHistoryWriter>
@@ -130,16 +125,12 @@ export class NodeServerHistorySinkImpl
   private attempts = 0
   /** Where each declared request stands, by its number; a history that names no requests keeps its one request under 1. */
   private readonly requests = new Map<number, RequestProgress>()
-  /** The entries about an answer (its headers, the response or a failure) that wait for the stops that arrived before them, in the order they came; written by {@link writePendingAnswers}. */
-  private readonly pendingAnswers: PendingAnswer[] = []
-  /** The output that arrived while {@link pendingAnswers} waited; written behind them. */
-  private readonly outputBehindTerminal: Array<{
-    elapsedMs: number
-    channel: 'stdout' | 'stderr'
-    text: string
-  }> = []
-  /** The characters held in {@link outputBehindTerminal}. */
-  private outputBehindTerminalChars = 0
+  /** The entries about an answer (its headers, the response or a failure) that wait for the stops that arrived before them, and the output that came behind these; the journal of a plain request accepts no stop after its response, so a held entry keeps the capture in the saved replay. */
+  private readonly behindStops = new StopsFirstQueue<
+    () => Promise<void> | void
+  >((write) => this.guard(write))
+  /** The characters of output held in {@link behindStops}. */
+  private charsBehindStops = 0
 
   /** The server writer, typed concretely so its request methods are traced to this sink. */
   private get serverWriter(): NodeServerHistoryWriter {
@@ -201,7 +192,7 @@ export class NodeServerHistorySinkImpl
 
   openRequest(elapsedMs: number, request: OpenedRequest): void {
     // An answer of an earlier request that still waits belongs before the next request.
-    this.writePendingAnswers()
+    this.behindStops.flush()
     this.guard(() => {
       const progress = this.progressOf(request.requestNumber)
       const at = this.structural(elapsedMs)
@@ -318,7 +309,7 @@ export class NodeServerHistorySinkImpl
     requestNumber = 1,
   ): void {
     if (!this.serverWriter.namesRequests) return
-    this.holdAnswer(after, () => {
+    this.behindStops.add(() => {
       const progress = this.progressOf(requestNumber)
       if (progress.hasOutcome) return
       const at = this.structural(elapsedMs)
@@ -330,7 +321,7 @@ export class NodeServerHistorySinkImpl
         ...this.headFields(head),
       })
       return mark ? Promise.all([mark, started]).then(() => undefined) : started
-    })
+    }, after)
   }
 
   /** Moves a request's latest attempt to a state its present one allows; `false` changes nothing. */
@@ -350,8 +341,9 @@ export class NodeServerHistorySinkImpl
     after?: Promise<void>,
     requestNumber?: number,
   ): void {
-    this.holdAnswer(after, () =>
-      this.appendResponse(elapsedMs, response, requestNumber),
+    this.behindStops.add(
+      () => this.appendResponse(elapsedMs, response, requestNumber),
+      after,
     )
   }
 
@@ -442,8 +434,9 @@ export class NodeServerHistorySinkImpl
     after?: Promise<void>,
     requestNumber?: number,
   ): void {
-    this.holdAnswer(after, () =>
-      this.appendRequestFailure(elapsedMs, code, message, requestNumber),
+    this.behindStops.add(
+      () => this.appendRequestFailure(elapsedMs, code, message, requestNumber),
+      after,
     )
   }
 
@@ -488,32 +481,6 @@ export class NodeServerHistorySinkImpl
   }
 
   /**
-   * Writes an entry about an answer now, or once `after` settles when stops that arrived before it are still being recorded.
-   * Why it exists: a stop that arrived before the answer but was captured after it still belongs in front of it, and the journal of a plain request accepts no stop after its response; holding the entry keeps the capture in the saved replay.
-   * Called by {@link startResponse}, {@link response} and {@link failRequest}; {@link flush} writes a held entry at once, so a seal never loses it.
-   * @param after - What the entry waits for; absent writes it now.
-   * @param write - Writes the entry.
-   */
-  private holdAnswer(
-    after: Promise<void> | undefined,
-    write: () => Promise<void> | void,
-  ): void {
-    // Behind an entry that waits, another keeps its place; a second report of one request finds its outcome then and is dropped.
-    if (!after && this.pendingAnswers.length === 0) {
-      this.guard(write)
-      return
-    }
-    const pending: PendingAnswer = { write, isReady: !after }
-    this.pendingAnswers.push(pending)
-    // Whatever happens to the wait, each entry is written once, and none before the ones it follows.
-    const release = (): void => {
-      pending.isReady = true
-      this.writePendingAnswers('ready')
-    }
-    after?.then(release, release)
-  }
-
-  /**
    * Takes server output; while an entry about an answer waits for earlier captures the output is kept behind it, so it is written after the response or failure it followed and keeps its own time.
    * Why it exists: without it the output would be queued ahead of the held entry, moving the response behind output that the server printed after it and (the clock never moving back) stamping the response with that later time.
    * Called by the run for every chunk the server prints.
@@ -527,37 +494,19 @@ export class NodeServerHistorySinkImpl
     channel: 'stdout' | 'stderr',
     text: string,
   ): void {
-    if (this.pendingAnswers.length === 0) {
+    this.charsBehindStops += text.length
+    this.behindStops.add(() => {
+      this.charsBehindStops -= text.length
       super.output(elapsedMs, channel, text)
-      return
-    }
-    this.outputBehindTerminal.push({ elapsedMs, channel, text })
-    this.outputBehindTerminalChars += text.length
+    })
     // The held output is bounded: past the limit the entry is written now, as a seal would write it.
-    if (
-      this.outputBehindTerminalChars >
-      NODE_SERVER_HISTORY_HELD_OUTPUT_LIMIT_CHARS
-    )
-      this.writePendingAnswers()
-  }
-
-  /** Writes the held entries about an answer in their order, all of them or those at the front whose wait is over, then, once none waits, the output that arrived behind them. */
-  private writePendingAnswers(which: 'all' | 'ready' = 'all'): void {
-    while (
-      this.pendingAnswers[0] &&
-      (which === 'all' || this.pendingAnswers[0].isReady)
-    )
-      this.guard(this.pendingAnswers.shift()!.write)
-    if (this.pendingAnswers.length > 0) return
-    const behind = this.outputBehindTerminal.splice(0)
-    this.outputBehindTerminalChars = 0
-    for (const chunk of behind)
-      super.output(chunk.elapsedMs, chunk.channel, chunk.text)
+    if (this.charsBehindStops > NODE_SERVER_HISTORY_HELD_OUTPUT_LIMIT_CHARS)
+      this.behindStops.flush()
   }
 
   override flush(): void {
     // A seal never goes ahead of an entry the sink holds.
-    this.writePendingAnswers()
+    this.behindStops.flush()
     super.flush()
   }
 
