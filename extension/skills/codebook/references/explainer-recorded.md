@@ -16,6 +16,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | How do some values change from stop to stop, and at which stop do they turn? | `trace-table` |
 | What happens to one value on its way through the code? | `carry` |
 | Which states does a thing go through, and what moves it on? | `state-machine-replay` |
+| What do most people expect here, and what did the run do instead? | `place-your-bets` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
 These are all patterns this version draws in a saved replay.
@@ -100,4 +101,21 @@ One variable whose value is a state, and what moved it on. Codebook draws each r
     { "stop": 2, "label": "file is chosen" },
     { "stop": 5, "label": "server answers 503" },
     { "stop": 9, "label": "timer ends" }] }
+```
+
+## place-your-bets
+
+One question the reader answers before the recorded value shows. Use it where many people expect something else than what the run did. Codebook puts the recorded value among the `guesses`; after the reader chose, it shows which answer was recorded, `point` as the reason, and the way to that moment.
+
+- `question`: at most 200 characters; one recorded value answers it.
+- `stop` and `fact`: where that value stands: a number, a name or a text of at most 40 characters, not an object.
+- `guesses`: 1 to 4 other answers, each at most 40 characters. Write what a reader may really think, and a text in quotation marks. Never write the recorded value; a guess that equals it is refused.
+- `title` and `question` stand there before the guess, so neither may give the answer away. `point` comes after it: say why.
+- The reader's answer is never saved and says nothing about their understanding.
+
+```json
+{ "id": "tries", "kind": "place-your-bets", "title": "How often the upload is tried",
+  "point": "Two repeats are allowed, and the first try comes on top of them.",
+  "question": "How many tries had the upload made when it gave up?",
+  "stop": 9, "fact": "tries", "guesses": ["1", "2"] }
 ```

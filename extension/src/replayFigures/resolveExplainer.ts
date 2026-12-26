@@ -1,6 +1,7 @@
 import { resolveCarry, type CarryFigure } from './carry'
 import type { ExplainerRecord } from './explainerRecords'
 import type { Report, StopsBySequence } from './figureParts'
+import { resolvePlaceYourBets, type PlaceYourBetsFigure } from './placeYourBets'
 import type { RecordedStop } from './recordedStops'
 import {
   resolveStateMachineReplay,
@@ -10,12 +11,16 @@ import { resolveTraceTable, type TraceTableFigure } from './traceTable'
 
 /** A figure of a saved replay with the values Codebook read for it from the history; the words are the author's, the values, their order and their moments never are. */
 export type DrawnFigure =
-  CarryFigure | StateMachineReplayFigure | TraceTableFigure
+  | CarryFigure
+  | PlaceYourBetsFigure
+  | StateMachineReplayFigure
+  | TraceTableFigure
 /** What one part of a figure is called in its sentences. */
 export const PART_NAMES = {
   'trace-table': 'row',
   carry: 'step',
   'state-machine-replay': 'event',
+  'place-your-bets': 'answer',
 } as const satisfies Record<DrawnFigure['kind'], string>
 /** A figure of a saved replay, or what stands in its place. */
 export type SavedFigure =
@@ -28,12 +33,12 @@ export type SavedFigure =
       notice: string
     }
 
-/** Reads the values of a record by its kind. Called by {@link resolveExplainer}. @example figureOf(record, stops, report).kind // => 'carry' */
+/** Reads the values of a record by its kind; undefined only after noting a problem. Called by {@link resolveExplainer}. @example figureOf(record, stops, report).kind // => 'carry' */
 function figureOf(
   record: ExplainerRecord,
   stops: StopsBySequence,
   report: Report,
-): DrawnFigure {
+): DrawnFigure | undefined {
   switch (record.kind) {
     case 'trace-table':
       return resolveTraceTable(record, stops, report)
@@ -41,6 +46,8 @@ function figureOf(
       return resolveCarry(record, stops, report)
     case 'state-machine-replay':
       return resolveStateMachineReplay(record, stops, report)
+    case 'place-your-bets':
+      return resolvePlaceYourBets(record, stops, report)
   }
 }
 /**
@@ -67,7 +74,7 @@ export function resolveExplainer(
   }
   const bySequence = new Map(stops.map((stop) => [stop.sequence, stop]))
   const figure = figureOf(record, bySequence, report)
-  return problems.length > 0 ? { problems } : { figure }
+  return problems.length > 0 || !figure ? { problems } : { figure }
 }
 
 /** Lists the recorded moments of a figure in the order its page shows them, one for each part a press or the playhead can stand at. @example momentsOf(figure) // => [2, 3, 6] */
@@ -81,6 +88,8 @@ export function momentsOf(figure: SavedFigure): number[] {
       return figure.steps.map(({ moment }) => moment)
     case 'state-machine-replay':
       return figure.events.map(({ moment }) => moment)
+    case 'place-your-bets':
+      return [figure.answer.moment]
   }
 }
 /** Counts the values and gaps of a figure, for the bound of a replay. @example cellCountOf(figure) // => 6 */
