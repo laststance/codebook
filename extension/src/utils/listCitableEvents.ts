@@ -10,6 +10,9 @@ type JournalMoment = {
   hit?: number
   /** The declared stop of a test history's stop. */
   index?: number
+  /** Which declared request of a server run the event belongs to, in a history of several; for a stop nobody can tie to one, the requests that were open. */
+  requestNumber?: number
+  openRequests?: readonly number[]
 }
 
 /** The events of which a run has at most one or a few, and which its explanation usually cites. */
@@ -24,13 +27,20 @@ const LANDMARK_TYPES: ReadonlySet<CitableEvent['type']> = new Set([
 
 /** Gives one event as a learning step cites it, with the place of a stop and no text or value. */
 function describeCitableEvent(entry: JournalMoment, event: CitableEvent) {
-  const { sequence, elapsedMs } = entry
-  if (event.type !== 'stop') return { sequence, type: event.type, elapsedMs }
+  const { sequence, elapsedMs, requestNumber, openRequests } = entry
+  // Absent for every history that names no request, so its answer reads as before.
+  const request = {
+    ...(requestNumber === undefined ? {} : { requestNumber }),
+    ...(openRequests === undefined ? {} : { openRequests }),
+  }
+  if (event.type !== 'stop')
+    return { sequence, type: event.type, elapsedMs, ...request }
   const { declaredStopIndex = entry.index, path, line, sourceHash } = event
   return {
     sequence,
     type: event.type,
     elapsedMs,
+    ...request,
     declaredStopIndex,
     hit: entry.hit,
     path,
@@ -42,7 +52,7 @@ function describeCitableEvent(entry: JournalMoment, event: CitableEvent) {
 }
 
 /**
- * Lists what a saved explanation cites of a history besides output: its stops, its end or result, and a server's request and response, each with the sequence the step needs.
+ * Lists what a saved explanation cites of a history besides output: its stops, its end or result, and a server's request and response, each with the sequence the step needs and, in a run with several requests, the request it belongs to.
  *
  * Why it exists: a chat read every page of a history's events list, with all output texts and values, only to learn the sequences of the stops and of the end (12 pages, 43 seconds, in VS Code on 2026-12-24).
  * Called by {@link readNodeRunHistoryResource}, {@link readExtensionHistoryResource} and {@link readResource} for a history's own page.

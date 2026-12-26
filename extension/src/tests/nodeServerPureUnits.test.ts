@@ -129,6 +129,41 @@ test('a continuation reports failure over stopped over a new pause over the requ
   ])
 })
 
+// protects=a chat that continued a stop of the first of two requests learns what that request did next; fails_when=the wait ends at once because the request sent last was answered already, so the first one's next stop is missed; no_claim=how long the wait lasts
+test('a continued stop of an earlier request is not answered with the answer of the last one', () => {
+  // Arrange
+  const idle = { failed: false, ended: false }
+  const viewWith = (first: 'written' | 'ended') => ({
+    state: 'responded' as const,
+    pauseGeneration: 3,
+    captures: [
+      {
+        declaredStopIndex: 0,
+        stopNumber: 1,
+        pauseGeneration: 3,
+        path: 'src/app.ts',
+        line: 5,
+        sourceHash: 'a'.repeat(64),
+        facts: {},
+        unavailable: [],
+        capturedAtMs: 1,
+        attribution: 'request' as const,
+        requestNumber: 1,
+      },
+    ],
+    requests: [
+      { number: 1, method: 'GET', path: '/poll', state: first },
+      { number: 2, method: 'POST', path: '/message', state: 'ended' as const },
+    ],
+  })
+  // Act
+  const whileFirstIsOut = nextNodeServerState(viewWith('written'), 3, idle)
+  const onceAnswered = nextNodeServerState(viewWith('ended'), 3, idle)
+  // Assert
+  assert.equal(whileFirstIsOut, undefined)
+  assert.equal(onceAnswered, 'responded')
+})
+
 /** A paused view whose response, location and held pause carry the given texts. */
 function pausedView(overrides: Partial<NodeServerView>): NodeServerView {
   return {

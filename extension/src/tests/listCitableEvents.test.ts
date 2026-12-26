@@ -22,7 +22,15 @@ const stopAt = (
 /** Lists the events of a journal given as entry and citable form, as a chat reads the answer. */
 const listed = (
   journal: ReadonlyArray<
-    [entry: { elapsedMs: number; hit?: number }, event?: CitableEvent]
+    [
+      entry: {
+        elapsedMs: number
+        hit?: number
+        requestNumber?: number
+        openRequests?: number[]
+      },
+      event?: CitableEvent,
+    ]
   >,
 ) =>
   JSON.parse(
@@ -109,5 +117,24 @@ test('past 64 stops the list says how many it leaves out and where they are, and
   assert.equal(
     answer.citableEventsNote,
     '6 later stops are not listed here: read codebook://node-history/a_b/events for them.',
+  )
+})
+
+// Protects from: a chat that explains the second of three requests with the stop or the answer of another one, because the list named none.
+test('the events of a run with several requests name their request, or the ones that were open', () => {
+  // Act
+  const answer = listed([
+    [{ elapsedMs: 1, requestNumber: 1 }, { type: 'request' }],
+    [{ elapsedMs: 2, hit: 1, openRequests: [1, 2] }, stopAt(5)],
+    [{ elapsedMs: 3, requestNumber: 2 }, { type: 'response' }],
+  ])
+
+  // Assert
+  assert.deepEqual(
+    answer.citableEvents.map(
+      (event: { requestNumber?: number; openRequests?: number[] }) =>
+        event.requestNumber ?? event.openRequests,
+    ),
+    [1, [1, 2], 2],
   )
 })
