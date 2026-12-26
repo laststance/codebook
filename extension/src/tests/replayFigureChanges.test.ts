@@ -545,9 +545,9 @@ test('the source that a journal keeps apart from its stops tells the blocks as w
   assert.deepEqual(textMissing, {})
 })
 
-// Value: protects=the learner of a Chrome extension, whose page and worker can run one file: each has variables of its own; fails_when=the function's name, file and line are enough for one variable, or a worker that was started again, or a page that was loaded again, keeps the variables of the one before; why_new=0.2.196 hosted review; seam=none
-test('a value of the page is no change of the worker’s, nor of a page or a worker that was started again', () => {
-  // Arrange: one shared function stops in the page twice, in the worker twice, in a new worker, in the page, and in the page after a reload.
+// Value: protects=the learner of a Chrome extension, whose page and worker can run one file: each has variables of its own; fails_when=the function's name, file and line are enough for one variable, a worker that was started again, or a page that was loaded again, keeps the variables of the one before, or a reload of the page takes the worker's away; why_new=0.2.196 hosted review; seam=none
+test('a value of the page is no change of the worker’s, nor of a page or a worker that was started again, and the worker outlives a reload', () => {
+  // Arrange: one shared function stops in the page twice, in the worker twice, in the same worker after the page was loaded again, in a new worker, and in the page before and after its reload. A pause of the worker carries the page's document too.
   const page = {
     context: 'page',
     targetUrl: 'chrome-extension://notes/popup.html',
@@ -565,6 +565,7 @@ test('a value of the page is no change of the worker’s, nor of a page or a wor
     page,
     worker,
     worker,
+    { ...worker, documentGeneration: 2 },
     { ...worker, workerGeneration: 2 },
     page,
     { ...page, documentGeneration: 2 },
@@ -624,9 +625,10 @@ test('a value of the page is no change of the worker’s, nor of a page or a wor
       ['2', true],
       ['3', false],
       ['4', true],
-      ['5', false],
+      ['5', true],
       ['6', false],
       ['7', false],
+      ['8', false],
     ],
   )
 })

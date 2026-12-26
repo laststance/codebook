@@ -1,4 +1,5 @@
 import type { ExtensionHistoryEntryOf } from '../chromeExtensionHistorySchemas'
+import { EXTENSION_WORKER_CONTEXT } from '../constants'
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
 import type {
   NodeServerSourceEntry,
@@ -58,21 +59,18 @@ const openingsOf = (
   entries: readonly HistoryEntryBase[],
 ): ReadonlyMap<string | undefined, PauseOpening> =>
   new Map(entries.filter(isPauseOpening).map((entry) => [entry.pauseId, entry]))
-/** Names the program an extension's stop ran in, and nothing for a stop without a pause, whose run has one program. A pause whose opening is not known is a context of its own. Called by {@link recordedStopsOf}. @example contextOf('p1', opening) // => { context: '["page","chrome-extension://id/popup.html",0,null]' } */
+/** Names the program an extension's stop ran in, and nothing for a stop without a pause, whose run has one program. A pause whose opening is not known is a context of its own. Called by {@link recordedStopsOf}. @example contextOf('p1', opening) // => { context: '["page","chrome-extension://id/popup.html",1]' } */
 function contextOf(
   pauseId: string | undefined,
   opening: PauseOpening | undefined,
 ): Pick<RecordedStop, 'context'> {
   if (pauseId === undefined) return {}
-  const identity = opening
-    ? [
-        opening.context,
-        opening.targetUrl,
-        opening.workerGeneration,
-        opening.documentGeneration ?? null,
-      ]
-    : [pauseId]
-  return { context: JSON.stringify(identity) }
+  if (!opening) return { context: JSON.stringify([pauseId]) }
+  const { context, targetUrl, workerGeneration, documentGeneration } = opening
+  // A pause of the worker carries the page's document too, which a reload changes while the worker runs on; the page and its content script live as long as the document.
+  const life =
+    context === EXTENSION_WORKER_CONTEXT ? workerGeneration : documentGeneration
+  return { context: JSON.stringify([context, targetUrl, life ?? null]) }
 }
 
 /** Says whether an entry of a verified history holds the text of an executed file. @example isSourceEntry({ type: 'output', sequence: 1, elapsedMs: 0 }) // => false */

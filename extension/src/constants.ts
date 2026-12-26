@@ -5021,10 +5021,12 @@ export const EXTENSION_HISTORY_START_BOUND_MS = 2_000
 export const EXTENSION_HISTORY_SEAL_BOUND_MS = 10_000
 /** The folder inside a chrome-extension history that holds its frame blobs, `frames/<sha256>.png`. */
 export const EXTENSION_HISTORY_FRAMES_DIRECTORY = 'frames'
+/** The context of a Chrome extension that is bound to no document: it runs on while a page is loaded again, and starts anew by itself. */
+export const EXTENSION_WORKER_CONTEXT = 'service-worker'
 /** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable. */
 export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
   'page',
-  'service-worker',
+  EXTENSION_WORKER_CONTEXT,
   'content-script',
 ]
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
