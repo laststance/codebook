@@ -41,6 +41,7 @@ export async function outcomeOf(
         explainers: { ...options.more, version: options.version ?? 1, records },
       },
       {
+        paths: Object.keys(sources),
         sourceOf: (path) => {
           // A text of a record can be a word such as “constructor”, which is no file.
           const lines = Object.hasOwn(sources, path) ? sources[path] : undefined

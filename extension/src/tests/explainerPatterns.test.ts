@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { WIKI_FIGURE_FIELDS } from '../constants'
+import { WIKI_FIGURE_FORMS } from '../explainerFamilies'
 import { isKnownFigure } from '../utils/isKnownFigure'
 
 import {
@@ -16,15 +16,14 @@ import {
   DOOR_TABLE,
   DOOR_TOUR,
   type ExplainerRecord,
-  loadExplainerModule,
 } from './utils/explainerRecords'
+import { EXPLAINER_SAMPLES } from './utils/explainerSamples'
 import {
-  BELL_MODEL,
-  MODEL_RECORDS,
-  MODEL_SOURCES,
-  PRICE_MODEL,
-  WAITS_MODEL,
-} from './utils/modelRecords'
+  loadExplainerFamilies,
+  loadExplainerFamily,
+  newestExplainerVersion,
+} from './utils/loadExplainerFamily'
+import { BELL_MODEL, PRICE_MODEL, WAITS_MODEL } from './utils/modelRecords'
 
 /** The text a reader sees in a piece of markup, its white space as single spaces. */
 const textOf = (html: string): string =>
@@ -293,7 +292,10 @@ test('a printed figure has no visible button, no style attribute and no event at
 test('an unknown field and an unknown kind of the current version are refused, naming what fits', async () => {
   // Act
   const field = await outcomeOf([{ ...DOOR_CALLOUTS, colour: 'red' }])
-  const kind = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'quiz' }])
+  const kinds = (await loadExplainerFamilies()).flatMap((family) => [
+    ...family.kinds.keys(),
+  ])
+  const kind = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'a-newer-kind' }])
   const recorded = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'trace-table' }])
 
   // Assert
@@ -303,7 +305,7 @@ test('an unknown field and an unknown kind of the current version are refused, n
   )
   assert.equal(
     kind,
-    '1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts, live-figure, reactive-document, simulation, small-multiples, side-by-side-mechanism.',
+    `1 place in the figures (explainers) must be corrected:\n- “open-lines” kind: “a-newer-kind” is no kind this Codebook draws; it draws ${kinds.join(', ')}.`,
   )
   assert.equal(
     recorded,
@@ -325,8 +327,8 @@ test('a figure that only a newer Codebook knows keeps its place and says so, whi
   wrongLine.callouts[0]!.line = 11
 
   // Act
-  const kept = await outcomeOf([newer, DOOR_CALLOUTS], { version: 3 })
-  const refused = await outcomeOf([newer, wrongLine], { version: 3 })
+  const kept = await outcomeOf([newer, DOOR_CALLOUTS], { version: 99 })
+  const refused = await outcomeOf([newer, wrongLine], { version: 99 })
 
   // Assert
   assert.equal(
@@ -354,9 +356,9 @@ test('what a newer version writes beside the records repeats no hidden value and
 
   // Act
   const outcomes = [
-    await beside('The door opens.', 3),
-    await beside('It is guest-list-7.', 3),
-    await beside('x'.repeat(16_000), 3),
+    await beside('The door opens.', 99),
+    await beside('It is guest-list-7.', 99),
+    await beside('x'.repeat(16_000), 99),
     await beside('The door opens.', 2),
   ]
 
@@ -696,23 +698,19 @@ test('a page holds a bounded number of figures, characters and drawn elements', 
   )
 })
 
-// Value: protects=the learner on whose reader's origin the page script runs; fails_when=the script turns text into markup or code, asks the network, starts something by itself or moves anything; why_new=Cycle 0198 (acceptance criteria 3 and 4); seam=the script's text; surviving=what it does in a page (Reader DOM check)
-test('the script and the style of a page with figures build nothing from text, start nothing and move nothing', async () => {
+// Value: protects=the learner on whose reader's origin the page script runs; fails_when=the script of the first three kinds builds anything but the buttons that stand in place of a printed text; why_new=Cycle 0198 (acceptance criteria 3 and 4); seam=the script's text; surviving=what it does in a page (Reader DOM check)
+test('the script of the figures drawn from cited lines builds nothing but buttons', async () => {
   // Arrange
-  const { explainerScript, EXPLAINER_STYLES } = await loadExplainerModule()
+  const { script } = await loadExplainerFamily('explainer-lines.mjs')
 
   // Act
-  const script = explainerScript()
+  const text = script()
 
   // Assert
-  assert.doesNotMatch(
-    script,
-    /innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b|\bFunction\(|\bimport\b|\bfetch\b|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|\bscroll|<\/script/,
-  )
-  assert.deepEqual(script.match(/createElement\([^)]*\)/g), [
+  assert.deepEqual(text.match(/createElement\([^)]*\)/g), [
     "createElement('button')",
   ])
-  assert.doesNotMatch(EXPLAINER_STYLES, /transition|animation|url\(|@import|</)
+  assert.doesNotMatch(text, /setInterval/)
 })
 
 /** A tour through one invented file whose second line calls `work`, which begins on its fifth. */
@@ -1466,7 +1464,7 @@ test('words that repeat a hidden value are refused in every figure of the page, 
   const alone = await outcomeOf([bell], { sources: DOOR_WITH_SECRETS })
   const later = await outcomeOf([newer], {
     sources: DOOR_WITH_SECRETS,
-    version: 3,
+    version: 99,
   })
 
   // Assert
@@ -1554,22 +1552,23 @@ test('a very long line is cut around the piece a figure cites of it, in all thre
 })
 
 /** One record of each kind the publisher draws; together they hold every type of an input and of a part. */
-const RECORD_OF_EACH_KIND: readonly ExplainerRecord[] = [
-  DOOR_TABLE,
-  DOOR_TOUR,
-  DOOR_CALLOUTS,
-  ...MODEL_RECORDS,
-]
+const RECORD_OF_EACH_KIND = Object.values(EXPLAINER_SAMPLES).flatMap(
+  ({ records }) => records,
+)
 
-/** Draws a record with the invented project it cites, in a field of the given version: only a small model has `sources`. */
+/** Draws a record with the invented project it cites, in a field of the given version. */
 const outcomeOfAny = (
   record: ExplainerRecord,
   version: number,
-): Promise<string> =>
-  outcomeOf([record], {
+): Promise<string> => {
+  const samples = Object.values(EXPLAINER_SAMPLES).find(({ records }) =>
+    records.some(({ kind }) => kind === record.kind),
+  )
+  return outcomeOf([record], {
     version,
-    sources: 'sources' in record ? MODEL_SOURCES : DOOR_SOURCES,
+    sources: samples?.sources ?? DOOR_SOURCES,
   })
+}
 
 /** The path of every object of a record, the record itself as an empty one. */
 const objectPlacesOf = (record: ExplainerRecord): string[] => [
@@ -1590,8 +1589,9 @@ const objectPlacesOf = (record: ExplainerRecord): string[] => [
 // Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the page guide of the extension knows other kinds or fields of figures than the publisher draws, at any depth of a record; why_new=review of 0.2.196 (wikiPageGuideOf.ts:164 and :139), and the nested fields of Cycle 0208; seam=none (the publisher's own refusals)
 test('the page guide knows the kinds and the fields of figures the publisher draws', async () => {
   // Arrange: at each object of a record, the publisher lists the fields it knows there; none where the author chooses the names.
-  const refusal = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'quiz' }])
+  const refusal = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'a-newer-kind' }])
   const kinds = /it draws ([a-z, -]+)\./.exec(refusal)?.[1]?.split(', ')
+  const newest = await newestExplainerVersion()
   const places: {
     record: ExplainerRecord
     place: string
@@ -1600,7 +1600,10 @@ test('the page guide knows the kinds and the fields of figures the publisher dra
   for (const record of RECORD_OF_EACH_KIND)
     for (const place of objectPlacesOf(record)) {
       const path = place ? `${place}.colour` : 'colour'
-      const outcome = await outcomeOfAny(withValueAt(record, path, 'red'), 2)
+      const outcome = await outcomeOfAny(
+        withValueAt(record, path, 'red'),
+        newest,
+      )
       const listed = outcome.match(
         /colour: is no field here; the fields are ([\w, ]+)\./,
       )?.[1]
@@ -1610,7 +1613,7 @@ test('the page guide knows the kinds and the fields of figures the publisher dra
   const names = new Set([
     'colour',
     ...places.flatMap(({ listed }) => listed ?? []),
-    ...(JSON.stringify([...WIKI_FIGURE_FIELDS]).match(/\w+/g) ?? []),
+    ...(JSON.stringify(WIKI_FIGURE_FORMS).match(/\w+/g) ?? []),
   ])
 
   // Act
@@ -1628,7 +1631,7 @@ test('the page guide knows the kinds and the fields of figures the publisher dra
     }
 
   // Assert
-  assert.deepEqual(kinds, [...WIKI_FIGURE_FIELDS.keys()])
+  assert.deepEqual(kinds, Object.keys(WIKI_FIGURE_FORMS))
   assert.ok(compared > 1_000, `${compared} fields were compared`)
   assert.deepEqual(different, [])
 })
@@ -1655,15 +1658,15 @@ test('a figure is known to the page guide exactly when the publisher draws it', 
   // Act
   const isDrawn: boolean[] = []
   for (const record of [...RECORD_OF_EACH_KIND, ...newer]) {
-    const outcome = await outcomeOfAny(record, 3)
+    const outcome = await outcomeOfAny(record, 99)
     assert.match(outcome, /^<figure class="codebook-explainer"/)
     isDrawn.push(!outcome.includes('this figure needs a newer Codebook'))
   }
 
-  // Assert: the eight records are drawn, and the thirteen newer ones are not.
+  // Assert: a record of each kind is drawn, and the newer ones are not.
   assert.deepEqual(isDrawn, [
-    ...Array.from({ length: 8 }, () => true),
-    ...Array.from({ length: 13 }, () => false),
+    ...RECORD_OF_EACH_KIND.map(() => true),
+    ...newer.map(() => false),
   ])
   assert.deepEqual(
     [...RECORD_OF_EACH_KIND, ...newer].map(isKnownFigure),

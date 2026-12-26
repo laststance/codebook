@@ -28,7 +28,9 @@ These are all patterns this version draws in a Wiki page. A figure of recorded v
 
 A flowchart and a sequence diagram go into the page's `diagrams`, as `references/deepwiki.md` says; the last example below is one. Every other pattern is a record.
 
-The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` (2 when it holds a small model) beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
+The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
+
+Version 1 has the patterns of this file. Another reference file names the version its patterns need; write the highest one a figure of the page needs.
 
 ## What every record has
 

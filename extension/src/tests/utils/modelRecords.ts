@@ -1,24 +1,3 @@
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-
-/** The skill folder of this checkout; tests run from `dist/tests`, so the path climbs from `dist/tests/utils`. */
-const SKILL_FOLDER = join(__dirname, '..', '..', '..', 'skills', 'codebook')
-
-/** The part of `explainer-models.mjs` the tests call. */
-type ModelModule = { modelScript: () => string; MODEL_STYLES: string }
-
-/**
- * Loads the bundled module of the small models, as the Wiki publisher does.
- * Called by the tests of the small models; the module is a skill script, so TypeScript does not know it.
- * @returns The module.
- * @example (await loadModelModule()).modelScript()
- */
-export async function loadModelModule(): Promise<ModelModule> {
-  return (await import(
-    pathToFileURL(join(SKILL_FOLDER, 'explainer-models.mjs')).href
-  )) as ModelModule
-}
-
 /** The invented project the models below cite: a doorbell that waits for quiet, the price of a visit, and a hall with room for four. */
 export const MODEL_SOURCES: Record<string, string[]> = {
   'src/bell.ts': [

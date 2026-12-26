@@ -11,8 +11,8 @@ import { deployCursorSkill } from '../cursorSkillDeployment'
 
 import {
   BUNDLED_SKILL_FILES,
-  type BundledSkillFile,
   readBundledSkillFile,
+  SKILL_REFERENCES,
 } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -91,17 +91,20 @@ test('no line of the skill is longer than 1,000 characters, so every chat reads 
   assert.deepEqual(longLines.flat(), [])
 })
 
-// Value: protects=a chat that follows SKILL.md finds every reference it is sent to, and no reference sits where no chat is sent; fails_when=SKILL.md names a references/<name>.md that the folder lacks, or the folder holds a file SKILL.md never names; no_claim=which request each name routes (the run-kinds and DeepWiki tests below)
-test('the references SKILL.md names are exactly the files of its references folder', async () => {
+// Value: protects=a chat that follows SKILL.md finds every reference it is sent to, and no reference sits where no chat is sent; fails_when=SKILL.md or references/explainer-patterns.md names a references/<name>.md that the folder lacks, or the folder holds a file neither names; a family's file is named in the table a chat chooses its pattern from; no_claim=which request each name routes (the run-kinds and DeepWiki tests below)
+test('the references that SKILL.md and its list of patterns name are exactly the files of its references folder', async () => {
   // Arrange
   const skill = await readBundledSkillFile('SKILL.md')
+  const patterns = await readBundledSkillFile(
+    'references/explainer-patterns.md',
+  )
 
   // Act
   const named = [
     ...new Set(
-      [...skill.matchAll(/\breferences\/([\w.-]+\.md)\b/g)].map(
-        (match) => match[1],
-      ),
+      [
+        ...`${skill}\n${patterns}`.matchAll(/\breferences\/([\w.-]+\.md)\b/g),
+      ].map((match) => match[1]),
     ),
   ].sort()
   const files = (await readdir(join(SKILL_FOLDER, 'references'))).sort()
@@ -227,74 +230,27 @@ test('the run kinds of SKILL.md send each of nine kinds of question to its profi
 // Value: protects=a chat that opens a reference is sent to SKILL.md first and told that SKILL.md's rules for this kind of request hold there too, so the live-run rules of SKILL.md do not bind a Wiki request; fails_when=a reference's opening loses its title or the read-after sentence, or again says every rule of SKILL.md holds there; no_claim=that a chat reads SKILL.md first (native checks)
 test('each reference of the bundled skill opens by sending the chat to SKILL.md first, whose rules for that kind of request hold there too', async () => {
   // Arrange
-  const referenceFiles: BundledSkillFile[] = [
-    'references/browser-and-server-runs.md',
-    'references/test-extension-script-runs.md',
-    'references/deepwiki.md',
-    'references/explainer-patterns.md',
-    'references/explainer-models.md',
-    'references/explainer-recorded.md',
-  ]
 
   // Act
   const openings = await Promise.all(
-    referenceFiles.map(async (file) => ({
+    SKILL_REFERENCES.map(async (file) => ({
       file,
       opening: (await readBundledSkillFile(file)).split('\n').slice(0, 3),
     })),
   )
 
   // Assert
-  assert.deepEqual(openings, [
-    {
-      file: 'references/browser-and-server-runs.md',
-      opening: [
-        '# Codebook: browser and server runs',
+  for (const { file, opening } of openings) {
+    assert.match(opening[0] ?? '', /^# Codebook: \w/, file)
+    assert.deepEqual(
+      opening.slice(1),
+      [
         '',
         "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
       ],
-    },
-    {
-      file: 'references/test-extension-script-runs.md',
-      opening: [
-        '# Codebook: test, extension and script runs',
-        '',
-        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
-      ],
-    },
-    {
-      file: 'references/deepwiki.md',
-      opening: [
-        '# Codebook: DeepWiki generation and update',
-        '',
-        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
-      ],
-    },
-    {
-      file: 'references/explainer-patterns.md',
-      opening: [
-        '# Codebook: Explainer Patterns',
-        '',
-        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
-      ],
-    },
-    {
-      file: 'references/explainer-models.md',
-      opening: [
-        '# Codebook: small models',
-        '',
-        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
-      ],
-    },
-    {
-      file: 'references/explainer-recorded.md',
-      opening: [
-        '# Codebook: figures of a saved replay',
-        '',
-        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
-      ],
-    },
-  ])
+      file,
+    )
+  }
 })
 
 // Value: protects=a Wiki request reaches the DeepWiki reference both from the routing bullet and from the DeepWiki heading, and reads it whole before any Wiki step; fails_when=either place stops naming references/deepwiki.md or loses its read-it-whole sentence; no_claim=that a chat reads it (native check N3)
@@ -357,18 +313,10 @@ test('the DeepWiki reference places the Wiki publisher at the absolute path name
 // Value: protects=a chat never meets an unfilled setup marker: the setup fills in only SKILL.md, so the references it does not copy must hold none; fails_when=a reference holds a setup placeholder such as {{CODEBOOK_PUBLISHER_PATH}} (as the Wiki publisher sentence did before it moved); a JSX style object in double braces is no placeholder, as in the package check; no_claim=the VSIX (package.test.mjs refuses such a reference there)
 test('no reference of the bundled skill holds a setup marker', async () => {
   // Arrange
-  const referenceFiles: BundledSkillFile[] = [
-    'references/browser-and-server-runs.md',
-    'references/test-extension-script-runs.md',
-    'references/deepwiki.md',
-    'references/explainer-patterns.md',
-    'references/explainer-models.md',
-    'references/explainer-recorded.md',
-  ]
 
   // Act
   const markers = await Promise.all(
-    referenceFiles.map(async (file) => ({
+    SKILL_REFERENCES.map(async (file) => ({
       file,
       holdsMarker: /\{\{[A-Z][A-Z0-9_]*\}\}/.test(
         await readBundledSkillFile(file),
@@ -377,14 +325,10 @@ test('no reference of the bundled skill holds a setup marker', async () => {
   )
 
   // Assert
-  assert.deepEqual(markers, [
-    { file: 'references/browser-and-server-runs.md', holdsMarker: false },
-    { file: 'references/test-extension-script-runs.md', holdsMarker: false },
-    { file: 'references/deepwiki.md', holdsMarker: false },
-    { file: 'references/explainer-patterns.md', holdsMarker: false },
-    { file: 'references/explainer-models.md', holdsMarker: false },
-    { file: 'references/explainer-recorded.md', holdsMarker: false },
-  ])
+  assert.deepEqual(
+    markers.filter(({ holdsMarker }) => holdsMarker),
+    [],
+  )
 })
 
 // Value: protects=a chat whose skill is a copy the setup wrote (Cursor, Devin Desktop, Claude Code, Antigravity) finds both the installed Wiki publisher path in SKILL.md and exact byte-for-byte sibling references/ beside the deployed SKILL.md; fails_when=the setup leaves the marker, writes a relative publisher path, omits a sibling reference, or alters reference bytes; no_claim=that a chat follows the path (native checks); this checkout's extension folder stands in for an installed VSIX, which the package check holds to the same layout
@@ -416,20 +360,11 @@ test('a skill copy the setup writes names the installed Wiki publisher and deplo
   assert.equal(copy.includes('{{'), false)
   assert.equal(isAbsolute(writtenPath), true)
   assert.equal(writtenPath, join(SKILL_FOLDER, 'publish-wiki.mjs'))
-  assert.deepEqual(deployedReferences, [
-    'browser-and-server-runs.md',
-    'deepwiki.md',
-    'explainer-models.md',
-    'explainer-patterns.md',
-    'explainer-recorded.md',
-    'test-extension-script-runs.md',
-  ])
-  assert.deepEqual(byteComparisons, [
-    { name: 'browser-and-server-runs.md', matchesPackaged: true },
-    { name: 'deepwiki.md', matchesPackaged: true },
-    { name: 'explainer-models.md', matchesPackaged: true },
-    { name: 'explainer-patterns.md', matchesPackaged: true },
-    { name: 'explainer-recorded.md', matchesPackaged: true },
-    { name: 'test-extension-script-runs.md', matchesPackaged: true },
-  ])
+  assert.deepEqual(
+    byteComparisons,
+    SKILL_REFERENCES.map((path) => ({
+      name: path.replace('references/', ''),
+      matchesPackaged: true,
+    })).sort((one, other) => (one.name < other.name ? -1 : 1)),
+  )
 })

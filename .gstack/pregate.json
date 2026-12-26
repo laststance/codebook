@@ -79,6 +79,10 @@
       "extension/scripts/tests/wikiReaderDomQa.test.mjs",
       "extension/scripts/tests/workflowPins.test.mjs"
     ],
+    "extension/scripts/wiki-figures/**": [
+      "extension/scripts/tests/wikiReaderDomQa.test.mjs"
+    ],
+    "extension/scripts/write-explainer-families.mjs": [],
     "extension/scripts/fixtures/reader-shell-0.2.29.0.txt": [
       "extension/scripts/tests/wikiReaderDomQa.test.mjs"
     ],

@@ -21,6 +21,10 @@ import { inspect } from 'node:util'
 
 import { ZipFile } from 'yazl'
 
+import {
+  EXPLAINER_MODULES,
+  EXPLAINER_REFERENCES,
+} from '../../skills/codebook/explainer-families.mjs'
 import { buildPackage } from '../utils/buildPackage.mjs'
 import { loadBuiltExtension } from '../utils/loadBuiltExtension.mjs'
 import { COMPILED_DIRECTORIES } from '../utils/packageConstants.mjs'
@@ -160,8 +164,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     'browser-and-server-runs.md',
     'test-extension-script-runs.md',
     'deepwiki.md',
-    'explainer-patterns.md',
-    'explainer-models.md',
+    ...EXPLAINER_REFERENCES,
     'explainer-recorded.md',
   ])
     assert.deepEqual(
@@ -189,18 +192,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
       join(repository, 'extension/skills/codebook/render-wiki-diagrams.mjs'),
     ),
   )
-  assert.deepEqual(
-    original.get('extension/skills/codebook/explainer-patterns.mjs'),
-    await readFile(
-      join(repository, 'extension/skills/codebook/explainer-patterns.mjs'),
-    ),
-  )
-  assert.deepEqual(
-    original.get('extension/skills/codebook/explainer-models.mjs'),
-    await readFile(
-      join(repository, 'extension/skills/codebook/explainer-models.mjs'),
-    ),
-  )
+  for (const module of EXPLAINER_MODULES)
+    assert.deepEqual(
+      original.get(`extension/skills/codebook/${module}`),
+      await readFile(join(repository, 'extension/skills/codebook', module)),
+      module,
+    )
   assert.deepEqual(
     original.get('extension/skills/codebook/reader-shell.html'),
     await readFile(

@@ -14,6 +14,7 @@ import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { WIKI_FIGURE_SCRIPT_HASHES } from '../constants'
+import { WIKI_FIGURE_MODULES } from '../explainerFamilies'
 import { servedWikiPageHtml } from '../utils/servedWikiPageHtml'
 
 import {
@@ -21,13 +22,13 @@ import {
   DOOR_SOURCES,
   DOOR_TABLE,
   type ExplainerRecord,
-  loadExplainerModule,
 } from './utils/explainerRecords'
 import {
-  BELL_MODEL,
-  loadModelModule,
-  MODEL_SOURCES,
-} from './utils/modelRecords'
+  type ExplainerFamily,
+  loadExplainerFamilies,
+  loadExplainerFamily,
+} from './utils/loadExplainerFamily'
+import { BELL_MODEL, MODEL_SOURCES } from './utils/modelRecords'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The skill folder of this checkout; tests run from `dist/tests`. */
@@ -166,7 +167,7 @@ const scriptHashesOf = (html: string): string[] =>
 // Value: protects=the learner who opens a page with figures in the reader or from disk; fails_when=the page's script changed and its hash is not on the reader's list, or the page's own policy does not name it, so the figures cannot be operated; why_new=Cycle 0198; seam=none (the real renderer); surviving=the browser's own check (Reader DOM check)
 test('the script of a page with figures is the one the reader lets run, and the page’s own policy names it', async (context) => {
   // Arrange
-  const { explainerScript } = await loadExplainerModule()
+  const { script } = await loadExplainerFamily('explainer-lines.mjs')
 
   // Act
   const page = entryOf(
@@ -179,7 +180,7 @@ test('the script of a page with figures is the one the reader lets run, and the 
   // Assert
   assert.equal(
     figureHash,
-    createHash('sha256').update(explainerScript()).digest('base64'),
+    createHash('sha256').update(script()).digest('base64'),
   )
   assert.ok(WIKI_FIGURE_SCRIPT_HASHES.includes(figureHash ?? ''))
   assert.ok(
@@ -215,7 +216,7 @@ test('a page without a figure carries nothing of the figures, also beside a page
 // Value: protects=the learner who operates a small model in the reader or from disk; fails_when=the models' script changed and its hash is not on the reader's list, or the page's own policy does not name it beside the other scripts, so the model cannot be operated; why_new=Cycle 0208; seam=none (the real renderer); surviving=the browser's own check (Reader DOM check)
 test('a page with a small model carries the models’ script after the figures’ own, and the reader and the page’s policy let both run', async (context) => {
   // Arrange
-  const { modelScript } = await loadModelModule()
+  const { script } = await loadExplainerFamily('explainer-models.mjs')
 
   // Act
   const page = entryOf(
@@ -230,7 +231,7 @@ test('a page with a small model carries the models’ script after the figures�
   // Assert
   assert.equal(
     modelHash,
-    createHash('sha256').update(modelScript()).digest('base64'),
+    createHash('sha256').update(script()).digest('base64'),
   )
   assert.ok(WIKI_FIGURE_SCRIPT_HASHES.includes(figureHash ?? ''))
   assert.ok(
@@ -497,27 +498,19 @@ test('modules with CRLF line ends print the same scripts', async (context) => {
   )
   context.after(() => removeTestFolder(folder))
   await cp(SKILL_FOLDER, folder, { recursive: true })
-  const withCrlf = async (name: string): Promise<string> => {
+  for (const name of WIKI_FIGURE_MODULES) {
     const modulePath = join(folder, name)
     const text = await readFile(modulePath, 'utf8')
     await writeFile(modulePath, text.replace(/\r?\n/g, '\r\n'))
-    return pathToFileURL(modulePath).href
   }
+  const scriptsOf = (families: readonly ExplainerFamily[]) =>
+    families.map(({ script }) => script())
 
   // Act
-  const { modelScript } = (await import(
-    await withCrlf('explainer-models.mjs')
-  )) as Awaited<ReturnType<typeof loadModelModule>>
-  const { explainerScript } = (await import(
-    await withCrlf('explainer-patterns.mjs')
-  )) as Awaited<ReturnType<typeof loadExplainerModule>>
+  const withCrlf = scriptsOf(await loadExplainerFamilies(folder))
 
   // Assert
-  assert.equal(
-    explainerScript(),
-    (await loadExplainerModule()).explainerScript(),
-  )
-  assert.equal(modelScript(), (await loadModelModule()).modelScript())
+  assert.deepEqual(withCrlf, scriptsOf(await loadExplainerFamilies()))
 })
 
 /** A project with one file that holds a value Codebook hides: its name stands on the line, the value behind it. */
@@ -665,11 +658,11 @@ test('a hidden number is refused as the number of a line the file does not have,
   const [hidden, real] = [
     String(
       await renderedWiki(context, files, [
-        { source: 'src/pin.ts', records: [later(987_654)], version: 3 },
+        { source: 'src/pin.ts', records: [later(987_654)], version: 99 },
       ]),
     ),
     await renderedWiki(context, files, [
-      { source: 'src/pin.ts', records: [later(2)], version: 3 },
+      { source: 'src/pin.ts', records: [later(2)], version: 99 },
     ]),
   ]
 
@@ -687,7 +680,7 @@ test('a figure that only a newer Codebook knows explains no file', async (contex
   const outcome = await renderedWiki(context, DOOR_FILES, [
     {
       source: 'src/bell.ts',
-      version: 3,
+      version: 99,
       records: [
         {
           id: 'later',
@@ -727,7 +720,7 @@ const deepPages = (
 test('a Wiki the depth rule covers is rendered with a newer figure of a known kind, whose words do not count', async (context) => {
   // Arrange
   const newer = (): Pick<TestPage, 'records' | 'version'> => ({
-    version: 3,
+    version: 99,
     records: [
       {
         id: 'later',
@@ -866,7 +859,7 @@ test('the figures of a page that only a newer Codebook knows hold a small number
   // Arrange
   const newer = (length: number): TestPage => ({
     source: 'src/door.ts',
-    version: 3,
+    version: 99,
     records: [
       {
         id: 'later',

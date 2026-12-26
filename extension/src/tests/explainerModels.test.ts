@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-import { z } from 'zod'
-
 import {
   outcomeOf,
   placesOf,
@@ -11,17 +9,16 @@ import {
   withValueAt,
 } from './utils/explainerOutcomeOf'
 import type { ExplainerRecord } from './utils/explainerRecords'
+import { loadExplainerFamily } from './utils/loadExplainerFamily'
 import {
   BELL_MODEL,
   HALL_MODEL,
-  loadModelModule,
   MODEL_RECORDS,
   MODEL_SOURCES,
   PRICE_MODEL,
   RULES_MODEL,
   WAITS_MODEL,
 } from './utils/modelRecords'
-import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** Draws records of small models into a page of the invented project, or answers the refusal. */
 const drawn = (...records: ExplainerRecord[]): Promise<string> =>
@@ -320,11 +317,11 @@ const settingsOf = (
 // Value: protects=the reader who changes an input and reads the result: the page calculates what the publisher checked; fails_when=the page script lacks a function or a constant, or gives other words than the publisher for the same inputs, in any of the five kinds; why_new=Cycle 0208; seam=the page script runs without a document, up to its last line; surviving=its work in a page (Reader DOM check)
 test('the page script gives for every input the words the publisher prints for it', async () => {
   // Arrange: the script's own functions in a context that holds nothing else of this process.
-  const { modelScript } = await loadModelModule()
+  const { script } = await loadExplainerFamily('explainer-models.mjs')
   const lastLine = 'startModels(document);\n})();'
-  assert.ok(modelScript().endsWith(lastLine))
+  assert.ok(script().endsWith(lastLine))
   const wordsInPage = runInNewContext(
-    modelScript().replace(
+    script().replace(
       lastLine,
       'return (record, inputs) => wordsOf(drawModel(JSON.parse(record), { ...startOf(JSON.parse(record)), inputs }));\n})();',
     ),
@@ -782,66 +779,22 @@ test('a small model needs version 2 of the page’s field, and the figures of ve
   ])
 })
 
-// Value: protects=the learner on whose reader's origin the script runs, and the learner who did not press anything; fails_when=the script turns text into markup or code, asks the network, starts by itself or moves anything; why_new=Cycle 0208; seam=the script's text; surviving=what it does in a page (Reader DOM check)
-test('the script and the style of the small models build nothing from text, ask no network and move nothing', async () => {
+// Value: protects=the learner who did not press anything; fails_when=the script of the small models builds an element another way than from its closed lists, or starts a second timer; why_new=Cycle 0208; seam=the script's text; surviving=what it does in a page (Reader DOM check)
+test('the script of the small models builds elements only from closed lists and has one timer, the clock a reader starts', async () => {
   // Arrange
-  const { modelScript, MODEL_STYLES } = await loadModelModule()
+  const { script } = await loadExplainerFamily('explainer-models.mjs')
 
   // Act
-  const script = modelScript()
+  const text = script()
 
   // Assert
-  assert.doesNotMatch(
-    script,
-    /innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b|\bFunction\(|\bimport\b|\bfetch\b|XMLHttpRequest|localStorage|setTimeout|requestAnimationFrame|\bscroll|<\/script|<!--/,
-  )
-  // Elements come from closed lists, and one timer runs: the clock of a Simulation, once its button is pressed.
   assert.deepEqual(
-    script.match(/create(?:Element|ElementNS|TextNode)\([^)]*\)/g),
+    text.match(/create(?:Element|ElementNS|TextNode)\([^)]*\)/g),
     [
       'createTextNode(node)',
       "createElementNS('http://www.w3.org/2000/svg', node.tag)",
       'createElement(node.tag)',
     ],
   )
-  assert.equal(script.match(/setInterval\(/g)?.length, 1)
-  assert.doesNotMatch(MODEL_STYLES, /transition|animation|url\(|@import|</)
-})
-
-/** The JSON examples of a reference file, as a chat reads them. */
-const examplesOf = (reference: string): ExplainerRecord[] =>
-  [...reference.matchAll(/```json\n(.*?)\n```/gs)].map(([, example]) =>
-    z.looseObject({ id: z.string() }).parse(JSON.parse(example ?? '')),
-  )
-
-// Value: protects=the chat that writes its first small model after the examples of the reference file; fails_when=an example there is one the publisher refuses, or a kind has none; why_new=Cycle 0208; seam=an invented file for each path, with the cited pieces on their lines
-test('every example of the reference file of the small models is one Codebook draws', async () => {
-  // Arrange
-  const examples = examplesOf(
-    await readBundledSkillFile('references/explainer-models.md'),
-  )
-  const sources: Record<string, string[]> = {}
-  for (const example of examples)
-    for (const { path, line, has } of z
-      .array(z.object({ path: z.string(), line: z.number(), has: z.string() }))
-      .parse(example.sources)) {
-      const lines = (sources[path] ??= Array.from({ length: 20 }, () => ''))
-      lines[line - 1] = has
-    }
-
-  // Act
-  const outcome = await outcomeOf(examples, { version: 2, sources })
-
-  // Assert
-  assert.deepEqual(
-    [...outcome.matchAll(/data-explainer="([^"]*)"/g)].map(([, kind]) => kind),
-    [
-      'live-figure',
-      'reactive-document',
-      'simulation',
-      'small-multiples',
-      'side-by-side-mechanism',
-    ],
-    outcome,
-  )
+  assert.equal(text.match(/setInterval\(/g)?.length, 1)
 })

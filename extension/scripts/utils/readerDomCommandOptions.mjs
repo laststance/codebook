@@ -12,7 +12,7 @@ const COMMAND_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
  *
  * @param label - The script's name for the call (`open`, `video-start`, `flow`, `close`, …); it is also the name of the call's log file.
  * @returns `{ timeout, maxBuffer }`
- * - `flow`: 300,000 ms
+ * - `flow`, and `flow-…` for a family of figures: 300,000 ms
  * - any other label: 30,000 ms
  * - `maxBuffer` is 4 MiB for every call
  *
@@ -23,7 +23,7 @@ const COMMAND_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
 export function readerDomCommandOptions(label) {
   return {
     // Only the call that runs the whole flow gets the flow's limit.
-    timeout: label === 'flow' ? FLOW_TIMEOUT_MS : COMMAND_TIMEOUT_MS,
+    timeout: /^flow(?:-|$)/.test(label) ? FLOW_TIMEOUT_MS : COMMAND_TIMEOUT_MS,
     maxBuffer: COMMAND_OUTPUT_LIMIT_BYTES,
   }
 }
