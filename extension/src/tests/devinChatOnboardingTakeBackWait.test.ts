@@ -442,6 +442,12 @@ test('a failed first Devin setup whose descriptor unmark waits on storage keeps 
       'the rotated token in the descriptor',
     )
     const rotatedDescriptor = JSON.parse(await readFile(descriptorFile, 'utf8'))
+    // The descriptor carries the new token first, then the server changes to it.
+    await waitUntil(
+      async () =>
+        (await postInitialize(descriptorFile, false, oldToken)) !== 200,
+      'the server to stop taking the old token',
+    )
     const withOldToken = await postInitialize(descriptorFile, false, oldToken)
     const withNewToken = await postInitialize(descriptorFile, false)
     // Assert

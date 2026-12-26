@@ -29,7 +29,8 @@ export function addNodeTestRun(
       .configuration,
     signature: 'sig',
     createdAt: 1,
-    deadlineAt: 999_999,
+    // An hour ahead: the service's own maintenance turn stops a run whose deadline has passed, also in the middle of a slow test.
+    deadlineAt: Date.now() + 3_600_000,
     cancellation: new AbortController(),
     prepared: true,
     preparation: Promise.resolve(),
