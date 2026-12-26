@@ -73,6 +73,8 @@ import {
   pageRequestsHelp,
 } from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
+import { citationsOfHistory } from './replayFigures/citationsOfHistory'
+import { withFigureRecords } from './replayFigures/withFigureRecords'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import type { RepositorySource } from './repositorySchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
@@ -91,7 +93,6 @@ import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
 import { hasUnmaskedLearnerSecret } from './utils/hasNewlyKnownSecretInObservation'
 import { SHELL_SOURCE_EXTENSIONS } from './utils/isShellSource'
-import { listCitableEvents } from './utils/listCitableEvents'
 import { maskJournalDetail } from './utils/maskJournalDetail'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -459,7 +460,9 @@ export async function readResource(
     ) {
       // A step whose cited stop the seal withdrew after it was saved is named in withdrawnCitations, not refused: the agent needs this revision as the next save's expectedRevision (F3).
       const material = await withKnownNodeHistory(store, studyId, () =>
-        store.readLearningMaterialWithWithdrawals(studyId),
+        withFigureRecords(store, studyId, () =>
+          store.readLearningMaterialWithWithdrawals(studyId),
+        ),
       )
       const data = material ?? {
         studyId: nodeHistoryMatch[1],
@@ -494,7 +497,7 @@ export async function readResource(
       seal: history.seal,
       entryCount: history.entries.length,
       ...learning,
-      ...listCitableEvents(
+      ...citationsOfHistory(
         history.entries,
         store.citableEventsOf(history),
         `${baseUri}/events`,

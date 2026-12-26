@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { z } from 'zod'
 
+import { API_VERSION } from '../constants'
 import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import { RepositoryBookStore } from '../repositoryBook'
@@ -841,12 +842,13 @@ test('the server reports API 1.55 and its instructions say that since API 1.7 co
       z
         .object({ data: z.object({ apiVersion: z.string() }) })
         .parse(status.structuredContent).data.apiVersion,
-      '1.64',
+      API_VERSION,
     )
-    assert.equal(harness.endpoint.descriptor.apiVersion, '1.64')
+    assert.equal(harness.endpoint.descriptor.apiVersion, API_VERSION)
     assert.equal(
       instructions.startsWith(
-        "API 1.64. Call codebook_status first. To learn repository source, discover sources, read exact files, publish structured cited articles and open the retained book; no runtime is required. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Authored relations are source interpretation.",
+        `API ${API_VERSION}` +
+          ". Call codebook_status first. To learn repository source, discover sources, read exact files, publish structured cited articles and open the retained book; no runtime is required. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Authored relations are source interpretation.",
       ),
       true,
     )

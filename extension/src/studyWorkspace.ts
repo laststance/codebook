@@ -225,6 +225,8 @@ import {
   type NodeHistoryMomentInput,
 } from './replayDebuggerSlot'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { projectTestReplayFigures } from './replayFigures/projectTestReplayFigures'
+import type { SavedFigure } from './replayFigures/resolveExplainer'
 import type {
   RepositoryFocusTarget,
   RepositoryKeyboardReturn,
@@ -1221,6 +1223,8 @@ export class StudyWorkspace {
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
+  /** The figures of that explanation with the values read from the history; they change only with it. */
+  private selectedNodeHistoryFigures?: readonly SavedFigure[]
   /** The learner's per-step understanding checks of the shown replay: their file's decisions, saves in flight and failures. */
   private readonly stepUnderstanding = new StepUnderstandingSessions(
     () => {
@@ -6694,7 +6698,10 @@ export class StudyWorkspace {
             selectionRevision: this.readerSelectionRevision,
           }
       if (recording) {
-        const saved = await this.recordings!.readContext(binding.studyId)
+        // Compared with the observation hash the article pinned; the replay reads its own.
+        const saved = await this.recordings!.readContextAsRecorded(
+          binding.studyId,
+        )
         assertCurrent()
         const recorded = saved.context.study.observations.find(
           (value) => value.id === binding.observationId,
@@ -6945,22 +6952,51 @@ export class StudyWorkspace {
    * @param studyId - The exact saved journal whose learning material changed.
    * @param material - The newly committed, journal-validated agent explanation.
    * @param profile - When provided, applies the refresh only if the currently open replay belongs to that exact profile.
-   * @returns No value; an unrelated, different-profile, or closed reader is left untouched.
+   * @param figures - The figures of the new explanation; none when omitted.
+   * @returns No value; an unrelated, different-profile, or closed reader is left untouched, and so is one that shows a later revision.
    * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material, 'node-test')
    */
   nodeHistoryLearningMaterialSaved(
     studyId: string,
     material: NodeLearningMaterialOfHistory,
     profile?: NodeHistoryProfile,
+    figures?: readonly SavedFigure[],
   ): void {
+    this.replayOpening.noteSavedExplanation(studyId, material, profile, figures)
+    if (
+      !this.closing &&
+      this.takeSavedExplanation(studyId, material, profile, figures)
+    )
+      this.publish()
+  }
+
+  /**
+   * Puts a saved explanation with its figures into the selected replay, unless a later revision stands there: two saves can end their reads in the other order than their writes.
+   * Called by {@link nodeHistoryLearningMaterialSaved}, and by {@link ReplayOpening.openNodeHistory} for a save that landed while the replay opened.
+   * @param studyId - The history the explanation belongs to.
+   * @param material - The saved revision.
+   * @param profile - The history's profile; any when omitted.
+   * @param figures - The revision's figures.
+   * @returns Whether the selected replay has it now.
+   * @example this.takeSavedExplanation(studyId, material, 'node-test', []) // => true
+   */
+  private takeSavedExplanation(
+    studyId: string,
+    material: NodeLearningMaterialOfHistory,
+    profile?: NodeHistoryProfile,
+    figures?: readonly SavedFigure[],
+  ): boolean {
+    const shownRevision =
+      this.selectedNodeHistoryLearningMaterial?.revision ?? 0
     if (
       this.selectedNodeHistory?.header.studyId !== studyId ||
       (profile && this.selectedNodeHistoryProfile() !== profile) ||
-      this.closing
+      material.revision < shownRevision
     )
-      return
+      return false
     this.selectedNodeHistoryLearningMaterial = material
-    this.publish()
+    this.selectedNodeHistoryFigures = figures
+    return true
   }
 
   /**
@@ -7371,8 +7407,7 @@ export class StudyWorkspace {
             if (
               this.contextPanel !== panel ||
               !panel.visible ||
-              !(input instanceof vscode.TabInputWebview) ||
-              !isCodebookPaneViewType(input.viewType, 'codebook.studyContext')
+              !this.isCodebookPaneInput(input, 'codebook.studyContext')
             )
               return false
             if (
@@ -12565,6 +12600,7 @@ export class StudyWorkspace {
     this.nodeHistoryOpenToken = undefined
     this.selectedNodeHistoryLearningDecision = undefined
     this.selectedNodeHistoryLearningMaterial = undefined
+    this.selectedNodeHistoryFigures = undefined
     // The retired replay's output index goes with it, so its entries leave the extension host's memory.
     this.selectedNodeHistoryOutputIndex = undefined
     this.selectedNodeHistoryShown = undefined
@@ -12813,6 +12849,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     if (!history) return {}
     const serverReplay = this.selectedServerReplay
@@ -12870,21 +12907,28 @@ export class StudyWorkspace {
       this.selectedNodeHistoryLearningMaterial,
       history,
     )
+    // The section and the figures stand at the event a move is going to, as the transport does, so a second press of Next is not lost.
+    const standsAt = pendingEvent ?? selected
+    const figuresView = projectTestReplayFigures(
+      this.selectedNodeHistoryFigures,
+      history.entries,
+      standsAt,
+      pendingEvent !== undefined,
+    )
     return {
       nodeHistoryApplication: this.nodeHistoryApplicationMemo.view,
       nodeHistorySection: projectNodeTestSection({
         history,
-        ...(pendingEvent
-          ? { selected: pendingEvent, pending: true }
-          : selected
-            ? { selected }
-            : {}),
+        ...(standsAt
+          ? { selected: standsAt, pending: pendingEvent !== undefined }
+          : {}),
         selectedStopVerified:
           selectedAsRecorded?.type === 'stop' &&
           nodeStopSourceMatches(selectedAsRecorded),
         ...this.replaySectionContext(history, learning),
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
+      ...figuresView,
     }
   }
 
@@ -12903,6 +12947,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     const { views, memo } = projectServerReplayViews({
       replay,
@@ -12914,6 +12959,7 @@ export class StudyWorkspace {
       memo: this.nodeHistoryApplicationMemo,
       nextGeneration: () => ++this.nodeHistoryApplicationGeneration,
       learningMaterial: this.selectedNodeHistoryLearningMaterial,
+      figures: this.selectedNodeHistoryFigures,
       sectionContext: (learning) =>
         this.replaySectionContext(replay.history, learning),
     })
@@ -12936,6 +12982,7 @@ export class StudyWorkspace {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   > {
     const { views, memo } = projectExtensionReplayViews({
       replay,
@@ -12950,6 +12997,7 @@ export class StudyWorkspace {
       applicationClosed: !this.app,
       timeline: this.nodeHistoryTimelineMarks(replay.history).timeline,
       learningMaterial: this.selectedNodeHistoryLearningMaterial,
+      figures: this.selectedNodeHistoryFigures,
       chosenStepId: this.selectedNodeHistoryStepId,
     })
     this.nodeHistoryApplicationMemo = memo
@@ -14208,6 +14256,18 @@ export class StudyWorkspace {
       })
   }
 
+  /** Ends the loading state that a refused or failed browser choice set while a test replay stayed selected; an opening replay ends its own. Called by {@link renderSelection}, which does no source work for a held test replay. @example this.endLoadingLeftByBrowserChoice() */
+  private endLoadingLeftByBrowserChoice(): void {
+    if (
+      !this.loading ||
+      this.pendingNodeHistory !== undefined ||
+      this.hostOpeningTestReplay
+    )
+      return
+    this.loading = false
+    this.publish()
+  }
+
   /**
    * Shows the selected captured source in its native tab and commits source, application and context together; entry, selection, the reader's refresh, playback and the pane's Source and Retry controls call it.
    *
@@ -14248,15 +14308,7 @@ export class StudyWorkspace {
       return Promise.resolve()
     // A selected or opening test replay does no source work for the Study's own selection: no article tab and no captured-source warning beside the replay's slot (F156, D32).
     if (this.testReplayHoldsComposition()) {
-      // A shown replay that a refused or failed browser choice left selected ends the loading state that choice set; an opening replay ends its own.
-      if (
-        this.loading &&
-        this.pendingNodeHistory === undefined &&
-        !this.hostOpeningTestReplay
-      ) {
-        this.loading = false
-        this.publish()
-      }
+      this.endLoadingLeftByBrowserChoice()
       return Promise.resolve()
     }
     // An explicit source request revokes pending chat returns before source I/O can yield.
@@ -25575,6 +25627,41 @@ export class StudyWorkspace {
     )
   }
 
+  /**
+   * Reads the source text a sealed Node history holds for one stop; called by {@link provideSource} for a `node-history` address.
+   * @param pathSegments - The address's path: `node-history`, the study id, the stop's sequence and the hash of its source.
+   * @returns The recorded text whose hash the address, the stop and the text itself agree on.
+   * @throws When the address is malformed, or its history, stop or matching source is gone.
+   * @example await this.readRecordedNodeSource(['node-history', studyId, '12', hash]) // => 'export function add(…'
+   */
+  private async readRecordedNodeSource(
+    pathSegments: string[],
+  ): Promise<string> {
+    const [, studyIdText, sequenceText, expectedHash] = pathSegments,
+      studyId = studyIdSchema.parse(studyIdText)
+    const sequence = z.number().int().positive().parse(Number(sequenceText))
+    const history = await this.nodeHistoryStore?.read(studyId)
+    const stop = history?.entries.find(
+      (entry) => entry.type === 'stop' && entry.sequence === sequence,
+    )
+    if (!stop || stop.type !== 'stop')
+      throw new Error(
+        'This captured Node source revision is unavailable or no longer matches its sealed history.',
+      )
+    const source = stop.debuggerSnapshot.frames[0]?.source
+    if (
+      !source ||
+      source.name !== stop.source.path ||
+      source.hash !== expectedHash ||
+      source.hash !== stop.source.hash ||
+      sha256(source.text) !== source.hash
+    )
+      throw new Error(
+        'This captured Node source revision is unavailable or no longer matches its sealed history.',
+      )
+    return source.text
+  }
+
   /** Resolves this workspace's immutable captured sources after reload and currently cached opaque source views for the native provider. @example await this.provideSource(uri) */
   private async provideSource(uri: vscode.Uri): Promise<string> {
     await this.initialize()
@@ -25597,31 +25684,8 @@ export class StudyWorkspace {
         'This captured source view is unavailable. Open the selected captured source again.',
       )
     const pathSegments = uri.path.split('/').filter(Boolean)
-    if (pathSegments[0] === 'node-history') {
-      const [, studyIdText, sequenceText, expectedHash] = pathSegments,
-        studyId = studyIdSchema.parse(studyIdText)
-      const sequence = z.number().int().positive().parse(Number(sequenceText))
-      const history = await this.nodeHistoryStore?.read(studyId)
-      const stop = history?.entries.find(
-        (entry) => entry.type === 'stop' && entry.sequence === sequence,
-      )
-      if (!stop || stop.type !== 'stop')
-        throw new Error(
-          'This captured Node source revision is unavailable or no longer matches its sealed history.',
-        )
-      const source = stop.debuggerSnapshot.frames[0]?.source
-      if (
-        !source ||
-        source.name !== stop.source.path ||
-        source.hash !== expectedHash ||
-        source.hash !== stop.source.hash ||
-        sha256(source.text) !== source.hash
-      )
-        throw new Error(
-          'This captured Node source revision is unavailable or no longer matches its sealed history.',
-        )
-      return source.text
-    }
+    if (pathSegments[0] === 'node-history')
+      return this.readRecordedNodeSource(pathSegments)
     const [studyId, itemText, hash] = pathSegments
     const itemId = learningItemSchema.parse(decodeURIComponent(itemText ?? ''))
     const study =
@@ -29934,6 +29998,7 @@ export class StudyWorkspace {
           studyId: message.studyId,
           expectedRevision: message.expectedRevision,
           content: message.content,
+          explainers: message.explainers,
         },
         selectedProfile,
       )
@@ -29941,14 +30006,6 @@ export class StudyWorkspace {
         throw new Error(
           'Node learning material could not be saved because the Codebook service is unavailable.',
         )
-      if (
-        this.selectedNodeHistory?.header.studyId === message.studyId &&
-        this.selectedNodeHistoryProfile() === selectedProfile &&
-        !this.closing
-      ) {
-        this.selectedNodeHistoryLearningMaterial = material
-        this.publish()
-      }
     }
     if (message.type === 'node-history-page') {
       if (this.selectedNodeHistory?.header.studyId !== message.studyId)

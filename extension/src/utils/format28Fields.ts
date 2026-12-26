@@ -243,13 +243,14 @@ export function assertNoFormat28FieldsBelow28(
 
 /**
  * Resolves a single observation key (`value:<path>`, `type:<path>`, or Format 28 `inspection:<index>`) to its canonical `<mode>:<path>` key.
+ * Called by {@link resolveObservationInspections}, and by {@link maskSavedContext} for the path an inspection was read from.
  * @param key - The stored key.
  * @param stopInspections - Declared inspections of the observation's stop.
  * @param allowIndexed - Whether Format 28 indexed keys are permitted.
  * @returns The canonical key, or `undefined` when an indexed key is disallowed or out of range.
  * @example resolveObservationKey('inspection:0', [{ mode: 'value', path: 'token' }], true) // => 'value:token'
  */
-function resolveObservationKey(
+export function resolveObservationKey(
   key: string,
   stopInspections: readonly DeclaredInspectionSpec[],
   allowIndexed: boolean,

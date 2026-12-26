@@ -424,9 +424,11 @@ import {
   libraryMapOverridesFor,
 } from './utils/libraryMapOverrides'
 import { liveConditionNote } from './utils/liveConditionNote'
+import { maskInspections } from './utils/maskInspections'
 import { maskEnvValues } from './utils/maskKnownValues'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskNextServerOutput } from './utils/maskNextServerOutput'
+import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { maskSourceMapText } from './utils/maskSourceMapText'
 import {
   matchSignInPath,
@@ -1271,7 +1273,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /** Supplies the exact Next lock only while this configured app is still running; status can recheck other prerequisites. @example run.ownsDevelopmentLock() // { dev, ino } */
   ownsDevelopmentLock(): DevelopmentLockIdentity | undefined {
-    return !this.cleaning && !this.cleaned && this.app?.isRunning()
+    // Cleanup never ends the cleaning state, so a cleaned run is still a cleaning one.
+    return !this.cleaning && this.app?.isRunning()
       ? this.ownedDevelopmentLock
       : undefined
   }
@@ -17642,6 +17645,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         binding: recorded.binding,
       },
       ...facts,
+      // The snapshot knows the neighbours of an inspected value, which can name it a secret; the live run, its chat, its files and the study all read it from here.
+      values: maskInspections(facts.values, maskedStateOf(debuggerSnapshot)),
     }
     this.snapshotCaptures[snapshot.id] = { ...this.captures[phase] }
     // The typescript resource of a library snapshot is the library source its hash names; the generated code and map stay the executed module's.

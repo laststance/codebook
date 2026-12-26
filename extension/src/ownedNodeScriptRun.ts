@@ -9,7 +9,6 @@ import {
   NODE_SCRIPT_RUN_WORDS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
-  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
@@ -59,8 +58,8 @@ import {
 } from './utils/describeNodeScriptRefusal'
 import { serverExitedError } from './utils/describeNodeServerRunFailure'
 import {
-  cutMaskedTextSafely,
-  secretSafeTruncationSuffix,
+  createSnapshotTextMask,
+  type TextRule,
 } from './utils/formatMaskedBoundedText'
 import { formatCliArgsForModal } from './utils/formatRustBinArgsForModal'
 import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
@@ -263,7 +262,7 @@ function hideRootsDeep(
  * Masks sensitive CLI argument values in one debugger frame while preserving verified `source.name` and SHA-256-sealed `source.text` so 1-char arguments never desync recorded source identities.
  *
  * @param frame - Captured replay stack frame.
- * @param maskBoundedText - Bounded snapshot-field masker (already limited to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}).
+ * @param maskBoundedText - Bounded snapshot-field masker ({@link createSnapshotTextMask}).
  * @returns Frame copy with runtime strings masked, bounded, and source identity intact.
  */
 function maskSnapshotFrame(
@@ -306,7 +305,7 @@ function maskSnapshotFrame(
 }
 
 /**
- * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
+ * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field last ({@link createSnapshotTextMask}).
  * Triggered on every captured debugger stop in {@link OwnedNodeScriptRun} before handing the snapshot to `view()` or the durable history sink.
  *
  * @param snapshot - Captured debugger snapshot.
@@ -325,36 +324,15 @@ function maskReplaySnapshotText(
   maskText: (text: string) => string,
   roots: CauseRoots,
 ): ReplayDebugSnapshot {
-  // Run saved-snapshot variable classification on raw unmasked names BEFORE CLI-argument masking can rewrite identifiers such as `AWS_ACCOUNT_ID` or `accessToken`.
-  const redactedSnapshot = maskSavedDebugSnapshot(snapshot)
-  const suffix = secretSafeTruncationSuffix(maskText)
-  const maskBoundedText = (text: string): string => {
-    const masked = maskText(hideTrailingRootPrefix(text, roots))
-    return masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
-      ? masked
-      : cutMaskedTextSafely(
-          masked,
-          REPLAY_DEBUG_TEXT_LIMIT_CHARS,
-          suffix,
-          maskText,
-        )
-  }
+  const rule: TextRule = (text) => maskText(hideTrailingRootPrefix(text, roots))
+  // The variables are judged by their raw names BEFORE the rule can rewrite identifiers such as `AWS_ACCOUNT_ID` or `accessToken`.
+  const redactedSnapshot = maskSavedDebugSnapshot(snapshot, rule)
+  const maskBoundedText = createSnapshotTextMask(rule)
   return {
     ...redactedSnapshot,
     frames: redactedSnapshot.frames.map((frame) =>
       maskSnapshotFrame(frame, maskBoundedText),
     ),
-    variables: redactedSnapshot.variables.map((variable) => ({
-      ...variable,
-      name: maskBoundedText(variable.name),
-      value: maskBoundedText(variable.value),
-      ...(variable.type === undefined
-        ? {}
-        : { type: maskBoundedText(variable.type) }),
-      ...(variable.unavailable === undefined
-        ? {}
-        : { unavailable: maskBoundedText(variable.unavailable) }),
-    })),
     limitations: redactedSnapshot.limitations.map((limitation) =>
       limitation === BUN_SCOPES_NOT_SAVED_LIMITATION
         ? limitation

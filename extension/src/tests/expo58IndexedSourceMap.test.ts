@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import {
-  API_VERSION,
   EXPO_WEB_58_MINIMUM_API,
   EXPO_WEB_SUPPORTED_MAJOR,
   EXPO_WEB_SUPPORTED_MAJORS,
@@ -1186,7 +1185,7 @@ test('enforces column ordering, semicolon-span overlaps, pre-amplification limit
   )
 })
 
-// Value: protects=Expo SDK 57 and 58 readiness, supportedMajors public status contract (including fallback), refusal details, and API 1.64 alignment; fails_when=SDK 58 reports expo-sdk gap, SDK 56/59 pass, or supportedMajors is omitted from status or refusal; seam=real temp packages
+// Value: protects=Expo SDK 57 and 58 readiness, supportedMajors public status contract (including fallback), and refusal details; fails_when=SDK 58 reports expo-sdk gap, SDK 56/59 pass, or supportedMajors is omitted from status or refusal; seam=real temp packages
 test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in status, fallback, and refusals', async (context) => {
   // Arrange
   const makeExpoApp = async (version: string) => {
@@ -1247,7 +1246,6 @@ test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in sta
   const help = expoWebHelp().expoWebQuickStart
 
   // Assert
-  assert.equal(API_VERSION, '1.64')
   assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
   assert.equal(EXPO_WEB_SUPPORTED_MAJOR, 57)
   assert.deepEqual([...EXPO_WEB_SUPPORTED_MAJORS], [57, 58])

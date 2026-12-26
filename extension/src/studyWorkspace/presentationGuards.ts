@@ -271,6 +271,21 @@ export class PresentationGuards {
   }
 
   /**
+   * Tells whether the window holds a tab that a selection cannot be admitted beside: a pane an earlier extension host left behind would pass for this reader's own, and a focused captured-source tab that no text editor shows has no focus that could be kept. Called by {@link admitPresentation}.
+   * @returns `true` when {@link selectAfterClosingLeftoverTabs} has to run first.
+   * @example this.meetsLeftoverTab() // => false in a window no earlier host left a tab in
+   */
+  private meetsLeftoverTab(): boolean {
+    if (this.host.deadPaneTabs().length > 0) return true
+    const activeInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input
+    return (
+      this.host.isCapturedSourceInput(activeInput) &&
+      vscode.window.activeTextEditor?.document.uri.toString() !==
+        activeInput.uri.toString()
+    )
+  }
+
+  /**
    * Admits one presentation change for {@link changePresentation}. Every refusal it decides by itself is thrown before any native effect; only a selection that meets tabs of an earlier host session first closes those tabs through {@link selectAfterClosingLeftoverTabs}, which gives the refusals it can foresee before the close.
    * @param input - The requested change with the reader lifetime and control revision it was made for.
    * @param leftoverTabs - `'pending'` on the first entry; on the single re-entry after {@link selectAfterClosingLeftoverTabs} what {@link closeLeftoverTabs} reported. Only its `closedFocus` changes the admission: the tab the editor activated in place of the closed focused tab is accepted as the place to return to.
@@ -306,15 +321,11 @@ export class PresentationGuards {
         'PRESENTATION_UNAVAILABLE',
         'Focus this Codebook work window before changing its presentation.',
       )
-    const activeInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input
-    // A pane an earlier extension host left behind would pass for this reader's own, and a focused captured-source tab that no text editor shows has no focus that could be kept; a selection closes such tabs before it is admitted. Which captured-source tabs are leftovers is decided by {@link leftoverTabs} once the library key is known.
+    // A selection closes the tabs of an earlier extension host before it is admitted. Which captured-source tabs are leftovers is decided by {@link leftoverTabs} once the library key is known.
     if (
       leftoverTabs === 'pending' &&
       input.action === 'select' &&
-      (this.host.deadPaneTabs().length > 0 ||
-        (this.host.isCapturedSourceInput(activeInput) &&
-          vscode.window.activeTextEditor?.document.uri.toString() !==
-            activeInput.uri.toString()))
+      this.meetsLeftoverTab()
     )
       return this.selectAfterClosingLeftoverTabs(input, requester)
     if (input.action === 'focus') return this.focusCurrentPresentation(input)
@@ -605,10 +616,14 @@ export class PresentationGuards {
     const recordedSource = this.host.sourceUri?.toString(),
       recordedSourceColumn = this.host.studyPanePositions().sourceColumn
     // Freeze the captured target before recovery so another source file cannot become the borrow.
-    const matchesRecordedEditor = (): boolean =>
-      recordedSource !== undefined &&
-      vscode.window.activeTextEditor?.viewColumn === recordedSourceColumn &&
-      vscode.window.activeTextEditor?.document.uri.toString() === recordedSource
+    const matchesRecordedEditor = (): boolean => {
+      const editor = vscode.window.activeTextEditor
+      return (
+        editor !== undefined &&
+        editor.viewColumn === recordedSourceColumn &&
+        editor.document.uri.toString() === recordedSource
+      )
+    }
     const matchesRecordedSourceGroup = (): boolean => {
       const group = vscode.window.tabGroups.activeTabGroup,
         input = group.activeTab?.input

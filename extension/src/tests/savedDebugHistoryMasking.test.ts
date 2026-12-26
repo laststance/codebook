@@ -763,7 +763,8 @@ test('every reader of saved debugger history is classified and each serving read
   const servingResources = [
     'utils/readNodeStopResource.ts',
     'utils/readExtensionHistoryResource.ts',
-    'utils/readRecordingResource.ts',
+    // The recording store masks a web study's context for every reader; the chat's resource and the playback get it masked.
+    'utils/maskSavedContext.ts',
     'utils/readTestHistoryEvents.ts',
     // The shared node run sink masks every captured snapshot for the server and the script history.
     'nodeRunHistorySink.ts',
@@ -773,7 +774,7 @@ test('every reader of saved debugger history is classified and each serving read
     'replayDebuggerSlot.ts',
     'utils/readNodeStopResource.ts',
     'utils/readExtensionHistoryResource.ts',
-    'utils/readRecordingResource.ts',
+    'utils/maskSavedContext.ts',
     'utils/readServerHistoryResource.ts',
     'utils/readTestHistoryEvents.ts',
     'utils/rehydrateServerStopSnapshot.ts',

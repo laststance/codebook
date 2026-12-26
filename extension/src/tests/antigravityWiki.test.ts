@@ -30,6 +30,7 @@ import {
 } from './utils/openProjectWithoutWiki'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { openWikiUpdateWindow } from './utils/wikiUpdateWindow'
+import { writePublisherParts } from './utils/writePublisherParts'
 
 const HOST_KEY = 'codebook.host'
 const GENERATE_COMMAND = 'codebook.generateDeepWiki'
@@ -701,10 +702,12 @@ test('refreshAntigravity refreshes a Wiki-only Antigravity skill on Windows afte
   const { cp, mkdir } = await import('node:fs/promises')
   await mkdir(homeRoot, { recursive: true })
   await mkdir(storageRoot, { recursive: true })
-  for (const dir of [extensionV1, extensionV2])
+  for (const dir of [extensionV1, extensionV2]) {
     await cp(bundledSkillDirectory, join(dir, 'skills', 'codebook'), {
       recursive: true,
     })
+    await writePublisherParts(dir)
+  }
   await ensureAntigravityWikiSkill({
     extensionPath: extensionV1,
     storageRoot,

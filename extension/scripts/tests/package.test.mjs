@@ -106,9 +106,10 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
-  assert.equal(checked.extension.version, '0.2.195')
-  assert.equal(checked.extension.apiVersion, '1.64')
-  assert.equal(checked.entries, 48)
+  assert.equal(receipt.isolatedWikiFigure, true)
+  assert.equal(checked.extension.version, '0.2.196')
+  assert.equal(checked.extension.apiVersion, '1.65')
+  assert.equal(checked.entries, 52)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -154,11 +155,13 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),
   )
-  // The skill's three reference files ship beside SKILL.md, byte for byte, where the chat reads them.
+  // The skill's reference files ship beside SKILL.md, byte for byte, where the chat reads them.
   for (const reference of [
     'browser-and-server-runs.md',
     'test-extension-script-runs.md',
     'deepwiki.md',
+    'explainer-patterns.md',
+    'explainer-recorded.md',
   ])
     assert.deepEqual(
       original.get(`extension/skills/codebook/references/${reference}`),
@@ -183,6 +186,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/render-wiki-diagrams.mjs'),
     await readFile(
       join(repository, 'extension/skills/codebook/render-wiki-diagrams.mjs'),
+    ),
+  )
+  assert.deepEqual(
+    original.get('extension/skills/codebook/explainer-patterns.mjs'),
+    await readFile(
+      join(repository, 'extension/skills/codebook/explainer-patterns.mjs'),
     ),
   )
   assert.deepEqual(
@@ -420,6 +429,34 @@ test('a VSIX whose node request-context preload throws at load fails the isolate
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')
   assert.match(failure?.actual.stderr ?? '', /^Error: preload broke at load$/m)
+})
+
+// Value: protects=a learner's secret in a line that a figure of the installed publisher shows; fails_when=the shipped search for secrets does not load or hides nothing and the package is still built, so figures are refused everywhere or print the value; why_new=Cycle 0198 ships the search as a bundle of its own; surviving=a figure drawn in a checkout, whose search is the compiler's output; seam=loadBuiltExtension on the real archive's entries
+test('a VSIX whose search for secrets hides nothing fails the isolated load, naming the figure of the Wiki publisher', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/wikiFigureSource.js',
+    Buffer.from(
+      'exports.readFigureSource = (lines) => ({ raw: lines, shown: lines, repeatsHidden: () => false, flow: () => ({}) });\n',
+    ),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Wiki publisher did not draw a figure with its possible secrets hidden outside the checkout.',
+  )
+  assert.equal(
+    failure?.actual.stdout,
+    '["const token = &#39;low-entropy-sample&#39;"]',
+  )
 })
 
 // Value: protects=every node or tsx launch of the installed VSIX (a Node script run, a node-server run, an app's own API server), which requires dist/baselineTierOff.js into the learner's Node before every other module (`node --require`): a switch bundle that throws at load fails the package build, naming the switch and its error, instead of shipping and stopping each such run before its first line; fails_when=the isolated load no longer requires the shipped switch in a Node process of its own, or accepts a switch whose process exits non-zero or writes to stderr; why_new=Cycle 0168 ship fixing cycle 1 ships the switch as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the switch's bytes replaced; no_claim=that the switch turns the compiler off (baselineTierBreakpoint.test.ts runs it)
@@ -1307,20 +1344,20 @@ const DUMMY_SESSION_IDENTITY = 'ABCDEF0123456789'.repeat(4)
 for (const [label, file, plant, archiveName, planted, refusal] of [
   [
     'a session identity in double braces in a reference',
-    'skills/codebook/references/deepwiki.md',
+    'skills/codebook/references/explainer-recorded.md',
     (text) => `${text}\nResume {{${DUMMY_SESSION_IDENTITY}}} later.\n`,
     'planted-identity-in-braces',
     DUMMY_SESSION_IDENTITY,
-    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/deepwiki.md',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/explainer-recorded.md',
   ],
   [
     'a setup placeholder in a reference',
-    'skills/codebook/references/deepwiki.md',
+    'skills/codebook/references/explainer-recorded.md',
     (text) =>
       `${text}\nPublish with {{DUMMY_PLACEHOLDER_FOR_THE_LEAK_TEST}}.\n`,
     'planted-placeholder',
     'DUMMY_PLACEHOLDER_FOR_THE_LEAK_TEST',
-    'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/deepwiki.md',
+    'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/explainer-recorded.md',
   ],
   [
     'a backticked name after references/ in the entry',

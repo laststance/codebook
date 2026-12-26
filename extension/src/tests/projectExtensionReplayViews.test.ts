@@ -95,3 +95,53 @@ test('a settled stop reads its time and that its frame was captured at the stop'
   assert.match(view?.time ?? '', /^Recorded extension frame · \d+\.\d+ s$/)
   assert.equal(view?.frame?.label, 'Recorded frame captured at this stop')
 })
+
+// protects=the learner of a Chrome extension replay who presses a figure's row, sees it was the wrong one and presses the row they came from; fails_when=the figure still counts from the row being left while the replay is on its way: that row's press sends nothing, and Next asks for the same row again; no_claim=the press itself (studyWorkspaceReplayFigures.test.ts)
+test('while an Extension replay goes to its second pause, the figure counts from there, so the first row can be pressed', async (context) => {
+  // Arrange
+  const { replay, firstOpen, secondOpen } = await presentedTwoStops(context)
+  const rowAt = (moment: number) => ({
+    stop: moment + 1,
+    moment,
+    time: '0.10 s',
+    place: 'popup.js:2',
+    wholePlace: 'onClick · popup.js:2',
+    cells: [{ isGap: true as const }],
+  })
+
+  // Act
+  const { views } = projectExtensionReplayViews({
+    replay,
+    selected: replay.history.entries.find(
+      (entry) => entry.sequence === firstOpen,
+    ),
+    leavingPosition: replay.model.indexBySequence.get(secondOpen),
+    opening: false,
+    shownFrame: undefined,
+    memo: undefined,
+    nextGeneration: () => 1,
+    applicationClosed: false,
+    timeline: undefined,
+    figures: [
+      {
+        kind: 'trace-table',
+        id: 'values',
+        title: 'One value at each pause',
+        point: 'It stays as it is.',
+        columns: [{ label: 'type', fact: 'type' }],
+        rows: [rowAt(firstOpen), rowAt(secondOpen)],
+      },
+    ],
+  })
+
+  // Assert
+  assert.deepEqual(views.nodeHistoryFigures?.states, [
+    {
+      current: [],
+      reached: 2,
+      now: 'Loading…',
+      previous: firstOpen,
+      selected: secondOpen,
+    },
+  ])
+})

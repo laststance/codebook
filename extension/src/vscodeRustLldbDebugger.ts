@@ -51,6 +51,8 @@ import {
   type LldbStopCause,
   type UnboundLldbStop,
 } from './utils/lldbSessionGate'
+import { maskInspections } from './utils/maskInspections'
+import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import { openReplayChildren } from './utils/openReplayChildren'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
@@ -593,7 +595,10 @@ function declaredStopCapture(
     stopIndex: stop.index,
     source: sourceInfo,
     frame: frameInfo,
-    facts: inspected.facts,
+    // The replay's debugger state knows the neighbours of an inspected value, which can name it a secret; a run without a history keeps no such state.
+    facts: replaySnapshot
+      ? maskInspections(inspected.facts, maskedStateOf(replaySnapshot))
+      : inspected.facts,
     unavailableFacts: inspected.unavailable,
     ...(inspected.factsNotSet ? { factsNotSet: inspected.factsNotSet } : {}),
     ...(inspected.unavailableReason === undefined

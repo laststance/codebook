@@ -90,7 +90,7 @@ jobs:
       - name: Prepare environment
         uses: ./.github/actions/prepare
 
-      - name: Run fallow dupes
+      - name: Run fallow duplication
         run: pnpm --dir extension dupes
 
   dead-code:
@@ -128,7 +128,7 @@ jobs:
   analyses:
     # The other free local Fallow analyses, side by side in one job (parallel steps) instead of a job each: the plan
     # runs 20 jobs at once. audit gates the change against its base with the committed baselines; flags, security,
-    # similar-code, suppressions and decision-surface are candidate or discovery output for the job summary and never fail the job.
+    # suppressions and decisions are candidate or discovery output for the job summary and never fail the job.
     name: Fallow analyses
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -150,35 +150,24 @@ jobs:
           - name: Run fallow audit
             # An explicit bash runs with pipefail, so audit's exit status survives the pipe to tee and the step gates.
             shell: bash
-            # CRAP needs coverage, which the measured health job owns; without it audit would score a static estimate, as health:static avoids with the same option.
+            # CRAP needs coverage, which the measured health job owns; without it audit would score a static estimate, as health:static avoids with the same limit, which no function reaches.
             run: >-
               pnpm --dir extension exec fallow audit --dead-code-baseline fallow-dead-code-baseline.json
-              --dupes-baseline fallow-dupes-baseline.json --health-baseline fallow-health-baseline.json
-              --max-crap inf --format markdown | tee -a "$GITHUB_STEP_SUMMARY"
+              --duplication-baseline fallow-dupes-baseline.json --health-baseline fallow-health-baseline.json
+              --max-crap 1000000000 --format markdown | tee -a "$GITHUB_STEP_SUMMARY"
 
           - name: Report fallow flags
             run: |
               pnpm --dir extension exec fallow flags --format markdown >> "$GITHUB_STEP_SUMMARY" ||
                 echo "::warning::fallow flags ended with $?"
 
+          # --candidates also lists the matches whose source Fallow did not trace; without it the default report leaves them out.
           - name: Report fallow security candidates
             run: |
               {
                 echo '## Fallow security candidates (unverified)'
                 echo '```text'
-                pnpm --dir extension exec fallow security --summary || echo "fallow security ended with $?"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-
-          # The pinned local model (Apache-2.0) is downloaded on the runner with explicit non-interactive consent.
-          - name: Report fallow similar code
-            run: |
-              {
-                echo '## Fallow similar code (candidates)'
-                echo '```text'
-                pnpm --dir extension exec fallow similar-code setup --local --yes --quiet &&
-                  pnpm --dir extension exec fallow similar-code ||
-                  echo "fallow similar-code ended with $?"
+                pnpm --dir extension exec fallow security --candidates --summary || echo "fallow security ended with $?"
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
 
@@ -187,12 +176,15 @@ jobs:
               {
                 echo '## Fallow suppressions'
                 echo '```text'
-                pnpm --dir extension exec fallow suppressions --summary || echo "fallow suppressions ended with $?"
+                pnpm --dir extension exec fallow project suppressions || echo "fallow project suppressions ended with $?"
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
 
-          - name: Report fallow decision surface
+          - name: Report fallow audit decisions
             run: |
-              echo '## Fallow decision surface (advisory)' >> "$GITHUB_STEP_SUMMARY"
-              pnpm --dir extension exec fallow decision-surface --base "$FALLOW_AUDIT_BASE" --format markdown >> "$GITHUB_STEP_SUMMARY" ||
-                echo "::warning::fallow decision-surface ended with $?"
+              {
+                echo '## Fallow audit decisions (advisory)'
+                echo '```text'
+                pnpm --dir extension exec fallow audit --decisions --base "$FALLOW_AUDIT_BASE" || echo "fallow audit --decisions ended with $?"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"

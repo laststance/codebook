@@ -170,7 +170,7 @@ async function inProject(body) {
   }
 }
 
-// Value: protects=the learner who opens an LLM Wiki of a 12-file repository and finds a deep chapter tree, a diagram on every page and real explanation; fails_when=the renderer rejects a Wiki that meets every depth rule; why_new=Cycle 0113 (C113-W3); seam=none (the real renderer); no_claim=that the content is good
+// Value: protects=the learner who opens an LLM Wiki of a 12-file repository and finds a deep chapter tree, a figure on every page and real explanation; fails_when=the renderer rejects a Wiki that meets every depth rule; why_new=Cycle 0113 (C113-W3); seam=none (the real renderer); no_claim=that the content is good
 test('a 12-file Wiki with child pages, diagrams, enough text and no stub page is rendered', async () => {
   await inProject(async (root) => {
     // Arrange
@@ -211,15 +211,15 @@ test('a 12-file Wiki without any child page is refused with the chapter tree sen
   })
 })
 
-// Value: protects=the learner who gets a Wiki with one diagram in all of it (the native trial); fails_when=a 12-file Wiki of 4 pages with 4 diagrams is rendered, or the refusal omits the measured and the required count; why_new=Cycle 0113 (C113-W3); seam=none (the real renderer); no_claim=that a diagram is meaningful
-test('a 12-file Wiki of four pages with four diagrams is refused with the diagram sentence', async () => {
+// Value: protects=the learner who gets a Wiki of long pages without a single picture, where DeepWiki draws on every page; fails_when=a 12-file Wiki with two pages that draw nothing is rendered, or the refusal does not name these two pages; why_new=an ordinary chat published thirty pages of reduxjs/redux without a figure, Cycle 0198; seam=none (the real renderer); no_claim=that a figure answers its page's question
+test('a 12-file Wiki with two pages that draw nothing is refused naming these pages', async () => {
   await inProject(async (root) => {
     // Arrange
     const manifest = await wikiOf(root, {
       fileCount: 12,
       pageTexts: [1500, 1500, 1500, 1500],
       childCount: 3,
-      diagramCounts: [1, 1, 1, 1],
+      diagramCounts: [1, 0, 1, 0],
     })
 
     // Act
@@ -228,7 +228,29 @@ test('a 12-file Wiki of four pages with four diagrams is refused with the diagra
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 4 diagrams but needs at least 6 for 4 pages (one per page and about three per two pages in total): add architecture, flow or sequence diagrams with source-backed nodes and edges.',
+      '2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on page-1.html, page-3.html.',
+    )
+  })
+})
+
+// Value: protects=the chat that has to add figures to many pages and reads one sentence instead of a list of thirty; fails_when=the refusal names more than ten of twelve bare pages, or hides that there are more; why_new=Cycle 0198; seam=none (the real renderer); no_claim=none
+test('the refusal names ten of twelve pages without a figure and says that two more need one', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await wikiOf(root, {
+      fileCount: 12,
+      pageTexts: Array.from({ length: 12 }, () => 1500),
+      childCount: 11,
+      diagramCounts: [],
+    })
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      '12 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html, page-2.html, page-3.html, page-4.html, page-5.html, page-6.html, page-7.html, page-8.html, page-9.html and 2 more.',
     )
   })
 })
@@ -294,7 +316,7 @@ test('a 12-file Wiki failing every depth rule is refused with one sentence for e
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. 2 pages have no diagram but every page needs at least one: add an architecture, flow or sequence diagram to index.html, page-1.html. The Wiki has 0 diagrams but needs at least 3 for 2 pages (one per page and about three per two pages in total): add architecture, flow or sequence diagrams with source-backed nodes and edges. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).',
+      'The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. 2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).',
     )
   })
 })
@@ -467,28 +489,6 @@ test('a 500-file Wiki with 59,999 characters of explanation is refused and the r
     assert.equal(
       outcome,
       'The Wiki has 59999 characters of explanation (CJK characters counted twice) but needs at least 60000 for 500 explained code files: write longer explanations, starting with the thinnest pages: index.html (1499 characters), page-1.html (1500 characters), page-10.html (1500 characters), page-11.html (1500 characters), page-12.html (1500 characters), page-13.html (1500 characters), page-14.html (1500 characters), page-15.html (1500 characters), page-16.html (1500 characters), page-17.html (1500 characters).',
-    )
-  })
-})
-
-// Value: protects=the learner who opens a chapter with no picture while other chapters have several; fails_when=a Wiki whose total diagram count suffices is rendered although one page has no diagram, or the refusal does not name that page; why_new=Cycle 0113 (C113-W3, DeepWiki shows 3 to 12 diagrams on every page); seam=none (the real renderer); no_claim=that the diagrams are good
-test('a 12-file Wiki with nine diagrams but none on one page is refused naming that page', async () => {
-  await inProject(async (root) => {
-    // Arrange
-    const manifest = await wikiOf(root, {
-      fileCount: 12,
-      pageTexts: [1500, 1500, 1500, 1500],
-      childCount: 3,
-      diagramCounts: [3, 3, 3, 0],
-    })
-
-    // Act
-    const outcome = await outcomeOf(manifest, root)
-
-    // Assert
-    assert.equal(
-      outcome,
-      '1 page has no diagram but every page needs at least one: add an architecture, flow or sequence diagram to page-3.html.',
     )
   })
 })
@@ -729,28 +729,6 @@ test('a page padded inside a quoted attribute value holding > is measured by the
   })
 })
 
-// Value: protects=the diagram floor of a three-page Wiki, which rounds 4.5 up to 5; fails_when=the floor is rounded down, so three pages with four diagrams are rendered; why_new=C113 review round (Math.ceil mutant); seam=none (the real renderer); no_claim=none
-test('a 12-file Wiki of three pages with four diagrams is refused because it needs five', async () => {
-  await inProject(async (root) => {
-    // Arrange
-    const manifest = await wikiOf(root, {
-      fileCount: 12,
-      pageTexts: [2000, 2000, 2000],
-      childCount: 2,
-      diagramCounts: [2, 1, 1],
-    })
-
-    // Act
-    const outcome = await outcomeOf(manifest, root)
-
-    // Assert
-    assert.equal(
-      outcome,
-      'The Wiki has 4 diagrams but needs at least 5 for 3 pages (one per page and about three per two pages in total): add architecture, flow or sequence diagrams with source-backed nodes and edges.',
-    )
-  })
-})
-
 // Value: protects=the chapter tree floor at its edge; fails_when=two pages with a parent are refused or one page with a parent is accepted; why_new=C113 review round (boundary gap); seam=none (the real renderer); no_claim=none
 test('a 12-file Wiki with two child pages is rendered and one with a single child page is refused', async () => {
   await inProject(async (root) => {
@@ -794,30 +772,6 @@ test('a 25-file Wiki of exactly four pages is rendered', async () => {
 
     // Assert
     assert.equal(outcome, 'rendered')
-  })
-})
-
-// Value: protects=the length of the refusal for a Wiki of many bare pages; fails_when=the sentence names more or fewer than 10 of 12 pages without a diagram; why_new=C113 review round (cap gap); seam=none (the real renderer); no_claim=none
-test('the refusal names only the first ten of twelve pages that have no diagram', async () => {
-  await inProject(async (root) => {
-    // Arrange
-    const manifest = await wikiOf(root, {
-      fileCount: 12,
-      pageTexts: Array.from({ length: 12 }, () => 1500),
-      childCount: 11,
-      diagramCounts: [],
-    })
-
-    // Act
-    const outcome = await outcomeOf(manifest, root)
-
-    // Assert
-    assert.equal(
-      outcome.includes(
-        '12 pages have no diagram but every page needs at least one: add an architecture, flow or sequence diagram to index.html, page-1.html, page-2.html, page-3.html, page-4.html, page-5.html, page-6.html, page-7.html, page-8.html, page-9.html. The Wiki has 0 diagrams',
-      ),
-      true,
-    )
   })
 })
 

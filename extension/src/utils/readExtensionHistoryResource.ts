@@ -3,10 +3,10 @@ import type { ExtensionHistoryTypes } from '../chromeExtensionHistoryTypes'
 import { CHROME_EXTENSION_PROFILE } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
+import { citationsOfHistory } from '../replayFigures/citationsOfHistory'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
 
-import { listCitableEvents } from './listCitableEvents'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
@@ -184,7 +184,7 @@ export async function readExtensionHistoryResource(
     suffix,
     verdicts: (summary) => extensionHistoryVerdicts(summary, baseUri),
     citations: (eventsUri) =>
-      listCitableEvents(
+      citationsOfHistory(
         history.entries,
         store.citableEventsOf(history),
         eventsUri,

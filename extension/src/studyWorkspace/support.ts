@@ -13,6 +13,7 @@ import {
   type NodeTestHistoryIndex,
   type NodeTestHistoryLearningDecision,
 } from '../nodeTestHistorySchemas'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import { type ExtensionReplayPresentation } from '../utils/adaptExtensionReplay'
 import type { ServerReplayPresentation } from '../utils/adaptServerReplay'
 import { isNoReplayShownRefusal } from '../utils/isNoReplayShownRefusal'
@@ -25,6 +26,8 @@ export type NodeHistoryOpening = {
   history: NodeTestHistoryIndex
   learningDecision?: NodeTestHistoryLearningDecision
   learningMaterial?: NodeLearningMaterialOfHistory
+  /** The figures saved with the learning material, with their recorded values. */
+  figures?: readonly SavedFigure[]
   savedSequence?: number
   positionError?: unknown
   serverReplay?: ServerReplayPresentation

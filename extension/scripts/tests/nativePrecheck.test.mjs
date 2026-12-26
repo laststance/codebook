@@ -189,12 +189,16 @@ test('each build and test kind the repository starts is counted once per process
     {
       pid: 5106,
       command: 'node',
-      args: [`${modules}/fallow/bin/fallow`, 'dupes', '--fail-on-issues'],
+      args: [
+        `${modules}/fallow/bin/fallow`,
+        'duplication',
+        '--fail-on-findings',
+      ],
     },
     {
       pid: 5107,
       command: `${modules}/.pnpm/@fallow-cli+darwin-arm64@3.55.0/node_modules/@fallow-cli/darwin-arm64/fallow`,
-      args: ['dupes', '--fail-on-issues'],
+      args: ['duplication', '--fail-on-findings'],
     },
     {
       pid: 5108,
@@ -417,7 +421,7 @@ test('a Fallow analysis is counted as a build', () => {
     {
       pid: 6305,
       command: nativeFallow,
-      args: ['health', '--complexity', '--max-crap', 'inf'],
+      args: ['health', '--complexity', '--max-crap', '1000000000'],
     },
   ]
 

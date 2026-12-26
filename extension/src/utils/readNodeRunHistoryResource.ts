@@ -20,6 +20,7 @@ import type {
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
+import { citationsOfHistory } from '../replayFigures/citationsOfHistory'
 import type { ResourceContent } from '../resources'
 import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
 import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
@@ -30,7 +31,6 @@ import type { SwiftTestHistoryEntry } from '../swiftTestHistorySchemas'
 import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
-import { listCitableEvents } from './listCitableEvents'
 import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
 import { readJsonPage } from './readJsonPage'
@@ -326,7 +326,7 @@ export async function readNodeRunHistoryResource<
     suffix,
     verdicts: (summary) => verdicts(summary, history.seal !== undefined),
     citations: (eventsUri) =>
-      listCitableEvents(
+      citationsOfHistory(
         history.entries,
         store.citableEventsOf(history),
         eventsUri,

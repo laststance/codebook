@@ -873,13 +873,38 @@ async function finalizedManifestTextOf(manifest, owned, stage) {
   const ownedFiles = Object.create(null);
   for (const path of owned) ownedFiles[path] = digest(await regularBytes(join(stage, path)));
   manifest.ownedFiles = ownedFiles;
-  return JSON.stringify(manifest, null, 2) + '\n';
+  return manifestTextOf(manifest, ownedFiles);
 }
+
+/** The largest manifest or publication record the extension reads, in bytes (64 MiB): its `WIKI_METADATA_FILE_LIMIT_BYTES`, which a test holds equal to this number, since a skill script imports nothing of the extension. */
+const METADATA_FILE_LIMIT_BYTES = 67_108_864;
+/**
+ * Refuses a Wiki whose finished manifest or publication record would be larger than the extension reads, so no publish ends in a Wiki that no reader opens and no update can start from.
+ * Called by {@link publishWiki} for a preview and a publish, before the lock is taken and anything is written. Both files are measured as they will stand: a digest has the same length whatever it is, so each is a row of zeros here. The record holds the manifest's text a second time, and the prior Wiki's beside it, so it is the larger one. A line end counts as two bytes, as a Windows checkout may hold it.
+ * @param manifest - The candidate's manifest.
+ * @param owned - The paths of its owned files.
+ * @param receipt - The candidate's prepared record.
+ * @throws Naming the file, its size and what to do.
+ * @example requireReadableMetadata(manifest, owned, receipt) // returns
+ */
+function requireReadableMetadata(manifest, owned, receipt) {
+  const digestOfAnyFile = '0'.repeat(64);
+  const manifestText = manifestTextOf(manifest, Object.fromEntries([...owned].map(path => [path, digestOfAnyFile])));
+  const recordText = finalizedRecordTextOf(receipt, digestOfAnyFile, manifestText);
+  for (const [name, text] of [[MANIFEST, manifestText], [RECEIPT, recordText]]) {
+    const bytes = Buffer.byteLength(text, 'utf8') + (text.match(/\n/g)?.length ?? 0);
+    if (bytes > METADATA_FILE_LIMIT_BYTES) throw new Error(`The finished ${name} of this Wiki would hold ${bytes} bytes, more than the ${METADATA_FILE_LIMIT_BYTES} bytes (64 MiB) Codebook reads, so nothing was written. Shorten the largest pages and figures, or leave out pages, then run this step again.`);
+  }
+}
+/** The text of a finished manifest: the manifest with the digest of each owned file. Called by {@link finalizedManifestTextOf} and, for its size, by {@link requireReadableMetadata}. @example manifestTextOf({ schemaVersion: 1 }, {}) // => '{\n  "schemaVersion": 1,\n  "ownedFiles": {}\n}\n' */
+const manifestTextOf = (manifest, ownedFiles) => JSON.stringify({ ...manifest, ownedFiles }, null, 2) + '\n';
+/** The text of a finished publication record: the prepared one with the published manifest and its digest. Called by {@link publishJournalOf} and, for its size, by {@link requireReadableMetadata}. @example finalizedRecordTextOf({ kind: 'prepared' }, digest(text), text) // => '{"kind":"published","manifestSha256":"…","manifestText":"…"}' */
+const finalizedRecordTextOf = (receipt, manifestSha256, manifestText) => JSON.stringify({ ...receipt, kind: 'published', manifestSha256, manifestText });
 
 /** The journal of a publish, with the backup name of the prior Wiki, the text of the candidate's finalized record, and the text of the file beside the journal that keeps the candidate's prepared manifest and record ({@link preparedPathOf}), which the journal names by its SHA-256 digest (`prepared.sha256`), so the recovery of a publish stopped after it finalized them puts them back ({@link restoreStoppedCandidate}) and the journal stays small. The journal names its owner as `system` tells it ({@link ownerHere}), and names in `learnerCopies` the learner's files whose copy into the candidate began when it was written: none, as the list beside it names each copy that begins later ({@link publishJournalWriterOf}), while the field itself tells this journal from one of an earlier version, which named no copies ({@link copiesBegunOf}). Its id is the id of the publish lock the publish holds ({@link takePublishLock}), so the recovery of a stopped publish ends that lock with the journal ({@link endLockOfRun}). Called by {@link publishWiki} before it writes the journal. @returns The journal's record, the backup's path (none without a prior Wiki), the finalized record's text and the side file's text. @example await publishJournalOf(paths, prior, receipt, manifestText, manifestBytes, receiptBytes, SYSTEM_HERE, lock.id) // => { record: { projectRoot: '/repo', …, operation: 'publish', …, prepared: { sha256: '…' }, learnerCopies: [] }, backup: '/repo/.codebook/wiki.previous-…', finalizedReceiptText: '{…}', preparedText: '{"manifest":"…","receipt":"…"}' } */
 async function publishJournalOf({ root, output, stage }, prior, receipt, manifestText, bytes, receiptBytes, system, id) {
   const backup = prior ? output + '.previous-' + randomUUID() : undefined;
-  const manifestSha256 = digest(manifestText), finalizedReceiptText = JSON.stringify({ ...receipt, kind: 'published', manifestSha256, manifestText });
+  const manifestSha256 = digest(manifestText), finalizedReceiptText = finalizedRecordTextOf(receipt, manifestSha256, manifestText);
   const preparedText = JSON.stringify({ manifest: bytes.toString('base64'), receipt: receiptBytes.toString('base64') });
   const record = { projectRoot: root, output, stage, backup, pid: process.pid, owner: await ownerHere(system), id, operation: 'publish', manifestSha256, priorManifestSha256: prior ? digest(prior.bytes) : undefined, priorLegacy: receipt.baseline?.legacy === true,
     finalizedReceiptSha256: digest(finalizedReceiptText), prepared: { sha256: digest(preparedText) }, learnerCopies: [] };
@@ -1189,6 +1214,7 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
   assertBaseline(receipt.baseline, prior);
   // A command-line publish waits for the agent's check of the chapter tree (skill step 6): its refusal shows the tree and the digest that lets the publish through.
   requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedTree });
+  requireReadableMetadata(manifest, owned, receipt);
   const leftOutAnswer = await codeLeftOutAnswerOf(manifest, root, system);
   return underPublishLock(paths, requireParentHeld, system, async lock => {
     await requireCandidateHere(stage, isFolderWhereItWas);

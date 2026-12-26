@@ -1066,3 +1066,54 @@ test('a save whose write another window’s seal lands before without the lock, 
     },
   )
 })
+
+// Value: protects=the chat whose save was written before its figures were refused: it reads the new revision before it saves again; fails_when=the refusal says that nothing was saved while the new revision stands; why_new=0.2.196 review, the check after the write; seam=as in the test above, the other window's seal lands while this window's rename is held
+test('figures refused after their explanation was written are not answered with “Nothing was saved.”', async (context) => {
+  // Arrange
+  const directory = await learningDirectory(context)
+  const { studyId, writer: otherWindowWriter } =
+    await startOtherWindowHistory(directory)
+  await otherWindowWriter.appendStop(bunStop(1))
+  const store = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const materialRename = holdMaterialRename(context)
+
+  // Act
+  const save = store
+    .saveLearningMaterial(
+      studyId,
+      0,
+      materialCiting({ type: 'output', sequence: 1, channel: 'stdout' }),
+      [
+        {
+          id: 'url',
+          kind: 'trace-table',
+          title: 'The address at each stop',
+          point: 'It stays the same.',
+          columns: [{ label: 'url', fact: 'url' }],
+          rows: [{ stop: 2 }, { stop: 3 }],
+        },
+      ],
+    )
+    .catch((error: unknown) => error)
+  await waitUntil(
+    () => materialRename.isHeld,
+    'the rename of this window’s material into place',
+  )
+  otherWindowWriter.markStopsUnattributed(TWO_TESTS_MATCHED)
+  await otherWindowWriter.finish('partial', TWO_TESTS_MATCHED)
+  materialRename.release()
+  const refusal = await save
+  const stored = await store.readLearningMaterial(studyId)
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.match(
+    refusal.message,
+    /“url” rows\[0\]\.stop: stop 2 is attributed to no test/,
+  )
+  assert.equal(
+    refusal.describe().cause,
+    "The explanation was saved, and the recording changed during the save. Read the history's learning-material resource for the revision it has now.",
+  )
+  assert.equal(stored?.revision, 1)
+})

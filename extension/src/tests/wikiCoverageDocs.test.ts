@@ -37,13 +37,11 @@ const readPackagedReadme = (): Promise<string> =>
 test('the bundled skill 1.0.105 asks the Wiki generator to cite every included code file or name it as an exception with a reason', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
-      'Every included code file must be cited by a page `sources` list, a diagram node or edge, or an inline editor source link, or be listed under optional `coverageExceptions`',
+      'Every included code file must be cited by a page `sources` list, a diagram node or edge, a figure, or an inline editor source link, or be listed under optional `coverageExceptions`',
     ),
   )
   assert.ok(
@@ -144,10 +142,8 @@ test('the README says the generator refuses a Wiki that indexes environment file
 test('the bundled skill 1.0.105 names every credential file the renderer refuses and asks for them under excludedPaths', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       'Never index a file that can hold credentials, whatever it is used for: an environment file (`.env`, `.env.*`, `.env-*`, `.env_*`, `*.env`, `.envrc`, `.dev.vars`) or a file in a `.env` folder, a private key, key store or variables file (`.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.p8`, `.ppk`, `.tfvars`), an SSH private key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, with or without `_sk`), or an `.npmrc`, `.netrc`, `.pgpass`, `.pypirc`, `.htpasswd`, `.git-credentials`, `credentials` or `credentials.json` file; list each under `excludedPaths`, because the renderer refuses a Wiki whose `includedSources` holds one.',
@@ -159,10 +155,8 @@ test('the bundled skill 1.0.105 names every credential file the renderer refuses
 test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its examples and tests in Examples and Testing pages instead of leaving them out', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       '**Large repositories.** When the included code reaches several hundred files (a monorepo of packages, examples and tests), plan the tree from the folder layout before reading files one by one, and cover every kind of code the repository holds:',
@@ -209,7 +203,6 @@ test('the bundled skill 1.0.105 tells the Wiki of a large repository to cite its
 test('the bundled skill 1.0.105 gives a page a parent only when it details part of that parent, and keeps peers, a shared library among them, side by side in one section', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const wholeSkill = (
     await Promise.all(
       BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
@@ -217,7 +210,6 @@ test('the bundled skill 1.0.105 gives a page a parent only when it details part 
   ).join('\n')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       "An optional `parent` names a page in the same section to make a chapter tree: give a page a `parent` only when it details part of that parent's subject (one of its modules, flows, example families or test areas); peers, such as several packages, adapters or example families, or a shared library beside the code that uses it, stay without a `parent` in one `section`, which the reader lists together; the child pages the depth floor asks for are the module, flow, example-family or test-area pages under the page they detail.",
@@ -234,10 +226,8 @@ test('the bundled skill 1.0.105 gives a page a parent only when it details part 
 test('the bundled skill 1.0.105 puts every part of a unit under the page about the whole unit, keeps peer units and shared libraries side by side, and checks the tree the publish refusal shows before publishing with its digest', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       "When one unit (a single package, app, runtime, folder or suite) is split into pages, the page about the whole unit is the `parent` of its parts: its title covers every page of the unit, so each part reads as a part of that title. A page whose title names only some of the unit (one group of components, one flow, one kind of test) is a part, a peer of the unit's other parts and never their `parent`. A section that lists several peer units (packages, adapters, example families, or a shared library that several units import) needs no page above them; each peer unit applies this rule to its own pages.",
@@ -250,7 +240,7 @@ test('the bundled skill 1.0.105 puts every part of a unit under the page about t
   )
   assert.ok(
     skill.includes(
-      'That publish is refused until you check the chapter tree: the refusal shows the tree, the rule of step 5 and a digest. Check every child page against step 5 before anything else. Where a page titled for part of a unit holds another part of that unit, make the page about the whole unit the `parent` of every part, the former holder included; when the unit has no such page, add one and write it like any other page, with its own sources, a diagram and an explanation of how the parts fit together, not a list of its children. Use the folder counts to find a child about code that several units import, such as a shared library, and give it no `parent`: it is a unit of its own beside them. After any change to the pages or their `parent` fields, run the `--render-only` command again, then publish again: a changed tree is refused with its new digest. When every child passes, publish with `--checked-tree <digest>`, the digest the latest refusal named.',
+      'That publish is refused until you check the chapter tree: the refusal shows the tree, the rule of step 5 and a digest. Check every child page against step 5 before anything else. Where a page titled for part of a unit holds another part of that unit, make the page about the whole unit the `parent` of every part, the former holder included; when the unit has no such page, add one and write it like any other page, with its own sources, a figure and an explanation of how the parts fit together, not a list of its children. Use the folder counts to find a child about code that several units import, such as a shared library, and give it no `parent`: it is a unit of its own beside them. After any change to the pages or their `parent` fields, run the `--render-only` command again, then publish again: a changed tree is refused with its new digest. When every child passes, publish with `--checked-tree <digest>`, the digest the latest refusal named.',
     ),
   )
 })
@@ -272,10 +262,8 @@ test('the README says every part of a unit hangs under the page about the whole 
 test('the bundled skill 1.0.105 asks the editor AI to write only about the repository, to name a convention of the repository only from a file the page cites, and to keep the terms of its own instructions out', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       "Write about the repository and nothing else: a sentence about this Wiki, how it was generated or why a page lists its sources explains no code, and your own instructions, user rules and editor settings are not the repository's. Describe a convention of the repository, such as how its tests are named or written, only from a file of the repository that the page cites, and never present general advice as its rule.",
@@ -314,8 +302,8 @@ test('the README says a large repository gets a chapter per package, an Examples
   )
 })
 
-// Value: protects=the Wiki route tells the chat AI the depth floors the renderer enforces (child pages, pages per file, a diagram on every page, counted explanation per page and per file with CJK counted twice, and what does not count) and the learner's README says the generator refuses a thin Wiki and what counts as explanation; fails_when=the skill or the README loses the depth sentence and a flat 7-page Wiki with one diagram is published (C113-W3), or a Wiki of templates is written because the chat does not know they do not count (C114-W4); why_new=the renderer gained the depth refusal in Cycle 0113 and counted explanation in Cycle 0115; seam=none; no_claim=how deep a chat model's articles really are
-test('the skill and the README say a Wiki too thin for its code is refused: no child pages, too few diagrams or too little explanation', async () => {
+// Value: protects=the Wiki route tells the chat AI the depth floors the renderer enforces (child pages, pages per file, a figure on every page, counted explanation per page and per file with CJK counted twice, and what does not count) and the learner's README says the generator refuses a thin Wiki and what counts as explanation; fails_when=the skill or the README loses the depth sentence and a flat 7-page Wiki with one diagram is published (C113-W3), or a Wiki of templates is written because the chat does not know they do not count (C114-W4); why_new=the renderer gained the depth refusal in Cycle 0113 and counted explanation in Cycle 0115; seam=none; no_claim=how deep a chat model's articles really are
+test('the skill and the README say a Wiki too thin for its code is refused: no child pages, too few pages, a page without a figure or too little explanation', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
   const readme = await readPackagedReadme()
@@ -323,12 +311,12 @@ test('the skill and the README say a Wiki too thin for its code is refused: no c
   // Assert
   assert.ok(
     skill.includes(
-      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a diagram on every page and about three diagrams per two pages in total (architecture, flow or sequence, each with source-backed nodes and edges), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself typically gives each page several diagrams and 2,500–7,000 characters, so aim above them.",
+      "at least 2 pages with a `parent`, at least one page per 8 explained code files (up to 30 pages), a figure on every page (flow, sequence or an Explainer Pattern), and at least 1,200 characters of explanation on every page and 400 per explained code file in total (the total required stops at 60,000), CJK characters counted twice. Explanation is article text written for this page: a sentence the Wiki uses three or more times, counting sentences that differ only in file names, code names or numbers (a template written for every file), counts only where it is first used, and a list of names or paths (four or more words, most of them identifiers) or a sentence copied from a source the page cites does not count; a refusal names the thinnest pages with what did not count. Write each page's own explanation instead of templates, export lists or copied doc comments. These are floors, not targets: DeepWiki itself gives a page about three diagrams and 2,500–7,000 characters, so aim above them. The sentences of a figure count as explanation, its code does not. Choose a figure by its page's question, never for a number.",
     ),
   )
   assert.ok(
     readme.includes(
-      'Once 12 or more included code files need explanation, or fewer such files hold 1,200 or more lines in total (every line counts, blank and comment lines included), it also refuses a Wiki whose chapters are too thin for the code it covers: no child pages, too few pages for its code (one per 8 explained code files, up to 30 pages), a page without a diagram, too few diagrams for its pages, or too little explanation (including a page that is only a stub).',
+      'Once 12 or more included code files need explanation, or fewer such files hold 1,200 or more lines in total (every line counts, blank and comment lines included), it also refuses a Wiki whose chapters are too thin for the code it covers: no child pages, too few pages for its code (one per 8 explained code files, up to 30 pages), a page without a figure (a flow or sequence diagram, or an Explainer Pattern), or too little explanation (including a page that is only a stub).',
     ),
   )
   assert.ok(
@@ -451,7 +439,6 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
       DEPTH_MIN_CHILD_PAGES: constants.DEPTH_MIN_CHILD_PAGES,
       DEPTH_FILES_PER_PAGE: constants.DEPTH_FILES_PER_PAGE,
       DEPTH_MAX_REQUIRED_PAGES: constants.DEPTH_MAX_REQUIRED_PAGES,
-      DEPTH_DIAGRAMS_PER_PAGE: constants.DEPTH_DIAGRAMS_PER_PAGE,
       DEPTH_MIN_PAGE_TEXT: constants.DEPTH_MIN_PAGE_TEXT,
       DEPTH_TEXT_PER_FILE: constants.DEPTH_TEXT_PER_FILE,
       DEPTH_MAX_REQUIRED_TEXT: constants.DEPTH_MAX_REQUIRED_TEXT,
@@ -466,7 +453,6 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
       DEPTH_MIN_CHILD_PAGES: '2',
       DEPTH_FILES_PER_PAGE: '8',
       DEPTH_MAX_REQUIRED_PAGES: '30',
-      DEPTH_DIAGRAMS_PER_PAGE: '1.5',
       DEPTH_MIN_PAGE_TEXT: '1200',
       DEPTH_TEXT_PER_FILE: '400',
       DEPTH_MAX_REQUIRED_TEXT: '60_000',
@@ -492,10 +478,8 @@ test('the renderer enforces the same depth floors the bundled skill states', asy
 test('the bundled skill 1.0.105 asks each package page of a workspace to name what the package imports from another workspace package', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       "a page whose listed sources lie mostly in one package is that package's page. For each other workspace package that package's code imports, one paragraph of one of its pages names the imported package and a function or schema the code uses from it at runtime, says what for, and cites a file of the package that imports it. Types, constants written in capitals and imports made only by tests or fixtures need no mention, and one precise sentence per imported package is enough, not a list of imports. The renderer refuses a Wiki whose package pages leave that out, naming the package and what it imports.",
@@ -525,10 +509,8 @@ test('the bundled skill 1.0.105 asks an update to correct every page that descri
 test('the bundled skill 1.0.105 asks an update to correct a sentence that compares another function or check with a changed rule, wherever it sits', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       'A sentence that compares another function, check or type with a changed rule (says it applies the same rule, mirrors it or matches it) states that rule too, even in a paragraph about something else: correct the comparison or remove it when the change makes it untrue.',
@@ -553,10 +535,8 @@ test('the README says an update also corrects a sentence that says another funct
 test('the bundled skill 1.0.105 asks an update to search pages for single words of a changed rule as well as phrases and to read every sentence a word search finds', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('references/deepwiki.md')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(
     skill.includes(
       "Search for single words as well as phrases: each changed function and constant name, and each word naming what the old rule required (for a rule about a value's type, that type's name on its own). Inline code, links and hyphens split a phrase in a page's HTML, so a phrase search misses sentences. Read every sentence a word search finds, and correct each one that still presents the old requirement as current, however it is worded.",

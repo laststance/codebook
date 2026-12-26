@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { API_VERSION } from '../constants'
 import { StudyError } from '../errors'
 import { readResource } from '../resources'
 import { CHROME_EXTENSION_RECOVERY } from '../utils/chromeExtensionRecovery'
@@ -60,7 +61,7 @@ test('codebook_status lists the chrome-extension profile with its extension-clic
   ])
   assert.equal(profile?.recording?.available, false)
   assert.equal(status.capabilities.includes('extension-click'), true)
-  assert.equal(status.apiVersion, '1.64')
+  assert.equal(status.apiVersion, API_VERSION)
 })
 
 // protects=an editor without the Chrome extension adapter reads the profile as not ready with the adapter named; fails_when=status says ready without the run factory; no_claim=the Chrome version check, which the environment reports

@@ -130,7 +130,7 @@ function shown(names) {
   return `${names.slice(0, SHOWN_NAME_LIMIT).join(', ')}${more}`
 }
 
-/** Reads one dotted field of a record. @example fieldOf({ limits: { maxCrap: 30 } }, 'limits.maxCrap') // => 30 */
+/** Reads one dotted field of a record. @example fieldOf({ limits: { maxCrap: 25 } }, 'limits.maxCrap') // => 25 */
 function fieldOf(record, field) {
   return field.split('.').reduce((value, key) => value?.[key], record)
 }
@@ -477,12 +477,12 @@ async function assertCoverageSet(coverage) {
   return measured.size
 }
 
-/** The arguments of one Fallow health run on this run's coverage against the reference's baseline and limits. @example fallowArguments(reference, '/tmp/x/coverage/coverage-final.json', 'json') // => ['/repo/extension/node_modules/fallow/bin/fallow', 'health', '--fail-on-issues', …] */
+/** The arguments of one Fallow health run on this run's coverage against the reference's baseline and limits. @example fallowArguments(reference, '/tmp/x/coverage/coverage-final.json', 'json') // => ['/repo/extension/node_modules/fallow/bin/fallow', 'health', '--fail-on-findings', …] */
 function fallowArguments(reference, coverage, format) {
   return [
     requireFromExtension.resolve('fallow/bin/fallow'),
     'health',
-    '--fail-on-issues',
+    '--fail-on-findings',
     '--quiet',
     // Fallow's incremental cache in the checkout can outlive the source it describes: a reused graph cache once scored functions the tests reach as unreached (Cycle 0056 pt3). Each measured run builds its graph from the current source.
     '--no-cache',
@@ -525,7 +525,7 @@ function assertScoredWithCoverage(summary, files) {
  * @param summary - The `summary` of Fallow's JSON report.
  * @param limits - The reference's `limits`.
  * @example
- * assertLimits({ max_cyclomatic_threshold: 20, max_cognitive_threshold: 15, max_crap_threshold: 30 }, { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 }) // => undefined
+ * assertLimits({ max_cyclomatic_threshold: 20, max_cognitive_threshold: 15, max_crap_threshold: 25 }, { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 25 }) // => undefined
  */
 function assertLimits(summary, limits) {
   const used = [
@@ -542,6 +542,16 @@ function assertLimits(summary, limits) {
     throw new Error(
       `Fallow used the limits ${used}; the reference's are ${recorded}.`,
     )
+}
+
+/** Reads why Fallow refused a run from the JSON error document it prints instead of a report, such as a baseline saved with other limits; called by {@link reportHealth}. @example refusalReason('{"error":true,"message":"failed to apply health baseline …"}') // => 'failed to apply health baseline …' */
+function refusalReason(output) {
+  try {
+    return JSON.parse(output).message
+  } catch {
+    // A crashed run prints no document; its own words are on stderr.
+    return undefined
+  }
 }
 
 /**
@@ -563,7 +573,7 @@ async function reportHealth(reference, coverage, files, format) {
   )
   if (checked.code !== 0 && checked.code !== 1)
     throw new Error(
-      `Fallow health ended with ${describeExit(checked.code, checked.signal)}.`,
+      `Fallow health ended with ${describeExit(checked.code, checked.signal)}: ${refusalReason(checked.stdout) ?? 'it named no reason.'}`,
     )
   const { summary } = JSON.parse(checked.stdout)
   assertScoredWithCoverage(summary, files)

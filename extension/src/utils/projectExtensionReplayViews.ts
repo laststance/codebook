@@ -1,4 +1,6 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import type { StudyViewMessage } from '../ui/studyHtml'
 
 import type { ExtensionReplayPresentation } from './adaptExtensionReplay'
@@ -56,6 +58,8 @@ type ExtensionReplayViewsInput = {
   timeline: NodeHistoryTimeline | undefined
   /** The history's saved learning material; absent shows the recording alone. */
   learningMaterial?: NodeLearningMaterialOfHistory
+  /** The figures saved with the learning material. */
+  figures?: readonly SavedFigure[]
   /** The step the learner chose with the selected event. */
   chosenStepId?: string
 }
@@ -73,6 +77,7 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     | 'nodeHistoryApplication'
     | 'nodeHistorySection'
     | 'nodeHistoryLearningSummary'
+    | 'nodeHistoryFigures'
   >
   memo: ExtensionApplicationMemo
 } {
@@ -85,10 +90,11 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     input.leavingPosition === undefined
       ? undefined
       : model.events[input.leavingPosition]
-  const shownFrame =
-    input.shownFrame?.sequence === selected?.sequence
+  // Both stay absent without a frame loaded for the selected event.
+  const { src, damaged }: Pick<ExtensionShownFrame, 'src' | 'damaged'> =
+    (input.shownFrame?.sequence === selected?.sequence
       ? input.shownFrame
-      : undefined
+      : undefined) ?? {}
   const key = JSON.stringify([
     model.studyId,
     model.events.length,
@@ -96,8 +102,8 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
     selected?.sequence,
     input.opening,
     pendingEvent !== undefined,
-    shownFrame?.src?.length,
-    shownFrame?.damaged,
+    src?.length,
+    damaged,
   ])
   let memo = input.memo
   if (memo?.key !== key) {
@@ -109,8 +115,8 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
         generation,
         loading: input.opening,
         leaving: pendingEvent !== undefined,
-        src: shownFrame?.src,
-        damaged: shownFrame?.damaged,
+        src,
+        damaged,
       }),
     }
   }
@@ -141,8 +147,36 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
         selectedSequence: pendingEvent?.sequence ?? selected?.sequence,
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
+      ...projectExtensionFigures(
+        input,
+        sectionPosition,
+        pendingEvent !== undefined,
+      ),
     },
   }
+}
+
+/**
+ * Projects the figures of an Extension replay. A pause lasts until it closes, and the debugger keeps its values over the frames in between, so its row stays lit as long.
+ * Called by {@link projectExtensionReplayViews}.
+ * @param input - The replay and its saved figures.
+ * @param position - The place in the timeline of the event the replay is going to, else of the selected one, as the transport and the event list read it.
+ * @param isPending - Whether the replay is still on its way to that event.
+ * @returns What {@link projectReplayFigures} returns.
+ * @example projectExtensionFigures(input, 0, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 2'
+ */
+function projectExtensionFigures(
+  { replay: { model }, figures }: ExtensionReplayViewsInput,
+  position: number | undefined,
+  isPending: boolean,
+): ReturnType<typeof projectReplayFigures> {
+  const moment = position === undefined ? undefined : model.moments[position]
+  return projectReplayFigures(figures, {
+    events: model.events,
+    selected: moment?.event.sequence,
+    shownStop: moment?.stop?.openSequence,
+    isPending,
+  })
 }
 
 /**

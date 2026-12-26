@@ -19,9 +19,11 @@ import {
   type NodeNativeTestWindow,
 } from '../../nodeTestNativeConstants'
 import type * as OwnedNodeTestRunModule from '../../ownedNodeTestRun'
+import type { ReplayDebugSnapshot } from '../../replayDebugSchemas'
 import { Cdp } from '../../runtimeSupport/cdp'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 import { escapeRegExp } from '../../utils/escapeRegExp'
+import type * as InspectNodeTestVariablesModule from '../../utils/inspectNodeTestVariables'
 import { launchNodeTest } from '../../utils/launchNodeTest'
 import {
   planNodeNativeTestExecution,
@@ -377,6 +379,15 @@ export async function createMockedNodeNativeRun(
     exitBeforeFirstStop?: boolean
     verifyError?: Error
     rejectLivenessProbe?: boolean
+    /** What the stop's declared inspections read, and the debugger's state saved with them; nothing by default. */
+    captured?: {
+      inspected: Awaited<
+        ReturnType<
+          typeof InspectNodeTestVariablesModule.inspectNodeTestVariables
+        >
+      >
+      snapshot: ReplayDebugSnapshot
+    }
   } = {},
 ) {
   const directory = await createTempRepo(context, 'codebook-owned-native-')
@@ -696,23 +707,26 @@ export async function createMockedNodeNativeRun(
         }),
       },
       './utils/inspectNodeTestVariables': {
-        inspectNodeTestVariables: async () => ({
-          variables: [],
-          facts: [],
-          unavailable: [],
-        }),
+        inspectNodeTestVariables: async () =>
+          options.captured?.inspected ?? {
+            variables: [],
+            facts: [],
+            unavailable: [],
+          },
       },
       './utils/captureReplayDebugSnapshot': {
         captureReplayDebugSnapshot: async (input: {
           stack: DebugProtocol.StackTraceResponse['body']
         }) => {
           capturedSnapshotStack = input.stack
-          return {
-            version: 1,
-            frames: [],
-            variables: [],
-            limitations: [],
-          }
+          return (
+            options.captured?.snapshot ?? {
+              version: 1,
+              frames: [],
+              variables: [],
+              limitations: [],
+            }
+          )
         },
       },
       './utils/verifyNodeNativeTestResult': {

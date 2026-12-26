@@ -48,8 +48,8 @@ function goesOnOverLine(
   )
 }
 
-/** Tells whether a token opens a list of types (`<` right after a name) or closes one (`>`, but not that of an arrow). A comparison written without blanks opens one too, and its value then ends later, never earlier. Called by {@link expressionEndOf}. @example typeListStepAt(source, 1) // => 1 for `Record<string, string>` */
-function typeListStepAt(
+/** Tells whether a token opens a list of types (`<` right after a name) or closes one (`>`, but not that of an arrow). A comparison written without blanks opens one too, and its value then ends later, never earlier. Called by {@link expressionEndOf} and by {@link codeSecretRangesOf} for the function handed to a call. @example typeListStepAt(source, 1) // => 1 for `Record<string, string>` */
+export function typeListStepAt(
   { text, tokens }: MaskedSource,
   index: number,
 ): -1 | 0 | 1 {

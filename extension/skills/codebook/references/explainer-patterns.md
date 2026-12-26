@@ -1,0 +1,118 @@
+# Codebook: Explainer Patterns
+
+Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.
+
+An Explainer Pattern is a figure that answers one question about code sooner than a paragraph does. You write a record: plain data that names files and lines. Codebook checks it, reads those lines from the source and draws the figure, with its buttons, its links and its text for a screen reader. Never type code, HTML or a script into a record.
+
+## Choose
+
+1. Write down the question the figure answers. Without a question there is no figure; a Wiki of twelve or more explained code files needs one on every page, and no page needs more than its questions do.
+2. Take the simplest pattern that answers it. When a sentence answers it as soon, write the sentence.
+3. Put the answer into `point`. Prose beside the figure adds to it and never repeats it, so shorten a paragraph the figure replaces.
+
+| The question | Pattern |
+| --- | --- |
+| Several conditions decide together: what happens in each case, and is one forgotten? | `decision-table` |
+| Which files and lines does one action pass through, and who calls whom? | `code-step-tour` |
+| One piece of code: which three to six lines matter, and why? | `numbered-callouts` |
+| Which branch does this function take, and where does it end? | a flowchart: a `flow` diagram of `references/deepwiki.md` |
+| Who asks whom, in which order, without the code? | a sequence diagram: a `sequence` diagram of `references/deepwiki.md` |
+
+These are all patterns this version draws in a Wiki page. A figure of recorded values stands only in a saved replay: `references/explainer-recorded.md` has those.
+
+## Put a figure into a Wiki page
+
+The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
+
+## What every record has
+
+| Field | Meaning |
+| --- | --- |
+| `id` | A letter first, then letters, digits, `-` or `_`, at most 48; no other record of the page has it |
+| `kind` | The pattern's name from the table above |
+| `title` | What the figure is about, at most 80 characters |
+| `point` | The answer in one sentence, at most 200 characters |
+
+**Cite a line** with `path`, `line` and `has`. `path` is the file from the project's root and stands in `includedSources`. `line` counts from 1. `has` is a piece copied from that line, 3 to 200 characters. Read the file with its line numbers first: Codebook compares the piece with the line, refuses the record when they differ and names the line where the piece stands.
+
+**Say only what the line shows.** When a row, a step or a callout also says what a framework or a library does with the line, or why somebody wrote it, add `inferred` with that reason in a few words (at most 120 characters). Codebook labels it as reasoning. Check each item against this rule before you publish: does the cited line itself show what the words say?
+
+**Text is plain text** in the page's language: no HTML, no Markdown. A field that is not listed here is refused.
+
+**Never repeat a hidden value.** On a line that names a password, a token or credentials, Codebook shows `[masked]` from the first quotation mark or digit on: cite a piece of the line that stands before it. In settings, scripts and comments everything behind the name is hidden; a value over several lines hides all of them. Cite lines outside, or write a sentence.
+
+No text of a record, its id included, may repeat a hidden value of 6 characters or more without a space, from any file the figures of the page name. The refusal names the place in the record and the line of the source, not the value. Read that line: the value can be an ordinary word that stands in quotes there, such as `"search"` in `<Input data-token={id} type="search">`. Say it in another word. The words of a message, a comment or a document, such as “Invalid credentials”, may be said, and so may the address a visitor is sent to (`redirect('/welcome')`).
+
+The examples below are from an invented project. Never copy their paths, lines or words.
+
+## decision-table
+
+Every combination of the conditions with its result. The reader presses yes or no at each condition and the row that fits lights up.
+
+- `conditions`: 1 to 4, each `id`, `label` (a statement that is true or false, at most 60 characters) and the cited line that decides it. `true` means that the cited piece holds: for “A user has this e-mail” cite `user`, not `!user`.
+- `rows`: 2 to 16, each `when`, `result` (at most 120 characters), the cited line that gives the result, and `inferred` where it applies. `when` names every condition's `id` with `true`, `false` or `"any"`.
+- **Read the branch before you write its row.** Which case reaches a `return` is for you to read: Codebook compares it only where the line says it itself, as in `if (user) return page`. Go through the rows once more and follow each case through the source.
+- Exactly one row answers each combination. When an early `return` leaves the function, the later conditions are `"any"` in that row.
+
+```json
+{ "id": "cache-hit", "kind": "decision-table", "title": "When the cache answers",
+  "point": "Only a fresh entry answers without the network.",
+  "conditions": [
+    { "id": "stored", "label": "The key is stored", "path": "src/cache.ts", "line": 12, "has": "entries.has(key)" },
+    { "id": "fresh", "label": "The entry is younger than its limit", "path": "src/cache.ts", "line": 14, "has": "age < entry.limit" }],
+  "rows": [
+    { "when": { "stored": false, "fresh": "any" }, "result": "It is fetched and stored.", "path": "src/cache.ts", "line": 12, "has": "return load(key)" },
+    { "when": { "stored": true, "fresh": true }, "result": "The stored value is returned.", "path": "src/cache.ts", "line": 14, "has": "return entry.value" },
+    { "when": { "stored": true, "fresh": false }, "result": "It is fetched again.", "path": "src/cache.ts", "line": 15, "has": "return load(key)" }] }
+```
+
+## code-step-tour
+
+One action through several files. Codebook draws the files with their steps, an arrow between the parts for each step, and the code of the step the reader is at.
+
+- `parts`: 2 to 6, who acts, from left to right: each `id`, `label` (at most 24 characters) and a cited line that shows the part (its function, its component, its table).
+- `steps`: 2 to 12 in the order they run, each `from` and `to` (ids of `parts`; the same id twice is a step inside one part), `label` (what happens, at most 40 characters), the cited line that makes it happen (the call, not the function it calls), and where useful `endLine` (the lines of this step, at most 8), `text` (at most 200 characters), `inferred` and `otherPath`.
+- Every step starts at a part an earlier step reached, and every part is reached.
+- **A tour follows one path that can really happen.** A step that cites a `return` or a `throw` leaves its function, and no later step goes on in it. No word of yours changes that; four things do:
+  - The line does not return on this path: end `has` before the return, `if (!user)` of `if (!user) return null`. Leave such a check out when it only stops another case.
+  - The function runs again: cite the line that calls it, between the two steps. A `return` that calls its own function (`return 1 + walk(next)`, not `queue.walk()`) does so itself. A call in another file does not count when that file can only mean its own function of that name.
+  - A `try` stands around the line: a step in its `catch`, `except` or `finally` may follow, and behind a `catch` the function goes on after the whole `try`, never in the block the error left, unless a loop begins it again. A `catch` that always returns or throws goes on nowhere.
+  - The tour also shows another case: the first step of that case carries `otherPath` with its name, at most 60 characters (“Nobody has this e-mail”). Codebook draws it as another path. Often a `decision-table` or a sentence beside the figure says it sooner.
+
+```json
+{ "id": "save-note", "kind": "code-step-tour", "title": "From the Save button to the file",
+  "point": "The note is written before the list is told.",
+  "parts": [
+    { "id": "form", "label": "NoteForm", "path": "src/note-form.tsx", "line": 8, "has": "function NoteForm" },
+    { "id": "store", "label": "saveNote", "path": "src/store.ts", "line": 20, "has": "function saveNote" },
+    { "id": "list", "label": "NoteList", "path": "src/note-list.tsx", "line": 5, "has": "function NoteList" }],
+  "steps": [
+    { "from": "form", "to": "store", "label": "sends the text", "path": "src/note-form.tsx", "line": 15, "has": "saveNote(text)" },
+    { "from": "store", "to": "store", "label": "writes the file", "path": "src/store.ts", "line": 23, "has": "await writeFile(" },
+    { "from": "store", "to": "list", "label": "says that notes changed", "path": "src/store.ts", "line": 24, "has": "emit('changed')", "inferred": "NoteList listens to this event" }] }
+```
+
+## numbered-callouts
+
+One piece of code with a number at each line that matters, and the same numbers beside the reasons. Pressing a reason lights its line.
+
+- `code`: `path`, `line` and `endLine`: the lines shown, at most 40. About 20 keep the code and its reasons in one view.
+- `callouts`: 3 to 6, each `line` (inside the shown lines, one callout a line), `has`, `text` (what the line is for, at most 200 characters) and `inferred` where it applies. Codebook numbers them from top to bottom.
+
+```json
+{ "id": "retry", "kind": "numbered-callouts", "title": "How a failed request is tried again",
+  "point": "Three tries at most, each after a longer wait.",
+  "code": { "path": "src/retry.ts", "line": 3, "endLine": 14 },
+  "callouts": [
+    { "line": 4, "has": "tries < 3", "text": "The third failure is the last one." },
+    { "line": 9, "has": "2 ** tries", "text": "The wait doubles with each try." },
+    { "line": 12, "has": "throw error", "text": "The caller gets the last error unchanged." }] }
+```
+
+## Before you publish
+
+- Read each figure as someone who does not know the code. Does `point` answer the question? Is every row, step and callout true, not only its line number right?
+- Run the publisher with `--render-only`. A refusal names every place to correct and, for a cited line, the right one. Correct the record so that it says what the source does; never bend a record only to pass the check.
+- Look at the staged page: press the buttons, and read each figure once in the light and once in the dark theme.
+- On an update, read the lines a figure cites again, and correct or remove a figure whose code changed.
+- Keep a record whose `version` or `kind` this Codebook does not know: the page then says that the figure needs a newer Codebook. Never raise `version` yourself.

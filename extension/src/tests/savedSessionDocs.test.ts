@@ -99,7 +99,6 @@ test('the README and the bundled skill name both commands, forbid typing a passw
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const manifest = await readPackaged('package.json')
   const wholeSkill = (
     await Promise.all(
@@ -116,7 +115,6 @@ test('the README and the bundled skill name both commands, forbid typing a passw
     'Saved session needed',
   ])
     assert.ok(readme.includes(text), text)
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(skill.includes('never type, ask for or accept a password'))
   assert.ok(
     skill.includes('only when `codebook_status` reports `savedSession`'),

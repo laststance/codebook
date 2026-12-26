@@ -89,6 +89,11 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - One bounded cycle at a time toward complete product; after each merge `/spec` (+ plan reviews scope needs) writes next cycle's Issue.
 - Work on `codex/` branch; keep existing edits; reuse fitting checkout.
 - Per cycle: one **review round** (4 `open-code-review-delegate` (OCR) reviews, all parallel) → its fixes → `/gstack-ship` as PR (native checks: [Native QA](#native-qa)) → `/coderabbit-resolver` on the PR → required CI → separate exact-HEAD gate → merge as own step with `--match-head-commit`.
+- Prefer one cycle per PR. Join cycles in one PR only when their branches already build on each other.
+- PR above 300 files: hosted CodeRabbit reads none of them, and its approval is no review.
+  - Round = 4 OCR reviews split by area, started together on joined tree, before first exact-HEAD gate (their findings else cost another gate); they replace `/coderabbit-resolver`.
+  - PR says that CodeRabbit read nothing, and names areas and files read.
+- Tree joined from several parts, any size: every reviewer's brief says "earlier reviews went through each part alone; look at what stands between parts", and asks for probes instead of opinions.
 - One round only: after fixes go straight to `/gstack-ship`; no second round to recheck (`/gstack-ship` review catches what they break).
 - Parallel reviews: start every review reading no other review's result at once, never sequentially; review waits only for result or tree it reads (`/autoplan` phases stay in order, each reviewing previous phase's amendments; fix-check waits for its fix).
   - Examples: round's 4 OCR delegates (split by review lens when few files qualify); `/gstack-ship` pass 1's reviews (Codex structured review, red team, specialists); plan-review phase's native and outside voices (outside one in background shell, then native agent).
@@ -97,7 +102,7 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - Codex automatic review off (no Codex cloud step).
 - Hosted CodeRabbit via `/coderabbit-resolver`: `.coderabbit.yaml` keeps `reviews.auto_review.enabled: true` (`auto_incremental_review: false`). Once `/gstack-ship` opens the PR, run `/coderabbit-resolver` on that PR to audit, fix, answer false positives, and resolve threads per [Cycle rule](#cycle-rule) (never `--use-credits`; stop before merge so exact-HEAD gate and `merge-pr.mjs` own the merge).
 - Final-range check: once `/gstack-ship`'s last fixing cycle's fixes are integrated, before release commit, no further full read-only review (no `/gstack-ship` rerun for one): run one focused Codex structured check on fix range (`codex review --base <last reviewed head>`). It is no review round and reopens no loop: findings follow defect rule inside that still-open fixing cycle, within `/gstack-ship`'s limit of three (Critical and Major get one fix round; remaining Major follows [ship review limit](#delivery); Critical never merges open).
-- Static CRAP listing: once `/gstack-ship`'s fixes are integrated, before QA build and native checks, run `cd extension && pnpm exec fallow health --complexity --max-crap 30 --top 400`. Function of changed file at or above static CRAP 30 that baseline lacks = defect: split it before native checks (`health:static` checks no CRAP; unmatched callback reaches 30 from cyclomatic 10).
+- Static CRAP listing: once `/gstack-ship`'s fixes are integrated, before QA build and native checks, run `cd extension && pnpm exec fallow health --complexity --max-crap 25 --top 1000`. Function of changed file at or above static CRAP 25 that baseline lacks = defect: split it before native checks (`health:static` checks no CRAP; unmatched callback reaches 25 from cyclomatic 9).
 - Outside review early: `/gstack-ship` Step 9 pass 1 also runs Step 11's Codex structured review (`codex review --base main`) on whole diff, findings part of pass 1; plan changing process signalling, process identity or stop/kill path also gets Codex review before implementation. Fix-range pass (pass 2 on) under 300 changed lines dispatches red team and specialists whose area range changes.
 - Step 11 FIXABLE promotion only for findings marked `Blocks: yes` or High and above. FIXABLE Low/Medium with `Blocks: no` follow defect rule (fixed when cheap in same fixing cycle, else named once in PR); never reopen loop after pass 1.
 - Before first push, fix every cheap Low/Medium finding (note included) touching file reads, paths or secrets: hosted review escalates them, and post-push repair loop costs another exact-HEAD gate and CI run.
@@ -195,7 +200,7 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 **CodeRabbit and OCR.**
 
 - [.coderabbit.yaml](.coderabbit.yaml) = policy + exclusions: keep guidelines current (CodeRabbit reads PR branch's file).
-- Required: OCR (picks files and rules, host reviews; each eligible file reviewed or skipped with reason; default exclusions reported apart; no independent external review), `/coderabbit-resolver` on the PR opened by `/gstack-ship`, findings triage, CI.
+- Required: OCR (picks files and rules, host reviews; each eligible file reviewed or skipped with reason; default exclusions reported apart; no independent external review), `/coderabbit-resolver` on the PR opened by `/gstack-ship` (above 300 files: OCR round by area instead, see [Chain](#delivery)), findings triage, CI.
 - Review against implementation base; record completion, source cut, covered files, findings.
 - Missing/private provider context = coverage limit.
 - Every user-visible behavior CHANGELOG entry names needs sentence in packaged README (`extension/README.md`), as `.coderabbit.yaml`'s `CHANGELOG.md` instruction checks; fix changing user-visible behavior changes that README in same commit; fixers' briefs say so; fixer's report lists README clause it changed (or "none"), and integrator checks that list before commit lands.
@@ -376,8 +381,8 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 **Fallow.**
 
 - **Lower the scores actively**, any cycle. Finding behaviour-neutral refactor can remove = refactored: tests unchanged and green, native path rechecked when natively verified. Fixed findings then dropped from baseline. Prefer hotspots and targets `fallow health --hotspots --targets` ranks, and `fallow fix --dry-run` for dead code.
-- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (Fallow 3.56.0). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
-- `pnpm --dir extension health` (`scripts/checkHealth.mjs`, 20-min job; header: exit codes, options `--format json` + sharded form below, never writes baseline) scores health with this run's coverage against `fallow-health-measured-baseline.json` (cyclomatic 20, cognitive 15, CRAP 30). Exit 2 = refused/no verdict (e.g. pins differing from `fallow-health-reference.json`, runner option in `NODE_OPTIONS`).
+- `pnpm --dir extension dupes` / `dead-code` fail on clones or dead code beyond `fallow-dupes-baseline.json` / `fallow-dead-code-baseline.json` (`dupes` runs `fallow duplication`). `.fallowrc.json` also keeps excluded tests and scripts as entry points (`ignoreFindings`), so code they call counts as used.
+- `pnpm --dir extension health` (`scripts/checkHealth.mjs`, 20-min job; header: exit codes, options `--format json` + sharded form below, never writes baseline) scores health with this run's coverage against `fallow-health-measured-baseline.json` (cyclomatic 20, cognitive 15, CRAP 25). Exit 2 = refused/no verdict (e.g. pins differing from `fallow-health-reference.json`, runner option in `NODE_OPTIONS`).
   - Baselines = current codebase at retake, not one fixed old revision: fix findings above committed baseline in source.
   - Changing pinned producer or one of three settings → retake on current code in separate worktree with new pins, record revision and hashes in reference (`health.test.mjs` pins it), state in PR.
   - Moving baselined functions to another file → re-key `fallow-health-baseline.json` and retake measured baseline as **exact transfer**: findings compared as (name, severity, cyclomatic, cognitive, CRAP) multisets before/after, only path and line may differ; any difference is fixed in source, never absorbed.
@@ -386,13 +391,13 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
   - Run measured health on integrated tree after review-round fixes and before `/gstack-ship`, then again on release head after version change. For concurrent Mac native QA, follow recorded workload experiment in [Native QA](#native-qa).
 - `pnpm --dir extension health:static` (~2 s; in `check` after `lint`, before tests): cyclomatic/cognitive limits of `pnpm health` without coverage, per function (`--baseline-mode identity`), against `fallow-health-baseline.json`. CRAP needs coverage → stays with `pnpm health`.
   - Fixers run it after every change, before full gate.
-  - Fix new findings in source; re-save baseline (`fallow health --complexity --max-crap inf --baseline-mode identity --save-baseline fallow-health-baseline.json`) only to drop fixed findings, never to absorb one.
+  - Fix new findings in source; re-save baseline (`fallow health --complexity --max-crap 1000000000 --baseline-mode identity --save-baseline fallow-health-baseline.json`) only to drop fixed findings, never to absorb one. `--skip-rules high-crap-score` doesn't replace that limit: estimated CRAP then still raises finding's tier, and baselined function may grow unseen.
 - `pnpm --dir extension architecture` (~1 s; own CI job): `fallow-architecture-baseline.json` holds no cycle, so new import cycle fails.
 - **Every free local Fallow analysis runs in CI.**
-  - Today also `audit`, `flags`, `security`, `similar-code`, `mutation` (changed code vs base) and `suppressions`.
+  - Today also `audit`, `flags`, `security`, `project suppressions` and `audit --decisions`. `mutation` has no job yet (its terms below). Not `similar-code`: needs `fallow-similar-code` package and 324 MB model per run, run time unmeasured.
   - Command Fallow update adds gets CI step in that cycle's dependency step.
   - Deterministic pass/fail results gate, against baseline where command has one.
-  - Candidate or discovery output (`security`, `similar-code`, `flags`, `suppressions`) goes to job summary without gating.
+  - Candidate or discovery output (`security --candidates`, `flags`, `project suppressions`, `audit --decisions`) goes to job summary without gating.
   - `mutation` checks tests fail without code they test, which delegated fixer may skip. Runs in own job with `--time-budget 10m` (~10 min limit; 30 too long), gates with `--min-score` once measured run sets level. Surviving mutant raises test that only walks branch into one failing on real bug in real application state; when that state hard to reach, function too complex: simplify (lower scores, above).
   - Prefer `parallel:` steps in one job over new jobs: 20 concurrent jobs on Free plan.
   - Fallow Cloud runtime coverage stays out: paid.
@@ -549,6 +554,7 @@ ffmpeg -hide_banner -loglevel error -i "$QA_ORIGINAL_VIDEO" -map 0:v:0 -c copy -
 - Before TypeScript work read `/Users/ryotamurakami/.claude/rules/ts-rules.md`; for React also `/Users/ryotamurakami/.claude/rules/react-rules.md`.
 - Check for existing utilities, hooks, components, types before adding one. Reusable functions and classes: short purpose, trigger and caller docs with example; workspace symbols as JSDoc links; brief notes on non-obvious branches and loops.
 - DAMP behavior tests, hard-coded expectations, Arrange/Act/Assert, `test`; `toBeVisible` for displayed UI.
+- Current MCP API version and skill version stand as literals in one test file, `extension/src/tests/currentVersion.test.ts` (package test keeps its own); every other test reads `API_VERSION` or names only version that added its feature, so version bump changes no other test.
 - Harness test of change to Application preparation or live run's layout starts run as product does: through service start (as `extension/src/tests/utils/startFakeChromeExtensionRun.ts` does), so Study's live entry (`StudyWorkspace.open()` on reader refresh) follows; run's view lease and that live entry interleave deterministically by holding one host command until other step is reached. Shared start helper comes with first test needing it.
 - Test waits poll against time budget and fail when condition never holds (shared `waitUntil`); no loop bounded by event-loop turns that returns silently.
 - New fixtures: no secret-named field (`key`, `token`, `secret`, `password`, `auth`) with high-entropy literal value; unavoidable saved-format `key` field uses fixed low-entropy product name already allowlisted in `.gstack/pregate.json` (e.g. `entry-load`).

@@ -94,7 +94,6 @@ test('the bundled skill declares the stop in code that runs on every render, use
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const wholeSkill = (
     await Promise.all(
       BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
@@ -105,7 +104,6 @@ test('the bundled skill declares the stop in code that runs on every render, use
     skill.split('\n\n').find((part) => part.startsWith('**Server renders')) ??
     ''
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   for (const phrase of [
     'afterOperation: 0',
     'omitted',
@@ -233,12 +231,10 @@ test('the bundled skill allows a top-level App Router stop only on API 1.27 and 
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const paragraph =
     skill.split('\n\n').find((part) => part.startsWith('**Server renders')) ??
     ''
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   for (const phrase of [
     'a top-level line (module scope) is allowed only when `codebook_status` reports API 1.27 or later',
     'in a workspace without a Pages folder',

@@ -156,3 +156,26 @@ test('a declared element of an array keeps its text beside many long values', ()
     long,
   )
 })
+
+// Value: protects=a private folder in the name of a paused function; fails_when=the name is cut to a snapshot's limit before the folder is hidden, so its first part stays; why_new=0.2.196, the order of masks and cuts; seam=none
+test('a very long function name is cut behind a private folder, never inside it', () => {
+  // Arrange
+  const folder = '/Users/ada/private-shop'
+  const name = `${'f'.repeat(4_080)}${folder}`
+
+  // Act
+  const snapshot = buildBashStopSnapshot({
+    frames: [{ id: 1, name, line: 1, column: 1 }],
+    moreFrames: false,
+    scopes: [],
+    declared: [],
+    source: { path: 'run', hash: 'a'.repeat(64), text: 'echo\n' },
+    missing: [],
+    workspaceRoot: folder,
+    hideRoots: (text) => text.replaceAll(folder, '<workspace>'),
+    hidePathRoots: (text) => text,
+  })
+
+  // Assert
+  assert.equal(snapshot?.frames[0]?.name.slice(4_080), '<workspace>')
+})

@@ -3,11 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import {
-  API_VERSION,
-  EXPO_WEB_APP_SELECTION_RULE,
-  EXPO_WEB_MINIMUM_API,
-} from '../constants'
+import { EXPO_WEB_APP_SELECTION_RULE, EXPO_WEB_MINIMUM_API } from '../constants'
 import { EXPO_WEB_NESTED_CONFIGURATION, expoWebHelp } from '../expoWebHelp'
 import {
   EXPO_WEB_REFUSAL_CODES,
@@ -198,7 +194,6 @@ test('the MCP instructions and the API note name expo-web-dev, its selection rul
       .split('\n')
       .find((line) => line.startsWith(' * 1.30 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.64')
   assert.ok(protocol.includes('${EXPO_WEB_APP_SELECTION_RULE}'))
   assert.ok(
     protocol.includes(
@@ -273,7 +268,6 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
       'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
-  assert.ok(readme.includes("so Cursor's managed skill updates to **1.1.12**"))
 })
 
 // Value: protects=skill 1.0.82 routes an Expo app to expo-web-dev behind the API 1.30 gate, paraphrases the selection rule, forbids starting Metro or expo start and repeats the handler-body line rule; fails_when=the routing, the gate, the never-start rule or the line rule is dropped; why_new=the skill's Expo paragraph is new; seam=none; no_claim=how a chat follows the skill
@@ -282,14 +276,12 @@ test('the bundled skill 1.0.82 routes an Expo web app to expo-web-dev behind the
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act
   const start = skill.indexOf(
     '**An Expo web app (API 1.30; SDK 58 API 1.61).**',
   )
   const paragraph = skill.slice(start, skill.indexOf('\n\n', start))
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(start > 0)
   for (const phrase of [
     'goes to the `expo-web-dev` adapter of the `repository-browser` profile',

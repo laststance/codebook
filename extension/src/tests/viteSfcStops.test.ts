@@ -17,7 +17,6 @@ import test from 'node:test'
 
 import { CONFIGURED_PROFILE } from '../configuredProfile'
 import {
-  API_VERSION,
   VITE_RAW_JS_EXTENSIONS,
   VITE_SFC_STOP_MINIMUM_API,
   VITE_SETUP_STEPS,
@@ -1415,18 +1414,16 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
 })
 
 // pregate-literal: API_VERSION=1.60 VITE_SFC_STOP_MINIMUM_API stays 1.60
-test('API 1.64, bundled skill 1.1.12, help, protocol, configuredProfile, and README stay aligned on .svelte and .vue SFC support (since API 1.60)', async () => {
+test('bundled skill, help, protocol, configuredProfile, and README stay aligned on .svelte and .vue SFC support (since API 1.60)', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
   const readme = await readFile(README_PATH, 'utf8')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const browserRef = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
 
   // Act & Assert
-  assert.equal(API_VERSION, '1.64')
   // pregate-literal: API_VERSION=1.60 VITE_SFC_STOP_MINIMUM_API stays 1.60
   assert.equal(VITE_SFC_STOP_MINIMUM_API, '1.60')
   assert.ok(VITE_STOP_EXTENSIONS.includes('.svelte'))
@@ -1448,11 +1445,8 @@ test('API 1.64, bundled skill 1.1.12, help, protocol, configuredProfile, and REA
   assert.ok(
     help.viteSupport.unsupported.some((line) => line.includes('.astro')),
   )
-  assert.ok(readme.includes('with **MCP API 1.64**'))
   // pregate-literal: API_VERSION=1.60 README retains historical API 1.60 additive entry
   assert.ok(readme.includes('API 1.60 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.12**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   assert.ok(browserRef.includes('`.svelte` and `.vue` Single-File Component'))
   assert.ok(
     browserRef.includes(

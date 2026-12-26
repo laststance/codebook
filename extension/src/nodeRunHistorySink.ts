@@ -4,7 +4,6 @@ import {
   NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
-  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   VALUE_NOT_SET_REASON,
 } from './constants'
@@ -16,8 +15,8 @@ import type {
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { cutTextToLength } from './utils/cutTextToLength'
 import {
-  cutMaskedTextSafely,
-  secretSafeTruncationSuffix,
+  createSnapshotTextMask,
+  type TextRule,
 } from './utils/formatMaskedBoundedText'
 import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
@@ -69,13 +68,13 @@ type PendingOutput = {
 }
 
 /**
- * Hides private roots and masks secrets in every free text a captured snapshot carries (frame, scope and variable names, values, types, unavailable reasons, source names, recorded caller locations, limitations) before it is stored; the executed source text is the learner's own and stays as it ran.
+ * Hides private roots and masks secrets in every free text a captured snapshot carries beside its variables (frame and scope names, unavailable reasons, source names, recorded caller locations, limitations) before it is stored; {@link maskSavedDebugSnapshot} does it for the variables; the executed source text is the learner's own and stays as it ran.
  * @param snapshot - The run's captured snapshot.
  * @param hide - Hides private roots, then masks secrets, in one text ({@link NodeRunHistorySinkBase}'s own).
  * @returns A copy with every such text hidden and masked.
- * @example maskSnapshot(snapshot, hide).frames[0]?.name // => 'handler Bearer [masked]'
+ * @example maskSnapshotFrames(snapshot, hide).frames[0]?.name // => 'handler Bearer [masked]'
  */
-function maskSnapshot(
+function maskSnapshotFrames(
   snapshot: ReplayDebugSnapshot,
   hide: (text: string) => string,
   hidePath: (text: string) => string = hide,
@@ -119,15 +118,6 @@ function maskSnapshot(
                   : hide(scope.unavailable),
             }),
       })),
-    })),
-    variables: snapshot.variables.map((variable) => ({
-      ...variable,
-      name: hide(variable.name),
-      value: hide(variable.value),
-      ...(variable.type === undefined ? {} : { type: hide(variable.type) }),
-      ...(variable.unavailable === undefined
-        ? {}
-        : { unavailable: hide(variable.unavailable) }),
     })),
     limitations: snapshot.limitations.map((limitation) =>
       limitation === BUN_SCOPES_NOT_SAVED_LIMITATION
@@ -274,36 +264,24 @@ export abstract class NodeRunHistorySinkBase<
           ? VALUE_NOT_SET_REASON
           : 'The debugger could not read this required value at the stop.',
       })),
-      // Apply saved-snapshot variable rules before root/CLI-arg masking so short CLI args cannot break secret variable-name detection and cannot be re-introduced by `maskSavedDebugSnapshot`'s default truncation suffix.
-      snapshot: maskSnapshot(
-        maskSavedDebugSnapshot(read.snapshot),
-        this.createBoundedSnapshotHider((text) => this.hide(text)),
-        this.createBoundedSnapshotHider((text) => this.hidePath(text)),
+      // The variables are judged by their raw names before the rule hides roots and CLI arguments in them, so a short argument cannot break the detection of a secret name.
+      snapshot: maskSnapshotFrames(
+        maskSavedDebugSnapshot(
+          read.snapshot,
+          this.snapshotRuleOf((text) => this.hide(text)),
+        ),
+        createSnapshotTextMask(this.snapshotRuleOf((text) => this.hide(text))),
+        createSnapshotTextMask(
+          this.snapshotRuleOf((text) => this.hidePath(text)),
+        ),
       ),
     })
   }
 
-  /** Builds a bounded snapshot field masker that hides trailing root fragments, applies `mask`, and cuts expanded strings back within {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} using a secret-safe truncation suffix. */
-  private createBoundedSnapshotHider(
-    mask: (text: string) => string,
-  ): (text: string) => string {
-    const suffix = secretSafeTruncationSuffix(mask)
-    return (text: string): string => {
-      // A text the capture cut inside a private root loses that fragment first: the hider only matches whole roots.
-      const masked = mask(
-        this.input.roots
-          ? hideTrailingRootPrefix(text, this.input.roots)
-          : text,
-      )
-      return masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
-        ? masked
-        : cutMaskedTextSafely(
-            masked,
-            REPLAY_DEBUG_TEXT_LIMIT_CHARS,
-            suffix,
-            mask,
-          )
-    }
+  /** Gives the rule for a snapshot's texts: a text the capture cut inside a private root loses that fragment first, since `mask` only matches whole roots. */
+  private snapshotRuleOf(mask: TextRule): TextRule {
+    const { roots } = this.input
+    return roots ? (text) => mask(hideTrailingRootPrefix(text, roots)) : mask
   }
 
   /** Hides private roots, then masks secrets, in one text. */

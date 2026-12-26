@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.65 is additive: `codebook_explain_node_history` accepts `explainers`, the figures of the saved explanation: a list of records of the kinds `trace-table` and `carry`, whose formats stand in the bundled skill's `references/explainer-recorded.md`. A record names stops and facts and never a value; one refusal (`INVALID_REFERENCE`) names every place to correct and what the stop holds, and nothing is saved then. A save without the field keeps the figures the replay has, and `[]` takes them away. The answer's `explainers` say what each figure shows, and the `learning-material` resource gives the saved records. An older Codebook refuses the field, shows a replay that has figures without them and keeps its file `explainers.r<revision>.json`. A history's own page (`codebook://node-history/<studyId>`) gives in `figureDraft` a `trace-table` record of the inspected values that changed from stop to stop, without its words, and in `figureNote` what to do with it; both are left out when no inspected value changed.
  * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
  * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
  * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
@@ -69,7 +70,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.64'
+export const API_VERSION = '1.65'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -557,7 +558,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.195'
+export const EXTENSION_VERSION = '0.2.196'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1848,6 +1849,57 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
 } as const
 /** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
+/** The fewest characters of a hidden value of a source that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
+export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
+/** The fewest plain words that make a comment of code or a text in quotes a sentence, whose words a Wiki figure may say: `Token expired`. */
+export const WIKI_SENTENCE_MIN_WORDS = 2
+/** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
+export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
+/** The figures this Codebook draws in a Wiki page: each kind with its fields, and for a field that holds cited lines the fields of those. The publisher's `explainer-patterns.mjs` lists the same, which imports no constant of the extension; a test draws each kind with every field and compares. */
+export const WIKI_FIGURE_FIELDS = new Map<
+  unknown,
+  Readonly<Record<string, readonly string[]>>
+>([
+  [
+    'decision-table',
+    {
+      conditions: ['id', 'label', 'path', 'line', 'has'],
+      rows: ['when', 'result', 'path', 'line', 'has', 'inferred'],
+    },
+  ],
+  [
+    'code-step-tour',
+    {
+      parts: ['id', 'label', 'path', 'line', 'has'],
+      steps: [
+        'from',
+        'to',
+        'label',
+        'path',
+        'line',
+        'has',
+        'endLine',
+        'text',
+        'otherPath',
+        'inferred',
+      ],
+    },
+  ],
+  [
+    'numbered-callouts',
+    {
+      code: ['path', 'line', 'endLine'],
+      callouts: ['line', 'has', 'text', 'inferred'],
+    },
+  ],
+])
+/** The fields every figure of a Wiki page has, beside those of its kind ({@link WIKI_FIGURE_FIELDS}). */
+export const WIKI_FIGURE_COMMON_FIELDS: readonly string[] = [
+  'id',
+  'kind',
+  'title',
+  'point',
+]
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -1867,6 +1919,14 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
   // The shell since Cycle 0055 3b: its offline note names Codebook: Open LLM Wiki in Browser.
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
+]
+/**
+ * The SHA-256 hashes (base64) of the inline script a published page with figures carries after the shell's own (`explainerScript` of `explainer-patterns.mjs`): the Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}.
+ * A changed script adds its hash here and older ones stay, so the figures of Wikis published earlier stay operable. To stop a script found unsafe later, take its hash off this list: the reader then refuses it, its pages show each figure's first state with a sentence that names the newest Codebook, and the next update of the Wiki prints them with the current script.
+ */
+export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
+  // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
+  'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
@@ -2738,6 +2798,12 @@ export const BASH_NO_CONTACT_EXIT_CODE = 97
 export const BASH_SOURCED_COPY_MIN_CHARS = 200
 /** The longest value of a variable Codebook shows; of a longer one it says the length alone, since a part could hold half a secret. */
 export const BASH_VALUE_MAX_CHARS = 4_096
+/** How the text begins that stands for a longer value; a value of the script stands in quotes. {@link isReplayValueStandIn} knows it by this start. */
+export const BASH_VALUE_NOT_SHOWN_START = '[not shown: '
+/** The scope a paused Bash script has in every frame, with `$?` and what else the shell keeps; {@link BashStopValues} writes it, and {@link createVariableCheck} knows a Bash stop by it. */
+export const BASH_SHELL_SCOPE_NAME = 'Shell'
+/** The name of the row that says in the Variables view that some variables are not listed; no variable of Bash has a space in its name. */
+export const BASH_NOT_LISTED_NAME = 'not listed'
 /** How many variables of a paused script one scope lists; each is a question to the shell, and the view reads them all when it opens. */
 export const BASH_LISTED_VARIABLES_LIMIT = 256
 /** The longest version text of a Bash, and the longest first line of a script, a history keeps. */
@@ -2795,6 +2861,9 @@ export const BASH_REPLAY_MAX_VARIABLES = 256
 export const BASH_REPLAY_MAX_ELEMENTS = 16
 /** The most characters all values of one recorded stop may have together, so eight stops fit the journal beside a large script. */
 export const BASH_REPLAY_MAX_VALUE_CHARS = 131_072
+/** What a variable of a recorded Bash stop reads when its value found no room within {@link BASH_REPLAY_MAX_VALUE_CHARS}. */
+export const BASH_REPLAY_VALUES_TOO_LONG =
+  '[not recorded: the values of this stop are too long together]'
 /** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
@@ -4282,6 +4351,8 @@ export const REPLAY_DEBUG_FUNCTION_TYPES = [
   'AsyncGeneratorFunction',
 ] as const
 export const REPLAY_DEBUG_TEXT_LIMIT_CHARS = 4_096
+/** What a recorded Rust or Swift value reads when its display is longer than a snapshot text may be: none of it, since a part could hold half a secret. */
+export const REPLAY_DEBUG_VALUE_NOT_SHOWN = `[value not shown: longer than ${REPLAY_DEBUG_TEXT_LIMIT_CHARS.toLocaleString('en-US')} characters]`
 /** What the debugger capture appends to a text it cut at {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}. */
 export const REPLAY_DEBUG_TRUNCATION_MARKER = '… [truncated]'
 export const REPLAY_DEBUG_CAPTURE_TIMEOUT_MS = 5_000
@@ -4950,10 +5021,12 @@ export const EXTENSION_HISTORY_START_BOUND_MS = 2_000
 export const EXTENSION_HISTORY_SEAL_BOUND_MS = 10_000
 /** The folder inside a chrome-extension history that holds its frame blobs, `frames/<sha256>.png`. */
 export const EXTENSION_HISTORY_FRAMES_DIRECTORY = 'frames'
+/** The context of a Chrome extension that is bound to no document: it runs on while a page is loaded again, and starts anew by itself. */
+export const EXTENSION_WORKER_CONTEXT = 'service-worker'
 /** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable. */
 export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
   'page',
-  'service-worker',
+  EXTENSION_WORKER_CONTEXT,
   'content-script',
 ]
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */

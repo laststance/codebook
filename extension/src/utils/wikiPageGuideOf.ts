@@ -5,6 +5,7 @@ import {
   WIKI_PAGE_GUIDE_TITLE_CHARS,
 } from '../constants'
 
+import { isKnownFigure } from './isKnownFigure'
 import { textWithoutTags } from './textWithoutTags'
 import { WIKI_EDITOR_SCHEMES } from './wikiEditorSchemeOf'
 
@@ -124,6 +125,23 @@ function diagramSourcesOf(diagrams: unknown): string[] {
 }
 
 /**
+ * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record this version can draw ({@link isKnownFigure}), whatever version its field carries: the publisher checks and draws those in a field of a newer version too. A record with a kind or a field of a newer version is printed as a notice, so it counts for nothing.
+ * Called by {@link citedSourcesOf} after the page's diagrams.
+ * @param explainers - The page's `explainers` field, as published.
+ * @returns The paths, in record order, repeats included.
+ * @example explainerSourcesOf({ version: 1, records: [{ kind: 'numbered-callouts', code: { path: 'src/a.ts' }, callouts: [] }] }) // => ['src/a.ts']
+ */
+function explainerSourcesOf(explainers: unknown): string[] {
+  if (typeof explainers !== 'object' || explainers === null) return []
+  const records = 'records' in explainers ? explainers.records : undefined
+  if (!Array.isArray(records)) return []
+  // A record holds its cited lines in lists of items, or as one object for a piece of code.
+  return records.flatMap((record: unknown) =>
+    isKnownFigure(record) ? pathsOf(Object.values(record).flat()) : [],
+  )
+}
+
+/**
  * The source paths an article cites with inline editor source links ({@link INLINE_SOURCE_LINK}), which the renderer counts as citations of the page beside its source list and diagrams (`render-wiki.mjs` `citedPathsOfPage`).
  *
  * Why: a page may explain a file only through links in its text; without them the guide a routed question lists would never offer that file (Cycle 0119 `/ship` pass 1, Codex outside voice).
@@ -143,7 +161,7 @@ function inlineSourcePathsOf(contentHtml: string): string[] {
 }
 
 /**
- * Builds the guide of a published Wiki's pages that a reader question routes through: each page's title (its first {@link WIKI_PAGE_GUIDE_TITLE_CHARS} characters), the start of its first paragraph and the source paths it cites (its source list, its diagrams' node and edge sources and the paths its article links inline), each path once.
+ * Builds the guide of a published Wiki's pages that a reader question routes through: each page's title (its first {@link WIKI_PAGE_GUIDE_TITLE_CHARS} characters), the start of its first paragraph and the source paths it cites (its source list, its diagrams' node and edge sources, the lines its figures cite and the paths its article links inline), each path once.
  *
  * Why: a question whose words match no path or line, such as a Japanese question about English code, ranks every source alike, so on a large repository the route request listed sources in path order and ended before the implementation (Cycle 0119, F1: 298 of TanStack/query's 2,483 sources, none of them its core). The Wiki's own pages say which files explain what.
  * Called by the reader's question route in `deepWikiReader.ts` for each question, from the manifest it read for that question; other reader requests never build it. A page that is no object with a string `title`, or that cites no source, is left out; values that are not strings are skipped.
@@ -159,7 +177,7 @@ export function wikiPageGuideOf(pages: unknown[]): WikiPageGuide[] {
 }
 
 /**
- * The source paths one manifest page cites, each once: its source list, then its diagrams' node and edge sources, then the paths its article links inline ({@link inlineSourcePathsOf}), as the renderer counts a page's citations.
+ * The source paths one manifest page cites, each once: its source list, then its diagrams' node and edge sources, then the lines its figures cite, then the paths its article links inline ({@link inlineSourcePathsOf}), as the renderer counts a page's citations.
  * Called by {@link guideEntryOf}.
  * @param page - One page of the manifest, known to be an object.
  * @param contentHtml - The page's article, or an empty string when it has none.
@@ -171,6 +189,7 @@ function citedSourcesOf(page: object, contentHtml: string): string[] {
     ...new Set([
       ...pathsOf('sources' in page ? page.sources : undefined),
       ...diagramSourcesOf('diagrams' in page ? page.diagrams : undefined),
+      ...explainerSourcesOf('explainers' in page ? page.explainers : undefined),
       ...inlineSourcePathsOf(contentHtml),
     ]),
   ]

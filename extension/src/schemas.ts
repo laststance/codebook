@@ -31,6 +31,7 @@ import { nodeHistoryLearningMaterialContentSchema } from './nodeHistoryLearningS
 import { nodeScriptConfigSchema } from './nodeScriptConfigSchemas'
 import { nodeServerConfigSchema } from './nodeServerConfigSchemas'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
+import { explainersInputSchema } from './replayFigures/explainerRecords'
 import {
   inspectionPathSchema,
   liveRepositoryConfigSchema,
@@ -232,6 +233,7 @@ export const explainNodeHistorySchema = z.strictObject({
   studyId: studyIdSchema,
   expectedRevision: z.number().int().nonnegative(),
   content: nodeHistoryLearningMaterialContentSchema,
+  explainers: explainersInputSchema,
 })
 export type StartIntent = z.infer<typeof startIntentSchema>
 export type StartInput = z.infer<typeof startSchema>

@@ -66,6 +66,33 @@ const NODE_NATIVE_TEST_REPORTER_PROBE = [
   '})',
 ].join('\n')
 
+/** The file whose lines the probe's figure shows, one of them with a value that reads as a secret. */
+const WIKI_FIGURE_SOURCE = [
+  'export function open(user) {',
+  "  const token = 'low-entropy-sample'",
+  '  if (!user) return false',
+  '  const page = home',
+  '  return page',
+  '}',
+  '',
+].join('\n')
+/** Renders one Wiki page with a figure by the packaged publisher, in the package's folder, and prints which line stands beside each number: the value of line 2 must be hidden, which needs the packaged `dist/wikiFigureSource.js`. */
+const WIKI_FIGURE_PROBE = [
+  "import { createHash } from 'node:crypto'",
+  "import { writeFile } from 'node:fs/promises'",
+  "import { join } from 'node:path'",
+  "import { renderWikiPages } from './skills/codebook/render-wiki.mjs'",
+  `const source = ${JSON.stringify(WIKI_FIGURE_SOURCE)}`,
+  "await writeFile('figure.ts', source)",
+  "const callout = (line, has) => ({ line, has, text: 'Why line ' + line + ' is here.' })",
+  "const records = [{ id: 'open', kind: 'numbered-callouts', title: 'Open', point: 'It opens.', code: { path: 'figure.ts', line: 1, endLine: 6 }, callouts: [callout(1, 'function open'), callout(3, 'if (!user)'), callout(5, 'return page')] }]",
+  "const page = { path: 'index.html', title: 'Open', section: 'Guide', sources: [{ path: 'figure.ts', line: 1 }], outline: [], contentHtml: '<figure data-codebook-explainer=\"open\"></figure>', explainers: { version: 1, records } }",
+  "const manifest = { readerVersion: 2, generated: { at: '2026-12-26T00:00:00Z' }, pages: [page], includedSources: [{ path: 'figure.ts', sha256: createHash('sha256').update(source).digest('hex') }] }",
+  "const pages = await renderWikiPages(manifest, { projectRoot: process.cwd(), outputDirectory: join(process.cwd(), 'no-wiki') })",
+  'const lines = [...pages.get(\'index.html\').matchAll(/data-line="2"[^>]*>([^<]*)/g)].map(([, text]) => text.trim())',
+  'process.stdout.write(JSON.stringify(lines))',
+].join('\n')
+
 /**
  * Runs one Node process on a file of the extracted package, in that folder and with an empty environment (plus optional probe variables), and says how it ended.
  * Why it exists: the request-context preload, the baseline switch, the Node-native test preload/reporter and the Bun bootstraps run in a learner's process (`node --import`, `node --require`, `node --test-reporter`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
@@ -101,13 +128,13 @@ function runPackagedNode(nodeArguments, directory, env = {}) {
 }
 
 /**
- * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap, the Bun script ESM bootstrap and the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap, the Bun script ESM bootstrap and the Bun test bootstrap, a page with a figure that the Wiki publisher draws in a fresh Node with the shipped reading of source files, then the extension's bundle and the Wiki page worker, which it runs on one page.
  * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
  * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
  * @returns The receipt's isolated-load fields, each `true`.
  * @throws The first check that fails: an `AssertionError` naming the file (for the preload and the bootstrap its diff shows what their process printed), or the error the extension's bundle threw while it loaded.
  * @example
- * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, isolatedBaselineTierOffPreload: true, bunInspectorBootstrapParses: true, bunScriptBootstrapParses: true, bunTestBootstrapParses: true }
+ * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, isolatedBaselineTierOffPreload: true, bunInspectorBootstrapParses: true, bunScriptBootstrapParses: true, bunTestBootstrapParses: true, isolatedWikiFigure: true }
  */
 export async function loadBuiltExtension(entries) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-installed-load-')),
@@ -227,6 +254,17 @@ export async function loadBuiltExtension(entries) {
       },
       'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
     )
+    // The Wiki publisher runs in the learner's own Node from the installed folder and hides possible secrets in a figure's lines with the extension's own reading of source files, which ships as a bundle of its own.
+    await writeFile(join(directory, 'figure-probe.mjs'), WIKI_FIGURE_PROBE)
+    const wikiFigure = await runPackagedNode(
+      [join(directory, 'figure-probe.mjs')],
+      directory,
+    )
+    assert.deepEqual(
+      wikiFigure,
+      { code: 0, stdout: '["const token = [masked]"]', stderr: '' },
+      'The packaged Wiki publisher did not draw a figure with its possible secrets hidden outside the checkout.',
+    )
     /** Compiles one bundled file of the extracted package with a require that finds only the editor and Node's own modules. */
     const loadIsolated = async (file) => {
       const filename = join(directory, file),
@@ -276,6 +314,7 @@ export async function loadBuiltExtension(entries) {
       bunTestBootstrapParses: true,
       isolatedNodeNativeTestBootstrap: true,
       isolatedNodeNativeTestReporter: true,
+      isolatedWikiFigure: true,
     }
   } finally {
     await rm(directory, { recursive: true, force: true })

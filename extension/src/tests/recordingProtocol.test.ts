@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { z } from 'zod'
 
 import { StudyClient } from '../client'
+import { API_VERSION } from '../constants'
 import { PlaybackController } from '../playbackController'
 import { RecordingStore } from '../recordingStore'
 import { readResource } from '../resources'
@@ -157,7 +158,7 @@ test('new server credentials discover and replay a stored recording with no live
     )
     await controller.settle()
     // Assert
-    assert.equal(discovery.apiVersion, '1.64')
+    assert.equal(discovery.apiVersion, API_VERSION)
     assert.equal(discovery.runs.length, 0)
     assert.equal(entry.studyId, studyId)
     assert.equal(recording.status, 'finalized')

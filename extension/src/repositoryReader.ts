@@ -104,6 +104,25 @@ function tellAgentWikiKeyboardOnce(sentence: string): void {
   void showPlainNotice(vscode.window, 'information', sentence)
 }
 
+/**
+ * Names the first article of the first Wiki the library can open; {@link RepositoryReader.open} shows it when neither the caller, the saved progress nor the reader names one.
+ * @param catalog - The library's Wikis in their listed order.
+ * @returns The article's selection, or `undefined` when no Wiki is available or the first available one names no article.
+ * @example firstSelection(await store.list()) // => { bookId: 'book-1', revision: '…', nodeId: 'overview', anchorIndex: 0 }
+ */
+function firstSelection(
+  catalog: RepositoryViewMessage['catalog'],
+): RepositorySelection | undefined {
+  const first = catalog.find((entry) => entry.status === 'available')
+  if (!first?.revision || !first.firstNodeId) return undefined
+  return {
+    bookId: first.bookId,
+    revision: first.revision,
+    nodeId: first.firstNodeId,
+    anchorIndex: 0,
+  }
+}
+
 /** The text editor the editor reported as active, or the Study pane that reported the keyboard, when an agent's cold Wiki entry began ({@link RepositoryReader.noteAgentEntryKeyboardEditor}): the place the keyboard was in, or may have been in, before the Wiki was shown (Cycle 0046 rows 694 and 705). */
 interface AgentEntryKeyboardEditor {
   /** The view column of its group. */
@@ -278,6 +297,13 @@ export class RepositoryReader {
     }
   }
 
+  /** Reads the article an {@link open} without its own input returns to: the learner's saved one, else the one shown last. @example this.rememberedSelection(progress)?.nodeId // => 'checkout' */
+  private rememberedSelection(
+    progress: LearnerProgress | undefined,
+  ): RepositorySelection | undefined {
+    return progress?.repositorySelection ?? this.selection
+  }
+
   /**
    * Opens an exact article; {@link openFromAgent} keeps existing native input while learner navigation activates the Wiki.
    * @param input - The article to open; the learner's saved selection, the current one or the library's first article when omitted.
@@ -341,19 +367,8 @@ export class RepositoryReader {
       this.progress = progress
       this.error = learner.error
       this.changes.fire()
-      const first = catalog.find((entry) => entry.status === 'available')
       const requested =
-        input ??
-        progress?.repositorySelection ??
-        this.selection ??
-        (first?.revision && first.firstNodeId
-          ? {
-              bookId: first.bookId,
-              revision: first.revision,
-              nodeId: first.firstNodeId,
-              anchorIndex: 0,
-            }
-          : undefined)
+        input ?? this.rememberedSelection(progress) ?? firstSelection(catalog)
       const selection = requested && repositorySelectionSchema.parse(requested)
       const book =
         selection && (await store.read(selection.bookId, selection.revision))

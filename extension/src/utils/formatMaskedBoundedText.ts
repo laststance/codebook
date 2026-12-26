@@ -1,4 +1,8 @@
-import { REDACTION_MASK, REPLAY_DEBUG_TRUNCATION_MARKER } from '../constants'
+import {
+  REDACTION_MASK,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_DEBUG_TRUNCATION_MARKER,
+} from '../constants'
 
 import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
@@ -62,4 +66,39 @@ export function formatMaskedBoundedText(
   const masked = maskText(text)
   const suffix = secretSafeTruncationSuffix(maskText)
   return cutMaskedTextSafely(masked, limitChars, suffix, maskText)
+}
+
+/** A rule that hides something in a text: a run's typed secrets and environment values, or its private folders. It gives the whole text back and never cuts it, since the half of a secret looks like none. */
+export type TextRule = (text: string) => string
+
+/**
+ * Makes the last step of a text into a debugger snapshot: the cut to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}, once every rule has seen it whole.
+ * Called by {@link maskedStateOf} and {@link createSnapshotTextMask}.
+ * @param rule - The rule that saw the texts; the sign of a cut must not spell what it hides.
+ * @returns The cut, which leaves a text that fits as it is.
+ * @example createSnapshotTextCut((text) => text)('x'.repeat(5_000)).length // => 4_096
+ */
+export function createSnapshotTextCut(rule: TextRule): TextRule {
+  let suffix: string | undefined
+  return (text) => {
+    if (text.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS) return text
+    suffix ??= secretSafeTruncationSuffix(rule)
+    return cutMaskedTextSafely(
+      text,
+      REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+      suffix,
+      rule,
+    )
+  }
+}
+
+/**
+ * Makes the mask for a snapshot's texts beside its variables (frames, scopes, limitations): the rule first, on the whole text, then the cut.
+ * Called by the capture ({@link captureReplayDebugSnapshot}), a run's history and a script's live view.
+ * @param rule - The run's rule.
+ * @example createSnapshotTextMask((text) => text.replaceAll('s3cret', '[masked]'))('key s3cret') // => 'key [masked]'
+ */
+export function createSnapshotTextMask(rule: TextRule): TextRule {
+  const cut = createSnapshotTextCut(rule)
+  return (text) => cut(rule(text))
 }

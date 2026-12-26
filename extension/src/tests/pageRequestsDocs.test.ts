@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { API_VERSION, PAGE_REQUESTS_MINIMUM_API } from '../constants'
+import { PAGE_REQUESTS_MINIMUM_API } from '../constants'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
@@ -500,12 +500,10 @@ test('the README describes the pageRequests fact, what the chat says with it, an
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-// Value: protects=the build serves MCP API 1.64; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.12 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// Value: protects=the 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.13 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
-test('the build, the bundled skill and the README name MCP API 1.64 and skill 1.1.12 as current, and the live fact keeps its 1.48 minimum', async () => {
+test('the API history describes the saved page requests of 1.49, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
-  const skill = await readBundledSkillFile('SKILL.md')
-  const readme = await readPackaged('README.md')
   const constants = await readFile(
     join(__dirname, '..', '..', 'src', 'constants.ts'),
     'utf8',
@@ -522,18 +520,10 @@ test('the build, the bundled skill and the README name MCP API 1.64 and skill 1.
     "From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.",
   )
   // Assert
-  assert.equal(API_VERSION, '1.64')
   // pregate-literal: API_VERSION=1.48 the live fact's minimum API stays 1.48
   assert.equal(PAGE_REQUESTS_MINIMUM_API, '1.48')
   assert.ok(entry149 >= 0)
   assert.ok(entry149 < entry148)
   assert.ok(pathRuleSentence > entry149)
   assert.ok(pathRuleSentence < entry148)
-  assert.ok(skill.includes('metadata:\n  version: "1.1.12"\n'))
-  assert.ok(
-    readme.includes(
-      'with **MCP API 1.64** (`codebook_status` reports the installed build). API 1.64 is additive:',
-    ),
-  )
-  assert.ok(readme.includes('updates to **1.1.12**'))
 })

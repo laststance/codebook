@@ -6,6 +6,7 @@ import {
   REPLAY_DEBUG_MAX_DEPTH,
   REPLAY_DEBUG_MAX_VARIABLES,
   REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_DEBUG_VALUE_NOT_SHOWN,
   RUST_REPLAY_DEBUG_MAX_VARIABLES,
 } from '../constants'
 import {
@@ -122,18 +123,18 @@ function cutNoteOf({ rows, total }: CutCollection): string {
     : `The first ${rows.length.toLocaleString('en-US')} of ${all} elements were recorded.`
 }
 
-/** What a value reads when its display is longer than a snapshot text may be: none of it, since a part could hold half a secret. */
-const VALUE_NOT_SHOWN = `[value not shown: longer than ${REPLAY_DEBUG_TEXT_LIMIT_CHARS.toLocaleString('en-US')} characters]`
-
 /**
  * Gives a frame name or file name as the snapshot keeps it: private folders hidden and secrets masked on the whole text, then cut to the snapshot's text bound.
- * Called by {@link buildRustStopSnapshot} for every frame name and caller location.
+ * Called by {@link buildRustStopSnapshot} for every frame name and caller location, and by {@link buildBashStopSnapshot} for the paused function.
  * @param text - The debugger's text.
  * @param hideRoots - Hides the window's private folders.
  * @returns The kept text.
  * @example shownText('closest_match', (text) => text) // => 'closest_match'
  */
-function shownText(text: string, hideRoots: (text: string) => string): string {
+export function shownText(
+  text: string,
+  hideRoots: (text: string) => string,
+): string {
   return cutTextToLength(
     redactSecretText(hideRoots(text)),
     REPLAY_DEBUG_TEXT_LIMIT_CHARS,
@@ -339,7 +340,7 @@ class RecordedVariables {
   }
 
   /**
-   * Gives one variable as the snapshot records it, without children yet: its name escaped, its value and type displayed as the facts display them; a value longer than a snapshot text reads {@link VALUE_NOT_SHOWN}, a type longer than one is left out.
+   * Gives one variable as the snapshot records it, without children yet: its name escaped, its value and type displayed as the facts display them; a value longer than a snapshot text reads {@link REPLAY_DEBUG_VALUE_NOT_SHOWN}, a type longer than one is left out.
    * @param variable - The debugger's variable.
    * @param path - Its path from a local of the stopped frame.
    * @param isSiblingSecret - Whether a sibling names it a secret.
@@ -371,7 +372,9 @@ class RecordedVariables {
         REPLAY_DEBUG_TEXT_LIMIT_CHARS,
       ),
       value:
-        value.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS ? value : VALUE_NOT_SHOWN,
+        value.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
+          ? value
+          : REPLAY_DEBUG_VALUE_NOT_SHOWN,
       ...(type !== undefined && type.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
         ? { type }
         : {}),

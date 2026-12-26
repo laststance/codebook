@@ -228,6 +228,132 @@ test('every line keeps its number, also in a private key and in a value that goe
   ])
 })
 
+// Bug: a whole component was hidden because its name ends in "Token" (`ExtensionToken` of laststance/nsx, 200 lines).
+test('the body of a component that memo or forwardRef of React wraps is read line by line', () => {
+  // Arrange
+  const written = [
+    [
+      "import { memo, useState } from 'react'",
+      'const ExtensionToken: React.FC = memo(() => {',
+    ],
+    ["import React from 'react'", 'export const ApiToken = React.memo(() => {'],
+    ['import * as R from "react"', 'const ApiToken = R.memo<Props>(() => {'],
+    [
+      'import React, {',
+      '  forwardRef,',
+      '  memo,',
+      "} from 'react'",
+      'const ApiToken = memo(forwardRef<Input, Props>((props, ref) => {',
+    ],
+  ].map((head) => [
+    ...head,
+    "  const [name, setName] = useState('')",
+    "  const token = 'hunter2'",
+    '  return <p title="x">{name}</p>',
+    head.length > 2 ? '}))' : '})',
+  ])
+
+  // Act
+  const masked = written.map((lines) =>
+    maskSecretSourceValues(lines, 'src/token.tsx'),
+  )
+
+  // Assert
+  assert.deepEqual(
+    masked,
+    written.map((lines) => lines.with(-3, '  const token = [masked]')),
+  )
+})
+
+// Bug: a local `memo` that calls its function gave the password away, and so did a constant that is no component.
+test('what any other call around a function answers stays hidden, also when it is named memo', () => {
+  // Arrange
+  const react = "import { memo } from 'react'"
+  const secret = ["  return 'hunter2'", '})']
+  const written = [
+    // No component's name.
+    [react, 'const password = memo(() => {', ...secret],
+    [react, 'const API_TOKEN = memo(() => {', ...secret],
+    [react, 'config.ApiToken = memo(() => {', ...secret],
+    // Not the memo of React, or not that alone.
+    ['const ApiToken = memo(() => {', ...secret],
+    [
+      "import { memo } from './memo'",
+      'const ApiToken = memo(() => {',
+      ...secret,
+    ],
+    [
+      "import { useMemo as memo } from 'react'",
+      'const ApiToken = memo(() => {',
+      ...secret,
+    ],
+    [`// ${react}`, 'const ApiToken = memo(() => {', ...secret],
+    [
+      react,
+      'const memo = (make) => make()',
+      'const ApiToken = memo(() => {',
+      ...secret,
+    ],
+    [
+      react,
+      'function run({ memo }) {',
+      'const ApiToken = memo(() => {',
+      ...secret,
+      '}',
+    ],
+    [
+      "import React from 'react'",
+      'React.memo = (make) => make()',
+      'const ApiToken = React.memo(() => {',
+      ...secret,
+    ],
+    // A comment between two words changes nothing: a local declaration, and the call of another object.
+    [
+      react,
+      'function run() {',
+      '  function /* local */ memo(make) { return make() }',
+      'const ApiToken = memo(() => {',
+      ...secret,
+      '}',
+    ],
+    [
+      react,
+      'const Row = memo(() => null)',
+      'const ApiToken = tools. /* own */ memo(() => {',
+      ...secret,
+    ],
+    // Other calls, and a value beside the function.
+    [
+      "import { useMemo } from 'react'",
+      'const ApiToken = useMemo(() => {',
+      ...secret,
+    ],
+    [
+      "import { useCallback } from 'react'",
+      'const ApiToken = useCallback(() => {',
+      ...secret,
+    ],
+    [
+      react,
+      'const ApiToken = decode(memo(() => {',
+      "  return 'hunter2'",
+      '}))',
+    ],
+    [react, 'const ApiToken = memo(() => {', '  run()', "}, 'hunter2')"],
+    ['const password = (() => {', "  return 'hunter2'", '})()'],
+  ]
+
+  // Act
+  const shown = written.filter((lines) =>
+    maskSecretSourceValues(lines, 'src/token.tsx')
+      .join('\n')
+      .includes('hunter2'),
+  )
+
+  // Assert
+  assert.deepEqual(shown, [])
+})
+
 // Bug: a file built to be slow (one long line of names, quotes or blanks) stopped the editor's extension host.
 for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
   test(`a megabyte in one line of ${path} is masked at once, whatever it repeats`, () => {
@@ -257,6 +383,7 @@ for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
       `for ${name} in `.repeat(60_000),
       `${name} == `.repeat(100_000),
       `${name} = function () `.repeat(40_000),
+      `import { memo } from 'react'; ${'const ApiToken = memo('.repeat(40_000)}`,
       `${name}.`.repeat(160_000),
       `obj${'.key'.repeat(250_000)} ${name}`,
     ]

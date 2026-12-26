@@ -37,6 +37,7 @@ import {
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { type PlaybackBundle, type PlaybackData } from '../playbackController'
 import { type ReplayInspection } from '../replayDebugger'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import { retainedStudySelectionSchema } from '../retainedStudySchemas'
 import { BrowserViewport } from '../runtimeSupport/browserViewport'
 import {
@@ -221,6 +222,11 @@ export class ReplayOpening {
   constructor(private readonly host: ReplayOpeningHost) {}
 
   private replayDelivery: ViewportDeliveryLog = { receipts: [], omitted: 0 }
+
+  /** The explanations saved while their replay was opening ({@link noteSavedExplanation}): the open can have read the explanation before them, and no replay was selected yet to show them in. */
+  private savedWhileOpening: Parameters<
+    ReplayOpeningHost['takeSavedExplanation']
+  >[] = []
 
   /** The steps of the latest presentation that ran to its end ({@link presentPlayback}), for the playback timing journal (Cycle 0137, C1-E); cleared when the next presentation starts and when {@link takePresentationTiming} hands it out, so a commit without a presentation never reads an older one. */
   private lastPresentationTiming?: {
@@ -1306,6 +1312,7 @@ export class ReplayOpening {
       // The opening marker is set inside the try, so its finally ends it even when the first publish throws.
       this.host.pendingNodeHistory = request
       this.host.pendingNodeHistoryStudyId = studyId
+      this.savedWhileOpening = []
       this.host.loading = true
       this.host.publish()
       await this.host.replayDebuggers.replaceUnavailable()
@@ -1320,6 +1327,7 @@ export class ReplayOpening {
         history,
         learningDecision,
         learningMaterial,
+        figures,
         savedSequence,
         positionError,
         serverReplay,
@@ -1328,11 +1336,7 @@ export class ReplayOpening {
       this.host.nodeHistoryPlaybackController?.dispose()
       this.host.replayDebuggers.current?.invalidate()
       this.host.selectedNodeHistoryRequest++
-      // The reading of another replay is not kept: only the shown replay's is.
-      if (
-        this.host.selectedNodeHistory?.header.studyId !== history.header.studyId
-      )
-        this.host.nodeOutputReadings.clear()
+      this.forgetOtherOutputReadings(history.header.studyId)
       this.host.selectedNodeHistory = history
       this.host.selectedServerReplay = serverReplay
       this.host.selectedExtensionReplay = extensionReplay
@@ -1353,6 +1357,9 @@ export class ReplayOpening {
       this.host.repositoryObservation = undefined
       this.host.selectedNodeHistoryLearningDecision = learningDecision
       this.host.selectedNodeHistoryLearningMaterial = learningMaterial
+      this.host.selectedNodeHistoryFigures = figures
+      for (const saved of this.savedWhileOpening)
+        this.host.takeSavedExplanation(...saved)
       this.host.selectedNodeHistoryPage = 0
       this.host.selectedNodeHistorySequence = undefined
       this.host.nodeSurfacesSequence = undefined
@@ -1429,6 +1436,24 @@ export class ReplayOpening {
         this.host.publish()
       }
     }
+  }
+
+  /**
+   * Remembers an explanation that was saved while its replay is opening, so that the replay does not keep the older one it read; called by {@link StudyWorkspace.nodeHistoryLearningMaterialSaved} for every save of this window.
+   * @param saved - The study id, the saved revision, its profile and its figures.
+   * @example this.replayOpening.noteSavedExplanation(studyId, material, 'node-test', figures)
+   */
+  noteSavedExplanation(
+    ...saved: Parameters<ReplayOpeningHost['takeSavedExplanation']>
+  ): void {
+    if (this.host.pendingNodeHistoryStudyId === saved[0])
+      this.savedWhileOpening.push(saved)
+  }
+
+  /** Forgets where the learner read another replay's output: only the shown replay's reading is kept. Called by {@link openNodeHistory} before it selects the opened history. @example this.forgetOtherOutputReadings(history.header.studyId) */
+  private forgetOtherOutputReadings(studyId: string): void {
+    if (this.host.selectedNodeHistory?.header.studyId !== studyId)
+      this.host.nodeOutputReadings.clear()
   }
 
   /**
@@ -1733,8 +1758,8 @@ export class ReplayOpening {
   }
 
   /**
-   * Reads what opening a history shows besides its journal (the learner's decision, the learning material and the saved reader position) from either profile's store, stopping as soon as a newer request, a newer reader revision or the reader's close supersedes the open; called by {@link readNodeHistoryOpening}, {@link readServerHistoryOpening} and {@link readExtensionHistoryOpening}.
-   * A decision or material that cannot be read is reported and left out, and a position that cannot be read is returned as its error, which the open reports once the replay is selected.
+   * Reads what opening a history shows besides its journal (the learner's decision, the learning material with its figures and the saved reader position) from either profile's store, stopping as soon as a newer request, a newer reader revision or the reader's close supersedes the open; called by {@link readNodeHistoryOpening}, {@link readServerHistoryOpening} and {@link readExtensionHistoryOpening}.
+   * A decision, a material or figures that cannot be read are reported and left out, and a position that cannot be read is returned as its error, which the open reports once the replay is selected.
    * @param store - The store that holds the history.
    * @param studyId - The history's study id.
    * @param request - The open's request token.
@@ -1753,6 +1778,7 @@ export class ReplayOpening {
     | {
         learningDecision?: NodeTestHistoryLearningDecision
         learningMaterial?: NodeLearningMaterialOfHistory
+        figures?: readonly SavedFigure[]
         savedSequence?: number
         positionError?: unknown
       }
@@ -1765,14 +1791,26 @@ export class ReplayOpening {
       revision,
     )
     if (!progress) return undefined
-    const learningMaterial = await store
-      .readLearningMaterial(studyId)
-      .catch((error: unknown) => {
-        this.host.reportTestReplayFailure('history-learning', error)
-        return undefined
-      })
-    if (this.historyOpenSuperseded(request, revision)) return undefined
-    return { ...progress, learningMaterial }
+    const reported = (error: unknown): undefined => {
+      this.host.reportTestReplayFailure('history-learning', error)
+    }
+    for (;;) {
+      const learningMaterial = await store
+        .readLearningMaterial(studyId)
+        .catch(reported)
+      if (this.historyOpenSuperseded(request, revision)) return undefined
+      // Figures belong to an explanation; one that could not be read shows none.
+      if (!learningMaterial) return progress
+      const figures = await store
+        .readFigures(studyId, learningMaterial.revision)
+        .catch((error: unknown) => {
+          reported(error)
+          return []
+        })
+      if (this.historyOpenSuperseded(request, revision)) return undefined
+      // A save that landed between the two reads replaced both, so both are read again.
+      if (figures) return { ...progress, learningMaterial, figures }
+    }
   }
 
   /**

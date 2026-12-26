@@ -5,6 +5,7 @@ import {
   BASH_REPLAY_MAX_ELEMENTS,
   BASH_REPLAY_MAX_VALUE_CHARS,
   BASH_REPLAY_MAX_VARIABLES,
+  BASH_REPLAY_VALUES_TOO_LONG,
   REPLAY_DEBUG_TEXT_LIMIT_CHARS,
 } from '../constants'
 import {
@@ -12,7 +13,7 @@ import {
   replayDebugSnapshotSchema,
 } from '../replayDebugSchemas'
 
-import { callerFrameOf } from './buildRustStopSnapshot'
+import { callerFrameOf, shownText } from './buildRustStopSnapshot'
 import { cutTextToLength } from './cutTextToLength'
 import { recordedPath } from './recordedPath'
 
@@ -23,8 +24,6 @@ const STACK_BELOW_NOT_RECORDED =
   'The stack below these frames was not recorded.'
 const TOO_MANY = 'More variables stood here than Codebook records.'
 
-const VALUES_TOO_LONG =
-  '[not recorded: the values of this stop are too long together]'
 /** `items[1]`: the array and the element's name in it. */
 const ELEMENT_PATH = /^([^[]+)(\[.+)$/
 
@@ -68,7 +67,7 @@ class RecordedBashVariables {
         name: cutTextToLength(name, REPLAY_DEBUG_TEXT_LIMIT_CHARS),
         value: isKept
           ? cutTextToLength(value, REPLAY_DEBUG_TEXT_LIMIT_CHARS)
-          : VALUES_TOO_LONG,
+          : BASH_REPLAY_VALUES_TOO_LONG,
         type,
         children: [],
       })
@@ -211,7 +210,7 @@ export function buildBashStopSnapshot(input: {
     version: 1,
     frames: [
       {
-        name: cutTextToLength(top.name, REPLAY_DEBUG_TEXT_LIMIT_CHARS),
+        name: shownText(top.name, input.hideRoots),
         line: top.line,
         column: 1,
         source: {
