@@ -151,18 +151,17 @@ const endsWithCase = (words: readonly string[], extension: string): boolean =>
 
 /** Finds the parameters of a method in a head: the first brackets behind which only a type, what it throws or the body can follow. Called by {@link methodNameIn}. @returns Their place, or -1. @example parametersIn(['@', 'Get', '(', 'load', '(']) // => 4 */
 const parametersIn = (words: readonly string[]): number =>
-  words.findIndex((word, index) => {
-    const next = words[index + 1]
-    return (
-      word === '(' &&
-      index > 0 &&
-      (next === undefined ||
-        next === ':' ||
-        next === 'throws' ||
-        (next === '-' && words[index + 2] === '>') ||
-        (METHOD_SUFFIX.test(next) && index + 2 === words.length))
-    )
-  })
+  words.findIndex((_, index) => holdsParameters(words, index))
+/** Whether the brackets at a place of a head can hold the parameters of a method. Called by {@link parametersIn}. @example holdsParameters(['load', '(', ':', 'Row'], 1) // => true */
+function holdsParameters(words: readonly string[], index: number): boolean {
+  if (words[index] !== '(' || index === 0) return false
+  const next = words[index + 1]
+  if (next === undefined || next === ':' || next === 'throws') return true
+  return (
+    (next === '-' && words[index + 2] === '>') ||
+    (METHOD_SUFFIX.test(next) && index + 2 === words.length)
+  )
+}
 
 /** Finds the place of what names a method: before its parameters and the list of their types (`load<T>(`). Called by {@link methodNameIn}. @example namePlaceIn(['load', '<', 'T', '>', '('], 4) // => 0 */
 function namePlaceIn(words: readonly string[], parameters: number): number {

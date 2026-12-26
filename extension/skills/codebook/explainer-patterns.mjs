@@ -293,6 +293,9 @@ function checkNumberedCallouts({ code, callouts }, read, report) {
 const isCalledBy = (step, { name }, read) => name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name);
 /** Whether a line lies in a range of lines. Called by {@link meaningAfterExit}. @example isWithin(3, 3, 5) // => true */
 const isWithin = (line, first, last) => line >= first && line <= last;
+/** Whether a cited line is another statement of the function that was left; a line inside the returned expression still belongs to that statement. Called by {@link meaningAfterExit}. @example isElsewhereIn({ path: 'a.ts', line: 9 }, left, read) // => true */
+const isElsewhereIn = ({ path, line }, { path: leftPath, firstLine, exit }, read) =>
+  path === leftPath && !isWithin(line, exit.line, exit.lastLine) && read.sourceOf(path).flow().functionAt(line)?.firstLine === firstLine;
 /**
  * Tells what a later step means for a function that an earlier one has ended.
  * Called by {@link stepBehindExit}.
@@ -301,12 +304,10 @@ const isWithin = (line, first, last) => line >= first && line <= last;
  * @example meaningAfterExit({ path: 'a.ts', line: 9, has: 'close()' }, left, read) // => 'behind'
  */
 function meaningAfterExit(later, left, read) {
-  const { path, line } = later, { exit } = left;
-  // A line inside the returned expression still belongs to that statement.
-  const isInFunction = path === left.path && !isWithin(line, exit.line, exit.lastLine) && read.sourceOf(path).flow().functionAt(line)?.firstLine === left.firstLine;
-  const handler = isInFunction ? exit.handlers.find(({ firstLine, lastLine }) => isWithin(line, firstLine, lastLine)) : undefined;
-  if (isInFunction && !handler) return 'behind';
-  return handler?.goesOn || isCalledBy(later, left, read) ? 'again' : undefined;
+  if (!isElsewhereIn(later, left, read)) return isCalledBy(later, left, read) ? 'again' : undefined;
+  const handler = left.exit.handlers.find(({ firstLine, lastLine }) => isWithin(later.line, firstLine, lastLine));
+  if (!handler) return 'behind';
+  return handler.goesOn || isCalledBy(later, left, read) ? 'again' : undefined;
 }
 /**
  * Finds the later step that goes on in a function which a step has ended. Another path, or a call of the function, also in the returned expression, begins anew.
@@ -411,6 +412,13 @@ const reasoningOf = ({ inferred }) => inferred === undefined ? undefined : eleme
 const markOf = index => element('b', { class: 'xp-mark' }, index + 1);
 /** The number of characters before a line's first word. Called by {@link shownLinesOf}. @example indentOf('  a') // => 2 */
 const indentOf = line => line.length - line.trimStart().length;
+/** Finds where a cited piece stands in a line, whatever white space is between its words; at the start when nothing is cited. Called by {@link cutLine}. @example placeOf('a  b c', 'b c') // => { start: 3, end: 6 } */
+function placeOf(text, piece) {
+  if (piece === undefined) return { start: 0, end: 0 };
+  const words = squeezed(piece).split(' ').map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const found = new RegExp(words.join('\\s+')).exec(text);
+  return found ? { start: found.index, end: found.index + found[0].length } : { start: 0, end: 0 };
+}
 /**
  * Cuts a very long line so that the piece a figure cites of it stays in view.
  * Called by {@link shownLinesOf}.
@@ -420,8 +428,7 @@ const indentOf = line => line.length - line.trimStart().length;
 function cutLine(text, piece) {
   const most = CODE_LIMITS.line, width = most - 2;
   if (text.length <= most) return text;
-  const words = squeezed(piece ?? '').split(' ').map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const found = new RegExp(words.join('\\s+')).exec(text), start = found?.index ?? 0, end = start + (found?.[0].length ?? 0);
+  const { start, end } = placeOf(text, piece);
   if (!start || end < most) return `${text.slice(0, most - 1)}…`;
   // The piece stands in the middle, or as far right as the line's end lets it.
   const from = Math.min(start, Math.max(1, Math.round((start + end - width) / 2)), text.length - width);
