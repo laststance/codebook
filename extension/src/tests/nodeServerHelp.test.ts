@@ -457,7 +457,7 @@ test('the signIn details.phase and details.question sentences stay in the recove
     {
       code: 'REQUEST_NOT_CONFIRMED',
       phrase:
-        'details.question request: the dialog confirming the request (for a run with signIn, the sign-in and the request) was cancelled, closed or not answered; details.question secret: the password box of a run with signIn was dismissed, left empty or not answered.',
+        'details.question request: the dialog confirming the request (for a run with signIn, the sign-in and the request; for a run with several requests, the whole list) was cancelled, closed or not answered; details.question secret: the password box of a run with signIn was dismissed, left empty or not answered.',
     },
   ] as const
   // Act
