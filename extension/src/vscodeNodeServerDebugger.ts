@@ -2236,9 +2236,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     options?: { signIn: boolean; betweenRequests?: boolean },
   ): void {
     this.requestWindowIntendedOpen = open
-    this.requestWindowIsSignIn = open && options?.signIn === true
-    this.requestWindowIsBetweenRequests =
-      open && options?.betweenRequests === true
+    const opened = open ? options : undefined
+    this.requestWindowIsSignIn = opened?.signIn === true
+    this.requestWindowIsBetweenRequests = opened?.betweenRequests === true
     const sessionId = this.bound?.session.id
     if (!sessionId) return
     // The run's intent to send never establishes ownership of a stop the learner asked for: while the learner holds a Pause of the session the window stays closed, and it opens when the last learner pause ends ({@link reopenRequestWindow}). A session that ended or is being released never gets a window again.

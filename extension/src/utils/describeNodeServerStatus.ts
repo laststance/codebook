@@ -54,13 +54,16 @@ export type NodeServerLearningStatus =
 /**
  * Names the request a run with several stands at: the one sent last, whose answer the state speaks of.
  * Called by {@link describeNodeServerState}.
+ * @param state - The run's state; one that ends or has ended stands at no request.
  * @param requests - The run's requests; none for a run with one.
  * @returns ` · request <n> of <m>`, or nothing before the first one was sent.
- * @example describeRequestPlace([{ state: 'ended' }, { state: 'not-sent' }]) // => ' · request 1 of 2'
+ * @example describeRequestPlace('responded', [{ state: 'ended' }, { state: 'not-sent' }]) // => ' · request 1 of 2'
  */
 function describeRequestPlace(
+  state: string,
   requests: readonly { state: string }[] | undefined,
 ): string {
+  if (state === 'stopping' || state === 'stopped') return ''
   const sent = requests?.filter(({ state }) => state !== 'not-sent').length
   return sent ? ` · request ${sent} of ${requests?.length}` : ''
 }
@@ -75,10 +78,11 @@ function describeNodeServerState(input: NodeServerStatusInput): string {
   const block = input.nodeServer
   // A failure, of the run or of its request, outranks the state it left behind.
   if (input.error) return `Failed: ${input.error.code}`
+  const listening = `Listening on :${block?.address?.port ?? ''}`
   const words: Record<string, string> = {
     preparing: 'Server starting',
-    ready: `Listening on :${block?.address?.port ?? ''}`,
-    'request-in-flight': `Listening on :${block?.address?.port ?? ''}`,
+    ready: listening,
+    'request-in-flight': listening,
     paused: `Paused at stop ${block?.pause?.stopNumber ?? ''} of ${block?.stops.length ?? ''}`,
     'learner-paused': 'Paused by you in the debugger',
     unattributed: 'Paused by you in the debugger',
@@ -86,8 +90,7 @@ function describeNodeServerState(input: NodeServerStatusInput): string {
     stopping: 'Stopping',
     stopped: 'Stopped',
   }
-  const isEnding = input.state === 'stopping' || input.state === 'stopped'
-  return `${words[input.state] ?? input.state}${isEnding ? '' : describeRequestPlace(block?.requests)}`
+  return `${words[input.state] ?? input.state}${describeRequestPlace(input.state, block?.requests)}`
 }
 
 /**

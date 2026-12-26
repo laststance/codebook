@@ -263,27 +263,41 @@ function addCarriesIssues(
       message:
         'expected no carries on the first request: no answer comes before it. For a session declare signIn, whose cookie or token goes with every request.',
     })
-  for (const [index, { carries }] of (additionalRequests ?? []).entries()) {
-    const token = carries?.token
-    if (!token) continue
-    const path = ['additionalRequests', index, 'carries', 'token']
-    // The first of them is request 2, so request 1 to its own index + 1 come before it.
-    if (token.request > index + 1)
-      context.addIssue({
-        code: 'custom',
-        path: [...path, 'request'],
-        message: `expected an earlier request, from 1 to ${index + 1}.`,
-      })
-    if (
-      signIn?.token &&
-      tokenHeaderOf(token).header === tokenHeaderOf(signIn.token).header
-    )
-      context.addIssue({
-        code: 'custom',
-        path: [...path, 'header'],
-        message: `expected another header than ${tokenHeaderOf(token).header}, which carries the token of the sign-in.`,
-      })
-  }
+  const signInHeader = signIn?.token && tokenHeaderOf(signIn.token).header
+  for (const [index, { carries }] of (additionalRequests ?? []).entries())
+    if (carries?.token)
+      addTokenIssues(carries.token, index, signInHeader, context)
+}
+
+/**
+ * Adds the issues of one request's token: it comes from no earlier request, or goes in the header of the sign-in's.
+ * Called by {@link addCarriesIssues} for each additional request that carries one.
+ * @param carried - The declared token.
+ * @param index - The request's place in `additionalRequests`.
+ * @param signInHeader - The header of the sign-in's token, when it has one.
+ * @param context - The refinement context that receives the issues.
+ * @example addTokenIssues({ request: 2 }, 0, undefined, context) // adds an issue at ['additionalRequests', 0, 'carries', 'token', 'request']
+ */
+function addTokenIssues(
+  carried: Parameters<typeof tokenHeaderOf>[0] & { request: number },
+  index: number,
+  signInHeader: string | undefined,
+  context: z.RefinementCtx,
+): void {
+  const path = ['additionalRequests', index, 'carries', 'token']
+  // The first of them is request 2, so request 1 to its own index + 1 come before it.
+  if (carried.request > index + 1)
+    context.addIssue({
+      code: 'custom',
+      path: [...path, 'request'],
+      message: `expected an earlier request, from 1 to ${index + 1}.`,
+    })
+  if (tokenHeaderOf(carried).header === signInHeader)
+    context.addIssue({
+      code: 'custom',
+      path: [...path, 'header'],
+      message: `expected another header than ${signInHeader}, which carries the token of the sign-in.`,
+    })
 }
 
 /**
