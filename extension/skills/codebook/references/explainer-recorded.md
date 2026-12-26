@@ -15,6 +15,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | --- | --- |
 | How do some values change from stop to stop, and at which stop do they turn? | `trace-table` |
 | What happens to one value on its way through the code? | `carry` |
+| Which states does a thing go through, and what moves it on? | `state-machine-replay` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
 These are all patterns this version draws in a saved replay.
@@ -80,4 +81,23 @@ One value on its way through several steps, and its form at each. The path may c
     { "stop": 2, "fact": "form.price", "label": "Typed in the form", "note": "Still a text." },
     { "stop": 4, "fact": "parsed.price", "label": "Checked" },
     { "stop": 7, "fact": "cents", "label": "Sent to the database", "note": "Multiplied by 100, so no fraction is stored." }] }
+```
+
+## state-machine-replay
+
+One variable whose value is a state, and what moved it on. Codebook draws each recorded value once as a state, and an arrow for each change from one stop to the next.
+
+- `fact`: the variable that holds the state: a number, a name or a text of at most 40 characters, not an object. Every stop must read one variable: a variable of one function, seen again when the function pauses once more, or one of a block that holds both stops. The same name in another function, block, page or worker is another variable, and the save is refused; take a `trace-table` there.
+- `events`: 2 to 24, each `stop` and `label` (what happened just before this stop, at most 40 characters). Optional `"gap": true` where the stop does not hold it.
+- It needs two states at least and takes eight at most. With one state write a sentence; with many values take a `trace-table`.
+- A stop is one look. Between two stops the thing can pass a state nobody recorded, so never write that it goes “directly” from one to the other.
+
+```json
+{ "id": "upload", "kind": "state-machine-replay", "title": "What state the upload is in",
+  "point": "A failed upload waits before it starts again.",
+  "fact": "upload.status",
+  "events": [
+    { "stop": 2, "label": "file is chosen" },
+    { "stop": 5, "label": "server answers 503" },
+    { "stop": 9, "label": "timer ends" }] }
 ```

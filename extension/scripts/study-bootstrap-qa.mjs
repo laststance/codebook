@@ -13552,6 +13552,114 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who asks what state a thing is in: the drawing lights the recorded state and the arrow that led there, also when the thing comes back to an earlier state, and nothing in a gap; fails_when=an arrow or a state stays lit after the moment left, the way back up is not drawn, a press on a state moves the replay elsewhere than to its first stop, or the drawing widens a narrow summary; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a State Machine Replay lights the state and the arrow of the replay’s moment',
+      async () => {
+        await freshPane('context')
+        const showAt = (sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.stateMachine[sequence],
+            }),
+          )
+        const readMachine = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            const placesOf = (selector, name) =>
+              Array.from(figure.querySelectorAll(selector)).flatMap(
+                (element, index) =>
+                  element.classList.contains(name) ? [index] : [],
+              )
+            return {
+              litStates: placesOf('.figure-state', 'figure-lit'),
+              statesAhead: placesOf('.figure-state', 'figure-ahead'),
+              litArrows: Array.from(
+                figure.querySelectorAll('.figure-machine svg'),
+                (side) => side.querySelectorAll('.figure-lit').length,
+              ),
+              litEvents: placesOf('li', 'figure-lit'),
+              now: figure.querySelector('.figure-now').textContent,
+            }
+          })
+        await showAt(2)
+        const atOpen = await readMachine()
+        await clearSent()
+        await page.locator('.figure-state').nth(2).click()
+        const byState = await nodeRequests()
+        await showAt(3)
+        const inGap = await readMachine()
+        await showAt(5)
+        const backAgain = await readMachine()
+        const words = await page.evaluate(() => {
+          const drawing = document.querySelector('.figure-machine')
+          return {
+            isDrawingHidden: drawing.getAttribute('aria-hidden') === 'true',
+            tabStops: drawing.querySelectorAll('button, [tabindex]').length,
+            changes: Array.from(
+              document.querySelectorAll('.figure-change'),
+              (change) => change.textContent,
+            ),
+          }
+        })
+        const overflows = []
+        for (const width of [300, 480]) {
+          await page.setViewportSize({ width, height: 900 })
+          overflows.push(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+          )
+          await page.locator('#node-learning-figures').screenshot({
+            path: `${options.output}/state-machine-${width}.png`,
+          })
+        }
+        const actual = { atOpen, byState, inGap, backAgain, words, overflows }
+        cases.push({
+          name: 'a State Machine Replay lights the state of the replay’s moment and the arrow that led there, down and back up, and none in a gap; a press on a state goes to its first stop',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              atOpen: {
+                litStates: [1],
+                statesAhead: [2],
+                // The left side holds the ways back up, the right side the ways down.
+                litArrows: [0, 1],
+                litEvents: [1],
+                now: 'At event 2 of 5',
+              },
+              byState: [{ type: 'node-history-event', sequence: 4 }],
+              inGap: {
+                litStates: [],
+                statesAhead: [2],
+                litArrows: [0, 0],
+                litEvents: [],
+                now: 'Not recorded at this moment · after event 3',
+              },
+              backAgain: {
+                litStates: [0],
+                statesAhead: [],
+                litArrows: [1, 0],
+                litEvents: [4],
+                now: 'At event 5 of 5',
+              },
+              words: {
+                isDrawingHidden: true,
+                tabStops: 0,
+                changes: [
+                  "is 'connecting'",
+                  "'connecting' → 'open'",
+                  'Not recorded at this moment',
+                  "is 'closed, because the server went away'",
+                  "'closed, because the server went away' → 'connecting'",
+                ],
+              },
+              overflows: [0, 0],
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -13807,6 +13915,43 @@ const replayFigureViews = Object.fromEntries(
     }).replayFigures,
   ]),
 )
+/** Projects one figure at each of the replay's five events; a stop stands at every event but the third, where nothing is recorded. */
+const viewsAtEachEvent = (figure) =>
+  Object.fromEntries(
+    [1, 2, 3, 4, 5].map((selected) => [
+      selected,
+      projectReplayFigures([figure], {
+        events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
+        selected,
+        shownStop: selected === 3 ? undefined : selected,
+        isPending: false,
+      }).replayFigures,
+    ]),
+  )
+/** Names the moment of an event of that replay. */
+const momentAt = (sequence) => ({
+  stop: sequence,
+  moment: sequence,
+  time: `0.${sequence}0 s`,
+  place: `socket.ts:${sequence}0`,
+  wholePlace: `reconnect · app/lib/socket.ts:${sequence}0`,
+})
+/** A connection that opens, closes and dials again, as {@link NodeHistoryStore.readFigures} gives it; its third look does not hold the state. */
+const stateMachineViews = viewsAtEachEvent({
+  kind: 'state-machine-replay',
+  id: 'connection',
+  title: 'What state the connection is in',
+  point: 'A closed connection dials again.',
+  fact: 'socket.status',
+  states: ["'connecting'", "'open'", "'closed, because the server went away'"],
+  events: [
+    { ...momentAt(1), label: 'dials', state: 0 },
+    { ...momentAt(2), label: 'server answers', state: 1 },
+    { ...momentAt(3), label: 'waits' },
+    { ...momentAt(4), label: 'server stops', state: 2 },
+    { ...momentAt(5), label: 'timer ends', state: 0 },
+  ],
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
 const browserFigureViews = Object.fromEntries(
   [2000, 4000].map((positionMs) => [
@@ -13878,6 +14023,7 @@ try {
       serverReplayViews,
       replayFigures: replayFigureViews,
       browserFigures: browserFigureViews,
+      stateMachine: stateMachineViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

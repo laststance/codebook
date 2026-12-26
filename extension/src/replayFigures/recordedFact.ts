@@ -149,6 +149,27 @@ export function isOtherValue(above: FactReadings, here: FactReadings): boolean {
   return one !== undefined && other !== undefined && one !== other
 }
 
+/** Takes the quotation marks off a text: a test's inspection writes a text without them. Called by {@link isSameValue}. @example withoutQuotes("'open'") // => 'open' */
+const withoutQuotes = (text: string | undefined): string | undefined =>
+  text === undefined ? undefined : (/^(["'`])(.*)\1$/s.exec(text)?.[2] ?? text)
+/**
+ * Says whether two stops hold one value at a path, for values that stand for themselves ({@link shortValueOf}): by the records both stops have, else by their texts without quotation marks.
+ * Called for the states of a State Machine Replay.
+ * @example isSameValue({ variables: "'open'" }, { inspected: 'open' }) // => true
+ * @example isSameValue({ variables: "'1'", inspected: '1' }, { variables: '1', inspected: '1' }) // => false
+ */
+export function isSameValue(one: FactReadings, other: FactReadings): boolean {
+  const shared = (['variables', 'inspected'] as const).filter(
+    (record) => one[record] !== undefined && other[record] !== undefined,
+  )
+  if (shared.length > 0)
+    return shared.every((record) => one[record] === other[record])
+  return (
+    withoutQuotes(one.variables ?? one.inspected) ===
+    withoutQuotes(other.variables ?? other.inspected)
+  )
+}
+
 /** Finds the deepest variable a path does go through, for the names inside it. Called by {@link namesHeldBy}. @example holderOf(stop, 'card.orign.x')?.name // => 'card' */
 function holderOf(
   stop: RecordedStop,

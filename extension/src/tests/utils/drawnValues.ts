@@ -12,6 +12,8 @@ const readStops = (stops: readonly RecordedStopEntry[]) =>
 /** Lists what a figure shows of its values: the text, `·` for a gap, and `*` behind a changed one. */
 function shownValuesOf(figure: SavedFigure): string[] {
   if (figure.kind === 'notice') return [figure.notice]
+  if (figure.kind !== 'carry' && figure.kind !== 'trace-table')
+    throw new Error(`A ${figure.kind} has no values side by side.`)
   const cells =
     figure.kind === 'carry'
       ? figure.steps.map(({ cell }) => cell)

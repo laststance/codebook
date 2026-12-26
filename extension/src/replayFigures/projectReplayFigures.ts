@@ -7,11 +7,21 @@ import {
   type DrawnFigure,
   type SavedFigure,
 } from './resolveExplainer'
+import {
+  viewOfStateMachineReplay,
+  type StateMachineReplayView,
+} from './stateMachineReplay'
 import { viewOfTraceTable, type TraceTableView } from './traceTable'
 
+/** A drawn figure of any kind as the page draws it. */
+type DrawnView = CarryView | StateMachineReplayView | TraceTableView
 /** A figure as the page draws it once; what follows the playhead is its {@link ReplayFigureState}. */
 export type ReplayFigureView =
-  CarryView | TraceTableView | Extract<SavedFigure, { kind: 'notice' }>
+  | (DrawnView & {
+      /** What a press moves the replay to, in the words of the page: `row`. */
+      part: string
+    })
+  | Extract<SavedFigure, { kind: 'notice' }>
 /** What a figure shows of the shared playhead: it has no moment of its own. */
 export type ReplayFigureState = {
   /** The rows or steps of the stop whose values the replay shows now; none in a gap, at another stop and while a moment loads. */
@@ -46,12 +56,14 @@ export type FigureTimeline = {
 function drawnViewOf(
   figure: DrawnFigure,
   positions: FigurePositions,
-): CarryView | TraceTableView {
+): DrawnView {
   switch (figure.kind) {
     case 'trace-table':
       return viewOfTraceTable(figure, positions)
     case 'carry':
       return viewOfCarry(figure, positions)
+    case 'state-machine-replay':
+      return viewOfStateMachineReplay(figure, positions)
   }
 }
 /** Gives a figure, or what stands in its place, its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).title // => 'How long each try waits' */
@@ -59,7 +71,11 @@ function figureViewOf(
   figure: SavedFigure,
   positions: FigurePositions,
 ): ReplayFigureView {
-  if (figure.kind !== 'notice') return drawnViewOf(figure, positions)
+  if (figure.kind !== 'notice')
+    return {
+      ...drawnViewOf(figure, positions),
+      part: PART_NAMES[figure.kind],
+    }
   const { point, title } = figure
   return {
     ...figure,

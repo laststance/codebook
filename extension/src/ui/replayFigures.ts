@@ -18,6 +18,9 @@ export const REPLAY_FIGURE_STYLES = `
 .replay-figure ol{list-style:none;margin:0;padding:0;counter-reset:step}.replay-figure li{position:relative;padding:0 0 10px 32px;counter-increment:step}.replay-figure li::before{content:counter(step);position:absolute;left:0;top:4px;width:22px;height:22px;border:1px solid var(--ink);border-radius:50%;font-size:12px;line-height:20px;text-align:center}.replay-figure li:not(:last-child)::after{content:"";position:absolute;left:11px;top:30px;bottom:0;border-left:1px solid var(--ink)}
 .replay-figure li .figure-press{padding:4px 6px;border-radius:4px}.replay-figure li>:not(.figure-press){margin:4px 6px}.figure-value{padding:6px 10px;border:1px solid var(--line);border-left-width:4px;border-radius:4px;background:var(--ground,var(--page));font-family:var(--vscode-editor-font-family,monospace);font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}.replay-figure .figure-value.figure-gap{border-style:dashed}
 li.figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-lit::before{border-color:var(--vscode-button-background,#0e639c);background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);font-weight:700}
+.figure-machine{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;margin:8px 0}.figure-machine svg{display:block;fill:none;stroke:var(--ink);stroke-width:1.5}.figure-machine svg polygon{fill:var(--ink);stroke:none}.figure-machine g:not(.figure-lit).figure-ahead{opacity:.45}.figure-machine g.figure-lit{stroke:var(--mark);stroke-width:3}.figure-machine g.figure-lit polygon{fill:var(--mark)}
+.figure-state{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;margin:0 0 12px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));cursor:pointer}.figure-state:hover{--ground:var(--vscode-list-hoverBackground,var(--page))}.figure-state span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;line-height:16px;text-align:center;overflow-wrap:anywhere}.figure-state.figure-lit{border:2px solid var(--mark);font-weight:700;--ground:color-mix(in srgb,var(--mark) 20%,var(--page))}
+.figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}
 @media(forced-colors:active){.figure-lit{outline:2px solid Highlight;outline-offset:-2px}}
 `.trim()
 
@@ -52,8 +55,12 @@ export function installReplayFigures(
     parts: Part[]
     /** The element a table that does not fit scrolls in. */
     scroller?: HTMLElement
+    /** What the line under the figure says besides how to move the replay. */
+    note?: string
+    /** Marks what else of the figure stands at the playhead than its parts. */
+    follow?: (state: ReplayFigureState) => void
   }
-  type DrawnFigure = Pick<DrawnBody, 'parts' | 'scroller'> & {
+  type DrawnFigure = Pick<DrawnBody, 'follow' | 'parts' | 'scroller'> & {
     /** What the figure was drawn from. */
     key: string
     element: HTMLElement
@@ -179,7 +186,19 @@ export function installReplayFigures(
     table.setAttribute('aria-labelledby', titleId)
     const body = draw('div', 'figure-scroll', table)
     body.setAttribute('aria-labelledby', titleId)
-    return { body, parts, scroller: body }
+    const hasChange = figure.rows.some(({ cells }) =>
+      cells.some((cell) => cell.isChanged),
+    )
+    return {
+      body,
+      parts,
+      scroller: body,
+      ...(hasChange
+        ? {
+            note: 'Bold: a recorded change since the row above, in the same function.',
+          }
+        : {}),
+    }
   }
   const drawCarry = (
     figure: Extract<ReplayFigureView, { kind: 'carry' }>,
@@ -201,6 +220,132 @@ export function installReplayFigures(
       parts,
     }
   }
+  /** Marks one thing a figure draws as standing at the playhead, or as still ahead of it. */
+  const mark = (
+    element: Element,
+    { isLit, isAhead }: { isLit: boolean; isAhead: boolean },
+  ): void => {
+    element.classList.toggle('figure-lit', isLit)
+    element.classList.toggle('figure-ahead', !isLit && isAhead)
+  }
+  /** Draws one element of a drawing with its attributes. @example drawShape('path', { d: 'M0 0H9' }) */
+  const drawShape = (
+    tag: 'svg' | 'g' | 'path' | 'polygon',
+    attributes: Record<string, number | string>,
+    ...children: Element[]
+  ): SVGElement => {
+    const shape = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [name, value] of Object.entries(attributes))
+      shape.setAttribute(name, String(value))
+    shape.append(...children)
+    return shape
+  }
+  const drawStateMachine = (
+    figure: Extract<ReplayFigureView, { kind: 'state-machine-replay' }>,
+  ): DrawnBody => {
+    const pitch = 48,
+      middle = 18,
+      gutter = 52
+    const parts = figure.events.map((event) => {
+      const press = drawPress(event)
+      return {
+        element: draw(
+          'li',
+          '',
+          press,
+          draw(
+            'div',
+            `figure-change${event.state === undefined ? ' figure-gap' : ''}`,
+            event.change,
+          ),
+        ),
+        press,
+      }
+    })
+    const boxes = figure.states.map((state, place) => {
+      const first = figure.events.findIndex((event) => event.state === place)
+      const box = draw('div', 'figure-state', draw('span', '', state))
+      box.title = `${state} · first recorded at ${figure.events[first]?.when ?? ''}`
+      // For the mouse alone: the list below has the same press for the keyboard.
+      box.addEventListener('click', () => parts[first]?.press.click())
+      return box
+    })
+    // An arrow down runs along the right side of the states, an arrow back up along the left one.
+    const arrows = figure.moves.map(({ from, to, events }) => {
+      const isDown = to > from
+      const reach = Math.min(64, 20 + Math.abs(to - from) * 9)
+      const x = (distance: number): number =>
+        isDown ? distance : gutter - distance
+      const leaves = from * pitch + middle + (isDown ? 5 : -5),
+        arrives = to * pitch + middle + (isDown ? -5 : 5)
+      return {
+        isDown,
+        events,
+        shape: drawShape(
+          'g',
+          {},
+          drawShape('path', {
+            d: `M${x(1)} ${leaves}C${x(reach)} ${leaves} ${x(reach)} ${arrives} ${x(7)} ${arrives}`,
+          }),
+          drawShape('polygon', {
+            points: `${x(1)},${arrives} ${x(9)},${arrives - 5} ${x(9)},${arrives + 5}`,
+          }),
+        ),
+      }
+    })
+    const drawSide = (isDown: boolean): SVGElement =>
+      drawShape(
+        'svg',
+        { width: gutter, height: figure.states.length * pitch - 12 },
+        ...arrows
+          .filter((arrow) => arrow.isDown === isDown)
+          .map(({ shape }) => shape),
+      )
+    const drawing = draw('div', 'figure-machine')
+    drawing.append(drawSide(false), draw('div', '', ...boxes), drawSide(true))
+    // The list under it says every state and every change in words.
+    drawing.setAttribute('aria-hidden', 'true')
+    return {
+      body: draw(
+        'div',
+        '',
+        drawing,
+        draw('ol', '', ...parts.map(({ element }) => element)),
+      ),
+      parts,
+      note: `The states are the recorded values of ${figure.fact}. An arrow leads from one stop to the next; a state between two stops is not recorded.`,
+      follow: ({ current, reached }): void => {
+        boxes.forEach((box, state) =>
+          mark(box, {
+            isLit: current.some(
+              (event) => figure.events[event]?.state === state,
+            ),
+            isAhead:
+              figure.events.findIndex((event) => event.state === state) >=
+              reached,
+          }),
+        )
+        for (const { shape, events } of arrows)
+          mark(shape, {
+            isLit: events.some((event) => current.includes(event)),
+            isAhead: (events[0] ?? 0) >= reached,
+          })
+      },
+    }
+  }
+  const drawBody = (
+    figure: Exclude<ReplayFigureView, { kind: 'notice' }>,
+    titleId: string,
+  ): DrawnBody => {
+    switch (figure.kind) {
+      case 'trace-table':
+        return drawTraceTable(figure, titleId)
+      case 'carry':
+        return drawCarry(figure)
+      case 'state-machine-replay':
+        return drawStateMachine(figure)
+    }
+  }
   // Counts the drawings, so a title that is drawn again beside figures that stay has an id of its own.
   let drawings = 0
   const drawFigure = (figure: ReplayFigureView, key: string): DrawnFigure => {
@@ -216,42 +361,41 @@ export function installReplayFigures(
       element.append(draw('p', 'muted', figure.notice))
       return { key, element, parts: [] }
     }
-    const { body, parts, scroller } =
-      figure.kind === 'trace-table'
-        ? drawTraceTable(figure, title.id)
-        : drawCarry(figure)
+    const {
+      body,
+      parts,
+      note,
+      scroller,
+      follow: followBody,
+    } = drawBody(figure, title.id)
     for (const part of parts) part.element.dataset.figurePart = ''
     const back = drawButton('', 'Back'),
       next = drawButton('', 'Next'),
       now = draw('span', 'figure-now')
-    const part = figure.kind === 'trace-table' ? 'row' : 'step'
-    const hasChange =
-      figure.kind === 'trace-table' &&
-      figure.rows.some(({ cells }) => cells.some((cell) => cell.isChanged))
     element.append(
       draw('p', 'figure-bar', back, next, now),
       body,
       draw(
         'small',
         '',
-        `Values come from the recording. Press a ${part} to move the replay there.${hasChange ? ' Bold: a recorded change since the row above, in the same function.' : ''}`,
+        `Values come from the recording. Press ${/^[aeiou]/.test(figure.part) ? 'an' : 'a'} ${figure.part} to move the replay there.${note === undefined ? '' : ` ${note}`}`,
       ),
     )
-    return { key, element, parts, scroller, bar: { back, next, now } }
+    return {
+      ...{ key, element, parts, scroller },
+      follow: followBody,
+      bar: { back, next, now },
+    }
   }
   /** Marks where the replay's playhead stands in a figure, on what is drawn already, so a move keeps the keyboard's place and the scroll position. */
   const follow = (
-    { parts, bar }: DrawnFigure,
+    { parts, bar, follow: followBody }: DrawnFigure,
     state: ReplayFigureState | undefined,
   ): void => {
     if (!state) return
     parts.forEach(({ element, press }, index) => {
       const isCurrent = state.current.includes(index)
-      element.classList.toggle('figure-lit', isCurrent)
-      element.classList.toggle(
-        'figure-ahead',
-        !isCurrent && index >= state.reached,
-      )
+      mark(element, { isLit: isCurrent, isAhead: index >= state.reached })
       if (isCurrent) press.setAttribute('aria-current', 'step')
       else press.removeAttribute('aria-current')
       const moment = press.dataset[carries]
@@ -261,6 +405,7 @@ export function installReplayFigures(
         state.selected,
       )
     })
+    followBody?.(state)
     if (!bar) return
     aimAt(bar.back, state.previous)
     aimAt(bar.next, state.next)

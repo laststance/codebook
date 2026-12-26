@@ -23,22 +23,22 @@ async function shownRecords(): Promise<Record<string, unknown>[]> {
 test('every kind this version draws in a replay stands in the reference with an example that a save reads', async () => {
   // Act
   const records = await shownRecords()
-  const read = records.map((record) => readExplainerRecord(record, 1))
-  const drawnKinds = readExplainerRecord({ id: 'x', kind: 'none' }, 1)
+  const read = records.map((record) => readExplainerRecord(record, 2))
+  const drawnKinds = readExplainerRecord({ id: 'x', kind: 'none' }, 2)
 
   // Assert
   assert.deepEqual(
     records.map(({ kind }) => kind),
-    ['trace-table', 'carry'],
+    ['trace-table', 'carry', 'state-machine-replay'],
   )
   assert.deepEqual(
     read.map(({ status }) => status),
-    ['known', 'known'],
+    ['known', 'known', 'known'],
   )
   assert.deepEqual(drawnKinds, {
     status: 'wrong',
     problems: [
-      'kind: “none” is no figure of a saved replay; it draws trace-table, carry.',
+      'kind: “none” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay.',
     ],
   })
 })
