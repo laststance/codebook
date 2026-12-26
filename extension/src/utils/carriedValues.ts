@@ -82,21 +82,23 @@ export class CarriedValues {
   }
 
   /**
-   * Says whether a later request may take something from the answer of this one, so nothing its work shows is saved before the answer is known.
+   * Says whether the answer of a request may give a value to mask: in a run that signs in every answer may renew the session, else only one that a later request takes something from.
+   * Called by the node-server run for what waits until that answer is known: the server's output and the saved history.
    * @param requestNumber - The request, from 1.
-   * @returns `true` when a request after it carries cookies (with a sign-in every one does), or its token.
-   * @example values.isNeededLater(1) // => true for a run whose second request carries the cookies
+   * @returns `true` when a request after it carries cookies, or its token.
+   * @example values.mayTeach(1) // => true for a run whose second request carries the cookies
    */
-  isNeededLater(requestNumber: number): boolean {
-    const { signIn } = this.configuration
-    return this.requests
-      .slice(requestNumber)
-      .some(
-        ({ carries }) =>
-          signIn !== undefined ||
-          carries?.cookies === true ||
-          carries?.token?.request === requestNumber,
-      )
+  mayTeach(requestNumber: number): boolean {
+    return (
+      this.configuration.signIn !== undefined ||
+      this.requests
+        .slice(requestNumber)
+        .some(
+          ({ carries }) =>
+            carries?.cookies === true ||
+            carries?.token?.request === requestNumber,
+        )
+    )
   }
 
   /** The property an answer's token stands in, when a request carries one of it. */

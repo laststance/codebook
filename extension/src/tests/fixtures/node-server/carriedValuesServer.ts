@@ -15,6 +15,8 @@ const settings = JSON.parse(readFileSync('fixture-server.json', 'utf8')) as {
 const issued: string[] = []
 /** The session that counts now; every signed-in answer rotates it. */
 let session = ''
+/** The token of the account that was registered last. */
+let accountToken = ''
 
 /** Makes a value and prints it, as an application's own log may do before it answers. */
 function issue(kind: string): string {
@@ -58,6 +60,13 @@ function openCart(response: ServerResponse, redirects = false): void {
   answer(response, 201, { items: 1 }, { 'Set-Cookie': setCookie })
 }
 
+/** Creates an account; its token exists from here on, and only a later sign-in answers it. */
+function register(response: ServerResponse): void {
+  const made = issue('account')
+  accountToken = made // stop: register
+  answer(response, 201, { created: true })
+}
+
 /** Signs a client in: with a session cookie, or with a token in the body. */
 async function signIn(
   request: IncomingMessage,
@@ -78,6 +87,13 @@ async function signIn(
   }
   session = made
   answer(response, 200, { ok: true }, { 'Set-Cookie': setCookie })
+}
+
+/** Gives the client a new session, as an API does after a change of rights. */
+function renewSession(response: ServerResponse): void {
+  const made = issue('session')
+  session = made // stop: renew
+  answer(response, 200, { ok: true }, { 'Set-Cookie': `sid=${made}; Path=/` })
 }
 
 /** Says what the client brought, values included, as a debug route does. */
@@ -102,8 +118,12 @@ createServer((request, response) => {
   if (url === '/cart') openCart(response)
   else if (url === '/cart/form') openCart(response, true)
   else if (url === '/cart/late') setTimeout(() => openCart(response), 400)
+  else if (url === '/register') register(response)
+  else if (url === '/account')
+    answer(response, 200, { data: { accessToken: accountToken } })
   else if (url === '/login') void signIn(request, response, false)
   else if (url === '/token') void signIn(request, response, true)
+  else if (url === '/renew') renewSession(response)
   else if (url === '/who') answerWhoAmI(request, response)
   else answer(response, 404, { error: 'no route' })
 }).listen(settings.port, '127.0.0.1')

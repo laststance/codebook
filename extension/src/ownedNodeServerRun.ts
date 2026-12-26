@@ -371,9 +371,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     ]
     this.carried = new CarriedValues(configuration)
     if (input.history && this.carried.isUsed)
-      this.heldHistory = new HeldServerHistory(input.history, (value) =>
-        maskLearnerSecretData(value, this.localSecrets),
-      )
+      this.heldHistory = new HeldServerHistory(input.history, {
+        text: (text) => this.maskText(text),
+        data: (value) => maskLearnerSecretData(value, this.localSecrets),
+      })
     this.history = this.heldHistory ?? input.history
     this.core = new NodeProcessRun({
       workspace: input.workspace,
@@ -546,9 +547,23 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     this.maskRevision += 1
     const server = this.core.launched
     if (output === 'drop') server?.dropHeldOutput?.()
-    if (this.awaitedAnswers.size > 0) return
-    this.heldHistory?.release()
-    if (output === 'release') server?.releaseHeldOutput?.()
+    else if (this.awaitedAnswers.size === 0) server?.releaseHeldOutput?.()
+    this.releaseHistoryOnceKnown()
+  }
+
+  /**
+   * Writes the waiting history once no answer can teach the run another value to mask: each request that may bring one was answered, failed, or goes out no more.
+   * Why it exists: a stop of the first request may show the token that only the second one's answer gives. Called whenever an answer or a request is over; the end of the run writes it whatever is left.
+   */
+  private releaseHistoryOnceKnown(): void {
+    const mayLearnMore = this.declaredRequests.some((_request, index) => {
+      const exchange = this.exchanges[index]
+      const isAhead = exchange
+        ? exchange.isBeforeDeclaredByte || this.awaitedAnswers.has(exchange)
+        : this.nextDeclaredRequest() !== undefined
+      return isAhead && this.carried.mayTeach(index + 1)
+    })
+    if (!mayLearnMore) this.heldHistory?.release()
   }
 
   /** What becomes of the output held for an answer that never came: a run that signs in drops it, because a session value may be in it; another run shows it, as every run does whose requests carry nothing. */
@@ -789,6 +804,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     // A stop (or the server's exit, which stops the run) during a hold ends the exchange without the answer it waited for.
     for (const exchange of [...this.awaitedAnswers])
       this.endOutputHold(exchange, this.outputWithoutAnswer)
+    // Nothing more is learned: what waited is saved with the values known by now.
+    this.heldHistory?.release()
   }
 
   /**
@@ -1025,8 +1042,6 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           }),
         )
         this.recordSentRequest(exchange)
-        // A stop of this request may show a session, a cookie or a token before the answer says that it is one.
-        if (this.awaitedAnswers.has(exchange)) this.heldHistory?.hold()
       },
       signal: exchange.abort.signal,
       // A sign-in's own answer is no answer of the declared request, so only the latter is followed while it is open.
@@ -1602,11 +1617,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (refusal) throw new StudyError('RUN_NOT_READY', refusal)
     exchange.become('written')
     // With a session every answer may rotate it; without one only an answer that a later request needs gives a value to mask.
-    if (
-      this.input.configuration.signIn ||
-      this.carried.isNeededLater(exchange.number)
-    )
-      this.awaitAnswer(exchange)
+    if (this.carried.mayTeach(exchange.number)) this.awaitAnswer(exchange)
     // A window that opens for the sign-in request is marked as such, so a stop the sign-in causes is told apart from the declared request's.
     this.core.requireDebugger().setRequestWindow(true, {
       signIn: this.signInView.state === 'signing-in',
@@ -1879,6 +1890,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /** The request ended: once no other one is out or left, its window closes and every owned breakpoint is retired. */
   private endRequest(exchange: RequestExchange): Promise<void> {
     exchange.stopLimits()
+    this.releaseHistoryOnceKnown()
     return this.endWindowWhenDone()
   }
 

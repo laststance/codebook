@@ -3447,6 +3447,9 @@ export const NODE_SERVER_HISTORY_MAX_STOPS = NODE_SERVER_REQUEST_CAPTURE_LIMIT
 export const NODE_SERVER_OUTPUT_BUDGET_ENTRIES = 2_000
 /** Output bytes one node-server history keeps before one `output-truncated` entry replaces the rest. */
 export const NODE_SERVER_OUTPUT_BUDGET_BYTES = 2_097_152
+/** How much server output waits in memory while a run may still learn a value to mask ({@link HeldServerHistory}): twice what a history keeps ({@link NODE_SERVER_OUTPUT_BUDGET_BYTES}), because a mask shortens it and the history's own cut is what says that some is missing. */
+export const NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS =
+  2 * NODE_SERVER_OUTPUT_BUDGET_BYTES
 /** Journal bytes kept free of output for the request, sources, stops, terminal entry and `end`. */
 export const NODE_SERVER_STRUCTURAL_HEADROOM_BYTES = 1_048_576
 /** Journal entries kept free of output for the request, sources, stops, terminal entry and `end`. */
