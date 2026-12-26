@@ -59,7 +59,7 @@ Fix every carried defect in next cycle; sole exception: [ship review limit](#del
 
 ## Working loop
 
-Goal and visual target → gap audit → one observable increment → implementation and proof → updated gaps. One active cycle, in authorized phase.
+Goal and visual target → gap audit → one observable increment → implementation and proof → updated gaps. At most two active cycles ([Chain](#delivery)), in authorized phase.
 
 1. **Audit** (Issue = gap ledger).
    - All [acceptance map](PRODUCT_GOAL.md#product-acceptance-map) rows at new cycle, goal/design change or unassessed source change; else verify baseline and changed paths, inspect affected rows, justify carrying rest (docs-only commit may keep product-source baseline, said so).
@@ -86,9 +86,9 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 
 **Chain.**
 
-- One bounded cycle at a time toward complete product; after each merge `/spec` (+ plan reviews scope needs) writes next cycle's Issue.
+- Bounded cycles toward complete product, at most two at once: once a cycle is in its review round or later, `/spec` (+ plan reviews scope needs, `/plan-eng-review` for meaningful code) writes next cycle's Issue and its implementation starts; no third before the first merges.
 - Work on `codex/` branch; keep existing edits; reuse fitting checkout.
-- Per cycle: one **review round** (4 `open-code-review-delegate` (OCR) reviews, all parallel) → its fixes → `/gstack-ship` as PR (native checks: [Native QA](#native-qa)) → `/coderabbit-resolver` on the PR → required CI → separate exact-HEAD gate → merge as own step with `--match-head-commit`.
+- Per cycle: one **review round** (4 `open-code-review-delegate` (OCR) reviews, all parallel) → its fixes → `/gstack-ship` as PR (native checks: [Native QA](#native-qa)) → `/coderabbit-resolver` on the PR → required CI and separate exact-HEAD gate, both started at once on same head → merge as own step with `--match-head-commit`, after both pass.
 - Prefer one cycle per PR. Join cycles in one PR only when their branches already build on each other.
 - PR above 300 files: hosted CodeRabbit reads none of them, and its approval is no review.
   - Round = 4 OCR reviews split by area, started together on joined tree, before first exact-HEAD gate (their findings else cost another gate); they replace `/coderabbit-resolver`.
