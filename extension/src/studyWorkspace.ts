@@ -12878,21 +12878,21 @@ export class StudyWorkspace {
       this.selectedNodeHistoryLearningMaterial,
       history,
     )
+    // The section and the figures stand at the event a move is going to, as the transport does, so a second press of Next is not lost.
+    const standsAt = pendingEvent ?? selected
     const figuresView = projectTestReplayFigures(
       this.selectedNodeHistoryFigures,
       history.entries,
-      selected,
+      standsAt,
       pendingEvent !== undefined,
     )
     return {
       nodeHistoryApplication: this.nodeHistoryApplicationMemo.view,
       nodeHistorySection: projectNodeTestSection({
         history,
-        ...(pendingEvent
-          ? { selected: pendingEvent, pending: true }
-          : selected
-            ? { selected }
-            : {}),
+        ...(standsAt
+          ? { selected: standsAt, pending: pendingEvent !== undefined }
+          : {}),
         selectedStopVerified:
           selectedAsRecorded?.type === 'stop' &&
           nodeStopSourceMatches(selectedAsRecorded),

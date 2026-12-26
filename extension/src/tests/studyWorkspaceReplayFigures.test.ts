@@ -4,6 +4,7 @@ import { before, test } from 'node:test'
 import { StudyError } from '../errors'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
 import { POPUP_SOURCE_TEXT } from './utils/chromeExtensionHistoryFixture'
@@ -12,6 +13,7 @@ import {
   selectExtensionEvent,
   writeExtensionHistoryFor,
 } from './utils/extensionWorkspaceHarness'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
 import { writeServerHistory } from './utils/sealedServerHistory'
 import { serverMaterialCiting } from './utils/serverLearningMaterial'
@@ -56,6 +58,52 @@ const tableOf = (fact: string, stops: readonly number[]) => ({
   columns: [{ label: fact, fact }],
   rows: stops.map((stop) => ({ stop })),
 })
+/** Presses a control of the first figure that aims at `sequence`, and gives what the pane is told while the move is held on its way there; `end` lets another move overtake it. */
+const pressAndHold = async (
+  harness: Harness,
+  studyId: string,
+  sequence: number | undefined,
+) => {
+  assert.ok(sequence !== undefined, 'the figure’s control aims at an event')
+  const held = harness.holdHistoricalDebugPresentation(true)
+  harness.receiveContext({
+    type: 'node-history-event',
+    revision: lastView(harness)!.revision,
+    studyId,
+    sequence,
+  })
+  await held.started
+  await waitUntil(
+    () => lastView(harness)?.nodeHistoryPosition?.pending === true,
+    `the pane is told that the replay goes to ${sequence}`,
+    READER_RESULT_BOUND_MS,
+  )
+  return {
+    state: lastView(harness)?.nodeHistoryFigures?.states[0],
+    end: (): void =>
+      held.reject(
+        new Error('Historical debugger presentation was superseded.'),
+      ),
+  }
+}
+/** Presses a control of the first figure while an earlier move is still held, ends that one as overtaken and waits until the replay stands at `sequence`. */
+const pressOver = async (
+  harness: Harness,
+  studyId: string,
+  sequence: number | undefined,
+  overtaken: { end: () => void },
+): Promise<void> => {
+  assert.ok(sequence !== undefined, 'the figure’s control aims at an event')
+  const requestsBefore = harness.reader['selectedNodeHistoryRequest']
+  const pressed = selectEvent(harness, studyId, sequence)
+  await waitUntil(
+    () => harness.reader['selectedNodeHistoryRequest'] > requestsBefore,
+    'the second press overtakes the first',
+    READER_RESULT_BOUND_MS,
+  )
+  overtaken.end()
+  await pressed
+}
 /** An explanation of a test replay whose one step cites its result. */
 const TEST_CONTENT = {
   question: 'Which theme comes next?',
@@ -180,6 +228,91 @@ test('a figure saved while its server replay is open appears there, and the chat
       tableOf('id', [first!, second!]),
     ])
     assert.equal(atRequest.now, 'Not recorded at this moment · before row 1')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner who presses a figure's Next twice quickly, as they press Next stop twice; fails_when=the figure still counts from the row being left while the replay is on its way, so the second press asks for the same row and is lost; why_new=review of 0.2.196: Next pressed twice at row 1 of 4 ended at row 2, the transport's Next stop at row 3; seam=the harness's held historical debug presentation, rejected as superseded; no_claim=the page's buttons (the Reader DOM check)
+test('Next of a server replay’s figure pressed twice before the first move arrives ends two rows further', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { header, sequences } = await writeServerHistory(
+      repositoryOf(harness),
+      {
+        workspaceKey: workspaceKeyOf(harness),
+        declaredStops: 2,
+        hits: [
+          [0, 1],
+          [1, 1],
+          [0, 2],
+          [1, 2],
+        ],
+      },
+    )
+    const { studyId } = header
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: serverMaterialCiting([
+        { type: 'request', sequence: sequences.request },
+      ]),
+      explainers: [tableOf('id', sequences.stops)],
+    })
+    await openServerReplay(harness, studyId)
+    assert.equal(shownFigure(harness).now, 'At row 1 of 4')
+    const next = () => lastView(harness)?.nodeHistoryFigures?.states[0]?.next
+
+    // Act
+    const first = await pressAndHold(harness, studyId, next())
+    await pressOver(harness, studyId, next(), first)
+
+    // Assert
+    const [row1, row2, row3] = sequences.stops
+    assert.deepEqual(first.state, {
+      current: [],
+      reached: 2,
+      now: 'Loading…',
+      previous: row1,
+      next: row3,
+      selected: row2,
+    })
+    assert.equal(shownFigure(harness).now, 'At row 3 of 4')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner who pressed the wrong row and presses the one they came from at once; fails_when=the row being left counts as the one the replay stands at while the move is on its way, so its press sends nothing; why_new=review of 0.2.196, the test replay's own projection; seam=the harness's held historical debug presentation, rejected as superseded; no_claim=the page's buttons (the Reader DOM check)
+test('a press on a wrong row of a test replay’s figure can be taken back before the replay arrives there', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: TEST_CONTENT,
+      explainers: [tableOf('nextTheme', [2, 4])],
+    })
+    await openServerReplay(harness, studyId)
+
+    // Act
+    const wrong = await pressAndHold(harness, studyId, 4)
+    await pressOver(harness, studyId, 2, wrong)
+
+    // Assert: the row whose press sends nothing is the one the replay goes to, not the one it leaves.
+    assert.deepEqual(wrong.state, {
+      current: [],
+      reached: 2,
+      now: 'Loading…',
+      previous: 2,
+      selected: 4,
+    })
+    assert.equal(shownFigure(harness).now, 'At row 1 of 2')
   } finally {
     await harness.close()
   }

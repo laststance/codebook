@@ -149,7 +149,7 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
       ...projectExtensionFigures(
         input,
-        selectedPosition,
+        sectionPosition,
         pendingEvent !== undefined,
       ),
     },
@@ -160,8 +160,8 @@ export function projectExtensionReplayViews(input: ExtensionReplayViewsInput): {
  * Projects the figures of an Extension replay. A pause lasts until it closes, and the debugger keeps its values over the frames in between, so its row stays lit as long.
  * Called by {@link projectExtensionReplayViews}.
  * @param input - The replay and its saved figures.
- * @param position - The selected event's place in the timeline.
- * @param isPending - Whether the replay is on its way to another event.
+ * @param position - The place in the timeline of the event the replay is going to, else of the selected one, as the transport and the event list read it.
+ * @param isPending - Whether the replay is still on its way to that event.
  * @returns What {@link projectReplayFigures} returns.
  * @example projectExtensionFigures(input, 0, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 2'
  */

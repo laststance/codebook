@@ -121,7 +121,11 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
         ...input.sectionContext(learning),
       }),
       ...(learning ? { nodeHistoryLearningSummary: learning } : {}),
-      ...projectServerFigures(input, selectedEvent, pendingEvent !== undefined),
+      ...projectServerFigures(
+        input,
+        pendingEvent ?? selectedEvent,
+        pendingEvent !== undefined,
+      ),
     },
   }
 }
@@ -129,8 +133,8 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
 /**
  * Projects the figures of a server, script, Rust, Swift or Bash replay; called by {@link projectServerReplayViews}.
  * @param input - The replay and its saved figures.
- * @param selected - The selected event.
- * @param isPending - Whether the replay is on its way to another event.
+ * @param selected - The event the replay is going to, else the selected one, as the transport and the event list read it.
+ * @param isPending - Whether the replay is still on its way to that event.
  * @returns What {@link projectReplayFigures} returns.
  * @example projectServerFigures(input, stop, false).nodeHistoryFigures?.states[0]?.now // => 'At row 1 of 3'
  */
