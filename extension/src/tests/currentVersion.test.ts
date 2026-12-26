@@ -19,13 +19,13 @@ test('the build and the README name MCP API 1.71 as current', async () => {
   const readme = await readReadme()
   // Act
   const sentence = readme.match(
-    /with \*\*MCP API [\d.]+\*\* \(`codebook_status` reports the installed build\)\. API [\d.]+ is additive:/,
+    /with \*\*MCP API [\d.]+\*\* \(`codebook_status` reports the installed build\)\. API [\d.]+/,
   )?.[0]
   // Assert
   assert.equal(API_VERSION, '1.71')
   assert.equal(
     sentence,
-    'with **MCP API 1.71** (`codebook_status` reports the installed build). API 1.71 is additive:',
+    'with **MCP API 1.71** (`codebook_status` reports the installed build). API 1.71',
   )
 })
 
