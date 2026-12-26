@@ -304,6 +304,53 @@ test('a save citing the sequences of the lean events list is accepted', async ()
   }
 })
 
+// Protects from: a chat that copies a stop as `citableEvents` lists it, index included, and has its first save of a test's explanation refused (seen in VS Code, 2026-12-26).
+test('a save that names the declared stop beside a cited stop is accepted, and an older Codebook can read what is saved', async () => {
+  // Arrange
+  const { harness, header, studyId } = await serviceWithLargeStopHistory()
+  try {
+    // Act
+    const saved = await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: {
+        question: 'Why did the selected theme become dark?',
+        title: 'Theme update',
+        summary: 'The captured stop shows the dark value.',
+        participants: [
+          { id: 'test', label: 'Test' },
+          { id: 'theme', label: 'Theme' },
+        ],
+        steps: [
+          {
+            id: 'step-1',
+            from: 'test',
+            to: 'theme',
+            label: 'Step',
+            explanation: 'Observed at this event.',
+            evidence: 'observed',
+            reference: {
+              type: 'stop',
+              sequence: 2,
+              sourceHash: header.configuration.source.hash,
+              declaredStopIndex: 0,
+            },
+          },
+        ],
+      },
+    })
+
+    // Assert: the saved form has no field for the index, so it is left out.
+    assert.deepEqual(saved.content.steps[0]?.reference, {
+      type: 'stop',
+      sequence: 2,
+      sourceHash: header.configuration.source.hash,
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
 // Protects from: a chat that reads a test's whole output to learn the sequences its explanation has to cite.
 test("a test history's own page names its stop and its result with what a step cites, without facts or output text", async () => {
   // Arrange

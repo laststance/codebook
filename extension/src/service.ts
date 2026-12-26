@@ -399,6 +399,7 @@ import { waitForNextRunState } from './utils/waitForNextRunState'
 import { waitWithin } from './utils/waitWithin'
 import { withApiOutputTail } from './utils/withApiOutputTail'
 import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
+import { withoutStopIndexes } from './utils/withoutStopIndexes'
 import { withRunStartRefusalDetails } from './utils/withRunStartRefusalDetails'
 import { withSetupDeadlineSideEffects } from './utils/withSetupDeadlineSideEffects'
 
@@ -4352,7 +4353,9 @@ export class StudyService {
             extensionStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              chromeExtensionLearningMaterialContentSchema.parse(content),
+              chromeExtensionLearningMaterialContentSchema.parse(
+                withoutStopIndexes(content),
+              ),
               explainers,
             ),
         )
@@ -4390,7 +4393,9 @@ export class StudyService {
         store.saveLearningMaterial(
           studyId,
           expectedRevision,
-          nodeTestLearningMaterialContentSchema.parse(content),
+          nodeTestLearningMaterialContentSchema.parse(
+            withoutStopIndexes(content),
+          ),
           explainers,
         ),
       )
