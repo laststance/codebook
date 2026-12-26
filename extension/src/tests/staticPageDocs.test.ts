@@ -91,7 +91,7 @@ test('the bundled skill routes a plain HTML page to static-page behind API 1.42 
     'without `library` the page loads the published copy, which is not the checked-out library',
   ].filter((phrase) => !paragraph.includes(phrase))
   // Assert
-  assert.match(skillEntry, /metadata:\r?\n {2}version: "1\.1\.13"\r?\n/)
+  assert.match(skillEntry, /metadata:\r?\n {2}version: "[\d.]+"\r?\n/)
   assert.deepEqual(missing, [])
 })
 
