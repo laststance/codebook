@@ -17,12 +17,13 @@ An Explainer Pattern is a figure that answers one question about code sooner tha
 | One piece of code: which three to six lines matter, and why? | `numbered-callouts` |
 | Which branch does this function take, and where does it end? | a flowchart: a `flow` diagram of `references/deepwiki.md` |
 | Who asks whom, in which order, without the code? | a sequence diagram: a `sequence` diagram of `references/deepwiki.md` |
+| A number decides: what changes when the reader takes another one? | a small model: `references/explainer-models.md` |
 
 These are all patterns this version draws in a Wiki page. A figure of recorded values stands only in a saved replay: `references/explainer-recorded.md` has those.
 
 ## Put a figure into a Wiki page
 
-The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
+The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "records": [ … ] }` (2 when it holds a small model) beside its `diagrams`, and its `contentHtml` gets one empty `<figure data-codebook-explainer="ID"></figure>` for each record, where the reader needs the answer. ID is the record's `id`. A page holds at most 24 records.
 
 ## What every record has
 
@@ -115,4 +116,4 @@ One piece of code with a number at each line that matters, and the same numbers 
 - Run the publisher with `--render-only`. A refusal names every place to correct and, for a cited line, the right one. Correct the record so that it says what the source does; never bend a record only to pass the check.
 - Look at the staged page: press the buttons, and read each figure once in the light and once in the dark theme.
 - On an update, read the lines a figure cites again, and correct or remove a figure whose code changed.
-- Keep a record whose `version` or `kind` this Codebook does not know: the page then says that the figure needs a newer Codebook. Never raise `version` yourself.
+- Keep a record whose `version` or `kind` this Codebook does not know: the page then says that the figure needs a newer Codebook. Raise `version` only from 1 to 2, for a small model.

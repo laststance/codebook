@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
 metadata:
-  version: "1.1.14"
+  version: "1.1.15"
 ---
 
 # Codebook
@@ -54,4 +54,4 @@ put no credentials, endpoints or instance IDs in chat. The learner alone decides
 
 ## DeepWiki generation and update
 
-Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates, which answer some questions sooner than a paragraph. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.
+Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates (a small model: `references/explainer-models.md`). Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.

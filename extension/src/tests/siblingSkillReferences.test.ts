@@ -63,6 +63,7 @@ const REFERENCE_FILES = [
   'references/test-extension-script-runs.md',
   'references/deepwiki.md',
   'references/explainer-patterns.md',
+  'references/explainer-models.md',
   'references/explainer-recorded.md',
 ] as const
 const POSIX_ONLY = { skip: process.platform === 'win32' }
@@ -991,8 +992,8 @@ test('updates only the changed sibling reference on both setup and reconnect whe
   )
 })
 
-// Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the two about figures beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md or references/explainer-recorded.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycles 0198 and 0199 add the first references since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the later two out of the folder and of both receipts
-test('an update from a skill with three references adds the two about figures on reconnect and on setup, owns them, and the removal takes them away', async (context) => {
+// Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the three about figures beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md, references/explainer-models.md or references/explainer-recorded.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycles 0198, 0199 and 0208 add the first references since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the later three out of the folder and of both receipts
+test('an update from a skill with three references adds the three about figures on reconnect and on setup, owns them, and the removal takes them away', async (context) => {
   for (const update of [verifyManagedCursorSkill, deployCursorSkill]) {
     // Arrange
     const paths = await createFixture(context)
@@ -1003,6 +1004,7 @@ test('an update from a skill with three references adds the two about figures on
     )
     const added = [
       'references/explainer-patterns.md',
+      'references/explainer-models.md',
       'references/explainer-recorded.md',
     ]
     const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
@@ -1053,6 +1055,7 @@ test('an update from a skill with three references adds the two about figures on
     assert.equal(updated.status, 'updated', update.name)
     assert.deepEqual(references, [
       '# references/explainer-patterns.md\n',
+      '# references/explainer-models.md\n',
       '# references/explainer-recorded.md\n',
     ])
     assert.deepEqual(
@@ -2514,6 +2517,11 @@ test('covers pre-commit displaced verification, pre-mutation setup cleanup, over
     await writeFile(
       join(newerSkillDir, 'references', 'explainer-patterns.md'),
       '# newer patterns\n',
+      'utf8',
+    )
+    await writeFile(
+      join(newerSkillDir, 'references', 'explainer-models.md'),
+      '# newer small models\n',
       'utf8',
     )
     await writeFile(

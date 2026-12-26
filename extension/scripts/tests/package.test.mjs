@@ -161,6 +161,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     'test-extension-script-runs.md',
     'deepwiki.md',
     'explainer-patterns.md',
+    'explainer-models.md',
     'explainer-recorded.md',
   ])
     assert.deepEqual(
@@ -192,6 +193,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/explainer-patterns.mjs'),
     await readFile(
       join(repository, 'extension/skills/codebook/explainer-patterns.mjs'),
+    ),
+  )
+  assert.deepEqual(
+    original.get('extension/skills/codebook/explainer-models.mjs'),
+    await readFile(
+      join(repository, 'extension/skills/codebook/explainer-models.mjs'),
     ),
   )
   assert.deepEqual(

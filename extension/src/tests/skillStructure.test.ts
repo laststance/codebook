@@ -110,6 +110,7 @@ test('the references SKILL.md names are exactly the files of its references fold
   assert.deepEqual(named, [
     'browser-and-server-runs.md',
     'deepwiki.md',
+    'explainer-models.md',
     'explainer-patterns.md',
     'explainer-recorded.md',
     'test-extension-script-runs.md',
@@ -117,6 +118,7 @@ test('the references SKILL.md names are exactly the files of its references fold
   assert.deepEqual(files, [
     'browser-and-server-runs.md',
     'deepwiki.md',
+    'explainer-models.md',
     'explainer-patterns.md',
     'explainer-recorded.md',
     'test-extension-script-runs.md',
@@ -140,6 +142,7 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
     'SKILL.md',
     'references/browser-and-server-runs.md',
     'references/deepwiki.md',
+    'references/explainer-models.md',
     'references/explainer-patterns.md',
     'references/explainer-recorded.md',
     'references/test-extension-script-runs.md',
@@ -229,6 +232,7 @@ test('each reference of the bundled skill opens by sending the chat to SKILL.md 
     'references/test-extension-script-runs.md',
     'references/deepwiki.md',
     'references/explainer-patterns.md',
+    'references/explainer-models.md',
     'references/explainer-recorded.md',
   ]
 
@@ -275,6 +279,14 @@ test('each reference of the bundled skill opens by sending the chat to SKILL.md 
       ],
     },
     {
+      file: 'references/explainer-models.md',
+      opening: [
+        '# Codebook: small models',
+        '',
+        "Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.",
+      ],
+    },
+    {
       file: 'references/explainer-recorded.md',
       opening: [
         '# Codebook: figures of a saved replay',
@@ -309,7 +321,7 @@ test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send
   )
   assert.equal(
     pointer,
-    "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates, which answer some questions sooner than a paragraph. Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.",
+    "Read `references/deepwiki.md` in Codebook's skill folder, whole, before any Wiki step. Before you write or refresh a page, read `references/explainer-patterns.md` whole too: figures the reader operates (a small model: `references/explainer-models.md`). Runtime/debug MCP, an application launch and a saved learning session are not prerequisites.",
   )
 })
 
@@ -350,6 +362,7 @@ test('no reference of the bundled skill holds a setup marker', async () => {
     'references/test-extension-script-runs.md',
     'references/deepwiki.md',
     'references/explainer-patterns.md',
+    'references/explainer-models.md',
     'references/explainer-recorded.md',
   ]
 
@@ -369,6 +382,7 @@ test('no reference of the bundled skill holds a setup marker', async () => {
     { file: 'references/test-extension-script-runs.md', holdsMarker: false },
     { file: 'references/deepwiki.md', holdsMarker: false },
     { file: 'references/explainer-patterns.md', holdsMarker: false },
+    { file: 'references/explainer-models.md', holdsMarker: false },
     { file: 'references/explainer-recorded.md', holdsMarker: false },
   ])
 })
@@ -405,6 +419,7 @@ test('a skill copy the setup writes names the installed Wiki publisher and deplo
   assert.deepEqual(deployedReferences, [
     'browser-and-server-runs.md',
     'deepwiki.md',
+    'explainer-models.md',
     'explainer-patterns.md',
     'explainer-recorded.md',
     'test-extension-script-runs.md',
@@ -412,6 +427,7 @@ test('a skill copy the setup writes names the installed Wiki publisher and deplo
   assert.deepEqual(byteComparisons, [
     { name: 'browser-and-server-runs.md', matchesPackaged: true },
     { name: 'deepwiki.md', matchesPackaged: true },
+    { name: 'explainer-models.md', matchesPackaged: true },
     { name: 'explainer-patterns.md', matchesPackaged: true },
     { name: 'explainer-recorded.md', matchesPackaged: true },
     { name: 'test-extension-script-runs.md', matchesPackaged: true },

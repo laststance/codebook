@@ -6,6 +6,7 @@ export const PUBLISHER_PARTS = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
   'skills/codebook/explainer-patterns.mjs',
+  'skills/codebook/explainer-models.mjs',
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',
 ] as const

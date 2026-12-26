@@ -34,11 +34,13 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/references/test-extension-script-runs.md',
   'skills/codebook/references/deepwiki.md',
   'skills/codebook/references/explainer-patterns.md',
+  'skills/codebook/references/explainer-models.md',
   'skills/codebook/references/explainer-recorded.md',
   'skills/codebook/publish-wiki.mjs',
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
   'skills/codebook/explainer-patterns.mjs',
+  'skills/codebook/explainer-models.mjs',
   'skills/codebook/reader-shell.html',
   'THIRD_PARTY_NOTICES.md',
 ]

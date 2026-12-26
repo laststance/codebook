@@ -135,10 +135,13 @@ function explainerSourcesOf(explainers: unknown): string[] {
   if (typeof explainers !== 'object' || explainers === null) return []
   const records = 'records' in explainers ? explainers.records : undefined
   if (!Array.isArray(records)) return []
-  // A record holds its cited lines in lists of items, or as one object for a piece of code.
-  return records.flatMap((record: unknown) =>
-    isKnownFigure(record) ? pathsOf(Object.values(record).flat()) : [],
-  )
+  return records.flatMap((record: unknown) => {
+    if (!isKnownFigure(record)) return []
+    // A small model cites in its `sources` alone: the names in its other fields are the author's, and one may be `path`.
+    if ('sources' in record) return pathsOf(record.sources)
+    // Any other record holds its cited lines in lists of items, or as one object for a piece of code.
+    return pathsOf(Object.values(record).flat())
+  })
 }
 
 /**
