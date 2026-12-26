@@ -4517,9 +4517,9 @@ export const STATUS_WORD_LIMIT_CHARS = 40
  */
 export const RESOURCE_JSON_PAGE_BYTES = 6_656
 /** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link readStopDetail}). */
+export const STOP_ANSWER_MINIMUM_API = '1.63'
 /** The first API whose browser run goes on without what it declared and did not get; named by the help ({@link operationsHelp}). */
 export const UNMET_DECLARATION_MINIMUM_API = '1.68'
-export const STOP_ANSWER_MINIMUM_API = '1.63'
 /** What the help of every test runner says about a test's own timeout; {@link testStopNotesOf} gives the `timeoutNote` it names. */
 export const NODE_TEST_OWN_TIMEOUT_HELP =
   "While Codebook runs a test, the timeout its file gives it is off, so a pause never ends it and a test that hangs ends at the run's limit or by codebook_stop. A stop of such a test carries timeoutNote: tell the learner, and never read a pass as fast enough. It says instead that pauses count when Codebook could not switch the timeout off, with the reason in node-test.own-timeouts-count-pauses among the run's events: tell the learner before you continue, and again beside a result that is a timeout."
