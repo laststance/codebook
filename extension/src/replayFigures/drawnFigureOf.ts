@@ -1,5 +1,6 @@
 import { tellCarry } from './carry'
 import type { MaskText } from './figureViews'
+import { tellFlowDots } from './flowDots'
 import { tellOperationStateChain } from './operationStateChain'
 import { tellPlaceYourBets } from './placeYourBets'
 import type { SavedFigure } from './resolveExplainer'
@@ -24,6 +25,8 @@ function linesOf(figure: SavedFigure, maskText: MaskText): string[] {
       return tellScenarioSwitch(figure, maskText)
     case 'operation-state-chain':
       return tellOperationStateChain(figure, maskText)
+    case 'flow-dots':
+      return tellFlowDots(figure)
   }
 }
 /**

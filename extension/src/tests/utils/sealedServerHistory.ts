@@ -13,6 +13,8 @@ export type SealedServerHistoryOptions = {
   declaredStops?: number
   /** The stop hits to record, in order; each is `[declaredStopIndex, hit]`. Defaults to one hit of stop 1. */
   hits?: Array<[number, number]>
+  /** The inspected values of each hit, in the order of `hits`; one without its own holds `id` 7. */
+  facts?: Parameters<typeof serverStopCapture>[0]['facts'][]
   /** The output lines recorded before the response. */
   output?: string[]
   /** The recorded response; `null` ends the run with no answer. */
@@ -76,7 +78,7 @@ export async function writeServerHistory(
   sequences.request = ++sequence
   await writer.appendRequestSent({ elapsedMs: ++elapsedMs, attempt: 1 })
   sequence++
-  for (const [declaredStopIndex, hit] of hits) {
+  for (const [place, [declaredStopIndex, hit]] of hits.entries()) {
     // The first hit of a source writes its source entry first.
     if (!sequences.stops.length) sequence++
     await writer.appendStop(
@@ -85,6 +87,7 @@ export async function writeServerHistory(
         hit,
         line: 2 + declaredStopIndex,
         elapsedMs: (elapsedMs += 10),
+        facts: options.facts?.[place],
       }),
     )
     sequences.stops.push(++sequence)

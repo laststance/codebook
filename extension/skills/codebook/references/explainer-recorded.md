@@ -19,6 +19,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | What do most people expect here, and what did the run do instead? | `place-your-bets` |
 | The same code ran under two conditions: where do the ways part? | `scenario-switch` |
 | What does a list or an object hold after each of a few calls? | `operation-state-chain` |
+| How much goes which way: hits and misses, sent and dropped? | `flow-dots` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
 These are all patterns this version draws in a saved replay.
@@ -162,4 +163,22 @@ One thing and what each of three to six calls does to it, from top to bottom: st
     { "stop": 4, "operation": "add('tea')" },
     { "stop": 6, "operation": "add('tea')", "note": "Still one entry." },
     { "stop": 9, "operation": "remove('tea')" }] }
+```
+
+## flow-dots
+
+How much goes which way, as dots on a line for each way. The dots are in proportion to counts the code itself kept, read at one stop. Never count stops, requests or lines yourself: without recorded counts there is no such figure.
+
+- `stop`: the one stop that holds every count, best after the last of what they count.
+- `unit`: what is counted, in the plural, at most 24 characters.
+- `ways`: 2 to 6, each `from` and `to` (the parts, at most 24 characters each), `fact` (a whole number of 0 or more) and optional `label` (at most 40 characters). Each way has a count of its own.
+- Codebook chooses how many of the unit one dot stands for, the same for all lines, and says it.
+
+```json
+{ "id": "queue", "kind": "flow-dots", "title": "What becomes of the messages",
+  "point": "One message in five is sent a second time.",
+  "stop": 14, "unit": "messages",
+  "ways": [
+    { "from": "queue", "to": "worker", "fact": "counts.taken" },
+    { "from": "worker", "to": "queue", "label": "failed, so it waits again", "fact": "counts.returned" }] }
 ```

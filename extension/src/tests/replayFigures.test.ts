@@ -214,7 +214,7 @@ test('one refusal names every wrong place of every record and what each stop hol
       '- “retries” title: is empty.',
       '- “retries” point: is missing.',
       '- “retries” steps: has 0 items; at least 2 are needed.',
-      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain.',
+      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay, place-your-bets, scenario-switch, operation-state-chain, flow-dots.',
       '- explainers[1].id: “retries” is the id of two figures.',
     ].join('\n'),
   )
