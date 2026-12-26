@@ -6,6 +6,7 @@ import { drawnFigureOf } from '../replayFigures/drawnFigureOf'
 import {
   recordedStopEntry,
   stopsAtMarks,
+  textOfFunction,
   type WrittenScope,
   type WrittenVariable,
 } from './utils/recordedStopEntry'
@@ -257,14 +258,17 @@ test('a member both stops read by itself is compared although the object was not
     value: '{message: "", …}',
     unavailable: 'Historical variable count limit reached.',
   }
+  const sourceText = textOfFunction('Form')
   const submitted = (sequence: number, functionName: string) => [
     recordedStopEntry(sequence, {
       functionName,
+      sourceText,
       values: { 'state.message': '""', 'state.tries': '1' },
       scopes: [['Local: Form', { state: { ...cut, members: {} } }]],
     }),
     recordedStopEntry(sequence + 2, {
       functionName,
+      sourceText,
       line: 12,
       values: { 'state.message': '"Missing Fields."', 'state.tries': '1' },
       scopes: [

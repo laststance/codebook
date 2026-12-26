@@ -17,6 +17,7 @@ import {
   citableEventsOf,
   debuggerStateOf,
   recordedStopEntry,
+  textOfFunction,
   type RecordedStopEntry,
   type WrittenVariable,
 } from './utils/recordedStopEntry'
@@ -29,9 +30,17 @@ import {
 
 /** Three stops of one function: the first knows no `delay` yet, the third inspected `tries` and holds `delay` as a variable. */
 const POLL_STOPS = [
-  recordedStopEntry(3, { values: { tries: '1' } }),
-  recordedStopEntry(5, { line: 12, values: { tries: '2', delay: '200' } }),
+  recordedStopEntry(3, {
+    sourceText: textOfFunction('poll'),
+    values: { tries: '1' },
+  }),
+  recordedStopEntry(5, {
+    sourceText: textOfFunction('poll'),
+    line: 12,
+    values: { tries: '2', delay: '200' },
+  }),
   recordedStopEntry(8, {
+    sourceText: textOfFunction('poll'),
     line: 12,
     values: { tries: '3', delay: '400' },
     scopes: [['Local: poll', { url: { value: "'/feed'", type: 'string' } }]],
@@ -769,6 +778,7 @@ test('no change is marked between two functions without a name, nor between two 
   ) =>
     recordedStopEntry(sequence, {
       ...{ functionName, path, line },
+      sourceText: textOfFunction('main'),
       values: { x: String(sequence) },
     })
   const stops = [

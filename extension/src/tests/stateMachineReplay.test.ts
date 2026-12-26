@@ -451,7 +451,6 @@ test('a stop with another state between two events is asked for, and one that sh
   const loop = (sequence: number, status: string, functionName = 'poll') =>
     recordedStopEntry(sequence, {
       functionName,
-      line: sequence,
       scopes: [['Local', { status }]],
     })
   const stops = [

@@ -133,6 +133,14 @@ export function recordedStopEntry(
   }
 }
 
+/** Gives the text of a file that is one function from line 1 to 40, for a test whose stops stand on several lines of it: only the text proves that they do. @example textOfFunction('poll').split('\n').length // => 40 */
+export const textOfFunction = (name: string): string =>
+  [
+    `function ${name}() {`,
+    ...Array.from({ length: 38 }, () => '  step()'),
+    '}',
+  ].join('\n')
+
 /**
  * Builds the stops of one function whose text a test writes out: each stands where its mark stands, `/*1*\/` before the statement.
  * Used by the figure tests that ask whether two stops see one variable.

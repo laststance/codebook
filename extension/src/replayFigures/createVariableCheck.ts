@@ -5,13 +5,14 @@ import {
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
 } from '../constants'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
-import type { TokenizedSource } from '../utils/functionBodiesOf'
+import { functionBodiesOf } from '../utils/functionBodiesOf'
 import { lineStartsOf } from '../utils/maskedSource'
 import { rootsOf, type FrameVariable } from '../utils/snapshotPaths'
 import { sourceTokensOf } from '../utils/sourceTokens'
 import { textRegionsOf } from '../utils/textRegionsOf'
 
 import { isBoundAroundBoth } from './isBoundAroundBoth'
+import { isInOneFunction, type ReadSource } from './isInOneFunction'
 import type { RecordedStop } from './recordedStops'
 
 /** Where the variable a path begins with is bound at a stop. */
@@ -131,8 +132,8 @@ const isApart = (one: Home | undefined, other: Home | undefined): boolean =>
   other.kind !== 'untold' &&
   (one.kind !== other.kind || one.scope !== other.scope)
 
-/** Cuts a source into its tokens without its comments, which blanks replace, so that each place stays where it is and a name follows the word that declares it. Called by {@link createVariableCheck}. @example tokenizedCodeOf('let /* wide *\/ size', 'src/a.ts').tokens.kinds // => ['word', 'word'] */
-function tokenizedCodeOf(source: string, path: string): TokenizedSource {
+/** Cuts a source into its tokens without its comments, which blanks replace, so that each place stays where it is and a name follows the word that declares it, and reads what its braces open. Called by {@link createVariableCheck}. @example readCodeOf('let /* wide *\/ size', 'src/a.ts').tokens.kinds // => ['word', 'word'] */
+function readCodeOf(source: string, path: string): ReadSource {
   const regions = textRegionsOf(source, path)
   const pieces: string[] = []
   let copiedUpTo = 0
@@ -149,8 +150,17 @@ function tokenizedCodeOf(source: string, path: string): TokenizedSource {
     text,
     regions.filter(({ kind }) => kind !== 'comment'),
   )
-  return { text, tokens, lineStarts: lineStartsOf(text) }
+  const code = { text, tokens, lineStarts: lineStartsOf(text) }
+  return { ...code, braces: functionBodiesOf(code, path) }
 }
+
+/** Says whether two stops stand in the body of one function: LLDB names a function with what it stands in, and every other debugger gives two functions of one name the same name and scopes, so there the text decides. Called by {@link createVariableCheck}. @example isOneBody(source, stops[0], stops[1]) // => false for two nested functions `poll` */
+const isOneBody = (
+  source: ReadSource,
+  above: RecordedStop,
+  here: RecordedStop,
+): boolean =>
+  LLDB_SOURCE.test(here.path) || isInOneFunction(source, [above, here])
 
 /** Says whether a path begins at two stops with one variable. */
 export type VariableCheck = (
@@ -170,39 +180,42 @@ export type VariableCheck = (
  * isOneVariable(stops[0], stops[1], 'i') // => false for the `i` of two loops
  */
 export function createVariableCheck(): VariableCheck {
-  const sources = new Map<string, TokenizedSource>()
-  const sourceOf = (text: string, path: string): TokenizedSource => {
-    const source = sources.get(text) ?? tokenizedCodeOf(text, path)
+  const sources = new Map<string, ReadSource>()
+  /** Gives the text both stops ran in; none where it was not recorded, or is another one. */
+  const sourceOfBoth = (
+    above: RecordedStop,
+    here: RecordedStop,
+  ): ReadSource | undefined => {
+    const text = here.sourceText
+    if (text === undefined || above.sourceText !== text) return undefined
+    const source = sources.get(text) ?? readCodeOf(text, here.path)
     sources.set(text, source)
     return source
   }
   const isBoundInText = (
-    above: RecordedStop,
-    here: RecordedStop,
+    source: ReadSource,
+    [above, here]: readonly [RecordedStop, RecordedStop],
     path: string,
     isSameScope: boolean,
-  ): boolean => {
-    const text = here.sourceText
-    if (text === undefined || above.sourceText !== text) return false
-    const name =
-      rootsOf(here.snapshot, path)[0]?.variable.name ??
-      path.replace(/[.[].*$/s, '')
-    return isBoundAroundBoth(
-      sourceOf(text, here.path),
+  ): boolean =>
+    isBoundAroundBoth(
+      source,
       [above, here],
-      name,
+      rootsOf(here.snapshot, path)[0]?.variable.name ??
+        path.replace(/[.[].*$/s, ''),
       // What LLDB lists twice carries its lines, so one name in both lists is no hidden one.
       { isSameScope, isJavaScript: !LLDB_SOURCE.test(here.path) },
     )
-  }
   return (above, here, path) => {
     if (!isOneFunction(above, here)) return false
     const homes = [homeOf(above, path), homeOf(here, path)] as const
     if (isApart(...homes)) return false
     if (isOnePlace(above, here)) return true
-    if (homes.includes(undefined)) return false
+    const source = sourceOfBoth(above, here)
+    if (homes.includes(undefined) || !source) return false
+    if (!isOneBody(source, above, here)) return false
     if (homes.every((home) => home?.kind === 'function')) return true
     const isSameScope = homes.every((home) => home?.kind === 'block')
-    return isBoundInText(above, here, path, isSameScope)
+    return isBoundInText(source, [above, here], path, isSameScope)
   }
 }
