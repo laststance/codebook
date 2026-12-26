@@ -42,6 +42,12 @@ const CLAUSE_KINDS: Readonly<Record<string, Clause['kind']>> = {
   ensure: 'finally',
   else: 'else',
 }
+/** The words with which a jump leaves a loop or a `switch`, and the heads of the two. */
+const LEAVING_JUMP = /^(?:break|continue|goto)$/
+const JUMP_TARGETS: Readonly<Record<string, RegExp>> = {
+  break: /^(?:for|foreach|while|repeat|switch)$/,
+  continue: /^(?:for|foreach|while|repeat)$/,
+}
 /** The words of a loop's head. */
 const LOOP_WORD = /^(?:for|foreach|while|until|loop|repeat|do)$/
 /** A line of Python or Ruby that begins a loop, or in Ruby a block that a method may run many times. */
@@ -178,6 +184,38 @@ function standsByItself(
   return canEndStatement && !HEAD_WORD.test(tokenTextOf(text, tokens, head))
 }
 
+/** Whether a `break`, `continue` or `goto` leads out of a block. One without a label ends the loop or the `switch` around it, and stays where that stands in the block. Called by {@link endOfBlock}. @param open - The token of the block's brace. @example leavesBlock(sourceOf('{ while (a) { break } }'), 6, 0, 'src/a.ts') // => false */
+function leavesBlock(
+  source: TokenizedSource,
+  jump: number,
+  open: number,
+  path: string,
+): boolean {
+  const { text, tokens } = source
+  const wordOf = (index: number): string => tokenTextOf(text, tokens, index)
+  const targets = JUMP_TARGETS[wordOf(jump)]
+  // Behind the word of a plain jump the statement, its block or its line ends.
+  const isPlain =
+    /^[;}]$/.test(wordOf(jump + 1)) ||
+    lineOfToken(source, jump + 1) > lineOfToken(source, jump)
+  if (!targets || !isPlain) return true
+  for (
+    let holder = tokens.parents[jump]!;
+    holder !== open && holder !== -1;
+    holder = tokens.parents[holder]!
+  ) {
+    const isTarget =
+      wordOf(holder) === '{' &&
+      (headOf(source, holder, path).some((index) =>
+        targets.test(wordOf(index)),
+      ) ||
+        // `do { … } while (…)`; the `do` of Swift is no loop.
+        wordOf(tokens.pairs[holder]! + 1) === 'while')
+    if (isTarget) return false
+  }
+  return true
+}
+
 /** Tells of the block of a clause whether a word in it can lead out of it, and whether it ends its function on every path. Where what holds a `return` is not plain, it does not. Called by {@link clausesBehind}. @param open - The token of the block's brace. @example endOfBlock(sourceOf('{ report(); return 1 }'), 0, 'src/a.ts') // => { jumps: false, leaves: true } */
 function endOfBlock(
   source: TokenizedSource,
@@ -190,7 +228,12 @@ function endOfBlock(
     (_unused, offset) => open + 1 + offset,
   )
   const wordOf = (index: number): string => tokenTextOf(text, tokens, index)
-  const jumps = inside.some((index) => JUMP_WORD.test(wordOf(index)))
+  const holdsJump = inside.some((index) => JUMP_WORD.test(wordOf(index)))
+  const jumps = inside.some(
+    (index) =>
+      LEAVING_JUMP.test(wordOf(index)) &&
+      leavesBlock(source, index, open, path),
+  )
   // Behind the end of an element (`</p>`) words of a page can look like code.
   const holdsWords = inside.some(
     (index) =>
@@ -202,7 +245,7 @@ function endOfBlock(
     tokens.parents[index] === open &&
     /^(?:return|throw)$/.test(wordOf(index)) &&
     standsByItself(source, index, path)
-  return { jumps, leaves: !jumps && !holdsWords && inside.some(isExit) }
+  return { jumps, leaves: !holdsJump && !holdsWords && inside.some(isExit) }
 }
 
 /** Lists the clauses that follow a closing brace (`} catch (error) { … } finally { … }`). Called by {@link handlersInBraces}. */
@@ -278,6 +321,17 @@ export function handlersInBraces(
 /** The number of blanks a line begins with. Called by {@link handlersByIndentation} and {@link clausesAt}. @example indentOf('  a') // => 2 */
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
+/** Whether a jump on a line of a clause leads out of it, as {@link leavesBlock} tells it elsewhere. Called by {@link endOfLines}. @example leavesLines(['while a:', '    break'], 1) // => false */
+function leavesLines(inside: readonly string[], at: number): boolean {
+  let indent = indentOf(inside[at]!)
+  for (let line = at - 1; line >= 0; line--) {
+    if (indentOf(inside[line]!) >= indent) continue
+    indent = indentOf(inside[line]!)
+    if (LOOP_LINE.test(inside[line]!.trimStart())) return false
+  }
+  return true
+}
+
 /** Tells the same of a clause that is read by its indentation, as {@link endOfBlock} does elsewhere. Called by {@link clausesAt}. @example endOfLines(['except Stop:', '    return 1'], { firstLine: 1, lastLine: 2 }, 'src/a.py') // => { jumps: false, leaves: true } */
 function endOfLines(
   lines: readonly string[],
@@ -288,7 +342,10 @@ function endOfLines(
     .slice(firstLine, lastLine)
     .filter((line) => !/^\s*(?:#|$)/.test(line))
   const indent = indentOf(inside[0] ?? '')
-  const jumps = inside.some((line) => JUMP_LINE.test(line))
+  const holdsJump = inside.some((line) => JUMP_LINE.test(line))
+  const jumps = inside.some(
+    (line, at) => JUMP_LINE.test(line) && leavesLines(inside, at),
+  )
   // Ruby has texts, conditions behind a statement and blocks that no indentation tells.
   const isPlain =
     /\.py$/i.test(path) && !inside.some((line) => line.endsWith('\\'))
@@ -296,7 +353,7 @@ function endOfLines(
     jumps,
     leaves:
       isPlain &&
-      !jumps &&
+      !holdsJump &&
       inside.some(
         (line) => indentOf(line) === indent && LEAVING_LINE.test(line),
       ),

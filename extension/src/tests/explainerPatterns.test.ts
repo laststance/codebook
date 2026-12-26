@@ -1203,6 +1203,45 @@ test('a tour may go from a return to an arrow function without braces that the f
   ])
 })
 
+// Value: protects=the reader of a tour that takes a guard's return and then the ordinary one, the most common mistake of a chat; fails_when=an arrow function inside the cited statement lets the statement pass as the arrow's own line, or the arrow function cited by itself is refused; why_new=Codex check of 0.2.196 (sourceFlowOf.ts:357); seam=the lines of an invented function
+test('a tour does not go from a guard to the ordinary return, also when that return holds an arrow function', async () => {
+  // Arrange
+  const body = [
+    '  if (isBad) return []',
+    '  const ids = rows.map((row) => row.id)',
+    '  return rows.filter((row) => ids.has(row))',
+    '  log(rows.some((row: Row): boolean => row.isOld))',
+    '  const steps = [',
+    '    async (row) => save(row)',
+    '  ]',
+  ]
+  const guard = { line: 6, has: 'return []' }
+  const thenCite = (line: number, has: string) =>
+    tourOf(body, [guard, { line, has }])
+
+  // Act
+  const refused = [
+    await thenCite(8, 'return rows.filter((row) => ids.has(row))'),
+    await thenCite(8, 'rows.filter('),
+    await thenCite(7, 'const ids = rows.map((row) => row.id)'),
+  ]
+  const drawn = [
+    await thenCite(8, 'ids.has(row)'),
+    await thenCite(8, '(row) => ids.has(row)'),
+    await thenCite(9, '(row: Row): boolean => row.isOld'),
+    await thenCite(11, 'async (row) => save(row)'),
+  ]
+
+  // Assert
+  assert.deepEqual(refused.map(refusedPlaceOf), [
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+  ])
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
 // Value: protects=the reader of a tour through two files that each have a function of one name; fails_when=the call of the other file's own function counts as a call of the one that was left, so a line behind its return is drawn; why_new=hosted review of 0.2.196 (explainer-patterns.mjs:293); seam=the lines of two invented files
 test('a call of another file’s own function does not enter the function of the same name again', async () => {
   // Arrange
@@ -1223,10 +1262,28 @@ test('a call of another file’s own function does not enter the function of the
       own.with(0, 'const finish = (row) => {'),
       'finish(row)',
     ),
+    // Many projects end no statement with a semicolon.
+    await tourThroughNamesake(
+      'src/close.ts',
+      ['export type Done = Promise<void>', ...own],
+      'finish(row)',
+    ),
+    await tourThroughNamesake(
+      'src/close.ts',
+      [
+        'export const size = most',
+        'function finish(row) {',
+        '}',
+        ...own.slice(3),
+      ],
+      'finish(row)',
+    ),
   ]
 
   // Assert
   assert.deepEqual(outcomes.map(refusedPlaceOf), [
+    'steps[2] after steps[0]',
+    'steps[2] after steps[0]',
     'steps[2] after steps[0]',
     'steps[2] after steps[0]',
   ])
@@ -1297,6 +1354,11 @@ test('a call by name enters a function again wherever the other file can mean it
         '}',
         ...close,
       ],
+      'finish(row)',
+    ),
+    await tourThroughNamesake(
+      'src/close.ts',
+      ['const kind = typeof', 'function finish(row) {', '}', ...close],
       'finish(row)',
     ),
     // The constant can hold what another file gives.

@@ -710,6 +710,62 @@ test('a finally that jumps lets the function go on behind a return, and one that
   assert.deepEqual(closing, [false, false, false])
 })
 
+// Value: protects=the reader of a tour that goes on behind a `finally` whose own loop or switch only ends itself; fails_when=a `break` of a loop inside the `finally` counts as a way out of it, or a labelled one does not; why_new=Codex check of 0.2.196 (tryHandlersOf.ts:192); seam=none (the real tokens)
+test('a break stays in a finally that holds its loop or switch, and a labelled one can leave it', () => {
+  // Arrange
+  const isOpenBehind = (path: string, lines: string[], line: number) =>
+    sourceFlowOf(lines, path)
+      .exitIn({ line, has: 'return 1' })
+      ?.handlers.some(({ lastLine }) => lastLine === Infinity)
+  const typescript = (closing: string) =>
+    isOpenBehind(
+      'src/work.ts',
+      [
+        'function work(rows) {',
+        '  try {',
+        '    return 1',
+        '  } finally {',
+        `    ${closing}`,
+        '  }',
+        '  log(rows)',
+        '}',
+      ],
+      3,
+    )
+  const python = (...closing: string[]) =>
+    isOpenBehind(
+      'src/work.py',
+      [
+        'def work(rows):',
+        '    try:',
+        '        return 1',
+        '    finally:',
+        ...closing.map((line) => `        ${line}`),
+        '    log(rows)',
+      ],
+      3,
+    )
+
+  // Act
+  const staying = [
+    typescript('for (const row of rows) { if (row) break }'),
+    typescript('do { if (rows) continue } while (rows)'),
+    typescript('switch (rows) { case 1: break }'),
+    python('for row in rows:', '    if row:', '        break'),
+  ]
+  const leaving = [
+    typescript('for (const row of rows) { break outer }'),
+    typescript('switch (rows) { case 1: continue }'),
+    typescript('if (rows) { break }'),
+    python('if rows:', '    break'),
+    python('for row in rows:', '    log(row)', 'else:', '    break'),
+  ]
+
+  // Assert
+  assert.deepEqual(staying, [false, false, false, false])
+  assert.deepEqual(leaving, [true, true, true, true, true])
+})
+
 // Value: protects=the author of a true tour behind a `rescue` of Ruby, whose texts, conditions and blocks no indentation tells; fails_when=a line of a text that begins with `return` counts as the end of the method; why_new=Codex check of the fixes for the hosted review of 0.2.196 (tryHandlersOf.ts:277); seam=none (the real lines)
 test('a rescue of Ruby is never read as leaving its method', () => {
   // Arrange
@@ -878,4 +934,71 @@ test('an inner function of Python with its parameters over several lines is no p
 
   // Assert
   assert.deepEqual([functions[4], functions[5]], ['-', '1 outer'])
+})
+
+// Value: protects=the reader of a tour through a script or a Ruby file: only a call enters a function again; fails_when=`echo work`, `:work`, `work: 1` or `alias work rest` counts as a call of `work`, or a command behind `&&`, `$(` or an assignment does not; why_new=Codex check of 0.2.196 (sourceFlowOf.ts:365); seam=none (the real lines)
+test('a word is a call without brackets only where its language runs it', () => {
+  // Arrange
+  const callsIn = (path: string, lines: string[]): string[] =>
+    lines.filter((line) =>
+      sourceFlowOf([line], path).isCallIn({ line: 1, has: 'work' }, 'work'),
+    )
+  const shellCalls = [
+    'work "$next"',
+    'cd x && work',
+    'load || work 1',
+    'if ! work; then',
+    'then work',
+    'size=$(work 1)',
+    'size=`work`',
+    'SIZE=1 KIND="a b" work',
+    'start) work ;;',
+  ]
+  const shellMentions = [
+    'echo work',
+    'export work=1',
+    'work=1',
+    'work-all',
+    'log "${kind}" work',
+    'size=$((work + 1))',
+    'log ${work}',
+  ]
+  const rubyCalls = [
+    'work',
+    'work 1',
+    'work(1) if ready?',
+    'total = work',
+    'ready? ? work : rest',
+    'log(size: work)',
+    'def rest = work',
+    'rows.each { |row| work row }',
+  ]
+  const rubyMentions = [
+    'def work',
+    'def self.work(size)',
+    'def rest(size, work)',
+    'alias work rest',
+    'alias rest work',
+    'send(:work)',
+    'log(work: 1)',
+    'work = 1',
+    '@work',
+    'rows.each { |row, work| row }',
+  ]
+
+  // Act
+  const found = [
+    callsIn('bin/work.sh', [...shellCalls, ...shellMentions]),
+    callsIn('lib/work.rb', [...rubyCalls, ...rubyMentions]),
+  ]
+  const continued = ['load && \\', 'echo \\'].map((before) =>
+    sourceFlowOf([before, '  work'], 'bin/work.sh').isCallIn(
+      { line: 2, has: 'work' },
+      'work',
+    ),
+  )
+
+  // Assert
+  assert.deepEqual(found, [shellCalls, rubyCalls])
+  assert.deepEqual(continued, [true, false])
 })

@@ -23,16 +23,23 @@ function isModule(source: TokenizedSource, path: string): boolean {
   )
 }
 
-/** Whether a statement begins with a token: the file begins there, or a `;`, a `}` or the text of an import on a line before ends the last one. Called by {@link bindsItsNameInFile}. @example beginsStatement(sourceOf('run(function a() {})'), 2) // => false */
+/** The words that need something behind them, so no statement ends with one. */
+const OPERATOR_WORD =
+  /^(?:typeof|void|new|delete|await|yield|return|throw|in|of|instanceof|extends|default|else|do|case|as|satisfies)$/
+
+/** Whether a statement begins with a token at the file's own level: the word `export` always does, another one at the file's begin, behind a `;` or a `}`, and on a new line whose one before ends with no operator. Called by {@link bindsItsNameInFile}. @example beginsStatement(sourceOf('const a =\n  function b() {}'), 3) // => false */
 function beginsStatement(source: TokenizedSource, index: number): boolean {
   const { text, tokens } = source
   const before = tokenBefore(source, index)
   const word = tokenTextOf(text, tokens, before)
-  return (
-    /^[;}]?$/.test(word) ||
-    (/^["'].+["']$/.test(word) &&
-      lineOfToken(source, before) < lineOfToken(source, index))
-  )
+  if (tokenTextOf(text, tokens, index) === 'export' || /^[;}]?$/.test(word))
+    return true
+  const isOperator =
+    tokens.kinds[before] === 'sign' ||
+    tokens.kinds[before] === 'comma' ||
+    /^[^\w\s$()[\]]$/.test(word) ||
+    OPERATOR_WORD.test(word)
+  return !isOperator && lineOfToken(source, before) < lineOfToken(source, index)
 }
 
 /** Whether nothing but a function is given to a constant (`= (row) => {`, `= async row => {`): `= old ?? …` or a second constant can hold what another file gives. Called by {@link bindsItsNameInFile}. @example isGivenFunction(sourceOf('const a = isOld ? b : (row) => {}'), 1) // => false */

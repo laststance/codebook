@@ -7,6 +7,7 @@ import {
   type SourceFunction,
   type TokenizedSource,
 } from './functionBodiesOf'
+import { isBareCall } from './isBareCall'
 import { lineStartsOf } from './maskedSource'
 import { tokenFrom } from './sourcePlaces'
 import { sourceTokensOf, tokenTextOf } from './sourceTokens'
@@ -39,7 +40,7 @@ export type SourceFlow = {
   isOwnCallIn: (cited: CitedLines, name: string) => boolean
   /** Whether a call by a bare name can mean only a function of this very file, never one of another. */
   isOnlyItsOwn: (name: string) => boolean
-  /** Whether the cited piece holds or stands in an arrow function without braces, which runs when it is called and not where it is written. */
+  /** Whether the cited piece begins in an arrow function without braces, or with it: that runs when it is called and not where it is written. */
   isInPlainArrow: (cited: CitedLines) => boolean
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
@@ -269,16 +270,18 @@ export function sourceFlowOf(
         CONDITION_WORDS.has(wordAt(index)) &&
         (index < exit || TRAILING_CONDITION_PATH.test(path)),
     )
-  /** The place behind the piece an author named of a line: the piece says which part of the line runs. */
-  const pieceEndOf = ({ line, has }: CitedLines): number => {
+  /** The place of the piece an author named of a line: the piece says which part of the line runs. */
+  const pieceOf = ({
+    line,
+    has,
+  }: CitedLines): { start: number; end: number } => {
     const piece = has.trim().split(/\s+/).map(escapeRegExp).join('\\s+')
     // The last place the piece stands at: where it could mean both parts, it means the return.
     const last = Array.from(
       lines[line - 1]!.matchAll(new RegExp(`(?=(${piece}))`, 'g')),
     ).at(-1)
-    return (
-      source.lineStarts[line - 1]! + (last ? last.index + last[1]!.length : 0)
-    )
+    const start = source.lineStarts[line - 1]! + (last?.index ?? 0)
+    return { start, end: start + (last?.[1]?.length ?? 0) }
   }
   /** Whether a token of the cited lines ends the function the first of them runs in, on the part of the line the author named. */
   const isExitOf = (
@@ -306,7 +309,7 @@ export function sourceFlowOf(
   }
   const exitIn = (cited: CitedLines): SourceExit | undefined => {
     const cites = tokensOn(cited.line, cited.endLine)
-    const named = { first: cites[0], pieceEnd: pieceEndOf(cited) }
+    const named = { first: cites[0], pieceEnd: pieceOf(cited).end }
     const exit = cites.find((index) => isExitOf(cited, named, index))
     return exit === undefined
       ? undefined
@@ -350,22 +353,45 @@ export function sourceFlowOf(
     }
     return false
   }
-  const isInPlainArrow = (cited: CitedLines): boolean => {
-    if (!JAVASCRIPT_PATH.test(path)) return false
-    const onLine = tokensOn(cited.line)
-    const pieceEnd = pieceEndOf(cited)
+  /** Whether an arrow function without braces begins with a token: `(row) => …`, `row => …`, `async (row) => …`. */
+  const beginsPlainArrow = (token: number): boolean => {
+    const first = wordAt(token) === 'async' ? token + 1 : token
+    const behind = Math.max(first, tokens.pairs[first] ?? -1) + 1
+    // The type it returns can stand between: `(row): boolean => …`.
+    const hasType = wordAt(first) === '(' && wordAt(behind) === ':'
     return (
-      onLine.some(
-        (index) => tokens.starts[index]! < pieceEnd && isPlainArrow(index),
-      ) || isBehindPlainArrow(onLine[0] ?? -1)
+      isPlainArrow(behind) ||
+      (hasType &&
+        tokensOn(lineOf(token)).some(
+          (index) => index > behind && isPlainArrow(index),
+        ))
     )
   }
+  const isInPlainArrow = (cited: CitedLines): boolean => {
+    if (!JAVASCRIPT_PATH.test(path)) return false
+    const { start } = pieceOf(cited)
+    // The token the piece begins in, or the next one.
+    const before = tokenFrom(tokens.starts, start + 1) - 1
+    const first = (tokens.ends[before] ?? 0) > start ? before : before + 1
+    return beginsPlainArrow(first) || isBehindPlainArrow(first)
+  }
 
+  /** Whether a name is called where it stands, in a language that needs no brackets for that. */
+  const isBareCallAt = (index: number): boolean => {
+    const end = tokens.ends[index]!
+    let line = lineOf(index)
+    let before = text.slice(source.lineStarts[line - 1], tokens.starts[index])
+    // A line that ends with a backslash goes on in the next one.
+    for (; lines[line - 2]?.endsWith('\\'); line--)
+      before = `${lines[line - 2]!.slice(0, -1)} ${before}`
+    const behind = text.slice(end, source.lineStarts[lineOf(index)])
+    return isBareCall(before, behind, INDENTED_PATH.test(path))
+  }
   /** Whether a token calls a function of a name. */
   const isCallOf = (index: number, name: string): boolean => {
     // Where a function is declared, the brackets behind its name hold its parameters.
     if (wordAt(index) !== name || nameTokens.has(index)) return false
-    if (BARE_CALL_PATH.test(path)) return true
+    if (BARE_CALL_PATH.test(path)) return isBareCallAt(index)
     const before = besideOf(index, -1)
     const after = besideOf(index, 1)
     CALL_WITH_TYPES.lastIndex = tokens.ends[index]!
@@ -434,7 +460,7 @@ export function sourceFlowOf(
     const [exit, another] = onLine.filter((index) => isExit(index))
     if (word === undefined || exit === undefined || another !== undefined)
       return undefined
-    if (exit < word || tokens.starts[exit]! >= pieceEndOf(cited))
+    if (exit < word || tokens.starts[exit]! >= pieceOf(cited).end)
       return undefined
     // The condition ends before the return, its brace, colon and `else`.
     const condition = text
