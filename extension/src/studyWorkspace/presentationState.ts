@@ -446,6 +446,21 @@ export class PresentationReceipts {
     return checking
   }
 
+  /**
+   * Tells whether the panes still stand as the last arrangement confirmed them, by its receipt alone: no tab, no group and no pane moved since.
+   * Called by {@link confirmPresentationNoop} while the keyboard is in another editor part, where the layout cannot be measured.
+   * @example this.isArrangedAsConfirmed() // => false once the learner closed a tab
+   */
+  private isArrangedAsConfirmed(): boolean {
+    const receipt = this.host.layoutReceipt
+    return (
+      receipt !== undefined &&
+      this.host.presentationState().layoutConfirmed &&
+      this.host.sameEditorGroups(receipt.groups, vscode.window.tabGroups.all) &&
+      this.host.sameStudyPanePositions(receipt.panes)
+    )
+  }
+
   /** Rechecks actual native geometry before a same-mode no-op, retaining the revision only when no repair is needed; a repair keeps the request's `requester`. @example await this.confirmPresentationNoop(input, 'learner') */
   confirmPresentationNoop(
     input: PresentationIntent,
@@ -464,18 +479,8 @@ export class PresentationReceipts {
         const layout = await this.host.readPassivePresentationLayout()
         this.host.assertLifetime(lifetime)
         transition.cancellation.signal.throwIfAborted()
-        const receipt = this.host.layoutReceipt
         // Another editor part (an agent chat) has the keyboard, so the main grid cannot be measured without taking it: while no tab or group changed since the last arrangement, its confirmation is answered again, marked as not measured, as a status read answers it.
-        if (
-          layout === undefined &&
-          receipt &&
-          this.host.presentationState().layoutConfirmed &&
-          this.host.sameEditorGroups(
-            receipt.groups,
-            vscode.window.tabGroups.all,
-          ) &&
-          this.host.sameStudyPanePositions(receipt.panes)
-        ) {
+        if (layout === undefined && this.isArrangedAsConfirmed()) {
           this.host.errors.delete('presentation')
           this.host.presentationReason = undefined
           this.host.requestedPresentation = undefined

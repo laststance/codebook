@@ -1604,18 +1604,25 @@ function studyClient(
     if (current?.replayFamily === 'test') playTestReplayControl(control)
     else playBrowserReplayControl(control)
   }
+  /** Says where a browser recording's transport button leads: its first millisecond, or the recorded stop that way; called by {@link playBrowserReplayControl}. @example browserReplayPositionOf('start') // => 0 */
+  const browserReplayPositionOf = (control: string): number | undefined => {
+    if (control === 'start') return current?.recording?.range?.startMs
+    return control === 'previous' || control === 'next'
+      ? recordedStep(control)
+      : undefined
+  }
   /**
    * Runs a shared transport control for a browser recording: Replay from start seeks the range's start, Previous and Next seek the recorded stop that way, Play and Pause play; called by {@link playTransportControl}.
    * @param control - The button's `data-playback` value.
    * @example playBrowserReplayControl('start') // seeks the recording's first millisecond
    */
   const playBrowserReplayControl = (control: string): void => {
-    if (control === 'start' && current?.recording?.range)
-      playback('seek', current.recording.range.startMs)
-    else if (control === 'previous' || control === 'next') {
-      const position = recordedStep(control)
-      if (position !== undefined) playback('seek', position)
-    } else if (control === 'play' || control === 'pause') playback(control)
+    if (control === 'play' || control === 'pause') {
+      playback(control)
+      return
+    }
+    const position = browserReplayPositionOf(control)
+    if (position !== undefined) playback('seek', position)
   }
   /**
    * Carries out a shared transport button for a test replay (DS-C): Replay from start selects the first event, Previous and Next recorded stop step by stop, and Play or Pause runs the test replay's playback; called by {@link playTransportControl} while the page shows a test replay.

@@ -155,7 +155,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),
   )
-  // The skill's four reference files ship beside SKILL.md, byte for byte, where the chat reads them.
+  // The skill's reference files ship beside SKILL.md, byte for byte, where the chat reads them.
   for (const reference of [
     'browser-and-server-runs.md',
     'test-extension-script-runs.md',
