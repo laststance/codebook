@@ -394,11 +394,11 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
   - Fix new findings in source; re-save baseline (`fallow health --complexity --max-crap 1000000000 --baseline-mode identity --save-baseline fallow-health-baseline.json`) only to drop fixed findings, never to absorb one. `--skip-rules high-crap-score` doesn't replace that limit: estimated CRAP then still raises finding's tier, and baselined function may grow unseen.
 - `pnpm --dir extension architecture` (~1 s; own CI job): `fallow-architecture-baseline.json` holds no cycle, so new import cycle fails.
 - **Every free local Fallow analysis runs in CI.**
-  - Today also `audit`, `flags`, `security`, `project suppressions` and `audit --decisions`. `mutation` has no job yet (its terms below). Not `similar-code`: needs `fallow-similar-code` package and 324 MB model per run, run time unmeasured.
+  - Today also `audit`, `flags`, `security`, `project suppressions`, `audit --decisions` and `mutation`. Not `similar-code`: needs `fallow-similar-code` package and 324 MB model per run, run time unmeasured.
   - Command Fallow update adds gets CI step in that cycle's dependency step.
   - Deterministic pass/fail results gate, against baseline where command has one.
   - Candidate or discovery output (`security --candidates`, `flags`, `project suppressions`, `audit --decisions`) goes to job summary without gating.
-  - `mutation` checks tests fail without code they test, which delegated fixer may skip. Runs in own job with `--time-budget 10m` (~10 min limit; 30 too long), gates with `--min-score` once measured run sets level. Surviving mutant raises test that only walks branch into one failing on real bug in real application state; when that state hard to reach, function too complex: simplify (lower scores, above).
+  - `mutation` checks tests fail without code they test, which delegated fixer may skip. Own job, pull requests only, whole job ≤ 10 min: `pnpm --dir extension mutation` (`scripts/run-mutation.mjs`; header: steps, options, exit codes) tries up to 250 mutants, best rank first, one per changed line of `src` and `skills`, on ≤ 5 nearest fast tests per changed file; tests starting Chrome, debuggers, compilers or servers left out (`scripts/utils/chooseMutationTests.mjs`). Gates with `--min-score 55` when every chosen mutant ran and ≥ 50 counted; time ran out = report only. Surviving mutant raises test that only walks branch into one failing on real bug in real application state; when that state hard to reach, function too complex: simplify (lower scores, above).
   - Prefer `parallel:` steps in one job over new jobs: 20 concurrent jobs on Free plan.
   - Fallow Cloud runtime coverage stays out: paid.
 

@@ -125,6 +125,32 @@ jobs:
       - name: Run fallow architecture
         run: pnpm --dir extension architecture
 
+  mutation:
+    # Changes the lines a pull request changed in the shipped code, one small change at a time, and runs the tests near each
+    # (run-mutation.mjs says which and in what order). What no test notices goes to the job summary and to its line.
+    name: Fallow mutation
+    # A push to main holds only what its pull request already tried.
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    # Checkout and install take about 35 s and the build 30 s here; the run after them ends by itself after 7 minutes.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base commit must be in the clone for the changed-code scope.
+          fetch-depth: 0
+
+      - name: Prepare environment
+        uses: ./.github/actions/prepare
+
+      # The limit is held only against a run that tried all of its at most 250 changes, and at least 50: such runs of one commit scored within two points of each other, while the score of a run its time ended depends on the runner's speed.
+      # Four measured ranges scored 63% to 80%, so 55% fails a pull request whose tests notice clearly less than usual.
+      - name: Run fallow mutation
+        env:
+          MUTATION_BASE: ${{ github.event.pull_request.base.sha }}
+        run: pnpm --dir extension mutation --base "$MUTATION_BASE" --budget-seconds 420 --min-score 55
+
   analyses:
     # The other free local Fallow analyses, side by side in one job (parallel steps) instead of a job each: the plan
     # runs 20 jobs at once. audit gates the change against its base with the committed baselines; flags, security,

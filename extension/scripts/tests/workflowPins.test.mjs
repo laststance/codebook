@@ -1911,8 +1911,8 @@ test('the Format workflow checks formatting with a pinned Bun running bun fmt', 
   assert.equal(manifest.scripts.format, 'cd .. && bun fmt')
 })
 
-// Value: protects=the split of the Fallow workflow: each check (measured health, dupes, dead-code, architecture) runs in a job of its own, so the 10 to 12 minutes of the measured health run never delay the one-minute static checks and a failed check never hides another; fails_when=two checks share a job again, a check's job runs another script (the health job a separate build again, which checkHealth.mjs already runs itself), or a job lacks the shared prepare action; why_new=Cycle 0062 task 19; Cycle 0094 task 9 (Discussion 185) dropped the health job's redundant Build step; Cycle 0094 task 11 replaced the single measured run with the shard and merge jobs of the sharded run (decision D16); seam=the text of .github/workflows/fallow.yml; no_claim=that the jobs start without queueing behind the plan's 20 concurrent jobs (CI measures that)
-test('the Fallow workflow runs measured health, dupes, dead-code and architecture each in a job of its own', async () => {
+// Value: protects=the split of the Fallow workflow: each check (measured health, dupes, dead-code, architecture, mutation) runs in a job of its own, so the 10 to 12 minutes of the measured health run never delay the one-minute static checks and a failed check never hides another; fails_when=two checks share a job again, a check's job runs another script (the health job a separate build again, which checkHealth.mjs already runs itself), or a job lacks the shared prepare action; why_new=Cycle 0062 task 19; Cycle 0094 task 9 (Discussion 185) dropped the health job's redundant Build step; Cycle 0094 task 11 replaced the single measured run with the shard and merge jobs of the sharded run (decision D16); seam=the text of .github/workflows/fallow.yml; no_claim=that the jobs start without queueing behind the plan's 20 concurrent jobs (CI measures that)
+test('the Fallow workflow runs measured health, dupes, dead-code, architecture and mutation each in a job of its own', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/fallow.yml')
 
@@ -1943,6 +1943,7 @@ test('the Fallow workflow runs measured health, dupes, dead-code and architectur
     'dupes',
     'dead-code',
     'architecture',
+    'mutation',
     'analyses',
   ])
   // Every command of the two health jobs, so a build written another way (`pnpm -C extension build`, `node …`) shows too; checkHealth.mjs builds itself (health.test.mjs: a type error refuses health before any test runs).
@@ -1963,6 +1964,7 @@ test('the Fallow workflow runs measured health, dupes, dead-code and architectur
   assert.deepEqual(scriptsOf(jobs.dupes), ['dupes'])
   assert.deepEqual(scriptsOf(jobs['dead-code']), ['dead-code'])
   assert.deepEqual(scriptsOf(jobs.architecture), ['architecture'])
+  assert.deepEqual(scriptsOf(jobs.mutation), ['mutation'])
   for (const job of Object.values(jobs))
     assert.match(job, /uses: \.\/\.github\/actions\/prepare\n/)
 })
@@ -2070,6 +2072,44 @@ test('the Fallow workflow runs audit as a gate and flags, security, suppressions
   assert.match(
     steps['Report fallow audit decisions'],
     /fallow audit --decisions --base "\$FALLOW_AUDIT_BASE"[^\n]*\|\|/,
+  )
+})
+
+// Value: protects=the mutation job's limits: it runs for pull requests only, ends within ten minutes with its own time budget well below that, compares with the pull request's base and fails on a low score; fails_when=the job runs on every push, may take longer than ten minutes, loses its base commit (a shallow clone) or the limit of its score, or passes whatever its script answers; why_new=the owner's request for a mutation job of at most ten minutes; seam=the text of .github/workflows/fallow.yml and of package.json; no_claim=how long a run takes on GitHub's runner (CI shows that)
+test('the Fallow mutation job ends within ten minutes, runs for pull requests only and fails on a score below its limit', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/fallow.yml')
+  const manifest = JSON.parse(await repositoryText('extension/package.json'))
+  const start = workflow.indexOf('\n  mutation:\n')
+
+  // Act
+  const job = workflow
+    .slice(start, workflow.indexOf('\n  analyses:\n', start))
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n')
+
+  // Assert
+  assert.match(
+    job,
+    /\n {4}if: \$\{\{ github\.event_name == 'pull_request' \}\}\n/,
+  )
+  assert.match(job, /\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 10\n/)
+  assert.match(job, /\n {10}fetch-depth: 0\n/)
+  assert.match(
+    job,
+    /\n {10}MUTATION_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n/,
+  )
+  assert.deepEqual(
+    [...job.matchAll(/^ +run: (.+)$/gm)].map((match) => match[1]),
+    [
+      'pnpm --dir extension mutation --base "$MUTATION_BASE" --budget-seconds 420 --min-score 55',
+    ],
+  )
+  assert.doesNotMatch(job, /continue-on-error|matrix:/)
+  assert.equal(
+    manifest.scripts.mutation,
+    'node scripts/build-fast.mjs && node scripts/run-mutation.mjs',
   )
 })
 
