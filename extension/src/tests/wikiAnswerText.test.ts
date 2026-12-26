@@ -44,6 +44,32 @@ test('a mark counts only when it names lines the model was sent; a wrong one goe
   assert.equal(droppedMarks, 3)
 })
 
+// Bug: 3 of 74 answers of the editor's model wrote a list of marks with the inner brackets of each kept, or closed a mark with one bracket: the page showed `[[server/index.ts:27-28],[…` as text and had no link for the sentence.
+test('marks that keep their inner brackets in a list, and a mark closed by one bracket, are links like any other', () => {
+  // Act
+  const { text, citations, droppedMarks } = read(
+    'It listens [[S1:20-21],[S1:23], [S2:3]]. It redirects [[S1:24] and ends.',
+  )
+  const whileWritten = [
+    'It listens [[S1:20-21],[S1',
+    'It listens [[S1:20-21]',
+  ].map((written) => read(written, false).text)
+
+  // Assert
+  assert.equal(
+    text,
+    'It listens [[S1:20-21]] [[S1:23]] [[S2:3]]. It redirects [[S1:24]] and ends.',
+  )
+  assert.deepEqual(Object.keys(citations), [
+    'S1:20-21',
+    'S1:23',
+    'S2:3',
+    'S1:24',
+  ])
+  assert.equal(droppedMarks, 0)
+  assert.deepEqual(whileWritten, ['It listens', 'It listens'])
+})
+
 // Bug: a link said "lines 1-31" though the model had seen the first and the last of them only.
 test('a range counts only when the model was sent every line of it', () => {
   // Arrange: lines 1, 2 and 31 were sent, and nothing between.
