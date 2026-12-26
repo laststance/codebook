@@ -626,8 +626,8 @@ import {
   boundAt,
   boundColumnIn,
   breakLocationsOnTheWayTo,
+  canLaterLineBind,
   frameAttributionOf,
-  hasLaterCodeLine,
   hasPausableColumn,
   hasTopFrameInScriptOf,
   isAcknowledgedInSource,
@@ -640,13 +640,13 @@ import {
   isLibraryModuleIn,
   isModuleInAnotherLayerOfStop,
   isPauseInModuleOf,
+  isRefusalJudged,
   isRefusedBeforeRequest,
   isScriptOfModule,
   isScriptOfRouteHandlerStop,
   isSealedAsAnotherScript,
   isStillRefusedAt,
   isUnacknowledged,
-  judgementOf,
   keepsMapRuleUnasked,
   keepsPlaceUnasked,
   moduleOf,
@@ -672,6 +672,7 @@ import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
+import { viteResealFailure } from './utils/viteResealFailure'
 import { viteServerHitVerdictOf } from './utils/viteServerHitVerdictOf'
 import { viteServerRequestFactOf } from './utils/viteServerRequestFactOf'
 import { viteServerScriptPathOf } from './utils/viteServerScriptPathOf'
@@ -706,7 +707,6 @@ import {
   viteRefusal,
   viteReloadText,
   viteOutsidePackageRefusal,
-  viteResealFailureSentence,
   viteSetupDeadlineSentence,
   viteSetupDeadlineText,
 } from './viteRefusals'
@@ -7419,7 +7419,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         // When the scan stopped at its size limit, the sealed source says whether the line holds code.
         (!scanComplete && !isStopLineBlankOrComment(stop, stop.source.line)) ||
         // The debugger verifies nothing on a line without a mapped position, so such a stop is requested at the first mapped position after it within its citation; only a stop with no such place can never bind.
-        this.canLaterLineBind(stop, this.citationOf(stop).endLine),
+        canLaterLineBind(stop, this.citationOf(stop).endLine),
     )
   }
 
@@ -7454,33 +7454,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ownedOrigin,
         generation,
       ).catch((error: unknown) => {
-        // A renewal fails after the browser opened: the refusal says so and that one new start may pass, unlike a first seal.
-        if (!(error instanceof StudyError) || error.code !== 'VITE_SEAL_FAILED')
-          throw error
-        // A library refusal keeps its reason and fields; the page had loaded, so its side effects are no longer none.
-        if (
-          typeof error.details?.reason === 'string' &&
-          error.details.reason.startsWith('library-')
-        ) {
-          const resealMessage = viteResealFailureSentence(
-            generation,
-            error.message,
-          )
-          throw new StudyError(
-            error.code,
-            resealMessage,
-            // The cause words the renewal that failed, like the message, not the first seal's text.
-            resealMessage,
-            // The general recovery covers a seal renewed after a page load; the library one says nothing ran.
-            undefined,
-            undefined,
-            { ...error.details, sideEffects: 'unknown' },
-          )
-        }
-        throw viteRefusal(
-          'VITE_SEAL_FAILED',
-          viteResealFailureSentence(generation, error.message),
-        )
+        throw viteResealFailure(error, generation)
       })
       // `this.stops` holds the sealed (non-API) stops only, so the target is found by its declared index, never by position.
       const target = this.stops.find((sealed) => sealed.declaredIndex === index)
@@ -9659,29 +9633,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : place
   }
 
-  /**
-   * Tells whether a line after a declared stop's line, within its citation, can carry a position, so a stop declared on a line without one is refused before any input only when there is no later place to request it at: the debugger verifies nothing on the declared line itself, and the stop is requested at the first mapped position after it ({@link resolveArmedPlace}), from which its rule is measured.
-   * Called by the declared-line check of preparation. The sealed map decides when it was scanned completely; when it is too large to scan, the sealed source text decides, so a small and an oversized map follow one rule.
-   * @param stop - The declared stop whose own line has no position.
-   * @param endLine - The last line of the stop's citation; a binding after it is refused by the stop's rule anyway.
-   * @returns
-   * - `true` when the map has a position on a later line of the citation, or, for a map too large to scan, when a later line is neither blank nor a comment: arming then decides
-   * - `false` when the declared line is the citation's last, or every later line has no position (blank or comment-only for a map too large to scan)
-   * @example
-   * ```ts
-   * this.canLaterLineBind(stop, 95) // true for a stop declared on `return (` above `<form>`
-   * ```
-   */
-  private canLaterLineBind(stop: PreparedStop, endLine: number): boolean {
-    if (
-      stop.scan.positions.some((position) => position.line > stop.source.line)
-    )
-      return true
-    if (stop.scan.complete) return false
-    // The scan stopped at its size limit before it found a later position: any remaining line that could hold code may be where the stop is requested, which the debugger's break locations decide when it is armed.
-    return hasLaterCodeLine(stop, endLine)
-  }
-
   /** Words a binding the stop's rule refuses, naming the condition that refused it, for {@link armStop} and {@link inspect}. @example this.refusedBindingText(stop, { line: 3, column: 1 }) // 'Declared stop src/theme.ts:1 bound at 3:1, refused: line 2 between the declared line 1 and line 3 has a mapped position' */
   private refusedBindingText(
     stop: PreparedStop,
@@ -10001,7 +9952,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const citation = this.citationOf(stop)
     if (
       keepsMapRuleUnasked(stop, bound.line, citation) ||
-      this.isRefusalJudged(stop, bound, pausedThere, module)
+      isRefusalJudged(stop, bound, pausedThere, module)
     )
       return false
     // The break locations are read for the script that paused, and mapped and measured by its own map.
@@ -10105,33 +10056,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Says whether the stop's rule already refused this very binding at the generated place it is judged at, as the third check of {@link acceptsByBreakLocations} and of {@link acceptsUnderBreakLocations}: the refusal then stands, and the debugger is not asked and the journal not written a second time. The first judgement of a binding (when the adapter's news arrives, or the module is announced) keeps the journal entry, because that is when the run learned it; a later read of the receipt, before the input or at the pause, has nothing new to judge.
-   * A pause at another generated place than the refusal was built for is new information and is judged once more, and so is a pause after a refusal that knew no generated place.
-   * @param stop - The stop whose binding is judged.
-   * @param bound - The line and column the debugger bound the stop at.
-   * @param pausedThere - The generated place of the paused top frame on the bound line ({@link pausedOnLine}); `undefined` before any pause.
-   * @returns `true` when the rule refuses the line and was built for this line and column, before a pause or for exactly the place of this pause; `false` otherwise.
-   * @example
-   * ```ts
-   * this.isRefusalJudged(stop, { line: 7, column: 3 }, undefined) // true once the news that named 7:3 was judged and refused
-   * ```
-   */
-  private isRefusalJudged(
-    stop: PreparedStop,
-    bound: { line: number; column: number },
-    pausedThere: GeneratedPosition | undefined,
-    module: StopModule = stop,
-  ): boolean {
-    const judged = judgementOf(stop, bound)
-    if (!judged || stop.acceptsBoundLine(bound.line)) return false
-    // A refusal taken in another coexisting instance says nothing about this script's code.
-    if (pausedThere && !isJudgedInScript(stop, module)) return false
-    return (
-      !pausedThere || isSameGeneratedPosition(judged.generated, pausedThere)
-    )
-  }
-
-  /**
    * Judges a binding by the break locations the debugger listed, as the last step of {@link acceptsByBreakLocations}: the stop's rule is built again from them ({@link rebuildRuleFromBreakLocations}), kept on the stop and journaled as `breakpoint.rule-from-break-locations`.
    * For the judged binding only the break locations between the two generated places count ({@link breakLocationsOnTheWayTo}); when either generated place cannot be known, every line with a break location counts, as for every other line the kept rule is asked about later.
    * @param stop - The stop whose binding is judged.
@@ -10157,7 +10081,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!places) return stop.acceptsBoundLine(bound.line)
     // Another judgement of the same stop finished while the debugger answered: its rule stands, also when it refused this binding.
     if (this.acceptsAsJudged(stop, bound.line, pausedThere, module)) return true
-    if (this.isRefusalJudged(stop, bound, pausedThere, module)) return false
+    if (isRefusalJudged(stop, bound, pausedThere, module)) return false
     this.rebuildRuleFromBreakLocations(
       stop,
       bound,
