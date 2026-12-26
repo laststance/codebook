@@ -97,8 +97,8 @@ function drawFigure({ id, title, point }, kind, body) {
 
 // ---- A page's records ----
 
-/** The kinds that show recorded values: a Wiki documents source and has no recording, so a page refuses them ({@link unknownKindOf}). The extension draws them in a saved replay. */
-const RECORDED_KINDS = new Set(['trace-table', 'carry']);
+/** The kinds that show recorded values: a Wiki documents source and has no recording, so a page refuses them ({@link unknownKindOf}). The extension draws them in a saved replay; `explainerFamilies.test.ts` compares the list with `references/explainer-recorded.md`. */
+const RECORDED_KINDS = new Set(['trace-table', 'carry', 'state-machine-replay', 'place-your-bets', 'scenario-switch', 'operation-state-chain', 'flow-dots']);
 /** Says why a page draws no figure of a kind. Called by {@link readRecord}. @example unknownKindOf('quiz') // => '“quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, …' */
 const unknownKindOf = kind => `${typeof kind === 'string' ? `“${excerptOf(kind)}”` : 'this'} is ${RECORDED_KINDS.has(kind) ? 'drawn from a recording and stands only in a saved replay; a Wiki page' : 'no kind this Codebook draws; it'} draws ${[...EXPLAINER_KINDS.keys()].join(', ')}.`;
 /** A kind's name as a reader knows it. Called by {@link drawNotice}. @example kindNameOf('trace-table') // => 'Trace Table' */

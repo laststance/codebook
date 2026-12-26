@@ -154,6 +154,34 @@ test('every kind of figure has its question in the table, its section in the ref
   assert.deepEqual(missing, [])
 })
 
+// Value: protects=the chat that puts a figure of recorded values into a Wiki page: it learns that the figure belongs into a saved replay, not that Codebook does not know it; fails_when=a kind of the reference for recorded figures is told to be no kind of Codebook; why_new=review of 0.2.198: five kinds were added to the replay and not to this sentence; seam=none
+test('every kind that is drawn from a recording is refused in a Wiki page with the sentence that it stands in a saved replay', async () => {
+  // Arrange: the kinds have a section each in their reference, beside sections with ordinary titles.
+  const reference = await readBundledSkillFile(
+    'references/explainer-recorded.md',
+  )
+  const kinds = [...reference.matchAll(/^## ([a-z]+(?:-[a-z]+)*)$/gm)].map(
+    ([, kind]) => kind!,
+  )
+
+  // Act
+  const refusals = []
+  for (const kind of kinds)
+    refusals.push(
+      await outcomeOf([{ id: 'values', kind, title: 'Values', point: 'Two.' }]),
+    )
+
+  // Assert
+  assert.equal(kinds.length, 7)
+  assert.deepEqual(
+    refusals.map((refusal) => /kind: “[a-z-]+” is [^;]*;/.exec(refusal)?.[0]),
+    kinds.map(
+      (kind) =>
+        `kind: “${kind}” is drawn from a recording and stands only in a saved replay;`,
+    ),
+  )
+})
+
 // Value: protects=the reader of a page whose record was written to become markup or script; fails_when=an object that looks like a drawn element is taken in any field of any kind, nested ones included; why_new=outside review of Cycle 0198's plan (a record could pass an element), for every family since Cycle 0211; seam=none
 test('an object that imitates a drawn element is refused in every field of every kind', async () => {
   // Arrange
