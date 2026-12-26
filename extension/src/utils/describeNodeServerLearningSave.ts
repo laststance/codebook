@@ -17,6 +17,8 @@ export type NodeServerSaveMessage =
       reached: number
       declared: number
       responseRecorded: boolean
+      /** How many declared requests a run with several has not sent yet; nothing is lost when it is 0. */
+      requestsLeft?: number
     }
   | { kind: 'saved' }
   | {
@@ -58,10 +60,13 @@ export function describeNodeServerLearningSave(
       }
     case 'question': {
       const recorded = `${message.reached} of ${message.declared} stops recorded`
+      const left = message.requestsLeft
+        ? `; ${message.requestsLeft} declared ${message.requestsLeft === 1 ? 'request' : 'requests'} not sent yet`
+        : ''
       return {
         text: message.responseRecorded
-          ? `Saving stops the server run (${recorded}, response recorded). Save now?`
-          : `Saving stops the server run (${recorded}; no response recorded yet, so the response will not be saved). Save now?`,
+          ? `Saving stops the server run (${recorded}, response recorded${left}). Save now?`
+          : `Saving stops the server run (${recorded}; no response recorded yet, so the response will not be saved${left}). Save now?`,
         actions: [NODE_LEARNING_SAVE_ACTION.saveAndStop],
       }
     }

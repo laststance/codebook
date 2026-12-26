@@ -131,6 +131,8 @@ export class NodeServerLearningSave extends ProfileLearningSave<
       reached: new Set(view?.stopsReached ?? []).size,
       declared: view?.stops.length ?? 0,
       responseRecorded: view?.response !== undefined,
+      requestsLeft: view?.requests?.filter(({ state }) => state === 'not-sent')
+        .length,
     })
     return this.host.ask(asked.text, asked.actions ?? [])
   }

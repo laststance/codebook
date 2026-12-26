@@ -59,3 +59,27 @@ test('the failed notice strips controls from the cause', () => {
     'Learning replay could not be saved: disk full now.',
   )
 })
+
+// protects=a learner who presses Save after the second of four requests reads what the replay will lack; fails_when=the question says the response is recorded and hides the unsent ones, or a run with one request changes its words; no_claim=the dialog itself
+test('the save question of a run with several requests says how many are not sent yet', () => {
+  // Arrange
+  const question = {
+    kind: 'question',
+    reached: 1,
+    declared: 2,
+    responseRecorded: true,
+  } as const
+
+  // Act
+  const texts = [2, 1, 0].map(
+    (requestsLeft) =>
+      describeNodeServerLearningSave({ ...question, requestsLeft }).text,
+  )
+
+  // Assert
+  assert.deepEqual(texts, [
+    'Saving stops the server run (1 of 2 stops recorded, response recorded; 2 declared requests not sent yet). Save now?',
+    'Saving stops the server run (1 of 2 stops recorded, response recorded; 1 declared request not sent yet). Save now?',
+    'Saving stops the server run (1 of 2 stops recorded, response recorded). Save now?',
+  ])
+})
