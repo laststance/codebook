@@ -99,7 +99,10 @@ const NO_NAME = /^$|(?:^|[.\s<(])anonymous(?:$|[\s>)])|\{\{closure\}\}/
  * @example isOneFunction(stopIn('poll', 'src/poll.ts', 9), stopIn('poll', 'src/poll.ts', 12)) // => true
  * @example isOneFunction(stopIn('<anonymous>', 'src/poll.ts', 9), stopIn('<anonymous>', 'src/poll.ts', 12)) // => false
  */
-const isOneFunction = (above: RecordedStop, here: RecordedStop): boolean =>
+export const isOneFunction = (
+  above: RecordedStop,
+  here: RecordedStop,
+): boolean =>
   above.functionName === here.functionName &&
   above.path === here.path &&
   (above.line === here.line || !NO_NAME.test(here.functionName))

@@ -113,3 +113,41 @@ test('a run that inspected many changing values drafts four of them, and leaves 
     [3, 5],
   )
 })
+
+// Protects from: a draft that says two variables of the same name in two functions were one value that changed (Codex review of 0.2.196).
+test('values of the same name in two functions are no change and get no draft', () => {
+  // Act
+  const answer = draftOf([
+    recordedStopEntry(3, { functionName: 'load', values: { i: '1' } }),
+    recordedStopEntry(5, {
+      functionName: 'save',
+      path: 'src/save.ts',
+      values: { i: '2' },
+    }),
+  ])
+
+  // Assert
+  assert.deepEqual(answer, {})
+})
+
+// Protects from: a draft that Codebook refuses when the chat sends it, because a name with several values was given as a gap (Codex review of 0.2.196).
+test('a name that stands for several values at one stop is left out of the draft', () => {
+  // Act
+  const { figureDraft } = draftOf([
+    recordedStopEntry(3, { values: { i: '1', total: '10' } }),
+    recordedStopEntry(5, { values: { i: '2', total: '20' } }),
+    recordedStopEntry(8, {
+      values: { total: '30' },
+      scopes: [
+        ['Block', { i: '7' }],
+        ['Local', { i: '3' }],
+      ],
+    }),
+  ])
+
+  // Assert
+  assert.deepEqual(
+    figureDraft?.columns.map(({ fact }) => fact),
+    ['total'],
+  )
+})

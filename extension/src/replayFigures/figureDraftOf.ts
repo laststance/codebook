@@ -2,8 +2,9 @@ import type { HistoryEntryBase } from '../historyStorageDescriptor'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 
 import type { TraceTableRecord } from './explainerRecords'
-import { isOtherValue, recordedFactAt } from './recordedFact'
+import { isOtherValue, recordedFactAt, type RecordedFact } from './recordedFact'
 import { recordedStopsOf, type RecordedStop } from './recordedStops'
+import { isOneFunction } from './resolveExplainer'
 
 /** How many columns and rows a draft has at most: what still reads at a glance beside an explanation. The chat may take others. */
 const DRAFT_LIMITS = { columns: 4, rows: 32 }
@@ -16,23 +17,29 @@ type TraceTableDraft = Pick<TraceTableRecord, 'id' | 'kind'> & {
   columns: { fact: string }[]
   rows: { stop: number; gaps?: string[] }[]
 }
-/** What one inspected value reads at each stop; `undefined` where the stop does not hold it. */
-type ValueCourse = {
-  fact: string
-  readings: (ReturnType<typeof readingsAt> | undefined)[]
-}
+/** What each stop holds of one inspected value. */
+type ValueCourse = { fact: string; held: readonly RecordedFact[] }
 
-/** Reads a value at a stop for a comparison with the others. Called by {@link figureDraftOf}. @example readingsAt(stop, 'delay') // => { inspected: '200' } */
-function readingsAt(stop: RecordedStop, fact: string) {
-  const read = recordedFactAt(stop, fact)
-  return read.status === 'recorded' ? read.readings : undefined
-}
-/** Says whether the recording proves that a value changed between two stops that follow each other in its course. Called by {@link figureDraftOf}. @example hasChanged({ fact: 'i', readings: [{ variables: '1' }, undefined, { variables: '2' }] }) // => true */
-function hasChanged({ readings }: ValueCourse): boolean {
-  const held = readings.filter((reading) => reading !== undefined)
-  return held.some((here, index) => {
-    const above = held[index - 1]
-    return above !== undefined && isOtherValue(above, here)
+/** Counts the stops that hold a value. Called by {@link figureDraftOf}. @example heldOften({ fact: 'delay', held }) // => 2 */
+const heldOften = ({ held }: ValueCourse): number =>
+  held.filter(({ status }) => status === 'recorded').length
+/** Says whether the recording proves that the value changed from one stop that holds it to the next, both in one function; the same name in another function is another variable. Called by {@link figureDraftOf}. @example hasChanged({ fact: 'tries', held }, stops) // => true */
+function hasChanged(
+  { held }: ValueCourse,
+  stops: readonly RecordedStop[],
+): boolean {
+  const readings = held.flatMap((fact, index) =>
+    fact.status === 'recorded'
+      ? [{ stop: stops[index]!, readings: fact.readings }]
+      : [],
+  )
+  return readings.some((here, index) => {
+    const above = readings[index - 1]
+    return (
+      above !== undefined &&
+      isOneFunction(above.stop, here.stop) &&
+      isOtherValue(above.readings, here.readings)
+    )
   })
 }
 
@@ -60,13 +67,15 @@ export function figureDraftOf(
   const courses = [...new Set(inspected)]
     .map((fact) => ({
       fact,
-      readings: stops.map((stop) => readingsAt(stop, fact)),
+      held: stops.map((stop) => recordedFactAt(stop, fact)),
     }))
+    // A name that stands for several values at a stop is neither a value nor a gap there, and the save would refuse it.
     .filter(
-      ({ readings }) =>
-        readings.filter((reading) => reading !== undefined).length > 1,
+      (course) =>
+        heldOften(course) > 1 &&
+        course.held.every(({ status }) => status !== 'ambiguous'),
     )
-  const changing = courses.filter(hasChanged)
+  const changing = courses.filter((course) => hasChanged(course, stops))
   if (changing.length === 0) return {}
   const columns = [
     ...changing,
@@ -74,7 +83,7 @@ export function figureDraftOf(
   ].slice(0, DRAFT_LIMITS.columns)
   const rows = stops.flatMap(({ sequence }, index) => {
     const gaps = columns
-      .filter(({ readings }) => readings[index] === undefined)
+      .filter(({ held }) => held[index]?.status !== 'recorded')
       .map(({ fact }) => fact)
     // A stop that holds none of the values says nothing here.
     if (gaps.length === columns.length) return []
