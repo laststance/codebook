@@ -122,12 +122,12 @@ export class NodeHistoryPlaybackController {
     this.dependencies.changed()
   }
 
-  /** Starts at the confirmed event and advances only after each native event has been presented. @example controller.play() */
+  /** Starts at the confirmed event, or in front of the first one when the replay opened with none, and advances only after each native event has been presented. @example controller.play() */
   play(): void {
     if (
       this.mode === 'playing' ||
       this.pending ||
-      this.selectedIndex < 0 ||
+      !this.events.length ||
       !this.hasTimeAhead()
     )
       return
@@ -182,21 +182,31 @@ export class NodeHistoryPlaybackController {
       this.atRecordingEnd = true
   }
 
+  /**
+   * Says how long Play waits before an event: its recorded spacing, never more than the dwell bound, because the test ran unrecorded between stops and Play does not idle through that time; nothing before the first event of a replay that opened in front of it. Called by {@link tick}.
+   * @param nextIndex - Position of the event in the opened list.
+   * @returns Milliseconds after the event before it was shown.
+   * @example this.dwellBefore(1) // => 120 for events at 80 and 200 ms
+   */
+  private dwellBefore(nextIndex: number): number {
+    const nextMs = this.events[nextIndex]!.elapsedMs
+    const shownMs = this.events[nextIndex - 1]?.elapsedMs ?? nextMs
+    return Math.min(nextMs - shownMs, NODE_HISTORY_PLAY_MAX_DWELL_MS)
+  }
+
   /** Presents one next event per tick, never skipping a source/debugger boundary during slow host updates. @returns Resolves when the next eligible event is committed. @example await controller.tick() */
   async tick(): Promise<void> {
-    if (this.mode !== 'playing' || this.pending || this.selectedIndex < 0)
-      return
+    if (this.mode !== 'playing' || this.pending) return
     const nextIndex = this.selectedIndex + 1
     if (nextIndex >= this.events.length) {
       this.advanceToRecordingEnd()
       return
     }
-    // Each event waits its recorded spacing, never more than the dwell bound: the test ran unrecorded between stops, and Play does not idle through that time.
-    const recordedGapMs =
-      this.events[nextIndex]!.elapsedMs -
-      this.events[this.selectedIndex]!.elapsedMs
-    const dwellMs = Math.min(recordedGapMs, NODE_HISTORY_PLAY_MAX_DWELL_MS)
-    if (Math.max(0, this.clock() - this.anchorWallMs) < dwellMs) return
+    if (
+      Math.max(0, this.clock() - this.anchorWallMs) <
+      this.dwellBefore(nextIndex)
+    )
+      return
     const generation = this.generation
     try {
       await this.present(nextIndex, generation)

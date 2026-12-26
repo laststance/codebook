@@ -106,3 +106,19 @@ test('SKILL.md sends the chat to the formats of recorded figures before it saves
     '**Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.',
   )
 })
+
+// Value: protects=the learner who asked to guess first and reads the answer in the chat's own message, or in a title; fails_when=the reference no longer tells the chat to keep both free of it; why_new=Cycle 0213, seen natively in Cursor: the chat wrote the recorded values below its questions; seam=none; no_claim=what a chat makes of it (native check)
+test('the reference tells a chat to keep the answer of a question out of its words and its message', async () => {
+  // Act
+  const text = await readBundledSkillFile('references/explainer-recorded.md')
+
+  // Assert
+  assert.match(
+    text,
+    /Ask in words that do not hold the answer: the title of the explanation, `title` and `question` stand there before the guess\./,
+  )
+  assert.match(
+    text,
+    /do not write the answer in your message before they have guessed/,
+  )
+})

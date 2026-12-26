@@ -13706,7 +13706,7 @@ async function check(page, options, collected) {
         const byAnswer = await nodeRequests()
         await showAt(4)
         const isLitThere = (await readFigure()).isLit
-        await page.locator('#node-learning-figures').screenshot({
+        await page.locator('#node-learning-bets').screenshot({
           path: `${options.output}/place-your-bets-300.png`,
         })
         await page.getByRole('button', { name: 'Guess again' }).press('Enter')
@@ -13771,6 +13771,290 @@ async function check(page, options, collected) {
               right:
                 'Right. The recording holds 6. The query asks for six rows, not for all.',
               overflowPx: 0,
+            }),
+        })
+      },
+    )
+    /** Reads the parts of the summary the learner sees, in the order of the page, and what else of it is told. */
+    const askingPane = (pane) =>
+      page.evaluate((prefix) => {
+        const ids = [
+          `${prefix}-question`,
+          `${prefix}-bets`,
+          `${prefix}-summary`,
+          `${prefix}-sequence`,
+          `${prefix}-figures`,
+          'node-learning-steps-details',
+          'node-history-step-heading',
+          'node-history-position',
+          'node-history-explanation',
+          'node-step',
+          'node-history-events-details',
+          'learning-step',
+          'interpretation-section',
+          'later-annotations',
+        ]
+        const shown = [
+          ...ids.map((id) => document.getElementById(id)),
+          ...document.querySelectorAll('[data-action=show-explanation]'),
+        ].filter(
+          (element) =>
+            element.checkVisibility() &&
+            (element.textContent !== '' || element.childElementCount > 0),
+        )
+        const { activeElement } = document
+        return {
+          parts: shown
+            .sort((a, b) =>
+              a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+                ? -1
+                : 1,
+            )
+            .map((element) => element.id || element.textContent),
+          figures: Array.from(document.querySelectorAll('.replay-figure'))
+            .filter((figure) => figure.checkVisibility())
+            .map((figure) => figure.dataset.figure),
+          told: document.getElementById('explanation-status').textContent,
+          focused:
+            activeElement === document.body
+              ? ''
+              : activeElement.id || activeElement.firstChild?.textContent,
+        }
+      }, pane)
+    /** Gives the actions the pane asked the host for. */
+    const askedActions = () =>
+      page.evaluate(() =>
+        window.sent
+          .filter(({ type }) => type === 'action')
+          .map(({ action }) => action),
+      )
+    // Value: protects=the learner who asked to guess first: until they answered, nothing in the summary tells the recorded value, and then the explanation opens without moving what they read; fails_when=the summary, a step, another figure or the event list stands open beside a question, the first of two answers opens it, the page jumps or the keyboard moves at the last one, or a screen reader hears another order than the page shows; why_new=Cycle 0213, seen natively in Cursor: summary and sequence told the answer above the question; seam=the views come from the product's projection of written values, the host's answers are published by hand; no_claim=where the replay opens (studyWorkspaceHeldExplanation.test.ts)
+    await regionTwoCase(
+      'an explanation that asks first waits behind its questions',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence, explanationHeld) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.asking[sequence],
+              ...(explanationHeld ? { explanationHeld } : {}),
+            }),
+          )
+        await showAt(4, true)
+        await clearSent()
+        const held = await askingPane('node-learning')
+        const spoken = await page.locator('#node-history').ariaSnapshot()
+        await page.screenshot({
+          path: `${options.output}/held-explanation-300.png`,
+        })
+        const question = page.locator('.replay-figure .figure-choices')
+        await question.nth(0).locator('button').nth(1).press('Enter')
+        const afterFirst = await askedActions()
+        const last = question.nth(1).locator('button').nth(0)
+        await last.press('Enter')
+        const afterLast = await askedActions()
+        const topBefore = (await last.boundingBox()).y
+        await showAt(4, false)
+        const topAfter = (await last.boundingBox()).y
+        const open = await askingPane('node-learning')
+        await page.screenshot({
+          path: `${options.output}/opened-explanation-300.png`,
+        })
+        const actual = {
+          held,
+          isToldEarly: [
+            'reads the rows',
+            'Read the rows',
+            'The query reads',
+            'All six come',
+            'Events (5)',
+          ].filter((words) => spoken.includes(words)),
+          isQuestionBeforeControl:
+            spoken.indexOf('How many rows does the query return?') <
+              spoken.indexOf('Show the explanation') &&
+            spoken.indexOf('Which month comes first?') <
+              spoken.indexOf('Show the explanation'),
+          afterFirst,
+          afterLast,
+          movedPx: Math.round(topAfter - topBefore),
+          open,
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'an explanation that asks shows its questions alone, for a screen reader too, opens by itself after the last answer and moves neither the page nor the keyboard',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              held: {
+                parts: [
+                  'node-learning-question',
+                  'node-learning-bets',
+                  'Show the explanation',
+                  'node-history-position',
+                ],
+                figures: ['rows', 'order'],
+                told: '',
+                focused: '',
+              },
+              isToldEarly: [],
+              isQuestionBeforeControl: true,
+              afterFirst: [],
+              afterLast: ['show-explanation'],
+              movedPx: 0,
+              open: {
+                parts: [
+                  'node-learning-question',
+                  'node-learning-bets',
+                  'node-learning-summary',
+                  'node-learning-sequence',
+                  'node-learning-figures',
+                  'node-learning-steps-details',
+                  'node-history-step-heading',
+                  'node-history-position',
+                  'node-history-explanation',
+                  'node-step',
+                  'node-history-events-details',
+                ],
+                figures: ['rows', 'order', 'reads'],
+                told: 'The explanation is open below.',
+                focused: "'Dec'",
+              },
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner who does not want to guess, and the one whose chat adds a question while they read; fails_when=the explanation needs more than one press, the press loses the keyboard, a new question leaves the keyboard inside a hidden part, or a replay without a question is announced as opened; why_new=Cycle 0213; seam=the host's answers are published by hand; no_claim=what a screen reader says
+    await regionTwoCase(
+      'one press shows an explanation that waits, and the keyboard goes along',
+      async () => {
+        await freshPane('context')
+        const control = page.getByRole('button', {
+          name: 'Show the explanation',
+        })
+        await publish(
+          regionTwoAt(1, {
+            replayFigures: options.asking[1],
+            explanationHeld: true,
+          }),
+        )
+        await clearSent()
+        await control.press('Enter')
+        const asked = await askedActions()
+        await publish(regionTwoAt(1, { replayFigures: options.asking[1] }))
+        const byPress = await askingPane('node-learning')
+        const region = await page.evaluate(() => {
+          const explanation = document.getElementById(
+            'node-learning-explanation',
+          )
+          return [
+            explanation.getAttribute('role'),
+            explanation.getAttribute('aria-label'),
+          ]
+        })
+        await page.locator('#node-learning-steps-summary').focus()
+        await publish(
+          regionTwoAt(1, {
+            replayFigures: options.asking[1],
+            explanationHeld: true,
+          }),
+        )
+        const byNewQuestion = await askingPane('node-learning')
+        await publish(regionTwoAt(1))
+        const withoutQuestion = await askingPane('node-learning')
+        const actual = {
+          asked,
+          byPress: [byPress.focused, byPress.told],
+          region,
+          byNewQuestion: [byNewQuestion.focused, byNewQuestion.told],
+          withoutQuestion: [
+            withoutQuestion.told,
+            withoutQuestion.parts.includes('node-learning-summary'),
+            withoutQuestion.parts.includes('node-learning-bets'),
+          ],
+        }
+        cases.push({
+          name: 'one press opens an explanation that waits and takes the keyboard there, a new question takes it back to that control, and a replay without a question says nothing of it',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              asked: ['show-explanation'],
+              byPress: [
+                'node-learning-explanation',
+                'The explanation is open below.',
+              ],
+              region: ['region', 'Explanation'],
+              byNewQuestion: ['Show the explanation', ''],
+              withoutQuestion: ['', true, false],
+            }),
+        })
+      },
+    )
+    // Value: protects=the learner of a browser recording, whose summary has parts of its own: the step's block, the agent's interpretation and the notes added later; fails_when=one of them stands open beside the question; why_new=Cycle 0213; seam=the views come from the product's projection of written values
+    await regionTwoCase(
+      'the explanation of a browser recording waits behind its question',
+      async () => {
+        await freshPane('context', { width: 300, height: 900 })
+        const showRecording = (extra) => {
+          const message = browserReplayAt({
+            replayFigures: options.asking[4],
+            ...extra,
+          })
+          message.recording.learningSummary = {
+            content: {
+              ...c51Content,
+              steps: c51Content.steps.map(({ reference: _, ...step }) => step),
+            },
+            positions: [{ stepId: 'rows', elapsedMs: 5000 }],
+          }
+          message.recording.laterInterpretations = [
+            { text: 'Six rows came back.', availableMs: null },
+          ]
+          return publish(message)
+        }
+        await showRecording({ explanationHeld: true })
+        await clearSent()
+        const held = await askingPane('learning')
+        for (const figure of [0, 1])
+          await page
+            .locator('#learning-bets .figure-choices')
+            .nth(figure)
+            .locator('button')
+            .first()
+            .click()
+        const asked = await askedActions()
+        await showRecording({})
+        const open = await askingPane('learning')
+        // The empty place of another kind of replay stands in this pane too.
+        const ownParts = ({ parts }) =>
+          parts.filter((part) => !part.startsWith('node-history'))
+        const actual = { held: ownParts(held), asked, open: ownParts(open) }
+        cases.push({
+          name: 'the summary, steps, interpretations and later notes of a browser recording wait behind its questions',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              held: [
+                'learning-question',
+                'learning-bets',
+                'Show the explanation',
+              ],
+              asked: ['show-explanation'],
+              open: [
+                'learning-question',
+                'learning-bets',
+                'learning-summary',
+                'learning-sequence',
+                'learning-figures',
+                'interpretation-section',
+                'later-annotations',
+              ],
             }),
         })
       },
@@ -14310,12 +14594,12 @@ const replayFigureViews = Object.fromEntries(
     }).replayFigures,
   ]),
 )
-/** Projects one figure at each of the replay's five events; a stop stands at every event but the third, where nothing is recorded. */
-const viewsAtEachEvent = (figure) =>
+/** Projects figures at each of the replay's five events; a stop stands at every event but the third, where nothing is recorded. */
+const viewsAtEachEvent = (...figures) =>
   Object.fromEntries(
     [1, 2, 3, 4, 5].map((selected) => [
       selected,
-      projectReplayFigures([figure], {
+      projectReplayFigures(figures, {
         events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
         selected,
         shownStop: selected === 3 ? undefined : selected,
@@ -14348,7 +14632,7 @@ const stateMachineViews = viewsAtEachEvent({
   ],
 })
 /** A question about the row count that the fourth event recorded. */
-const placeYourBetsViews = viewsAtEachEvent({
+const rowsQuestion = {
   kind: 'place-your-bets',
   id: 'rows',
   title: 'How many rows come back',
@@ -14358,7 +14642,47 @@ const placeYourBetsViews = viewsAtEachEvent({
   choices: ['0', '6', '12'],
   recorded: 1,
   answer: momentAt(4),
-})
+}
+const placeYourBetsViews = viewsAtEachEvent(rowsQuestion)
+/** Two questions with another figure between them, as an author can write them: the answers stand in that figure too. */
+const askingViews = viewsAtEachEvent(
+  rowsQuestion,
+  {
+    kind: 'flow-dots',
+    id: 'reads',
+    title: 'Where the rows come from',
+    point: 'All six come from the database.',
+    unit: 'rows',
+    perDot: 1,
+    ways: [
+      {
+        ...momentAt(4),
+        from: 'database',
+        to: 'query',
+        fact: 'rows.length',
+        count: '6',
+        dots: 6,
+      },
+      {
+        ...momentAt(4),
+        from: 'cache',
+        to: 'query',
+        fact: 'cached.length',
+        count: '0',
+        dots: 0,
+      },
+    ],
+  },
+  {
+    ...rowsQuestion,
+    id: 'order',
+    title: 'In which order they come',
+    point: 'The query sorts them.',
+    question: 'Which month comes first?',
+    fact: 'rows[0].month',
+    choices: ["'Dec'", "'Jan'"],
+  },
+)
 /** Two sign-ins of one run: the first at the events 1 and 2, the second at 4 alone; the fifth event is a stop of neither. */
 const scenarioSwitchViews = viewsAtEachEvent({
   kind: 'scenario-switch',
@@ -14528,6 +14852,7 @@ try {
       browserFigures: browserFigureViews,
       stateMachine: stateMachineViews,
       placeYourBets: placeYourBetsViews,
+      asking: askingViews,
       scenarioSwitch: scenarioSwitchViews,
       operationStateChain: operationStateChainViews,
       flowDots: flowDotsViews,

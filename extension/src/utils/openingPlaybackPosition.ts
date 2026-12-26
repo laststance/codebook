@@ -1,3 +1,6 @@
+import { momentBeforeBets } from '../replayFigures/heldExplanation'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
+
 /** What the opening position needs of a verified recording journal. */
 interface RecordingSpan {
   readonly header: { readonly startedMs: number }
@@ -7,6 +10,18 @@ interface RecordingSpan {
   }[]
   readonly endMs?: number
   readonly lastVerifiedMs: number
+}
+
+/** Finds the time of the first stop inside a recording. Called by {@link openingPlaybackPosition}. @example firstStopOf(index, [{ elapsedMs: 2_400 }, { elapsedMs: 900 }]) // => 900 */
+function firstStopOf(
+  index: RecordingSpan,
+  stops: readonly { elapsedMs: number }[] = [],
+): number | undefined {
+  const endMs = index.endMs ?? index.lastVerifiedMs
+  return stops
+    .map(({ elapsedMs }) => elapsedMs)
+    .filter((ms) => ms >= index.header.startedMs && ms <= endMs)
+    .sort((left, right) => left - right)[0]
 }
 
 /**
@@ -27,11 +42,7 @@ export function openingPlaybackPosition(
   stops: readonly { elapsedMs: number }[] | undefined,
   savedMs: number | undefined,
 ): number | undefined {
-  const endMs = index.endMs ?? index.lastVerifiedMs
-  const firstStopMs = stops
-    ?.map(({ elapsedMs }) => elapsedMs)
-    .filter((ms) => ms >= index.header.startedMs && ms <= endMs)
-    .sort((left, right) => left - right)[0]
+  const firstStopMs = firstStopOf(index, stops)
   const firstFrameMs = index.entries.find(
     ({ type }) => type === 'frame',
   )?.elapsedMs
@@ -42,4 +53,36 @@ export function openingPlaybackPosition(
   // A place before the first frame and the first stop shows nothing; earlier versions saved 0.00 s for every replay they opened.
   if (savedMs !== undefined && savedMs >= firstMomentMs) return savedMs
   return firstStopMs ?? firstFrameMs ?? savedMs
+}
+
+/**
+ * Chooses the moment a browser replay opens at when its explanation asks for a guess, before the first stop that holds an answer ({@link momentBeforeBets}); {@link ReplayOpening.loadPlayback} asks it for every open.
+ * @param index - The verified recording journal.
+ * @param stops - The saved study's stops.
+ * @param savedMs - Where the learner left this replay.
+ * @param figures - The figures of its explanation.
+ * @returns
+ * - {@link openingPlaybackPosition}'s moment, when that shows no answer, and always without a question
+ * - Else the first stop, when it stands before the answers
+ * - Else the last frame before them, or the start of the recording
+ * @example openingPositionBeforeBets(index, [{ elapsedMs: 2_400 }], undefined, [betOnThatStop]) // => 900, the last frame before the stop
+ */
+export function openingPositionBeforeBets(
+  index: RecordingSpan,
+  stops: readonly { elapsedMs: number }[] | undefined,
+  savedMs: number | undefined,
+  figures: readonly SavedFigure[] | undefined,
+): number | undefined {
+  const wished = [savedMs, undefined].map((leftAtMs) =>
+    openingPlaybackPosition(index, stops, leftAtMs),
+  )
+  const moments = [
+    index.header.startedMs,
+    ...index.entries
+      .filter(({ type }) => type === 'frame')
+      .map(({ elapsedMs }) => elapsedMs),
+    ...(stops ?? []).map(({ elapsedMs }) => elapsedMs),
+    ...wished.filter((ms) => ms !== undefined),
+  ].sort((one, other) => one - other)
+  return momentBeforeBets(figures, moments, wished)
 }

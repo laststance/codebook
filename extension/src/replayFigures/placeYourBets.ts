@@ -10,6 +10,7 @@ import {
   stopAt,
   type FigureMoment,
   type Report,
+  type ShortValue,
   type StopsBySequence,
 } from './figureParts'
 import {
@@ -18,6 +19,7 @@ import {
   type FigureMomentView,
   type FigurePositions,
 } from './figureViews'
+import { isSameValue, recordedFactAt } from './recordedFact'
 import {
   commonFields,
   factPath,
@@ -46,6 +48,8 @@ export type PlaceYourBetsFigure = Pick<
   /** The place of the recorded value among the choices. */
   recorded: number
   answer: FigureMoment
+  /** Every moment whose stop holds the answer under its own name, that of `answer` among them. A replay opens before the first one ({@link momentBeforeBets}). */
+  answerMoments: number[]
 }
 /** A Place Your Bets figure as the page draws it. It has no `point` like every other figure, because the page shows that sentence before the figure: here it is the `reason` behind the answer. */
 export type PlaceYourBetsView = Pick<
@@ -98,6 +102,19 @@ function choicesOf(
   })
   return inPlainOrder([...written, recorded])
 }
+/** Finds every moment at which the debugger shows the answer under its own name. Called by {@link resolvePlaceYourBets}. @example answerMomentsOf('delay', answer, stops) // => [5, 8] when stop 5 held the value of stop 8 already */
+const answerMomentsOf = (
+  fact: string,
+  answer: ShortValue,
+  stops: StopsBySequence,
+): number[] =>
+  [...stops.values()].flatMap((stop) => {
+    const held = recordedFactAt(stop, fact)
+    return held.status === 'recorded' &&
+      isSameValue(held.readings, answer.readings)
+      ? [stop.moment]
+      : []
+  })
 /** Reads the answer of a Place Your Bets figure. Called by {@link resolveExplainer}. @example resolvePlaceYourBets(record, stops, report).choices // => ['0', '6', '12'] */
 export function resolvePlaceYourBets(
   {
@@ -124,6 +141,7 @@ export function resolvePlaceYourBets(
     ...{ kind, id, title, point, question, fact, choices },
     recorded: choices.indexOf(value.text),
     answer: momentOf(cited),
+    answerMoments: answerMomentsOf(fact, value, stops),
   }
 }
 
@@ -146,14 +164,53 @@ export const viewOfPlaceYourBets = (
   ...shownWords({ title, question, fact, reason }),
   answer: momentViewOf(answer, positions),
 })
-/** Tells what a Place Your Bets figure asks and what it answers. Called by {@link drawnFigureOf}. @example tellPlaceYourBets(figure) // => ['before the guess: “How many rows come back?” 0, 6, 12', 'after it: stop 5 recorded rows.length = 6'] */
-export const tellPlaceYourBets = ({
-  question,
-  choices,
-  recorded,
-  answer: { stop },
-  fact,
-}: PlaceYourBetsFigure): string[] => [
-  `before the guess: “${question}” ${choices.join(', ')}`,
-  `after it: stop ${stop} recorded ${fact} = ${choices[recorded] ?? ''}`,
-]
+/** Says whether a text holds a value as a word or a number of its own: 6 stands in “6件” and not in 16 or 6.5. Called by {@link tellPlaceYourBets}. @example holdsValue('Why the door is open', "'open'") // => true */
+function holdsValue(text: string, value: string): boolean {
+  const bare = (QUOTED_TEXT.exec(value)?.[2] ?? value).trim()
+  if (bare === '') return false
+  const literal = bare.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')
+  return new RegExp(`(?<![\\w.])${literal}(?!\\w|[.,]\\d)`, 'u').test(text)
+}
+/**
+ * Tells what a Place Your Bets figure asks and what it answers, and which words of the author stand there before the guess with the answer in them: Codebook can hold back the explanation, not its title or the question.
+ * Called by {@link drawnFigureOf}.
+ * @param explanationTitle - The title of the explanation, which lists show too.
+ * @example tellPlaceYourBets(figure) // => ['before the guess: “How many rows come back?” 0, 6, 12', 'after it: stop 5 recorded rows.length = 6']
+ */
+export function tellPlaceYourBets(
+  {
+    title,
+    question,
+    choices,
+    recorded,
+    answer: { stop },
+    fact,
+  }: PlaceYourBetsFigure,
+  explanationTitle = '',
+): string[] {
+  const answer = choices[recorded] ?? ''
+  const early = [
+    {
+      text: explanationTitle,
+      warning:
+        'the title of the explanation holds the recorded value: it stands in the Learning Library and above the question. Write another title.',
+    },
+    {
+      text: title,
+      warning:
+        'the title holds the recorded value: the reader sees it before the guess. Write another one.',
+    },
+    {
+      text: question,
+      warning:
+        'the question holds the recorded value: the reader sees it before the guess. Ask without it.',
+    },
+  ]
+  return [
+    `before the guess: “${question}” ${choices.join(', ')}`,
+    `after it: stop ${stop} recorded ${fact} = ${answer}`,
+    ...early.flatMap(({ text, warning }) =>
+      holdsValue(text, answer) ? [warning] : [],
+    ),
+  ]
+}

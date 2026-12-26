@@ -230,6 +230,8 @@ export interface StudyViewMessage {
   nodeHistoryLearningSummary?: NodeLearningSummaryProjection
   /** The figures saved with the explanation of the shown replay, of either family, with the values read from its recording, and where the playhead stands in each. */
   replayFigures?: ReplayFiguresView
+  /** Set while the explanation waits behind the questions it asks first ({@link HeldExplanation}): the summary then shows those and one control that opens the rest. */
+  explanationHeld?: true
   /** The host's sentence for the last test replay move it refused or that failed, so the shared transport's status line reads it with the summary hidden too (DS-G); absent once a move commits. */
   nodeHistoryRefusal?: string
   contentTab?: 'overview' | 'live' | 'recording'
@@ -291,24 +293,26 @@ export function studyHtml(
     '<p id="playback-hint" class="muted" role="status" aria-live="polite"></p><button id="playback-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button>'
   // 5A's Learning summary button stands in the bottom panel's transport, the one shown while the summary is hidden; the summary's own transport shows only with the summary, which the button would bring back (Cycle 0051, DS-E).
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
+  // Stands behind the questions of an explanation in each family's summary; the page shows it while the rest waits.
+  const heldExplanationHtml = `<div class="held-explanation"><p class="muted">${STUDY_UI_OPTIONS.heldExplanation.note}</p><button type="button" data-action="show-explanation">${STUDY_UI_OPTIONS.heldExplanation.show}</button></div>`
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><style nonce="${nonce}">${STUDY_STYLES}${REPLAY_FIGURE_STYLES}</style></head><body class="${markupOnlyIn(kind, 'moments', 'moments-only')}">
 <p id="bootstrap-status" class="status" role="status" aria-live="polite">${escapeHtml(firstWords)}</p><main id="study-content" hidden inert>
 <header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><span class="shortcut-help-label">Keyboard shortcuts </span><kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
 <button data-action="return-wiki" hidden>← Return to Wiki</button><button data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
-<p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
+<p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
 
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden><h2 id="learning-title"></h2><p id="learning-question" class="muted"></p><p id="learning-summary"></p><p class="muted">Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.</p><div id="learning-sequence"></div><div id="learning-figures"></div><div id="learning-step" hidden><h3 id="learning-step-heading"></h3><p id="learning-step-explanation"></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden><h2 id="learning-title"></h2><p id="learning-question" class="muted"></p><div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation"><p id="learning-summary"></p><p class="muted">Saved path · links inspect recorded stops. Source-derived and unknown steps do not establish execution.</p><div id="learning-sequence"></div><div id="learning-figures"></div><div id="learning-step" hidden><h3 id="learning-step-heading"></h3><p id="learning-step-explanation"></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div></div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
-<div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
+<div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
 <section><div class="row"><button class="link" data-action="source">Captured / source-derived document</button><button class="link" data-action="current-file">Open current file</button></div><p id="source-version" class="muted"></p><p id="source-drift" class="error"></p><label><input id="understood" type="checkbox" aria-describedby="understanding-description"><span><span id="understanding-label">I understand this source revision</span><span id="save-state" class="muted"></span></span></label><p id="understanding-description" class="muted" hidden>Applies to this article and every captured citation shown here.</p><p id="progress" class="muted"></p></section></div>
 <section id="source-flow"><h2>Source-linked flow</h2><div id="flow"></div><p id="correspondence" class="muted"></p></section>
 <details id="study-controls"><summary>Study controls</summary><div id="next-scenario"><div class="row"><button class="primary" data-action="connect">Connect your editor agent</button><button data-action="click">Perform configured action once</button></div><p class="muted" id="profile-description">Ask your editor agent to explain a code path in the open repository.</p></div></details>
 <section><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
 <p id="recording-save-state" class="status" role="status" aria-live="polite"></p><details id="evidence-details" hidden><summary id="evidence-summary">Evidence status</summary><p id="study-state" class="status" hidden></p></details>
-<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><p id="node-history-library" class="muted"></p><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-status" class="status" role="status"></p><div class="clamped-text"><p id="node-history-capture-reason" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-history-capture-reason" aria-controls="node-history-capture-reason" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden><div class="clamped-text"><p id="node-learning-question" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-question" aria-controls="node-learning-question" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div class="clamped-text"><p id="node-learning-summary" class="clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-summary" aria-controls="node-learning-summary" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div><div id="node-learning-figures"></div><details id="node-learning-steps-details"><summary id="node-learning-steps-summary">${STUDY_UI_OPTIONS.testReplay.stepDetails}</summary><div id="node-learning-steps"></div></details></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" tabindex="-1" data-focus-fallback hidden></h3><p id="node-history-position" class="status"></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation"></p></div><div id="node-step" hidden><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
+<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><p id="node-history-library" class="muted"></p><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-status" class="status" role="status"></p><div class="clamped-text"><p id="node-history-capture-reason" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-history-capture-reason" aria-controls="node-history-capture-reason" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden><div class="clamped-text"><p id="node-learning-question" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-question" aria-controls="node-learning-question" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation"><div class="clamped-text"><p id="node-learning-summary" class="clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-summary" aria-controls="node-learning-summary" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div><div id="node-learning-figures"></div><details id="node-learning-steps-details"><summary id="node-learning-steps-summary">${STUDY_UI_OPTIONS.testReplay.stepDetails}</summary><div id="node-learning-steps"></div></details></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" tabindex="-1" data-focus-fallback hidden></h3><p id="node-history-position" class="status"></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation"></p></div><div id="node-step" hidden><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
 <section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
 <section id="recording-transport">${markupOnlyIn(kind, 'context', valuesHint)}<div class="playback-row"><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">?</button><button data-playback="start" title="Replay from start" aria-label="Replay from start">↤</button><button id="previous-moment" data-playback="previous" title="Previous recorded stop" aria-label="Previous recorded stop">◀|</button><button class="primary" id="playback-toggle" data-playback="play">Play</button><button id="next-moment" data-playback="next" title="Next recorded stop" aria-label="Next recorded stop">|▶</button><label for="playhead" class="visually-hidden">Recorded position</label><div class="timeline-track"><div id="operation-row" class="operation-row" role="group" aria-label="${STUDY_UI_OPTIONS.operations.groupName}" hidden></div><input id="playhead" type="range" min="0" max="0" step="1" value="0"><div id="history-coverage" role="img" aria-label="${STUDY_UI_OPTIONS.coverage.unknownName}" hidden></div><span id="history-coverage-label" class="muted">History coverage unknown</span></div><span id="playback-position"></span><span id="playback-events" class="playback-events" role="group" aria-label="${STUDY_UI_OPTIONS.testReplay.eventsGroup}" hidden><button id="previous-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.previousEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.previousEvent}</button><button id="next-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.nextEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.nextEvent}</button><button id="previous-operation" type="button" title="${STUDY_UI_OPTIONS.operations.previous}" hidden disabled>${STUDY_UI_OPTIONS.operations.previous}</button><button id="next-operation" type="button" title="${STUDY_UI_OPTIONS.operations.next}" hidden disabled>${STUDY_UI_OPTIONS.operations.next}</button></span></div><p id="operation-caption" class="muted" hidden></p><div id="first-execution-note" class="first-execution-note" hidden><span id="first-execution-text">${STUDY_UI_OPTIONS.pauses.firstExecutionNote}</span> <details id="first-execution-details"><summary>${STUDY_UI_OPTIONS.pauses.firstExecutionDetailsSummary}</summary><p>${STUDY_UI_OPTIONS.pauses.firstExecutionDetails}</p></details></div><span id="pause-announcement" class="visually-hidden" role="status" aria-live="polite"></span><span id="operation-status" class="visually-hidden" role="status" aria-live="polite"></span><div class="playback-status-row"><span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="${markupOnlyIn(kind, 'context', 'visually-hidden')}${markupOnlyIn(kind, 'moments', 'muted')}" role="status" aria-live="polite"></span><details id="playback-options"><summary>Playback details</summary><button data-action="reload-recording">Reload saved recording</button><p>Recorded history only. Playback does not run application code or mark understanding.</p><details id="playback-diagnostics" hidden><summary>Recording error details</summary><p id="playback-diagnostic" class="error"></p></details></details>${markupOnlyIn(kind, 'moments', learningSummaryButton)}</div><p id="playback-pending" class="muted"></p><p id="playback-reason" class="error"></p>${markupOnlyIn(kind, 'moments', valuesHint)}</section>
@@ -400,6 +404,69 @@ function studyClient(
     message: StudyViewMessage,
   ): StudyViewMessage['replayFigures'] =>
     summary ? message.replayFigures : undefined
+  /** Gives the questions a reader answers first, or the other figures: the questions stand in front of the explanation, because it names their answers. @example figuresThat(true, view)?.figures.length // => 2 */
+  const figuresThat = (
+    ask: boolean,
+    view: StudyViewMessage['replayFigures'],
+  ): StudyViewMessage['replayFigures'] => {
+    const isWanted = (_: unknown, index: number): boolean =>
+      (view?.figures[index]?.kind === 'place-your-bets') === ask
+    return (
+      view && {
+        figures: view.figures.filter(isWanted),
+        states: view.states.filter(isWanted),
+      }
+    )
+  }
+  /** Says whether the shown replay has questions to answer before its explanation. Read by {@link holdExplanation}. @example asksFirst(message) // => true for a Place Your Bets figure */
+  const asksFirst = ({ replayFigures }: StudyViewMessage): boolean =>
+    (replayFigures?.figures ?? []).some(
+      ({ kind }) => kind === 'place-your-bets',
+    )
+  /**
+   * Takes the keyboard along when the part it stood in is held back or opens: from the control that opened the explanation to the explanation, and from inside it to that control when a save asks a new question while the learner reads. A control elsewhere keeps the keyboard, such as the guess that opened it.
+   * Called by {@link holdExplanation}.
+   * @param pane - The ids' first part of the family the pane shows.
+   * @param isHeld - Whether the explanation is held back now.
+   * @example takeKeyboardAlong('node-learning', false)
+   */
+  const takeKeyboardAlong = (
+    pane: 'learning' | 'node-learning',
+    isHeld: boolean,
+  ): void => {
+    const explanation = element(`${pane}-explanation`)
+    const opener = element(`${pane}-bets`).nextElementSibling
+    const focused = keyboardControl()
+    const left = isHeld ? explanation : opener
+    if (!focused || !left?.contains(focused)) return
+    moveFocusOf(focused, () => {
+      if (isHeld) return opener?.querySelector('button')
+      // Named and focusable only here, so that an explanation without questions stays as it was.
+      explanation.tabIndex = -1
+      explanation.setAttribute('role', 'region')
+      explanation.setAttribute('aria-label', options.heldExplanation.region)
+      return explanation
+    })
+  }
+  /**
+   * Holds the explanation back while its questions are open, or shows it: the style sheet hides the parts that name recorded values, for a screen reader too, and the status line tells when the explanation opens.
+   * Called for every Study message, before its texts are measured.
+   * @param message - The current Study message, which shows a browser recording or, without one, another replay.
+   * @example holdExplanation(message)
+   */
+  const holdExplanation = (message: StudyViewMessage): void => {
+    const { dataset } = document.body
+    const isHeld = message.explanationHeld === true
+    const wasHeld = dataset.explanationHeld !== undefined
+    if (isHeld)
+      dataset.explanationHeld = message.recording ? 'browser' : 'history'
+    else delete dataset.explanationHeld
+    if (wasHeld === isHeld) return
+    // Another replay without a question can have taken the place of the one that asked.
+    if (!asksFirst(message)) return text('explanation-status', '')
+    text('explanation-status', isHeld ? '' : options.heldExplanation.opened)
+    takeKeyboardAlong(message.recording ? 'learning' : 'node-learning', isHeld)
+  }
   const send = (message: object): void =>
     api.postMessage({ ...message, revision: current?.revision })
   const button = (action: string) =>
@@ -3155,16 +3222,33 @@ function studyClient(
     },
   )
   // The presses of a browser recording carry the recorded time they seek to; those of every other replay an event.
-  const showBrowserFigures = installFigures(
-      element('learning-figures'),
-      'recordedMs',
-      { keyboardControl, moveFocusOf },
-    ),
-    showHistoryFigures = installFigures(
-      element('node-learning-figures'),
-      'nodeHistorySequence',
-      { keyboardControl, moveFocusOf },
+  /** Installs the two places a pane shows figures at: its questions in front of the explanation, all others inside it. @example figuresOfPane('learning', 'recordedMs')(message.replayFigures) */
+  const figuresOfPane = (
+    pane: 'learning' | 'node-learning',
+    carries: Parameters<typeof installFigures>[1],
+  ): ReturnType<typeof installFigures> => {
+    const keyboard = { keyboardControl, moveFocusOf }
+    const showBets = installFigures(
+      element(`${pane}-bets`),
+      carries,
+      keyboard,
+      () => {
+        if (current?.explanationHeld)
+          send({ type: 'action', action: 'show-explanation' })
+      },
     )
+    const showOthers = installFigures(
+      element(`${pane}-figures`),
+      carries,
+      keyboard,
+    )
+    return (view): void => {
+      showBets(figuresThat(true, view))
+      showOthers(figuresThat(false, view))
+    }
+  }
+  const showBrowserFigures = figuresOfPane('learning', 'recordedMs'),
+    showHistoryFigures = figuresOfPane('node-learning', 'nodeHistorySequence')
   /**
    * Says whether a control lost the focus without the learner taking it off inside the pane: the editor took it when the learner left the pane at that control, or the page took it by disabling the control or by taking it out. Read by {@link keptFocusHolder}.
    * @param control - The control that held the focus.
@@ -4069,7 +4153,7 @@ function studyClient(
   /**
    * Says which moves a test replay's transport has, from the selected event's place among the whole history's first and last events (compared by sequence: several events may share a time); read by {@link renderTestReplayMoves}.
    * @param message - The current Study message.
-   * @returns `noMove` without a history or events, `noEventMove` also for a history of one event, and whether the selected event is the first (`atFirst`) or the last (`atLast`).
+   * @returns `noMove` without a history or events, `noEventMove` also for a history of one event, and whether the selected event is the first (`atFirst`, also for a replay that stands in front of it with no event selected) or the last (`atLast`).
    * @example testReplayMoveLimits(message) // => { noMove: false, noEventMove: false, atFirst: true, atLast: false }
    */
   const testReplayMoveLimits = (message: StudyViewMessage) => {
@@ -4082,10 +4166,15 @@ function studyClient(
     return {
       noMove,
       noEventMove: noMove || eventCount < 2,
-      atFirst: isSequenceAt(selected, ends?.firstSequence),
+      atFirst: isAtStart(selected, ends?.firstSequence),
       atLast: isSequenceAt(selected, ends?.lastSequence),
     }
   }
+  /** Says whether no event lies before the selected one, also while a replay stands in front of its first event with none selected; read by {@link testReplayMoveLimits}. @example isAtStart(undefined, 3) // => true */
+  const isAtStart = (
+    selected: number | undefined,
+    first: number | undefined,
+  ): boolean => selected === undefined || isSequenceAt(selected, first)
   /**
    * Says whether the selected event is the one at a history's end, both given by sequence; read by {@link testReplayMoveLimits}.
    * @param selected - The selected event's sequence, if any.
@@ -4150,8 +4239,17 @@ function studyClient(
     toggle.title = label
     toggle.disabled = !canToggleTestReplay(message, playing)
   }
+  /** Says whether an event lies ahead of a test replay's playhead: always in front of the first one, where a replay stands that opened with none selected, but not while the replay is still opening. Read by {@link canToggleTestReplay}. @example hasEventAhead({ sequence: 4, lastSequence: 9 }, false) // => true */
+  const hasEventAhead = (
+    {
+      sequence,
+      lastSequence,
+    }: NonNullable<StudyViewMessage['nodeHistoryPlayback']>,
+    isOpening: boolean,
+  ): boolean =>
+    sequence === undefined ? !isOpening : sequence !== lastSequence
   /**
-   * Says whether a test replay's Play or Pause can act: Pause always while it plays; Play needs two or more events, a selected event that is not the last one, and no moment loading (DS-C); read by {@link renderTestReplayToggle}.
+   * Says whether a test replay's Play or Pause can act: Pause always while it plays; Play needs two or more events, a selected event that is not the last one or a replay that opened in front of its first event, and no moment loading (DS-C); read by {@link renderTestReplayToggle}.
    * @param message - The current Study message.
    * @param playing - Whether the test replay plays.
    * @returns `true` when the control is enabled.
@@ -4165,8 +4263,8 @@ function studyClient(
     // A history of one event has nothing to play to (DS-C).
     if (!message.nodeHistory || (message.nodeHistoryEventCount ?? 0) < 2)
       return false
-    if (!playbackState?.sequence || playbackState.loading) return false
-    return playing || playbackState.sequence !== playbackState.lastSequence
+    if (!playbackState || playbackState.loading) return false
+    return playing || hasEventAhead(playbackState, message.loading)
   }
   /**
    * Names the shown replay's profile on the shared slider and gives it that family's tooltip, so the shortcut list and the tooltip say server or Extension replay for those replays; called by {@link renderTestReplayPlayhead}.
@@ -5754,6 +5852,7 @@ function studyClient(
     const learning = recording?.learningSummary
     element('learning-material').hidden = !learning
     element('learning-unavailable').hidden = !recording || Boolean(learning)
+    holdExplanation(message)
     showBrowserFigures(figuresWith(learning, message))
     if (learning) {
       text('learning-title', learning.content.title)

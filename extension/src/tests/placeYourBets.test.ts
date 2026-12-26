@@ -171,3 +171,34 @@ test('the answer to a save tells what a reader sees before the guess and after i
     'after it: stop 5 recorded count = 6',
   ])
 })
+
+// Value: protects=the learner whose guess is spoiled by words that stand there before it: the title in the Learning Library, the figure's title and its question; fails_when=the chat is not told which of its words hold the recorded value, or is told so for a number that only contains it; why_new=Cycle 0213, seen natively: a title and a question with the value in them; seam=none
+test('the answer to a save names the words that hold the recorded value before the guess', () => {
+  // Arrange
+  const tell = (record: object, title?: string) =>
+    drawnFigureOf(
+      figureFrom({ ...ROWS, ...record }, STOPS),
+      (text) => text,
+      title,
+    ).shows.slice(2)
+
+  // Act and assert
+  assert.deepEqual(tell({}, 'Reading 16 rows of page 60, 6.5 ms each'), [])
+  assert.deepEqual(
+    tell({ question: '6件のとき、いくつ返る？' }, 'Why the list has 6 rows'),
+    [
+      'the title of the explanation holds the recorded value: it stands in the Learning Library and above the question. Write another title.',
+      'the question holds the recorded value: the reader sees it before the guess. Ask without it.',
+    ],
+  )
+  assert.deepEqual(
+    tell({
+      fact: 'label',
+      guesses: ["'closed'"],
+      title: 'Why the door is open',
+    }),
+    [
+      'the title holds the recorded value: the reader sees it before the guess. Write another one.',
+    ],
+  )
+})

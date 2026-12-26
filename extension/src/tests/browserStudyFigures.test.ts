@@ -123,9 +123,10 @@ async function savedFigures(run: EntryRun): Promise<SavedFigure[]> {
   return run.library.readFigures(study)
 }
 
-/** Records a click in the fake editor, explains its stop with {@link THEME} as a chat does, ends the run and closes the window; gives what the chat was answered and how a restarted window opens the replay. */
+/** Records a click in the fake editor, explains its stop with {@link THEME} or the given figures as a chat does, ends the run and closes the window; gives what the chat was answered and how a restarted window opens the replay. */
 async function explainedRecording(
   context: Parameters<typeof startPausedEntryRun>[0],
+  explainers: Record<string, unknown>[] = [THEME],
 ) {
   let answered: unknown
   const harness = await recordedReaderHarness(true, true, 1, async (live) => {
@@ -141,7 +142,7 @@ async function explainedRecording(
       sourceHash: stop.source.hash,
       valuePaths: ['value:nextTheme'],
       interpretation: 'The click chooses the other theme.',
-      explainers: [THEME],
+      explainers,
       learningSummary: {
         question: 'How does the theme change?',
         title: 'Theme choice',
@@ -234,6 +235,46 @@ test('a figure saved while a browser run is explained stands at the playhead of 
   })
   const study = await fresh['library']!.readStudy(harness.studyId)
   assert.equal(JSON.stringify(study).includes('explainers'), false)
+})
+
+// Value: protects=the learner of a browser recording who asked to guess first; fails_when=the recording opens at the stop with the answer, in a new window too, or its explanation stands open from the first message; why_new=Cycle 0213; seam=the fake editor and runtime of recordedReaderHarness; no_claim=drawing (Reader DOM)
+test('a browser recording that asks opens before its answer with the explanation held back until the learner wants it', async (context) => {
+  // Arrange
+  const { harness, openInNewWindow, shown } = await explainedRecording(
+    context,
+    [
+      {
+        id: 'guess',
+        kind: 'place-your-bets',
+        title: 'Before the click',
+        point: 'Nobody switched it on.',
+        question: 'Is the control on when the click begins?',
+        stop: 1,
+        fact: 'enabled',
+        guesses: ['true'],
+      },
+    ],
+  )
+  const messagesBefore = harness.postedMessages().length
+
+  // Act
+  const fresh = await openInNewWindow()
+  const opened = shown()
+  const toldEarly = harness
+    .postedMessages()
+    .slice(messagesBefore)
+    .filter(
+      ({ recording, explanationHeld }) =>
+        recording?.learningSummary && !explanationHeld,
+    )
+  await fresh.action('show-explanation')
+  const open = shown()
+
+  // Assert: the stop stands at 100 ms.
+  assert.ok(opened.recording!.presentedMs! < 100)
+  assert.equal(opened.explanationHeld, true)
+  assert.deepEqual(toldEarly, [])
+  assert.equal('explanationHeld' in open, false)
 })
 
 // Value: protects=the learner whose file of figures was changed or damaged outside Codebook: the replay still opens with its explanation and says what is missing; fails_when=the damaged file stops the open, hides the summary, or the figures go without a word; why_new=Cycle 0209; seam=the fake editor and runtime of recordedReaderHarness

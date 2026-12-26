@@ -36,6 +36,7 @@ export const REPLAY_FIGURE_STYLES = `
  * @param container - The element the figures stand in.
  * @param carries - The `data-` field by which the page's click handler knows the moment of a press: an event of a history (`nodeHistorySequence`), or a time of a browser recording (`recordedMs`).
  * @param keyboard - The page's memory of the control the keyboard stands at, also while the learner is in another part of the editor, and its rule that places the focus of a control that left.
+ * @param whenAnswered - Called after a guess when no question of the container is open any more.
  * @returns A function that shows the figures of a Study message, or none.
  * @example const showFigures = installReplayFigures(element('node-learning-figures'), 'nodeHistorySequence', { keyboardControl, moveFocusOf }); showFigures(message.replayFigures)
  */
@@ -52,6 +53,7 @@ export function installReplayFigures(
       target: () => HTMLElement | null | undefined,
     ) => void
   },
+  whenAnswered?: () => void,
 ): (view: ReplayFiguresView | undefined) => void {
   type Part = { element: HTMLElement; press: HTMLButtonElement }
   type DrawnBody = {
@@ -63,10 +65,15 @@ export function installReplayFigures(
     note?: string
     /** Set for a figure that shows its recorded moment later than itself: it has no Back, no Next and no line about the playhead, which would lead there first. */
     isGuess?: true
+    /** Says whether the learner has answered; given by a figure that asks. */
+    isAnswered?: () => boolean
     /** Marks what else of the figure stands at the playhead than its parts. */
     follow?: (state: ReplayFigureState) => void
   }
-  type DrawnFigure = Pick<DrawnBody, 'follow' | 'parts' | 'scroller'> & {
+  type DrawnFigure = Pick<
+    DrawnBody,
+    'follow' | 'isAnswered' | 'parts' | 'scroller'
+  > & {
     /** What the figure was drawn from. */
     key: string
     element: HTMLElement
@@ -388,7 +395,10 @@ export function installReplayFigures(
     }
     buttons.forEach((button, index) =>
       button.addEventListener('click', () => {
-        if (button.getAttribute('aria-disabled') !== 'true') show(index)
+        if (button.getAttribute('aria-disabled') === 'true') return
+        show(index)
+        if (drawn.every(({ isAnswered }) => isAnswered?.() ?? true))
+          whenAnswered?.()
       }),
     )
     again.addEventListener('click', () => {
@@ -405,6 +415,7 @@ export function installReplayFigures(
       body: draw('div', '', question, choices, verdict, hidden),
       parts: [{ element: answer, press }],
       isGuess: true,
+      isAnswered: () => !hidden.hidden,
       note: 'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
     }
   }
@@ -638,6 +649,7 @@ export function installReplayFigures(
       body,
       parts,
       isGuess,
+      isAnswered,
       note,
       scroller,
       follow: followBody,
@@ -645,7 +657,7 @@ export function installReplayFigures(
     for (const part of parts) part.element.dataset.figurePart = ''
     if (isGuess) {
       element.append(body, draw('small', '', note ?? ''))
-      return { key, element, parts, follow: followBody }
+      return { key, element, parts, isAnswered, follow: followBody }
     }
     const back = drawButton('', 'Back'),
       next = drawButton('', 'Next'),

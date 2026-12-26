@@ -226,6 +226,7 @@ import {
   type NodeHistoryMomentInput,
 } from './replayDebuggerSlot'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { HeldExplanation } from './replayFigures/heldExplanation'
 import { projectBrowserReplayFigures } from './replayFigures/projectBrowserReplayFigures'
 import { projectTestReplayFigures } from './replayFigures/projectTestReplayFigures'
 import type { SavedFigure } from './replayFigures/resolveExplainer'
@@ -582,7 +583,12 @@ const actionSchema = z.enum([
   'retry',
   'reload-recording',
   'show-variables',
+  'show-explanation',
 ])
+/** The pane each Read action of {@link StudyWorkspace.action} reads. */
+const PANE_OF_READ_ACTION: Partial<
+  Record<z.infer<typeof actionSchema>, 'app' | 'source' | 'context'>
+> = { 'read-app': 'app', 'read-source': 'source', 'read-context': 'context' }
 /** When {@link StudyWorkspace} offers Cursor's learner the Move View step for the Learning summary: after the summary was shown, or after Show Variables put Run and Debug in its place. */
 type SummaryPlacementOccasion = 'summary-shown' | 'summary-displaced'
 /** What the Move View offer says on each occasion. */
@@ -1228,6 +1234,8 @@ export class StudyWorkspace {
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
   /** The figures of that explanation with the values read from the history; they change only with it. */
   private selectedNodeHistoryFigures?: readonly SavedFigure[]
+  /** Whether the explanation of the shown replay, of either family, waits behind the questions it asks first; begun again by each open. */
+  private readonly heldExplanation = new HeldExplanation()
   /** The learner's per-step understanding checks of the shown replay: their file's decisions, saves in flight and failures. */
   private readonly stepUnderstanding = new StepUnderstandingSessions(
     () => {
@@ -8229,9 +8237,8 @@ export class StudyWorkspace {
       else if (!this.contextPanel && !this.liveComposition) await this.open()
       else this.revealPane(this.contextPanel, undefined, false)
     }
-    if (action === 'read-app') await this.readStudyPane('app')
-    if (action === 'read-source') await this.readStudyPane('source')
-    if (action === 'read-context') await this.readStudyPane('context')
+    const readPane = PANE_OF_READ_ACTION[action]
+    if (readPane) await this.readStudyPane(readPane)
     if (action === 'enlarge-app') {
       if (!this.app)
         throw new Error('Open an application observation before enlarging it.')
@@ -8252,6 +8259,10 @@ export class StudyWorkspace {
       } finally {
         this.isShowingNativeVariables = false
       }
+    }
+    if (action === 'show-explanation') {
+      this.heldExplanation.show(this.shownReplayFigures())
+      this.publish()
     }
     if (action === 'arrange') await this.restoreLayoutOfControl(fromPane)
     if (action === 'current-file') {
@@ -12861,6 +12872,19 @@ export class StudyWorkspace {
   }
 
   /**
+   * Gives the figures of the replay the panes show: those of the browser recording, else those of the selected history. Read by {@link message} and by the `show-explanation` action.
+   * @param bundle - The recording's moment that the message shows, which can still be on its way to the controller: its explanation is held back from its first message on.
+   * @example this.shownReplayFigures()?.length // => 3
+   */
+  private shownReplayFigures(
+    bundle = this.playback?.bundle(),
+  ): readonly SavedFigure[] | undefined {
+    return this.browserReplayShown()
+      ? bundle?.figures
+      : this.selectedNodeHistory && this.selectedNodeHistoryFigures
+  }
+
+  /**
    * Projects a selected test replay's three views for the Study message: the Application pane's recorded output, the Study section's lines and the learning material for the one summary renderer; called by {@link message}, so the message's own projection gains no branch (EN14).
    * The output is read once per opened history ({@link indexNodeTestOutput}); the Application view's generation changes only when the shown moment does, so its document is updated once per change.
    * @param history - The selected test replay, all its entries; absent when none is selected.
@@ -13880,6 +13904,7 @@ export class StudyWorkspace {
           },
       ...nodeViews,
       ...projectBrowserReplayFigures(browserReplay, bundle, playbackState),
+      ...this.heldExplanation.fieldFor(this.shownReplayFigures(bundle)),
       ...(selectedNodeHistory && this.nodeHistoryOpenToken !== undefined
         ? { nodeHistoryScrollToken: this.nodeHistoryOpenToken }
         : {}),
@@ -33591,6 +33616,23 @@ export class StudyWorkspace {
     this.nodeSourceSlotHeld = undefined
     this.decorateNodeSourceSlot()
     this.sourceChanges.fire(slot.uri)
+  }
+
+  /**
+   * Shows a replay that stands before its first event: the recorded-source slot opens with the line that nothing is recorded there, so the source keeps its column beside the application, and no stop is selected.
+   * Called by {@link ReplayOpening.openNodeHistory} for a replay whose first event already holds the answer to a question of its explanation.
+   * @param history - The history that opens.
+   * @example await this.showNodeHistoryStart(history)
+   */
+  private async showNodeHistoryStart(
+    history: NodeTestHistoryIndex,
+  ): Promise<void> {
+    await this.showNodeSourceSlot(
+      history,
+      undefined,
+      this.selectedNodeHistoryRequest,
+    )
+    this.decorateNodeSourceSlot(true)
   }
 
   /**

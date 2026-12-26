@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { openingPlaybackPosition } from '../utils/openingPlaybackPosition'
+import type { SavedFigure } from '../replayFigures/resolveExplainer'
+import {
+  openingPlaybackPosition,
+  openingPositionBeforeBets,
+} from '../utils/openingPlaybackPosition'
 
 /** A recording of nine seconds whose first frame came after 310 ms. */
 const RECORDING = {
@@ -38,4 +42,44 @@ test('a browser replay opens where the learner left it, unless nothing was recor
   assert.equal(openingPlaybackPosition(RECORDING, STOPS, 0), 2_400)
   assert.equal(openingPlaybackPosition(FRAMELESS, STOPS, 1_200), 2_400)
   assert.equal(openingPlaybackPosition(FRAMELESS, [], 1_200), 1_200)
+})
+
+// Value: protects=the learner who guesses what a browser recording holds; fails_when=it opens at the stop with the answer or at a saved place behind it, or gives up a place in front of it; why_new=Cycle 0213; seam=none
+test('a browser replay that asks opens at the last frame before its answer, or where the learner left it in front of that', () => {
+  // Arrange
+  const askAbout = (...answerMoments: number[]): SavedFigure[] => [
+    {
+      kind: 'place-your-bets',
+      id: 'guess',
+      title: 'How many',
+      point: 'Counted twice.',
+      question: 'How many?',
+      fact: 'count',
+      choices: ['1', '2'],
+      recorded: 1,
+      answer: {
+        stop: 1,
+        moment: 2_400,
+        time: '2.40 s',
+        place: 'a.ts:1',
+        wholePlace: 'src/a.ts:1',
+      },
+      answerMoments,
+    },
+  ]
+  const opening = (savedMs: number | undefined, figures: SavedFigure[]) =>
+    openingPositionBeforeBets(RECORDING, STOPS, savedMs, figures)
+
+  // Act and assert
+  assert.equal(opening(undefined, askAbout(2_400)), 900)
+  assert.equal(opening(3_000, askAbout(2_400)), 900)
+  assert.equal(opening(700, askAbout(2_400)), 700)
+  // The first stop does not hold the answer.
+  assert.equal(opening(6_000, askAbout(5_000)), 2_400)
+  assert.equal(opening(3_000, []), 3_000)
+  // Nothing was recorded before the answer.
+  assert.equal(
+    openingPositionBeforeBets(FRAMELESS, STOPS, undefined, askAbout(2_400)),
+    0,
+  )
 })
