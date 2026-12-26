@@ -2,13 +2,14 @@ import { escapeRegExp } from './escapeRegExp'
 import {
   functionBodiesOf,
   lineOfToken,
+  tokenBefore,
   type SourceFunction,
   type TokenizedSource,
 } from './functionBodiesOf'
 import { lineStartsOf } from './maskedSource'
 import { tokenFrom } from './sourcePlaces'
 import { sourceTokensOf, tokenTextOf } from './sourceTokens'
-import { textRegionsOf } from './textRegionsOf'
+import { JAVASCRIPT_PATH, textRegionsOf } from './textRegionsOf'
 import { truthOfPiece } from './truthOfPiece'
 import {
   handlersByIndentation,
@@ -35,6 +36,8 @@ export type SourceFlow = {
   isCallIn: (cited: CitedLines, name: string) => boolean
   /** Whether the cited lines, which stand in a function of that name, call this very function: `work()` or `this.work()`, not `queue.work()`. */
   isOwnCallIn: (cited: CitedLines, name: string) => boolean
+  /** Whether a call by a bare name can mean only a function of this very file, never one of another. */
+  isOnlyItsOwn: (name: string) => boolean
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
 }
@@ -46,12 +49,12 @@ const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** Languages that write the condition of a statement behind it. */
 const TRAILING_CONDITION_PATH = /\.rb$/i
 const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw', 'raise'])
-/** What a name belongs to, where a sign for that stands right before it; the three dots of a list and the two of a range are none. */
-const HOLDER_BEFORE = /([\w$]*)[?!]?(?:(?<!\.)\.|::|->)$/
+/** Languages in which `->` says what a name belongs to; in every other one it is the arrow of a function, a type or a case. */
+const ARROW_HOLDER_PATH = /\.(?:php|[ch]|cc|cpp|hpp)$/i
+/** Languages in which a dot joins two texts. */
+const JOINING_DOT_PATH = /\.php$/i
 /** The words for the object or the class a method runs on. */
 const OWN_HOLDER = /^(?:\$?this|self|Self|cls|static)$/
-/** The most characters read before a name for what it belongs to. */
-const HOLDER_MAX_CHARS = 100
 /** The brackets of a call behind the name, with the types it is given: `<User>(`, in Rust `::<User>(`. */
 const CALL_WITH_TYPES = /(?:::)?<[^;]{0,200}?>\(/y
 /** What a statement can begin behind on its line. */
@@ -117,6 +120,13 @@ export function sourceFlowOf(
     lineStarts: lineStartsOf(text),
   }
   const { bodies, blocks, unread } = functionBodiesOf(source, path)
+  const nameTokens = new Set(
+    Array.from(bodies.values(), ({ nameToken }) => nameToken),
+  )
+  /** The signs of two characters that say what a name belongs to. */
+  const holderPairs = new Set(
+    ARROW_HOLDER_PATH.test(path) ? ['::', '->'] : ['::'],
+  )
   const wordAt = (index: number): string => tokenTextOf(text, tokens, index)
   const lineOf = (index: number): number => lineOfToken(source, index)
 
@@ -276,15 +286,10 @@ export function sourceFlowOf(
         }
   }
 
-  /** Whether a name is declared on a line, where the brackets behind it hold its parameters. */
-  const isDeclaredOn = (line: number, name: string): boolean =>
-    Array.from(bodies.values()).some(
-      (found) => found.firstLine === line && found.name === name,
-    )
   /** Whether a token calls a function of a name. */
   const isCallOf = (index: number, name: string): boolean => {
-    if (wordAt(index) !== name || isDeclaredOn(lineOf(index), name))
-      return false
+    // Where a function is declared, the brackets behind its name hold its parameters.
+    if (wordAt(index) !== name || nameTokens.has(index)) return false
     const before = besideOf(index, -1)
     const after = besideOf(index, 1)
     CALL_WITH_TYPES.lastIndex = tokens.ends[index]!
@@ -297,18 +302,53 @@ export function sourceFlowOf(
   }
   const isCallIn = (cited: CitedLines, name: string): boolean =>
     tokensOn(cited.line, cited.endLine).some((index) => isCallOf(index, name))
+  /** The token before the sign that says what a name belongs to (`queue.work`), and `undefined` for a bare name. */
+  const holderEndOf = (index: number): number | undefined => {
+    const last = tokenBefore(source, index)
+    const first = tokenBefore(source, last)
+    if (holderPairs.has(wordAt(first) + wordAt(last)))
+      return tokenBefore(source, first)
+    // The three dots of a list and the two of a range are no such sign.
+    const isDot = wordAt(last) === '.' && wordAt(first) !== '.'
+    return isDot && !JOINING_DOT_PATH.test(path) ? first : undefined
+  }
+  /** What a name belongs to; an empty text for something without a name, and `undefined` for a bare name. */
+  const holderOf = (index: number): string | undefined => {
+    const end = holderEndOf(index)
+    if (end === undefined) return undefined
+    // `queue?.work()` and `queue!.work()` belong to the queue.
+    return wordAt(/^[?!]$/.test(wordAt(end)) ? tokenBefore(source, end) : end)
+  }
   /** Whether a name stands by itself or on the object its method runs on. */
   const isOwnName = (index: number): boolean => {
-    const start = tokens.starts[index]!
-    const holder = HOLDER_BEFORE.exec(
-      text.slice(Math.max(0, start - HOLDER_MAX_CHARS), start),
-    )?.[1]
+    const holder = holderOf(index)
     return holder === undefined || OWN_HOLDER.test(holder)
   }
   const isOwnCallIn = (cited: CitedLines, name: string): boolean =>
     tokensOn(cited.line, cited.endLine).some(
       (index) => isCallOf(index, name) && isOwnName(index),
     )
+  const isOnlyItsOwn = (name: string): boolean => {
+    // Elsewhere files share names without an import, or give one name to several functions.
+    if (!JAVASCRIPT_PATH.test(path)) return false
+    const declared = Array.from(bodies).filter(
+      ([, found]) => found.name === name,
+    )
+    const places = tokens.kinds.flatMap((_kind, index) =>
+      wordAt(index) === name ? [index] : [],
+    )
+    return (
+      declared.length > 0 &&
+      // Outside every bracket, so neither a method nor a function inside another.
+      declared.every(([brace]) => tokens.parents[brace] === -1) &&
+      // An import, a parameter or a variable of that name can hold a function of another file.
+      places.every(
+        (index) =>
+          nameTokens.has(index) ||
+          (isCallOf(index, name) && holderOf(index) === undefined),
+      )
+    )
+  }
 
   const truthNeededBy = (
     cited: CitedLines,
@@ -326,7 +366,17 @@ export function sourceFlowOf(
     const condition = text
       .slice(tokens.ends[word], tokens.starts[exit])
       .replace(/(?:\belse\b)?\s*[{:]?\s*$/, '')
-    return truthOfPiece(piece, condition, wordAt(word) === 'if')
+    return truthOfPiece(piece, condition, {
+      holds: wordAt(word) === 'if',
+      path,
+    })
   }
-  return { functionAt, exitIn, isCallIn, isOwnCallIn, truthNeededBy }
+  return {
+    functionAt,
+    exitIn,
+    isCallIn,
+    isOwnCallIn,
+    isOnlyItsOwn,
+    truthNeededBy,
+  }
 }

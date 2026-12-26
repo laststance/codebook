@@ -289,8 +289,12 @@ function checkNumberedCallouts({ code, callouts }, read, report) {
 
 // ---- Code Step Tour ----
 
-/** Whether the cited lines of a step call a function, so it is entered again. Called by {@link reachAfter}. @example isCalledBy({ path: 'a.ts', line: 3, has: 'load(' }, { name: 'load' }, read) // => true */
-const isCalledBy = (step, { name }, read) => name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name);
+/** Whether the cited lines of a step call a function, so it is entered again. A call in another file counts too, unless the name can mean only a function of that file. Called by {@link reachAfter}. @example isCalledBy({ path: 'a.ts', line: 3, has: 'load(' }, { name: 'load', path: 'a.ts' }, read) // => true */
+function isCalledBy(step, { name, path }, read) {
+  if (name === undefined) return false;
+  const flow = read.sourceOf(step.path).flow();
+  return flow.isCallIn(step, name) && (step.path === path || !flow.isOnlyItsOwn(name));
+}
 /** Whether a line lies in a range of lines. Called by {@link isElsewhereIn} and {@link reachAfter}. @example isWithin(3, { firstLine: 3, lastLine: 5 }) // => true */
 const isWithin = (line, { firstLine, lastLine }) => line >= firstLine && line <= lastLine;
 /** Whether a cited line is another line of the function that was left. Until the function goes on, a line inside the returned expression still belongs to the statement that left it. Called by {@link reachAfter}. @example isElsewhereIn({ path: 'a.ts', line: 9 }, left, left.exit.handlers, read) // => true */

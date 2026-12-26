@@ -777,26 +777,18 @@ test('the script and the style of a page with figures build nothing from text, s
   assert.doesNotMatch(EXPLAINER_STYLES, /transition|animation|url\(|@import|</)
 })
 
-/** A tour through one invented file: a caller and a function whose lines the test gives. */
-function tourOf(
-  body: string[],
+/** A tour through one invented file whose second line calls `work`, which begins on its fifth. */
+function tourIn(
+  path: string,
+  lines: string[],
   steps: Record<string, unknown>[],
 ): Promise<string> {
-  const lines = [
-    'export function caller() {',
-    '  work()',
-    '}',
-    '',
-    'export function work() {',
-    ...body,
-    '}',
-  ]
-  const part = (id: string, line: number, has: string) => ({
+  const part = (id: string, line: number) => ({
     id,
     label: id,
-    path: 'src/work.ts',
+    path,
     line,
-    has,
+    has: `${id}()`,
   })
   return outcomeOf(
     [
@@ -805,16 +797,13 @@ function tourOf(
         kind: 'code-step-tour',
         title: 'How work runs',
         point: 'It runs once.',
-        parts: [
-          part('caller', 1, 'function caller'),
-          part('work', 5, 'function work'),
-        ],
+        parts: [part('caller', 1), part('work', 5)],
         steps: [
           {
             from: 'caller',
             to: 'work',
             label: 'calls work',
-            path: 'src/work.ts',
+            path,
             line: 2,
             has: 'work()',
           },
@@ -822,14 +811,85 @@ function tourOf(
             from: 'work',
             to: 'work',
             label: 'goes on',
-            path: 'src/work.ts',
+            path,
             ...step,
           })),
         ],
       },
     ],
-    { sources: { 'src/work.ts': lines } },
+    { sources: { [path]: lines } },
   )
+}
+
+/** The same tour through TypeScript, where the test gives only the body of `work`: it begins on line 6. */
+const tourOf = (
+  body: string[],
+  steps: Record<string, unknown>[],
+): Promise<string> =>
+  tourIn(
+    'src/work.ts',
+    [
+      'export function caller() {',
+      '  work()',
+      '}',
+      '',
+      'export function work() {',
+      ...body,
+      '}',
+    ],
+    steps,
+  )
+
+/** A tour that leaves `finish` of `src/job.ts` by its return, cites a call in another file, and goes on in `finish` before that return. */
+function tourThroughNamesake(
+  path: string,
+  lines: string[],
+  call: string,
+): Promise<string> {
+  const job = [
+    'export function finish(row) {',
+    '  log(row)',
+    '  return row',
+    '}',
+  ]
+  const steps = [
+    { path: 'src/job.ts', line: 3, has: 'return row' },
+    {
+      path,
+      line: 1 + lines.findIndex((line) => line.trim() === call),
+      has: call,
+    },
+    { path: 'src/job.ts', line: 2, has: 'log(row)' },
+  ]
+  return outcomeOf(
+    [
+      {
+        id: 'finish',
+        kind: 'code-step-tour',
+        title: 'How a job ends',
+        point: 'It ends once.',
+        parts: [
+          { id: 'job', label: 'job', ...steps[0] },
+          { id: 'other', label: 'other', ...steps[1] },
+        ],
+        steps: [
+          { from: 'job', to: 'other', label: 'returns', ...steps[0] },
+          { from: 'other', to: 'job', label: 'calls', ...steps[1] },
+          { from: 'job', to: 'job', label: 'goes on', ...steps[2] },
+        ],
+      },
+    ],
+    { sources: { 'src/job.ts': job, [path]: lines } },
+  )
+}
+
+/** The refused step and the one that left its function, or how the outcome begins when no step was refused for that. */
+const refusedPlaceOf = (outcome: string): string => {
+  const [, refused, left] =
+    /(steps\[\d\])\.line: goes on in the function that (steps\[\d\]) left/.exec(
+      outcome,
+    ) ?? []
+  return refused ? `${refused} after ${left}` : outcome.slice(0, 80)
 }
 
 // Value: protects=the reader who takes a tour for something that can happen; fails_when=a tour goes on behind a completed return or throw because the later step carries `inferred`, or because a bracket in a text makes the return look unfinished; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:236 and :230); seam=the lines of an invented function
@@ -933,6 +993,243 @@ test('a tour may go from a throw or a return in a try to what catches it or clea
       'steps[3].line: goes on in the function that steps[1] left at src/work.ts:7',
     ],
   )
+})
+
+// Value: protects=the reader of a tour through an error whose `catch` returns; fails_when=a step behind the `try` is drawn although the `catch` leaves the function on every path, also after its `finally`; why_new=hosted review of 0.2.196 (tryHandlersOf.ts:85); seam=the lines of an invented function
+test('a tour does not go on behind a try whose catch always returns or throws', async () => {
+  // Arrange
+  const body = [
+    '  try {',
+    '    throw stop',
+    '  } catch (error) {',
+    '    report(error)',
+    '    return 1',
+    '  } finally {',
+    '    close()',
+    '  }',
+    '  log()',
+  ]
+  const thrown = { line: 7, has: 'throw stop' }
+  const caught = { line: 9, has: 'report(error)' }
+  const closed = { line: 12, has: 'close()' }
+  const after = { line: 14, has: 'log()' }
+  const python = [
+    'def caller():',
+    '    work()',
+    '',
+    '',
+    'def work():',
+    '    try:',
+    '        raise stop',
+    '    except Stop:',
+    '        report()',
+    '        return None',
+    '    log()',
+  ]
+
+  // Act
+  const drawn = [
+    await tourOf(body, [thrown, caught, closed]),
+    await tourOf(body, [thrown, caught, { line: 10, has: 'return 1' }]),
+  ]
+  const refused = [
+    await tourOf(body, [thrown, after]),
+    await tourOf(body, [thrown, caught, after]),
+    await tourOf(body, [thrown, caught, closed, after]),
+    await tourOf(
+      [
+        '  for (const row of rows) {',
+        '    try { throw stop }',
+        '    catch (error) { report(error); throw error }',
+        '  }',
+        '  log()',
+      ],
+      [
+        { line: 7, has: 'throw stop' },
+        { line: 10, has: 'log()' },
+      ],
+    ),
+    await tourIn('src/work.py', python, [
+      { line: 7, has: 'raise stop' },
+      { line: 11, has: 'log()' },
+    ]),
+  ]
+
+  // Assert
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
+  assert.deepEqual(refused.map(refusedPlaceOf), [
+    'steps[2] after steps[1]',
+    'steps[3] after steps[1]',
+    'steps[4] after steps[1]',
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+  ])
+})
+
+// Value: protects=the author of a true tour behind a `try`: a `catch` that returns only sometimes, or jumps out, lets the function go on; fails_when=a return under a condition, a `break`, a loop, or an outer `try` around the `catch` is overlooked and a right figure is refused; why_new=hosted review of 0.2.196 (tryHandlersOf.ts:85), the cases a stricter rule must not refuse; seam=the lines of an invented function
+test('a tour goes on behind a try whose catch returns only on some paths', async () => {
+  // Arrange
+  const tourBehindCatch = (
+    caught: string[],
+    around: { before?: string[]; behind?: string[] } = {},
+  ) => {
+    const before = around.before ?? []
+    const body = [
+      ...before,
+      '  try {',
+      '    throw stop',
+      '  } catch (error) {',
+      ...caught,
+      '  }',
+      ...(around.behind ?? []),
+      '  log()',
+    ]
+    return tourOf(body, [
+      { line: 7 + before.length, has: 'throw stop' },
+      { line: 5 + body.length, has: 'log()' },
+    ])
+  }
+  const inPython = (around: string, ...caught: string[]) =>
+    tourIn(
+      'src/work.py',
+      [
+        'def caller():',
+        '    work()',
+        '',
+        '',
+        'def work():',
+        `    ${around}:`,
+        '        try:',
+        '            raise stop',
+        '        except Stop:',
+        ...caught.map((line) => `            ${line}`),
+        '    log()',
+      ],
+      [
+        { line: 8, has: 'raise stop' },
+        { line: 10 + caught.length, has: 'log()' },
+      ],
+    )
+
+  // Act
+  const drawn = [
+    await tourBehindCatch(['    if (isFatal) return 1']),
+    await tourBehindCatch(['    if (isFatal)', '      return 1']),
+    await tourBehindCatch([
+      '    if (isFatal) stop()',
+      '    else',
+      '      return 1',
+    ]),
+    await tourBehindCatch(['    if (isFatal) {', '      return 1', '    }']),
+    await tourBehindCatch(['    rows.map(() => { return 1 })']),
+    await tourBehindCatch(['    if (isSmall) break', '    return 1'], {
+      before: ['  switch (kind) {', '    case 1:'],
+      behind: ['  }'],
+    }),
+    await tourBehindCatch(['    if (isSmall) continue', '    return 1'], {
+      before: ['  for (const row of rows) {'],
+      behind: ['  }'],
+    }),
+    await tourBehindCatch(['    throw error'], {
+      before: ['  try {'],
+      behind: ['  } catch {', '    report()', '  }'],
+    }),
+    await inPython('with suppress(Stop)', 'raise'),
+    await inPython('for row in rows', 'if isSmall: break', 'return 1'),
+    await inPython('if isOpen', 'if isFatal:', '    return 1'),
+  ]
+
+  // Assert
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
+// Value: protects=the reader of a tour through two files that each have a function of one name; fails_when=the call of the other file's own function counts as a call of the one that was left, so a line behind its return is drawn; why_new=hosted review of 0.2.196 (explainer-patterns.mjs:293); seam=the lines of two invented files
+test('a call of another file’s own function does not enter the function of the same name again', async () => {
+  // Arrange
+  const own = [
+    'export function finish(row) {',
+    '  return row',
+    '}',
+    'export function close(row) {',
+    '  finish(row)',
+    '}',
+  ]
+
+  // Act
+  const outcomes = [
+    await tourThroughNamesake('src/close.ts', own, 'finish(row)'),
+    await tourThroughNamesake(
+      'src/close.ts',
+      own.with(0, 'const finish = (row) => {'),
+      'finish(row)',
+    ),
+  ]
+
+  // Assert
+  assert.deepEqual(outcomes.map(refusedPlaceOf), [
+    'steps[2] after steps[0]',
+    'steps[2] after steps[0]',
+  ])
+})
+
+// Value: protects=the author of a true tour that calls a function again from another file; fails_when=a file that imports the name, is handed it, calls it on an object, or shares it with its package is taken to mean its own function, and the right figure is refused; why_new=hosted review of 0.2.196 (explainer-patterns.mjs:293), the cases a stricter rule must not refuse; seam=the lines of two invented files
+test('a call by name enters a function again wherever the other file can mean it', async () => {
+  // Arrange
+  const close = ['export function close(row) {', '  finish(row)', '}']
+  const ownFinish = ['export function finish(row) {', '  return row', '}']
+
+  // Act
+  const drawn = [
+    await tourThroughNamesake('src/close.ts', close, 'finish(row)'),
+    await tourThroughNamesake(
+      'src/close.ts',
+      ["import { finish } from './job'", ...close],
+      'finish(row)',
+    ),
+    // The function of another file can be handed over.
+    await tourThroughNamesake(
+      'src/close.ts',
+      [...ownFinish, ...close.with(0, 'function close(row, { finish }) {')],
+      'finish(row)',
+    ),
+    await tourThroughNamesake(
+      'src/close.ts',
+      [...ownFinish, ...close.with(1, '  job.finish(row)')],
+      'job.finish(row)',
+    ),
+    // A method is not what a bare name calls.
+    await tourThroughNamesake(
+      'src/close.ts',
+      [
+        'class Door {',
+        '  finish(row) {',
+        '    return row',
+        '  }',
+        '}',
+        ...close,
+      ],
+      'finish(row)',
+    ),
+    // Two functions of one package can carry one name with other parameters.
+    await tourThroughNamesake(
+      'src/Close.kt',
+      [
+        'fun finish(row: Row) {',
+        '  return',
+        '}',
+        'fun close() {',
+        '  finish(1)',
+        '}',
+      ],
+      'finish(1)',
+    ),
+  ]
+
+  // Assert
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
 })
 
 // Value: protects=the author of the same tour in Python, whose blocks have no braces; fails_when=a step in the `except` or `finally` around a cited `raise` is refused, or one that no error reaches is drawn; why_new=review of 0.2.196 (explainer-patterns.mjs:274); seam=the lines of an invented module

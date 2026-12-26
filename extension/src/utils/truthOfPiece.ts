@@ -1,5 +1,30 @@
+import { textRegionsOf } from './textRegionsOf'
+
 /** A name with its members, indexes and calls: what `!` turns round as a whole. */
 const OPERAND = /^[\w$]+(?:\??\.[\w$]+|\[[^\][]*\]|\([^()]*\))*$/
+/** The negations an expression begins with. */
+const LEADING_NEGATIONS = /^(?:(?:!(?!=)|not\s)\s*)+/
+
+/**
+ * Writes an expression with single spaces between the words of its code and each text, comment and regular expression as one word that stands for its characters.
+ * So the white space of a text is kept apart from that of the code, and no bracket or sign in a text is read as code.
+ * Called by {@link truthOfPiece} for both expressions.
+ * @example withTextsAsWords("kind  === 'a'", 'src/a.ts') // => 'kind === $text276127'
+ */
+function withTextsAsWords(expression: string, path: string): string {
+  let written = ''
+  let readUpTo = 0
+  const addCode = (end: number): void => {
+    written += expression.slice(readUpTo, end).replace(/\s+/g, ' ')
+  }
+  for (const { start, end } of textRegionsOf(expression, path)) {
+    addCode(start)
+    written += `$text${Buffer.from(expression.slice(start, end)).toString('hex')}`
+    readUpTo = end
+  }
+  addCode(expression.length)
+  return written
+}
 
 /** Whether brackets around an expression close behind its last character, so they hold all of it. Called by {@link withoutNegation}. @example isWrapped('(a) && (b)') // => false */
 function isWrapped(expression: string): boolean {
@@ -12,6 +37,10 @@ function isWrapped(expression: string): boolean {
   }
   return depth === 0
 }
+
+/** Whether an expression is one operand, or one pair of brackets around all of it, so a negation before it holds for the whole. Called by {@link withoutNegation}. @example isOneOperand('a || b') // => false */
+const isOneOperand = (expression: string): boolean =>
+  OPERAND.test(expression) || isWrapped(expression)
 
 /** Takes the brackets around an expression and the negations before it off, as long as each holds for all of it. Called by {@link truthOfPiece}. @returns What is left and whether it is turned round. @example withoutNegation('!(!user)') // => { expression: 'user', isNegated: false } */
 function withoutNegation(written: string): {
@@ -26,12 +55,12 @@ function withoutNegation(written: string): {
       continue
     }
     const operand = /^(?:!|not\s+)(?!=)\s*(.+)$/s.exec(expression)?.[1]?.trim()
-    const isWhole =
-      operand !== undefined &&
-      (OPERAND.test(operand) ||
-        isWrapped(operand) ||
-        /^(?:!|not\s)/.test(operand))
-    if (!isWhole) return { expression, isNegated }
+    // `!!a || b` turns only `a` round, so what stands behind all negations decides.
+    if (
+      operand === undefined ||
+      !isOneOperand(operand.replace(LEADING_NEGATIONS, ''))
+    )
+      return { expression, isNegated }
     expression = operand
     isNegated = !isNegated
   }
@@ -45,22 +74,24 @@ function withoutNegation(written: string): {
  *
  * @param piece - The piece a condition of the table cites.
  * @param condition - The condition of the line, as the source writes it.
- * @param holds - Whether the line returns when the condition holds; `false` for Swift's `guard`.
+ * @param options.holds - Whether the line returns when the condition holds; `false` for Swift's `guard`.
+ * @param options.path - The source's path, whose extension tells how it writes texts and comments.
  * @returns
  * - `true` or `false`: what the piece has to be for the line to return
  * - `undefined`: the piece is another expression
  * @example
- * truthOfPiece('user', '!user', true)      // => false
- * truthOfPiece('!user', '(!user)', true)   // => true
- * truthOfPiece('user', 'user && ok', true) // => undefined
+ * const options = { holds: true, path: 'src/a.ts' }
+ * truthOfPiece('user', '!user', options)      // => false
+ * truthOfPiece('!user', '(!user)', options)   // => true
+ * truthOfPiece('user', 'user && ok', options) // => undefined
  */
 export function truthOfPiece(
   piece: string,
   condition: string,
-  holds: boolean,
+  { holds, path }: { holds: boolean; path: string },
 ): boolean | undefined {
-  const named = withoutNegation(piece.replace(/\s+/g, ' '))
-  const needed = withoutNegation(condition.replace(/\s+/g, ' '))
+  const named = withoutNegation(withTextsAsWords(piece, path))
+  const needed = withoutNegation(withTextsAsWords(condition, path))
   return named.expression === needed.expression
     ? (holds !== needed.isNegated) !== named.isNegated
     : undefined

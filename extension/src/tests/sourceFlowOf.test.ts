@@ -431,3 +431,242 @@ test('behind a caught error a function goes on after the try, and in its block o
   )
   assert.deepEqual(repeats, [false, true, true])
 })
+
+// Value: protects=the author of a tour through a function written on one line; fails_when=the whole line of a declaration hides the call behind it, or the declaration itself counts as a call; why_new=hosted review of 0.2.196 (sourceFlowOf.ts:286); seam=none (the real tokens)
+test('a function written on one line is called where it calls itself, and its declaration alone is no call', () => {
+  // Arrange
+  const lines = [
+    'function work(n) { if (n) work(n - 1) }',
+    'function rest(n) { return n }',
+  ]
+  const flow = sourceFlowOf(lines, 'src/work.ts')
+  const recursive = { line: 1, has: 'work(n - 1)' }
+  const plain = { line: 2, has: 'function rest' }
+
+  // Act
+  const calls = [
+    flow.isCallIn(recursive, 'work'),
+    flow.isOwnCallIn(recursive, 'work'),
+    flow.isCallIn(plain, 'rest'),
+    flow.isOwnCallIn(plain, 'rest'),
+  ]
+
+  // Assert
+  assert.deepEqual(calls, [true, true, false, false])
+})
+
+// Value: protects=the reader of a tour through `work` that calls `queue.work()`, and the author of one that calls itself by an arrow or a joined text; fails_when=white space or a comment beside the dot makes the queue's function the same one, `this` on the line before belongs to another, or a sign that only looks like a member access does; why_new=hosted review of 0.2.196 (sourceFlowOf.ts:303); seam=none (the real tokens)
+test('what a called name belongs to is found over white space, comments and lines, by the signs of its language', () => {
+  // Arrange
+  const isOwn = (path: string, ...call: string[]): boolean =>
+    sourceFlowOf(['function work() {', ...call, '}'], path).isOwnCallIn(
+      { line: 2, endLine: 1 + call.length, has: 'work' },
+      'work',
+    )
+
+  // Act
+  const others = [
+    isOwn('src/a.ts', 'queue . work()'),
+    isOwn('src/a.ts', 'queue./* the next one */work()'),
+    isOwn('src/a.ts', 'queue', '  ?.work()'),
+    isOwn('src/a.ts', 'load().work()'),
+    isOwn('src/a.rs', 'Queue :: work()'),
+    isOwn('src/a.php', '$queue -> work()'),
+  ]
+  const own = [
+    isOwn('src/a.ts', 'work()'),
+    isOwn('src/a.ts', 'this.work()'),
+    isOwn('src/a.ts', 'this', '  .work()'),
+    isOwn('src/a.ts', 'sum(... work())'),
+    isOwn('src/a.ts', 'isDone ? 0 : work()'),
+    isOwn('src/a.php', '$this -> work()'),
+    // Here the dot joins two texts, and the arrow leads to what a lambda answers.
+    isOwn('src/a.php', '$name . work()'),
+    isOwn('src/A.java', 'rows.map(row->work(row))'),
+  ]
+
+  // Assert
+  assert.deepEqual(others, [false, false, false, false, false, false])
+  assert.deepEqual(own, [true, true, true, true, true, true, true, true])
+})
+
+// Value: protects=the author of a right table row whose condition begins with a negation; fails_when=`!!a || b` is read as the opposite of `!a || b`, so the right row is refused, or a doubled negation of a whole expression is no longer understood; why_new=hosted review of 0.2.196 (truthOfPiece.ts:33); seam=none (the real tokens)
+test('a negation turns a condition round only when it holds for all of it', () => {
+  // Arrange
+  const neededBy = (condition: string, piece: string) =>
+    sourceFlowOf(
+      ['function may(a, b) {', `  if (${condition}) return 1`, '}'],
+      'src/may.ts',
+    ).truthNeededBy({ line: 2, has: 'return 1' }, piece)
+
+  // Act
+  const partly = [
+    neededBy('!!a || b', '!a || b'),
+    neededBy('!a || b', 'a || b'),
+  ]
+  const whole = [
+    neededBy('!!a', 'a'),
+    neededBy('!!a', '!a'),
+    neededBy('!(a || b)', 'a || b'),
+    neededBy('!!(a || b)', 'a || b'),
+    neededBy("!a.has(')')", "a.has(')')"),
+  ]
+
+  // Assert
+  assert.deepEqual(partly, [undefined, undefined])
+  assert.deepEqual(whole, [true, false, false, true, false])
+})
+
+// Value: protects=the reader of a table whose condition compares a text; fails_when=two texts that differ in their white space count as one condition, or white space between the words of the code tells two apart; why_new=hosted review of 0.2.196 (truthOfPiece.ts:62); seam=none (the real tokens)
+test('white space inside a text tells two conditions apart, and between the words of the code it does not', () => {
+  // Arrange
+  const neededBy = (condition: string, piece: string) =>
+    sourceFlowOf(
+      ['function may(kind) {', `  if (${condition}) return 1`, '}'],
+      'src/may.ts',
+    ).truthNeededBy({ line: 2, has: 'return 1' }, piece)
+
+  // Act
+  const needed = [
+    neededBy('kind === "a  b"', 'kind === "a b"'),
+    neededBy('kind === `a  b`', 'kind === `a b`'),
+    neededBy('/a  b/.test(kind)', '/a b/.test(kind)'),
+    neededBy('kind === "a  b"', 'kind  ===   "a  b"'),
+    neededBy('kind  ===  1', 'kind === 1'),
+  ]
+
+  // Assert
+  assert.deepEqual(needed, [undefined, undefined, undefined, true, true])
+})
+
+// Value: protects=the reader of a tour through code whose braces stand on their own lines, as in every PHP project; fails_when=such a function is unknown, so nothing behind its return is refused, or an arrow function is taken for a part of the function around it; why_new=hosted review of 0.2.196 (functionBodiesOf.ts:84); seam=none (the real tokens)
+test('a function whose brace stands on the next line is known with its returns', () => {
+  // Arrange
+  const typescript = [
+    'export function load(): Row',
+    '{',
+    '  const send = (row) =>',
+    '  {',
+    '    log(row)',
+    '  }',
+    '  return send(1)',
+    '}',
+  ]
+  const php = [
+    'class Door',
+    '{',
+    '    public function open(int $angle): bool // turns it',
+    '    {',
+    '        return true;',
+    '    }',
+    '}',
+  ]
+
+  // Act
+  const functions = [
+    functionsOf(typescript, 'src/load.ts'),
+    functionsOf(php, 'src/Door.php'),
+  ]
+  const ends = [
+    sourceFlowOf(typescript, 'src/load.ts').exitIn({ line: 7, has: 'return' }),
+    sourceFlowOf(php, 'src/Door.php').exitIn({ line: 5, has: 'return' }),
+  ].map((exit) => exit?.line)
+
+  // Assert
+  assert.deepEqual(functions, [
+    ['-', '-', '1 load', '1 load', '3 send', '3 send', '1 load', '1 load'],
+    ['-', '-', '-', '-', '3 open', '3 open', '-'],
+  ])
+  assert.deepEqual(ends, [7, 5])
+})
+
+// Value: protects=the author of a true tour through a block that begins its line behind a finished statement; fails_when=the statement before the block is taken for the head of a function, so the block's return ends no longer the function around it or a function nobody wrote; why_new=hosted review of 0.2.196 (functionBodiesOf.ts:84), the case the rule for a brace on its own line protects; seam=none (the real tokens)
+test('a block or an object that begins its line behind a statement or an argument opens no function', () => {
+  // Arrange
+  const functionOfBlockBehind = (...statement: string[]) =>
+    functionsOf(
+      ['function load(x) {', ...statement, '  {', '    log(x)', '  }', '}'],
+      'src/load.js',
+    )[2 + statement.length]
+
+  // Act
+  const blocks = [
+    functionOfBlockBehind('  run(x)'),
+    functionOfBlockBehind('  fn(x)'),
+    functionOfBlockBehind('  func.call(x)'),
+    functionOfBlockBehind('  run(function () { return 1 })'),
+    functionOfBlockBehind('  const run = function () { return 1 }'),
+    functionOfBlockBehind('  let stop = (): void => {}'),
+    // Words of a page can speak of a function.
+    functionOfBlockBehind('  return <p>The function load (x) is'),
+    functionOfBlockBehind('  function read(): Row { return 1 }'),
+    functionOfBlockBehind('  run(x);'),
+  ]
+  const inArgument = functionsOf(
+    [
+      'function load(x) {',
+      '  close(',
+      '    x ? undefined : (): Promise<void> => stop(),',
+      '    {',
+      '      retried: x,',
+      '    },',
+      '  )',
+      '}',
+    ],
+    'src/load.ts',
+  )[4]
+  // What `=` gives is the whole function, so the brace begins the lambda of that call.
+  const inLambda = functionsOf(
+    ['fun load(x: Int): Int = read(x)', '{', '  log(1)', '}'],
+    'src/Load.kt',
+  )[2]
+
+  // Assert
+  assert.deepEqual(blocks, [
+    '-',
+    '-',
+    '-',
+    '-',
+    '1 load',
+    '1 load',
+    '-',
+    '-',
+    '1 load',
+  ])
+  assert.equal(inArgument, '1 load')
+  assert.equal(inLambda, '2 ?')
+})
+
+// Value: protects=the author of a true tour that leaves a function and then cites a method written in it; fails_when=a method whose brace stands on the next line behind the type it returns is read as a part of the function around it, so its lines count as lines behind that function's return; why_new=found while fixing the hosted review of 0.2.196 (functionBodiesOf.ts:84) by a comparison with the TypeScript compiler; seam=none (the real tokens)
+test('a method whose brace stands on the next line is no part of the function around it', () => {
+  // Arrange
+  const functionInMethod = (...head: string[]) =>
+    functionsOf(
+      [
+        'function createStore() {',
+        '  return {',
+        ...head,
+        '    {',
+        '      log(1)',
+        '    },',
+        '  }',
+        '}',
+      ],
+      'src/store.ts',
+    )[3 + head.length]
+
+  // Act
+  const functions = [
+    functionInMethod('    async load(): Promise<Row>'),
+    functionInMethod('    load(): { value: number }'),
+    functionInMethod(
+      '    load(',
+      '      id: string,',
+      '    ): Promise<{ id: string }>',
+    ),
+    functionInMethod('    load(id: string)'),
+  ]
+
+  // Assert
+  assert.deepEqual(functions, ['-', '-', '-', '-'])
+})

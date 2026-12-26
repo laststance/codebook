@@ -11,17 +11,19 @@ export type TokenizedSource = {
 }
 /** A function of a source: the line it begins on, counted from 1, and its name where it has one. */
 export type SourceFunction = { firstLine: number; name: string | undefined }
+/** A function with the token that gives its name where it is declared; `undefined` where its own head holds none. */
+type DeclaredFunction = SourceFunction & { nameToken: number | undefined }
 /** What the braces of a source open, each by its token. A brace of neither list holds an object, a type or a class: no statement stands in it by itself. */
 type SourceBraces = {
   /** The bodies of functions. */
-  bodies: ReadonlyMap<number, SourceFunction>
+  bodies: ReadonlyMap<number, DeclaredFunction>
   /** Parts of the function around them, as of an `if`. */
   blocks: ReadonlySet<number>
   /** Braces nobody here understands, so nobody may say which function a line in them runs in. */
   unread: ReadonlySet<number>
 }
 /** One entry of {@link SourceBraces}, or `members` for a brace of no list. */
-type BraceMeaning = SourceFunction | 'block' | 'members' | 'unread'
+type BraceMeaning = DeclaredFunction | 'block' | 'members' | 'unread'
 
 const wordsOf = (text: string): ReadonlySet<string> => new Set(text.split(' '))
 /** The words a function is declared with. */
@@ -54,6 +56,8 @@ const CLOSURE_PATH = /\.(?:swift|kts?|scala)$/i
 const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** The most characters of a line that are read before an arrow function for its name, so a long line is read once. */
 const DECLARATION_MAX_CHARS = 200
+/** A word that can name a function. */
+const NAME = /^[\w$\u0080-\uffff]+$/
 /** The name an arrow function is given to on its own line. */
 const DECLARED_NAME = /\b(?:const|let|var|val)\s+([\w$]+)/
 
@@ -68,6 +72,16 @@ const pairedStartOf = ({ tokens }: TokenizedSource, index: number): number =>
   tokens.kinds[index] === 'close' && tokens.pairs[index] !== -1
     ? tokens.pairs[index]!
     : index
+
+/** The last token before another that is no comment; -1 when none is. Called by {@link meaningOf}, {@link headBefore} and the readers of a source's flow. @example tokenBefore(source, braceOf('run() // now\n{')) // the token of `)` */
+export function tokenBefore(
+  { tokens }: TokenizedSource,
+  index: number,
+): number {
+  let before = index - 1
+  while (tokens.kinds[before] === 'comment') before--
+  return before
+}
 
 /** Whether a statement goes on over the end of a line: with a sign no statement begins with, or in TypeScript with the type a function returns. Called by {@link endsBefore}. @example goesOnOverLine(':', 'Row', 'src/a.ts') // => true */
 const goesOnOverLine = (last: string, next: string, path: string): boolean =>
@@ -90,10 +104,11 @@ function endsBefore(
 
 /**
  * Lists the tokens that stand before a brace in its own statement, from left to right, a pair of brackets as its opening one.
- * Called by {@link meaningOf} for each brace and by {@link handlersInBraces}.
+ * Called by {@link headBefore} for each brace and by {@link handlersInBraces}.
  * @param source - The source.
  * @param brace - The brace's token.
  * @param path - Its path; in Go a semicolon stands inside the head of an `if`.
+ * @param lastLine - The line the head has to end on; that of the brace when omitted.
  * @returns The tokens; none where the brace begins its statement.
  * @example headOf(source, braceOf('function a(b) {'), 'src/a.ts') // the tokens of `function`, `a` and `(`
  */
@@ -101,6 +116,7 @@ export function headOf(
   source: TokenizedSource,
   brace: number,
   path: string,
+  lastLine = lineOfToken(source, brace),
 ): number[] {
   const { kinds } = source.tokens
   const isEnd = (index: number): boolean =>
@@ -109,7 +125,7 @@ export function headOf(
     (kinds[index] === 'semicolon' && !path.endsWith('.go'))
   const head: number[] = []
   let next: string | undefined
-  let line = lineOfToken(source, brace)
+  let line = lastLine
   // How many lists of types are open, from the `>` that begins a line to its `<`.
   let typeLists = 0
   for (
@@ -149,7 +165,7 @@ const endsWithCase = (words: readonly string[], extension: string): boolean =>
     : words.slice(-2).join('') === '->' &&
       (/^\.kts?$/.test(extension) || /^(?:case|default)$/.test(words[0]!))
 
-/** Finds the parameters of a method in a head: the first brackets behind which only a type, what it throws or the body can follow. Called by {@link methodNameIn}. @returns Their place, or -1. @example parametersIn(['@', 'Get', '(', 'load', '(']) // => 4 */
+/** Finds the parameters of a method in a head: the first brackets behind which only a type, what it throws or the body can follow. Called by {@link methodPlaceIn}. @returns Their place, or -1. @example parametersIn(['@', 'Get', '(', 'load', '(']) // => 4 */
 const parametersIn = (words: readonly string[]): number =>
   words.findIndex((_, index) => holdsParameters(words, index))
 /** Whether the brackets at a place of a head can hold the parameters of a method. Called by {@link parametersIn}. @example holdsParameters(['load', '(', ':', 'Row'], 1) // => true */
@@ -163,7 +179,7 @@ function holdsParameters(words: readonly string[], index: number): boolean {
   )
 }
 
-/** Finds the place of what names a method: before its parameters and the list of their types (`load<T>(`). Called by {@link methodNameIn}. @example namePlaceIn(['load', '<', 'T', '>', '('], 4) // => 0 */
+/** Finds the place of what names a method: before its parameters and the list of their types (`load<T>(`). Called by {@link methodPlaceIn}. @example namePlaceIn(['load', '<', 'T', '>', '('], 4) // => 0 */
 function namePlaceIn(words: readonly string[], parameters: number): number {
   let place = parameters - 1
   for (let open = 0; place > 0; place--) {
@@ -174,26 +190,22 @@ function namePlaceIn(words: readonly string[], parameters: number): number {
   return place
 }
 
-/** The first text of a list that can name a function; an empty one when none can. Called by {@link meaningOf} and {@link methodNameIn}. @example nameIn(['*', 'load']) // => 'load' */
-const nameIn = (words: readonly string[]): string =>
-  words.find((word) => /^[\w$\u0080-\uffff]+$/.test(word)) ?? ''
-
-/** Whether statements stand in what a brace opens. Called by {@link methodNameIn} and {@link meaningWithoutHead}. @example isBody('members') // => false */
+/** Whether statements stand in what a brace opens. Called by {@link methodPlaceIn} and {@link meaningWithoutHead}. @example isBody('members') // => false */
 const isBody = (meaning: BraceMeaning): boolean =>
   meaning === 'block' || typeof meaning === 'object'
 
 /**
- * Finds the name of a method, a function that needs no word to declare it.
+ * Finds the place of the name of a method, a function that needs no word to declare it.
  * Among the members of an object any word can name one: `match(path) { … }`. In a body such a head is a statement of the language (`using (file) { … }`), except where a type stands before the name, in shell code and in a language of {@link CLOSURE_PATH}.
  * Called by {@link meaningOf}.
- * @returns The name, an empty text for a method without one, and `undefined` for a head that declares none.
- * @example methodNameIn(['async', 'load', '('], 'src/a.ts', 'members') // => 'load'
+ * @returns The place, where a method without a name has another word, and `undefined` for a head that declares none.
+ * @example methodPlaceIn(['async', 'load', '('], 'src/a.ts', 'members') // => 1
  */
-function methodNameIn(
+function methodPlaceIn(
   words: readonly string[],
   path: string,
   around: BraceMeaning,
-): string | undefined {
+): number | undefined {
   const parameters = parametersIn(words)
   if (parameters === -1) return undefined
   const place = namePlaceIn(words, parameters)
@@ -207,19 +219,19 @@ function methodNameIn(
   const isStatement = named.some((word) =>
     [CONTROL_WORDS, TYPE_WORDS, VALUE_WORDS].some((list) => list.has(word)),
   )
-  return canDeclare && !isStatement ? nameIn([words[place]!]) : undefined
+  return canDeclare && !isStatement ? place : undefined
 }
 
-/** Finds the name of the function a head declares, with a word or as a method. Called by {@link meaningOf}. @returns As {@link methodNameIn}. @example declaredNameIn(['function', '*', 'load', '('], 'src/a.ts', 'block') // => 'load' */
-function declaredNameIn(
+/** Finds the place of the name of the function a head declares, with a word or as a method. Called by {@link functionOfHead}. @returns As {@link methodPlaceIn}; -1 behind a word that no name follows. @example declaredPlaceIn(['function', '*', 'load', '('], 'src/a.ts', 'block') // => 2 */
+function declaredPlaceIn(
   words: readonly string[],
   path: string,
   around: BraceMeaning,
-): string | undefined {
+): number | undefined {
   const keyword = words.findIndex((word) => FUNCTION_WORDS.has(word))
   return keyword === -1
-    ? methodNameIn(words, path, around)
-    : nameIn(words.slice(keyword + 1))
+    ? methodPlaceIn(words, path, around)
+    : words.findIndex((word, index) => index > keyword && NAME.test(word))
 }
 
 /** Whether a sign gives or separates a value, so a brace behind it holds one. Called by {@link functionOfHead} and {@link meaningOfStatement}. @example isValueSign(',') // => true */
@@ -281,24 +293,80 @@ function functionOfHead(
   { text, tokens, lineStarts }: TokenizedSource,
   {
     words,
-    start,
+    head,
     firstLine,
-  }: { words: readonly string[]; start: number; firstLine: number },
+  }: { words: readonly string[]; head: readonly number[]; firstLine: number },
   path: string,
   around: BraceMeaning,
-): SourceFunction | undefined {
+): DeclaredFunction | undefined {
   if (endsWithArrow(words, extname(path).toLowerCase())) {
-    const end = tokens.starts[start]!
+    const end = tokens.starts[head[0]!]!
     const line = text.slice(
       Math.max(lineStarts[firstLine - 1]!, end - DECLARATION_MAX_CHARS),
       end,
     )
     const name = DECLARED_NAME.exec(`${line}${words.join(' ')}`)?.[1]
-    return { firstLine, name }
+    // Where the arrow stands in a call (`const send = useCallback(() => {`), its head holds no name.
+    return { firstLine, name, nameToken: head[words.indexOf(name ?? '')] }
   }
   if (isValueSign(words.at(-1)!)) return undefined
-  const name = declaredNameIn(words, path, around)
-  return name === undefined ? undefined : { firstLine, name: name || undefined }
+  const place = declaredPlaceIn(words, path, around)
+  if (place === undefined) return undefined
+  // A method can have no name of its own: `[Symbol.iterator]() { … }`.
+  return NAME.test(words[place] ?? '')
+    ? { firstLine, name: words[place], nameToken: head[place] }
+    : { firstLine, name: undefined, nameToken: undefined }
+}
+
+/** Whether a word of {@link FUNCTION_WORDS} declares a function by what follows it: `fn(x)` and `func.call(x)` are calls, only `function` is no name anywhere. Called by {@link declaresFunction}. @example isDeclaring('fn', '(') // => false */
+const isDeclaring = (keyword: string | undefined, next: string): boolean =>
+  /^[*&]$/.test(next) ||
+  NAME.test(next) ||
+  (next === '(' && keyword === 'function')
+
+/** Whether a line that ends before a brace declares a function by itself: with the word for one, its name and its parameters, or with the arrow of one. Any other line can be a whole statement with a block behind it (`run(x)`, then `{`). Called by {@link headBefore}. @example declaresFunction(['function', 'load', '('], '.ts') // => true */
+function declaresFunction(
+  words: readonly string[],
+  extension: string,
+): boolean {
+  if (endsWithArrow(words, extension)) return true
+  const keyword = words.findIndex((word) => FUNCTION_WORDS.has(word))
+  const parameters = words.indexOf('(', keyword + 1)
+  return (
+    keyword !== -1 &&
+    isDeclaring(words[keyword], words[keyword + 1] ?? '') &&
+    holdsParameters(words, parameters) &&
+    // What is given with `=` is the whole body: `fun load() = read()`.
+    !words.includes('=', parameters) &&
+    // Behind a `}` a function can be complete: `function load(): Row { … }`.
+    words.at(-1) !== '{'
+  )
+}
+
+/**
+ * Finds the head of a brace: on its own line, or on the line before where that declares a function.
+ * Called by {@link meaningOf} for each brace.
+ * @returns The head's tokens and their texts; none for a brace that begins its statement. `canBeMethod` tells that the line before can declare a method without a word for it (`load(): Promise<Row>`, then `{`).
+ * @example headBefore(source, braceOf('function a(b)\n{'), 'src/a.ts').words // => ['function', 'a', '(']
+ */
+function headBefore(
+  source: TokenizedSource,
+  brace: number,
+  path: string,
+): { head: number[]; words: string[]; canBeMethod: boolean } {
+  const wordsOfHead = (head: readonly number[]): string[] =>
+    head.map((index) => tokenTextOf(source.text, source.tokens, index))
+  const head = headOf(source, brace, path)
+  if (head.length) return { head, words: wordsOfHead(head), canBeMethod: false }
+  const lineBefore = lineOfToken(source, tokenBefore(source, brace))
+  const behind = headOf(source, brace, path, lineBefore)
+  const words = wordsOfHead(behind)
+  if (declaresFunction(words, extname(path).toLowerCase()))
+    return { head: behind, words, canBeMethod: false }
+  // A line that gives a value (`const stop = (): void => {}`) or ends an argument declares none.
+  const canBeMethod =
+    parametersIn(words) !== -1 && !words.includes('=') && words.at(-1) !== ','
+  return { head: [], words: [], canBeMethod }
 }
 
 /** Tells what a brace opens from the tokens before it. Called by {@link functionBodiesOf} for each brace. @param around - What the brace around it opens; `unread` for one that stands in none. */
@@ -309,34 +377,36 @@ function meaningOf(
   around: BraceMeaning,
 ): BraceMeaning {
   const { text, tokens } = source
-  const head = headOf(source, brace, path)
-  const words = head.map((index) => tokenTextOf(text, tokens, index))
-  const start = head[0] ?? brace
-  const firstLine = lineOfToken(source, start)
+  const { head, words, canBeMethod } = headBefore(source, brace, path)
+  const firstLine = lineOfToken(source, head[0] ?? brace)
   if (words.length) {
     if (endsWithCase(words, extname(path).toLowerCase())) return 'block'
     const found = functionOfHead(
       source,
-      { words, start, firstLine },
+      { words, head, firstLine },
       path,
       around,
     )
     if (found) return found
   }
-  let before = brace - 1
-  while (tokens.kinds[before] === 'comment') before--
+  const meaningOfLine = (): BraceMeaning =>
+    canBeMethod
+      ? 'unread'
+      : meaningWithoutHead(
+          tokenTextOf(text, tokens, tokenBefore(source, brace)),
+          SHELL_PATH.test(path),
+          around,
+        )
   const meaning = words.length
     ? meaningOfStatement(words, path)
-    : meaningWithoutHead(
-        tokenTextOf(text, tokens, before),
-        SHELL_PATH.test(path),
-        around,
-      )
+    : meaningOfLine()
   const isClosure =
     CLOSURE_PATH.test(path) &&
     meaning !== 'block' &&
     !words.some((word) => TYPE_WORDS.has(word))
-  return isClosure ? { firstLine, name: undefined } : meaning
+  return isClosure
+    ? { firstLine, name: undefined, nameToken: undefined }
+    : meaning
 }
 
 /**
@@ -349,7 +419,7 @@ function meaningOf(
  * @param path - Its path, whose extension names the language.
  * @returns The functions by the token of the brace that opens their body, and the braces that open a part of one or cannot be read.
  * @example
- * functionBodiesOf(sourceOf('export function work() {\n}'), 'src/a.ts').bodies // => Map { 5 => { firstLine: 1, name: 'work' } }
+ * functionBodiesOf(sourceOf('export function work() {\n}'), 'src/a.ts').bodies // => Map { 5 => { firstLine: 1, name: 'work', nameToken: 2 } }
  */
 export function functionBodiesOf(
   source: TokenizedSource,

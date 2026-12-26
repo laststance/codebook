@@ -15,7 +15,8 @@ export type TextRegion = {
   kind: 'comment' | 'text' | 'regex'
 }
 
-const JAVASCRIPT_PATH = /\.(?:[cm]?[jt]sx?|svelte|vue|astro)$/i
+/** Files whose code is JavaScript or TypeScript, also inside a component. */
+export const JAVASCRIPT_PATH = /\.(?:[cm]?[jt]sx?|svelte|vue|astro)$/i
 /** Comments and texts of the languages that write comments as C does. */
 const C_REGIONS =
   /\/\*[^]*?(?:\*\/|$)|\/\/[^\n]*|"""[^]*?(?:"""|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`/g
