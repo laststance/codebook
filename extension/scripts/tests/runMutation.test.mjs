@@ -40,16 +40,37 @@ async function folderWith(context, files) {
   return folder
 }
 
-/** A report of Fallow with the members the description reads. @example reportOf({ killed: 60, survived: 40 }).summary.score // => 0.6 */
-function reportOf({ killed, survived, reasons = [], mutants = [] }) {
+/** A report of Fallow with the members the description reads, of one changed file `src/a.ts`. @example reportOf({ killed: 60, survived: 40 }).summary.counts.killed // => 60 */
+function reportOf({
+  killed = 0,
+  survived = 0,
+  timeout = 0,
+  reasons = [],
+  mutants = [],
+  baselineFailures = [],
+  unloadedPaths = [],
+  changedPaths = [],
+}) {
   return {
     summary: {
-      score: killed / (killed + survived),
-      counts: { killed, timeout: 0, survived, pending: 5, no_coverage: 7 },
+      counts: { killed, timeout, survived, pending: 5, no_coverage: 7 },
     },
     completion: { reasons },
     mutants,
+    baseline_failures: baselineFailures,
+    unloaded_paths: unloadedPaths,
+    files: [{ path: 'src/a.ts' }],
+    worktree: { checked: true, allow_dirty: true, changed_paths: changedPaths },
   }
+}
+
+/** The options of a run of four test files in which Fallow did not break. */
+const RUN = {
+  minScore: 60,
+  fewestMutants: 50,
+  testFiles: 4,
+  hasFallowFailed: false,
+  sources: new Map(),
 }
 
 // Value: protects=which tests decide whether a change is noticed: the ones that import the changed file most directly; fails_when=a file that a thousand tests reach gets far tests before its own, or a limit is passed so the job runs over its ten minutes; why_new=the mutation job; seam=a made-up graph of imports; no_claim=that near tests notice more than far ones
@@ -205,40 +226,146 @@ test('an import that only the type checker reads brings no test near a file, a c
 
 // Value: protects=the verdict of the mutation job: a low score of a whole run fails it, and a score that says little never does; fails_when=a run that the time ended or that tried a handful of changes fails a pull request, or a low score of a whole run passes; why_new=the mutation job; seam=a made-up report of Fallow; no_claim=that the limit itself is right (the measured runs in the workflow's comment show that)
 test('only a whole run of enough changes is held against the limit of the score', () => {
-  // Arrange
-  const options = {
-    minScore: 60,
-    fewestMutants: 50,
-    testFiles: 4,
-    sources: new Map(),
-  }
-
   // Act
   const low = describeMutationRun(
     reportOf({ killed: 50, survived: 50, reasons: ['mutant-limit'] }),
-    options,
+    RUN,
   )
-  const high = describeMutationRun(
-    reportOf({ killed: 60, survived: 40 }),
-    options,
-  )
+  const high = describeMutationRun(reportOf({ killed: 60, survived: 40 }), RUN)
   const ended = describeMutationRun(
     reportOf({ killed: 50, survived: 50, reasons: ['time-budget'] }),
-    options,
+    RUN,
   )
-  const few = describeMutationRun(
-    reportOf({ killed: 10, survived: 39 }),
-    options,
+  const few = describeMutationRun(reportOf({ killed: 10, survived: 39 }), RUN)
+
+  // Assert
+  assert.equal(low.exitCode, 1)
+  assert.match(low.summary, /Score 50\.0%.*below the limit of 60%\./)
+  assert.equal(high.exitCode, 0)
+  assert.equal(ended.exitCode, 0)
+  assert.match(ended.summary, /The time ran out before every chosen change ran/)
+  assert.equal(few.exitCode, 0)
+  assert.match(few.summary, /Only 49 changes were decided, fewer than the 50/)
+})
+
+// Value: protects=the mutation job from staying green for good once its tests no longer work: a Fallow update that breaks the loader, a `dist` that is not there; fails_when=a run in which no change was decided passes, or does not say why nothing was measured; why_new=a run whose 16 tests all failed passed with "Only 0 changes ran" (review of 0.2.197); seam=made-up reports with what Fallow 4.0.1 writes in each case; no_claim=that Fallow goes on writing these members (a real run in a clone showed the first case)
+test('a run that measured nothing is no pass and names its cause', () => {
+  // Arrange
+  const brokenTests = reportOf({
+    reasons: ['baseline-failure', 'unloaded-files'],
+    baselineFailures: [
+      {
+        file: 'src/tests/a.test.ts',
+        message: "Error: Cannot find module 'a.test.js'\n    at Module.load",
+      },
+      { file: 'src/tests/b.test.ts', message: 'Error: second' },
+    ],
+    unloadedPaths: ['src/a.ts'],
+  })
+
+  // Act
+  const results = {
+    everyTestFails: describeMutationRun(brokenTests, {
+      ...RUN,
+      testFiles: 2,
+      hasFallowFailed: true,
+    }),
+    noTestChosen: describeMutationRun(reportOf({}), { ...RUN, testFiles: 0 }),
+    noTime: describeMutationRun(reportOf({ reasons: ['time-budget'] }), RUN),
+    onlyTimeOuts: describeMutationRun(reportOf({ timeout: 3 }), RUN),
+    notLoaded: describeMutationRun(
+      reportOf({ unloadedPaths: ['src/a.ts'] }),
+      RUN,
+    ),
+    unknown: describeMutationRun(reportOf({ reasons: ['interrupted'] }), {
+      ...RUN,
+      hasFallowFailed: true,
+    }),
+  }
+
+  // Assert
+  for (const [name, { exitCode, summary, annotations }] of Object.entries(
+    results,
+  )) {
+    assert.equal(exitCode, 2, name)
+    assert.match(
+      summary,
+      /Nothing was measured, so this run is no pass\./,
+      name,
+    )
+    assert.match(annotations[0], /^::error title=Mutation::Nothing was/, name)
+  }
+  assert.match(
+    results.everyTestFails.summary,
+    /2 of the 2 chosen test files fail without any change: src\/tests\/a\.test\.ts, src\/tests\/b\.test\.ts\. The first error: Error: Cannot find module 'a\.test\.js'\n/,
+  )
+  assert.match(results.noTestChosen.summary, /No test file near the changed/)
+  assert.match(results.noTime.summary, /before a change was tried/)
+  assert.match(results.onlyTimeOuts.summary, /\(3\) ended at its time limit/)
+  assert.match(results.notLoaded.summary, /no changed file \(src\/a\.ts\)/)
+  assert.match(results.unknown.summary, /Fallow broke off \(interrupted\)/)
+})
+
+test('changes that no working test reaches are told and fail no pull request', () => {
+  // Act
+  const { exitCode, summary } = describeMutationRun(reportOf({}), RUN)
+
+  // Assert
+  assert.equal(exitCode, 0)
+  assert.match(summary, /None of these tests reaches 7 others\./)
+})
+
+// Value: protects=a verdict that is the same on a fast and on a slow machine; fails_when=a change that ended at its time limit counts as noticed, so 53.8% reads 59.1% and passes a limit between the two; why_new=five of 44 changes ended so on a busy Mac (review of 0.2.197); seam=a made-up report; no_claim=which of them an endless loop ended
+test('changes that ended at their time limit are named beside the score and never decide it', () => {
+  // Act
+  const withoutTimeOuts = describeMutationRun(
+    reportOf({ killed: 58, survived: 42 }),
+    RUN,
+  )
+  const withTimeOuts = describeMutationRun(
+    reportOf({ killed: 58, survived: 42, timeout: 12 }),
+    RUN,
   )
 
   // Assert
-  assert.equal(low.passed, false)
-  assert.match(low.summary, /Score 50\.0%.*below the limit of 60%\./)
-  assert.equal(high.passed, true)
-  assert.equal(ended.passed, true)
-  assert.match(ended.summary, /The time ran out before every chosen change ran/)
-  assert.equal(few.passed, true)
-  assert.match(few.summary, /Only 49 changes ran, fewer than the 50/)
+  assert.equal(withoutTimeOuts.exitCode, 1)
+  assert.equal(withTimeOuts.exitCode, 1)
+  assert.match(
+    withTimeOuts.summary,
+    /Score 58\.0%: tests noticed 58 of 100 .*\. 12 more ended at their time limit\./,
+  )
+})
+
+// Value: protects=the developer who runs the mutants in their own checkout, and the reader of a score that fewer tests gave than were chosen; fails_when=a test that fails without any change, or a file that a tried change made a test write, is not named; why_new=both stood only in Fallow's own report (review of 0.2.197); seam=a made-up report; no_claim=that Fallow sees every written file (it reads Git's status, so an ignored file is not named)
+test('tests that fail without any change and files that tests changed are named beside the score', () => {
+  // Act
+  const { exitCode, summary, annotations } = describeMutationRun(
+    reportOf({
+      killed: 70,
+      survived: 30,
+      baselineFailures: [
+        { file: 'src/tests/a.test.ts', message: 'Error: first\n    at a' },
+        { file: 'src/tests/a.test.ts', message: 'Error: second' },
+      ],
+      changedPaths: ['extension/left-behind.txt'],
+    }),
+    RUN,
+  )
+
+  // Assert
+  assert.equal(exitCode, 0)
+  assert.match(
+    summary,
+    /### Chosen test files that fail without any change \(1\)\n\n- `src\/tests\/a\.test\.ts`: Error: first\n/,
+  )
+  assert.match(
+    summary,
+    /### Tests changed these files \(1\)[^#]*\n- `extension\/left-behind\.txt`\n/,
+  )
+  assert.deepEqual(annotations, [
+    '::warning title=Mutation::1 chosen test files fail without any change: src/tests/a.test.ts',
+    '::warning title=Mutation::Tests changed files of the checkout: extension/left-behind.txt',
+  ])
 })
 
 test('a change that no test notices is named with its line, its function and the code on both sides, best rank first', () => {
@@ -267,9 +394,7 @@ test('a change that no test notices is named with its line, its function and the
 
   // Act
   const { summary, annotations } = describeMutationRun(report, {
-    minScore: 60,
-    fewestMutants: 50,
-    testFiles: 4,
+    ...RUN,
     sources: new Map([['src/a.ts', Buffer.from(source)]]),
   })
 

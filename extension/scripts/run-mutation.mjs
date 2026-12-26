@@ -13,11 +13,14 @@
 // 3. Fallow runs the first `--max-mutants` mutants by its rank (conditions and comparisons in complex functions come first).
 //    The number is fixed, so two runs of one commit try the same mutants. Their scores are equal unless a test file ends
 //    near the limit of step 2, in one run below it and in the other above (two points at most when measured).
-// 4. The survivors go to stdout, on a runner also to the job summary and to their lines as warnings.
+//    A mutant that ends at its time limit counts on neither side of the score: a slow machine ends one too.
+// 4. The survivors go to stdout, on a runner also to the job summary and to their lines as warnings. So do the chosen test
+//    files that fail without any change, and the files of the checkout that a test changed.
 //
-// The whole script ends within `--budget-seconds`; what did not run then is no failure.
-// Exit 0: passed, nothing to change, or the time ran out. Exit 1: the score of a whole run is below `--min-score`.
-// Exit 2: the run could not start or broke.
+// The whole script ends within `--budget-seconds`; what did not run then is no failure as long as some mutants did.
+// Exit 0: passed, or nothing to change. Exit 1: the score of a whole run is below `--min-score`.
+// Exit 2: the run could not start or broke, or it measured nothing: every chosen test fails without any change, none was
+//    chosen or loaded the changed code, or the time ran out before the first mutant was decided.
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
@@ -26,7 +29,10 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { chooseMutationTests } from './utils/chooseMutationTests.mjs'
-import { describeMutationRun } from './utils/describeMutationRun.mjs'
+import {
+  describeMutationRun,
+  describeNothingMeasured,
+} from './utils/describeMutationRun.mjs'
 import { parseSecondsOption } from './utils/parseSecondsOption.mjs'
 import { readImports } from './utils/readImports.mjs'
 import { readTestTimings } from './utils/readTestTimings.mjs'
@@ -50,6 +56,8 @@ const TRIAL_LIMIT_MS = 2_000
 const ENDING_MS = 45_000
 /** The fewest mutants a score counts from: with fewer, one of them moves the score by more than two points. */
 const FEWEST_MUTANTS = 50
+/** The code Fallow ends with when a run broke, also after it wrote a report of what it knows. */
+const FALLOW_BROKE = 2
 /** More processes than this only share the runner's four cores. */
 const MOST_PROCESSES = 4
 const TEST_FILE =
@@ -127,10 +135,10 @@ async function writeSettings(tests, ignored) {
   )
 }
 
-/** Runs `fallow mutation` with the written settings and answers its report, or nothing when its time ended first. A report that names an error ends the script with code 2. @example (await runFallow('plan.json', ['--plan'], 60_000)).counts // => { total: 5520, … } */
+/** Runs `fallow mutation` with the written settings and answers its report and whether it broke, or nothing when its time ended first. A report that names an error ends the script with code 2. @example (await runFallow('plan.json', ['--plan'], 60_000)).answer.counts // => { total: 5520, … } */
 async function runFallow(reportName, options, timeoutMs) {
   const report = `${RUN_FOLDER}/${reportName}`
-  const { timedOut } = await runBuildWithLimit({
+  const { status, timedOut } = await runBuildWithLimit({
     command: process.execPath,
     args: [
       join(extension, 'node_modules/fallow/bin/fallow'),
@@ -154,7 +162,7 @@ async function runFallow(reportName, options, timeoutMs) {
     )
     process.exit(2)
   }
-  return answer
+  return { answer, hasFailed: status === FALLOW_BROKE }
 }
 
 /** Runs each test file without a recorded time once and answers the ones that end in time. A file with a failing test stays: Fallow leaves that test out by itself. @example await dropSlowTests(['src/tests/new.test.ts'], () => undefined) // => ['src/tests/new.test.ts'] */
@@ -196,15 +204,13 @@ async function publish({ summary, annotations }) {
     for (const annotation of annotations) console.log(annotation)
 }
 
-/** Says that the time ended before any mutant ran, which is no failure of the branch, and answers the exit code. @example await publishTimeOut() // => 0 */
+/** Says that the time ended before Fallow reported anything, and answers the exit code. @example await publishTimeOut() // => 2 */
 async function publishTimeOut() {
-  const text =
-    'The time ran out before a change could be tried, so nothing was measured.'
-  await publish({
-    summary: `## Mutation\n\n${text}\n`,
-    annotations: [`::warning title=Mutation::${text}`],
-  })
-  return 0
+  const result = describeNothingMeasured(
+    'The time ran out before Fallow reported a result.',
+  )
+  await publish(result)
+  return result.exitCode
 }
 
 /** Counts the mutants of each changed file and answers the files, most mutants first. @example changedFilesOf(plan) // => ['src/a.ts', 'skills/codebook/b.mjs'] */
@@ -257,7 +263,7 @@ async function main() {
   await writeSettings(['src/tests/*.test.ts'], [])
   const plan = await runFallow('plan.json', ['--plan'], msLeft())
   if (plan === undefined) return publishTimeOut()
-  const changedFiles = changedFilesOf(plan)
+  const changedFiles = changedFilesOf(plan.answer)
   if (changedFiles.length === 0) {
     await publish({
       summary:
@@ -294,10 +300,11 @@ async function main() {
     msLeft(),
   )
   if (report === undefined) return publishTimeOut()
-  const result = describeMutationRun(report, {
+  const result = describeMutationRun(report.answer, {
     minScore,
     fewestMutants: FEWEST_MUTANTS,
     testFiles: chosen.length,
+    hasFallowFailed: report.hasFailed,
     sources: new Map(
       await Promise.all(
         changedFiles.map(async (file) => [
@@ -309,7 +316,7 @@ async function main() {
   })
   await publish(result)
   say('done')
-  return result.passed ? 0 : 1
+  return result.exitCode
 }
 
 process.exitCode = await main()

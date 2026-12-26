@@ -2,6 +2,8 @@
 const SHOWN_ANNOTATIONS = 10
 /** How many survivors the summary lists; more would only repeat the same functions. */
 const SHOWN_SURVIVORS = 60
+/** How many names a sentence lists before it counts the rest. */
+const SHOWN_NAMES = 5
 /** The longest piece of code a table cell shows of a change. */
 const SHOWN_CODE_LENGTH = 60
 
@@ -43,91 +45,234 @@ function survivorsOf(report) {
     .toSorted((left, right) => (left.rank ?? 0) - (right.rank ?? 0))
 }
 
+/** Names the test files that fail although no change is active, each with the first line of its first error. @example failingTestsOf(report) // => [{ file: 'src/tests/a.test.ts', error: "Error: Cannot find module '…'" }] */
+function failingTestsOf(report) {
+  const errors = new Map()
+  for (const { file, message } of report.baseline_failures) {
+    const name = file ?? 'outside every test file'
+    if (!errors.has(name))
+      errors.set(name, (message ?? 'no error was given').split('\n')[0])
+  }
+  return [...errors].map(([file, error]) => ({ file, error }))
+}
+
+/** Joins the first names of a list and counts the rest. @example firstNames(['a', 'b', 'c'], 2) // => 'a, b and 1 more' */
+function firstNames(names, shown = SHOWN_NAMES) {
+  const rest = names.length - shown
+  return rest > 0
+    ? `${names.slice(0, shown).join(', ')} and ${rest} more`
+    : names.join(', ')
+}
+
+/**
+ * Says why a run that decided no change measured nothing, so that it is never taken for a pass.
+ *
+ * Why: Fallow writes a report also when every test fails without a change, which is how a broken loader or a missing `dist` looks; read as a score, such a report is only one with few changes, and the job stayed green for good.
+ * Called by {@link describeMutationRun}.
+ * @param report - The report of `fallow mutation --format json`.
+ * @param options.testFiles - How many test files were chosen.
+ * @param options.hasFallowFailed - Whether Fallow ended with its code for a run that broke.
+ * @returns
+ * - The cause as a sentence
+ * - `undefined` when a test noticed or missed a change, and when working tests loaded the changed code and reach none of the changes: that is what they say of the pull request
+ * @example causeOfNothingMeasured(report, { testFiles: 16, hasFallowFailed: true }) // => '16 of the 16 chosen test files fail without any change: src/tests/a.test.ts, …'
+ */
+function causeOfNothingMeasured(report, { testFiles, hasFallowFailed }) {
+  const { killed, timeout, survived } = report.summary.counts
+  if (killed + survived > 0) return undefined
+  if (testFiles === 0)
+    return 'No test file near the changed code may run here: each one is too slow, or starts a browser, a debugger, a compiler or a server.'
+  const failing = failingTestsOf(report)
+  if (failing.length > 0)
+    return `${failing.length} of the ${testFiles} chosen test files fail without any change: ${firstNames(failing.map(({ file }) => file))}. The first error: ${failing[0].error}`
+  if (timeout > 0)
+    return `Every change that ran (${timeout}) ended at its time limit, which a slow machine reaches as well as an endless loop does.`
+  if (report.completion.reasons.includes('time-budget'))
+    return 'The time ran out before a change was tried.'
+  const changedFiles = report.files.map(({ path }) => path)
+  const unloaded = new Set(report.unloaded_paths)
+  if (
+    changedFiles.length > 0 &&
+    changedFiles.every((path) => unloaded.has(path))
+  )
+    return `The tests that ran loaded no changed file (${firstNames(changedFiles)}). When a test does import one, scripts/utils/mutationLoader.mjs no longer gives it to Fallow.`
+  return hasFallowFailed
+    ? `Fallow broke off (${report.completion.reasons.join(', ') || 'it gave no reason'}).`
+    : undefined
+}
+
 /**
  * Decides whether a run's score may fail the job.
  *
- * Why: the score repeats while the same changes run against the same tests. A run that its time ended ran the cheapest changes of that machine, and a few changes move the score by many points, so neither is held against the limit.
+ * Why: the score repeats while the same changes run against the same tests. A run that its time ended ran the cheapest changes of that machine, and a few changes move the score by many points, so neither is held against the limit. A change that ended at its time limit counts on neither side: a slow machine reaches that limit as well as an endless loop does, so with it the verdict could change from one machine to the next.
  * Called by {@link describeMutationRun}.
  * @param report - The report of `fallow mutation --format json`.
  * @param options.minScore - The lowest score in percent that passes; `undefined` gates nothing.
  * @param options.fewestMutants - The fewest decided changes a score counts from.
- * @returns `{ passed, reason }`: whether the job passes, and the sentence that says why.
+ * @returns `{ passed, score, reason }`: whether the job passes, the share of noticed changes in percent (`undefined` without one that was decided), and the sentence that says why.
  * @example
- * judgeScore({ summary: { score: 0.71, counts: { killed: 71, timeout: 0, survived: 29 } }, completion: { reasons: [] } }, { minScore: 60, fewestMutants: 50 })
- * // => { passed: true, reason: 'The score is at or above the limit of 60%.' }
+ * judgeScore({ summary: { counts: { killed: 71, timeout: 3, survived: 29 } }, completion: { reasons: [] } }, { minScore: 60, fewestMutants: 50 })
+ * // => { passed: true, score: 71, reason: 'The score is at or above the limit of 60%.' }
  */
 export function judgeScore(report, { minScore, fewestMutants }) {
-  const { killed, timeout, survived } = report.summary.counts
-  const decided = killed + timeout + survived
+  const { killed, survived } = report.summary.counts
+  const decided = killed + survived
+  const score = decided === 0 ? undefined : (killed / decided) * 100
   if (minScore === undefined)
-    return { passed: true, reason: 'No limit was given for the score.' }
+    return { passed: true, score, reason: 'No limit was given for the score.' }
   if (report.completion.reasons.includes('time-budget'))
     return {
       passed: true,
+      score,
       reason:
         'The time ran out before every chosen change ran, so the score depends on this machine and is not held against the limit.',
     }
   if (decided < fewestMutants)
     return {
       passed: true,
-      reason: `Only ${decided} changes ran, fewer than the ${fewestMutants} a score needs, so it is not held against the limit.`,
+      score,
+      reason: `Only ${decided} changes were decided, fewer than the ${fewestMutants} a score needs, so it is not held against the limit.`,
     }
-  const passed = report.summary.score * 100 >= minScore
+  const passed = score >= minScore
   return {
     passed,
+    score,
     reason: `The score is ${passed ? 'at or above' : 'below'} the limit of ${minScore}%.`,
   }
 }
 
+/** Says how many changes ended at their time limit, which the score leaves out; nothing when none did. @example timeOutSentence(5) // => '5 more ended at their time limit. …' */
+function timeOutSentence(timeouts) {
+  return timeouts === 0
+    ? ''
+    : ` ${timeouts} more ended at their time limit. The score leaves them out, because a slow machine reaches that limit as well as an endless loop does.`
+}
+
+/** Lists the survivors as a table. @example survivorTable(survivors, sources) // => ['### No test that ran notices these changes (2)', …] */
+function survivorTable(survivors, sources) {
+  if (survivors.length === 0) return []
+  const rest = survivors.length - SHOWN_SURVIVORS
+  return [
+    `### No test that ran notices these changes (${survivors.length})`,
+    '',
+    '| Line | Function | Change | Mutant |',
+    '| --- | --- | --- | --- |',
+    ...survivors
+      .slice(0, SHOWN_SURVIVORS)
+      .map(
+        (mutant) =>
+          `| \`${mutant.file}:${mutant.line}\` | ${cellText(shortCode(mutant.function ?? ''))} | ${cellText(changeOf(mutant, sources.get(mutant.file)))} | \`${mutant.mutant_id}\` |`,
+      ),
+    '',
+    ...(rest > 0 ? [`${rest} more are not listed.`, ''] : []),
+  ]
+}
+
+/** Lists what a run found beside its score: the tests that fail without a change, and the files that tests changed. @example besidesOf({ failing: [], changedPaths: ['extension/a.txt'] }) // => ['### Tests changed these files (1)', …] */
+function besidesOf({ failing, changedPaths }) {
+  return [
+    ...(failing.length === 0
+      ? []
+      : [
+          `### Chosen test files that fail without any change (${failing.length})`,
+          '',
+          ...failing.map(({ file, error }) => `- \`${file}\`: ${error}`),
+          '',
+        ]),
+    ...(changedPaths.length === 0
+      ? []
+      : [
+          `### Tests changed these files (${changedPaths.length})`,
+          '',
+          'A change that was tried can make a test write into the checkout. Look at each file before a commit.',
+          '',
+          ...changedPaths.map((path) => `- \`${path}\``),
+          '',
+        ]),
+  ]
+}
+
+/** Writes the warnings beside those on the survivors' lines. @example besidesAnnotations({ failing: [], changedPaths: [] }) // => [] */
+function besidesAnnotations({ failing, changedPaths }) {
+  return [
+    ...(failing.length === 0
+      ? []
+      : [
+          `::warning title=Mutation::${commandText(`${failing.length} chosen test files fail without any change: ${firstNames(failing.map(({ file }) => file))}`)}`,
+        ]),
+    ...(changedPaths.length === 0
+      ? []
+      : [
+          `::warning title=Mutation::${commandText(`Tests changed files of the checkout: ${firstNames(changedPaths)}`)}`,
+        ]),
+  ]
+}
+
 /**
- * Turns the report of a mutation run into what a reader of the pull request sees and into the verdict of the job.
+ * Words a run that measured nothing, which is no pass.
+ * Called by {@link describeMutationRun}, and by `scripts/run-mutation.mjs` when Fallow wrote no report in time.
+ * @param cause - Why nothing was measured, as a sentence.
+ * @returns `{ exitCode: 2, summary, annotations }` with one error that names the cause.
+ * @example describeNothingMeasured('The time ran out before a change was tried.').summary // => '## Mutation\n\nNothing was measured, so this run is no pass. The time ran out before a change was tried.\n'
+ */
+export function describeNothingMeasured(cause) {
+  const text = `Nothing was measured, so this run is no pass. ${cause}`
+  return {
+    exitCode: 2,
+    summary: `## Mutation\n\n${text}\n`,
+    annotations: [`::error title=Mutation::${commandText(text)}`],
+  }
+}
+
+/**
+ * Turns the report of a mutation run into what a reader of the pull request sees and into the exit code of the job.
  *
  * Why: Fallow prints either JSON or one format of a run, and its GitHub summary names no line of a survivor; one report gives the summary, the warnings on the lines and the verdict.
  * Called by `scripts/run-mutation.mjs` after the run.
  * @param report - The report of `fallow mutation --format json`.
  * @param options.minScore - See {@link judgeScore}.
  * @param options.fewestMutants - See {@link judgeScore}.
- * @param options.testFiles - How many test files ran against the changes.
+ * @param options.testFiles - How many test files were chosen to run against the changes.
+ * @param options.hasFallowFailed - Whether Fallow ended with its code for a run that broke.
  * @param options.sources - The bytes of the changed files by path, for the code of a change.
- * @returns `{ passed, summary, annotations }`: the verdict, the Markdown for the job summary, and one workflow command for each of the first survivors.
+ * @returns `{ exitCode, summary, annotations }`: 0 for a pass, 1 for a score below the limit and 2 for a run that measured nothing; the Markdown for the job summary; and the workflow commands, one for each of the first survivors among them.
  * @example
- * describeMutationRun(report, { minScore: 60, fewestMutants: 50, testFiles: 80, sources }).annotations[0]
+ * describeMutationRun(report, { minScore: 60, fewestMutants: 50, testFiles: 80, hasFallowFailed: false, sources }).annotations[0]
  * // => '::warning file=extension/src/a.ts,line=3,title=No test notices this change::`>` → `>=` in sizeOf …'
  */
 export function describeMutationRun(
   report,
-  { minScore, fewestMutants, testFiles, sources },
+  { minScore, fewestMutants, testFiles, hasFallowFailed, sources },
 ) {
-  const { counts, score } = report.summary
-  const { passed, reason } = judgeScore(report, { minScore, fewestMutants })
+  const besides = {
+    failing: failingTestsOf(report),
+    changedPaths: report.worktree.changed_paths,
+  }
+  const cause = causeOfNothingMeasured(report, { testFiles, hasFallowFailed })
+  if (cause !== undefined) {
+    const nothing = describeNothingMeasured(cause)
+    return {
+      ...nothing,
+      summary: [nothing.summary, ...besidesOf(besides)].join('\n'),
+      annotations: [...nothing.annotations, ...besidesAnnotations(besides)],
+    }
+  }
+  const { counts } = report.summary
+  const { passed, score, reason } = judgeScore(report, {
+    minScore,
+    fewestMutants,
+  })
   const survivors = survivorsOf(report)
-  const shownScore = score === null ? 'none' : `${(score * 100).toFixed(1)}%`
-  const rows = survivors
-    .slice(0, SHOWN_SURVIVORS)
-    .map(
-      (mutant) =>
-        `| \`${mutant.file}:${mutant.line}\` | ${cellText(shortCode(mutant.function ?? ''))} | ${cellText(changeOf(mutant, sources.get(mutant.file)))} | \`${mutant.mutant_id}\` |`,
-    )
+  const shownScore = score === undefined ? 'none' : `${score.toFixed(1)}%`
   const summary = [
     '## Mutation',
     '',
-    `Score ${shownScore}: tests noticed ${counts.killed + counts.timeout} of ${counts.killed + counts.timeout + counts.survived} small changes to the lines of this pull request. ${reason}`,
+    `Score ${shownScore}: tests noticed ${counts.killed} of ${counts.killed + counts.survived} small changes to the lines of this pull request.${timeOutSentence(counts.timeout)} ${reason}`,
     '',
-    `${testFiles} test files near the changed code ran. ${counts.pending} more changes did not run, and none of these tests reaches ${counts.no_coverage}.`,
+    `${testFiles} test files near the changed code were chosen. ${counts.pending} more changes did not run. None of these tests reaches ${counts.no_coverage} others.`,
     '',
-    ...(rows.length === 0
-      ? []
-      : [
-          `### No test that ran notices these changes (${survivors.length})`,
-          '',
-          '| Line | Function | Change | Mutant |',
-          '| --- | --- | --- | --- |',
-          ...rows,
-          '',
-          ...(survivors.length > SHOWN_SURVIVORS
-            ? [`${survivors.length - SHOWN_SURVIVORS} more are not listed.`, '']
-            : []),
-        ]),
+    ...besidesOf(besides),
+    ...survivorTable(survivors, sources),
   ].join('\n')
   const annotations = survivors
     .slice(0, SHOWN_ANNOTATIONS)
@@ -135,5 +280,10 @@ export function describeMutationRun(
       (mutant) =>
         `::warning file=extension/${mutant.file},line=${mutant.line},title=No test notices this change::${commandText(`${changeOf(mutant, sources.get(mutant.file))}${mutant.function ? ` in ${mutant.function}` : ''}: every test that ran still passes.`)}`,
     )
-  return { passed, summary, annotations }
+  return {
+    exitCode: passed ? 0 : 1,
+    summary,
+    // GitHub shows the first ten: what the whole run is worth comes before single lines.
+    annotations: [...besidesAnnotations(besides), ...annotations],
+  }
 }
