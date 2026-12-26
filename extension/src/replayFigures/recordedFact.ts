@@ -149,6 +149,49 @@ export function isOtherValue(above: FactReadings, here: FactReadings): boolean {
   return one !== undefined && other !== undefined && one !== other
 }
 
+/** One member of a list or an object as the debugger recorded it. */
+export type RecordedMember = {
+  name: string
+  text: string
+  /** Set for an element of a list, whose name is its place. */
+  isElement?: true
+}
+/** What a debugger lists beside the members of a value: `[[Prototype]]`, `[[Entries]]`, `__proto__`. */
+const DEBUGGER_ENTRY = /^(?:\[\[.*\]\]|__proto__)$/
+/** The name of a list's element: `0` in JavaScript, `[0]` in LLDB. */
+const ELEMENT_NAME = /^(?:\d+|\[\d+\])$/
+/**
+ * Reads the members of the one list or object a stop holds at a path, each masked as {@link recordedFactAt} masks a value.
+ * Called by {@link resolveOperationStateChain}.
+ * @returns The members, none for an empty list; undefined when the recording does not hold all of them, or the path leads to no such value.
+ * @example recordedMembersAt(stop, 'history') // => [{ name: '0', text: "'/'", isElement: true }]
+ */
+export function recordedMembersAt(
+  stop: RecordedStop,
+  path: string,
+): RecordedMember[] | undefined {
+  const [only, ...others] = variablesAt(stop, path)
+  if (!only || others.length > 0) return undefined
+  const { children, unavailable, value } = only.variable
+  if (unavailable !== undefined || value === REDACTION_MASK) return undefined
+  const members = membersOf(only.variable, stop.snapshot)
+    .map(({ variable }) => variable)
+    .filter(({ name }) => !DEBUGGER_ENTRY.test(name))
+  if (members.some((member) => isReplayValueStandIn(member))) return undefined
+  const isList =
+    members.every(({ name }) => ELEMENT_NAME.test(name) || name === 'length') &&
+    children.length > 0
+  return children.length === 0
+    ? undefined
+    : members
+        .filter(({ name }) => !isList || name !== 'length')
+        .map((member) => ({
+          name: stripTerminalControls(member.name),
+          text: shownTextOf(member),
+          ...(isList ? { isElement: true } : {}),
+        }))
+}
+
 /** Takes the quotation marks off a text: a test's inspection writes a text without them. Called by {@link isSameValue}. @example withoutQuotes("'open'") // => 'open' */
 const withoutQuotes = (text: string | undefined): string | undefined =>
   text === undefined ? undefined : (/^(["'`])(.*)\1$/s.exec(text)?.[2] ?? text)

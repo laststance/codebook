@@ -205,9 +205,17 @@ export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
 const SHORT_VALUE_CHARS = 40
 /** A text in quotation marks, which is a whole value whatever stands in it. */
 const QUOTED = /^(["'`]).*\1$/s
+/** A number or a name with a meaning of its own, which is no text without its quotation marks. */
+const LITERAL =
+  /^(?:-?[\d._]+(?:e[+-]?\d+)?n?|-?Infinity|NaN|true|false|null|undefined|nil|None)$/i
+/** Says whether a text is a number or a name with a meaning of its own. @example isLiteral('120') // => true */
+export const isLiteral = (text: string): boolean => LITERAL.test(text)
+/** Says whether a value has nothing inside it: a number, such a name or a quoted text. @example isPlainValue("'open'") // => true */
+export const isPlainValue = (text: string): boolean =>
+  isLiteral(text) || QUOTED.test(text)
 /** How a debugger or an inspection writes an object, a list, a function or an address: `{a: 1}`, `Cart {…}`, `Map(2) {…}`, `(2) [1, 2]`, `(3)`, `([0]="a")`, `Array(3)`, `2 values`, `size=2`, `ƒ open()`, `0x00006000`. Two of them can read alike and differ. */
 const PREVIEW =
-  /^\{|^[\w.$:<>]+(?:\(\d+\))? ?\{|^(?:\(\d+\) ?)?\[|^\((?:\d+\)$|\[)|^\w*(?:Array|List|Map|Set)\(\d+\)|^\d+ (?:values?|elements?|key\/value pairs?)$|^size=\d+|^(?:ƒ|function|class)\b|^0x[\da-f]+/i
+  /^\{|^[\w.$:<>]+(?:\(\d+\))? ?\{|^(?:\(\d+\) ?)?\[(?!not set\]$)|^\((?:\d+\)$|\[)|^\w*(?:Array|List|Map|Set)\(\d+\)|^\d+ (?:values?|elements?|key\/value pairs?)$|^size=\d+|^(?:ƒ|function|class)\b|^0x[\da-f]+/i
 /** What a debugger writes for no value at all, with a type of the same name. */
 const NO_VALUE = /^(?:undefined|null|nil|None)$/
 /** Says why a value cannot stand for itself, or nothing; a text that is only the name of its type stands for an object whose content the recording keeps back. Called by {@link shortValueOf}. @example problemOfShort('{a: 1}', undefined) // => 'is an object, a list or a function' */

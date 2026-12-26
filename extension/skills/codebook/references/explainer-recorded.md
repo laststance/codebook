@@ -18,6 +18,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | Which states does a thing go through, and what moves it on? | `state-machine-replay` |
 | What do most people expect here, and what did the run do instead? | `place-your-bets` |
 | The same code ran under two conditions: where do the ways part? | `scenario-switch` |
+| What does a list or an object hold after each of a few calls? | `operation-state-chain` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
 These are all patterns this version draws in a saved replay.
@@ -140,4 +141,25 @@ The same lines of code under two to four conditions, such as the good way and a 
     { "label": "asks for the user", "stops": [2, 7], "fact": "name" },
     { "label": "looks at the answer", "stops": [3, 8], "fact": "user" },
     { "label": "creates a session", "stops": [5, null] }] }
+```
+
+## operation-state-chain
+
+One thing and what each of three to six calls does to it, from top to bottom: state, operation, next state. Take it for a list or an object: Codebook shows its recorded members one by one and marks those the state before does not hold so. For one value that turns into another take `carry`.
+
+- `fact`: the variable that holds the thing, the same thing at every stop.
+- Codebook marks what is new only where the recording proves one variable, recorded whole at both stops: two lines of one function with a name, or of one block. Else the state reads “Not compared with the state before”; then do not say that a call added or changed nothing.
+- `states`: 2 to 8, each `stop`, `operation` (what ran between the state before and this one, as the code calls it, at most 60 characters; the first state has none), optional `note` (at most 200 characters), and `"gap": true` where the stop does not hold it.
+- A stop pauses before its line runs, so cite the stop after the call.
+- It shows at most 12 members of a state, and the value as one text when the recording does not hold all of them.
+
+```json
+{ "id": "basket", "kind": "operation-state-chain", "title": "What add does with the same item",
+  "point": "The second add changes the amount and adds no entry.",
+  "fact": "basket.items",
+  "states": [
+    { "stop": 2 },
+    { "stop": 4, "operation": "add('tea')" },
+    { "stop": 6, "operation": "add('tea')", "note": "Still one entry." },
+    { "stop": 9, "operation": "remove('tea')" }] }
 ```

@@ -5,6 +5,7 @@ export const SHOWN_VALUE_CHARS = {
   'trace-table': 80,
   carry: 200,
   'scenario-switch': 200,
+  'operation-state-chain': 200,
   condition: 80,
 }
 /** The most characters a figure shows of a type's name. */
