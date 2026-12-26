@@ -8087,15 +8087,14 @@ test('adjacent flow alternatives keep their label panels separate', async () => 
         outputDirectory: join(root, '.codebook/wiki'),
       })
     ).get('index.html')
-    const panels = diagram.edges.map((edge) => {
-      const rect = edgeGroup(html, edge.id).match(
-        /<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/,
-      )
-      return { left: Number(rect[1]), right: Number(rect[1]) + Number(rect[3]) }
-    })
-    // Assert: each operation can be read without the next branch's background covering it.
-    assert.ok(panels[0].right < panels[1].left)
-    assert.ok(panels[1].right < panels[2].left)
+    // Assert: each operation can be read without the next branch's background covering it, whether the branches stand in one row or in several.
+    const boxes = diagramBoxes(html)
+    assert.deepEqual(boxes.labels.map(({ id }) => id).sort(), [
+      'choice-0',
+      'choice-1',
+      'choice-2',
+    ])
+    assert.deepEqual(overlappingBoxes(boxes), [])
     assert.match(
       edgeGroup(html, 'choice-2'),
       /data-from="request" data-to="fourth"/,
@@ -24668,6 +24667,7 @@ test('the publisher started through a linked skill folder prints its usage and e
           'output',
           'legacyAdopted',
           'scratch',
+          'planFirst',
         ],
         preparedOutput: output,
       },

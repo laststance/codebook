@@ -4,7 +4,7 @@ import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { MODEL_STYLES, modelScript } from './explainer-models.mjs';
 import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, renderWikiExplainers } from './explainer-patterns.mjs';
-import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
+import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
 const MAX_PAGES = 256;
@@ -2943,6 +2943,8 @@ function explainersOf(page, read) {
   try { return renderWikiExplainers(page, read); }
   catch (error) { throw new Error(`Wiki page ${page.path}: ${error.message}`); }
 }
+/** A title, a section's name or an entry of an outline as a page shows it: escaped, without Markdown's backticks around code. Called by {@link renderWikiPages}. @example titleText('How `save` ends') // => 'How save ends' */
+const titleText = text => escapeHtml(withoutCodeMarks(text));
 /** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
 export async function renderWikiPages(manifest, { projectRoot, outputDirectory }) {
   validatePages(manifest);
@@ -2989,19 +2991,19 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const { contentHtml, hasFigures, hasModels, ...figures } = explainersOf({ ...page, contentHtml: withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage)) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    const { contentHtml, hasFigures, hasModels, ...figures } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage))) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
     figuresByPage.set(page.path, figures);
     const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
     // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.
     const firstSource = page.sources[0];
     const pageHref = target => escapeHtml(posix.relative(posix.dirname(page.path), target));
-    const navigationList = (section, parent) => `<ul>${manifest.pages.filter(candidate => candidate.section === section && candidate.parent === parent).map(candidate => `<li><a href="${pageHref(candidate.path)}"${candidate.path === page.path ? ' aria-current="page"' : ''}>${escapeHtml(candidate.title)}</a>${manifest.pages.some(child => child.parent === candidate.path) ? navigationList(section, candidate.path) : ''}</li>`).join('')}</ul>`;
-    const navigation = [...new Set(manifest.pages.map(candidate => candidate.section))].map(section => `<div class="chapter-group"><p class="group-label">${escapeHtml(section)}</p>${navigationList(section, undefined)}</div>`).join('');
+    const navigationList = (section, parent) => `<ul>${manifest.pages.filter(candidate => candidate.section === section && candidate.parent === parent).map(candidate => `<li><a href="${pageHref(candidate.path)}"${candidate.path === page.path ? ' aria-current="page"' : ''}>${titleText(candidate.title)}</a>${manifest.pages.some(child => child.parent === candidate.path) ? navigationList(section, candidate.path) : ''}</li>`).join('')}</ul>`;
+    const navigation = [...new Set(manifest.pages.map(candidate => candidate.section))].map(section => `<div class="chapter-group"><p class="group-label">${titleText(section)}</p>${navigationList(section, undefined)}</div>`).join('');
     const revision = manifest.generated?.revision ?? 'Unknown';
     const values = {
-      TITLE: escapeHtml(page.title), REPOSITORY: escapeHtml(basename(projectRoot)), NAVIGATION: navigation,
+      TITLE: titleText(page.title), REPOSITORY: escapeHtml(basename(projectRoot)), NAVIGATION: navigation,
       ARTICLE: article, SOURCES: sourceLinks.join(''),
-      OUTLINE: page.outline.map(entry => `<li><a href="#${escapeHtml(renamesByPage.get(page.path).get(entry.id) ?? entry.id)}">${escapeHtml(entry.label)}</a></li>`).join(''),
+      OUTLINE: page.outline.map(entry => `<li><a href="#${escapeHtml(renamesByPage.get(page.path).get(entry.id) ?? entry.id)}">${titleText(entry.label)}</a></li>`).join(''),
       REVISION: escapeHtml(String(revision).slice(0, 8)), DATE: escapeHtml(String(manifest.generated?.at ?? 'Unknown').slice(0, 10)),
       INDEX_TIME: escapeHtml(manifest.generated?.at ?? 'Unknown'), SOURCE_COUNT: String(indexedSources.size),
       EXCLUSIONS: escapeHtml(Array.isArray(manifest.excludedPaths) ? manifest.excludedPaths.join(', ') : 'Not recorded'),

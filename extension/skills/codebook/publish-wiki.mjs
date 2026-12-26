@@ -759,7 +759,9 @@ async function scratchFolderFor(root, isOutputInProject) {
   return isOutputInProject ? making : making.catch(error => { if (error.isTakenScratch) throw error; return null; });
 }
 
-/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). The scratch folder is made last, after every other check that can refuse the preparation, so a preparation those checks refuse makes none; a refusal of its make removes the candidate as any other refusal does, and leaves what that make made. Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before any folder is made, so that refusal makes and removes nothing ({@link requireApartFromScratch}). @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91' } */
+/** What the answer of a preparation asks for as `planFirst`: a chat plans its pages and then writes one script that fills them all, so a figure is chosen in the plan or not at all, and this answer is the last one it reads before that script. */
+const PLAN_FIRST = 'Before you write a page or a script that fills pages, write the plan of skill step 3: for each page its question, the lines that answer it and what answers it soonest. Then write the script from that plan.';
+/** Handles the CLI preparation step before agent edits, retaining current output and an exact recovery baseline, and makes a scratch folder of the run's own for the agent's temporary scripts ({@link makeScratchFolder}), whose path the answer names as `scratch`; a Wiki outside the project whose `.codebook/scratch` cannot be a folder of the project's own gets none, and the answer names `scratch: null` ({@link scratchFolderFor}). The scratch folder is made last, after every other check that can refuse the preparation, so a preparation those checks refuse makes none; a refusal of its make removes the candidate as any other refusal does, and leaves what that make made. Nothing removes the scratch folder or the folders above it: a refusal of the preparation removes only the candidate's files and the folders it made for them, each empty, as before the publisher made scratch folders, and a publish leaves it; the candidate's record names none. An output or a stage that is `.codebook/scratch`, lies inside it or holds it is refused before any folder is made, so that refusal makes and removes nothing ({@link requireApartFromScratch}). @example await prepareWikiStage({ projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) // => { stage: '/repo/.codebook/wiki.stage-3f6c…', manifest: '…', output: '/repo/.codebook/wiki', legacyAdopted: false, scratch: '/repo/.codebook/scratch/run-3f6c0d2a9b8e4f7a1c5d6e0b2a4f8c91', planFirst: 'Before you write a page …' } */
 export async function prepareWikiStage({ projectRoot, outputDirectory, stageDirectory, adoptExisting = false }) {
   const paths = await locations(projectRoot, outputDirectory, stageDirectory, { createParent: true, refuseScratch: true });
   const { root, output, journal } = paths, stage = paths.stage ?? output + '.stage-' + randomUUID();
@@ -784,7 +786,7 @@ export async function prepareWikiStage({ projectRoot, outputDirectory, stageDire
     await removeWritten(written, [...made, stage, ...paths.madeFolders]);
     throw error;
   }
-  return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt), scratch };
+  return { stage, manifest: join(stage, MANIFEST), output, legacyAdopted: Boolean(prior && !prior.receipt), scratch, planFirst: PLAN_FIRST };
 }
 
 /** The file beside a journal, a recovery claim or a publish lock through which {@link writeWholeRecord} gives the record its name, named by the record's id, so the recovery that ends the record's run knows it ({@link removeLeftoversOfRun}). @example pendingPathOf('/repo/.codebook/wiki.publish-lock.json', '6f1c…') // => '/repo/.codebook/wiki.publish-lock.json.pending-6f1c…' */
@@ -1110,8 +1112,41 @@ const TREE_RULE_LINES = [
   '- Peer units, such as several packages, adapters or example families, stay side by side without a parent.',
   '- After any change to the pages or their parent fields, run --render-only again; the digest changes with the tree.',
 ];
+/** From how many pages on the refusal names flow diagrams without a branch, how many it names, and from how many starts on the same words count as a label. Read by {@link branchlessFlowLinesOf} and {@link repeatedStartLinesOf}. */
+const LOOK_MIN_PAGES = 3, LOOK_MAX_PAGES = 40, LOOK_MIN_STARTS = 10;
+/** Whether a flow diagram leaves no choice open: none of its arrows has a condition. One that only shows what holds what (`containment`) answers another question and is none. Called by {@link branchlessFlowLinesOf}. @example isBranchlessFlow({ kind: 'flow', edges: [{ kind: 'call' }] }) // => true */
+const isBranchlessFlow = diagram => diagram.kind === 'flow' && !diagram.edges.some(edge => edge.condition) && diagram.edges.some(edge => edge.kind !== 'containment');
 /**
- * The refusal of a command-line publish whose `--checked-tree` is missing or names another tree: the chapter tree, the rule it is checked against and the digest that lets the publish through once every child passes. Nothing is written before it.
+ * Asks the agent to look again at flow diagrams without a branch, each named with its page: that is what a chat draws on every page when one script fills them all, and a row of boxes says no more than a sentence.
+ * It is a question, never a refusal of its own: which figure answers soonest is a judgement, and a rule about kinds could be met without helping a reader.
+ * Called by {@link readingLinesOf}.
+ * @returns The lines; none below {@link LOOK_MIN_PAGES} pages.
+ */
+function branchlessFlowLinesOf({ pages }) {
+  const found = pages.flatMap(page => (page.diagrams ?? []).filter(isBranchlessFlow).slice(0, 1).map(diagram => `  ${page.title} (${page.path}): “${diagram.title}”`));
+  if (found.length < LOOK_MIN_PAGES) return [];
+  return [
+    `Then look at the figures as a reader does. A flow diagram answers which branch is taken and where it ends; these ${found.length} pages draw one without a branch:`,
+    ...found.slice(0, LOOK_MAX_PAGES), ...(found.length > LOOK_MAX_PAGES ? [`  and ${found.length - LOOK_MAX_PAGES} more`] : []),
+    '- For each, read the question of its page in your plan (skill step 3) and take what answers it soonest: who asks whom in which order, a sequence diagram; which case has which result, decision-table; which lines one action passes, code-step-tour; which lines of one piece of code matter, numbered-callouts.',
+    '- Keep a flow diagram that answers its question, such as what uses what. No kind has to appear, and a changed figure needs its lines read again.',
+  ];
+}
+/** The words a paragraph or a caption starts with, up to its first full stop or colon, when they are few enough for a label. Called by {@link repeatedStartLinesOf}. @example startOf('<strong>Note.</strong> The cache …') // => 'Note' */
+const startOf = html => /^([^.:。：]{2,40})[.:。：]/.exec(html.replace(/<[^>]*>/g, '').trim())?.[1];
+/** Names words that most paragraphs and captions of the Wiki start with: a label that stands everywhere tells a reader nothing and is read every time. Called by {@link readingLinesOf}. @returns One line, or none. */
+function repeatedStartLinesOf({ pages }) {
+  const texts = pages.flatMap(page => [...page.contentHtml.matchAll(/<p(?=[\s>])[^>]*>([\s\S]*?)<\/p>/gi)].map(match => match[1]).concat((page.diagrams ?? []).map(diagram => diagram.caption)));
+  const counts = new Map();
+  for (const start of texts.map(startOf).filter(Boolean)) counts.set(start, (counts.get(start) ?? 0) + 1);
+  const [start, count] = [...counts].sort((first, second) => second[1] - first[1])[0] ?? [];
+  if (!(count >= LOOK_MIN_STARTS && count * 2 > texts.length)) return [];
+  return [`- ${count} of ${texts.length} paragraphs and captions start with “${start}”. A label that stands everywhere tells the reader nothing: take it out and start with the fact.`];
+}
+/** What the refusal of {@link uncheckedTreeRefusalOf} asks to look at for the reader's sake, at the one moment an agent reads the publisher's answer before the Wiki is out. @returns The lines; none for a Wiki that shows no sign of either. */
+const readingLinesOf = manifest => [...branchlessFlowLinesOf(manifest), ...repeatedStartLinesOf(manifest)];
+/**
+ * The refusal of a command-line publish whose `--checked-tree` is missing or names another tree: the chapter tree, the rule it is checked against, what to look at once more for the reader ({@link readingLinesOf}) and the digest that lets the publish through once every child passes. Nothing is written before it.
  * Called by {@link requireTreeChecked}.
  * @param manifest - The candidate's manifest.
  * @param checkedTree - The digest the command line named, or undefined.
@@ -1123,7 +1158,8 @@ function uncheckedTreeRefusalOf(manifest, checkedTree) {
   const opening = checkedTree === undefined
     ? 'Publication waits for the chapter tree check of skill step 6; nothing was written.'
     : `Publication refuses --checked-tree ${checkedTree}: it is not the digest of this candidate's chapter tree, which changed after its check or was not checked; nothing was written.`;
-  return new Error([opening, 'Check this chapter tree against skill step 5:', ...chapterTreeOf(manifest), ...TREE_RULE_LINES, `When every child passes, publish again with --checked-tree ${chapterTreeDigestOf(manifest)}.`].join('\n'));
+  const reading = readingLinesOf(manifest), condition = reading.length ? 'When every child passes and you have looked at what is named above' : 'When every child passes';
+  return new Error([opening, 'Check this chapter tree against skill step 5:', ...chapterTreeOf(manifest), ...TREE_RULE_LINES, ...reading, `${condition}, publish again with --checked-tree ${chapterTreeDigestOf(manifest)}.`].join('\n'));
 }
 /**
  * Refuses a publish that needs the agent's check of the chapter tree (the command line's, never a `--render-only` preview) unless it names the digest of the candidate's current tree ({@link chapterTreeDigestOf}).
