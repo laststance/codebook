@@ -91,14 +91,8 @@ test('a replay that asks opens before its answer, also when Codebook had opened 
     await explainFirstStop(harness, history)
     await openServerReplay(harness, studyId)
     const unasked = lastView(harness)!
-    await waitUntil(
-      async () =>
-        (await harness.service.nodeHistoryStore!.readReaderPosition(
-          studyId,
-        )) === 2,
-      'the opening place is stored',
-      READER_RESULT_BOUND_MS,
-    )
+    // Codebook 0.2.197 and earlier stored the place they opened a replay at themselves.
+    await harness.service.nodeHistoryStore!.saveReaderPosition(studyId, 2)
     await askAlso(harness, studyId, [
       betOn('nextTheme', 4, ['light', 'system']),
     ])
@@ -121,6 +115,37 @@ test('a replay that asks opens before its answer, also when Codebook had opened 
     assert.equal(again.nodeHistoryPosition?.sequence, 1)
     assert.equal(again.explanationHeld, true)
   } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the learner whose chat takes a question away again: a replay they never moved opens at its first stop, as every other one; fails_when=the place in front of the answer, where Codebook had opened it itself, comes back as theirs; why_new=review of 0.2.198; seam=the editor's API is the reader harness
+test('a replay nobody moved opens at its first stop once its question is taken away', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  let reader: Harness['reader'] | undefined
+  try {
+    const store = harness.service.nodeHistoryStore!
+    const history = await saveTwoStopNodeHistory(store)
+    const { studyId } = history
+    await explainFirstStop(harness, history)
+    await askAlso(harness, studyId, [
+      betOn('nextTheme', 4, ['light', 'system']),
+    ])
+    await openServerReplay(harness, studyId)
+    const asked = lastView(harness)!
+
+    // Act
+    await askAlso(harness, studyId, [])
+    const restarted = await openAfterRestart(harness, studyId)
+    reader = restarted.reader
+
+    // Assert
+    assert.equal(asked.nodeHistoryPosition?.sequence, 1)
+    assert.equal(restarted.view.nodeHistoryPosition?.sequence, 2)
+    assert.equal(await store.readReaderPosition(studyId), undefined)
+  } finally {
+    await reader?.dispose()
     await harness.close()
   }
 })

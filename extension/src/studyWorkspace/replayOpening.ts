@@ -1447,6 +1447,7 @@ export class ReplayOpening {
         publish: false,
         alignPlayback: false,
         keepOpenWithoutDebugger: true,
+        keepSavedPlace: true,
       })
     else if (history.entries.length > 0)
       await this.host.showNodeHistoryStart(history)
@@ -2184,7 +2185,10 @@ export class ReplayOpening {
       figures,
     }: Pick<PlaybackData, 'index' | 'context' | 'figures'>,
   ): Promise<ReturnType<typeof openingOfRecording>> {
-    const saved = await this.savedPlaceOf(index.header.studyId)
+    const saved = await this.savedPlaceOf(
+      index.header.studyId,
+      context !== undefined,
+    )
     return origin === 'repository'
       ? { positionMs: saved?.positionMs, isOwnOpening: !saved?.isOfLearner }
       : openingOfRecording({
@@ -2196,22 +2200,33 @@ export class ReplayOpening {
   }
 
   /**
-   * Reads where a recording stood last, when it is the one watched last; called by {@link openingOfLoad}. A place without the hash of its context is where Codebook opened the recording itself ({@link StudyWorkspace.savePlaybackPlace}).
+   * Reads where a recording stood last; called by {@link openingOfLoad}.
    * @param studyId - The recording's study.
-   * @example await this.savedPlaceOf(studyId) // => { positionMs: 5_000, isOfLearner: true }
+   * @param hasContext - Whether its saved context could be read: without one no place has the hash that tells the learner's from Codebook's own opening ({@link StudyWorkspace.savePlaybackPlace}), and none of the two hides an answer.
+   * @returns
+   * - The place the learner left: that of the recording watched last, which an earlier Codebook writes too, else the one kept beside the study
+   * - Else where Codebook opened it itself; `undefined` when another recording was watched last
+   * @example await this.savedPlaceOf(studyId, true) // => { positionMs: 5_000, isOfLearner: true }
    */
   private async savedPlaceOf(
     studyId: string,
+    hasContext: boolean,
   ): Promise<Parameters<typeof openingOfRecording>[0]['saved']> {
     try {
-      const saved = await this.host.recordings!.readPreference()
+      const recordings = this.host.recordings!
+      const last = await recordings.readPreference()
+      const watchedLast = last?.studyId === studyId ? last : undefined
+      const left = watchedLast?.contextHash
+        ? watchedLast
+        : await recordings.readPlaceOfLearner(studyId)
       this.host.errors.delete('playback-preference')
-      return saved?.studyId === studyId
-        ? {
-            positionMs: saved.positionMs,
-            isOfLearner: saved.contextHash !== undefined,
-          }
-        : undefined
+      const place = left ?? watchedLast
+      return (
+        place && {
+          positionMs: place.positionMs,
+          isOfLearner: left !== undefined || !hasContext,
+        }
+      )
     } catch (error) {
       this.host.report('playback-preference', error)
       return undefined

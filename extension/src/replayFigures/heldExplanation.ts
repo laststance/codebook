@@ -43,8 +43,8 @@ export const asksForGuess = (figures: Figures): boolean =>
   betsOf(figures).length > 0
 
 /**
- * Says whether the learner went to the saved place of a history, or Codebook stored where it had opened the replay itself: the file does not tell.
- * A place other than the usual opening is the learner's, and so is one saved while the present explanation already asked for a guess, because Codebook opens such a replay before the answer. The usual opening place saved earlier counts as Codebook's; without a question both open at one event.
+ * Says whether the learner went to the saved place of a history. Codebook stores no place it opened a replay at itself, but Codebook 0.2.197 and earlier did, and their files do not tell.
+ * They opened a replay at its usual place, so any other one is the learner's, and so is one saved while the present explanation already asked for a guess, which those versions cannot ask. The usual opening place saved earlier can be theirs, and must not show an answer; without a question both open at one event.
  * Called by {@link ReplayOpening.openNodeHistory}.
  * @param saved - The saved event.
  * @param usual - Where the replay opens when nobody has moved it.

@@ -778,14 +778,18 @@ export class PlaybackController {
     this.leaveTimer.unref()
   }
 
-  /** Notes whether the moment just shown is one Codebook opened the recording at itself; showing the same moment again, as after a hidden pane, changes nothing. Called by {@link pump}; read by {@link remember}. @example this.noteWhoChose({ positionMs: 5_000 }) // a seek is the learner's */
+  /** Notes whether the moment just shown is one Codebook opened the recording at itself; showing the same moment again, as after a hidden pane, changes nothing. Called by {@link pump}; read by {@link remember}. @example this.noteWhoChose({ studyId, positionMs: 5_000 }) // a seek is the learner's */
   private noteWhoChose({
+    studyId,
     positionMs,
     restore,
-  }: Pick<PresentationRequest, 'positionMs' | 'restore'>): void {
+  }: Pick<PresentationRequest, 'studyId' | 'positionMs' | 'restore'>): void {
     if (restore) return
     this.standsAtOwnOpening =
-      positionMs === undefined && this.data?.isOwnOpening === true
+      positionMs === undefined &&
+      this.data?.isOwnOpening === true &&
+      // The open took the place the learner went to in this window, whatever the stored one says.
+      !this.rememberedPositionMsByStudy.has(studyId)
   }
 
   /** Serializes explicit navigation saves and records the confirmed position that the next open of the same study prefers over the stored preference, also when its save fails; callbacks receive the confirmed bundle, never requested position B. A position the learner did not choose ({@link PlaybackData.isOwnOpening}) is saved and not preferred. @example this.remember() */

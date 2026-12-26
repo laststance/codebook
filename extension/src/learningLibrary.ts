@@ -10,6 +10,7 @@ import {
   MAX_LEARNER_DECISIONS,
   MAX_STUDY_ARCHIVE_BYTES,
   CONFIGURED_STUDY_VERSION,
+  PLAYBACK_PLACE_SUFFIX,
   PLAYBACK_PREFERENCE_FILE,
   PLAYBACK_PREFERENCE_LIMIT_BYTES,
   PRIVATE_DIRECTORY_MODE,
@@ -719,13 +720,14 @@ export class LearningLibrary {
    * @example this.sidecarStudyIds(['<id>.study.meta.v3.json', 'x.study.meta.v3.json']) // => ['<id>']
    */
   private sidecarStudyIds(names: string[]): string[] {
-    // A step-understanding file and the figures of a summary are sidecars of their study too: left without an archive they are the rest of a study.
+    // A step-understanding file, the figures of a summary and the learner's place are sidecars of their study too: left without an archive they are the rest of a study.
     const suffixes = [
       ...STUDY_STORAGE_FORMATS.flatMap((format) =>
         format.metadataSuffix ? [format.metadataSuffix] : [],
       ),
       STEP_UNDERSTANDING_STUDY_SUFFIX,
       STUDY_FIGURES_SUFFIX,
+      PLAYBACK_PLACE_SUFFIX,
     ]
     return names.flatMap((name) => {
       const suffix = suffixes.find((candidate) => name.endsWith(candidate))
@@ -2073,6 +2075,7 @@ export class LearningLibrary {
       ),
       `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`,
       `${identity}${STUDY_FIGURES_SUFFIX}`,
+      `${identity}${PLAYBACK_PLACE_SUFFIX}`,
       `${identity}.commit.json`,
     ])
     const directoryNames = await readdir(this.directory).catch(

@@ -306,6 +306,42 @@ test('removing a saved study forgets the remembered selection, repository return
   assert.equal(JSON.parse(playbackBefore).studyId, other.id)
 })
 
+// Value: protects=the learner's place of each recording, which goes with its study and with no other; fails_when=a deleted recording leaves its place behind, another recording's place goes too, or a recording that was only opened gets one; why_new=review of 0.2.198, Replay acceptance 4; seam=the injected mover
+test('removing a saved study takes along where the learner left it, and leaves the place of every other one', async (context) => {
+  // Arrange: the learner went to a moment of two recordings; Codebook only opened the third.
+  const storage = await removalStorage(context, 4)
+  const removed = await saveStudyWithRecording(storage),
+    kept = await saveStudyWithRecording(storage),
+    opened = await saveStudyWithRecording(storage)
+  const placeOf = (studyId: string, positionMs: number) => ({
+    version: 1 as const,
+    workspaceKey: storage.workspaceKey,
+    studyId,
+    positionMs,
+  })
+  await storage.recordings.savePreference(placeOf(removed.id, 1_000), true)
+  await storage.recordings.savePreference(placeOf(kept.id, 2_000), true)
+  await storage.recordings.savePreference(placeOf(opened.id, 0))
+
+  // Act
+  await storage.library.removeStudy(removed.id, storage.moveToTrash)
+
+  // Assert
+  assert.equal(storage.moved.includes(`${removed.id}.place.v1.json`), true)
+  assert.equal(
+    await storage.recordings.readPlaceOfLearner(removed.id),
+    undefined,
+  )
+  assert.equal(
+    (await storage.recordings.readPlaceOfLearner(kept.id))?.positionMs,
+    2_000,
+  )
+  assert.equal(
+    await storage.recordings.readPlaceOfLearner(opened.id),
+    undefined,
+  )
+})
+
 // Value: protects=a Trash that refuses the first move leaves the study exactly as it was; fails_when=the removal goes on after a failed move or reports a partial removal; why_new=no removal existed; seam=the injected mover
 test('a removal whose first move the Trash refuses moves nothing and leaves the study listed and readable', async (context) => {
   // Arrange: the Trash refuses the first move, the recording, and would take the sidecar and the archive, so a removal that went on would leave them in storage.moved.

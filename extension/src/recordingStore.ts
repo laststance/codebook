@@ -42,6 +42,7 @@ import {
   RECORDING_SEAL_FILE,
   RECORDING_STORAGE_FORMATS,
   RECORDING_TERMINAL_RESERVE_BYTES,
+  PLAYBACK_PLACE_SUFFIX,
   PLAYBACK_PREFERENCE_FILE,
   PLAYBACK_PREFERENCE_LIMIT_BYTES,
   READABLE_STUDY_VERSION,
@@ -1357,9 +1358,33 @@ export class RecordingStore {
     )
   }
 
-  /** Reads only replay navigation; a damaged preference never migrates or resets learner decisions. @example await store.readPreference() */
-  async readPreference(): Promise<PlaybackPreference | undefined> {
-    const path = join(this.learningDirectory, PLAYBACK_PREFERENCE_FILE)
+  /** Reads only replay navigation, of the recording watched last; a damaged preference never migrates or resets learner decisions. @example await store.readPreference() */
+  readPreference(): Promise<PlaybackPreference | undefined> {
+    return this.readPreferenceFile(PLAYBACK_PREFERENCE_FILE)
+  }
+
+  /**
+   * Reads where the learner left one recording, whichever was watched last; called by {@link ReplayOpening.openingOfLoad}.
+   * @returns `undefined` for a recording the learner has not moved since Codebook keeps their place for each one.
+   * @throws When the file is damaged or belongs to another recording.
+   * @example (await store.readPlaceOfLearner(studyId))?.positionMs // => 5_000
+   */
+  async readPlaceOfLearner(
+    studyId: string,
+  ): Promise<PlaybackPreference | undefined> {
+    const place = await this.readPreferenceFile(
+      `${studyIdSchema.parse(studyId)}${PLAYBACK_PLACE_SUFFIX}`,
+    )
+    if (place && place.studyId !== studyId)
+      throw new Error('The saved place belongs to another recording.')
+    return place
+  }
+
+  /** Reads one file of replay navigation. Called by {@link readPreference} and {@link readPlaceOfLearner}. @example await this.readPreferenceFile('playback.v1.json') */
+  private async readPreferenceFile(
+    name: string,
+  ): Promise<PlaybackPreference | undefined> {
+    const path = join(this.learningDirectory, name)
     const stat = await lstat(path).catch((error) => {
       if (error.code === 'ENOENT') return undefined
       throw error
@@ -1379,21 +1404,37 @@ export class RecordingStore {
     return preference
   }
 
-  /** Saves explicit confirmed navigation in a separate bounded file, never in the learning decision log. @example await store.savePreference(preference) */
-  savePreference(input: PlaybackPreference): Promise<void> {
+  /**
+   * Saves explicit confirmed navigation in separate bounded files, never in the learning decision log.
+   * @param input - The recording watched last with its moment.
+   * @param isPlaceOfLearner - Whether the learner went to that moment; it is then kept beside its study too, so that another recording watched later does not take its place ({@link readPlaceOfLearner}).
+   * @example await store.savePreference(preference, true)
+   */
+  savePreference(
+    input: PlaybackPreference,
+    isPlaceOfLearner = false,
+  ): Promise<void> {
     const preference = playbackPreferenceSchema.parse(input)
     if (preference.workspaceKey !== this.workspaceKey)
       return Promise.reject(
         new Error('Playback preference belongs to another workspace.'),
       )
     const pending = this.writes.then(() =>
-      withStorageLock(this.learningDirectory, () =>
-        this.io.json(
-          join(this.learningDirectory, PLAYBACK_PREFERENCE_FILE),
-          preference,
-          PLAYBACK_PREFERENCE_LIMIT_BYTES,
-        ),
-      ),
+      withStorageLock(this.learningDirectory, async () => {
+        const names = [
+          PLAYBACK_PREFERENCE_FILE,
+          ...(isPlaceOfLearner
+            ? [`${preference.studyId}${PLAYBACK_PLACE_SUFFIX}`]
+            : []),
+        ]
+        // The file every version reads comes first: a stop between the two still leaves the newest place there.
+        for (const name of names)
+          await this.io.json(
+            join(this.learningDirectory, name),
+            preference,
+            PLAYBACK_PREFERENCE_LIMIT_BYTES,
+          )
+      }),
     )
     this.writes = pending.catch(() => undefined)
     return pending

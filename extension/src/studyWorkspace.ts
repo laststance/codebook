@@ -673,6 +673,8 @@ type NodeHistorySelectionOptions = {
   keepOpenWithoutDebugger?: boolean
   /** Retry: a debugger the learner stopped is neither refused nor restarted; the moment commits beside it with no stop in the debugger. */
   keepStoppedDebugger?: boolean
+  /** The open's landing selection and a Retry, which shows a moment again: the learner went nowhere, so their stored place stays as it is. */
+  keepSavedPlace?: boolean
 }
 const nodeHistoryProfileSchema = z.enum(NODE_HISTORY_PROFILES)
 
@@ -8426,6 +8428,7 @@ export class StudyWorkspace {
           await this.requestNodeHistoryEvent(history, sequence, {
             keepOpenWithoutDebugger: true,
             keepStoppedDebugger: true,
+            keepSavedPlace: true,
             publish: false,
           })
         } catch (error) {
@@ -12880,7 +12883,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Stores where a browser recording stands. The place Codebook opened it at itself goes without the hash of its context, so that a later open tells it from one the learner went to ({@link ReplayOpening.loadPlayback}); every version reads both.
+   * Stores where a browser recording stands as the recording watched last, and a place the learner went to beside its study too. The place Codebook opened it at itself goes without the hash of its context, so that a later open tells it from one the learner went to ({@link ReplayOpening.loadPlayback}); every version reads both.
    * Called by the playback controller's saves.
    * @param workspaceKey - The workspace the preference belongs to.
    * @param bundle - The shown moment.
@@ -12892,13 +12895,16 @@ export class StudyWorkspace {
     { studyId, contextHash, projection }: PlaybackBundle,
     isOwnOpening: boolean,
   ): Promise<void> {
-    return this.recordings!.savePreference({
-      version: 1,
-      workspaceKey,
-      studyId,
-      ...(isOwnOpening ? {} : { contextHash }),
-      positionMs: projection.positionMs,
-    })
+    return this.recordings!.savePreference(
+      {
+        version: 1,
+        workspaceKey,
+        studyId,
+        ...(isOwnOpening ? {} : { contextHash }),
+        positionMs: projection.positionMs,
+      },
+      !isOwnOpening,
+    )
   }
 
   /**
@@ -33068,7 +33074,7 @@ export class StudyWorkspace {
   /**
    * Selects one moment of a test replay on every surface in the browser replay's order (EN8); called by {@link requestNodeHistoryEvent}, which the Study pane's moves, step actions and Inspect, Play, seeks and the replay's open call.
    *
-   * (1) Every surface leaves the earlier moment at once: the replay debugger shows no stop and the recorded-source slot drops the earlier stop's line, label and text ({@link leaveNodeHistoryMoment}); (2) the slot's bytes for this moment are confirmed in its document ({@link showNodeSourceSlot}); (3) the debugger is presented at the slot ({@link presentNodeHistoryMoment}); (4) the slot's line and label, the Study position and the Application view commit together; the reader position is written after the commit. Every step re-checks that no newer selection took over.
+   * (1) Every surface leaves the earlier moment at once: the replay debugger shows no stop and the recorded-source slot drops the earlier stop's line, label and text ({@link leaveNodeHistoryMoment}); (2) the slot's bytes for this moment are confirmed in its document ({@link showNodeSourceSlot}); (3) the debugger is presented at the slot ({@link presentNodeHistoryMoment}); (4) the slot's line and label, the Study position and the Application view commit together; the reader position is written after the commit, unless nobody asked for the moment (`keepSavedPlace`). Every step re-checks that no newer selection took over.
    * The selection commits the step it shows with its moment ({@link nextNodeHistoryStepId}): a refused, failed or superseded selection leaves the learner's chosen step as it was.
    * @param history - The selected test replay.
    * @param sequence - The event to select.
@@ -33085,6 +33091,7 @@ export class StudyWorkspace {
       stepChoice,
       keepOpenWithoutDebugger = false,
       keepStoppedDebugger = false,
+      keepSavedPlace,
       isCurrent,
     }: NodeHistorySelectionOptions = {},
   ): Promise<void> {
@@ -33215,7 +33222,7 @@ export class StudyWorkspace {
       this.nodeHistoryPlaybackController?.select(entry.sequence)
     if (publish) this.publish()
     // The reader position is written after the commit and never awaited, so a slow or stuck write holds neither the shown moment nor Play back (F197).
-    this.queueNodeHistoryPositionWrite(history, entry.sequence)
+    this.queueNodeHistoryPositionWrite(history, entry.sequence, keepSavedPlace)
   }
 
   /**
@@ -33414,12 +33421,15 @@ export class StudyWorkspace {
    * A failed write goes to the `history-position` row; the next position is written again.
    * @param history - The selected test replay.
    * @param sequence - The committed moment.
+   * @param keepSavedPlace - `true` for a moment nobody asked for ({@link NodeHistorySelectionOptions}): what is stored is the place the learner went to, so nothing is written.
    * @example this.queueNodeHistoryPositionWrite(history, 4)
    */
   private queueNodeHistoryPositionWrite(
     history: NodeTestHistoryIndex,
     sequence: number,
+    keepSavedPlace = false,
   ): void {
+    if (keepSavedPlace) return
     const studyId = history.header.studyId
     const profile = this.selectedNodeHistoryProfile()
     const key = this.studyFilesKey(studyId, profile)
