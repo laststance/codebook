@@ -590,7 +590,7 @@ test('a replay reopened after a window reload shows a figure of every kind with 
     assert.ok(carry?.kind === 'carry')
     assert.equal(carry.steps[1]?.cell.text, 'bob')
     assert.ok(machine?.kind === 'state-machine-replay')
-    assert.deepEqual(machine.states, ['idle', 'busy'])
+    assert.deepEqual(machine.states, [{ label: 'idle' }, { label: 'busy' }])
     assert.equal(machine.events[2]?.change, 'busy → idle')
     assert.ok(bet?.kind === 'place-your-bets')
     assert.deepEqual(bet.choices, ['ada', 'bob'])
