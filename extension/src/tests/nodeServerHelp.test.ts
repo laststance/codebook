@@ -500,7 +500,14 @@ test('the skill, README and constants state the node-server signIn contract', as
       "For a server path behind sign-in, and only when `codebook_status` reports API 1.31 or later, also declare `signIn` with the account's non-secret fields (ask the learner which account; never ask for or accept the password in the chat) and let the learner type the password into Codebook's own prompt.",
     ),
   )
+  // Seen natively: a chat took the rule for a learner's account for one about every password, and offered three detours instead of one run.
+  assert.ok(
+    skill.includes(
+      'When the run itself registers a new account, make its password up and send it in both bodies, without `signIn`.',
+    ),
+  )
   for (const phrase of [
+    'An account that the run itself registers needs none of this: the chat makes its password up',
     "the chat declares `signIn` with the account's non-secret fields",
     "so you type the password in Codebook's box and never in the chat",
     'keeps the session cookie in memory only (never saved, shown or sent to the chat)',
