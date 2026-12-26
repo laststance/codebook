@@ -44,11 +44,11 @@ test('a mark counts only when it names lines the model was sent; a wrong one goe
   assert.equal(droppedMarks, 3)
 })
 
-// Bug: 3 of 74 answers of the editor's model wrote a list of marks with the inner brackets of each kept, or closed a mark with one bracket: the page showed `[[server/index.ts:27-28],[…` as text and had no link for the sentence.
+// Bug: some answers of the editor's model held a list of marks with the inner brackets of each kept, with or without a comma between them, or a mark closed by one bracket: the page showed `[[server/index.ts:27-28],[…` as text and had no link for the sentence.
 test('marks that keep their inner brackets in a list, and a mark closed by one bracket, are links like any other', () => {
   // Act
   const { text, citations, droppedMarks } = read(
-    'It listens [[S1:20-21],[S1:23], [S2:3]]. It redirects [[S1:24] and ends.',
+    'It listens [[S1:20-21],[S1:23], [S2:3]]. It redirects [[S1:24] and ends. It waits [[S1:22][S1:21]] and stops [[S1:20] [[S2:3]].',
   )
   const whileWritten = [
     'It listens [[S1:20-21],[S1',
@@ -58,13 +58,16 @@ test('marks that keep their inner brackets in a list, and a mark closed by one b
   // Assert
   assert.equal(
     text,
-    'It listens [[S1:20-21]] [[S1:23]] [[S2:3]]. It redirects [[S1:24]] and ends.',
+    'It listens [[S1:20-21]] [[S1:23]] [[S2:3]]. It redirects [[S1:24]] and ends. It waits [[S1:22]] [[S1:21]] and stops [[S1:20]] [[S2:3]].',
   )
   assert.deepEqual(Object.keys(citations), [
     'S1:20-21',
     'S1:23',
     'S2:3',
     'S1:24',
+    'S1:22',
+    'S1:21',
+    'S1:20',
   ])
   assert.equal(droppedMarks, 0)
   assert.deepEqual(whileWritten, ['It listens', 'It listens'])

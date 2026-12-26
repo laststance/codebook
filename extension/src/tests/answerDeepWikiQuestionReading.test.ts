@@ -273,6 +273,8 @@ test('the request asks for every part of the question, the normal way first, who
   assert.match(prompts[0]!, /- A reason is complete: /)
   assert.match(prompts[0]!, /- Each sentence is true as it stands: /)
   assert.match(prompts[0]!, /about 120 words, fewer when the question is small/)
+  // An answer showed a count as `$0$`, which the page draws as it stands.
+  assert.match(prompts[0]!, /no dollar signs around a value/)
   // One small file is read whole and there is no other, so nothing can be asked for.
   assert.doesNotMatch(prompts[0]!, /READ:/)
 })

@@ -84,7 +84,7 @@ export function wikiAnswerPrompt(
       '- Call something unsettled only when you looked for it in every excerpt.',
     ].join('\n'),
     `Write for a person who wants the point: about ${WIKI_ANSWER_TARGET_WORDS} words, fewer when the question is small. Say each fact once. Leave out what nobody asked for, and do not say that tests confirm something. Use a list for steps, cases or things of one kind, one short line each.`,
-    `After each sentence about the code put the lines it rests on as [[S1:21]] or [[S1:20-24]], with the id and the line numbers of the excerpt, at most ${WIKI_PROMPT_CITATION_TARGET} in all, and only lines you see. Begin with the answer itself: the first sentence says what was asked for. Do not restate the question, name your plan or say how you work. Reasons come after. Write Markdown without HTML, links or images. In a sentence name a file by its path, never by its id. Use the language of the question.`,
+    `After each sentence about the code put the lines it rests on as [[S1:21]] or [[S1:20-24]], with the id and the line numbers of the excerpt, at most ${WIKI_PROMPT_CITATION_TARGET} in all, and only lines you see. Begin with the answer itself: the first sentence says what was asked for. Do not restate the question, name your plan or say how you work. Reasons come after. Write Markdown without HTML, links or images, and no dollar signs around a value. In a sentence name a file by its path, never by its id. Use the language of the question.`,
     ...readingLinesOf(request),
     ...earlier,
     ...unseen,

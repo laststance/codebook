@@ -22,9 +22,12 @@ type QuotedLines = {
   selectedLines: readonly number[]
 }
 
-/** The lines a mark names: one, or a range, of one excerpt; more after commas, also when a model keeps the brackets of each (`[[S1:21],[S1:30]]`) or closes the mark with one bracket. Anything else in double brackets (`[[ -n "$x" ]]`) is text of the answer. */
+/** The lines a mark names: one, or a range, of one excerpt; more after commas, also when a model keeps the brackets of each (`[[S1:21],[S1:30]]`, `[[S1:21][S1:30]]`) or closes the mark with one bracket. Anything else in double brackets (`[[ -n "$x" ]]`) is text of the answer. */
 const MARK_LINES = 'S\\d+:\\d+(?:[-–]\\d+)?'
-const MARK_SEPARATOR = '(?:[ \\t]*\\])?[ \\t]*[,;][ \\t]*(?:\\[[ \\t]*)?'
+const MARK_SEPARATOR =
+  '(?:(?:[ \\t]*\\])?[ \\t]*[,;][ \\t]*(?:\\[[ \\t]*)?|\\][ \\t]*\\[[ \\t]*)'
+/** What parts the places inside a mark, as {@link MARK_SEPARATOR} lets them stand there. */
+const PLACE_BREAK = /[,;]|\][ \t]*\[/
 const MARKS = new RegExp(
   `[ \\t]?\\[\\[[ \\t]*(${MARK_LINES}(?:${MARK_SEPARATOR}(?:S\\d+:)?\\d+(?:[-–]\\d+)?)*)[ \\t]*\\]{1,2}`,
   'g',
@@ -75,7 +78,7 @@ function linesOfMark(
   mark: string,
 ): { id: number; first: number; last: number }[] {
   let id = 0
-  return mark.split(/[,;]/).map((part) => {
+  return mark.split(PLACE_BREAK).map((part) => {
     const [, source, first, last] =
       /(?:S(\d+):)?(\d+)(?:[-–](\d+))?/.exec(part) ?? []
     // A part without an excerpt goes on with the one before.
