@@ -10688,7 +10688,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.track(this.adoptInstance(stop, name, event))
     if (!this.isModuleOfStop(stop, name, event)) {
       const loadedAs = this.loadedNameOf(stop, name, event.url)
-      if (loadedAs) this.track(this.sealAsLoaded(stop, loadedAs, event))
+      if (loadedAs)
+        this.track(
+          this.sealAsLoaded(stop, loadedAs, event).catch((error: unknown) =>
+            this.failOfSeal(error),
+          ),
+        )
       return true
     }
     if (!isSealedAsAnotherScript(stop, event)) {
@@ -10741,25 +10746,26 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       index = stop.declaredIndex
     stop.loadedAs = loadedAs
     stop.script = undefined
-    try {
-      const renewed = await this.sealDeclaredStop(
-        configuredStops(this.definition.configuration)[index]!,
-        index,
-        this.adapter!,
-        loadedAs.origin,
-        pageGeneration,
-        loadedAs,
-      )
-      // Another copy of the file, or a new page, came while this one was read.
-      if (stop.loadedAs !== loadedAs || pageGeneration !== this.pageGeneration)
-        return
-      Object.assign(stop, renewed)
-      this.freezeSealedStops()
-      this.acceptParsedModule(stop, 'browser', event)
-    } catch (error) {
-      if (!(error instanceof StudyError)) throw error
-      this.fail(`${error.code}: ${error.message}`)
-    }
+    const renewed = await this.sealDeclaredStop(
+      configuredStops(this.definition.configuration)[index]!,
+      index,
+      this.adapter!,
+      loadedAs.origin,
+      pageGeneration,
+      loadedAs,
+    )
+    // Another copy of the file, or a new page, came while this one was read.
+    if (stop.loadedAs !== loadedAs || pageGeneration !== this.pageGeneration)
+      return
+    Object.assign(stop, renewed)
+    this.freezeSealedStops()
+    this.acceptParsedModule(stop, 'browser', event)
+  }
+
+  /** Ends the run with the reason {@link sealAsLoaded} gives for a file it could not seal again; an unexpected error goes up. @example seal.catch((error: unknown) => this.failOfSeal(error)) */
+  private failOfSeal(error: unknown): void {
+    if (!(error instanceof StudyError)) throw error
+    this.fail(`${error.code}: ${error.message}`)
   }
 
   /**
