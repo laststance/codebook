@@ -33,7 +33,7 @@ The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "re
 | `title` | What the figure is about, at most 80 characters |
 | `point` | The answer in one sentence, at most 200 characters |
 
-**Cite a line** with `path`, `line` and `has`. `path` is the file from the project's root and stands in `includedSources`. `line` counts from 1. `has` is a piece copied from that line, 3 characters or more. Read the file with its line numbers first: Codebook compares the piece with the line, refuses the record when they differ and names the line where the piece stands.
+**Cite a line** with `path`, `line` and `has`. `path` is the file from the project's root and stands in `includedSources`. `line` counts from 1. `has` is a piece copied from that line, 3 to 200 characters. Read the file with its line numbers first: Codebook compares the piece with the line, refuses the record when they differ and names the line where the piece stands.
 
 **Say only what the line shows.** When a row, a step or a callout also says what a framework or a library does with the line, or why somebody wrote it, add `inferred` with that reason in a few words (at most 120 characters). Codebook labels it as reasoning. Check each item against this rule before you publish: does the cited line itself show what the words say?
 
@@ -50,7 +50,7 @@ The examples below are from an invented project. Never copy their paths, lines o
 Every combination of the conditions with its result. The reader presses yes or no at each condition and the row that fits lights up.
 
 - `conditions`: 1 to 4, each `id`, `label` (a statement that is true or false, at most 60 characters) and the cited line that decides it. `true` means that the cited piece holds: for “A user has this e-mail” cite `user`, not `!user`.
-- `rows`: each `when`, `result` (at most 120 characters), the cited line that gives the result, and `inferred` where it applies. `when` names every condition's `id` with `true`, `false` or `"any"`.
+- `rows`: 2 to 16, each `when`, `result` (at most 120 characters), the cited line that gives the result, and `inferred` where it applies. `when` names every condition's `id` with `true`, `false` or `"any"`.
 - **Read the branch before you write its row.** Which case reaches a `return` is for you to read: Codebook compares it only where the line says it itself, as in `if (user) return page`. Go through the rows once more and follow each case through the source.
 - Exactly one row answers each combination. When an early `return` leaves the function, the later conditions are `"any"` in that row.
 
