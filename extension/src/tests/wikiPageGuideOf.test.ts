@@ -53,7 +53,7 @@ test('the page guide keeps each page title, the start of its first paragraph and
   ])
 })
 
-// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or takes a file from a figure of a newer kind or with a newer field, which nobody checked, or leaves out a known one because its field has a newer version; why_new=Cycle 0198, and review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the real function)
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the guide reads a page's list, diagrams and links but not the lines its figures cite, in a list of items or as one piece of code, or takes a file from a figure of a newer kind or with a newer field, which nobody checked, or leaves out a known one because its field has a newer version, or takes a file from a constant that the author of a small model named “path”; why_new=Cycle 0198, and review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the real function)
 test('the page guide offers the files a page cites only in its figures', () => {
   // Arrange
   const pages = [
@@ -81,12 +81,28 @@ test('the page guide offers the files a page cites only in its figures', () => {
       },
     },
     { title: 'Broken', sources: [], explainers: { records: 'none' } },
+    // A small model cites in its sources; its author chose the names of everything else.
+    {
+      title: 'Model',
+      sources: [{ path: 'src/list.ts', line: 1 }],
+      explainers: {
+        version: 2,
+        records: [
+          {
+            id: 'wait',
+            kind: 'live-figure',
+            sources: [{ path: 'src/wait.ts', line: 4, has: '300' }],
+            lists: { path: 'src/no.ts' },
+          },
+        ],
+      },
+    },
     // The publisher checks and draws a known kind in a newer field too.
     {
       title: 'Newer',
       sources: [{ path: 'src/list.ts', line: 1 }],
       explainers: {
-        version: 2,
+        version: 3,
         records: [
           {
             id: 'known',
@@ -117,6 +133,11 @@ test('the page guide offers the files a page cites only in its figures', () => {
       title: 'Search',
       summary: 'How a search runs.',
       sources: ['src/list.ts', 'src/search.ts', 'src/query.ts'],
+    },
+    {
+      title: 'Model',
+      summary: '',
+      sources: ['src/list.ts', 'src/wait.ts'],
     },
     { title: 'Newer', summary: '', sources: ['src/list.ts', 'src/known.ts'] },
   ])

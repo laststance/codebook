@@ -530,6 +530,7 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
         'references/test-extension-script-runs.md',
         'references/deepwiki.md',
         'references/explainer-patterns.md',
+        'references/explainer-models.md',
         'references/explainer-recorded.md',
       ],
       referenceMaxBytes: 46_080,
@@ -563,6 +564,7 @@ test('setup that completes an interrupted owned update keeps in its receipt the 
         'references/test-extension-script-runs.md',
         'references/deepwiki.md',
         'references/explainer-patterns.md',
+        'references/explainer-models.md',
         'references/explainer-recorded.md',
       ],
       referenceMaxBytes: 46_080,
@@ -602,6 +604,7 @@ test('a first setup’s receipt names the Wiki publisher by its full path and ea
         'references/test-extension-script-runs.md',
         'references/deepwiki.md',
         'references/explainer-patterns.md',
+        'references/explainer-models.md',
         'references/explainer-recorded.md',
       ],
       referenceMaxBytes: 46_080,
@@ -2866,6 +2869,10 @@ test('a Cursor skill replaced by a file with the same bytes, whose file id diffe
       fileSystem: largeIds,
     }),
   })
+  // The copy gets its id before the setup asks for more files than round to one number.
+  const copyPath = join(paths.homeRoot, 'copy-SKILL.md')
+  await writeFile(copyPath, paths.initialCopy)
+  await largeIds.lstat(copyPath)
   await window.deployCursorSkill(
     paths.extensionPath,
     paths.storageRoot,
@@ -2873,7 +2880,7 @@ test('a Cursor skill replaced by a file with the same bytes, whose file id diffe
   )
   const movedSkillPath = join(paths.homeRoot, 'moved-SKILL.md')
   await rename(paths.targetPath, movedSkillPath)
-  await writeFile(paths.targetPath, paths.initialCopy)
+  await rename(copyPath, paths.targetPath)
   const idOfTheInstalledSkill = (
     await largeIds.lstat(movedSkillPath, { bigint: true })
   ).ino
@@ -7779,6 +7786,7 @@ test('an installation that lacks any one reference file of the bundled skill is 
         'references/test-extension-script-runs.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'test-extension-script-runs.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
         'references/deepwiki.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'deepwiki.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
         'references/explainer-patterns.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'explainer-patterns.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
+        'references/explainer-models.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'explainer-models.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
         'references/explainer-recorded.md': `This Codebook installation is missing its skill reference: ${join('<installation>', 'skills', 'codebook', 'references', 'explainer-recorded.md')}. That path is part of the Codebook installation. Install the verified VSIX again (README, "Install the private VSIX"), then run Codebook: Set Up AI Chat again.`,
       },
       writtenByTheRefusals: {
@@ -7786,6 +7794,7 @@ test('an installation that lacks any one reference file of the bundled skill is 
         'references/test-extension-script-runs.md': [[], []],
         'references/deepwiki.md': [[], []],
         'references/explainer-patterns.md': [[], []],
+        'references/explainer-models.md': [[], []],
         'references/explainer-recorded.md': [[], []],
       },
       setupsAfterTheReinstall: {
@@ -7793,6 +7802,7 @@ test('an installation that lacks any one reference file of the bundled skill is 
         'references/test-extension-script-runs.md': 'installed',
         'references/deepwiki.md': 'installed',
         'references/explainer-patterns.md': 'installed',
+        'references/explainer-models.md': 'installed',
         'references/explainer-recorded.md': 'installed',
       },
     },
@@ -9010,6 +9020,7 @@ test('a Cursor skill in a 3,900-byte home folder with storage inside $HOME insta
       deployedReferences: [
         'browser-and-server-runs.md',
         'deepwiki.md',
+        'explainer-models.md',
         'explainer-patterns.md',
         'explainer-recorded.md',
         'test-extension-script-runs.md',
@@ -9105,6 +9116,7 @@ test('a Cursor skill in a 2,800-byte home folder with both extension and storage
         'references/test-extension-script-runs.md',
         'references/deepwiki.md',
         'references/explainer-patterns.md',
+        'references/explainer-models.md',
         'references/explainer-recorded.md',
       ],
     },

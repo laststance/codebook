@@ -5,10 +5,13 @@
  *
  * Called by `render-wiki.mjs` for each page of a Wiki that has an `explainers` field.
  */
+import { MODEL_ELEMENTS, modelKindsOf, pageRecordOf, takenBy, triedWordsOf } from './explainer-models.mjs';
 import { contentIdsOf, escapeHtml, figureSlotsOf, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
 
 /** The version of the `explainers` field this module knows. A release that adds a kind or a field raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
-const EXPLAINER_VERSION = 1;
+const EXPLAINER_VERSION = 2;
+/** The first version that has small models. A page that holds one names it or a later one, so that an older Codebook keeps the record with a notice instead of refusing the page. */
+const MODEL_VERSION = 2;
 /** The attribute of the empty figure an agent writes where a figure belongs. */
 const EXPLAINER_SLOT = 'data-codebook-explainer';
 /** Bounds of one page: its records, the characters of all of them as JSON, and the elements Codebook draws for them. */
@@ -66,7 +69,7 @@ const answers = (value, place, report) => {
   for (const [id, answer] of Object.entries(value)) if (![true, false, 'any'].includes(answer)) report.add(`${place}.${id}`, 'must be true, false or "any".');
 };
 /** Marks a field a record may leave out. Used in {@link KINDS}. @example optional(textOf(120)).isOptional // => true */
-const optional = check => Object.assign((value, place, report) => check(value, place, report), { isOptional: true });
+const optional = check => Object.assign((value, place, report) => check(value, place, report), check, { isOptional: true });
 /** Checks an object with exactly the given fields. Used in {@link KINDS}. @example objectOf({ path: textOf(1000) })([], 'code', report) // notes "code: must be an object with path." */
 const objectOf = fields => Object.assign((value, place, report) => checkFields(value, fields, place, report), { fields });
 /** Checks a list of objects with the given fields. Used in {@link KINDS}. @example listOf(3, 6, fields)([], 'callouts', report) // notes "callouts: has 0 items; write 3 to 6." */
@@ -375,10 +378,12 @@ function checkCodeStepTour(record, read, report) {
 
 // ---- Drawing: a closed list of elements and attributes ----
 
-/** The elements a figure is drawn with. */
-const TAGS = new Set(['a', 'b', 'button', 'code', 'figcaption', 'figure', 'i', 'li', 'ol', 'p', 'div', 'pre', 'span', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'wbr']);
+/** The elements a figure is drawn with, those of a small model included. */
+const TAGS = new Set([...MODEL_ELEMENTS.tags, 'a', 'b', 'button', 'code', 'figcaption', 'figure', 'i', 'li', 'ol', 'p', 'div', 'pre', 'span', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'wbr']);
 /** The attributes a drawn element may carry. None holds a style or runs a script, and `href` takes only the address the caller makes for a cited line. */
-const ATTRIBUTES = new Set(['aria-disabled', 'aria-hidden', 'aria-labelledby', 'aria-live', 'class', 'colspan', 'data-condition', 'data-control', 'data-count', 'data-explainer', 'data-go', 'data-line', 'data-move', 'data-note', 'data-panel', 'data-press', 'data-said', 'data-step', 'data-when', 'hidden', 'href', 'id', 'scope', 'type']);
+const ATTRIBUTES = new Set([...MODEL_ELEMENTS.attributes, 'data-model', 'aria-disabled', 'aria-hidden', 'aria-labelledby', 'aria-live', 'class', 'colspan', 'data-condition', 'data-control', 'data-count', 'data-explainer', 'data-go', 'data-line', 'data-move', 'data-note', 'data-panel', 'data-press', 'data-said', 'data-step', 'data-when', 'hidden', 'href', 'id', 'scope', 'type']);
+/** The elements that hold nothing and have no end tag. */
+const VOID_TAGS = new Set(['input', 'wbr']);
 /** The elements this module drew: {@link printed} prints no other object, so an object of a record can never pass as one. */
 const drawnElements = new WeakSet();
 /**
@@ -405,7 +410,7 @@ function printed(node) {
   if (typeof node === 'string' || typeof node === 'number') return escapeHtml(node);
   if (!drawnElements.has(node)) throw new Error('An Explainer Pattern prints only what Codebook drew.');
   const start = `<${node.tag}${Object.entries(node.attributes).map(printedAttribute).join('')}>`;
-  return node.tag === 'wbr' ? start : `${start}${node.children.map(printed).join('')}</${node.tag}>`;
+  return VOID_TAGS.has(node.tag) ? start : `${start}${node.children.map(printed).join('')}</${node.tag}>`;
 }
 /** The number of elements of a drawn figure, for {@link PAGE_LIMITS}. Called by {@link renderWikiExplainers}. @example elementCountOf(element('p', {}, element('b', {}, 'a'))) // => 2 */
 const elementCountOf = node => drawnElements.has(node) ? 1 + node.children.reduce((sum, child) => sum + elementCountOf(child), 0) : 0;
@@ -574,10 +579,13 @@ const KINDS = new Map([
     },
     check: checkNumberedCallouts, draw: drawNumberedCallouts, explanationOf: ({ callouts }) => callouts.map(callout => callout.text),
   }],
+  ...modelKindsOf({ checkFields, checkCitation, textOf, optional, CITED_FIELDS }),
 ]);
 
-/** Lists the names of fields with those nested in them. Called for {@link FIELD_NAMES}. @example fieldNamesOf({ code: objectOf({ path: textOf(9) }) }) // => ['code', 'path'] */
-const fieldNamesOf = fields => Object.entries(fields).flatMap(([name, check]) => [name, ...fieldNamesOf(check.fields ?? {})]);
+/** Lists the names of fields with those nested in them, also in the forms of a small model. Called for {@link FIELD_NAMES}. @example fieldNamesOf({ code: objectOf({ path: textOf(9) }) }) // => ['code', 'path'] */
+const fieldNamesOf = fields => Object.entries(fields).flatMap(([name, check]) => [name, ...nestedNamesOf(check)]);
+/** Lists the names of the fields a check reads below its own. Called by {@link fieldNamesOf}. @example nestedNamesOf(objectOf({ path: textOf(9) })) // => ['path'] */
+const nestedNamesOf = ({ fields = {}, items, named, variants = {} }) => [...fieldNamesOf(fields), ...[items, named, ...Object.values(variants)].filter(Boolean).flatMap(nestedNamesOf)];
 /** Every name this version gives a field. An author cannot choose another word for one, so none is taken for a repeated secret ({@link textsIn}). */
 const FIELD_NAMES = new Set([COMMON_FIELDS, ...[...KINDS.values()].map(({ fields }) => fields)].flatMap(fieldNamesOf));
 
@@ -595,6 +603,23 @@ function drawFigure({ id, title, point }, kind, body) {
   return element('figure', { class: 'codebook-explainer', id: figureId, 'data-explainer': kind, 'aria-labelledby': `${figureId}-title` },
     element('figcaption', {}, element('strong', { id: `${figureId}-title` }, title), point === undefined ? undefined : element('p', {}, point)), body);
 }
+/** Ends a text with a full stop when its author left it out. Called by {@link drawModelFigure}. @example ended('A file of 30 MB') // => 'A file of 30 MB.' */
+const ended = text => /[.!?。！？]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+/** Takes over a drawing of a small model, element by element, through the closed lists of {@link element}. Called by {@link drawModelFigure}. @example takenOver({ tag: 'p', attributes: {}, children: ['a'] }) */
+const takenOver = node => typeof node === 'string' ? node : element(node.tag, node.attributes, ...node.children.map(takenOver));
+/**
+ * Draws a small model in its first state with what it is built from, what it leaves out and which inputs it takes. The drawing carries the record the page script calculates with.
+ * Called by {@link readRecord}.
+ * @example drawModelFigure(record, read) // draws "Small model, not real execution" and the first state
+ */
+function drawModelFigure(record, read) {
+  const { tag, attributes, children } = KINDS.get(record.kind).draw(record);
+  return [
+    element(tag, { ...attributes, 'data-model': pageRecordOf(record) }, ...children.map(takenOver)),
+    element('p', { class: 'xp-basis' }, 'Built from ', record.sources.flatMap((source, index) => [index ? ', ' : '', placeLink(read, source)]), `. Simplified: ${ended(record.simplifies)} Inputs: ${takenBy(record)}.`),
+    element('p', { class: 'xp-still' }, STILL_FIGURE),
+  ];
+}
 /** What a figure shows while its controls do not run: in a reader that does not know this script. */
 const STILL_FIGURE = 'To operate this figure, open this Wiki with the newest Codebook.';
 /** The end of an operable figure: the sentence for a page without its script, and the place where the script says what is shown now. Called by {@link renderWikiExplainers}. @example drawnEnd() */
@@ -604,7 +629,7 @@ const drawnEnd = () => [element('p', { class: 'xp-still' }, STILL_FIGURE), eleme
 
 /** The kinds that show recorded values: a Wiki documents source and has no recording, so a page refuses them ({@link unknownKindOf}). The extension draws them in a saved replay. */
 const RECORDED_KINDS = new Set(['trace-table', 'carry']);
-/** Says why a page draws no figure of a kind. Called by {@link readRecord}. @example unknownKindOf('quiz') // => '“quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.' */
+/** Says why a page draws no figure of a kind. Called by {@link readRecord}. @example unknownKindOf('quiz') // => '“quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, …' */
 const unknownKindOf = kind => `${typeof kind === 'string' ? `“${excerptOf(kind)}”` : 'this'} is ${RECORDED_KINDS.has(kind) ? 'drawn from a recording and stands only in a saved replay; a Wiki page' : 'no kind this Codebook draws; it'} draws ${[...KINDS.keys()].join(', ')}.`;
 /** A kind's name as a reader knows it. Called by {@link drawNotice}. @example kindNameOf('trace-table') // => 'Trace Table' */
 const kindNameOf = kind => typeof kind === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(kind) ? kind.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : 'A new kind';
@@ -621,23 +646,38 @@ function drawNotice({ id, kind, title, point }) {
   return drawFigure(words, 'unknown', [element('p', {}, `${kindNameOf(kind)}: this figure needs a newer Codebook.`)]);
 }
 /**
+ * Checks what the fields of a record say together: read only once each has its form, except that a small model names what it can beside that. The words a small model calculates in the states it is tried in are compared with what Codebook hides, too.
+ * Called by {@link readRecord} for a record of a known kind.
+ * @param page - The version of the page's field, how to read a cited file, and the files the page's figures name.
+ * @example checkMeaning(record, KINDS.get('live-figure'), { version: 1, read, files: [] }, report) // notes "kind: “live-figure” needs "version": 2 in explainers."
+ */
+function checkMeaning(record, kind, { version, read, files }, report) {
+  if (!kind.isModel) {
+    if (!report.problems.length) kind.check(record, read, report);
+    return;
+  }
+  if (version < MODEL_VERSION) report.add('kind', `“${record.kind}” needs "version": ${MODEL_VERSION} in explainers.`);
+  kind.check(record, read, report);
+  if (report.problems.length) return;
+  report.problems.push(...hiddenRepeatsIn(triedWordsOf(record), 'what the figure shows', read, files));
+}
+/**
  * Checks one record and draws it.
  * Called by {@link renderWikiExplainers} for each record of a page.
  * @param record - The record as the chat wrote it.
- * @param version - The version its field carries.
- * @param read - How to read a cited file (`sourceOf`) and address a line (`hrefOf`).
+ * @param page - The version its field carries (`version`), how to read a cited file and address a line (`read`), and the files the page's figures name (`files`).
  * @returns `figure` for a record that is drawn, with `isNotice` for one of which only a notice is, or `problems` that name each place to correct.
- * @example readRecord({ kind: 'quiz' }, 1, read).problems[0] // => 'kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, numbered-callouts.'
+ * @example readRecord({ kind: 'quiz' }, { version: 1, read, files: [] }).problems[0] // => 'kind: “quiz” is no kind this Codebook draws; it draws decision-table, code-step-tour, …'
  */
-function readRecord(record, version, read) {
-  const report = createReport(), kind = KINDS.get(record.kind);
+function readRecord(record, page) {
+  const report = createReport(), kind = KINDS.get(record.kind), { version, read } = page;
   if (kind) checkFields(record, { ...COMMON_FIELDS, ...kind.fields }, '', report);
   else report.addUnknown('kind', unknownKindOf(record.kind));
   if (isFromNewerCodebook(version, report)) return { figure: drawNotice(record), isNotice: true, problems: [] };
-  // What the fields say together is read only once each has its form.
-  if (!report.problems.length) kind.check(record, read, report);
+  if (kind) checkMeaning(record, kind, page, report);
   if (report.problems.length) return { problems: report.problems };
-  return { figure: drawFigure(record, record.kind, [...kind.draw(record, read), ...drawnEnd()]), problems: [] };
+  const body = kind.isModel ? drawModelFigure(record, read) : [...kind.draw(record, read), ...drawnEnd()];
+  return { figure: drawFigure(record, record.kind, body), problems: [] };
 }
 /** What is wrong with the place of one record: its slot, its id beside the other records', and its figure's id beside the article's. Called by {@link slotProblemsOf}. @example placeProblemsOf('open', { slotIds: [], ids: ['open'], contentIds: [] }) // => ['has no place in contentHtml; …'] */
 function placeProblemsOf(id, { slotIds, ids, contentIds }) {
@@ -692,10 +732,12 @@ const pageProblemsOf = (elements, newerCharacters) => [
   elements > PAGE_LIMITS.elements && `the figures of this page need ${elements} elements; at most ${PAGE_LIMITS.elements} fit. Move some to another page.`,
   newerCharacters > NEWER_CHARACTERS && `what only a newer Codebook knows of this page’s figures holds ${newerCharacters} characters; this version keeps at most ${NEWER_CHARACTERS}. Update Codebook before you update this Wiki.`,
 ].filter(Boolean);
-/** The paths and the sentences of a drawn record: its cited files, which the check has verified, for the coverage rule, and the words that explain, never quoted code, for the depth rule. Called by {@link renderWikiExplainers}. @example countedOf(record) // => { citedPaths: ['src/a.ts'], sentences: ['Only ok may.', 'Yes.'] } */
+/** The paths and the sentences of a drawn record: its cited files, which the check has verified, for the coverage rule, and the words that explain, never quoted code, for the depth rule. Called by {@link renderWikiExplainers}. @example countedOf(record) // => { citedPaths: ['src/a.ts'], sentences: ['Only ok may.', 'Yes.'], isModel: false } */
 const countedOf = record => ({
-  citedPaths: Object.values(record).flat().filter(isRecord).map(({ path }) => path).filter(path => path !== undefined),
+  // A small model cites in one field alone; the names in its other fields are the author's, and one may be “path”.
+  citedPaths: (record.sources ?? Object.values(record).flat()).filter(isRecord).map(({ path }) => path).filter(path => path !== undefined),
   sentences: [record.point, ...KINDS.get(record.kind).explanationOf(record)].filter(text => text !== undefined),
+  isModel: KINDS.get(record.kind).isModel === true,
 });
 /**
  * Draws the Explainer Patterns of a page into their slots.
@@ -708,10 +750,11 @@ const countedOf = record => ({
  * @returns
  * - `contentHtml`: the content with its figures
  * - `hasFigures`: whether it has one, so a page without figures gets no style and no script
+ * - `hasModels`: whether one of them is a small model, which brings its own style and script
  * - `citedPaths`, `sentences`: what the drawn figures count for the coverage rule and the depth rule
  * @throws Naming each place that is wrong and, for a cited line, the right one.
  * @example
- * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false, citedPaths: [], sentences: [] }
+ * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false, hasModels: false, citedPaths: [], sentences: [] }
  */
 export function renderWikiExplainers({ contentHtml, explainers }, read) {
   const { version, records, rest } = recordsOf(explainers);
@@ -720,7 +763,7 @@ export function renderWikiExplainers({ contentHtml, explainers }, read) {
   const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map(), counted = [];
   let elements = 0, newerCharacters = Object.keys(rest).length ? JSON.stringify(rest).length : 0;
   for (const record of records) {
-    const { figure, isNotice, problems: found } = readRecord(record, version, read);
+    const { figure, isNotice, problems: found } = readRecord(record, { version, read, files: named });
     problems.push(...found.map(sentence => `“${record.id}” ${sentence}`));
     if (!figure) continue;
     elements += elementCountOf(figure);
@@ -730,7 +773,7 @@ export function renderWikiExplainers({ contentHtml, explainers }, read) {
   }
   requireNone([...problems, ...pageProblemsOf(elements, newerCharacters)]);
   return {
-    contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), hasFigures: records.length > 0,
+    contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), hasFigures: records.length > 0, hasModels: counted.some(({ isModel }) => isModel),
     citedPaths: counted.flatMap(({ citedPaths }) => citedPaths), sentences: counted.flatMap(({ sentences }) => sentences),
   };
 }
