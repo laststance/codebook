@@ -68,10 +68,14 @@ export async function readRootClaimBasis(
   entries: VitestConfigEntries
   vitest: OwnedVitest | undefined
 }> {
-  const [standardEntries, workspaceEntries] = await Promise.all([
-    readVitestConfigEntries(root, root, testFile),
-    readVitestConfigEntries(root, root, testFile, VITEST_WORKSPACE_FILE_NAMES),
-  ])
+  // One after the other, so a root that cannot be read is refused by the same file name every time.
+  const standardEntries = await readVitestConfigEntries(root, root, testFile)
+  const workspaceEntries = await readVitestConfigEntries(
+    root,
+    root,
+    testFile,
+    VITEST_WORKSPACE_FILE_NAMES,
+  )
   const hasWorkspaceCandidate =
     workspaceEntries.configFiles.length > 0 ||
     workspaceEntries.refusedEntries.length > 0 ||
