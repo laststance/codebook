@@ -13,6 +13,8 @@ type NodeServerStatusInput = {
         stops: readonly unknown[]
         pause?: { stopNumber: number } | undefined
         response?: { status: number } | undefined
+        /** Every declared request of a run with several. */
+        requests?: readonly { state: string }[] | undefined
       }
     | undefined
 }
@@ -50,7 +52,21 @@ export type NodeServerLearningStatus =
   | { kind: 'failed'; cause: string }
 
 /**
- * Words where a server run stands (`Server starting`, `Listening on :<port>`, `Paused at stop <n> of <m>`, `Paused by you in the debugger`, `Responded <status>`, `Failed: <code>`, `Stopping`, `Stopped`).
+ * Names the request a run with several stands at: the one sent last, whose answer the state speaks of.
+ * Called by {@link describeNodeServerState}.
+ * @param requests - The run's requests; none for a run with one.
+ * @returns ` · request <n> of <m>`, or nothing before the first one was sent.
+ * @example describeRequestPlace([{ state: 'ended' }, { state: 'not-sent' }]) // => ' · request 1 of 2'
+ */
+function describeRequestPlace(
+  requests: readonly { state: string }[] | undefined,
+): string {
+  const sent = requests?.filter(({ state }) => state !== 'not-sent').length
+  return sent ? ` · request ${sent} of ${requests?.length}` : ''
+}
+
+/**
+ * Words where a server run stands (`Server starting`, `Listening on :<port>`, `Paused at stop <n> of <m>`, `Paused by you in the debugger`, `Responded <status>`, `Failed: <code>`, `Stopping`, `Stopped`), in a run with several requests also at which one.
  * @param input - The run's state, error and `nodeServer` block.
  * @returns The state words.
  * @example describeNodeServerState({ state: 'responded', nodeServer: { stops: [{}], response: { status: 200 } } }) // => 'Responded 200'
@@ -70,7 +86,8 @@ function describeNodeServerState(input: NodeServerStatusInput): string {
     stopping: 'Stopping',
     stopped: 'Stopped',
   }
-  return words[input.state] ?? input.state
+  const isEnding = input.state === 'stopping' || input.state === 'stopped'
+  return `${words[input.state] ?? input.state}${isEnding ? '' : describeRequestPlace(block?.requests)}`
 }
 
 /**
