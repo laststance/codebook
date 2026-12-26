@@ -651,9 +651,9 @@ export async function readResource(
       ],
       recording: {
         discovery:
-          'Follow codebook_status.recording.libraryUri (since API 1.2), select a saved study recordingUri, then follow framesUri/nextUri and hash-bound learningUri for saved explanations/summary. Read every returned content page through nextUri; contextUri retains full raw history. Catalog entries are not verified playback.',
+          'Follow codebook_status.recording.libraryUri (since API 1.2), select a saved study recordingUri, then follow framesUri/nextUri and hash-bound learningUri for saved explanations/summary. The library lists the newest first and the older ones through its nextUri. To open the replay of a run of this window you need none of this (see controls). Read every returned content page through nextUri; contextUri retains full raw history. Catalog entries are not verified playback.',
         controls:
-          'Read playbackUri and call codebook_playback with the current instanceId, studyId, action open/play/pause/seek and expectedRevision. Seek additionally requires positionMs. Poll readiness; requestedMs is not presentedMs. Stale revisions reject without executing application code.',
+          'After codebook_stop, codebook_playback with instanceId, the runId and action open opens the replay in one call (openReplayArguments of the ended run holds it); a recording of an earlier window opens by its studyId from the library. A recording that is still being written is waited for. The answer comes once the replay is on the screen (readiness ready); one with a nextStep means that it is not there yet, and playbackUri says when it is. STALE_PLAYBACK: the learner opened another replay meanwhile, which stays. Play, pause and seek take studyId and the expectedRevision of the last playback answer; seek additionally requires positionMs. requestedMs is not presentedMs. Stale revisions reject without executing application code.',
         recovery:
           'After restart copy new credentials and rediscover. Saved study IDs persist, instance URIs do not. No live run is needed for playback. A changed context hash needs explicit rediscovery/reload. Missing or corrupt recording data remains unavailable; never retry input to repair history.',
         timing:
@@ -687,6 +687,7 @@ export async function readResource(
     return readRepositoryResource(service, uri)
   if (
     url.pathname === '/library' ||
+    url.pathname.startsWith('/library/') ||
     url.pathname === '/playback' ||
     url.pathname.startsWith('/studies/')
   )

@@ -12,7 +12,6 @@ import {
 } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { RecordingCatalogEntry } from '../recordingSchemas'
-import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
 import type { StudyRemovalView } from '../ui/studyHtml'
@@ -27,6 +26,7 @@ import {
 } from '../utils/describeSavedReplay'
 import { explainedStopsOf } from '../utils/explainedStopsOf'
 import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
+import { nameOfBrowserStudy } from '../utils/nameOfBrowserStudy'
 import { savedReplayKind } from '../utils/savedReplayKind'
 import { savedReplayLabel } from '../utils/savedReplayLabel'
 import { hashSteps, stepUnderstandingState } from '../utils/stepUnderstanding'
@@ -119,30 +119,6 @@ function newestFirst(
   right: { savedAt: string },
 ): number {
   return right.savedAt.localeCompare(left.savedAt)
-}
-
-/**
- * Names a browser study by its archive: the title or the question of its learning summary, else its article's title, else the source file it studied; read by {@link SavedReplays.wantNames}.
- * @param study - The validated archive, of any format that opens.
- * @returns The label and the question, as far as the archive holds them.
- * @example nameOfBrowserStudy(study) // => { label: 'Adding an invoice', question: 'How is an invoice added?' }
- */
-function nameOfBrowserStudy(
-  study: Pick<
-    RetainedStudy,
-    'learningSummary' | 'descriptor' | 'configuration'
-  >,
-): SavedStudyName {
-  const summary = study.learningSummary?.content
-  return {
-    label: savedReplayLabel([
-      summary?.title,
-      summary?.question,
-      study.descriptor?.nodeTitle,
-      study.configuration.source.path,
-    ]),
-    question: summary?.question,
-  }
 }
 
 /**

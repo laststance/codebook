@@ -74,6 +74,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
   RETIRED_PRESENTATION_REFUSAL,
+  SAVED_REPLAY_ROUTE,
   SEAL_RETRY_DELAY_MS,
   SELECTABLE_PRESENTATION_MODE,
   PRESENTATION_MODE_IDS,
@@ -146,7 +147,7 @@ import type {
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import type { PlaybackController } from './playbackController'
-import type { PlaybackCommand } from './playbackSchemas'
+import type { PlaybackCommand, PlaybackRequest } from './playbackSchemas'
 import type {
   PresentationCommand,
   ReturnCurrentCommand,
@@ -2393,7 +2394,7 @@ export class StudyService {
                 'limit is the current Saved Study Limit setting: a new study is admitted while savedStudies (the studies saved now) is below it. maximum, like limits.slots, is the highest value that setting accepts, not the current limit.',
             },
             instructions:
-              'Saved recordings survive server/runtime exit. Discover their study IDs using libraryUri; current-instance URIs and playback revisions must be copied, not guessed. Playback never starts, clicks or continues a run.',
+              'Saved recordings survive server/runtime exit. Open the replay of a run of this window with codebook_playback, action open and its runId, and nothing else; an earlier recording with its studyId from libraryUri, which lists the newest first. Playback never starts, clicks or continues a run.',
           }
         : undefined,
       presentation: this.presentationController
@@ -2729,13 +2730,15 @@ export class StudyService {
   /**
    * Routes a typed historical control to the workspace's shared controller, never to a live runtime operation; the handler of `codebook_playback`.
    * The study id of every other replay is refused before anything else is checked or loaded: the browser replay's controller cannot present it, and the learner opens it ({@link OPEN_SAVED_REPLAY_HELP}).
-   * @param input - The control with its study id and expected revision.
-   * @returns The playback state after the control.
-   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording; what {@link playbackRefusal} words for a refused control.
-   * @example service.playback({...identity,action:'pause',expectedRevision:2})
+   * @param request - The control; an open may leave out its revision and name a run in place of its study ({@link playbackCommandOf}).
+   * @returns The playback state after the control. An open's load still runs: {@link openReplayForChat} waits for it.
+   * @throws `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording; `NOT_FOUND` or `BUSY` for a run this window does not know or that has not ended; what {@link playbackRefusal} words for a refused control.
+   * @example service.playback({instanceId,runId,action:'open'})
+   * @example service.playback({instanceId,studyId,action:'pause',expectedRevision:2})
    */
-  playback(input: PlaybackCommand) {
-    this.assertMutable(input.instanceId)
+  playback(request: PlaybackRequest) {
+    this.assertMutable(request.instanceId)
+    const input = this.playbackCommandOf(request)
     const replayProfile = this.nonBrowserReplayProfile(input.studyId)
     if (replayProfile)
       throw new StudyError(
@@ -2770,6 +2773,53 @@ export class StudyService {
       const readerClosed = !this.playbackController.state().readerOpen
       throw this.playbackRefusal(error, readerClosed, input)
     }
+  }
+
+  /**
+   * Completes an open that leaves to Codebook what a chat had to look up in the saved library and the playback state: the study of the run it names and the revision of this moment. Called by {@link playback} for every control.
+   * An open needs no revision of its own: it changes no position the agent decided on, and an agent that reads the revision right before its open has the same one.
+   * @param request - The control as the agent sent it.
+   * @returns The command of the playback controller; every control but an open is returned as sent.
+   * @throws What {@link replayStudyOfRun} refuses.
+   * @example this.playbackCommandOf({instanceId,runId,action:'open'}) // => { action: 'open', studyId: `${instanceId}_${runId}`, expectedRevision: 4 }
+   */
+  private playbackCommandOf(request: PlaybackRequest): PlaybackCommand {
+    if (request.action !== 'open') return request
+    return {
+      action: 'open',
+      studyId: request.studyId ?? this.replayStudyOfRun(request.runId),
+      expectedRevision:
+        request.expectedRevision ??
+        this.playbackController?.state().revision ??
+        0,
+    }
+  }
+
+  /**
+   * Finds the study an ended run of this window saved; called by {@link playbackCommandOf}.
+   * @param runId - The run an open names; the schema lets none through without a run or a study.
+   * @returns The study id.
+   * @throws `NOT_FOUND` for a run this window does not know, naming the library; `BUSY` for a browser run that has not ended.
+   * @example this.replayStudyOfRun(runId) // => '0f…_7c…'
+   */
+  private replayStudyOfRun(runId = ''): string {
+    const record = this.records.get(runId)
+    if (!record)
+      throw new StudyError(
+        'NOT_FOUND',
+        'No run with that identity exists in this instance.',
+        undefined,
+        `Read codebook://${this.instanceId}/library: it lists the saved browser recordings of this workspace, also those of earlier windows, the newest first. Send the studyId of one. The replay of a run without a page is opened by the learner: name ${SAVED_REPLAY_ROUTE}.`,
+      )
+    // A run of another kind is refused for its kind, whether it ended or not.
+    if (record.profile === REPOSITORY_BROWSER_PROFILE && !record.stopped)
+      throw new StudyError(
+        'BUSY',
+        'This run has not ended, so its replay is not saved yet.',
+        undefined,
+        'End it with codebook_stop, then send the open again.',
+      )
+    return `${this.instanceId}_${runId}`
   }
 
   /**
@@ -6530,7 +6580,45 @@ export class StudyService {
       studyOutcome,
       recording,
       recordedStudyOutcome,
+      ...this.replayOpeningOf(
+        record,
+        historyOutcome.status,
+        recording.contextStatus,
+      ),
     }
+  }
+
+  /**
+   * Gives the run resource and the answer of `codebook_stop` the ready call that opens the run's replay, once there is one to open; read by {@link state}.
+   * @param record - The run.
+   * @param historyStatus - What became of the run's saved study.
+   * @param contextStatus - What became of the recording's saved source and values, without which no recording opens.
+   * @returns `openReplayArguments` for an ended browser run whose recording is saved, or still being written, which the open waits for ({@link openReplayForChat}); nothing for every other run, whose replay the learner opens ({@link OPEN_SAVED_REPLAY_HELP}).
+   * @example this.replayOpeningOf(record, 'pending', 'pending') // => { openReplayArguments: { instanceId, runId, action: 'open' } }
+   */
+  private replayOpeningOf(
+    record: StudyRecord,
+    historyStatus: string,
+    contextStatus: string | undefined,
+  ): { openReplayArguments?: PlaybackRequest } {
+    const hasReplay =
+      contextStatus === 'saved' ||
+      historyStatus === 'pending' ||
+      contextStatus === 'pending'
+    const canOpen =
+      record.profile === REPOSITORY_BROWSER_PROFILE &&
+      record.stopped &&
+      record.recording !== undefined &&
+      this.playbackController !== undefined
+    return canOpen && hasReplay
+      ? {
+          openReplayArguments: {
+            instanceId: this.instanceId,
+            runId: record.id,
+            action: 'open',
+          },
+        }
+      : {}
   }
 
   /**

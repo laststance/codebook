@@ -1641,6 +1641,8 @@ export const MAX_RECORDING_METADATA_FILES = 8
 export const MAX_RECORDING_INVENTORY_RESCANS = 3
 export const RECORDING_SAMPLE_INTERVAL_MS = 50
 export const RECORDING_FRAME_PAGE_SIZE = 100
+/** How many saved browser recordings one page of the library names to a chat ({@link readLibraryPage}): with the longest titles the page stays under {@link CHAT_ANSWER_LIMIT_BYTES}. */
+export const SAVED_LIBRARY_PAGE_SIZE = 8
 export const MAX_RECORDING_DIMENSION_PX = 4_096
 export const PNG_HEADER_BYTES = 24
 export const PNG_WIDTH_OFFSET = 16
@@ -4604,6 +4606,8 @@ export const RECORDING_WINDOW_FOCUS_WAIT_MS = 10_000
 /** How long the status bar's Open replay command waits for its load to end, so that it can show a failed load's reason as a notification: the wait for the window's focus and one owned replay settle. A load still running then is left to finish without a notice. */
 export const OPEN_REPLAY_RESULT_WAIT_MS =
   RECORDING_WINDOW_FOCUS_WAIT_MS + PRESENTATION_SETTLE_CEILING_MS
+/** How long an open of a run's replay waits for the editor to write what the ended run recorded ({@link openReplayForChat}). With {@link OPEN_REPLAY_RESULT_WAIT_MS} after it the call stays under the 60 s after which an MCP client gives a call up by default. */
+export const REPLAY_SAVE_WAIT_MS = 10_000
 /** How long the reader waits, after the Learning summary's view was hidden while its document held the keyboard focus, for that document's report that it lost the focus. The report travels from the webview and can arrive after the editor's visibility event: when it comes (the learner opened another view or part), nothing is done; when it does not, the focus is still in the hidden webview and goes to the active editor group. */
 export const SUMMARY_FOCUS_RELEASE_WAIT_MS = 300
 /** How long after the window's focus event a pointer press in a pane Codebook serves into the editor (a Study pane, the Repository Wiki pane) still counts as the press the learner returned to the pane with. The editor reports the focus and the press of one click a few milliseconds apart, in an order the pane cannot rely on; a press on the pane's background that comes later is the learner's own choice to take the focus off a control. */
