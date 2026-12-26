@@ -86,7 +86,11 @@ export const bookNodeSchema = z.strictObject({
     .min(1)
     .max(BOOK_MAX_SECTIONS),
   anchors: z.array(bookAnchorSchema).min(1).max(BOOK_MAX_ANCHORS),
-  observations: z.array(bookObservationLinkSchema).max(BOOK_MAX_LINKS),
+  // A node published without this member links no observation; the saved revision always holds the list.
+  observations: z
+    .array(bookObservationLinkSchema)
+    .max(BOOK_MAX_LINKS)
+    .default([]),
   learningItemId: itemSchema.optional(),
 })
 export const bookDocumentSchema = z
@@ -128,7 +132,7 @@ export const bookDocumentSchema = z
   })
 /** The members of a published document, said where an agent reads last before it publishes: the description of `document` in the input schema of `codebook_publish_book`. */
 const BOOK_DOCUMENT_DESCRIPTION =
-  'A document has the members title, summary, nodes (at least one) and edges, the relationships between its nodes; a document without relationships may leave edges out or give an empty list.'
+  'A document has the members title, summary, nodes (at least one) and edges, the relationships between its nodes; a document without relationships may leave edges out or give an empty list. A node that links no saved observation may leave observations out.'
 export const publishBookSchema = z.strictObject(
   {
     instanceId: z.uuid(),
