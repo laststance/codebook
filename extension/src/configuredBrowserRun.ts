@@ -708,6 +708,7 @@ import {
   viteSetupDeadlineSentence,
   viteSetupDeadlineText,
 } from './viteRefusals'
+import { viteServerPathRefusal } from './viteServerRefusals'
 
 /**
  * Chooses the adapter record a configuration's `adapter` names, for {@link ConfiguredBrowserRun.prepareOwned}.
@@ -12517,7 +12518,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Finds the run's stops in server code the Vite dev server runs in its own process and keeps them as route-handler stops of the `vite-server` kind: armed by source in their operation's turn and sealed at the pause from what the server ran.
    * Called by {@link prepareOwned} before any process starts; does nothing for every other run. From here on the page's requests are kept, so a pause can be matched to the one it serves.
-   * @throws When a stop's file cannot be read, or its real path lies outside the repository.
+   * @throws When a stop's file cannot be read, its real path lies outside the repository, or that path holds a space ({@link viteServerPathRefusal}).
    * @example await this.collectViteServerStops() // this.routeHandlerStops now holds the server stops
    */
   private async collectViteServerStops(): Promise<void> {
@@ -12533,6 +12534,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         throw new Error(
           `The file of the server stop ${stop.source.path}:${stop.source.line} cannot be read inside the repository`,
         )
+      const refusal = viteServerPathRefusal(sourcePath, stop.source.path)
+      if (refusal) throw refusal
       found.push({
         kind: 'vite-server',
         stop,

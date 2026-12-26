@@ -3,7 +3,10 @@ import { test } from 'node:test'
 
 import { describeViteServerRuntime } from '../utils/describeViteServerRuntime'
 import { proveServerSourceMaps } from '../utils/proveServerSourceMaps'
-import { viteServerCodeRefusal } from '../viteServerRefusals'
+import {
+  viteServerCodeRefusal,
+  viteServerPathRefusal,
+} from '../viteServerRefusals'
 
 /** Vite's own check, as the stand-in environments answer it. */
 const isRunnable = (environment: unknown): boolean =>
@@ -71,6 +74,28 @@ test('server code in workerd is refused with the name of what runs it', () => {
   // Assert
   assert.equal(refusal?.code, 'VITE_UNSUPPORTED')
   assert.match(refusal.message, /the Cloudflare plugin runs it in workerd/)
+})
+
+// Protects from: an app in an ordinary folder losing its server stops, or a folder with another kind of white space being let through.
+test('only white space in the path of a server stop refuses it', () => {
+  // Arrange
+  const paths = [
+    '/work/shop/src/db.ts',
+    '/work/プロジェクト/src/routes/(app)/[id]/+page.server.ts',
+    '/work/My Shop/src/db.ts',
+    '/work/shop\u00a0old/src/db.ts',
+  ]
+  // Act
+  const reasons = paths.map(
+    (path) => viteServerPathRefusal(path, 'src/db.ts')?.details?.reason,
+  )
+  // Assert
+  assert.deepEqual(reasons, [
+    undefined,
+    undefined,
+    'server-stop-path-with-space',
+    'server-stop-path-with-space',
+  ])
 })
 
 /**

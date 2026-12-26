@@ -63,6 +63,7 @@ test('the help says which server code is not paused and what the chat does inste
     'saved as study format 30 (.study.v30.json)',
     'adds a one-time header (x-codebook-request)',
     'never say that the click caused it',
+    'server-stop-path-with-space',
   ])
     assert.ok(text.includes(sentence), sentence)
 })
@@ -93,6 +94,11 @@ test('the README and the bundled skill tell a learner and a chat about server co
   assert.ok(
     readme.includes(
       'A plain link or form that loads a new document still pauses at its server stops, then the run ends with `VITE_PAGE_RELOADED`',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'A server stop in a file whose path has a space in it, for example below a folder `My Projects`, is refused before anything starts',
     ),
   )
   assert.doesNotMatch(readme, /no server participant unless `apiServer`/)

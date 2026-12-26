@@ -309,6 +309,25 @@ test('a server stop that only a request from before the click reached is named a
   )
 })
 
+// Protects from: a click that is sent for nothing in a repository below a folder such as `My Projects`: the debugger pauses on another line than the declared one, and the run ends with an unexpected stop.
+test('a server stop in a file whose path has a space is refused before anything starts, with the reason and what works there', async (context) => {
+  // Arrange / Act
+  const error: unknown = await viteServerRunHarness(context, {
+    serverFile: 'src/my server/notes.ts',
+  }).catch((cause: unknown) => cause)
+  // Assert
+  assert.ok(typeof error === 'object' && error !== null)
+  assert.deepEqual(JSON.parse(JSON.stringify(Reflect.get(error, 'details'))), {
+    reason: 'server-stop-path-with-space',
+    file: 'src/my server/notes.ts',
+    sideEffects: 'none',
+  })
+  assert.equal(
+    Reflect.get(error, 'message'),
+    "The path of src/my server/notes.ts has a space in it (in the name of the repository's folder, of a folder around it or of the file), and the debugger cannot place a stop in server code that Vite runs from such a path, so the server stop was refused before anything started. Page stops work there.",
+  )
+})
+
 // Protects from: a page-only run that attaches a debugger to the dev server.
 test('a run with a server stop attaches to one Node process and reads source maps of the repository only', async (context) => {
   // Arrange / Act

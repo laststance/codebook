@@ -6,6 +6,36 @@ import { viteHelpAnchor } from './viteRefusals'
 /** The recovery of a server stop in code that does not run in the Vite process; it names no value, because a recovery override reaches MCP unsanitized. */
 const SERVER_CODE_OUTSIDE_RECOVERY = `Tell the learner this app's server code does not run in the Vite dev server's own process, so Codebook cannot pause it (details.runtimes names the tool, details.environments the Vite environments); never edit the project to change that. Explain the server code from its source and say it was not observed, or pause the page's side of the same click with browser stops. Recovery: fix the configuration, then one new start. No server listened, no browser opened and no input was sent. See ${viteHelpAnchor('VITE_UNSUPPORTED')}.`
 
+/** The recovery of a server stop in a file whose path holds a space; it names no value, as {@link SERVER_CODE_OUTSIDE_RECOVERY}. */
+const SPACE_IN_PATH_RECOVERY = `Tell the learner that the folder of this repository, or a folder in it, has a space in its name, and that the debugger then takes another line for the declared one in server code that Vite runs; never rename or move a folder yourself. Pause the page's side of the same click with browser stops, which work there, and explain the server code from its source as not observed; or the learner opens a copy of the repository in a folder without a space. Recovery: fix the configuration, then one new start. No server was started, no browser opened and no input was sent. See ${viteHelpAnchor('VITE_UNSUPPORTED')}.`
+
+/**
+ * Refuses a server stop of a `vite-dev` run in a file whose path holds a space.
+ *
+ * Why it exists: Vite writes a server module's address with `%20` for a space, because a space would end it, and VS Code's JavaScript debugger does not read it back: it looks for the source in a folder that does not exist and pauses on another line than the declared one, or never (measured on Vite 6, 7 and 8). The click would be sent for nothing. Called by {@link ConfiguredBrowserRun} for each server stop before any process starts; page stops are not concerned.
+ * @param realPath - The stop file's real path, which Vite names the module by.
+ * @param file - The repository-relative stop file.
+ * @returns The `VITE_UNSUPPORTED` refusal (`details.reason` `server-stop-path-with-space`); `undefined` for a path without white space.
+ * @example
+ * viteServerPathRefusal('/work/shop/src/db.ts', 'src/db.ts') // => undefined
+ * viteServerPathRefusal('/work/My Shop/src/db.ts', 'src/db.ts')?.details?.reason // => 'server-stop-path-with-space'
+ */
+export function viteServerPathRefusal(
+  realPath: string,
+  file: string,
+): StudyError | undefined {
+  if (!/\s/.test(realPath)) return undefined
+  const message = `The path of ${file} has a space in it (in the name of the repository's folder, of a folder around it or of the file), and the debugger cannot place a stop in server code that Vite runs from such a path, so the server stop was refused before anything started. Page stops work there.`
+  return new StudyError(
+    'VITE_UNSUPPORTED',
+    message,
+    message,
+    SPACE_IN_PATH_RECOVERY,
+    undefined,
+    { reason: 'server-stop-path-with-space', file, sideEffects: 'none' },
+  )
+}
+
 /**
  * Refuses a server stop of a `vite-dev` run whose app runs server code outside the Vite process: in a worker thread, in another process or in workerd.
  *
