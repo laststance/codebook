@@ -1,7 +1,9 @@
 import { isReplayValueStandIn } from '../utils/isReplayValueStandIn'
 import {
   frameVariablesOf,
+  isFound,
   membersOf,
+  openedOf,
   variablesAt,
   waysTo,
   type SnapshotVariable,
@@ -11,6 +13,7 @@ import { stripTerminalControls } from '../utils/stripTerminalControls'
 
 import {
   insideOf,
+  isUnrecorded,
   readingsOf,
   type FactReadings,
   type RecordedMember,
@@ -94,7 +97,7 @@ export function recordedFactAt(stop: RecordedStop, path: string): RecordedFact {
   if (inspected?.status === 'recorded')
     return withVariable(inspected, reached, stop)
   if (inspected) return inspected
-  if (!first || reached.every(({ variable }) => isReplayValueStandIn(variable)))
+  if (!first || reached.every(({ variable }) => isUnrecorded(variable)))
     return first || inspectedAt(stop, path, 'value').length > 0
       ? { status: 'missing', isNamed: true }
       : { status: 'missing' }
@@ -127,7 +130,7 @@ function withVariable(
   stop: RecordedStop,
 ): RecordedValue {
   const [only] = reached
-  if (reached.length !== 1 || !only || isReplayValueStandIn(only.variable))
+  if (reached.length !== 1 || !only || isUnrecorded(only.variable))
     return inspected
   const { readings } = variableFactOf(only, stop)
   return { ...inspected, readings: { ...inspected.readings, ...readings } }
@@ -181,7 +184,7 @@ type ShownValues = { readings: FactReadings[]; previews: string[] }
  */
 export function valuesShownAt(stop: RecordedStop, path: string): ShownValues {
   const { snapshot } = stop
-  const reached = variablesAt(snapshot, path)
+  const reached = variablesAt(snapshot, path).filter(isFound)
   const unopened = waysTo(snapshot, path).filter(
     ({ isWhole, variable }) =>
       !isWhole &&
@@ -191,7 +194,7 @@ export function valuesShownAt(stop: RecordedStop, path: string): ShownValues {
     readings: [
       ...inspectedValuesAt(stop, path).map((inspected) => ({ inspected })),
       ...reached
-        .filter(({ variable }) => !isReplayValueStandIn(variable))
+        .filter(({ variable }) => !isUnrecorded(variable))
         .map(({ variable }) => readingsOf({ variable, snapshot })),
     ],
     previews: unopened.map(({ variable }) =>
@@ -224,7 +227,7 @@ export function namesHeldBy(stop: RecordedStop, path: string): string {
   const holder = holderOf(stop, path)
   if (holder) {
     const members = membersOf(holder, stop.snapshot).flatMap(({ variable }) =>
-      isReplayValueStandIn(variable) ? [] : [variable.name],
+      isUnrecorded(openedOf(variable, stop.snapshot)) ? [] : [variable.name],
     )
     // An array can have more elements than were recorded; its note says so.
     const note =
@@ -242,7 +245,7 @@ export function namesHeldBy(stop: RecordedStop, path: string): string {
         : [],
     ),
     ...frameVariablesOf(stop.snapshot).flatMap(({ ownName, variable }) =>
-      isReplayValueStandIn(variable) ? [] : [ownName],
+      isUnrecorded(openedOf(variable, stop.snapshot)) ? [] : [ownName],
     ),
   ]
   return names.length > 0

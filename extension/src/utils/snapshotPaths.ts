@@ -198,11 +198,42 @@ export function rootsOf(
   const named = beginning(variables)
   return named.length > 0 ? named : beginning(shadowedAmong(variables))
 }
-/** Finds the variables of the stopped frame a path leads to. Called by {@link recordedFactAt} and {@link namesHeldBy}. @example variablesAt(snapshot, 'reading').length // => 2 for “reading (line 359)” and “reading (line 361)” */
-export const variablesAt = (
+/** Gives the variable that holds a value: for a getter what it gave, which stands below it. Called by {@link variablesAt} and for each member a figure reads. @returns The getter itself, with {@link GETTER_VALUE}, when it gave nothing. @example openedOf(total, snapshot).value // => '42' for a getter `total` */
+export function openedOf(
+  variable: SnapshotVariable,
+  snapshot: ReplayDebugSnapshot,
+): SnapshotVariable {
+  if (variable.value !== GETTER_VALUE) return variable
+  return (
+    membersOf(variable, snapshot).find(
+      (given) => given.variable.name === variable.name,
+    )?.variable ?? variable
+  )
+}
+/** Says whether a way that ends early hides one that was found: a variable of the same name further in, or at the same place, is the one the source means, although the recording holds less of it. Called by {@link variablesAt}. @example hides(inner, outer) // => true for the `item` of a block before the function's own */
+const hides = (early: Way, found: Way): boolean =>
+  !early.isWhole &&
+  !early.isGuess &&
+  early.from !== found.from &&
+  early.from.scopeIndex <= found.from.scopeIndex &&
+  early.from.names.some((name) => found.from.names.includes(name))
+/**
+ * Finds the variables of the stopped frame a path leads to, a getter by the value it gave.
+ * Called by {@link recordedFactAt} and {@link namesHeldBy}.
+ * @returns None when no way ends at the path. A variable that hides a found one stands before it, so that the path reads as one of several and its author names the variable that is meant.
+ * @example variablesAt(snapshot, 'reading').length // => 2 for “reading (line 359)” and “reading (line 361)”
+ */
+export function variablesAt(
   snapshot: ReplayDebugSnapshot,
   path: string,
-): Way[] => waysTo(snapshot, path).filter(isFound)
+): Way[] {
+  const ways = waysTo(snapshot, path)
+  const found = ways.filter(isFound)
+  return [
+    ...ways.filter((early) => found.some((way) => hides(early, way))),
+    ...found,
+  ].map((way) => ({ ...way, variable: openedOf(way.variable, snapshot) }))
+}
 
 /** Gives a variable's recorded text without controls, masked after they are gone. Called by {@link recordedFactAt} and {@link maskInspections}. @example shownTextOf({ name: 'x', value: '900', children: [] }) // => '900' */
 export const shownTextOf = ({ value }: SnapshotVariable): string =>

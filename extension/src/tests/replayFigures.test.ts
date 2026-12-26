@@ -389,6 +389,103 @@ test('a name that stands for several values is refused with the names that tell 
   )
 })
 
+// Value: protects=the learner from the value of an outer variable under the name of the inner one: in the source `item.id` means the block's item; fails_when=the outer object's id is drawn because the recording holds none of the inner one, or a gap for the inner one is called recorded; or an inner variable that holds the value is no longer read; why_new=final check of 0.2.197: a carry figure showed 900 of the function's item; seam=none
+test('a path whose name an inner variable hides is asked for by the name of the variable that is meant', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [
+        ['Block: poll', { item: { value: '{…}', unavailable: 'Too deep.' } }],
+        [
+          'Local: poll',
+          { item: { value: '{id: 900}', members: { id: '900' } } },
+        ],
+      ],
+    }),
+    recordedStopEntry(5, {
+      scopes: [
+        ['Block: poll', { item: { value: '{id: 7}', members: { id: '7' } } }],
+        ['Local: poll', { item: { value: '{…}', unavailable: 'Too deep.' } }],
+      ],
+    }),
+  ]
+  const record = (fact: string, gap: boolean): SavedRecord => ({
+    id: 'item',
+    kind: 'carry',
+    title: 'Which item',
+    point: 'The inner one.',
+    steps: [
+      { stop: 3, fact, label: 'first', ...(gap ? { gap } : {}) },
+      { stop: 5, fact: 'item.id', label: 'second' },
+      { stop: 5, fact: 'item @ Block: poll.id', label: 'third' },
+    ],
+  })
+  const askedFor =
+    '1 place in the figures (explainers) must be corrected:\n- “item” steps[0]: “item.id” is the name of 2 values at stop 3. Name one of them: item @ Block: poll, item @ Local: poll.'
+
+  // Act and assert
+  assert.equal(answerOf([record('item.id', false)], stops), askedFor)
+  assert.equal(answerOf([record('item.id', true)], stops), askedFor)
+  const figure = drawnFrom(
+    {
+      ...record('item @ Local: poll.id', false),
+      steps: [
+        { stop: 3, fact: 'item @ Block: poll.id', label: 'inner', gap: true },
+        { stop: 3, fact: 'item @ Local: poll.id', label: 'outer' },
+        { stop: 5, fact: 'item.id', label: 'second' },
+      ],
+    },
+    stops,
+  )
+  assert.deepEqual(
+    figure.kind === 'carry' &&
+      figure.steps.map(({ cell }) => ('text' in cell ? cell.text : 'gap')),
+    ['gap', '900', '7'],
+  )
+})
+
+// Value: protects=the learner of an object whose value is computed: js-debug writes a getter as (...) and keeps what it gave below it; fails_when=the figure shows the dots as the value, a change of the computed value is not marked, or a getter that gave nothing reads as recorded; why_new=final check of 0.2.197; seam=the snapshot has the form captureReplayDebugSnapshotInternals.test.ts records
+test('a getter shows the value it gave, and one that gave none is a gap', () => {
+  // Arrange
+  const orderOf = (total: string) => ({
+    value: '{lines: Array(2)}',
+    members: {
+      total: { value: '(...)', type: 'function', members: { total } },
+      tax: {
+        value: '(...)',
+        type: 'function',
+        unavailable: 'Historical variable count limit reached.',
+      },
+    },
+  })
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [['Local: poll', { order: orderOf('42') }]],
+    }),
+    recordedStopEntry(5, {
+      scopes: [['Local: poll', { order: orderOf('50') }]],
+    }),
+  ]
+  const table = (fact: string) => ({
+    ...RETRIES,
+    columns: [{ label: 'value', fact }],
+    rows: [{ stop: 3 }, { stop: 5 }],
+  })
+
+  // Act
+  const figure = drawnFrom(table('order.total'), stops)
+  const refusal = answerOf([table('order.tax')], stops)
+  const names = answerOf([table('order.sum')], stops)
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), ['42', '50*'])
+  assert.match(
+    refusal,
+    /the value of “order\.tax” was not recorded at stop 3\. Mark it as a gap\./,
+  )
+  assert.match(names, /“order” holds total\./)
+})
+
 // Value: protects=a chat that mistyped one part of a path; fails_when=the refusal lists the frame's names instead of what stands inside the object, or says a limit of the recording was a mistake of the path, as of an array of which only the first elements were recorded; why_new=Cycle 0199, 0.2.196 review; seam=none
 test('a path that ends nowhere is answered with the names inside the last object it reaches', () => {
   // Arrange

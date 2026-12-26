@@ -49,7 +49,7 @@ Text is plain text in the learner's language: no HTML, no Markdown. A field that
 
 **`stop`** is the `sequence` of a recorded stop, from the history's `citableEvents`. In a browser run it is the number of the pause: 1 for the first one the run made, 2 for the second. Write rows and steps in the order of the recording. An output, a request or the end is no stop.
 
-**`fact`** is the path of a value at that stop, as the history's events or the pause's inspection name it. Take it without the `value:` in front: `value:card.origin.x` is `card.origin.x`. The stopped function's own variables count too, with the names the stop's entry lists as `locals`. Copy the name as it stands there: `$1`, `times[0]`, `reading (line 361)`. When one name stands for several values, the refusal lists the names that tell them apart.
+**`fact`** is the path of a value at that stop, as the history's events or the pause's inspection name it. Take it without the `value:` in front: `value:card.origin.x` is `card.origin.x`. The stopped function's own variables count too, with the names the stop's entry lists as `locals`. Copy the name as it stands there: `$1`, `times[0]`, `reading (line 361)`. When one name stands for several values, or an inner variable hides the outer one that holds the value, the refusal lists the names that tell them apart: write `item @ Local: poll.id`.
 
 **A gap.** A stop often does not hold a value yet, or no longer, or the value was too long to record. Keep the row and write the gap; the figure then reads “Not recorded at this moment”. A missing value that is not marked is refused, and so is a gap for a value that is recorded.
 

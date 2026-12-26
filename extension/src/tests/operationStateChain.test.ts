@@ -493,6 +493,37 @@ test('a member that reads alike is compared by what is inside it, and one the re
   )
 })
 
+// Value: protects=the learner of an object with a computed field; fails_when=the chain shows (...) for it, or does not mark that the computed value changed; why_new=final check of 0.2.197; seam=none
+test('a computed field of an object stands with the value it gave', () => {
+  // Arrange
+  const cartOf = (total: string): WrittenVariable => ({
+    value: '{lines: Array(1), …}',
+    members: {
+      paid: 'false',
+      total: { value: '(...)', type: 'function', members: { total } },
+    },
+  })
+
+  // Act
+  const { shows } = drawnFigureOf(
+    figureFrom(
+      {
+        ...HISTORY,
+        fact: 'cart',
+        states: [{ stop: 2 }, { stop: 4, operation: "add('tea')" }],
+      },
+      [after(2, { cart: cartOf('3') }), after(4, { cart: cartOf('6') })],
+    ),
+    (text) => text,
+  )
+
+  // Assert
+  assert.deepEqual(shows, [
+    'stop 2: cart = paid: false | total: 3',
+    "stop 4 after add('tea'): cart = paid: false | total: 6 (new)",
+  ])
+})
+
 // Value: protects=the learner who reads a stock by its article numbers; fails_when=an object whose names are numbers stands as a list without them, or a name of a thousand characters fills the pane; why_new=review of 0.2.198: `{42: 5, 7: 1}` read `1 | 5`; seam=none
 test('an object with numbers as names keeps them, and a long name stands by its start', () => {
   // Arrange

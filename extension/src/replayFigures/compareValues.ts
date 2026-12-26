@@ -5,7 +5,9 @@ import {
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { isReplayValueStandIn } from '../utils/isReplayValueStandIn'
 import {
+  GETTER_VALUE,
   membersOf,
+  openedOf,
   shownTextOf,
   type SnapshotVariable,
 } from '../utils/snapshotPaths'
@@ -64,6 +66,9 @@ const LIST_TEXT = /^(?:\(\d+\) )?\[|^\w*Array\(\d+\)/
 /** Deeper than any recording goes, so that a damaged one which holds itself still ends. */
 const MOST_LEVELS = 12
 
+/** Says whether a variable holds no value of the program: what stands there says that it was not recorded, or that a getter was not opened. Called for every value a figure reads. @example isUnrecorded({ name: 'total', value: '(...)', children: [] }) // => true */
+export const isUnrecorded = (variable: SnapshotVariable): boolean =>
+  variable.value === GETTER_VALUE || isReplayValueStandIn(variable)
 /** Gives a variable's value as a comparison reads it. Called by {@link recordedFactAt} and for each member. @example readingsOf({ variable, snapshot }).variables // => '900' */
 export function readingsOf(held: HeldVariable): FactReadings {
   const { type } = held.variable
@@ -82,7 +87,9 @@ const memberOf = (held: HeldVariable, name: string): RecordedMember => ({
 /** Gives an entry of a Map under its key, and one of a Set under its own text; an entry that was not opened stands as the debugger wrote it. Called by {@link insideOf}. @example entryOf(held).name // => "'tea'" */
 function entryOf(held: HeldVariable): RecordedMember {
   const { variable, snapshot } = held
-  const parts = membersOf(variable, snapshot).map((part) => part.variable)
+  const parts = membersOf(variable, snapshot).map((part) =>
+    openedOf(part.variable, snapshot),
+  )
   const key = parts.find(({ name }) => name === 'key')
   const value = parts.find(({ name }) => name === 'value') ?? variable
   return key
@@ -114,7 +121,7 @@ export function insideOf({
   if (variable.children.length === 0 || variable.value === REDACTION_MASK)
     return undefined
   const listed = membersOf(variable, snapshot)
-    .map((member) => member.variable)
+    .map((member) => openedOf(member.variable, snapshot))
     .filter(({ name }) => !ENGINE_NAMES.has(name))
   const entries = listed.find(({ name }) => name === ENTRIES_NAME)
   const fields = listed.filter(
@@ -144,8 +151,7 @@ export function insideOf({
       variable.unavailable === undefined &&
       entries?.unavailable === undefined &&
       !members.some(
-        ({ readings }) =>
-          readings.held && isReplayValueStandIn(readings.held.variable),
+        ({ readings }) => readings.held && isUnrecorded(readings.held.variable),
       ),
   }
 }

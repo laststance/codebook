@@ -166,16 +166,17 @@ export function cellOf(
   report: Report,
 ): ReadCell | undefined {
   const recorded = recordedFactAt(stop, fact)
+  if (isGap && recorded.status === 'missing') return { isGap: true }
+  // A name that stands for several values says of none that it is a gap.
+  if (recorded.status !== 'recorded') {
+    report.add(place, problemOf(recorded, fact, stop, report))
+    return undefined
+  }
   if (isGap) {
-    if (recorded.status === 'missing') return { isGap: true }
     report.add(
       place,
       `“${excerptOf(fact)}” is recorded at stop ${stop.sequence}, so it is no gap. Take the gap out.`,
     )
-    return undefined
-  }
-  if (recorded.status !== 'recorded') {
-    report.add(place, problemOf(recorded, fact, stop, report))
     return undefined
   }
   const { status: _status, ...cell } = recorded
