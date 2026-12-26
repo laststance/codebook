@@ -1,10 +1,10 @@
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 
+import { createVariableCheck, type VariableCheck } from './createVariableCheck'
 import type { TraceTableRecord } from './explainerRecords'
 import { isOtherValue, recordedFactAt, type RecordedFact } from './recordedFact'
 import { recordedStopsOf, type RecordedStop } from './recordedStops'
-import { isOneFunction } from './resolveExplainer'
 
 /** How many columns and rows a draft has at most: what still reads at a glance beside an explanation. The chat may take others. */
 const DRAFT_LIMITS = { columns: 4, rows: 32 }
@@ -23,22 +23,23 @@ type ValueCourse = { fact: string; held: readonly RecordedFact[] }
 /** Counts the stops that hold a value. Called by {@link figureDraftOf}. @example heldOften({ fact: 'delay', held }) // => 2 */
 const heldOften = ({ held }: ValueCourse): number =>
   held.filter(({ status }) => status === 'recorded').length
-/** Says whether the recording proves that the value changed from one stop that holds it to the next, both in one function; the same name in another function is another variable. Called by {@link figureDraftOf}. @example hasChanged({ fact: 'tries', held }, stops) // => true */
+/** Says whether the recording proves that the value changed from one stop that holds it to the next, both of one variable; the same name in another function or block is another one. Called by {@link figureDraftOf}. @example hasChanged({ fact: 'tries', held }, stops, createVariableCheck()) // => true */
 function hasChanged(
-  { held }: ValueCourse,
+  { fact, held }: ValueCourse,
   stops: readonly RecordedStop[],
+  isOneVariable: VariableCheck,
 ): boolean {
-  const readings = held.flatMap((fact, index) =>
-    fact.status === 'recorded'
-      ? [{ stop: stops[index]!, readings: fact.readings }]
+  const readings = held.flatMap((value, index) =>
+    value.status === 'recorded'
+      ? [{ stop: stops[index]!, readings: value.readings }]
       : [],
   )
   return readings.some((here, index) => {
     const above = readings[index - 1]
     return (
       above !== undefined &&
-      isOneFunction(above.stop, here.stop) &&
-      isOtherValue(above.readings, here.readings)
+      isOtherValue(above.readings, here.readings) &&
+      isOneVariable(above.stop, here.stop, fact)
     )
   })
 }
@@ -75,7 +76,10 @@ export function figureDraftOf(
         heldOften(course) > 1 &&
         course.held.every(({ status }) => status !== 'ambiguous'),
     )
-  const changing = courses.filter((course) => hasChanged(course, stops))
+  const isOneVariable = createVariableCheck()
+  const changing = courses.filter((course) =>
+    hasChanged(course, stops, isOneVariable),
+  )
   if (changing.length === 0) return {}
   const columns = [
     ...changing,

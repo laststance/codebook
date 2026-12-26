@@ -1,6 +1,7 @@
 import {
   BASH_LISTED_VARIABLES_LIMIT,
   BASH_NOT_LISTED_NAME,
+  BASH_SHELL_SCOPE_NAME,
   BASH_VALUE_MAX_CHARS,
   BASH_VALUE_NOT_SHOWN_START,
   REDACTION_MASK,
@@ -132,7 +133,11 @@ export class BashStopValues {
       ...(isInFunction ? [] : [others('Script variables', false)]),
       ...(hasLocals ? [locals] : []),
       { name: 'Arguments', isFolded: false, read: () => this.arguments() },
-      { name: 'Shell', isFolded: false, read: () => this.state() },
+      {
+        name: BASH_SHELL_SCOPE_NAME,
+        isFolded: false,
+        read: () => this.state(),
+      },
       ...(isInFunction
         ? [others('Globals and Callers', known !== undefined)]
         : []),

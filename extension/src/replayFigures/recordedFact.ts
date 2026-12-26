@@ -13,7 +13,12 @@ type Variable = ReplayDebugSnapshot['variables'][number]
 /** A recorded variable with every way a path may write its name. */
 type NamedVariable = { variable: Variable; names: readonly string[] }
 /** A variable of the stopped frame, with the one name that tells it apart there. */
-type FrameVariable = NamedVariable & { ownName: string; scope: string }
+export type FrameVariable = NamedVariable & {
+  ownName: string
+  scope: string
+  /** The place of its scope among the frame's, 0 for the innermost. */
+  scopeIndex: number
+}
 /** Where a path leads in the recorded variables. */
 type Way = {
   /** The variable of the stopped frame it begins at. */
@@ -66,22 +71,22 @@ const membersOf = (
       : []
   })
 
-/** The variables of the stopped frame with their scopes; a scope whose name stands twice is numbered. Called by {@link frameVariablesOf}. @example scopedVariablesOf(stop)[0] // => { variable: { name: 'i', … }, scope: 'Block: poll' } */
+/** The variables of the stopped frame with their scopes; a scope whose name stands twice is numbered. Called by {@link frameVariablesOf}. @example scopedVariablesOf(stop)[0] // => { variable: { name: 'i', … }, scope: 'Block: poll', scopeIndex: 0 } */
 function scopedVariablesOf({ snapshot }: RecordedStop) {
   const uses = new Map<string, number>()
-  return (snapshot.frames[0]?.scopes ?? []).flatMap((scope) => {
+  return (snapshot.frames[0]?.scopes ?? []).flatMap((scope, scopeIndex) => {
     const use = (uses.get(scope.name) ?? 0) + 1
     uses.set(scope.name, use)
     const name = use === 1 ? scope.name : `${scope.name} (${use})`
     return scope.variables.flatMap((index) => {
       const variable = snapshot.variables[index]
-      return variable ? [{ variable, scope: name }] : []
+      return variable ? [{ variable, scope: name, scopeIndex }] : []
     })
   })
 }
 /**
  * Names the variables of the stopped frame. A name that stands in several scopes gets the name of its scope, `i @ Block: poll`, so that a record can tell them apart as it does with the names LLDB gives.
- * Called by {@link recordedFactAt} and {@link namesHeldBy}.
+ * Called by {@link waysTo}, {@link rootsOf} and {@link namesHeldBy}.
  * @example frameVariablesOf(stop).map(({ ownName }) => ownName) // => ['i @ Block: poll', 'i @ Local: poll', 'tries']
  */
 function frameVariablesOf(stop: RecordedStop): FrameVariable[] {
@@ -89,10 +94,10 @@ function frameVariablesOf(stop: RecordedStop): FrameVariable[] {
   const uses = new Map<string, number>()
   for (const { variable } of scoped)
     uses.set(variable.name, (uses.get(variable.name) ?? 0) + 1)
-  return scoped.map(({ variable, scope }) => {
+  return scoped.map(({ variable, scope, scopeIndex }) => {
     const { name } = variable
     const ownName = uses.get(name) === 1 ? name : `${name} @ ${scope}`
-    return { variable, scope, ownName, names: [ownName, name] }
+    return { variable, scope, scopeIndex, ownName, names: [ownName, name] }
   })
 }
 
@@ -156,6 +161,12 @@ function waysFrom<Candidate extends NamedVariable>(
 }
 /** Whether a way leads to the very variable the path names. @example isFound({ from, variable, isWhole: true }) // => true */
 const isFound = ({ isWhole, isGuess }: Way): boolean => isWhole && !isGuess
+/** Names the variables whose names LLDB gave their lines by the names the source has. Called by {@link waysTo} and {@link rootsOf}. @example shadowedAmong(variables).map(({ names }) => names) // => [['reading'], ['reading']] */
+const shadowedAmong = (variables: readonly FrameVariable[]): FrameVariable[] =>
+  variables.flatMap((entry) => {
+    const name = SHADOWED_NAME.exec(entry.variable.name)?.[1]
+    return name === undefined ? [] : [{ ...entry, names: [name] }]
+  })
 /**
  * Follows a path into the variables of the stopped frame: by their recorded names, else by the name before the line LLDB adds to it.
  * Called by {@link recordedFactAt} and {@link variablesAt}.
@@ -165,12 +176,24 @@ const isFound = ({ isWhole, isGuess }: Way): boolean => isWhole && !isGuess
 function waysTo(stop: RecordedStop, path: string): Way[] {
   const variables = frameVariablesOf(stop)
   const ways = waysFrom(variables, path, stop.snapshot)
-  if (ways.some(isFound)) return ways
-  const shadowed = variables.flatMap((entry) => {
-    const name = SHADOWED_NAME.exec(entry.variable.name)?.[1]
-    return name === undefined ? [] : [{ ...entry, names: [name] }]
-  })
-  return [...ways, ...waysFrom(shadowed, path, stop.snapshot)]
+  return ways.some(isFound)
+    ? ways
+    : [...ways, ...waysFrom(shadowedAmong(variables), path, stop.snapshot)]
+}
+/**
+ * Finds the variables of the stopped frame a path can begin with, innermost first: by their names, else by the name before the line LLDB adds to it.
+ * Called by {@link createVariableCheck}, which asks for the scope a name is bound in.
+ * @returns None when the recording does not hold the variable.
+ * @example rootsOf(stop, 'card.origin.x').map(({ ownName }) => ownName) // => ['card']
+ */
+export function rootsOf(stop: RecordedStop, path: string): FrameVariable[] {
+  const variables = frameVariablesOf(stop)
+  const beginning = (candidates: readonly FrameVariable[]) =>
+    candidates.filter(({ names }) =>
+      names.some((name) => pathBehind(path, name) !== undefined),
+    )
+  const named = beginning(variables)
+  return named.length > 0 ? named : beginning(shadowedAmong(variables))
 }
 /** Finds the variables of the stopped frame a path leads to. Called by {@link holderOf}. @example variablesAt(stop, 'reading').length // => 2 for “reading (line 359)” and “reading (line 361)” */
 const variablesAt = (stop: RecordedStop, path: string): Way[] =>

@@ -71,43 +71,92 @@ export function debuggerStateOf(
 /** A stop of a test history with what the figures read of it. */
 export type RecordedStopEntry = Extract<NodeTestHistoryEntry, { type: 'stop' }>
 
+/** What a test says of a stop; everything has a value of its own when it is left out. */
+export type WrittenStop = {
+  functionName?: string
+  path?: string
+  line?: number
+  column?: number
+  /** The executed text of the file, where the test asks what it says of the stop's place. */
+  sourceText?: string
+  values?: Record<string, string>
+  scopes?: Parameters<typeof debuggerStateOf>[1]
+  limitations?: string[]
+}
+
 /**
  * Builds a stop entry of a test history.
  * @param sequence - Its place in the journal; its time is ten times that.
- * @param options - The stopped function, file and line, the inspected values, and the variables of the stopped frame.
+ * @param options - The stopped function, file and place, the inspected values, and the variables of the stopped frame.
  * @example recordedStopEntry(3, { values: { tries: '1' } })
  */
 export function recordedStopEntry(
   sequence: number,
-  options: {
-    functionName?: string
-    path?: string
-    line?: number
-    values?: Record<string, string>
-    scopes?: Parameters<typeof debuggerStateOf>[1]
-  },
+  options: WrittenStop,
 ): RecordedStopEntry {
   const {
     functionName = 'poll',
     path = 'src/poll.ts',
     line = 9,
+    column = 1,
+    sourceText,
     values = {},
     scopes = [],
+    limitations = [],
   } = options
+  const hash = 'a'.repeat(64)
+  const state = debuggerStateOf(functionName, scopes)
   return {
     type: 'stop',
     sequence,
     elapsedMs: sequence * 10,
     index: 0,
-    source: { path, hash: 'a'.repeat(64), line, column: 1 },
-    frame: { name: functionName, line, column: 1 },
+    source: { path, hash, line, column },
+    frame: { name: functionName, line, column },
     facts: Object.entries(values).map(([path, display]) => ({
       path,
       mode: 'value' as const,
       display,
     })),
-    debuggerSnapshot: debuggerStateOf(functionName, scopes),
+    debuggerSnapshot: {
+      ...state,
+      frames: state.frames.map((frame) => ({
+        ...frame,
+        line,
+        column,
+        ...(sourceText === undefined
+          ? {}
+          : { source: { text: sourceText, hash, line, name: path } }),
+      })),
+      limitations,
+    },
   }
+}
+
+/**
+ * Builds the stops of one function whose text a test writes out: each stands where its mark stands, `/*1*\/` before the statement.
+ * Used by the figure tests that ask whether two stops see one variable.
+ * @param lines - The lines of the file; the marks stay in the recorded text, where they are comments.
+ * @param stops - Each stop's mark with what it holds, in the order of the recording; two stops may name one mark, as in a loop.
+ * @returns The stops with the sequences 2, 3, 4 and so on.
+ * @example stopsAtMarks(['function poll() {', '  /*a*\/ wait()', '}'], [{ at: 'a', values: { tries: '1' } }])[0]?.source.line // => 2
+ */
+export function stopsAtMarks(
+  lines: readonly string[],
+  stops: readonly (WrittenStop & { at: string })[],
+): RecordedStopEntry[] {
+  const sourceText = lines.join('\n')
+  return stops.map(({ at, ...stop }, index) => {
+    const mark = `/*${at}*/ `
+    const line = lines.findIndex((text) => text.includes(mark))
+    if (line === -1) throw new Error(`The text has no mark ${mark}`)
+    return recordedStopEntry(index + 2, {
+      sourceText,
+      ...stop,
+      line: line + 1,
+      column: lines[line]!.indexOf(mark) + mark.length + 1,
+    })
+  })
 }
 
 /** Lists the events a step or a figure may cite, as the store of a test history gives them. @example citableEventsOf([stop]).get(3) // => { type: 'stop', path: 'src/poll.ts', line: 9, sourceHash: 'aa…' } */

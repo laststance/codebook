@@ -1,5 +1,6 @@
 import { formatEventSeconds } from '../utils/formatEventSeconds'
 
+import { createVariableCheck } from './createVariableCheck'
 import type {
   CarryRecord,
   ExplainerRecord,
@@ -22,7 +23,7 @@ export type FigureCell =
   | {
       /** The whole recorded text. Its reader's form is cut where it leaves for the page or the chat ({@link startOfText}), after every mask. */
       text: string
-      /** Set when the recording proves another value than in the row above ({@link isOtherValue}). */
+      /** Set when the recording proves that the variable ({@link createVariableCheck}) has another value than in the row above ({@link isOtherValue}). */
       isChanged?: true
       type?: string
       scope: string
@@ -90,22 +91,6 @@ const momentOf = (stop: RecordedStop): FigureMoment => {
     wholePlace: stop.functionName ? `${stop.functionName} · ${place}` : place,
   }
 }
-
-/** The name a debugger gives a function that has none: `<anonymous>` for JavaScript, also behind an object's name, `{{closure}}` for Rust. */
-const NO_NAME = /^$|(?:^|[.\s<(])anonymous(?:$|[\s>)])|\{\{closure\}\}/
-/**
- * Says whether two stops prove to stand in one function, where a name stands for the same variable; the same name in another function is another variable, which changed nothing.
- * Called by {@link resolveTraceTable} before it marks a change. Two functions without a name in one file cannot be told apart, so only the same line proves theirs.
- * @example isOneFunction(stopIn('poll', 'src/poll.ts', 9), stopIn('poll', 'src/poll.ts', 12)) // => true
- * @example isOneFunction(stopIn('<anonymous>', 'src/poll.ts', 9), stopIn('<anonymous>', 'src/poll.ts', 12)) // => false
- */
-export const isOneFunction = (
-  above: RecordedStop,
-  here: RecordedStop,
-): boolean =>
-  above.functionName === here.functionName &&
-  above.path === here.path &&
-  (above.line === here.line || !NO_NAME.test(here.functionName))
 
 /**
  * Finds the stop a row or a step cites. Called by {@link resolveTraceTable} and {@link resolveCarry}.
@@ -205,14 +190,16 @@ function cellOf(
   const { status: _status, ...cell } = recorded
   return cell
 }
-/** Gives a cell the mark of a change since the cell above. Called by {@link resolveTraceTable} and {@link resolveCarry}. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, { text: '1', scope: 'Locals', readings: { variables: '1' } }) // => { text: '2', scope: 'Locals', isChanged: true } */
-function shownCellOf(cell: ReadCell, above?: ReadCell): FigureCell {
+/** Says whether two cells of a column hold values that prove to differ. Called by {@link resolveTraceTable}. @example isOtherCell({ isGap: true }, cell) // => false */
+const isOtherCell = (above: ReadCell | undefined, cell: ReadCell): boolean =>
+  above !== undefined &&
+  !('isGap' in above) &&
+  !('isGap' in cell) &&
+  isOtherValue(above.readings, cell.readings)
+/** Gives a cell as a figure shows it. Called by {@link resolveTraceTable} and {@link resolveCarry}. @param isChanged - Whether the recording proves that the variable changed since the row above. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, true) // => { text: '2', scope: 'Locals', isChanged: true } */
+function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
   if ('isGap' in cell) return { isGap: true }
-  const { readings, ...shown } = cell
-  const isChanged =
-    above !== undefined &&
-    !('isGap' in above) &&
-    isOtherValue(above.readings, readings)
+  const { readings: _readings, ...shown } = cell
   return isChanged ? { ...shown, isChanged } : shown
 }
 
@@ -269,6 +256,7 @@ function resolveTraceTable(
       )
     }),
   )
+  const isOneVariable = createVariableCheck()
   return {
     ...{ kind, id, title, point, columns },
     rows: rows.flatMap(({ label }, row) => {
@@ -278,14 +266,15 @@ function resolveTraceTable(
         {
           ...momentOf(stop),
           ...(label === undefined ? {} : { label }),
-          cells: columns.flatMap((_, column) => {
+          cells: columns.flatMap(({ fact }, column) => {
             const cell = cells[row]?.[column]
+            if (!cell) return []
             const stopAbove = cited[row - 1]
-            const above =
-              stopAbove && isOneFunction(stopAbove, stop)
-                ? cells[row - 1]?.[column]
-                : undefined
-            return cell ? [shownCellOf(cell, above)] : []
+            const isChanged =
+              stopAbove !== undefined &&
+              isOtherCell(cells[row - 1]?.[column], cell) &&
+              isOneVariable(stopAbove, stop, fact)
+            return [shownCellOf(cell, isChanged)]
           }),
         },
       ]
@@ -325,7 +314,7 @@ function resolveCarry(
           ...momentOf(stop),
           ...{ label, fact },
           ...(note === undefined ? {} : { note }),
-          cell: shownCellOf(cell),
+          cell: shownCellOf(cell, false),
         },
       ]
     }),

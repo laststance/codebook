@@ -992,7 +992,7 @@ test('the figures of a replay draw at most 600 values together', () => {
   )
 })
 
-// Value: protects=the learner of a Chrome extension replay, whose captures can come in another order than the pauses its playhead moves over; fails_when=a row's press selects the capture, which is no moment, or rows are ordered by the capture; why_new=Cycle 0199; seam=none
+// Value: protects=the learner of a Chrome extension replay, whose captures can come in another order than the pauses its playhead moves over; fails_when=a row's press selects the capture, which is no moment, rows are ordered by the capture, or the worker's value reads as a change of the page's; why_new=Cycle 0199, 0.2.196 hosted review; seam=none
 test('the stops of a Chrome extension stand at their pauses and in the order of those', () => {
   // Arrange: the worker paused second and was captured first.
   const capture = (sequence: number, pauseId: string, page: string) => ({
@@ -1004,8 +1004,24 @@ test('the stops of a Chrome extension stand at their pauses and in the order of 
     debuggerSnapshot: debuggerStateOf('load', []),
   })
   const entries = [
-    { type: 'pause-open', sequence: 1, elapsedMs: 10, pauseId: 'page' },
-    { type: 'pause-open', sequence: 2, elapsedMs: 20, pauseId: 'worker' },
+    {
+      type: 'pause-open',
+      sequence: 1,
+      elapsedMs: 10,
+      pauseId: 'page',
+      context: 'page',
+      targetUrl: 'chrome-extension://notes/popup.html',
+      workerGeneration: 0,
+    },
+    {
+      type: 'pause-open',
+      sequence: 2,
+      elapsedMs: 20,
+      pauseId: 'worker',
+      context: 'service-worker',
+      targetUrl: 'chrome-extension://notes/worker.js',
+      workerGeneration: 1,
+    },
     capture(3, 'worker', "'feed'"),
     capture(4, 'page', "'home'"),
   ]
@@ -1041,7 +1057,8 @@ test('the stops of a Chrome extension stand at their pauses and in the order of 
       { stop: 3, moment: 2 },
     ],
   )
-  assert.deepEqual(textsOf(figure), [["'home'"], ["'feed'*"]])
+  // `page` of the worker is a variable of another program than the page's: the recording holds no change from “home” to “feed”, so none is marked.
+  assert.deepEqual(textsOf(figure), [["'home'"], ["'feed'"]])
 })
 
 // Value: protects=the chat that has to see whether its sentence fits the recorded values; fails_when=the answer leaves out a row, a gap or the value it shows; why_new=Cycle 0199; seam=none

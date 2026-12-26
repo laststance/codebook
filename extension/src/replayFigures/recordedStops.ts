@@ -1,9 +1,14 @@
+import type { ExtensionHistoryEntryOf } from '../chromeExtensionHistorySchemas'
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
-import type { NodeServerStopEntry } from '../nodeServerHistorySchemas'
+import type {
+  NodeServerSourceEntry,
+  NodeServerStopEntry,
+} from '../nodeServerHistorySchemas'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
 import { maskSavedDebugSnapshot } from '../utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from '../utils/maskSavedFacts'
+import { nodeServerSourceKey } from '../utils/nodeServerJournalRules'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 import { toTestShapedFacts } from '../utils/toTestShapedFacts'
@@ -25,6 +30,11 @@ export type RecordedStop = {
   elapsedMs: number
   path: string
   line: number
+  column: number
+  /** The executed text of the stopped file, where the recording holds it. */
+  sourceText?: string
+  /** The page, content script or worker an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */
+  context?: string
   /** The stopped function, as the debugger named it. */
   functionName: string
   facts: readonly NodeTestFact[]
@@ -38,17 +48,63 @@ export type RecordedStop = {
 const isStopEntry = (entry: HistoryEntryBase): entry is StopEntry =>
   'debuggerSnapshot' in entry && 'facts' in entry
 
+/** The event that opened a pause of a Chrome extension history. */
+type PauseOpening = ExtensionHistoryEntryOf<'pause-open'>
+/** Says whether an entry of a verified history opened a pause. @example isPauseOpening({ type: 'output', sequence: 1, elapsedMs: 0 }) // => false */
+const isPauseOpening = (entry: HistoryEntryBase): entry is PauseOpening =>
+  entry.type === 'pause-open' && 'pauseId' in entry
 /** Finds the event that opened each pause of a Chrome extension history. @example openingsOf(entries).get('p1')?.sequence // => 3 */
 const openingsOf = (
   entries: readonly HistoryEntryBase[],
-): ReadonlyMap<unknown, HistoryEntryBase> =>
+): ReadonlyMap<string | undefined, PauseOpening> =>
+  new Map(entries.filter(isPauseOpening).map((entry) => [entry.pauseId, entry]))
+/** Names the program an extension's stop ran in, and nothing for a stop without a pause, whose run has one program. A pause whose opening is not known is a context of its own. Called by {@link recordedStopsOf}. @example contextOf('p1', opening) // => { context: '["page","chrome-extension://id/popup.html",0,null]' } */
+function contextOf(
+  pauseId: string | undefined,
+  opening: PauseOpening | undefined,
+): Pick<RecordedStop, 'context'> {
+  if (pauseId === undefined) return {}
+  const identity = opening
+    ? [
+        opening.context,
+        opening.targetUrl,
+        opening.workerGeneration,
+        opening.documentGeneration ?? null,
+      ]
+    : [pauseId]
+  return { context: JSON.stringify(identity) }
+}
+
+/** Says whether an entry of a verified history holds the text of an executed file. @example isSourceEntry({ type: 'output', sequence: 1, elapsedMs: 0 }) // => false */
+const isSourceEntry = (
+  entry: HistoryEntryBase,
+): entry is NodeServerSourceEntry => entry.type === 'source' && 'hash' in entry
+/** Finds the text of each executed file that a journal keeps in an entry of its own, beside the stops that name it by its hash. Called by {@link recordedStopsOf}. @example sourceTextsOf(entries).get(nodeServerSourceKey('src/a.ts', hash)) // => 'export …' */
+const sourceTextsOf = (
+  entries: readonly HistoryEntryBase[],
+): ReadonlyMap<string, string | undefined> =>
   new Map(
-    entries.flatMap((entry) =>
-      entry.type === 'pause-open' && 'pauseId' in entry
-        ? [[entry.pauseId, entry] as const]
-        : [],
-    ),
+    entries
+      .filter(isSourceEntry)
+      .map(({ path, hash, text }) => [nodeServerSourceKey(path, hash), text]),
   )
+/** Reads where in its code a stop stands, from its frame. Called by {@link recordedStopsOf}. @param path - The stopped file as the journal names it. @param sourceTexts - The texts beside the stops ({@link sourceTextsOf}). @example frameOf(snapshot, 'src/a.ts', sourceTexts) // => { functionName: 'poll', column: 5, sourceText: 'export …' } */
+function frameOf(
+  { frames: [top] }: ReplayDebugSnapshot,
+  path: string,
+  sourceTexts: ReturnType<typeof sourceTextsOf>,
+): Pick<RecordedStop, 'functionName' | 'column' | 'sourceText'> {
+  if (!top) return { functionName: '', column: 1 }
+  const { name, column, source } = top
+  const sourceText =
+    source &&
+    (source.text || sourceTexts.get(nodeServerSourceKey(path, source.hash)))
+  return {
+    functionName: stripTerminalControls(name),
+    column,
+    ...(sourceText ? { sourceText } : {}),
+  }
+}
 
 /**
  * Reads the stops of a verified history as figures need them, every value masked again and free of terminal controls, as each other surface of a replay reads them.
@@ -63,12 +119,14 @@ export function recordedStopsOf(
   citable: ReadonlyMap<number, CitableEvent>,
 ): RecordedStop[] {
   const openings = openingsOf(entries)
+  const sourceTexts = sourceTextsOf(entries)
   return entries
     .flatMap((entry): RecordedStop[] => {
       const event = citable.get(entry.sequence)
       if (!isStopEntry(entry) || event?.type !== 'stop') return []
       const snapshot = maskSavedDebugSnapshot(entry.debuggerSnapshot)
-      const shownAt = openings.get(entry.pauseId) ?? entry
+      const opening = openings.get(entry.pauseId)
+      const shownAt = opening ?? entry
       return [
         {
           sequence: entry.sequence,
@@ -76,7 +134,8 @@ export function recordedStopsOf(
           elapsedMs: shownAt.elapsedMs,
           path: stripTerminalControls(event.path),
           line: event.line,
-          functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
+          ...frameOf(snapshot, event.path, sourceTexts),
+          ...contextOf(entry.pauseId, opening),
           facts: shownFactsOf(entry.facts),
           snapshot,
           ...(event.unattributed === undefined
