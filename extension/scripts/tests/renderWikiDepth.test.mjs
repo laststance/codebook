@@ -233,48 +233,6 @@ test('a 12-file Wiki with two pages that draw nothing is refused naming these pa
   })
 })
 
-// Value: protects=the learner whose page answers with a figure they operate instead of a diagram; fails_when=a page whose only figure is an Explainer Pattern is refused as bare, or a second figure is asked for; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that the figure reads well
-test('one figure of an Explainer Pattern is enough for a page without a diagram', async () => {
-  await inProject(async (root) => {
-    // Arrange
-    const manifest = await wikiOf(root, {
-      fileCount: 12,
-      pageTexts: [1500, 1500, 1500, 1500],
-      childCount: 3,
-      diagramCounts: [1, 1, 1, 0],
-      extraFiles: {
-        'retry.ts':
-          'export const tries = 3;\nexport const wait = 2;\nexport const last = 1;\n',
-      },
-    })
-    manifest.pages[3].contentHtml +=
-      '<figure data-codebook-explainer="retry"></figure>'
-    manifest.pages[3].explainers = {
-      version: 1,
-      records: [
-        {
-          id: 'retry',
-          kind: 'numbered-callouts',
-          title: 'How often a request is tried',
-          point: 'Three times, with a wait of two.',
-          code: { path: 'retry.ts', line: 1, endLine: 3 },
-          callouts: [
-            { line: 1, has: 'tries = 3', text: 'The number of tries.' },
-            { line: 2, has: 'wait = 2', text: 'The wait.' },
-            { line: 3, has: 'last = 1', text: 'The last one.' },
-          ],
-        },
-      ],
-    }
-
-    // Act
-    const outcome = await outcomeOf(manifest, root)
-
-    // Assert
-    assert.equal(outcome, 'rendered')
-  })
-})
-
 // Value: protects=the chat that has to add figures to many pages and reads one sentence instead of a list of thirty; fails_when=the refusal names more than ten of twelve bare pages, or hides that there are more; why_new=Cycle 0198; seam=none (the real renderer); no_claim=none
 test('the refusal names ten of twelve pages without a figure and says that two more need one', async () => {
   await inProject(async (root) => {

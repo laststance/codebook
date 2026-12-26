@@ -630,6 +630,42 @@ test('a Wiki the depth rule covers is rendered with a newer figure of a known ki
   )
 })
 
+// Value: protects=the learner whose pages answer with figures they operate instead of diagrams; fails_when=a page whose only figure is an Explainer Pattern is refused as bare, or a second figure is asked for; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that the figure reads well
+test('one figure of an Explainer Pattern is enough for each page of a larger Wiki, and a page without any is refused', async (context) => {
+  // Arrange
+  const callouts = {
+    id: 'steps',
+    kind: 'numbered-callouts',
+    title: 'The first steps',
+    point: 'They run in this order.',
+    code: { path: 'src/steps.ts', line: 1, endLine: 3 },
+    callouts: [
+      { line: 1, has: 'step(0)', text: 'The first.' },
+      { line: 2, has: 'step(1)', text: 'The second.' },
+      { line: 3, has: 'step(2)', text: 'The third.' },
+    ],
+  }
+
+  // Act
+  const drawn = await renderedWiki(
+    context,
+    LONG_FILE,
+    deepPages(1_500, () => ({ records: [callouts] })),
+  )
+  const bare = await renderedWiki(
+    context,
+    LONG_FILE,
+    deepPages(1_500, (page) => (page === 2 ? {} : { records: [callouts] })),
+  )
+
+  // Assert
+  assert.ok(typeof drawn !== 'string', String(drawn))
+  assert.match(
+    String(bare),
+    /^1 page has no figure but every page needs at least one: .* on page-2\.html\.$/,
+  )
+})
+
 // Value: protects=the learner who gets a page of a few words where the rule asks for an explanation; fails_when=the spaces a record's texts are padded with count as explanation; why_new=outside review of Cycle 0198 (P2, render-wiki.mjs:503); seam=none (the real renderer)
 test('white space in the texts of a figure does not count as explanation', async (context) => {
   // Arrange: four short texts, each padded to 200 characters.
