@@ -3,6 +3,10 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import {
+  PAGE_NUMBERS_MODEL,
+  PAGE_NUMBERS_SOURCES,
+} from './utils/chatModelRecord'
+import {
   outcomeOf,
   placesOf,
   slotsOf,
@@ -552,6 +556,133 @@ const changed = (
     (copy, [path, value]) => withValueAt(copy, path, value),
     record,
   )
+
+// Value: protects=the reader who sees beside each bar what it stands for, not `it == -1 ? '…' : text(it)`; fails_when=a formula in a text that only braces calculate is published as words; why_new=Cycle 0211 (an ordinary chat wrote it so, and the page showed it); seam=the chat's own record over its cited lines
+test('the text a chat wrote as a formula without braces is refused with the text that works, and that text shows the page numbers', async () => {
+  // Arrange
+  const publish = (record: ExplainerRecord): Promise<string> =>
+    outcomeOf([record], { version: 2, sources: PAGE_NUMBERS_SOURCES })
+
+  // Act
+  const refusal = await publish(PAGE_NUMBERS_MODEL)
+  const corrected = await publish(
+    changed(PAGE_NUMBERS_MODEL, {
+      'show.1.text': "{it == -1 ? '…' : text(it)}",
+      'inputs.1.start': 6,
+    }),
+  )
+
+  // Assert
+  assert.equal(
+    refusal,
+    '1 place in the figures (explainers) must be corrected:\n- “invoice-pages” show[1].text: is a formula, but here it stays the text it is; write it in braces: "{it == -1 ? \'…\' : text(it)}".',
+  )
+  assert.deepEqual(
+    [...corrected.matchAll(/class="xp-amount">([^<]*)</g)].map(
+      ([, words]) => words,
+    ),
+    ['1', '…', '5', '6', '7', '…', '12'],
+  )
+})
+
+// Value: protects=the reader of a sentence, a name or a mark of a small model; fails_when=a formula by its form is published as words in one of the fields a chat can take for a formula, or the refusal does not say how to write it there; why_new=Cycle 0211; seam=an invented model, one field changed at a time
+test('a formula that would be shown as words is refused in every text of a small model, with how to write it there', async () => {
+  // Arrange
+  const texts: [record: ExplainerRecord, place: string, text: string][] = [
+    [BELL_MODEL, 'say', "count == 1 ? 'It rings once.' : 'It rings.'"],
+    [BELL_MODEL, 'show.0.lanes.1.marks.text', 'it'],
+    [BELL_MODEL, 'show.0.lanes.1.marks.text', 'fixed(rings, 1)'],
+    [BELL_MODEL, 'show.0.lanes.1.marks.text', 'presses[row].rings'],
+    [BELL_MODEL, 'show.0.lanes.1.marks.text', '=text(it + wait)'],
+    [BELL_MODEL, 'show.0.lanes.0.label', "wait == 0 ? 'At once' : 'Later'"],
+    [WAITS_MODEL, 'cases.values.0.label', "count > 1 ? 'Often' : 'Once'"],
+    [BELL_MODEL, 'inputs.0.unit', "wait?'a':'b'"],
+    [
+      BELL_MODEL,
+      'simplifies',
+      'Four presses, {len(times) - count} of them unheard.',
+    ],
+    [BELL_MODEL, 'point', 'It rings {count * 2} times.'],
+    [BELL_MODEL, 'lists.note', "wait == 0 ? 'at once' : 'later'"],
+    [calculating('n'), 'tables.rows.rows.0.at', 'n > 2 ? 20 : 0'],
+  ]
+
+  // Act
+  const refusals: string[] = []
+  for (const [record, place, text] of texts)
+    refusals.push(
+      ...refusalsOf(await drawn(changed(record, { [place]: text }))),
+    )
+
+  // Assert
+  assert.deepEqual(refusals, [
+    "“bell-wait” say: is a formula, but here it stays the text it is; write it in braces: \"{count == 1 ? 'It rings once.' : 'It rings.'}\".",
+    '“bell-wait” show[0].lanes[1].marks.text: is a formula, but here it stays the text it is; write it in braces: "{it}".',
+    '“bell-wait” show[0].lanes[1].marks.text: is a formula, but here it stays the text it is; write it in braces: "{fixed(rings, 1)}".',
+    '“bell-wait” show[0].lanes[1].marks.text: is a formula, but here it stays the text it is; write it in braces: "{presses[row].rings}".',
+    '“bell-wait” show[0].lanes[1].marks.text: is a formula, but here it stays the text it is; write it in braces: "{text(it + wait)}".',
+    "“bell-wait” show[0].lanes[0].label: is a formula, but here it stays the text it is; write it in braces: \"{wait == 0 ? 'At once' : 'Later'}\".",
+    "“waits” cases.values[0].label: is a formula, but here it stays the text it is; write it in braces: \"{count > 1 ? 'Often' : 'Once'}\".",
+    '“bell-wait” inputs[0].unit: is a formula, but here it stays the text it is; write plain words, because only the texts of “show”, “say” and “cases” calculate.',
+    '“bell-wait” simplifies: holds the formula {len(times) - count}, but here it stays the text it is; write plain words, because only the texts of “show”, “say” and “cases” calculate.',
+    '“bell-wait” point: holds the formula {count * 2}, but here it stays the text it is; write plain words, because only the texts of “show”, “say” and “cases” calculate.',
+    '“bell-wait” lists.note: is a formula, but here it stays the text it is; write it under “values”, whose formulas are calculated.',
+    '“formula” tables.rows.rows[0].at: is a formula, but here it stays the text it is; begin it with “=”: "=n > 2 ? 20 : 0".',
+  ])
+})
+
+// Value: protects=the chat whose label is a word, a condition or a piece of code that happens to use the model's own names; fails_when=such a text is taken for a forgotten formula and refused; why_new=Cycle 0211; seam=an invented model whose names are ordinary words
+test('an ordinary text with signs or with names of the model is shown as it is written', async () => {
+  // Arrange: “wait”, “count”, “times”, “presses”, “rings” and the words of a row are names a formula could read.
+  const labels = [
+    'wait',
+    'last',
+    'wait + times',
+    'count / 2',
+    'wait >= 200',
+    'times and rings',
+    'not times',
+    'row.rings',
+    'len(times)',
+    'Really? wait : count',
+    'fetchTimes(wait)',
+    'Rings: 1 - 4',
+  ]
+  const marks = ['ring', 'wait', 'last', '= count', 'wait - 100', '+1', '?']
+  const others: Record<string, string> = {
+    point: 'const {count} = presses, or /bells/{count}: a pause lets it ring.',
+    title: 'wait >= 200',
+    simplifies: 'it + wait is the moment of a ring, in {count} at most.',
+    'inputs.0.label': 'wait - 100',
+    'lists.note': 'wait + 100',
+  }
+  const place = 'show.0.lanes.0'
+
+  // Act
+  const outcomes: string[] = []
+  for (const label of labels)
+    outcomes.push(
+      wordsOf(await drawn(changed(BELL_MODEL, { [`${place}.label`]: label }))),
+    )
+  for (const text of marks)
+    outcomes.push(
+      wordsOf(
+        await drawn(changed(BELL_MODEL, { [`${place}.marks.text`]: text })),
+      ),
+    )
+  const withOthers = wordsOf(await drawn(changed(BELL_MODEL, others)))
+
+  // Assert
+  assert.deepEqual(
+    [...labels, ...marks].filter(
+      (text, index) =>
+        !outcomes[index]?.includes('Small model, not real execution') ||
+        !outcomes[index].includes(text),
+    ),
+    [],
+  )
+  assert.match(withOthers, /Small model, not real execution/)
+})
 
 // Value: protects=the reader who meets an input with an end that cannot be reached, a slider that changes nothing, or a figure of another kind than its name; fails_when=a record that breaks a rule of the reference file is drawn, or the refusal does not name its place; why_new=Cycle 0208; seam=invented models, each with one change
 test('a model that breaks a rule of its kind is refused, naming the place', async () => {
