@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test'
 import type { NodeServerRuntime, NodeServerView } from '../runtime'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
+  describeServerAnswers,
   describeServerReplayRow,
   describeServerStepAction,
 } from '../utils/describeNodeServerReplay'
@@ -368,6 +369,62 @@ test(
       ['prepared', 'written', 'headers', 'broken'],
     )
     assert.equal(first?.head?.status, 200)
+  },
+)
+
+// protects=a list whose server ends before its last request: the learner reads which one was never sent and why; fails_when=the row, the status line or the pane says only that it has no response, or the advice is to send it before the stop; no_claim=why the server ended
+test(
+  'a request that was never sent because the server ended says so in the row, the status line and the pane',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, sealAndRead } = await severalRequestsRun(t, {
+      request: { method: 'GET', path: '/language' },
+      additionalRequests: [
+        { method: 'GET', path: '/die' },
+        { method: 'GET', path: '/language' },
+      ],
+      stops: [{ at: 'language' }],
+    })
+    await run.prepare()
+    await run.sendRequest('first')
+    await continueNextPause(run)
+    await untilView(run, (view) => view.state === 'responded')
+
+    // Act
+    await run.sendRequest('second')
+    await untilView(run, (view) => view.state === 'stopped')
+    const { history, summary } = await sealAndRead('closed')
+
+    // Assert
+    const unsent =
+      'Request 3 (GET /language) was not sent: the server exited (signal SIGKILL) first.'
+    assert.ok(summary)
+    assert.deepEqual(
+      summary.captureMissing.map(({ code, text }) => [code, text]),
+      [
+        [
+          'SERVER_HISTORY_NO_RESPONSE_EXITED',
+          'Request 2 (GET /die): No response was recorded: the server exited (signal SIGKILL) before it answered.',
+        ],
+        ['SERVER_HISTORY_NO_RESPONSE_EXITED', unsent],
+      ],
+    )
+    assert.match(
+      describeServerReplayRow(summary),
+      /GET \/language → not sent .*the server exited \(signal SIGKILL\)/,
+    )
+    const { model, requestReasons } = presentServerHistory(history, summary)
+    assert.equal(
+      describeServerAnswers(model),
+      'Request 1: Response 200; request 2: No response recorded; request 3: not sent, the server exited (signal SIGKILL)',
+    )
+    const last = model.events.at(-1)
+    assert.ok(last)
+    assert.equal(
+      viewAt(model, last.sequence, undefined, requestReasons).end,
+      `Recording ended before the server answered. ${unsent}`,
+    )
   },
 )
 

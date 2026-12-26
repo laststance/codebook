@@ -183,6 +183,22 @@ export function attemptStateAt(
 }
 
 /**
+ * Says whether a declared request had its turn: it went out, or it failed with a code of its own before its first byte.
+ * Called where a history of several requests words what became of each ({@link evaluateNodeServerCapture}, {@link describeServerAnswers}, {@link projectServerApplication}).
+ * @param attempts - The history's attempts.
+ * @param requestNumber - The request.
+ * @returns `false` for one that was never opened, or whose last attempt was taken back before its first byte.
+ * @example hadItsTurn(attempts, 2) // => false for a run that ended after its first request
+ */
+export function hadItsTurn(
+  attempts: readonly RecordedAttempt[],
+  requestNumber: number,
+): boolean {
+  const state = attemptStateAt(latestAttemptOf(attempts, requestNumber))
+  return state !== undefined && state !== 'prepared' && state !== 'withdrawn'
+}
+
+/**
  * Lists the requests that were out at a moment: written, and neither answered to the end nor failed.
  * Called by the replay for what the shown request met.
  * @param attempts - The history's attempts.

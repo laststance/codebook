@@ -84,14 +84,15 @@ export function hasSeveralRequests(model: ReplayHeader): boolean {
  * Called by {@link projectServerApplication} and {@link describeServerAnswers}.
  * @param model - The replay model.
  * @param requestNumber - The request.
- * @returns The event that closed the request, or `undefined`.
+ * @returns The event that closed the request, a failed sign-in for every one, or `undefined`.
  * @example terminalOfRequest(model, 2)?.type // => 'response'
  */
 export function terminalOfRequest(
   model: ServerReplayModel,
   requestNumber: number,
 ): ServerReplayModel['terminal'] {
-  if (!hasSeveralRequests(model)) return model.terminal
+  if (!hasSeveralRequests(model) || model.terminal?.type === 'sign-in')
+    return model.terminal
   return model.events.find(
     (
       event,

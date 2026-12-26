@@ -40,6 +40,7 @@ export async function modelOf(
  * @param model - The replay model.
  * @param sequence - The selected event's journal sequence.
  * @param reason - The no-response reason of a history that never answered.
+ * @param requestReasons - That of each request of a history of several.
  * @returns The projected view.
  * @example viewAt(model, sequences.response!).response?.state // => 'Response 201 · application/json'
  */
@@ -47,6 +48,7 @@ export function viewAt(
   model: ServerReplayModel,
   sequence: number,
   reason?: string,
+  requestReasons?: ReadonlyMap<number, string>,
 ) {
   const selected = model.events[model.indexBySequence.get(sequence)!]
   return projectServerApplication(
@@ -56,6 +58,7 @@ export function viewAt(
     {
       generation: 1,
       ...(reason ? { noResponseReason: reason } : {}),
+      ...(requestReasons ? { requestReasons } : {}),
     },
   )
 }

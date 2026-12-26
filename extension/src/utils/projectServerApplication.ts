@@ -23,6 +23,7 @@ import {
 } from './projectNodeTestApplication'
 import {
   attemptStateAt,
+  hadItsTurn,
   latestAttemptOf,
   type RecordedAttempt,
 } from './readRequestAttempts'
@@ -42,6 +43,9 @@ import { stripTerminalControls } from './stripTerminalControls'
 type NodeServerApplicationView = NodeTestApplicationView & {
   profile: ServerReplayModel['header']['profile']
 }
+
+/** Gives the reason a request has no response, worded by the capture evaluator; `undefined` for one that has one, or a history that names none. */
+type ReasonOf = (requestNumber: number) => string | undefined
 
 /** Words the Application pane's first line and name: `Recorded server output`, or for a script or Rust test replay `Recorded script output` and `Recorded Rust test output`. */
 function timeWords(
@@ -217,14 +221,14 @@ function requestDetails(
  * Called by {@link responseRegion}.
  * @param model - The replay model.
  * @param selected - The selected event.
- * @param noResponseReason - The no-response reason of a history that ended with no answer, worded by the capture evaluator.
+ * @param reasonOf - The no-response reason of the request in a history that ended with no answer.
  * @param requestNumber - The request of the moment; 1 in a replay of one.
  * @returns The region.
  */
 function oneResponseRegion(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
-  noResponseReason: string | undefined,
+  reasonOf: ReasonOf,
   requestNumber: number,
 ): NonNullable<NodeServerApplicationView['response']> {
   const terminal = terminalOfRequest(model, requestNumber)
@@ -235,9 +239,13 @@ function oneResponseRegion(
   if (head) return arrivingResponseRegion(head, terminal?.type === 'response')
   const failureCode =
     terminal?.type === 'request-failed' ? terminal.code : undefined
-  // In a history of several requests the reason may be another one's; the Study section lists every one with its request.
-  const reason = hasSeveralRequests(model) ? undefined : noResponseReason
-  return { state: describeMissingResponse(reached, failureCode, reason) }
+  return {
+    state: describeMissingResponse(
+      reached,
+      failureCode,
+      reasonOf(requestNumber),
+    ),
+  }
 }
 
 /** Whether the selected moment is at or after the end of a request; a history with no terminal entry reaches its end at its last event. Called by {@link oneResponseRegion}. */
@@ -319,7 +327,7 @@ function arrivingResponseRegion(
  * Called by {@link momentRegions}.
  * @param model - The replay model.
  * @param selected - The selected event.
- * @param noResponseReason - The no-response reason of a history that ended with no answer.
+ * @param reasonOf - The no-response reason of each request.
  * @param requestNumbers - The requests of the moment.
  * @returns The region.
  * @example responseRegion(model, ambiguousStop, undefined, [1, 2]).state // => 'Request 1: Response 200 · text/event-stream · still open; request 2: No response recorded yet at this moment.'
@@ -327,11 +335,11 @@ function arrivingResponseRegion(
 function responseRegion(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
-  noResponseReason: string | undefined,
+  reasonOf: ReasonOf,
   requestNumbers: readonly number[],
 ): NonNullable<NodeServerApplicationView['response']> {
   const regionOf = (requestNumber: number) =>
-    oneResponseRegion(model, selected, noResponseReason, requestNumber)
+    oneResponseRegion(model, selected, reasonOf, requestNumber)
   return requestNumbers.length === 1
     ? regionOf(requestNumbers[0]!)
     : {
@@ -448,14 +456,14 @@ function rustRunRegion(
  * Projects the two fixed regions of the Application pane for the selected moment: a server replay's request and response regions, or a script or Rust test replay's end region, which takes the place of the response region, with no request region but that of {@link rustRunRegion}.
  * @param model - The replay model.
  * @param selected - The selected event.
- * @param noResponseReason - The no-response reason of a server history that never answered.
+ * @param reasonOf - The no-response reason of each request of a server history.
  * @returns The `request` (a server's, or a Rust run's with Cargo options) and `response` fields of the view.
  * @example momentRegions(scriptModel, end, undefined).response.state // => 'Exited with code 0'
  */
 function momentRegions(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
-  noResponseReason: string | undefined,
+  reasonOf: ReasonOf,
 ): Pick<NodeServerApplicationView, 'request' | 'response'> {
   // A replay with end words (a script's, a Rust test's) is closed by its end, which takes the response region's place.
   const endWords = nodeRunReplayTraits(model).end
@@ -470,8 +478,35 @@ function momentRegions(
   const request = requestRegion(model, selected, requestNumbers)
   return {
     ...(request ? { request } : {}),
-    response: responseRegion(model, selected, noResponseReason, requestNumbers),
+    response: responseRegion(model, selected, reasonOf, requestNumbers),
   }
+}
+
+/**
+ * Words the line below the output at the last moment of a history: that it ended early, and for several requests which of them was never sent and why, since no event of the replay stands for such a one.
+ * Called by {@link projectServerApplication}.
+ * @param model - The replay model.
+ * @param endedEarly - The profile's words for a history that ended with no answer.
+ * @param requestReasons - Why each request has no response.
+ * @param shown - The regions of the moment, whose own reason is not said twice.
+ * @returns The `end` field; nothing when every request was sent and answered.
+ * @example endLine(model, words.endedEarly, new Map([[2, 'Request 2 (GET /) was not sent: the server exited (exit code 1) first.']]), {}).end // => that sentence
+ */
+function endLine(
+  model: ServerReplayModel,
+  endedEarly: string,
+  requestReasons: ReadonlyMap<number, string> | undefined,
+  shown: Pick<NodeServerApplicationView, 'response'>,
+): Pick<NodeServerApplicationView, 'end'> {
+  const unsent = [...(requestReasons ?? [])].flatMap(
+    ([requestNumber, reason]) =>
+      hadItsTurn(model.attempts, requestNumber) ||
+      reason === shown.response?.state
+        ? []
+        : [reason],
+  )
+  const lines = [...(model.endedBeforeAnswer ? [endedEarly] : []), ...unsent]
+  return lines.length === 0 ? {} : { end: lines.join(' ') }
 }
 
 /**
@@ -480,7 +515,7 @@ function momentRegions(
  * @param model - The replay model.
  * @param index - The replay's output read once ({@link indexNodeTestOutput} over the journal's output entries).
  * @param selected - The selected event, absent before one is selected.
- * @param options - `generation` supersedes older updates; `loading` shows the opening state; `leaving` names the surface alone while the selection goes elsewhere; `noResponseReason` is the no-response reason of a history that never answered.
+ * @param options - `generation` supersedes older updates; `loading` shows the opening state; `leaving` names the surface alone while the selection goes elsewhere; `noResponseReason` is the no-response reason of a history that never answered, `requestReasons` that of each request of a history of several.
  * @returns The view.
  * @example projectServerApplication(model, index, model.events[0], { generation: 1 }).request?.claim // => 'Request sent by Codebook'
  */
@@ -493,6 +528,7 @@ export function projectServerApplication(
     loading?: boolean
     leaving?: boolean
     noResponseReason?: string
+    requestReasons?: ReadonlyMap<number, string>
   },
 ): NodeServerApplicationView {
   const { generation, loading = false, leaving = false } = options
@@ -514,7 +550,11 @@ export function projectServerApplication(
     }
   const tail = accumulateNodeTestOutput(index, selected.sequence)
   const last = model.events.at(-1)
-  const regions = momentRegions(model, selected, options.noResponseReason)
+  const regions = momentRegions(model, selected, (requestNumber) =>
+    hasSeveralRequests(model)
+      ? options.requestReasons?.get(requestNumber)
+      : options.noResponseReason,
+  )
   return {
     profile,
     test: '',
@@ -531,10 +571,8 @@ export function projectServerApplication(
     ...leftOutLines(tail),
     ...(tail.hasOutput ? {} : { placeholder: words.nothingYet }),
     // A history that ended with no answer says so at its last event, while the recording is no longer being written.
-    ...(model.status !== 'recording' &&
-    model.endedBeforeAnswer &&
-    last?.sequence === selected.sequence
-      ? { end: words.endedEarly }
+    ...(model.status !== 'recording' && last?.sequence === selected.sequence
+      ? endLine(model, words.endedEarly, options.requestReasons, regions)
       : {}),
   }
 }

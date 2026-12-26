@@ -14,9 +14,10 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
 }[] = [
   {
     code: CODES.noResponseRequestFailed,
-    meaning: 'The request failed, so there is no response to cite.',
+    meaning:
+      'The request failed, or the sign-in before it, so there is no response to cite.',
     action:
-      'Cite the request-failed entry as the end of the story; start a new run to record a response.',
+      'Cite the request-failed entry, or the failed sign-in entry, as the end of the story; start a new run to record a response.',
   },
   {
     code: CODES.noResponseStopped,
@@ -27,18 +28,21 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
   },
   {
     code: CODES.noResponseExited,
-    meaning: 'The server exited before it answered.',
+    meaning:
+      'The server exited before it answered, or before one of several requests was sent.',
     action:
       'Read the exit in the run resource; start a new run once the server stays up.',
   },
   {
     code: CODES.noResponseRunFailed,
-    meaning: 'The run failed before the server answered.',
+    meaning:
+      'The run failed before the server answered, or before one of several requests was sent.',
     action: 'Read the run resource error; start a new run after the fix.',
   },
   {
     code: CODES.requestNotSent,
-    meaning: 'The run ended before one of its declared requests was sent.',
+    meaning:
+      'The run was stopped before one of its declared requests was sent.',
     action:
       'Send every declared request before codebook_stop, or declare fewer in a new run.',
   },

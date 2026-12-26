@@ -35,6 +35,8 @@ export type ServerReplayPresentation = {
   captureReasons: readonly string[]
   /** The reason, in a replay's words, that the history was recorded with no response; absent when it holds none (a recorded answer, or only a partial reason about stops or writing). */
   noResponseReason?: string
+  /** Why each request of a history of several has no response, by its number. */
+  requestReasons?: ReadonlyMap<number, string>
 }
 
 /**
@@ -236,14 +238,17 @@ function toTestShapedHistory(model: ServerReplayModel): NodeTestHistoryIndex {
  * Called once per opened server history by the Study workspace.
  * @param model - The replay model {@link buildServerReplayModel} made.
  * @param captureReasons - Every reason the capture is partial or interrupted, worded.
- * @param noResponseReason - The worded no-response reason among them, when the history has one.
+ * @param answers - The worded no-response reason among them, when the history has one, and that of each request of a history of several.
  * @returns The presentation.
  * @example const replay = adaptServerReplay(model, []); replay.history.entries[0]?.type // => 'result' for the request
  */
 export function adaptServerReplay(
   model: ServerReplayModel,
   captureReasons: readonly string[],
-  noResponseReason?: string,
+  answers: Pick<
+    ServerReplayPresentation,
+    'noResponseReason' | 'requestReasons'
+  > = {},
 ): ServerReplayPresentation {
   const shownModel = sanitizeServerReplayModel(model)
   const shown = toTestShapedHistory(shownModel)
@@ -258,6 +263,6 @@ export function adaptServerReplay(
       nodeRunReplayTraits(model).foldsNodeInspectorLines,
     ),
     captureReasons,
-    ...(noResponseReason ? { noResponseReason } : {}),
+    ...answers,
   }
 }

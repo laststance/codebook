@@ -4,6 +4,10 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { NodeServerRuntime, NodeServerView } from '../runtime'
+import {
+  describeServerAnswers,
+  describeServerReplayRow,
+} from '../utils/describeNodeServerReplay'
 import { presentServerHistory } from '../utils/presentServerHistory'
 
 import { untilView } from './utils/realNodeServerDependencies'
@@ -439,6 +443,54 @@ test(
     assert.equal(
       summary?.signInLine,
       'Sign-in failed at /login (NODE_SERVER_SIGN_IN_FAILED)',
+    )
+  },
+)
+
+// protects=a replay of several requests whose sign-in was refused: the learner reads that this is why none of them was sent; fails_when=the row, the status line or the pane says only that they have no response, or the advice is to send them before the stop; no_claim=why the server refused
+test(
+  'a refused sign-in is named in the row, the status line and the pane of a replay of several requests',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, sealAndRead } = await carriedRun(t, {
+      signIn: SIGN_IN,
+      request: WHO,
+      additionalRequests: [WHO],
+      stops: [{ at: 'who' }],
+    })
+    await run.sendRequest('first', { secret: 'another-password' })
+    await throughStops(run)
+
+    // Act
+    const { history, summary } = await sealAndRead()
+
+    // Assert
+    const unsent =
+      'Request 1 (GET /who) was not sent: the sign-in failed with NODE_SERVER_SIGN_IN_FAILED.'
+    assert.ok(summary)
+    assert.deepEqual(
+      [summary.captureMissing[0]?.code, summary.captureMissing[0]?.text],
+      ['SERVER_HISTORY_NO_RESPONSE_REQUEST_FAILED', unsent],
+    )
+    assert.match(
+      describeServerReplayRow(summary),
+      /GET \/who → not sent · GET \/who → not sent · Sign-in failed at \/login \(NODE_SERVER_SIGN_IN_FAILED\)/,
+    )
+    const { model, noResponseReason, requestReasons } = presentServerHistory(
+      history,
+      summary,
+    )
+    assert.equal(
+      describeServerAnswers(model),
+      'Sign-in failed: NODE_SERVER_SIGN_IN_FAILED, so no request was sent',
+    )
+    const signIn = model.events.find(({ type }) => type === 'sign-in')
+    assert.ok(signIn)
+    assert.equal(
+      viewAt(model, signIn.sequence, noResponseReason, requestReasons).response
+        ?.state,
+      unsent,
     )
   },
 )

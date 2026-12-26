@@ -81,27 +81,40 @@ function serverCaptureReasons(
   ]
 }
 
-/** The codes of the seal reasons that say the history was recorded with no response. */
+/** The codes of the seal reasons that say the history was recorded with no response; the last one is given for one of several requests only. */
 const NO_RESPONSE_REASON_CODES: ReadonlySet<string> = new Set([
   NODE_SERVER_HISTORY_REASON_CODES.noResponseRequestFailed,
   NODE_SERVER_HISTORY_REASON_CODES.noResponseStopped,
   NODE_SERVER_HISTORY_REASON_CODES.noResponseExited,
   NODE_SERVER_HISTORY_REASON_CODES.noResponseRunFailed,
+  NODE_SERVER_HISTORY_REASON_CODES.requestNotSent,
 ])
 
 /**
- * Picks the no-response reason of a sealed history by its code, so a stop or write reason is never worded as why no response came.
+ * Picks the no-response reasons of a sealed history by their code, so a stop or write reason is never worded as why no response came.
  * @param history - The verified history.
- * @returns The reason in the replay's words; `undefined` for an unsealed history or one whose seal holds no no-response reason.
- * @example noResponseReasonOf(history) // => 'No response was recorded: the run was stopped before the server answered.'
+ * @returns The first reason in the replay's words, and for a history of several requests each one by its request; nothing for an unsealed history or one whose seal holds no such reason.
+ * @example noResponseReasonsOf(history).noResponseReason // => 'No response was recorded: the run was stopped before the server answered.'
  */
-function noResponseReasonOf(
+function noResponseReasonsOf(
   history: Pick<HistoryIndexOf<NodeServerHistoryTypes>, 'seal'>,
-): string | undefined {
-  const reason = history.seal?.reasons.find((candidate) =>
-    NO_RESPONSE_REASON_CODES.has(candidate.code),
+): Pick<ServerReplayPresentation, 'noResponseReason' | 'requestReasons'> {
+  const reasons = (history.seal?.reasons ?? []).filter(({ code }) =>
+    NO_RESPONSE_REASON_CODES.has(code),
   )
-  return reason ? wordServerCaptureReason(reason.text) : undefined
+  const [first] = reasons
+  if (!first) return {}
+  const requestReasons = new Map(
+    reasons.flatMap(({ params, text }) =>
+      typeof params.request === 'number'
+        ? [[params.request, wordServerCaptureReason(text)] as const]
+        : [],
+    ),
+  )
+  return {
+    noResponseReason: wordServerCaptureReason(first.text),
+    ...(requestReasons.size > 0 ? { requestReasons } : {}),
+  }
 }
 
 /**
@@ -124,7 +137,7 @@ export function presentServerHistory(
   return adaptServerReplay(
     model,
     serverCaptureReasons(history, summary),
-    noResponseReasonOf(history),
+    noResponseReasonsOf(history),
   )
 }
 

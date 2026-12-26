@@ -7,6 +7,7 @@ import type {
 import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { isResponseStillOpen } from './isResponseStillOpen'
+import { hadItsTurn } from './readRequestAttempts'
 import {
   carriedOf,
   declaredHeadersOf,
@@ -238,11 +239,12 @@ export function describeServerReplayRow(
   summary: NodeServerHistorySummary,
 ): string {
   const answer = describeRowAnswer(summary)
-  // A run that answered after signing in keeps its sign-in line beside the answer.
+  // A run that answered after signing in keeps its sign-in line beside the answer; in a history of several requests no answer ever is the sign-in's.
+  const hasOwnLine =
+    summary.requests !== undefined ||
+    (answer !== '' && !answer.includes(summary.signInLine ?? ''))
   const signedIn =
-    summary.signInLine && answer && !answer.includes(summary.signInLine)
-      ? ` · ${summary.signInLine}`
-      : ''
+    summary.signInLine && hasOwnLine ? ` · ${summary.signInLine}` : ''
   // A history of several requests lists each with its own answer.
   const requests = summary.requests
     ? summary.requests
@@ -437,16 +439,20 @@ export function describeServerAnswer(
  * Words how every request of a server replay was answered, for its status line.
  * Called by {@link projectServerSection}.
  * @param model - The replay model.
- * @returns For one request (and for every other profile) what {@link describeServerAnswer} says; for several, each request with its answer.
+ * @returns For one request (and for every other profile) what {@link describeServerAnswer} says; for several, each request with its answer or that it was not sent, and why when the run ended by itself; after a failed sign-in that alone.
  * @example describeServerAnswers(model) // => 'Request 1: Response 200 · still open; request 2: Response 503'
  */
 export function describeServerAnswers(model: ServerReplayModel): string {
   if (!hasSeveralRequests(model))
     return describeServerAnswer(model.terminal, model.header.profile)
+  if (model.terminal?.type === 'sign-in')
+    return `${describeServerAnswer(model.terminal)}, so no request was sent`
   return listByRequest(
     declaredRequestsOf(model).map((_request, index) => index + 1),
     (requestNumber) =>
-      describeServerAnswer(terminalOfRequest(model, requestNumber)),
+      hadItsTurn(model.attempts, requestNumber)
+        ? describeServerAnswer(terminalOfRequest(model, requestNumber))
+        : `not sent${model.earlyEnd ? `, ${model.earlyEnd}` : ''}`,
   )
 }
 

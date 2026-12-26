@@ -101,6 +101,9 @@ export function projectServerReplayViews(input: ServerReplayViewsInput): {
         ...(model.endedBeforeAnswer && replay.noResponseReason
           ? { noResponseReason: replay.noResponseReason }
           : {}),
+        ...(replay.requestReasons
+          ? { requestReasons: replay.requestReasons }
+          : {}),
       }),
     }
   }

@@ -31,6 +31,7 @@ import type {
 } from '../swiftTestHistorySchemas'
 
 import { describeLibraryCorrespondence } from './describeLibraryCorrespondence'
+import { describeEarlyEnd } from './evaluateNodeServerCapture'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import { maskSavedServerHeader } from './maskSavedServerHeader'
@@ -221,6 +222,8 @@ export type ServerReplayModel = {
   endedAtMs: number
   /** Whether the journal ended with neither a response nor a request failure; in a history of several requests, whether one that was sent has neither. */
   endedBeforeAnswer: boolean
+  /** Why a server run ended by itself, in words (`the server exited (exit code 1)`); absent for one that was stopped, and for every other profile. */
+  earlyEnd?: string
   /** The declared stops hit more than once, by declared index. */
   repeatedStops: ReadonlySet<number>
   verdicts: ServerReplayVerdicts
@@ -294,6 +297,7 @@ export function buildServerReplayModel(
     endedBeforeAnswer: isServerHistory(history)
       ? lacksAnAnswer(history, attempts, terminal !== undefined)
       : terminal === undefined,
+    ...(isServerHistory(history) ? earlyEndOf(history) : {}),
     repeatedStops: repeatedStopIndexes(events),
     verdicts,
     ...(isScriptHistory(history) ? libraryLineOf(history) : {}),
@@ -323,6 +327,12 @@ function lacksAnAnswer(
         attempt.outcomeAt === undefined,
     )
   )
+}
+
+/** The model's `earlyEnd` field for a server history, empty for a run that was stopped. */
+function earlyEndOf(history: ServerHistoryShape): { earlyEnd?: string } {
+  const earlyEnd = describeEarlyEnd(history.entries)?.words
+  return earlyEnd === undefined ? {} : { earlyEnd }
 }
 
 /** The model's `libraryLine` field for a script history, empty when the history declares no library or recorded no preparation. */

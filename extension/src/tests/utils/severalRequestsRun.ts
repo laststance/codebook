@@ -48,7 +48,7 @@ type FixtureStop = { at: keyof typeof STOP_VALUES; afterRequest?: number }
  * Starts the several-requests fixture server in a new folder as a real node-server run that records its history, the way the service does; the server and its folder are ended after the test, also when it fails.
  * @param t - The test.
  * @param options - The declared requests and variables, and the stops by their mark.
- * @returns The run (not prepared yet), the folders of the server and of its saved history, the events it journaled, and `sealAndRead`, which stops the run and gives the saved history with its summary.
+ * @returns The run (not prepared yet), the folders of the server and of its saved history, the events it journaled, and `sealAndRead`, which stops the run (or tells that the server was killed) and gives the saved history with its summary.
  * @example const { run } = await severalRequestsRun(t, { request: { method: 'GET', path: '/language' }, stops: [{ at: 'language' }] })
  */
 export async function severalRequestsRun(
@@ -156,12 +156,14 @@ export async function severalRequestsRun(
     await run.stop().catch(() => undefined)
     await removeTestFolder(workspace)
   })
-  const sealAndRead = async () => {
+  const sealAndRead = async (reason: 'stopped' | 'closed' = 'stopped') => {
     await run.stop()
     sink.flush()
     await writer.seal({
       elapsedMs: run.elapsedSinceLaunchMs(),
-      reason: 'stopped',
+      reason,
+      // The fixture's only way to end by itself: it is killed from outside.
+      ...(reason === 'closed' ? { exitCode: null, signal: 'SIGKILL' } : {}),
     })
     // Read as a reloaded window does: by a new store over the same folder.
     const reopened = await openServerRepository(t, { learningDirectory })
