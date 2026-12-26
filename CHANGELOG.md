@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.2.198.0] - 2026-12-27 (development candidate)
+
+Cycle 0200 ([Issue #505](https://github.com/laststance/codebook/issues/505)), a feature cycle. **A Wiki answers with fewer words, a small model lets you change a number and see what follows, a replay explains with the states, guesses and counts it recorded, and one server run can sign in, write and read. MCP API is `1.71`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Small models in the LLM Wiki.** Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism: change an input and read the result. Each says that it is not real execution, names the source it is built from and accepts only the inputs it names. It runs no code of your project.
+- **Five more figures from the recording.** State Machine Replay, Place Your Bets, Scenario Switch, 動作イメージ and Flow Dots draw what the run recorded, each value with its moment. Trace Table, 運搬型 and these five now also stand in the replay of a page.
+- **Several requests in one server run.** Up to eight requests with headers, for example sign-in, create and read. A later one can take along the cookies or a token of an earlier answer. When one of them may change data, the editor asks once, for the whole list, before the first is sent. A carried value of 8 characters or more is masked from the answer that gives it on, and so is the password of an account that the run registers.
+- **A chat opens the replay of a page's run in one call.** If you are in another program, it opens by itself when you come back; Codebook does not take the focus.
+- **A field that finds a heading** in a Wiki's sidebar; Enter opens the first hit.
+
+### Changed
+
+- **The question box of a Wiki answers from whole files.** The model can ask for the code it misses before it answers, workflows, settings and build files are read too, and an answer covers every part of the question, the normal way first. The value of a secret in a YAML file stays hidden however the file writes it, and a YAML template that cannot be read goes without its values. One line under it opens the sources and what was not read. In a narrow window the field stays in view while you read.
+- **A Wiki is planned by the questions its pages answer.** Headings state facts, a fact that several pages need stands in one place, and the publisher asks for a second look at source files that no page explains, and at the repository's automation.
+- **An update of a Wiki is asked only for what it writes itself.** Moved line numbers, older headings, unchanged files and older pages without a figure do not stop it.
+- **A replay that asks for a guess** opens before every stop that can show the answer.
+- **A chat learns at once that AI chat is not set up,** also in a project you have just trusted.
+- **MCP API `1.71` changes two answers:** `codebook_playback` `open` answers once the replay is on the screen, and the library resource lists eight recordings a page with new fields.
+- **Bundled skill `1.1.15`.**
+
+### Fixed
+
+- **A figure marks a value as changed only when the recording proves it.** Two functions of one name in one file are no longer compared, a `Map` or `Set` shows its entries, and a change inside an object that reads the same is marked.
+- **A figure names the variable it shows.** When an inner variable hides an outer one, Codebook asks which one is meant. A computed property shows the value it gave, or **Not recorded at this moment**.
+- **A citation in the question box** is a link also when the model closes it with one bracket or puts each place in brackets of its own.
+- **Every saved replay comes back where you left it** after a restart, also when you watched other recordings in between.
+- **A page's replay opened over a test's replay** no longer says that its layout is wrong while every pane stands right. In Cursor its source stands beside the application, not in front of it.
+- **A pane that does not stand where Codebook put it** is named in the Learning summary, with the button or command that puts it right.
+- **A Wiki page with a figure** no longer lets you move the whole window out of view; a published Wiki gets this with its next update.
+- **A sequence diagram** shows the whole loop of its last participant.
+
 ## [0.2.197.0] - 2026-12-26 (development candidate)
 
 Cycle 0199 ([Issue #503](https://github.com/laststance/codebook/issues/503)), a feature cycle. **A live run goes on where it used to end, reaches the server code of a Vite app, types like a person, and runs Rust code anywhere in a repository. MCP API is `1.69` (additive). Every earlier saved study, history and Wiki stays readable.**
