@@ -7,12 +7,11 @@ import { test, type TestContext } from 'node:test'
 
 import { z } from 'zod'
 
-import { LearningLibrary } from '../learningLibrary'
 import { RecordingStore } from '../recordingStore'
 import { readLibraryPage } from '../utils/readLibraryPage'
 
-import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { saveStudyOfRun } from './utils/saveStudyOfRun'
 
 const WORKSPACE_KEY = 'a'.repeat(64)
 const INSTANCE = '11111111-1111-4111-8111-111111111111'
@@ -35,41 +34,18 @@ const pageSchema = z.object({
   otherReplays: z.string(),
 })
 
-/**
- * Saves one study into a library folder.
- * @param directory - The folder.
- * @param savedAt - When it was saved.
- * @param nodeTitle - The title of its article, which names it.
- * @returns Its id.
- * @example await saveStudyAt(directory, '2026-12-26T01:00:00.000Z') // => '0f…_7c…'
- */
-async function saveStudyAt(
-  directory: string,
+/** Saves one study of a run of its own into a library. @example await saveStudyAt(store, '2026-12-26T01:00:00.000Z') // => '0f…_7c…' */
+function saveStudyAt(
+  store: RecordingStore,
   savedAt: string,
   nodeTitle = 'Theme',
 ): Promise<string> {
-  const instanceId = randomUUID(),
-    runId = randomUUID(),
-    studyId = `${instanceId}_${runId}`,
-    study = createConfiguredStudy('const nextTheme = "dark";\n')
-  assert.ok(study.descriptor)
-  await new LearningLibrary(directory, WORKSPACE_KEY).saveStudy({
-    ...study,
-    descriptor: { ...study.descriptor, nodeTitle },
-    workspaceKey: WORKSPACE_KEY,
-    id: studyId,
-    instanceId,
-    runId,
+  return saveStudyOfRun(store, {
+    instanceId: randomUUID(),
+    runId: randomUUID(),
     savedAt,
-    terminal: false,
-    finalOutcome: 'pending-teardown',
-    observations: study.observations.map((observation) => ({
-      ...observation,
-      interpretations: [],
-      snapshotUri: `codebook://${instanceId}/runs/${runId}/snapshots/${encodeURIComponent(observation.id)}`,
-    })),
+    nodeTitle,
   })
-  return studyId
 }
 
 /**
@@ -87,20 +63,17 @@ async function savedStudies(
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-library-page-'))
   context.after(() => removeTestFolder(directory))
+  const store = new RecordingStore(directory, WORKSPACE_KEY)
   const studyIds: string[] = []
   for (let index = 0; index < count; index++)
     studyIds.push(
       await saveStudyAt(
-        directory,
+        store,
         `2026-12-26T01:${String(index).padStart(2, '0')}:00.000Z`,
         nodeTitle,
       ),
     )
-  return {
-    directory,
-    studyIds,
-    store: new RecordingStore(directory, WORKSPACE_KEY),
-  }
+  return { directory, studyIds, store }
 }
 
 /** Reads one page as a chat gets it: the first, or the one a page's `nextUri` names. @example (await pageOf(store)).total // => 12 */
@@ -144,7 +117,7 @@ test('the library answers with the eight newest recordings, each named by its ti
   )
   assert.equal(
     page.open,
-    'codebook_playback with this instanceId, the studyId of an entry and action open opens its replay.',
+    'codebook_playback with this instanceId, the studyId of an entry and action open opens its replay. An entry with recordingStatus none has none, and a run that has not ended is refused.',
   )
 })
 
@@ -171,7 +144,7 @@ test('the older page goes on after the last recording shown, also when one was s
   // Arrange
   const { store, directory, studyIds } = await savedStudies(context, 12)
   const { nextUri } = await pageOf(store)
-  await saveStudyAt(directory, '2026-12-26T02:00:00.000Z')
+  await saveStudyAt(store, '2026-12-26T02:00:00.000Z')
   // The last recording the first page showed, which the address names, and one before it.
   const deleted = [studyIds[4]!, studyIds[9]!]
   for (const name of await readdir(directory))
@@ -194,10 +167,10 @@ test('the older page goes on after the last recording shown, also when one was s
 // protects=two pages order the recordings of one moment differently, so one is shown twice and another never.
 test('recordings saved at one moment stand on one page each', async (context) => {
   // Arrange
-  const { store, directory } = await savedStudies(context, 0)
+  const { store } = await savedStudies(context, 0)
   const studyIds: string[] = []
   for (let index = 0; index < 10; index++)
-    studyIds.push(await saveStudyAt(directory, '2026-12-26T01:00:00.000Z'))
+    studyIds.push(await saveStudyAt(store, '2026-12-26T01:00:00.000Z'))
 
   // Act
   const first = await pageOf(store)

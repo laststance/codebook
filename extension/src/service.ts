@@ -1606,6 +1606,7 @@ export class StudyService {
     | 'replayControlAccepted'
     | 'markAgentRecordingOpen'
     | 'publishLearningSave'
+    | 'shownReplayStudyId'
   >
   repository?: RepositoryBookStore
   /** The saved-session store that answers `savedSession` in {@link StudyService.status}; set by the extension at start. */
@@ -2758,14 +2759,7 @@ export class StudyService {
    * @example service.playback({instanceId,studyId,action:'pause',expectedRevision:2})
    */
   playback(request: PlaybackRequest) {
-    this.assertMutable(request.instanceId)
     const input = this.playbackCommandOf(request)
-    const replayProfile = this.nonBrowserReplayProfile(input.studyId)
-    if (replayProfile)
-      throw new StudyError(
-        'PLAYBACK_PROFILE_UNSUPPORTED',
-        `codebook_playback cannot control study ${input.studyId}: it is a ${replayProfile} replay. ${OPEN_SAVED_REPLAY_HELP}`,
-      )
     this.presentationController?.assertPresentationIdle()
     if (!this.playbackController)
       throw new StudyError(
@@ -2797,18 +2791,22 @@ export class StudyService {
   }
 
   /**
-   * Completes an open that leaves to Codebook what a chat had to look up in the saved library and the playback state: the study of the run it names and the revision of this moment. Called by {@link playback} for every control.
+   * Admits a control and completes an open, which leaves to Codebook what a chat had to look up in the saved library and the playback state: the study it names ({@link replayToOpen}) and the revision of this moment. Called by {@link playback} for every control.
    * An open needs no revision of its own: it changes no position the agent decided on, and an agent that reads the revision right before its open has the same one.
    * @param request - The control as the agent sent it.
    * @returns The command of the playback controller; every control but an open is returned as sent.
-   * @throws What {@link replayStudyOfRun} refuses.
+   * @throws What {@link replayToOpen} refuses; for another control the refusal of {@link assertBrowserReplay}.
    * @example this.playbackCommandOf({instanceId,runId,action:'open'}) // => { action: 'open', studyId: `${instanceId}_${runId}`, expectedRevision: 4 }
    */
   private playbackCommandOf(request: PlaybackRequest): PlaybackCommand {
-    if (request.action !== 'open') return request
+    if (request.action !== 'open') {
+      this.assertMutable(request.instanceId)
+      this.assertBrowserReplay(request.studyId)
+      return request
+    }
     return {
       action: 'open',
-      studyId: request.studyId ?? this.replayStudyOfRun(request.runId),
+      studyId: this.replayToOpen(request).studyId,
       expectedRevision:
         request.expectedRevision ??
         this.playbackController?.state().revision ??
@@ -2817,34 +2815,61 @@ export class StudyService {
   }
 
   /**
-   * Finds the study an ended run of this window saved; called by {@link playbackCommandOf}.
-   * @param runId - The run an open names; the schema lets none through without a run or a study.
-   * @returns The study id.
-   * @throws `NOT_FOUND` for a run this window does not know, naming the library; `BUSY` for a browser run that has not ended.
-   * @example this.replayStudyOfRun(runId) // => '0f…_7c…'
+   * Finds the replay an open names, by its run or by its study, and refuses one that cannot open now, before anything on the screen is touched; called by {@link playback} and, before its waits, by {@link openReplayForChat}.
+   * Both names meet the same rules: the library a chat reads names a run of this window by its study.
+   * @param request - The open; the schema lets none through without a run or a study.
+   * @returns The study id, and the run when this window knows it.
+   * @throws `NOT_FOUND` for a run this window does not know, naming the library; `PLAYBACK_PROFILE_UNSUPPORTED` for a replay without a browser recording, whether its run ended or not; `BUSY` for a browser run that has not ended.
+   * @example service.replayToOpen({instanceId,runId,action:'open'}).studyId // => '0f…_7c…'
    */
-  private replayStudyOfRun(runId = ''): string {
-    const record = this.records.get(runId)
-    if (!record)
+  replayToOpen({
+    instanceId,
+    studyId,
+    runId,
+  }: Extract<PlaybackRequest, { action: 'open' }>): {
+    studyId: string
+    record?: StudyRecord
+  } {
+    this.assertMutable(instanceId)
+    const named = studyId ?? `${this.instanceId}_${runId}`
+    const record = this.runOfStudy(named)
+    if (studyId === undefined && !record)
       throw new StudyError(
         'NOT_FOUND',
         'No run with that identity exists in this instance.',
         undefined,
         `Read codebook://${this.instanceId}/library: it lists the saved browser recordings of this workspace, also those of earlier windows, the newest first. Send the studyId of one. The replay of a run without a page is opened by the learner: name ${SAVED_REPLAY_ROUTE}.`,
       )
-    // A run of another kind is refused for its kind, whether it ended or not.
-    if (record.profile === REPOSITORY_BROWSER_PROFILE && !record.stopped)
+    this.assertBrowserReplay(named)
+    if (record && !record.stopped)
       throw new StudyError(
         'BUSY',
         'This run has not ended, so its replay is not saved yet.',
         undefined,
         'End it with codebook_stop, then send the open again.',
       )
-    return `${this.instanceId}_${runId}`
+    return { studyId: named, record }
+  }
+
+  /** Finds the run of this window that a study id names; none for a study of an earlier window. @example this.runOfStudy(`${service.instanceId}_${record.id}`) // => record */
+  private runOfStudy(studyId: string): StudyRecord | undefined {
+    return [...this.records.values()].find(
+      (record) => `${this.instanceId}_${record.id}` === studyId,
+    )
+  }
+
+  /** Refuses a control of a replay without a browser recording, which the learner opens; called by {@link playbackCommandOf} and {@link replayToOpen} before they check anything else of it. @throws `PLAYBACK_PROFILE_UNSUPPORTED`, naming its kind. @example this.assertBrowserReplay(studyId) */
+  private assertBrowserReplay(studyId: string): void {
+    const profile = this.nonBrowserReplayProfile(studyId)
+    if (profile)
+      throw new StudyError(
+        'PLAYBACK_PROFILE_UNSUPPORTED',
+        `codebook_playback cannot control study ${studyId}: it is a ${profile} replay. ${OPEN_SAVED_REPLAY_HELP}`,
+      )
   }
 
   /**
-   * Finds the kind of a replay that is no browser recording: a run of this window, or a history one of the stores listed or holds; read by {@link playback} before any other check.
+   * Finds the kind of a replay that is no browser recording: a run of this window, or a history one of the stores listed or holds; read by {@link assertBrowserReplay}.
    * @param studyId - The study id an agent sent.
    * @returns The replay's profile; `undefined` for a browser recording and for an id nothing here knows.
    * @example this.nonBrowserReplayProfile(`${service.instanceId}_${record.id}`) // => 'bash-script'
@@ -2852,9 +2877,7 @@ export class StudyService {
   private nonBrowserReplayProfile(
     studyId: string,
   ): NodeHistoryProfile | undefined {
-    const run = [...this.records.values()].find(
-      (record) => `${this.instanceId}_${record.id}` === studyId,
-    )
+    const run = this.runOfStudy(studyId)
     if (run) return isNodeHistoryProfile(run.profile) ? run.profile : undefined
     return NODE_HISTORY_PROFILES.find((profile) => {
       const store =

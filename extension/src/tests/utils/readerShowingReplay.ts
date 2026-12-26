@@ -50,6 +50,7 @@ export function readerShowingReplay(
     replayControlAccepted: unused,
     markAgentRecordingOpen: unused,
     publishLearningSave: () => undefined,
+    shownReplayStudyId: unused,
   }
   return { waysMade }
 }

@@ -14,6 +14,7 @@ import {
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
+  RECORDING_WINDOW_FOCUS_WAIT_MS,
   REPLAY_VIEWPORT_RECEIPT_LIMIT,
   REPLAY_YIELDED_TO_LIVE_RUN_MESSAGE,
   REPOSITORY_BROWSER_PROFILE,
@@ -261,6 +262,8 @@ export class ReplayOpening {
 
   /** Whether the recording load that runs, or ran last, was asked for by an agent or by the Wiki ({@link loadPlayback}); {@link loadKeepsClosedSourceClosed} tells it to the source render, which keeps refusing to place a source the learner closed during such a load. */
   private backgroundLoad = false
+  /** The cancellation of the latest load a chat's open started; {@link windowWaitMs} knows that load by it. */
+  private chatLoadSignal?: AbortSignal
 
   /** Who asked for the open that started the latest recording load: a load that a hidden Application pane cancelled and the next reveal restarts ({@link loadPlayback}'s `restartsHiddenLoad`) keeps it, because the agent's or the Wiki's mark was taken by the first load; an explicit new open replaces it. */
   private originatingLoad?: LoadOrigin
@@ -1985,6 +1988,19 @@ export class ReplayOpening {
   }
 
   /**
+   * Tells how long an entry waits for the learner to come to its window; asked by {@link StudyWorkspace.waitForRecordingWindow}.
+   * A chat that works for minutes opens its replay while the learner reads elsewhere. Its load failed after the ten seconds of the learner's own open and did not come when they returned; now it stays a load that waits, as one whose pane is covered does, until they are back or something newer cancels it.
+   * @param signal - The entry's cancellation, which tells the load of a chat's open from every other entry.
+   * @returns No limit for the load of a chat's open; {@link RECORDING_WINDOW_FOCUS_WAIT_MS} for every other entry, whose learner is told to click in the window.
+   * @example this.replayOpening.windowWaitMs(signal) // => Infinity while a chat's open loads
+   */
+  windowWaitMs(signal: AbortSignal | undefined): number {
+    return signal !== undefined && signal === this.chatLoadSignal
+      ? Infinity
+      : RECORDING_WINDOW_FOCUS_WAIT_MS
+  }
+
+  /**
    * Tells who asked for the open that this load serves, and keeps the answer for the loads that restart it; asked once by {@link loadPlayback} before it arranges the reader.
    * A new open leaves its mark (the Wiki's intent, an agent's mark); the first load takes it. A restart after a visibility change finds no mark, so it takes the origin of the load it restarts instead of falling back to the learner's own.
    * @param studyId - The study whose recording loads.
@@ -2015,6 +2031,16 @@ export class ReplayOpening {
     return opened
   }
 
+  /** Notes for the load that begins what its origin decides: an agent's or the Wiki's load of a recording whose source the learner closed may not place that source again ({@link loadKeepsClosedSourceClosed}), the learner's own may; and a chat's waits for the learner without a limit ({@link windowWaitMs}). Called by {@link loadPlayback}. @example this.noteLoad('study', true, signal) */
+  private noteLoad(
+    origin: LoadOrigin['origin'],
+    forAgent: boolean,
+    signal: AbortSignal,
+  ): void {
+    this.backgroundLoad = forAgent || origin === 'repository'
+    if (forAgent) this.chatLoadSignal = signal
+  }
+
   /**
    * Loads immutable film/context before arranging its reader, restoring only the separately saved paused position.
    * The open that asked for the load (the learner's, the Wiki's or an agent's) is known from the marks it left; the first load takes them, so a load that a hidden Application pane cancelled before any moment committed and the next reveal restarts keeps that origin ({@link originatingLoad}) until an explicit new open replaces it.
@@ -2031,8 +2057,7 @@ export class ReplayOpening {
     // Capture the actual existing holder before I/O or composition changes; later learner choices are preserved by native reveal options too.
     const preserveRecordingKeyboard = this.bottomPaneHoldsKeyboard()
     const { origin, forAgent } = this.originOfLoad(studyId, restartsHiddenLoad)
-    // An agent's or the Wiki's load of a recording whose source the learner closed may not place that source again; the learner's own load may.
-    this.backgroundLoad = forAgent || origin === 'repository'
+    this.noteLoad(origin, forAgent, signal)
     // An agent's open reaches this loader without openRecording; the same study on its way to the Trash is refused here too.
     this.host.assertStudyNotMoving(studyId)
     this.host.replayLoadAwaitingReady = true

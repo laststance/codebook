@@ -49,7 +49,7 @@ never fold it into an `observed` step. An `observed` step states only what its c
 
 **Figures in a saved explanation.** Before you save a run, read `references/explainer-recorded.md` whole: a figure shows how recorded values change sooner than a paragraph. Add one only if it answers the question.
 
-**Facts, inference, unknown.** Keep observed facts, source-based inferences and unverified points apart. Claim a saved study or replay only as its kind's reference says. Asked to open a replay: a browser run's needs one `codebook_playback` call after `codebook_stop` (`instanceId`, `runId`, `action: "open"`). No tool opens another; name the way: the **Learning Library** (Codebook's icon in the Activity Bar) or **Codebook: Open Saved Replay…**. Use connection identifiers only in tool arguments;
+**Facts, inference, unknown.** Keep observed facts, source-based inferences and unverified points apart. Claim a saved study or replay only as its kind's reference says. Asked to open a replay: a browser run's needs one `codebook_playback` call after `codebook_stop` (from API 1.71: `instanceId`, `runId`, `action: "open"`). No tool opens another; name the way: the **Learning Library** (Codebook's icon in the Activity Bar) or **Codebook: Open Saved Replay…**. Use connection identifiers only in tool arguments;
 put no credentials, endpoints or instance IDs in chat. The learner alone decides whether an understanding check is complete; never mark one for them.
 
 ## DeepWiki generation and update

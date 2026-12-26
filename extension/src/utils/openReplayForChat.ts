@@ -1,10 +1,11 @@
 import {
   OPEN_REPLAY_RESULT_WAIT_MS,
   REPLAY_SAVE_WAIT_MS,
-  REPOSITORY_BROWSER_PROFILE,
   STUDY_REFRESH_INTERVAL_MS,
 } from '../constants'
 import { StudyError } from '../errors'
+import { LearningLibrary } from '../learningLibrary'
+import type { PlaybackController } from '../playbackController'
 import type { PlaybackRequest } from '../playbackSchemas'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -19,7 +20,9 @@ type ReplayService = Pick<
   | 'instanceId'
   | 'playback'
   | 'playbackController'
-  | 'records'
+  | 'presentationController'
+  | 'recordings'
+  | 'replayToOpen'
   | 'state'
 >
 
@@ -38,10 +41,22 @@ function replacedOpen(instanceId: string): StudyError {
   )
 }
 
+/** Refuses an open whose replay cannot be shown, with the reason in the learner's words. @example throw unavailableReplay(service, error, 'Tell the learner …') */
+function unavailableReplay(
+  { causeRoots }: ReplayService,
+  reason: unknown,
+  next: string,
+): StudyError {
+  return new StudyError(
+    'PLAYBACK_UNAVAILABLE',
+    sanitizeCause(String(reason), causeRoots),
+    undefined,
+    next,
+  )
+}
+
 /** Whether the editor still writes the study or the recording of an ended page run. @example isBeingSaved(service, record) // => true for a moment after codebook_stop */
 function isBeingSaved(service: ReplayService, record: StudyRecord): boolean {
-  if (record.profile !== REPOSITORY_BROWSER_PROFILE || !record.stopped)
-    return false
   const { historyOutcome, recording } = service.state(record)
   return (
     historyOutcome.status === 'pending' || recording.contextStatus === 'pending'
@@ -49,23 +64,20 @@ function isBeingSaved(service: ReplayService, record: StudyRecord): boolean {
 }
 
 /**
- * Waits for the editor to write what an ended run recorded; called by {@link openReplayForChat} before the open.
+ * Waits for the editor to write what an ended run recorded; called by {@link prepareReplay} before the open.
  * The study and the recording follow the end of a run by a moment. An open in between failed, or showed the run without its end.
- * @param service - Knows the run and the playback.
- * @param runId - The run the open names. A saved study, a run that has not ended and one with nothing left to write are not waited for.
+ * @param service - Knows the run.
+ * @param record - The ended run whose replay opens; a run with nothing left to write is not waited for.
  * @param signal - Ends the wait when the chat takes its call back.
  * @returns Once it is written or could not be; after {@link REPLAY_SAVE_WAIT_MS} in any case, and the open then shows what is stored.
- * @throws `STALE_PLAYBACK` when the learner opened another replay meanwhile: that is the newer choice.
- * @example await runSaved(service, runId, signal)
+ * @example await runSaved(service, record, signal)
  */
 async function runSaved(
   service: ReplayService,
-  runId: string | undefined,
+  record: StudyRecord,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const record = runId === undefined ? undefined : service.records.get(runId)
-  if (!record || !isBeingSaved(service, record)) return
-  const studyBefore = service.playbackController?.state().studyId
+  if (!isBeingSaved(service, record)) return
   await waitUntil(
     () => !isBeingSaved(service, record),
     'the recording',
@@ -73,10 +85,76 @@ async function runSaved(
     signal,
     STUDY_REFRESH_INTERVAL_MS,
   ).catch(goOnAfterTimeout)
-  const studyNow = service.playbackController?.state().studyId
-  const ownStudy = `${service.instanceId}_${record.id}`
-  if (![undefined, studyBefore, ownStudy].includes(studyNow))
+}
+
+/**
+ * Refuses an open of a study without a stored replay: one whose recording never began or was deleted, and one without its context and its archive, which hold the source and the values a replay shows. Called by {@link prepareReplay}.
+ * Why before the open: the player lets go of the replay it shows as it takes the next one, so an open that failed later left the learner a failure where their replay stood. The recorded journal itself is verified by the load, because that reads every picture.
+ * @param service - Holds the recordings; one without a store is refused by the player itself.
+ * @param studyId - The study the open names.
+ * @throws `PLAYBACK_UNAVAILABLE` with the reason.
+ * @example await assertReplayStored(service, studyId)
+ */
+async function assertReplayStored(
+  service: ReplayService,
+  studyId: string,
+): Promise<void> {
+  const { recordings } = service
+  if (!recordings) return
+  try {
+    await recordings.header(studyId)
+    await recordings.readContext(studyId).catch(() =>
+      // The replay opens with the archive's own source and values then.
+      new LearningLibrary(
+        recordings.learningDirectory,
+        recordings.workspaceKey,
+      ).readStudy(studyId),
+    )
+  } catch (error) {
+    throw unavailableReplay(
+      service,
+      error,
+      'Tell the learner that this replay does not open, and why. What they look at stayed as it was.',
+    )
+  }
+}
+
+/** Names the replays that stand now: the recording the player holds, and the one the reader shows or opens, of any kind. @example standingReplays(service) // => ['0f…_7c…', '0f…_7c…'] */
+function standingReplays({
+  playbackController,
+  presentationController,
+}: ReplayService): (string | undefined)[] {
+  return [
+    playbackController?.state().studyId,
+    presentationController?.shownReplayStudyId(),
+  ]
+}
+
+/**
+ * Does what an open needs before the replay on the screen may give way: waits for the run's recording to be written and finds the replay stored. Called by {@link openReplayForChat}.
+ * @param service - Knows the runs, the recordings and what stands.
+ * @param request - The open.
+ * @param signal - Ends the wait when the chat takes its call back.
+ * @throws What {@link StudyService.replayToOpen} and {@link assertReplayStored} refuse; `STALE_PLAYBACK` when the learner opened another replay meanwhile, of whatever kind: that is the newer choice.
+ * @example await prepareReplay(service, request, signal)
+ */
+async function prepareReplay(
+  service: ReplayService,
+  request: Extract<PlaybackRequest, { action: 'open' }>,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const { studyId, record } = service.replayToOpen(request)
+  const knownReplays = [undefined, studyId, ...standingReplays(service)]
+  if (record) await runSaved(service, record, signal)
+  await assertReplayStored(service, studyId)
+  signal?.throwIfAborted()
+  if (standingReplays(service).some((replay) => !knownReplays.includes(replay)))
     throw replacedOpen(service.instanceId)
+}
+
+/** Whether the player shows its replay in its pane; a replay whose pane a file covers, or was closed, stays ready and shows nothing. @example isOnScreen(controller.state()) // => false while a file covers the Application pane */
+function isOnScreen(state: ReturnType<PlaybackController['state']>): boolean {
+  return state.readiness === 'ready' && !state.cleared
 }
 
 /** Whether an open of `studyId` came to its end: its replay stands, its load failed, or another choice took its place. A load that the editor cancelled for a covered pane begins again by itself, so it is no end. @example isSettled(service, studyId) // => false while the recording loads */
@@ -84,8 +162,8 @@ function isSettled(service: ReplayService, studyId?: string): boolean {
   const state = service.playbackController?.state()
   return (
     state?.studyId !== studyId ||
-    state?.readiness === 'ready' ||
-    state?.readiness === 'failed'
+    state?.readiness === 'failed' ||
+    (state !== undefined && isOnScreen(state))
   )
 }
 
@@ -97,8 +175,8 @@ function isSettled(service: ReplayService, studyId?: string): boolean {
  * @param request - The open: the run or the study it names.
  * @param signal - Ends the waits when the chat takes its call back; a load that began goes on.
  * @param resultWaitMs - The longest wait for the replay to stand on the screen; tests shorten it.
- * @returns The playback state: ready, or, with a `nextStep`, one whose replay is not on the screen after that wait.
- * @throws What {@link StudyService.playback} refuses; `PLAYBACK_UNAVAILABLE` with the reason of a load that failed; `STALE_PLAYBACK` when the learner opened another replay or closed this one meanwhile.
+ * @returns The playback state: ready, or, with a `nextStep`, one whose replay is not on the screen after that wait. Such an open goes on: the replay comes once the learner is back at its window and its pane ({@link ReplayOpening.windowWaitMs}).
+ * @throws What {@link prepareReplay} and {@link StudyService.playback} refuse; `PLAYBACK_UNAVAILABLE` with the reason of a load that failed; `STALE_PLAYBACK` when the learner opened another replay or closed this one meanwhile.
  * @example await openReplayForChat(service, { instanceId, runId, action: 'open' }) // => { readiness: 'ready', … }
  */
 export async function openReplayForChat(
@@ -107,7 +185,7 @@ export async function openReplayForChat(
   signal?: AbortSignal,
   resultWaitMs = OPEN_REPLAY_RESULT_WAIT_MS,
 ) {
-  await runSaved(service, request.runId, signal)
+  await prepareReplay(service, request, signal)
   const { studyId, uri } = service.playback(request)
   await waitUntil(
     () => isSettled(service, studyId),
@@ -118,21 +196,17 @@ export async function openReplayForChat(
   const state = service.playbackController?.state()
   if (state?.studyId !== studyId) throw replacedOpen(service.instanceId)
   if (state?.readiness === 'failed')
-    throw new StudyError(
-      'PLAYBACK_UNAVAILABLE',
-      sanitizeCause(
-        state.reason ?? 'The recording did not open.',
-        service.causeRoots,
-      ),
-      undefined,
+    throw unavailableReplay(
+      service,
+      state.reason ?? 'The recording did not open.',
       'Tell the learner that the replay did not open, and why. No application input was sent.',
     )
   return {
     ...state,
     uri,
     nextStep:
-      state?.readiness === 'ready'
+      state && isOnScreen(state)
         ? undefined
-        : `The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front, then read ${uri}: only readiness ready means that the replay is open.`,
+        : `The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front: the replay then opens by itself, so send no other open. Read ${uri} after that: only readiness ready with cleared false means that the replay is open.`,
   }
 }

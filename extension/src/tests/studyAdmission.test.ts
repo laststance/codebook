@@ -688,6 +688,7 @@ test('a repeat of a refused start that is rejected while a presentation change i
     replayControlAccepted: pending,
     markAgentRecordingOpen: pending,
     publishLearningSave: pending,
+    shownReplayStudyId: pending,
   }
   // Act
   let rejection: unknown

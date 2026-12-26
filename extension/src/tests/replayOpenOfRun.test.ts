@@ -50,10 +50,14 @@ const OTHER_STUDY =
 /**
  * Runs one recorded page run to its result behind the real MCP server, with a chat connected to it.
  * @param context - The test; its end closes the chat, the player and the server.
- * @returns The service, the run's identity, the player, the chat, `beginSave`, which begins to save the run's study and recording as the editor does and gives the rest of that save, and `endAndSave`, which stops the run and saves it.
+ * @param present - How the pane shows a moment; at once when left out.
+ * @returns The service, the run's identity, the player, the chat, `beginSave`, which begins to save the run's study and recording as the editor does and gives the rest of that save, `endAndSave`, which stops the run and saves it, and `startAnother`, which starts one more run of the same page.
  * @example const { chat, receipt, endAndSave } = await recordedPageRun(context)
  */
-async function recordedPageRun(context: TestContext) {
+async function recordedPageRun(
+  context: TestContext,
+  present?: Parameters<typeof installPlayback>[2],
+) {
   const run = await pagesServerService(context, {}, { recorded: true })
   const { harness, service, state, library, recordings } = run
   const receipt = {
@@ -62,7 +66,7 @@ async function recordedPageRun(context: TestContext) {
   }
   assert.ok(recordings)
   run.holdMaintenance()
-  const player = installPlayback(service, recordings)
+  const player = installPlayback(service, recordings, present)
   const endpoint = await startServer(service)
   const chat = await StudyClient.connect(endpoint.descriptor)
   context.after(async () => {
@@ -113,6 +117,13 @@ async function recordedPageRun(context: TestContext) {
       const finishSave = await beginSave()
       await finishSave()
     },
+    startAnother: () =>
+      service.start({
+        instanceId: receipt.instanceId,
+        profile: 'repository-browser',
+        key: 'another run',
+        configuration: harness.definition.configuration,
+      }),
   }
 }
 
@@ -265,7 +276,7 @@ test('a replay that does not come to the screen in time is answered with what th
   assert.equal(answer.readiness, 'loading')
   assert.equal(
     answer.nextStep,
-    `The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front, then read codebook://${receipt.instanceId}/playback: only readiness ready means that the replay is open.`,
+    `The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front: the replay then opens by itself, so send no other open. Read codebook://${receipt.instanceId}/playback after that: only readiness ready with cleared false means that the replay is open.`,
   )
   player.leave()
 })
@@ -287,20 +298,162 @@ test('an open without a revision is taken at the revision of the moment', async 
   assert.equal(opened.revision, revision + 1)
 })
 
-// protects=a replay takes the panes of a run that is still going on, and the chat calls a half recorded run its replay.
-test('the replay of a run that has not ended is refused with the call that ends it', async (context) => {
+// protects=a replay takes the panes of a run that is still going on, and the chat calls a half recorded run its replay; the library names such a run by its study.
+test('the replay of a run that has not ended is refused with the call that ends it, also by the study the library lists', async (context) => {
   // Arrange
-  const { service, chat, open } = await recordedPageRun(context)
+  const { service, chat, receipt, open, beginSave } =
+    await recordedPageRun(context)
+  // The editor saves a run while it goes on, so the library lists it.
+  const finishSave = await beginSave()
+  await finishSave()
+  const library = await chat.json(
+    `codebook://${receipt.instanceId}/library`,
+    librarySchema,
+  )
 
   // Act
-  const opening = chat.tool('codebook_playback', open, playbackSchema)
+  const byRun = chat.tool('codebook_playback', open, playbackSchema)
+  const byStudy = chat.tool(
+    'codebook_playback',
+    {
+      instanceId: receipt.instanceId,
+      studyId: library.entries[0]!.studyId,
+      action: 'open',
+    },
+    playbackSchema,
+  )
+
+  // Assert
+  const refusal = {
+    message:
+      'BUSY: This run has not ended, so its replay is not saved yet. End it with codebook_stop, then send the open again.',
+  }
+  await Promise.all([
+    assert.rejects(byRun, refusal),
+    assert.rejects(byStudy, refusal),
+  ])
+  assert.equal(service.playbackController!.state().revision, 0)
+})
+
+// protects=a chat that names the ended run by its study, as the library does, shows the learner the run without its end.
+test('an open that names the study of a run that just ended waits until the recording is written', async (context) => {
+  // Arrange
+  const { service, player, receipt, beginSave } = await recordedPageRun(context)
+  await beginSave()
+  await service.stop(receipt)
+  const finishSave = await beginSave()
+  const isWaiting = looksAtRun(service)
+
+  // Act
+  const opening = openReplayForChat(service, {
+    instanceId: receipt.instanceId,
+    studyId: `${receipt.instanceId}_${receipt.runId}`,
+    action: 'open',
+  })
+  await waitUntil(isWaiting, 'the wait for the save')
+  const revisionWhileWritten = player.state().revision
+  await finishSave()
+  const opened = await opening
+
+  // Assert
+  assert.equal(revisionWhileWritten, 0)
+  assert.equal(opened.readiness, 'ready')
+})
+
+// protects=a chat asked for the replay of a run that failed before its page was recorded closes the replay the learner reads, and shows a failure in its place.
+test('a run that recorded nothing is refused, and the replay the learner looks at stays', async (context) => {
+  // Arrange
+  const { service, player, chat, receipt, open, endAndSave, startAnother } =
+    await recordedPageRun(context)
+  await endAndSave()
+  await chat.tool('codebook_playback', open, playbackSchema)
+  const { instanceId, runId } = startAnother()
+  await service.stop({ instanceId, runId })
+
+  // Act
+  const opening = chat.tool(
+    'codebook_playback',
+    { instanceId, runId, action: 'open' },
+    playbackSchema,
+  )
 
   // Assert
   await assert.rejects(opening, {
     message:
-      'BUSY: This run has not ended, so its replay is not saved yet. End it with codebook_stop, then send the open again.',
+      'PLAYBACK_UNAVAILABLE: No saved recording is available for this study. Open its available study history or select another recording. Tell the learner that this replay does not open, and why. What they look at stayed as it was.',
   })
-  assert.equal(service.playbackController!.state().revision, 0)
+  assert.equal(player.state().studyId, `${receipt.instanceId}_${receipt.runId}`)
+  assert.equal(player.state().readiness, 'ready')
+})
+
+// protects=a recording whose source and values were never saved takes the place of the learner's replay before Codebook finds that it cannot be shown.
+test('a recording without its saved study is refused, and the replay the learner looks at stays', async (context) => {
+  // Arrange
+  const { service, player, chat, receipt, open, endAndSave } =
+    await recordedPageRun(context)
+  await endAndSave()
+  await chat.tool('codebook_playback', open, playbackSchema)
+  const recordings = service.recordings!
+  // A window that ended before it saved the study of its run leaves such a recording.
+  const writer = await recordings.start(
+    {
+      workspaceKey: recordings.workspaceKey,
+      studyId: OTHER_STUDY,
+      instanceId: '33333333-3333-4333-8333-333333333333',
+      runId: '44444444-4444-4444-8444-444444444444',
+      runtimeId: '55555555-5555-4555-8555-555555555555',
+      profile: 'repository-browser',
+      sourceBuild: {
+        revision: 'test',
+        dirty: false,
+        sourceHash: '0'.repeat(64),
+      },
+    },
+    0,
+  )
+  await writer.finish(100)
+
+  // Act
+  const opening = chat.tool(
+    'codebook_playback',
+    { instanceId: receipt.instanceId, studyId: OTHER_STUDY, action: 'open' },
+    playbackSchema,
+  )
+
+  // Assert
+  await assert.rejects(opening, /^Error: PLAYBACK_UNAVAILABLE: /)
+  assert.equal(player.state().studyId, `${receipt.instanceId}_${receipt.runId}`)
+  assert.equal(player.state().readiness, 'ready')
+})
+
+// protects=a chat tells the learner that the replay is open while a file they put in front of its pane still covers it.
+test('a replay whose pane is covered while it opens again is not answered as open', async (context) => {
+  // Arrange
+  let isCovered = false
+  const { service, player, open, endAndSave } = await recordedPageRun(
+    context,
+    // A covered pane paints nothing, so its moment waits until something newer ends it.
+    (_bundle, signal) =>
+      isCovered
+        ? new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          })
+        : Promise.resolve(),
+  )
+  await endAndSave()
+  await openReplayForChat(service, open)
+  isCovered = true
+  player.hide()
+
+  // Act
+  const opening = openReplayForChat(service, open, undefined, 300)
+  await waitUntil(() => player.state().readiness === 'loading', 'the reveal')
+  player.hide()
+  const answer = await opening
+
+  // Assert
+  assert.equal(answer.cleared, true)
+  assert.match(answer.nextStep ?? '', /^The replay is not on the screen yet\./)
 })
 
 // protects=a chat tells the learner that the replay is open although its recording could not be read.
@@ -425,7 +578,7 @@ test('the tool, the help and the skill tell a chat that the run is all an open n
   )
   assert.ok(
     skill.includes(
-      'Asked to open a replay: a browser run\'s needs one `codebook_playback` call after `codebook_stop` (`instanceId`, `runId`, `action: "open"`). No tool opens another; name the way:',
+      'Asked to open a replay: a browser run\'s needs one `codebook_playback` call after `codebook_stop` (from API 1.71: `instanceId`, `runId`, `action: "open"`). No tool opens another; name the way:',
     ),
   )
 })

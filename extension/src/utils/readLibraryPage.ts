@@ -156,7 +156,7 @@ export async function readLibraryPage(
     nextUri:
       lastRow &&
       `codebook://${instanceId}/library/${lastRow.savedAtMs}_${lastRow.studyId}`,
-    open: 'codebook_playback with this instanceId, the studyId of an entry and action open opens its replay.',
+    open: 'codebook_playback with this instanceId, the studyId of an entry and action open opens its replay. An entry with recordingStatus none has none, and a run that has not ended is refused.',
     otherReplays: `Only recordings of a page are listed here. Replays of test, script, server, program and extension runs stand at codebook://node-history, and only the learner opens them: name ${SAVED_REPLAY_ROUTE}.`,
     verification:
       'Catalog metadata only; read a recording to verify its journal and frame hashes.',

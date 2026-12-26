@@ -7869,9 +7869,10 @@ export class StudyWorkspace {
 
   /**
    * Waits for this recording's work window before native preparation and again before Summary, and ends at once when a run's lease left the recording during this wait ({@link recordingRunLeaseDepartures}); {@link open} preserves the existing bounded recovery.
+   * The entry of a chat's open waits until the learner comes back, however long that takes ({@link ReplayOpening.windowWaitMs}); the focus is never taken.
    * @param signal - The recorded entry's cancellation, including Close and a newer selection.
    * @param lifetime - The reader opening that must still own the wait.
-   * @throws The existing presentation-unavailable notice after the unchanged ten-second bound, or the caller's cancellation/lifetime failure.
+   * @throws The existing presentation-unavailable notice after the unchanged ten-second bound of every other entry, or the caller's cancellation/lifetime failure.
    * @example await this.waitForRecordingWindow(signal, lifetime)
    */
   private async waitForRecordingWindow(
@@ -7880,6 +7881,7 @@ export class StudyWorkspace {
   ): Promise<void> {
     // Only a lease during this wait counts: an earlier one served the entry it ended, and a test replay's entry, which holds no recording, waits its full bound (Cycle 0162 ship review pass 3).
     const departuresAtStart = this.recordingRunLeaseDepartures
+    const waitMs = this.replayOpening.windowWaitMs(signal)
     if (!vscode.window.state.focused)
       await waitUntil(
         () => {
@@ -7892,8 +7894,10 @@ export class StudyWorkspace {
           )
         },
         'Codebook work window focus',
-        RECORDING_WINDOW_FOCUS_WAIT_MS,
+        waitMs,
         signal,
+        // A wait that can last for hours looks as seldom as the reader's own timer.
+        waitMs === Infinity ? STUDY_REFRESH_INTERVAL_MS : undefined,
       ).catch(() => {
         signal?.throwIfAborted()
         this.assertLifetime(lifetime)
@@ -12271,6 +12275,19 @@ export class StudyWorkspace {
     if (this.pendingNodeHistoryStudyId !== undefined)
       return `test-opening:${this.pendingNodeHistoryStudyId}`
     return 'none'
+  }
+
+  /**
+   * Names the study of the replay the learner looks at or is opening, of any kind; asked by {@link openReplayForChat} before and after its waits, so that a chat's older open leaves a newer choice alone.
+   * @returns The study id; `undefined` while no replay is shown.
+   * @example workspace.shownReplayStudyId() // => 'i1_r2' from the moment the learner opens a test replay
+   */
+  shownReplayStudyId(): string | undefined {
+    if (this.pendingNodeHistoryStudyId !== undefined)
+      return this.pendingNodeHistoryStudyId
+    return this.recordingActive
+      ? this.selection.studyId
+      : this.selectedNodeHistory?.header.studyId
   }
 
   /**

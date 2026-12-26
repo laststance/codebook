@@ -16,6 +16,7 @@ import { StudyService } from '../service'
 
 import { createHarness } from './helpers'
 import { installPlayback } from './utils/installPlayback'
+import { saveStudyOfRun } from './utils/saveStudyOfRun'
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRFEAAAAASUVORK5CYII=',
@@ -56,6 +57,7 @@ test('new server credentials discover and replay a stored recording with no live
   )
   writer.frame({ bytes: png, elapsedMs: 0, kind: 'stream' })
   await writer.finish(100)
+  await saveStudyOfRun(store, { instanceId, runId })
   const firstController = installPlayback(harness.service, store),
     first = await startServer(harness.service)
   await first.close()
@@ -272,6 +274,10 @@ test('recording pages are bounded and foreign frames, paths and concurrent stale
   for (let index = 0; index < 101; index++)
     writer.frame({ bytes: png, elapsedMs: index * 50, kind: 'stream' })
   await writer.finish(5_100)
+  await saveStudyOfRun(store, {
+    instanceId: harness.service.instanceId,
+    runId,
+  })
   const controller = installPlayback(harness.service, store),
     endpoint = await startServer(harness.service),
     client = await StudyClient.connect(endpoint.descriptor),
