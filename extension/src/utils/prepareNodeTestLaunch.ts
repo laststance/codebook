@@ -48,6 +48,7 @@ import {
   type OwnedVitest,
 } from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
+import { vitestExcludeGlob } from './vitestExcludeGlob'
 import {
   assertVitestProjectSupportedForVersion,
   formatVitestProjectOption,
@@ -86,9 +87,6 @@ export type PreparedNodeTestLaunch = {
 type ListVitestTestFiles = (
   request: ListVitestTestFilesRequest,
 ) => Promise<VitestListedFile[]>
-
-/** Vitest applies `--exclude` as a glob; escaping keeps the path naming only itself. @example literalGlob('/r/app/[id]/a.test.ts') // => '/r/app/\\[id\\]/a.test.ts' */
-const literalGlob = (path: string) => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
 
 /**
  * Builds an `INVALID_CONFIGURATION` changed-plan error naming the cited test and what drifted.
@@ -884,7 +882,7 @@ async function excludeOtherTestFiles(
     throw refusal(
       `Vitest's file filter also selects ${otherFiles.length} other test files; Codebook excludes at most ${NODE_TEST_EXCLUDED_FILE_LIMIT}.`,
     )
-  const excludes = otherFiles.map(literalGlob)
+  const excludes = otherFiles.map((path) => vitestExcludeGlob(path))
   if (excludes.length > 0)
     await confirmExcludedTestFiles(
       root,

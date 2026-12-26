@@ -330,9 +330,11 @@ test('other test files that contain the cited path are excluded and Vitest must 
     )
     reportDirectory = launch.report.directory
     // Assert
+    // A glob separates folders with "/" on Windows too.
+    const rootInGlob = root.replaceAll('\\', '/')
     const excludes = [
-      `${root}/src/subscribable.test.tsx`,
-      `${root}/copy/app/\\[id\\]/src/subscribable.test.ts`,
+      `${rootInGlob}/src/subscribable.test.tsx`,
+      `${rootInGlob}/copy/app/\\[id\\]/src/subscribable.test.ts`,
     ]
     assert.deepEqual(
       vitest.requests.map((request) => request.excludes),
