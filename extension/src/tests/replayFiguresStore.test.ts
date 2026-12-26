@@ -18,6 +18,7 @@ import {
   type NodeTestLearningMaterialContent,
 } from '../nodeTestHistorySchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
+import * as explainersFileModule from '../replayFigures/explainersFile'
 import type { SavedRecord } from '../replayFigures/savedExplainers'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
@@ -81,9 +82,15 @@ async function savedHistory(context: TestContext) {
       ),
   }
 }
+/** Draws the figures of the explanation that stands there now, as an opening replay does. */
+const currentFigures = async (store: NodeTestHistoryStore, studyId: string) =>
+  (await store.readFigures(
+    studyId,
+    (await store.readLearningMaterial(studyId))?.revision ?? 0,
+  )) ?? []
 /** Lists the ids of the figures a store draws for a study. */
 const idsOf = async (store: NodeTestHistoryStore, studyId: string) =>
-  (await store.readFigures(studyId)).map(({ id }) => id)
+  (await currentFigures(store, studyId)).map(({ id }) => id)
 
 // Value: protects=a learner who opens the replay after a restart, and one with an older Codebook, which reads the material alone; fails_when=the figures are gone, stand in the learning material (which an older Codebook then refuses), are readable by others, or name no study, revision or material; why_new=Cycle 0199; seam=real filesystem
 test('figures are saved in a private file of their own that names study, revision and material, and are drawn again after a restart', async (context) => {
@@ -93,7 +100,7 @@ test('figures are saved in a private file of their own that names study, revisio
 
   // Act
   await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
-  const figures = await otherStore().readFigures(studyId)
+  const figures = await currentFigures(otherStore(), studyId)
   const materialBytes = await readFile(
     join(directory, 'learning-material.json'),
   )
@@ -255,6 +262,38 @@ test('figures of another explanation are not shown beside the current one', asyn
   assert.deepEqual(nextRevision, [])
 })
 
+// Value: protects=the learner from the figures of one explanation beside the text of another, when a chat saves while the replay reads both; fails_when=figures of another revision than the asked one are given, or a file that a save just took away is read as an explanation without figures; why_new=0.2.196 review; seam=the save lands between the store's own reads, by its figures' file reader
+test('figures are given for the revision they are shown with only, also when a save lands between the reads', async (context) => {
+  // Arrange
+  const { store, otherStore, studyId } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  const { readExplainersFile } = explainersFileModule
+  const reading = context.mock.method(
+    explainersFileModule,
+    'readExplainersFile',
+    async (...asked: Parameters<typeof readExplainersFile>) => {
+      reading.mock.restore()
+      await otherStore().saveLearningMaterial(studyId, 1, CONTENT, [
+        { ...THEMES, id: 'later' },
+      ])
+      return readExplainersFile(...asked)
+    },
+  )
+
+  // Act
+  const overtaken = await store.readFigures(studyId, 1)
+  const ofEarlier = await store.readFigures(studyId, 1)
+  const ofCurrent = await store.readFigures(studyId, 2)
+
+  // Assert
+  assert.equal(overtaken, undefined)
+  assert.equal(ofEarlier, undefined)
+  assert.deepEqual(
+    ofCurrent?.map(({ id }) => id),
+    ['later'],
+  )
+})
+
 // Value: protects=the figures a newer Codebook saved, when this one saves the explanation again; fails_when=the file of a newer version is refused, or a save that leaves figures out drops or lowers it; why_new=Cycle 0199; seam=the newer file is written by hand
 test('figures of a newer version are kept through a save of this one and say that they need a newer Codebook', async (context) => {
   // Arrange
@@ -274,7 +313,7 @@ test('figures of a newer version are kept through a save of this one and say tha
 
   // Act
   await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
-  const figures = await store.readFigures(studyId)
+  const figures = await currentFigures(store, studyId)
   const saved = await store.readSavedExplainers(studyId)
 
   // Assert
@@ -296,7 +335,7 @@ test('a link or a damaged file in the figures’ place is not read, and a save w
   await writeFile(file, '{ "version": 1')
 
   // Act
-  const damaged = store.readFigures(studyId)
+  const damaged = currentFigures(store, studyId)
   await assert.rejects(damaged)
   await store.saveLearningMaterial(studyId, 1, CONTENT, [THEMES])
   const replaced = await idsOf(store, studyId)
@@ -310,5 +349,5 @@ test('a link or a damaged file in the figures’ place is not read, and a save w
   // Assert
   assert.deepEqual(replaced, ['themes'])
   if (process.platform !== 'win32')
-    await assert.rejects(store.readFigures(studyId))
+    await assert.rejects(currentFigures(store, studyId))
 })

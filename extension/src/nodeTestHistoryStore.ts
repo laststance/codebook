@@ -1328,7 +1328,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads and parses a history's learning material with the hash of its file, by which its figures name it; the read behind {@link readLearningMaterialFile} and {@link readSavedExplainers}.
+   * Reads and parses a history's learning material with the hash of its file, by which its figures name it; the read behind {@link readLearningMaterialFile}, {@link readSavedExplainers} and {@link readFigures}.
    * @param studyId - The history's study id.
    * @returns The saved material and the SHA-256 of its bytes, or `undefined` before the first save.
    * @throws What {@link readLearningMaterialFile} throws.
@@ -1358,7 +1358,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads the records of the figures saved with a history's current explanation, as the chat wrote them; called for the learning-material resource, from which a chat revises an explanation, and by {@link readFigures}.
+   * Reads the records of the figures saved with a history's current explanation, as the chat wrote them; called for the learning-material resource, from which a chat revises an explanation.
    * @param studyId - The history's study id.
    * @returns The records with their version, or `undefined` when the explanation has no figures.
    * @throws When the material or the figures cannot be read.
@@ -1371,7 +1371,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return stored && this.readExplainersOf(studyId, stored)
   }
 
-  /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
+  /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers}, {@link readFigures} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
   private readExplainersOf(
     studyId: string,
     {
@@ -1387,15 +1387,30 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Draws the figures saved with a history's explanation again from its verified journal: values, order and moments come from the recording at every read, never from the file.
+   * Draws the figures saved with one revision of a history's explanation again from its verified journal: values, order and moments come from the recording at every read, never from the file.
    * Called when a replay opens and after a save, for the Study pane.
    * @param studyId - The history's study id.
-   * @returns The figures in the order of their records; none for an explanation without figures. A record that cannot be drawn gives a notice in its place.
+   * @param revision - The revision of the explanation the caller shows them with: a save can land after the caller read that explanation, and figures of another one never stand beside it.
+   * @returns
+   * - the figures in the order of their records, none for an explanation without figures; a record that cannot be drawn gives a notice in its place
+   * - `undefined` when another revision stands there by now, so the caller reads the explanation again
    * @throws When the figures' file or the journal cannot be read.
-   * @example (await store.readFigures(studyId))[0]?.kind // => 'trace-table'
+   * @example (await store.readFigures(studyId, 2))?.[0]?.kind // => 'trace-table'
    */
-  async readFigures(studyId: string): Promise<SavedFigure[]> {
-    const saved = await this.readSavedExplainers(studyId)
+  async readFigures(
+    studyId: string,
+    revision: number,
+  ): Promise<SavedFigure[] | undefined> {
+    const stored = await this.readHashedLearningMaterial(studyId)
+    if (stored?.material.revision !== revision) return undefined
+    const saved = await this.readExplainersOf(studyId, stored)
+    // A save that landed since took the file away with the revision it replaced, so no file proves no lack of figures by itself.
+    if (
+      !saved &&
+      (await this.readHashedLearningMaterial(studyId))?.materialHash !==
+        stored.materialHash
+    )
+      return undefined
     if (!saved || saved.records.length === 0) return []
     const history = await this.read(studyId)
     const stops = recordedStopsOf(

@@ -4326,14 +4326,17 @@ export class StudyService {
     material: Material,
     profile: NodeHistoryProfile,
   ): Promise<Material & { explainers?: ReturnType<typeof drawnFigureOf>[] }> {
-    const figures = await store.readFigures(material.studyId).catch(() => [])
+    // None when a later save already stands there: that one shows itself, with its own figures.
+    const figures = await store
+      .readFigures(material.studyId, material.revision)
+      .catch(() => undefined)
     this.presentationController?.nodeHistoryLearningMaterialSaved(
       material.studyId,
       material,
       profile,
       figures,
     )
-    return figures.length === 0
+    return !figures || figures.length === 0
       ? material
       : {
           ...material,

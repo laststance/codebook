@@ -6950,7 +6950,7 @@ export class StudyWorkspace {
    * @param material - The newly committed, journal-validated agent explanation.
    * @param profile - When provided, applies the refresh only if the currently open replay belongs to that exact profile.
    * @param figures - The figures of the new explanation; none when omitted.
-   * @returns No value; an unrelated, different-profile, or closed reader is left untouched.
+   * @returns No value; an unrelated, different-profile, or closed reader is left untouched, and so is one that shows a later revision.
    * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material, 'node-test')
    */
   nodeHistoryLearningMaterialSaved(
@@ -6959,15 +6959,41 @@ export class StudyWorkspace {
     profile?: NodeHistoryProfile,
     figures?: readonly SavedFigure[],
   ): void {
+    this.replayOpening.noteSavedExplanation(studyId, material, profile, figures)
+    if (
+      !this.closing &&
+      this.takeSavedExplanation(studyId, material, profile, figures)
+    )
+      this.publish()
+  }
+
+  /**
+   * Puts a saved explanation with its figures into the selected replay, unless a later revision stands there: two saves can end their reads in the other order than their writes.
+   * Called by {@link nodeHistoryLearningMaterialSaved}, and by {@link ReplayOpening.openNodeHistory} for a save that landed while the replay opened.
+   * @param studyId - The history the explanation belongs to.
+   * @param material - The saved revision.
+   * @param profile - The history's profile; any when omitted.
+   * @param figures - The revision's figures.
+   * @returns Whether the selected replay has it now.
+   * @example this.takeSavedExplanation(studyId, material, 'node-test', []) // => true
+   */
+  private takeSavedExplanation(
+    studyId: string,
+    material: NodeLearningMaterialOfHistory,
+    profile?: NodeHistoryProfile,
+    figures?: readonly SavedFigure[],
+  ): boolean {
+    const shownRevision =
+      this.selectedNodeHistoryLearningMaterial?.revision ?? 0
     if (
       this.selectedNodeHistory?.header.studyId !== studyId ||
       (profile && this.selectedNodeHistoryProfile() !== profile) ||
-      this.closing
+      material.revision < shownRevision
     )
-      return
+      return false
     this.selectedNodeHistoryLearningMaterial = material
     this.selectedNodeHistoryFigures = figures
-    this.publish()
+    return true
   }
 
   /**
@@ -29977,14 +30003,6 @@ export class StudyWorkspace {
         throw new Error(
           'Node learning material could not be saved because the Codebook service is unavailable.',
         )
-      if (
-        this.selectedNodeHistory?.header.studyId === message.studyId &&
-        this.selectedNodeHistoryProfile() === selectedProfile &&
-        !this.closing
-      ) {
-        this.selectedNodeHistoryLearningMaterial = material
-        this.publish()
-      }
     }
     if (message.type === 'node-history-page') {
       if (this.selectedNodeHistory?.header.studyId !== message.studyId)

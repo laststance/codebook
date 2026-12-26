@@ -348,6 +348,112 @@ test('the answer to a save has a typed secret masked in its figures before anyth
   }
 })
 
+/** What the pane shows of the explanation: its text and the title of its figure, which each save of these tests names alike. */
+const shownExplanation = (harness: Harness) => ({
+  text: lastView(harness)?.nodeHistoryLearningSummary?.content.summary,
+  figure: lastView(harness)?.nodeHistoryFigures?.figures[0]?.title,
+})
+/** Saves an explanation whose text and figure have one name. */
+const explainAs = (
+  harness: Harness,
+  studyId: string,
+  expectedRevision: number,
+  name: string,
+) =>
+  harness.service.explainNodeHistory({
+    studyId,
+    expectedRevision,
+    content: { ...TEST_CONTENT, summary: name },
+    explainers: [{ ...tableOf('nextTheme', [2, 4]), title: name }],
+  })
+
+for (const { moment, method } of [
+  {
+    moment: 'between its explanation and its figures',
+    method: 'readLearningMaterial',
+  },
+  { moment: 'after both were read', method: 'readFigures' },
+] as const)
+  // Value: protects=the learner who opens a replay while the chat saves a new explanation of it; fails_when=the pane keeps the older text, beside the figures of the newer one or beside its own, until the replay is opened again; why_new=0.2.196 review; seam=the save lands right behind one read of the open
+  test(`a save that lands while a replay opens, ${moment}, is what the replay shows`, async (context) => {
+    // Arrange
+    const harness = await workspaceHarness()
+    try {
+      const store = harness.service.nodeHistoryStore!
+      const { studyId } = await saveTwoStopNodeHistory(store)
+      await explainAs(harness, studyId, 0, 'first')
+      const read = store[method].bind(store) as (
+        ...asked: unknown[]
+      ) => Promise<unknown>
+      const reading = context.mock.method(
+        store,
+        method,
+        async (...asked: unknown[]) => {
+          reading.mock.restore()
+          const answer = await read(...asked)
+          await explainAs(harness, studyId, 1, 'second')
+          return answer
+        },
+      )
+
+      // Act
+      await openServerReplay(harness, studyId)
+
+      // Assert
+      assert.equal(reading.mock.callCount(), 1)
+      assert.deepEqual(shownExplanation(harness), {
+        text: 'second',
+        figure: 'second',
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+// Value: protects=the learner whose chat saves twice in a row with the replay open; fails_when=the first of the two, whose figures took longer to read, takes the place of the second; why_new=0.2.196 review; seam=the first save's read of its figures is held
+test('of two saves with the replay open the later one stays, whichever ends first', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const store = harness.service.nodeHistoryStore!
+    const { studyId } = await saveTwoStopNodeHistory(store)
+    await explainAs(harness, studyId, 0, 'first')
+    await openServerReplay(harness, studyId)
+    let isHeld = false
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const read = store.readFigures.bind(store)
+    const reading = context.mock.method(
+      store,
+      'readFigures',
+      async (...asked: Parameters<typeof read>) => {
+        reading.mock.restore()
+        isHeld = true
+        await released
+        return read(...asked)
+      },
+    )
+
+    // Act
+    const second = explainAs(harness, studyId, 1, 'second')
+    await waitUntil(() => isHeld, 'the second save reads its figures', 5_000)
+    await explainAs(harness, studyId, 2, 'third')
+    release()
+    const answer = await second
+
+    // Assert
+    assert.deepEqual(shownExplanation(harness), {
+      text: 'third',
+      figure: 'third',
+    })
+    // The answer to the overtaken save claims no figures of the later one.
+    assert.equal(answer.revision, 2)
+    assert.equal('explainers' in answer, false)
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the learner of a Chrome extension replay, whose stop is a pause that lasts over frames; fails_when=a row leads to the capture, which is no moment of the replay, or goes out while the pause lasts; why_new=Cycle 0199; seam=the editor's API is the reader harness
 test('a figure of an Extension replay stands at its pauses and stays lit as long as each lasts', async () => {
   // Arrange: a page pause (event 1, capture 2) with a frame inside it, then a worker pause (event 5, capture 6).

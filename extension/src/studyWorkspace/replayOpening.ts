@@ -223,6 +223,11 @@ export class ReplayOpening {
 
   private replayDelivery: ViewportDeliveryLog = { receipts: [], omitted: 0 }
 
+  /** The explanations saved while their replay was opening ({@link noteSavedExplanation}): the open can have read the explanation before them, and no replay was selected yet to show them in. */
+  private savedWhileOpening: Parameters<
+    ReplayOpeningHost['takeSavedExplanation']
+  >[] = []
+
   /** The steps of the latest presentation that ran to its end ({@link presentPlayback}), for the playback timing journal (Cycle 0137, C1-E); cleared when the next presentation starts and when {@link takePresentationTiming} hands it out, so a commit without a presentation never reads an older one. */
   private lastPresentationTiming?: {
     bundle: PlaybackBundle
@@ -1307,6 +1312,7 @@ export class ReplayOpening {
       // The opening marker is set inside the try, so its finally ends it even when the first publish throws.
       this.host.pendingNodeHistory = request
       this.host.pendingNodeHistoryStudyId = studyId
+      this.savedWhileOpening = []
       this.host.loading = true
       this.host.publish()
       await this.host.replayDebuggers.replaceUnavailable()
@@ -1352,6 +1358,8 @@ export class ReplayOpening {
       this.host.selectedNodeHistoryLearningDecision = learningDecision
       this.host.selectedNodeHistoryLearningMaterial = learningMaterial
       this.host.selectedNodeHistoryFigures = figures
+      for (const saved of this.savedWhileOpening)
+        this.host.takeSavedExplanation(...saved)
       this.host.selectedNodeHistoryPage = 0
       this.host.selectedNodeHistorySequence = undefined
       this.host.nodeSurfacesSequence = undefined
@@ -1428,6 +1436,18 @@ export class ReplayOpening {
         this.host.publish()
       }
     }
+  }
+
+  /**
+   * Remembers an explanation that was saved while its replay is opening, so that the replay does not keep the older one it read; called by {@link StudyWorkspace.nodeHistoryLearningMaterialSaved} for every save of this window.
+   * @param saved - The study id, the saved revision, its profile and its figures.
+   * @example this.replayOpening.noteSavedExplanation(studyId, material, 'node-test', figures)
+   */
+  noteSavedExplanation(
+    ...saved: Parameters<ReplayOpeningHost['takeSavedExplanation']>
+  ): void {
+    if (this.host.pendingNodeHistoryStudyId === saved[0])
+      this.savedWhileOpening.push(saved)
   }
 
   /** Forgets where the learner read another replay's output: only the shown replay's reading is kept. Called by {@link openNodeHistory} before it selects the opened history. @example this.forgetOtherOutputReadings(history.header.studyId) */
@@ -1771,23 +1791,26 @@ export class ReplayOpening {
       revision,
     )
     if (!progress) return undefined
-    const learningMaterial = await store
-      .readLearningMaterial(studyId)
-      .catch((error: unknown) => {
-        this.host.reportTestReplayFailure('history-learning', error)
-        return undefined
-      })
-    if (this.historyOpenSuperseded(request, revision)) return undefined
-    // Figures belong to an explanation; one that could not be read shows none.
-    const figures =
-      learningMaterial === undefined
-        ? undefined
-        : await store.readFigures(studyId).catch((error: unknown) => {
-            this.host.reportTestReplayFailure('history-learning', error)
-            return undefined
-          })
-    if (this.historyOpenSuperseded(request, revision)) return undefined
-    return { ...progress, learningMaterial, figures }
+    const reported = (error: unknown): undefined => {
+      this.host.reportTestReplayFailure('history-learning', error)
+    }
+    for (;;) {
+      const learningMaterial = await store
+        .readLearningMaterial(studyId)
+        .catch(reported)
+      if (this.historyOpenSuperseded(request, revision)) return undefined
+      // Figures belong to an explanation; one that could not be read shows none.
+      if (!learningMaterial) return progress
+      const figures = await store
+        .readFigures(studyId, learningMaterial.revision)
+        .catch((error: unknown) => {
+          reported(error)
+          return []
+        })
+      if (this.historyOpenSuperseded(request, revision)) return undefined
+      // A save that landed between the two reads replaced both, so both are read again.
+      if (figures) return { ...progress, learningMaterial, figures }
+    }
   }
 
   /**

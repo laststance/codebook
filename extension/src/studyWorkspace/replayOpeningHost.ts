@@ -99,6 +99,7 @@ export interface ReplayOpeningHost {
   selectedNodeHistoryLearningDecision: StudyWorkspace['selectedNodeHistoryLearningDecision']
   selectedNodeHistoryLearningMaterial: StudyWorkspace['selectedNodeHistoryLearningMaterial']
   selectedNodeHistoryFigures: StudyWorkspace['selectedNodeHistoryFigures']
+  readonly takeSavedExplanation: StudyWorkspace['takeSavedExplanation']
   selectedNodeHistoryPage: StudyWorkspace['selectedNodeHistoryPage']
   selectedNodeHistorySequence: StudyWorkspace['selectedNodeHistorySequence']
   nodeSurfacesSequence: StudyWorkspace['nodeSurfacesSequence']
@@ -513,6 +514,8 @@ export function createReplayOpeningHost(
     requestNodeHistoryEvent: (...args): Promise<void> =>
       workspace['requestNodeHistoryEvent'](...args),
     replayKind: (...args) => workspace['replayKind'](...args),
+    takeSavedExplanation: (...args) =>
+      workspace['takeSavedExplanation'](...args),
     reportTestReplayFailure: (...args): void =>
       workspace['reportTestReplayFailure'](...args),
     isLatestHistoryRequest: (...args) =>
