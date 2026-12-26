@@ -962,6 +962,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly unmetDeclarations: string[] = []
   /** The declared stops their operation did not reach in time ({@link releaseUnreachedStops}). */
   private readonly stopsNotReached: StopNotReached[] = []
+  /** The breakpoints the run removed itself, because the wait for their stop was over ({@link disarmUnreachedStops}): a pause made before the removal is read after it, however late. */
+  private readonly givenUpBreakpoints = new Set<OwnedRepositoryBreakpoint>()
   /** The release of stops their operation did not reach, while it runs; it never rejects, and a hit that arrives meanwhile waits for it before it retires its own breakpoint. */
   private stopRelease?: Promise<void>
   /** Set when the hit being published was attributed `unconfirmed`. */
@@ -9581,7 +9583,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Words a refused or lost registration for {@link registeredStop} and for the synchronous receipt check before input in {@link dispatchInput}, so each place the run reads the receipt names the declared stop.
    * @param stop - The declared server stop whose registration failed.
    * @param error - What the tracker threw.
-   * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help, and one the run itself is removing ({@link releaseUnreachedStops}) says so. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
+   * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help, and one the run itself removed ({@link givenUpBreakpoints}) says so. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
    * @example
    * ```ts
    * throw this.registrationFailure(stop, error) // 'Declared stop app/lib/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
@@ -9594,7 +9596,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stop,
         this.refusedBindingText(stop, error.place),
       )
-    if (error instanceof OwnedBreakpointRemovedError && this.stopRelease)
+    if (
+      error instanceof OwnedBreakpointRemovedError &&
+      stop.breakpoint &&
+      this.givenUpBreakpoints.has(stop.breakpoint)
+    )
       return new Error(
         `Declared stop ${this.declaredAt(stop)} was reached in the moment the run gave it up after its wait: its breakpoint was already being removed, so Codebook cannot show this pause. Start a new run only when the learner asks.`,
       )
@@ -20045,6 +20051,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async disarmUnreachedStops(
     armed: readonly UnreachedStop[],
   ): Promise<void> {
+    for (const { breakpoint } of armed) this.givenUpBreakpoints.add(breakpoint!)
     for (const { breakpoint, participant } of armed)
       await breakpoint!.retire(
         this.participants[participant].selected!,

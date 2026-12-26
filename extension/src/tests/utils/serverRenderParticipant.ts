@@ -239,6 +239,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     | undefined
   let breakpointsAcknowledged = 0
   let closed = false
+  /** How often the run asked the process for an answer only to know that every earlier event of it has arrived. */
+  let eventFlushes = 0
   /** Holds the answer of the next `stackTrace` until released, as an adapter that is slow to read a stack. */
   let heldStackAnswer: Promise<void> | undefined
   /** The name the DAP stack frame of a hit reports; `serverStep` unless a test sets another. */
@@ -529,7 +531,10 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       },
     ) {
       inspectorMethods.push(method)
-      if (method === 'Runtime.evaluate') return { result: { value: undefined } }
+      if (method === 'Runtime.evaluate') {
+        if (parameters?.expression === '0') eventFlushes++
+        return { result: { value: undefined } }
+      }
       if (method === 'Runtime.getProperties') {
         const objectId = parameters?.objectId
         const properties = objectProperties.get(objectId ?? '')
@@ -1277,6 +1282,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       }
       return release
     },
+    /** Gives how often the run asked the process whether its earlier events had arrived, the last step of removing a breakpoint. @example harness.server.eventFlushes() // 1 once a given-up stop's breakpoint is gone */
+    eventFlushes: (): number => eventFlushes,
     /** Keeps the answer of the next `stackTrace` back until the returned function is called, as an adapter that is slow to read a stack. */
     holdNextStackTrace(): () => void {
       let release = (): void => {}

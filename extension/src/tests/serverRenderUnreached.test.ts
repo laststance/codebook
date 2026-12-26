@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 import {
   ACTIVE_TIMEOUT_MS,
@@ -114,9 +115,8 @@ test('the stops of a render not reached after its operation are named with the r
   )
 })
 
-// Protects from: a learner told that a stop was never registered, and to declare another line, when the server reached that very line in the moment the run gave it up.
-test('a server stop reached in the moment the run gives it up ends the run with that reason', async (context) => {
-  // Arrange
+/** Opens a run whose one server stop follows a click that was sent and acknowledged. */
+async function clickedServerStopRun(context: TestContext) {
   const harness = await configuredRuntimeHarness(
     context,
     controlOf(context),
@@ -139,9 +139,42 @@ test('a server stop reached in the moment the run gives it up ends the run with 
     () => harness.run.view().operations?.[0]?.ack === 'yes',
     'the acknowledged click',
   )
+  return harness
+}
+
+// Protects from: a learner told that a stop was never registered, and to declare another line, when the server reached that very line in the moment the run gave it up.
+test('a server stop reached in the moment the run gives it up ends the run with that reason', async (context) => {
+  // Arrange
+  const harness = await clickedServerStopRun(context)
   // Act: the wait ends, and the hit comes before the debugger confirmed the removal.
   harness.advance(ACTIVE_TIMEOUT_MS)
   harness.server!.hit({})
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the end of the run',
+  )
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    'Error: Declared stop src/theme.ts:1 was reached in the moment the run gave it up after its wait: its breakpoint was already being removed, so Codebook cannot show this pause. Start a new run only when the learner asks.',
+  )
+  assert.equal(harness.run.view().stopsNotReached, undefined)
+})
+
+// Protects from: the same learner on a busy computer, where the pause is read only after its breakpoint is gone.
+test('a server stop reached in the moment the run gives it up keeps that reason when its pause is read after the removal', async (context) => {
+  // Arrange: the adapter is slow to read the pause's stack.
+  const harness = await clickedServerStopRun(context)
+  const answerStack = harness.server!.holdNextStackTrace()
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  harness.server!.hit({})
+  await waitUntil(
+    () => harness.server!.eventFlushes() > 0,
+    'the removal of the breakpoint',
+  )
+  await setImmediate()
+  // Act
+  answerStack()
   await waitUntil(
     () => harness.run.view().status === 'failed',
     'the end of the run',
