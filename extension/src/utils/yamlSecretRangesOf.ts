@@ -25,8 +25,19 @@ const DESCRIBING_KEY =
 const BARE_NAME = /^[\w$.:/-]+$/
 /** The name of a settings file, as a `ConfigMap` gives it to a block. */
 const YAML_NAME = /\.ya?ml$/i
-/** A key at the beginning of a line, for a file that no parser reads. */
-const LINE_KEY = /^\s*(?:-\s+)*(?:[\w$./-]+|"[^"]*"|'[^']*')\s*:(?=\s|$)/
+/** A key at the beginning of a line without its indentation, behind the dashes of a list, for a text that no parser reads. */
+const LINE_KEY = /^((?:-\s+)*)(?:[\w$./-]+|"[^"]*"|'[^']*')\s*:(?=\s|$)/
+/** The first line of an item of a list, without its indentation. */
+const ITEM_START = /^-(?:\s|$)/
+/** What opens a value that may go on at any column, behind a tag or an anchor. */
+const OPENED_VALUE = /^(?:[&!]\S*\s+)*(["'[{])(.*)$/
+/** What closes each of them. */
+const CLOSERS: Readonly<Record<string, string>> = {
+  '"': '"',
+  "'": "'",
+  '[': ']',
+  '{': '}',
+}
 
 /** One YAML text with where it begins in the source: a settings file, or one written inside another as a block. */
 type YamlText = {
@@ -83,17 +94,18 @@ const isBareName = (value: unknown, reading: Reading): boolean =>
   )
 
 /** Hides what stands beside a secret's name in the same item: `- name: DB_PASSWORD` with `value: …`. Called by {@link hideSecretsOf}. */
-function hideBeside(item: YAMLMap, reading: Reading): void {
-  const named = item.items.filter(
+function hideBeside({ items }: YAMLMap, reading: Reading): void {
+  const names = items.filter(({ value }) => isBareName(value, reading))
+  const isMentioned = items.some(
     ({ value }) => isScalar(value) && reading.holdsName(value),
   )
-  const isNamed = item.items.some(({ value }) => isBareName(value, reading))
-  if (named.length === 0 && !isNamed) return
-  for (const { key, value } of item.items) {
-    const word = isScalar(key) ? String(key.value) : ''
-    const isValue = isNamed ? !DESCRIBING_KEY.test(word) : VALUE_KEY.test(word)
-    // The name itself stays: it says what is hidden.
-    if (isValue && !isBareName(value, reading)) hideValue(value, reading)
+  if (names.length === 0 && !isMentioned) return
+  for (const pair of items) {
+    // The one name of the item stays; of two that read like names, one may be the value (`local-dev-password`), and the key alone decides.
+    if (names.length === 1 && pair === names[0]) continue
+    const word = isScalar(pair.key) ? String(pair.key.value) : ''
+    if (names.length > 0 ? !DESCRIBING_KEY.test(word) : VALUE_KEY.test(word))
+      hideValue(pair.value, reading)
   }
 }
 
@@ -182,17 +194,114 @@ function anchoredIn(roots: readonly Node[]): Map<string, Node[]> {
   return anchored
 }
 
-/** Lists what stands behind the key of every line, and the whole of a line without one. Called by {@link yamlSecretRangesOf} for a text that is no YAML: which of its values are secrets cannot be told. @example valuesByLine('a: {{ b }}', 0) // => [{ start: 2, end: 10 }] */
-const valuesByLine = (text: string, start: number): TextRange[] =>
-  linesOf({ start: 0, end: text.length }, text)
-    .filter((line) => text[line.start] !== '#')
-    .map((line) => {
-      const key = LINE_KEY.exec(text.slice(line.start, line.end))
-      return {
-        start: start + line.start + (key?.[0].length ?? 0),
-        end: start + line.end,
-      }
+/** What the lines below a key may still belong to, in a text that no parser reads. */
+type OpenValue = {
+  /** The column of the key: whatever stands deeper is a part of its value. */
+  column: number
+  /** Whether nothing stands behind the key, so items at its own column belong to it. */
+  takesItems: boolean
+  /** The sign that ends the value, for one that may go on at any column. */
+  closer: string | undefined
+}
+
+/** Says whether a line is a part of the value above it. Called by {@link valuesByLine}. @example isPartOf({ column: 0, takesItems: true, closer: undefined }, '- a', 0) // => true */
+const isPartOf = (
+  { column, takesItems, closer }: OpenValue,
+  words: string,
+  at: number,
+): boolean =>
+  closer !== undefined ||
+  at > column ||
+  (takesItems && at === column && ITEM_START.test(words))
+
+/** Gives the sign a value still waits for at the end of its line. Called by {@link valuesByLine}. @example closerOf('"first') // => '"' */
+function closerOf(value: string): string | undefined {
+  const [, opener = '', rest = ''] = OPENED_VALUE.exec(value) ?? []
+  const closer = CLOSERS[opener]
+  return closer !== undefined && !rest.includes(closer) ? closer : undefined
+}
+
+/** What one line of a text that is no YAML hides, and what the lines below it may still belong to. */
+type LineReading = {
+  /** Where its hidden part begins; absent for a line that hides nothing. */
+  hiddenFrom?: number
+  open: OpenValue | undefined
+}
+
+/**
+ * Reads one line of a text that is no YAML. Called by {@link valuesByLine} for each line in order.
+ * @param words - The line without its indentation.
+ * @param at - Its column.
+ * @param open - What the lines above left open.
+ * @param rules - Whether the text is a settings file, and whether the first characters of the line name a secret.
+ * @returns What it hides, and what is open below it.
+ * @example readLine('host: local', 0, undefined, { isSettings: true, namesSecret: () => false }) // => { hiddenFrom: 5, open: … }
+ */
+function readLine(
+  words: string,
+  at: number,
+  open: OpenValue | undefined,
+  rules: { isSettings: boolean; namesSecret: (length: number) => boolean },
+): LineReading {
+  if (open && isPartOf(open, words, at)) {
+    const isClosed = open.closer !== undefined && words.includes(open.closer)
+    return { hiddenFrom: 0, open: isClosed ? undefined : open }
+  }
+  // A comment further left ends no value.
+  if (words.startsWith('#')) return { open }
+  const key = LINE_KEY.exec(words)
+  // Neither does the line of a template; a command of a script does.
+  if (!key)
+    return rules.isSettings ? { hiddenFrom: 0, open } : { open: undefined }
+  const keyLength = key[0].length
+  return {
+    hiddenFrom: keyLength,
+    open: openValueOf(words.slice(keyLength).trim(), at + key[1]!.length, {
+      // Below a key of the file's own without a value stand other keys.
+      isParent: rules.isSettings && !rules.namesSecret(keyLength),
+    }),
+  }
+}
+
+/**
+ * Hides what may be a value in a text that is no YAML, line by line: what stands behind each key, and every line that may go on with it, a comment and a key among them, for nobody can tell them from the words of a block.
+ * Of the file itself a line without a key goes whole, because a template decides what it means. Of a script, whose lines are commands, it stays.
+ * Called by {@link yamlSecretRangesOf}.
+ * @param text - The text.
+ * @param namesSecret - Whether a part of it names a secret.
+ * @param isSettings - Whether it is a settings file, and no script written inside one.
+ * @returns The hidden parts, by their places in the text.
+ * @example valuesByLine('a: {{ b }}', () => false, true) // => [{ start: 2, end: 10 }]
+ */
+function valuesByLine(
+  text: string,
+  namesSecret: (range: TextRange) => boolean,
+  isSettings: boolean,
+): TextRange[] {
+  const hidden: TextRange[] = []
+  let open: OpenValue | undefined
+  for (const { start, end } of linesOf({ start: 0, end: text.length }, text)) {
+    const at = start - (text.lastIndexOf('\n', start) + 1)
+    const reading = readLine(text.slice(start, end), at, open, {
+      isSettings,
+      namesSecret: (length) => namesSecret({ start, end: start + length }),
     })
+    open = reading.open
+    if (reading.hiddenFrom !== undefined)
+      hidden.push({ start: start + reading.hiddenFrom, end })
+  }
+  return hidden
+}
+
+/** Says what may still belong to a key's value on the lines below it. Called by {@link valuesByLine}. @returns `undefined` for a key that only holds other keys. @example openValueOf('|', 2, { isParent: true })?.column // => 2 */
+const openValueOf = (
+  written: string,
+  column: number,
+  { isParent }: { isParent: boolean },
+): OpenValue | undefined =>
+  written === '' && isParent
+    ? undefined
+    : { column, takesItems: written === '', closer: closerOf(written) }
 
 /** Splits a part of a text into its lines, each without its indentation; an empty one is left out. Called by {@link yamlSecretRangesOf} and {@link valuesByLine}, so every hidden line reads as one. @example linesOf({ start: 0, end: 5 }, 'a\n  b') // => [{ start: 0, end: 1 }, { start: 4, end: 5 }] */
 function linesOf({ start, end }: TextRange, text: string): TextRange[] {
@@ -210,7 +319,7 @@ function linesOf({ start, end }: TextRange, text: string): TextRange[] {
 /**
  * Finds the values that YAML gives to the name of a secret, wherever they stand: below its key, beside a `name:` that is the secret's, behind an option in a list, and where an anchor repeats one.
  *
- * Why a parser: a key can stand in quotes, a comment between a name and its value, a value in braces or behind `*name`, and each rule by the line let one of them out. A text that the parser refuses, such as a template that is filled in first, loses the values of all its lines: which of them are secrets cannot be told.
+ * Why a parser: a key can stand in quotes, a comment between a name and its value, a value in braces or behind `*name`, and each rule by the line let one of them out. A text that the parser refuses, such as a template that is filled in first or a script that writes a settings file, loses whatever may be a value ({@link valuesByLine}): which of them are secrets cannot be told.
  * What stands on the line of the name itself is hidden by {@link secretLineRangesOf} in any case.
  * Called by {@link secretRangesOf} for a `.yml` or `.yaml` source that names a secret.
  *
@@ -229,7 +338,14 @@ export function yamlSecretRangesOf(
   for (const { text, start, isSettings } of texts) {
     const roots = rootsOf(text)
     if (!roots) {
-      if (isSettings) ranges.push(...valuesByLine(text, start))
+      const namesSecret = (range: TextRange): boolean =>
+        isNamed({ start: start + range.start, end: start + range.end })
+      ranges.push(
+        ...valuesByLine(text, namesSecret, isSettings).map((range) => ({
+          start: start + range.start,
+          end: start + range.end,
+        })),
+      )
       continue
     }
     const reading: Reading = {

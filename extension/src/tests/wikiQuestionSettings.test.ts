@@ -293,6 +293,79 @@ test('a YAML template that no parser reads and that names a secret goes to the m
   ])
 })
 
+// protects=what a text that no parser reads writes below a key; fails_when=a comment, a key or a text in quotes that is a part of a secret's value goes to the model as it stands; no_claim=a secret on a command's own line, which the rule for one line hides
+for (const [how, lines, kept] of [
+  [
+    'a template with a block that begins with a number sign',
+    [
+      '{{- if .Values.db }}',
+      'db:',
+      '  password: |-',
+      '    #orchard',
+      '    key: orchard',
+      '  host: local',
+      '{{- end }}',
+    ],
+    '  host:[masked]',
+  ],
+  [
+    'a template with a line of its own inside the block',
+    [
+      'db:',
+      '  password: |-',
+      '{{- if .Values.db }}',
+      '    #orchard',
+      '{{- end }}',
+      '  host: local',
+    ],
+    '  host:[masked]',
+  ],
+  [
+    'a template with a text in quotes that goes on at the left edge',
+    [
+      '{{ .Values.head }}',
+      'password: "first',
+      'orchard: second"',
+      'host: local',
+    ],
+    'host:[masked]',
+  ],
+  [
+    'a template with items at the column of their key',
+    [
+      '{{ .Values.head }}',
+      'tokens:',
+      '- orchard',
+      '# orchards are further down',
+      'host: local',
+    ],
+    'host:[masked]',
+  ],
+  [
+    'a script that writes a settings file',
+    [
+      'steps:',
+      '  - run: |',
+      '      cat > app.yml <<EOF',
+      '      db:',
+      '        password: |-',
+      '          orchard',
+      '      EOF',
+      '      node release.mjs',
+    ],
+    '      node release.mjs',
+  ],
+] as const)
+  test(`a secret in a text that is no YAML never reaches the model from ${how}`, () => {
+    // Act
+    const masked = maskSecretSourceValues(lines, 'templates/db.yaml')
+
+    // Assert
+    assert.doesNotMatch(masked.join('\n').replace('orchards', ''), /orchard/)
+    assert.equal(masked.length, lines.length)
+    assert.ok(masked.includes(kept), masked.join('\n'))
+  })
+
 // protects=a workflow stays readable; fails_when=a script inside a step is hidden because no parser reads it as YAML, or a step because its text mentions a token; no_claim=what the script's own lines hide
 test('a workflow whose steps name a token keeps its scripts, but for the lines that name it', () => {
   // Arrange
