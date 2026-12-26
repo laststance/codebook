@@ -1,9 +1,14 @@
 import { comparedValueOf } from './comparedValueOf'
+import { createReactWrapperTest } from './createReactWrapperTest'
 import { givenValueStartOf } from './givenValueStartOf'
 import { loopHeadEndOf } from './loopHeadEndOf'
 import type { MaskedSource, TextRange } from './maskedSource'
 import type { ValueStart } from './secretValueStartOf'
-import { secretValueTokensOf, type ValueTokens } from './secretValueTokensOf'
+import {
+  secretValueTokensOf,
+  typeListStepAt,
+  type ValueTokens,
+} from './secretValueTokensOf'
 import { sharedValueStartOf, standsInStatement } from './sharedValueStartOf'
 import { lineAt, tokenFrom } from './sourcePlaces'
 import { tokenTextOf } from './sourceTokens'
@@ -24,66 +29,82 @@ function afterParametersOf(
     : undefined
 }
 
-/** The functions of React that answer the function they are given, so a name given to one names code. `useMemo` is none: it answers what its function returns, which can be the secret. */
-const FUNCTION_KEEPING_CALL = /^(?:memo|forwardRef|useCallback)$/
 /** The most calls around one function that are looked through: `memo(forwardRef(…))`. */
-const KEEPING_CALLS_MAX = 2
+const WRAPPERS_MAX = 2
 /** The most tokens of the types a call is given (`forwardRef<HTMLInputElement, Props>(`). */
 const CALL_TYPES_MAX_TOKENS = 60
+/** The name of a component, which JSX demands to begin with a capital letter; a constant in capitals alone is none. */
+const COMPONENT_NAME = /^[A-Z][\w$]*[a-z]/
 
-/** Finds the name of the call whose brackets open at a token, behind the types it is given. Called by {@link keptFunctionOf}. @returns The name, with `.` before one that belongs to anything but `React`. @example calleeOf(source, 4) // => 'memo' for `React.memo<Props>(` */
-function calleeOf({ text, tokens }: MaskedSource, open: number): string {
-  const textOf = (index: number): string => tokenTextOf(text, tokens, index)
+/** Tells whether a call answers the component it is given ({@link createReactWrapperTest}). */
+type WrapperTest = (callee: number) => boolean
+
+/** Finds the name of the call whose brackets open at a token, behind the types it is given. Called by {@link wrappedFunctionOf}. @returns Its token. @example calleeOf(source, 7) // => 2 for the `memo` of `React.memo<Props>(` */
+function calleeOf({ text, tokens }: MaskedSource, open: number): number {
   let callee = open - 1
   let typeLists = 0
   while (open - callee < CALL_TYPES_MAX_TOKENS) {
-    if (textOf(callee) === '>') typeLists++
+    const word = tokenTextOf(text, tokens, callee)
+    if (word === '>') typeLists++
     if (typeLists === 0) break
-    if (textOf(callee) === '<') typeLists--
+    if (word === '<') typeLists--
     callee--
   }
-  const isMember = textOf(callee - 1) === '.' && textOf(callee - 2) !== 'React'
-  return `${isMember ? '.' : ''}${textOf(callee)}`
+  return callee
 }
 
-/** Whether a stretch of tokens is one argument of a call. What it walks counts against the source as in {@link secretValueTokensOf}. Called by {@link keptFunctionOf}. @example isOneArgument(source, 2, 5) // => false for `a, b` */
+/** Whether a stretch of tokens is one argument of a call; a comma in a list of types separates none. What it walks counts against the source as in {@link secretValueTokensOf}. Called by {@link wrappedFunctionOf}. @example isOneArgument(source, 2, 5) // => false for `a, b` */
 function isOneArgument(
-  { tokens, walk }: MaskedSource,
+  source: MaskedSource,
   first: number,
   end: number,
 ): boolean {
-  for (let at = first; at < end; at = Math.max(at, tokens.pairs[at]!) + 1) {
-    walk.left -= 1
-    if (tokens.kinds[at] === 'comma' || walk.left < 0) return false
+  const { kinds, pairs } = source.tokens
+  let typeLists = 0
+  for (let at = first; at < end; at = Math.max(at, pairs[at]!) + 1) {
+    source.walk.left -= 1
+    typeLists = Math.max(0, typeLists + typeListStepAt(source, at))
+    if (kinds[at] === 'comma' && !typeLists) return false
+    if (source.walk.left < 0) return false
   }
-  return first < end
+  return first < end && typeLists === 0
 }
 
-/** Finds the function a value hands to a call that keeps it ({@link FUNCTION_KEEPING_CALL}), when nothing beside that function could be the secret. Called by {@link bodyOf}. @returns The function's tokens; `undefined` for any other value. @example keptFunctionOf(source, { first: 0, end: 9 }) // => { first: 2, end: 8 } for `memo(() => { run() })` */
-function keptFunctionOf(
+/** Finds the function a value hands to `memo` or `forwardRef` of React, when nothing beside that function could be the secret. Called by {@link unwrappedValueOf}. @returns The function's tokens; `undefined` for any other value. @example wrappedFunctionOf(source, { first: 0, end: 9 }, isWrapper) // => { first: 2, end: 8 } for `memo(() => { run() })` */
+function wrappedFunctionOf(
   source: MaskedSource,
   { first, end }: ValueTokens,
+  isWrapper: WrapperTest,
 ): ValueTokens | undefined {
-  const { text, tokens, unclear } = source
+  const { tokens, unclear } = source
   const open = tokens.pairs[end - 1] ?? -1
-  if (open <= first || !FUNCTION_KEEPING_CALL.test(calleeOf(source, open)))
-    return undefined
-  let last = tokens.kinds[end - 2] === 'comma' ? end - 2 : end - 1
-  // What a callback depends on stands behind it in a list.
-  const list = tokens.pairs[last - 1] ?? -1
-  if (list > open && text[tokens.starts[list]!] === '[') last = list - 1
-  const isClear =
-    unclear[open] === unclear[first] && unclear[last] === unclear[end]
-  return isClear && isOneArgument(source, open + 1, last)
+  if (open <= first || unclear[open] !== unclear[first]) return undefined
+  if (!isWrapper(calleeOf(source, open))) return undefined
+  const last = tokens.kinds[end - 2] === 'comma' ? end - 2 : end - 1
+  return isOneArgument(source, open + 1, last)
     ? { first: open + 1, end: last }
     : undefined
 }
 
-/** Finds the body in braces of a function a value is, or ends with: code, whose own names say what is secret in it. Called by {@link hiddenPartOf}. @returns The body's opening brace; `undefined` for a value that ends with no such body. */
-function bodyOf(source: MaskedSource, value: ValueTokens): number | undefined {
-  let { first, end } = value
-  for (let calls = 0; calls < KEEPING_CALLS_MAX; calls++)
-    ({ first, end } = keptFunctionOf(source, { first, end }) ?? { first, end })
+/** Takes the calls that keep a component off a value, as many as {@link WRAPPERS_MAX}. Called by {@link bodyOf}. @returns The tokens of what is left: the function, or the value itself. @example unwrappedValueOf(source, { first: 0, end: 12 }, isWrapper) // => { first: 4, end: 10 } for `memo(forwardRef(() => { run() }))` */
+function unwrappedValueOf(
+  source: MaskedSource,
+  value: ValueTokens,
+  isWrapper: WrapperTest,
+): ValueTokens {
+  let unwrapped = value
+  for (let calls = 0; calls < WRAPPERS_MAX; calls++)
+    unwrapped = wrappedFunctionOf(source, unwrapped, isWrapper) ?? unwrapped
+  return unwrapped
+}
+
+/** Finds the body in braces of a function a value is, or ends with: code, whose own names say what is secret in it. Called by {@link hiddenPartOf}. @param isWrapper - For the value of a component's name, the test for the calls around its function. @returns The body's opening brace; `undefined` for a value that ends with no such body. */
+function bodyOf(
+  source: MaskedSource,
+  value: ValueTokens,
+  isWrapper: WrapperTest,
+): number | undefined {
+  const { first, end } = unwrappedValueOf(source, value, isWrapper)
   const { text, tokens } = source
   const brace = tokens.pairs[end - 1] ?? -1
   if (brace < first || tokenTextOf(text, tokens, brace) !== '{')
@@ -104,10 +125,11 @@ function bodyOf(source: MaskedSource, value: ValueTokens): number | undefined {
 function hiddenPartOf(
   source: MaskedSource,
   value: ValueTokens,
+  isWrapper: WrapperTest,
 ): TextRange | undefined {
   const { tokens, unclear } = source
   const { first } = value
-  const end = bodyOf(source, value) ?? value.end
+  const end = bodyOf(source, value, isWrapper) ?? value.end
   if (end <= first || unclear[end] === unclear[first]) return undefined
   return { start: tokens.starts[first]!, end: tokens.ends[end - 1]! }
 }
@@ -170,6 +192,14 @@ function givenValueOf(
     : tokens
 }
 
+/** Whether a token declares a component: `const ExtensionToken = …`. Called by {@link codeSecretRangesOf}, because only then a call around a function gives no value. @example isComponentAt(source, 1) // => true for `const ApiToken`, false for `const apiToken` and `const API_TOKEN` */
+const isComponentAt = (
+  { text, tokens }: MaskedSource,
+  index: number,
+): boolean =>
+  COMPONENT_NAME.test(tokenTextOf(text, tokens, index)) &&
+  /^(?:const|let|var)$/.test(tokenTextOf(text, tokens, index - 1))
+
 /** Lists the brackets around a token that were not asked for before, from the inside out. A bracket is looked at once, however many names it holds. Called by {@link codeSecretRangesOf}. */
 function* newBracketsAround(
   { tokens: { parents } }: MaskedSource,
@@ -201,11 +231,16 @@ export function codeSecretRangesOf(
 ): (name: TextRange, value: ValueStart | undefined) => TextRange[] {
   const { starts, pairs } = source.tokens
   const knownBrackets = new Set<number>()
+  const isReactWrapper = createReactWrapperTest(source)
   return (name, value) => {
     const first = tokenFrom(starts, name.start)
     const last = tokenFrom(starts, name.end) - 1
     // A name inside a text (`headers['x-token']`) is no token, but its brackets are.
     const isToken = last >= first
+    const isWrapper: WrapperTest =
+      first === last && isComponentAt(source, first)
+        ? isReactWrapper
+        : () => false
     const lists = Array.from(
       newBracketsAround(source, first, knownBrackets),
       (bracket) =>
@@ -218,6 +253,8 @@ export function codeSecretRangesOf(
       isToken ? givenValueOf(source, first, last) : undefined,
       isToken ? comparedValueOf(source, last) : undefined,
       ...lists,
-    ].flatMap((tokens) => (tokens && hiddenPartOf(source, tokens)) ?? [])
+    ].flatMap(
+      (tokens) => (tokens && hiddenPartOf(source, tokens, isWrapper)) ?? [],
+    )
   }
 }
