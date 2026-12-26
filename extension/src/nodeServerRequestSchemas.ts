@@ -4,10 +4,12 @@ import {
   NODE_SERVER_REQUEST_HEADER_LIMIT,
   SERVER_REQUESTS_API,
 } from './constants'
+import { carriesSchema } from './nodeServerCarrySchemas'
 import { describeNodeServerRequestBodyIssues } from './utils/describeNodeServerRequestBodyIssues'
 import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
 import { nodeServerRequestPathProblem } from './utils/nodeServerRequestPathProblem'
 import { requestHeaderProblem } from './utils/requestHeaderProblem'
+import { tokenHeaderOf } from './utils/tokenHeaderOf'
 
 // What one declared request of a node-server run may say, kept apart from the run's own configuration (`nodeServerConfigSchemas.ts`), which takes one or more of them.
 
@@ -69,6 +71,35 @@ function addHeaderIssues(
 }
 
 /**
+ * Adds an issue for a carried token whose header the request also declares.
+ * Called by the refinement of {@link nodeServerRequestSchema}.
+ * @param request - The parsed request.
+ * @param context - The refinement context that receives the issue at `carries.token.header`.
+ * @example addCarriedHeaderIssue({ headers: { 'x-tenant': 'b' }, carries: { token: { request: 1, field: 'token', header: 'x-tenant' } } }, context) // adds an issue
+ */
+function addCarriedHeaderIssue(
+  request: {
+    headers?: Record<string, string>
+    carries?: { token?: { header?: string; scheme?: string } }
+  },
+  context: z.RefinementCtx,
+): void {
+  const { token } = request.carries ?? {}
+  if (!token) return
+  const { header } = tokenHeaderOf(token)
+  if (
+    Object.keys(request.headers ?? {}).some(
+      (name) => name.toLowerCase() === header,
+    )
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['carries', 'token', 'header'],
+      message: `expected ${header} once: in headers or for the carried token.`,
+    })
+}
+
+/**
  * One request a node-server run sends: its method, its path, its plain headers and, for POST, PUT or PATCH, its body.
  * Parsed as `request` and as each of `additionalRequests` of {@link nodeServerConfigSchema}.
  * @example nodeServerRequestSchema.parse({ method: 'GET', path: '/', headers: { 'accept-language': 'xx' } }) // => same object
@@ -91,9 +122,11 @@ export const nodeServerRequestSchema = z
       })
       .optional(),
     body: z.string().optional(),
+    carries: carriesSchema.optional(),
   })
   .superRefine((request, context) => {
     addHeaderIssues(request, context)
+    addCarriedHeaderIssue(request, context)
     for (const { field, message } of describeNodeServerRequestBodyIssues(
       request,
       effectiveContentTypeOf(request),

@@ -48,12 +48,18 @@ export type DeclaredRequestInput = {
   now?: () => number
   /** Sent as the `Cookie` header when present (the sign-in session); no `Cookie` header otherwise. */
   cookie?: string
+  /** The headers of the tokens the request carries, by name: values of earlier answers, held in memory only. */
+  tokenHeaders?: Readonly<Record<string, string>>
+  /** Called once with the whole body before any of it is shaped for display, so the run masks a token it holds; may return a Promise to await its registration. */
+  onBody?: (body: Buffer) => unknown
   /** Called once when the response headers arrive, before the body is read, with the raw `Set-Cookie` values (empty when none); may return a Promise to await exclusive secret registration before reading the body. */
   onSetCookie?: (values: readonly string[]) => unknown
   /** Called once when the response's status and headers are known and its body is about to be read, so the run can report a stream before it ends; from then on `responseSoFar` answers. */
   onHead?: (head: ResponseHead) => void
   /** Gives the part of an unfinished body that may be shown, up to the last point at which no secret can be cut in two ({@link settledPartOf}, which hides by shape alone when the caller names nothing). */
   settledPart?: (text: string) => string
+  /** A number that changes whenever `settledPart` may give another part of the same text (a new value to mask, the end of a hold). */
+  settledRevision?: () => number
 }
 
 /** What is known of a response before its body: its status and the headers the run shows. */
@@ -125,7 +131,7 @@ function readBody(
 function requestHeadersOf(
   input: Pick<
     DeclaredRequestInput,
-    'port' | 'request' | 'runId' | 'requestRole' | 'cookie'
+    'port' | 'request' | 'runId' | 'requestRole' | 'cookie' | 'tokenHeaders'
   >,
   body: Buffer | undefined,
 ): Record<string, string> {
@@ -144,6 +150,7 @@ function requestHeadersOf(
         : codebookRequestHeaderValue(input.runId, input.requestRole),
     ],
     ['Cookie', input.cookie],
+    ...Object.entries(input.tokenHeaders ?? {}),
     ['Content-Type', body && input.request.contentType],
     ['Content-Length', body && String(body.length)],
   ]
@@ -289,37 +296,56 @@ export function sendDeclaredRequest(
     const startReadingBody = (): void => {
       if (settled) return
       const headersMs = Math.round(now() - startedMs)
+      /** Ends the exchange with the whole answer; a late call after an abort changes nothing. */
+      const finish = (bytes: Buffer, readCut: boolean): void => {
+        if (settled) return
+        // Shape the body first: a throwing shaper or sanitizer must reject `response`, not leave it pending. The message says the server answered (a POST reached it) and never quotes the thrown error.
+        let answer: NodeServerResponse
+        try {
+          answer = {
+            ...describeHead(),
+            body: shapeResponseBody(
+              bytes,
+              contentType,
+              readCut,
+              input.sanitize,
+            ),
+            bodyBytes: bytes.length,
+            readCut,
+            elapsedMs: Math.round(now() - startedMs),
+          }
+        } catch {
+          fail(
+            new StudyError(
+              'REQUEST_FAILED',
+              `The server answered with HTTP ${incoming.statusCode}, but Codebook could not prepare the response body for display.`,
+            ),
+          )
+          return
+        }
+        settled = true
+        input.signal.removeEventListener('abort', abort)
+        resolveResponse(answer)
+      }
       const arrived = readBody(
         incoming,
         (bytes, readCut) => {
-          if (settled) return
-          // Shape the body first: a throwing shaper or sanitizer must reject `response`, not leave it pending. The message says the server answered (a POST reached it) and never quotes the thrown error.
-          let answer: NodeServerResponse
-          try {
-            answer = {
-              ...describeHead(),
-              body: shapeResponseBody(
-                bytes,
-                contentType,
-                readCut,
-                input.sanitize,
-              ),
-              bodyBytes: bytes.length,
-              readCut,
-              elapsedMs: Math.round(now() - startedMs),
-            }
-          } catch {
-            fail(
-              new StudyError(
-                'REQUEST_FAILED',
-                `The server answered with HTTP ${incoming.statusCode}, but Codebook could not prepare the response body for display.`,
-              ),
-            )
+          const { onBody } = input
+          if (!onBody) {
+            finish(bytes, readCut)
             return
           }
-          settled = true
-          input.signal.removeEventListener('abort', abort)
-          resolveResponse(answer)
+          // A token in the body is masked before the body is shaped, so its reader settles first.
+          void (async () => onBody(bytes))().then(
+            () => finish(bytes, readCut),
+            () =>
+              fail(
+                new StudyError(
+                  'REQUEST_FAILED',
+                  `The server answered with HTTP ${incoming.statusCode}, but Codebook could not read the token of its body.`,
+                ),
+              ),
+          )
         },
         () =>
           fail(
@@ -329,23 +355,30 @@ export function sendDeclaredRequest(
             ),
           ),
       )
-      let last: NodeServerResponse | undefined
+      let last: { answer: NodeServerResponse; revision: number } | undefined
       readResponseSoFar = () => {
-        // Shaping reads the whole body, so an answer is built again only when more has arrived.
-        if (last?.bodyBytes !== arrived.size())
+        const revision = input.settledRevision?.() ?? 0
+        // Shaping reads the whole body, so an answer is built again only when more has arrived or another part of it may be shown.
+        if (
+          last?.answer.bodyBytes !== arrived.size() ||
+          last.revision !== revision
+        )
           last = {
-            ...describeHead(),
-            body: shapeOpenBody(
-              arrived.bytes(),
-              contentType,
-              input.settledPart ?? ((text) => settledPartOf(text, {})),
-            ),
-            bodyBytes: arrived.size(),
-            readCut: true,
-            stillOpen: true,
-            elapsedMs: headersMs,
+            revision,
+            answer: {
+              ...describeHead(),
+              body: shapeOpenBody(
+                arrived.bytes(),
+                contentType,
+                input.settledPart ?? ((text) => settledPartOf(text, {})),
+              ),
+              bodyBytes: arrived.size(),
+              readCut: true,
+              stillOpen: true,
+              elapsedMs: headersMs,
+            },
           }
-        return last
+        return last.answer
       }
       let head: ResponseHead
       try {

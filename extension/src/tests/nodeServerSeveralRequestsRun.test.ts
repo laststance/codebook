@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { StudyError } from '../errors'
 import type { NodeServerRequestContext } from '../nodeServerDebugger'
+import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import type { NodeServerResponse } from '../runtime'
 
 import { defer } from './utils/defer'
@@ -371,4 +372,218 @@ test('a run with one plain request shows neither a list of requests nor a next o
   assert.equal('requests' in paused, false)
   assert.equal('stopsHitByOtherRequests' in paused, false)
   assert.equal('requestNumber' in (paused.captures[0] ?? {}), false)
+})
+
+const CART = 'cartValue1234'
+/** A value without a known shape, so only the run's own list masks it. */
+const OPAQUE_VALUE = 'opaque-value-77'
+/** A list whose second request carries what the first one's answer gives. */
+const CARRIES_COOKIES = [
+  { method: 'GET', path: '/cart', carries: { cookies: true } },
+] as const
+const CARRIES_TOKEN = [
+  {
+    method: 'GET',
+    path: '/me',
+    carries: { token: { request: 1, field: 'token' } },
+  },
+] as const
+
+/** A history sink that keeps the name of each report, and what each stop held when it was written. */
+function namedReports() {
+  const reports: string[] = []
+  const stops: unknown[] = []
+  const sink = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (...input: unknown[]): void => {
+        reports.push(String(name))
+        if (name === 'stop') stops.push(input[3])
+      },
+  })
+  return { sink, reports, stops }
+}
+
+// protects=a stop may show the very value a later request carries before the answer says that it is one: nothing of that stretch is saved until it can be masked; fails_when=the stop is written at once, stays unwritten after the answer, or the order changes; no_claim=what the chat reads at that stop
+test('a stop before the answer that gives a carried cookie is saved after it, with the value masked', async () => {
+  // Arrange
+  const { sink, reports, stops } = namedReports()
+  const harness = await readyHarness({
+    additionalRequests: [...CARRIES_COOKIES],
+    history: sink,
+    capture: () => ({
+      path: 'src/routes/users.ts',
+      line: 14,
+      sourceHash: 'cited-hash',
+      facts: [{ path: 'cartId', mode: 'value', display: CART }],
+      unavailable: [],
+      snapshot: { version: 1, frames: [], variables: [], limitations: [] },
+    }),
+  })
+  await sendRequest(harness, 'first')
+  hitWith(harness, NO_CONTEXT)
+  await until(harness, (view) => view.state === 'paused')
+  const beforeTheAnswer = [...reports]
+  // Act
+  harness.sender.exchanges[0]?.onSetCookie?.([`cart=${CART}; Path=/`])
+  // Assert
+  const sent = ['output', 'openRequest', 'markRequestSent']
+  assert.deepEqual(beforeTheAnswer, sent)
+  assert.deepEqual(reports, [...sent, 'stop'])
+  assert.match(JSON.stringify(stops), /"display":"\[masked\]"/)
+  assert.equal(JSON.stringify(stops).includes(CART), false)
+})
+
+// protects=a run that is stopped before the answer still saves what it recorded; fails_when=the held stop is lost with the run; no_claim=a value the answer never gave
+test('a run stopped before a carried cookie was answered saves the stop it held back', async () => {
+  // Arrange
+  const { sink, reports } = namedReports()
+  const harness = await readyHarness({
+    additionalRequests: [...CARRIES_COOKIES],
+    history: sink,
+  })
+  await sendRequest(harness, 'first')
+  hitWith(harness, NO_CONTEXT)
+  await until(harness, (view) => view.state === 'paused')
+  // Act
+  await harness.run.stop()
+  // Assert
+  assert.ok(reports.includes('stop'))
+})
+
+// protects=an answer that is read while it arrives shows no token before the run knows it; fails_when=the open body of the request a token comes from is shown, or it stays hidden once the token is known; no_claim=an answer no request takes a token from
+test('the open answer a token comes from shows nothing until the token can be masked', async () => {
+  // Arrange
+  const harness = await readyHarness({ additionalRequests: [...CARRIES_TOKEN] })
+  await sendRequest(harness, 'first')
+  const first = harness.sender.exchanges[0]
+  assert.ok(first?.settledPart && first.onBody)
+  const body = `{"token":"${OPAQUE_VALUE}"}\n\n`
+  // Act
+  first.onSetCookie?.([])
+  const whileOpen = first.settledPart(body)
+  first.onBody(Buffer.from(body))
+  const onceKnown = first.settledPart(body)
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  await sendRequest(harness, 'second')
+  // Assert
+  assert.equal(whileOpen, '')
+  assert.match(onceKnown, /token.*\[masked\]/)
+  assert.equal(onceKnown.includes(OPAQUE_VALUE), false)
+  assert.deepEqual(
+    Object.entries(harness.sender.exchanges[1]?.tokenHeaders ?? {}),
+    [['authorization', `Bearer ${OPAQUE_VALUE}`]],
+  )
+})
+
+// protects=what a server printed before an early request failed is what the learner needs then; fails_when=the output held for a carried cookie is dropped when the answer never comes; no_claim=a run that signs in, whose output may hold a session
+test('output held for a carried cookie is shown when the request fails without an answer', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [...CARRIES_COOKIES],
+  })
+  await sendRequest(harness, 'first')
+  // Act
+  harness.clock.advance(30_000)
+  const view = harness.run.view()
+  // Assert
+  assert.equal(view.requestFailure?.code, 'REQUEST_TIMEOUT')
+  assert.equal(harness.server.releasedHeld, 1)
+  assert.equal(harness.server.droppedHeld, 0)
+  assert.equal(view.nextRequest?.waitsForRequest, undefined)
+})
+
+// protects=a list never blocks itself: a long poll that waits for the next request does not hold that request back once one answer is there; fails_when=a request that carries cookies waits for every earlier answer; no_claim=which answer set the cookie
+test('a request that carries cookies goes out while a later-sent long poll still waits', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [
+      { method: 'GET', path: '/poll' },
+      { method: 'POST', path: '/message', carries: { cookies: true } },
+    ],
+  })
+  await sendRequest(harness, 'first')
+  const beforeAnyAnswer = harness.run.view().nextRequest
+  openResponse(harness, 0)
+  harness.sender.exchanges[0]?.onSetCookie?.([`cart=${CART}; Path=/`])
+  await sendRequest(harness, 'poll')
+  // Act
+  const besideThePoll = harness.run.view().nextRequest
+  await sendRequest(harness, 'message')
+  // Assert
+  assert.equal(beforeAnyAnswer?.waitsForRequest, undefined)
+  assert.equal(besideThePoll?.waitsForRequest, undefined)
+  assert.equal(harness.sender.exchanges[2]?.cookie, `cart=${CART}`)
+})
+
+// protects=a second request never overtakes the sign-in: it waits until the first declared one left; fails_when=it goes out while the sign-in is under way, or the first request reads as sent then; no_claim=the password box
+test('no further request goes out while the sign-in is under way', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [...SECOND_REQUEST],
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'password',
+      secret: 'ask-learner',
+    },
+  })
+  await harness.run.sendRequest('first', { secret: 'learner-password' })
+  // Act
+  const whileSigningIn = harness.run.view()
+  const early = await harness.run
+    .sendRequest('second')
+    .catch((error: StudyError) => error.code)
+  // Assert
+  assert.equal(whileSigningIn.signIn?.state, 'signing-in')
+  assert.deepEqual(
+    whileSigningIn.requests?.map(({ state }) => state),
+    ['not-sent', 'not-sent'],
+  )
+  assert.equal(whileSigningIn.nextRequest?.waitsForRequest, 1)
+  assert.equal(early, 'RUN_NOT_READY')
+  assert.equal(harness.sender.exchanges.length, 1)
+})
+
+// protects=a token stands in the body, so its headers alone let no request go; fails_when=the request goes out once the status is there and fails for want of the token; no_claim=how long a body takes
+test('a request that carries a token waits until the answer that holds it is whole', async () => {
+  // Arrange
+  const harness = await readyHarness({ additionalRequests: [...CARRIES_TOKEN] })
+  await sendRequest(harness, 'first')
+  openResponse(harness, 0)
+  // Act
+  const withHeadersOnly = harness.run.view().nextRequest
+  const early = await harness.run
+    .sendRequest('second')
+    .catch((error: StudyError) => error.code)
+  // Assert
+  assert.equal(withHeadersOnly?.waitsForRequest, 1)
+  assert.equal(early, 'RUN_NOT_READY')
+  assert.equal(harness.sender.exchanges.length, 1)
+})
+
+// protects=a cookie goes where a browser would send it: below the folder of the request that set it; fails_when=it goes along to every path, or to none; no_claim=a cookie that names its own path
+test('a cookie without a path of its own goes only below the path of the request that set it', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    request: { method: 'POST', path: '/cart/items' },
+    additionalRequests: [
+      { method: 'GET', path: '/cart/list', carries: { cookies: true } },
+      { method: 'GET', path: '/profile', carries: { cookies: true } },
+    ],
+  })
+  await sendRequest(harness, 'first')
+  harness.sender.exchanges[0]?.onSetCookie?.([`cart=${CART}`])
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  // Act
+  await sendRequest(harness, 'second')
+  await sendRequest(harness, 'third')
+  // Assert
+  assert.deepEqual(
+    harness.sender.exchanges.map(({ cookie }) => cookie),
+    [undefined, `cart=${CART}`, undefined],
+  )
+  assert.equal(harness.run.view().request?.carried, undefined)
 })

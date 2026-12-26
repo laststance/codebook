@@ -105,6 +105,7 @@ test('the sign-in body holds the typed password and the declared request follows
     'signal',
     'onHead',
     'settledPart',
+    'settledRevision',
     'sanitize',
     'cookie',
     'onSetCookie',

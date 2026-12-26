@@ -19,19 +19,25 @@ type RequestFields = {
   additionalStops?: readonly { afterRequest?: unknown }[]
 }
 
+/** What the format reads of a declared sign-in: whether it names a token, which API 1.70 added too. */
+type SignInFields = { signIn?: { token?: unknown } | undefined }
+
 /**
- * Says whether a configuration declares request headers, `env`, several requests or a stop of one of them.
+ * Says whether a configuration declares request headers, `env`, several requests, a stop of one of them, or a sign-in that answers a token.
  *
  * Why it exists: such a run is told apart everywhere by one question: its history names the request of each entry ({@link headerFormatNamesRequests}), and the learner reads what goes out before each send. Called by {@link nodeServerHistoryHeaderFormatOf} and by the run.
  * @param configuration - The parsed node-server configuration.
  * @returns `true` when one of those fields is declared.
  * @example declaresRequestFields({ request: { headers: { origin: 'https://a.example' } } }) // => true
  */
-export function declaresRequestFields(configuration: RequestFields): boolean {
+export function declaresRequestFields(
+  configuration: RequestFields & SignInFields,
+): boolean {
   return (
     configuration.env !== undefined ||
     configuration.additionalRequests !== undefined ||
     configuration.request?.headers !== undefined ||
+    configuration.signIn?.token !== undefined ||
     [configuration.source, ...(configuration.additionalStops ?? [])].some(
       (stop) => stop?.afterRequest !== undefined,
     )
@@ -53,9 +59,9 @@ export function nodeServerHistoryHeaderFormatOf(
   configuration: {
     entry: string
     loader: string
-    signIn?: unknown
     nodeOptions?: unknown
-  } & RequestFields,
+  } & RequestFields &
+    SignInFields,
 ): number {
   const hasSignIn = configuration.signIn !== undefined
   if (declaresRequestFields(configuration))

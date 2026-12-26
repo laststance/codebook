@@ -537,6 +537,7 @@ function refuseNamedRequest(entry: NodeServerHistoryEntry): void {
     'openRequests' in entry ||
     'headers' in entry ||
     'stillOpen' in entry ||
+    'carried' in entry ||
     'attribution' in entry
   )
     throw new Error(

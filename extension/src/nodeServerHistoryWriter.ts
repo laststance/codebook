@@ -93,13 +93,14 @@ export class NodeServerHistoryWriter extends NodeRunHistoryWriter<NodeServerHist
 
   /**
    * Records that Codebook opens a send attempt; the path is stored with the values of secret-named query parameters and of `code` masked ({@link maskSecretQueryValues}).
-   * @param input - The time, the attempt's number counted from 1, the declared request it sends (`requestNumber`, only in a journal that names requests) and the request line.
+   * @param input - The time, the attempt's number counted from 1, the declared request it sends and what it takes from earlier answers (`requestNumber` and `carried`, only in a journal that names requests) and the request line.
    * @example await writer.appendRequest({ elapsedMs: 40, attempt: 1, method: 'POST', path: '/api/x?token=abc', bodyBytes: 12 })
    */
   appendRequest(input: {
     elapsedMs: number
     attempt: number
     requestNumber?: number
+    carried?: ('cookies' | 'token')[]
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     path: string
     bodyBytes: number

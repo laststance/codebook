@@ -8,6 +8,7 @@ import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { isResponseStillOpen } from './isResponseStillOpen'
 import {
+  carriedOf,
   declaredHeadersOf,
   declaredRequestsOf,
   hasSeveralRequests,
@@ -495,6 +496,7 @@ export function describeServerEventRow(
         heading: `${NODE_SERVER_REPLAY_TEXT.eventRequest}${place}`,
         body: joinLines(
           `${event.method} ${event.path}`,
+          carriedOf(event),
           declaredHeadersOf(model, event.requestNumber),
         ),
       }

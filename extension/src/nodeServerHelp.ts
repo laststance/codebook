@@ -16,6 +16,7 @@ import {
   NODE_SERVER_PORT_MIN,
   NODE_SERVER_PROFILE,
   NODE_SERVER_REQUEST_BODY_LIMIT_BYTES,
+  REPOSITORY_CONFIG_LIMIT_BYTES,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
   NODE_SERVER_REQUEST_HEADER_LIMIT,
@@ -87,7 +88,7 @@ const NODE_SERVER_BUN_HELP = {
     "Bun reports a function's own scopes as closures, in the same kind of scope as an enclosing function's and the module's; the native debugger shows them live as Closure scopes. A declared inspection reads a name as the stopped code sees it, as on a Node run. A saved replay of a Bun stop keeps the call stack and the declared inspections (listed under Recorded inspections in the replay's native debugger) and saves no automatic copy of the stop's scopes, because Codebook cannot tell the stopped function's own closures from an enclosing function's with certainty. Declare an inspection for every value the explanation relies on.",
 } as const
 
-/** The declarations the help shows: a minimal GET, a POST with a JSON body, a request behind sign-in, a server in a monorepo package and two requests to a full server. None names a repository's own code; each is a shape to adapt. */
+/** The declarations the help shows: a minimal GET, a POST with a JSON body, a request behind sign-in, a list of requests behind a sign-in that answers a token, a server in a monorepo package and two requests to a full server. None names a repository's own code; each is a shape to adapt. */
 const NODE_SERVER_HELP_SAMPLES = {
   minimalGet: sampleStart({
     entry: 'src/server.ts',
@@ -136,6 +137,26 @@ const NODE_SERVER_HELP_SAMPLES = {
     source: SAMPLE_SOURCE,
     inspections: [{ path: 'context.user.id', mode: 'value', required: true }],
   }),
+  signInCreateThenList: sampleStart({
+    entry: 'src/server.ts',
+    port: 4100,
+    signIn: {
+      path: '/api/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'password',
+      secret: ASK_LEARNER_SECRET,
+      token: { field: 'data.token' },
+    },
+    request: {
+      method: 'POST',
+      path: '/api/items',
+      contentType: 'application/json',
+      body: '{"name":"example"}',
+    },
+    additionalRequests: [{ method: 'GET', path: '/api/items' }],
+    source: SAMPLE_SOURCE,
+    inspections: [{ path: 'items.length', mode: 'value', required: true }],
+  }),
   monorepoPackageRoot: sampleStart({
     packageRoot: 'apps/api',
     entry: 'src/index.ts',
@@ -174,12 +195,13 @@ const NODE_SERVER_HELP_SAMPLES = {
   }),
 } as const
 
-/** The `requests` section of `codebook://help/node-server` (API 1.70): headers, variables, several requests and a response that stays open, each with its rule, and what the learner hears before a send. */
+/** The `requests` section of `codebook://help/node-server` (API 1.70): headers, variables, several requests, what they carry of earlier answers and a response that stays open, each with its rule, and what the learner hears before a send. */
 const NODE_SERVER_REQUESTS_HELP = {
   minimumApi: SERVER_REQUESTS_API,
   headers: `request.headers: 1 to ${NODE_SERVER_REQUEST_HEADER_LIMIT} plain headers the question turns on, as written on the wire: { "accept-language": "xx, yy" } for a language the server does not have, if-none-match for a 304, origin or sec-fetch-site for a cross-site check, idempotency-key, user-agent for a bot, x-… for the app's own. A credential (authorization, cookie, an API key, a token) is refused by name and by shape: declare signIn for a session, else send the request without it and explain the 401 or 403. nodeServer.response.headers shows a fixed list and nothing else: ${SHOWN_RESPONSE_HEADERS.join(', ')}; a value in another header (x-…, a cookie) is read at a stop.`,
   env: "env: plain variables for the server's process, for a state the question needs (a limit of 1, NODE_ENV production). Read in the source which name the server reads. Refused: a secret by name or shape, one that loads code (NODE_OPTIONS), one Codebook keeps itself (PATH, HOME, HOST), and a PORT other than the declared port.",
-  several: `additionalRequests: up to ${NODE_SERVER_REQUEST_LIMIT - 1} more requests, for a question one request cannot show: a full server while the first stream is open, the same key twice, a message that reaches another client. Each is sent by its own codebook_action with a new key, in this order and once; nodeServer.nextRequest says what goes out next, nextActions lists http-request while one can go out, and nodeServer.requests lists every one with its state (not-sent; prepared: its connection is checked; written: no answer yet; headers: its response is still open; ended; broken) and, for all but the one sent last, its answer. nodeServer.state, request and response speak of the request sent last. The next one may go out while an earlier one is still open or after it failed, not while the server stands at a stop: continue the stop first (RUN_NOT_READY says that nothing was sent; send it again with a new key). When the first request waits for the second (a long poll, a lock), send the second as soon as nextActions lists it: a request without headers fails after ${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of running time. Not beside signIn.`,
+  several: `additionalRequests: up to ${NODE_SERVER_REQUEST_LIMIT - 1} more requests (the whole configuration at most ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes), for a question one request cannot show: create, then list; a full server while the first stream is open, the same key twice, a message that reaches another client. Each is sent by its own codebook_action with a new key, in this order and once; nodeServer.nextRequest says what goes out next, nextActions lists http-request while one can go out (nextRequest.waitsForRequest names the earlier request it waits for otherwise), and nodeServer.requests lists every one with its state (not-sent; prepared: its connection is checked; written: no answer yet; headers: its response is still open; ended; broken) and, for all but the one sent last, its answer. nodeServer.state, request and response speak of the request sent last. The next one may go out while an earlier one is still open or after it failed, not while the server stands at a stop: continue the stop first (RUN_NOT_READY says that nothing was sent; send it again with the same key). When the first request waits for the second (a long poll, a lock), send the second as soon as nextActions lists it: a request without headers fails after ${NODE_SERVER_REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of running time. Beside signIn every request goes out with the session.`,
+  carries: `carries on one of additionalRequests: what it needs from an earlier answer. cookies: true sends the cookies the earlier answers set, as the same browser would (a cart, a guest session, a CSRF cookie). token: { request: 1, field: "data.token" } reads that property of request 1's JSON answer and sends it as "authorization: Bearer <token>", or as header and scheme say (header: "x-csrf-token"). Without carries each request is a client of its own. Codebook reads the value from the answer, so never ask for or declare one; it is masked from the answer on (a stop before that answer can still show it in a variable: do not repeat it), and the replay says only that it went along (request.carried). Send the request once nextRequest has no waitsForRequest. An answer without the token ends this request as REQUEST_VALUE_MISSING, unsent, and the next one can still go. While such an answer is awaited the server's output appears late.`,
   afterRequest:
     'afterRequest on a stop: the number of the request it belongs to, from 1. Work of another request passes it and is listed in stopsHitByOtherRequests. Without it the stop pauses for every request, so the same line can be compared: pause.requestNumber names the request.',
   stillOpen: `A response that has not ended ${NODE_SERVER_RESPONSE_SETTLE_MS / MILLISECONDS_PER_SECOND} s of running time after its headers reads responded with response.stillOpen: its status, headers and what has arrived so far, without an end that may still become a secret (… at least n more bytes). Report it as open, never as complete; read the run again for what arrived since. Its connection stays open until codebook_stop, so stop the run only when nothing more is to be shown. A declared stop may still pause after it.`,
@@ -197,20 +219,20 @@ const PAUSE_HOLD_SECONDS =
  */
 const NODE_SERVER_SIGN_IN_HELP = {
   when: "Declare signIn when the declared request's route answers 401 or 403 without a session, so its handler never runs: Codebook signs in first, keeps the session cookie in memory only and sends the declared request with it, so a stop inside the authenticated handler pauses with the signed-in user's own values. Declare it only when codebook_status reports API 1.31 or later; an older Codebook refuses the field as INVALID_CONFIGURATION. Read the sign-in route and the field names from the server's own source.",
-  shape: `signIn is { path, fields, secretField, secret: "${ASK_LEARNER_SECRET}" }. Codebook sends one POST with content-type application/json to path; its JSON body is fields plus the learner's typed password under secretField. fields holds 1 to 8 non-secret entries (an email or a username, for example). The declared request must not be the sign-in route itself. See samples.signInThenPost.`,
+  shape: `signIn is { path, fields, secretField, secret: "${ASK_LEARNER_SECRET}" }. With an API that answers a token in its JSON body instead of a cookie add token: { field: "token" } (API ${SERVER_REQUESTS_API}; field is the property's name, with dots for a nested one; the token goes out as "authorization: Bearer <token>", or as header and scheme say). Codebook sends one POST with content-type application/json to path; its JSON body is fields plus the learner's typed password under secretField. fields holds 1 to 8 non-secret entries (an email or a username, for example). The declared request must not be the sign-in route itself. With additionalRequests every request goes out with the session. See samples.signInThenPost.`,
   account:
     "Ask the learner in the chat which account to sign in with and put only its non-secret fields (such as the email) in fields. Never ask for the password and never put it in the configuration or the chat: a field key named like a password or token, or a value shaped like a credential, is refused as INVALID_CONFIGURATION. The fields are saved in the Server replay's declaration, so they must stay non-secret.",
-  learnerQuestions: `codebook_action asks the learner twice, in the editor, and the chat cannot answer either. First one modal names the sign-in (POST and its path) and the declared request, also when the declared request is a GET, because the sign-in creates a session on the server. Only after Send, a masked password box asks for the password; it refuses a password shorter than 8 characters, so tell the learner to use a test account whose password has 8 or more characters. A cancel or no answer within ${PAUSE_HOLD_SECONDS} s at either question answers REQUEST_NOT_CONFIRMED with details.question "request" (the modal) or "secret" (the box); nothing was sent, the run stays ready and the same key can send again.`,
+  learnerQuestions: `codebook_action asks the learner twice, in the editor, and the chat cannot answer either. First one modal names the sign-in (POST and its path) and the declared request (or the whole list of several), also when the declared request is a GET, because the sign-in creates a session on the server. Only after Send, a masked password box asks for the password; it refuses a password shorter than 8 characters, so tell the learner to use a test account whose password has 8 or more characters. A cancel or no answer within ${PAUSE_HOLD_SECONDS} s at either question answers REQUEST_NOT_CONFIRMED with details.question "request" (the modal) or "secret" (the box); nothing was sent, the run stays ready and the same key can send again.`,
   afterTheReceipt:
-    "The receipt returns once the sign-in request is written, and the declared request follows by itself when the sign-in gives a session cookie. Read the run as usual (nodeServer.signIn reads awaiting-learner, signing-in, signed-in or failed). The cookie and the password are masked wherever Codebook writes or serves run data, so you never see them. With signIn the server output appears once the declared request's response begins (it is held until then so a new session value can be masked), and output of a request that ends without a response is not kept (the journal records node-server.output-withheld).",
+    "The receipt returns once the sign-in request is written, and the declared request follows by itself when the sign-in gives a session cookie (or the declared token); a further one is sent by its own codebook_action. After a sign-in that failed no request of the run goes out. Read the run as usual (nodeServer.signIn reads awaiting-learner, signing-in, signed-in or failed). The cookie, the token and the password are masked wherever Codebook writes or serves run data once it knows them (a stop before an answer that renews the session can show the new value: do not repeat it). With signIn the server output appears once the declared request's response begins (it is held until then so a new session value can be masked), and output of a request that ends without a response is not kept (the journal records node-server.output-withheld).",
   stops:
     "A declared stop that the sign-in request itself reaches is resumed by Codebook without capturing anything, and is listed in stopsHitDuringSignIn; it does not count as reached, so it can still pause during the declared request. So is a stop that work the sign-in started (a timer its handler set) reaches while a request of the run is out, the declared request included (see attribution). Between the sign-in's response and the declared request's first byte no request is out, so such a stop reached then is held as unattributed, outside the request. A pause of the learner stays theirs.",
   failure:
-    'NODE_SERVER_SIGN_IN_FAILED (details.status and details.reason rejected or no-session-cookie) means the sign-in gave no session and the declared request was not sent; its recovery below says what to tell the learner. A wrong password is one new run: stop the failed run, then start again and let the learner retype it. An account the app does not know is created by the learner in the app first. A transport failure during the sign-in keeps its own code with details.phase "sign-in", and the declared request was never sent.',
+    'NODE_SERVER_SIGN_IN_FAILED (details.status and details.reason rejected, no-session-cookie or no-token) means the sign-in gave no session and the declared request was not sent; its recovery below says what to tell the learner. A wrong password is one new run: stop the failed run, then start again and let the learner retype it. An account the app does not know is created by the learner in the app first. A transport failure during the sign-in keeps its own code with details.phase "sign-in", and the declared request was never sent.',
   observedAuthResponse:
-    'A 401 or 403 from the declared request after nodeServer.signIn reads signed-in is an observed response: explain that the server may need a credential this contract does not send (a bearer token or a CSRF header), and never loop on new runs.',
+    'A 401 or 403 from the declared request after nodeServer.signIn reads signed-in is an observed response: explain that the server may need a credential this run does not send (a token: signIn.token; a CSRF header: carries, see requests), and never loop on new runs.',
   saved:
-    'A Server replay of a run with signIn is saved as history format 3, which an older Codebook does not list (it stays on disk). The replay holds the sign-in step (path, status and time) but never the password, the cookie or a header of the declared request.',
+    'A Server replay of a run with signIn is saved as history format 3 (9 with signIn.token, headers, env or additionalRequests), which an older Codebook does not list (it stays on disk). The replay holds the sign-in step (path, status and time) but never the password, the cookie or the token.',
 }
 
 /** The `attribution` section of `codebook://help/node-server` (Issue 388): which request's handling a declared stop belongs to, read from that request's own async context in the server process, the work that context does not reach and the work it also covers (callbacks of a connection the request opened), and when the request window's timing still decides. */
@@ -256,7 +278,11 @@ const NODE_SERVER_CODES: readonly { code: ErrorCode; when: string }[] = [
   },
   {
     code: 'NODE_SERVER_SIGN_IN_FAILED',
-    when: 'request: the declared signIn answered a status other than 2xx, or a 2xx without a session cookie; the declared request was not sent',
+    when: 'request: the declared signIn answered a status other than 2xx, or a 2xx without a session cookie or the declared token; the declared request was not sent',
+  },
+  {
+    code: 'REQUEST_VALUE_MISSING',
+    when: 'request: the answer of the earlier request that carries.token names is over and holds no such token; the request was not sent',
   },
   {
     code: 'NO_PAUSE',

@@ -445,25 +445,37 @@ test('a plain history tells a stream of exactly 1 MiB from a body that was cut t
 })
 
 // protects=the saved bytes of one plain request, which an older Codebook reads strictly; fails_when=a history in an older format takes a field that format does not have; no_claim=the older version's own code
-test('a history of one plain request refuses the fields that name a request', async (t) => {
+test('a history of one plain request refuses the fields that name a request or what it carried', async (t) => {
   // Arrange
   const { repository } = await openServerRepository(t)
-  const writer = await repository.serverHistories.start(
-    nodeServerHistoryHeader(SERVER_WORKSPACE_KEY),
-  )
   const [first] = OVERLAPPING
-  assert.ok(first)
+  assert.ok(first?.type === 'request')
+  const { requestNumber, ...plain } = first
+  const refusalOf = async (entry: NodeServerHistoryEntryInput) => {
+    const writer = await repository.serverHistories.start(
+      nodeServerHistoryHeader(SERVER_WORKSPACE_KEY),
+    )
+    const refusal = await writer.appendEntry(entry).then(
+      () => 'accepted',
+      (error: Error) => error.message,
+    )
+    writer.abandon()
+    return refusal
+  }
   // Act
-  const refusal = await writer.appendEntry(first).then(
-    () => 'accepted',
-    (error: Error) => error.message,
-  )
-  writer.abandon()
+  const refusals = {
+    plain: await refusalOf(plain),
+    named: await refusalOf({ ...plain, requestNumber }),
+    carrying: await refusalOf({ ...plain, carried: ['cookies'] }),
+  }
   // Assert
-  assert.equal(
-    refusal,
-    'Node server history names a request without a format 8 header.',
-  )
+  const sentence =
+    'Node server history names a request without a format 8 header.'
+  assert.deepEqual(refusals, {
+    plain: 'accepted',
+    named: sentence,
+    carrying: sentence,
+  })
 })
 
 // protects=a learner who opens a replay that a later Codebook saved, in a second editor with this one; fails_when=the learner gets schema issues instead of what to do, or the files change; no_claim=versions before this one, which do not list such a replay

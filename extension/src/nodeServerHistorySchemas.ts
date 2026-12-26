@@ -254,6 +254,12 @@ export const nodeServerHistoryEntrySchema = z.discriminatedUnion('type', [
     ...base,
     attempt,
     requestNumber,
+    // What the request took from earlier answers, never with a value; only in a journal that names requests.
+    carried: z
+      .array(z.enum(['cookies', 'token']))
+      .min(1)
+      .max(2)
+      .optional(),
     method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
     path: z.string().min(1).max(NODE_SERVER_HISTORY_LOCATION_LIMIT_CHARS),
     bodyBytes: z.number().int().nonnegative(),

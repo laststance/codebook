@@ -9,7 +9,12 @@ import type {
   NodeServerView,
 } from '../runtime'
 
-import { canBecome, type RequestAttemptState } from './requestAttemptState'
+import type { AnswerProgress } from './carriedValues'
+import {
+  canBecome,
+  isAttemptOver,
+  type RequestAttemptState,
+} from './requestAttemptState'
 import { RunningTimeLimit, type RunClock } from './runningTimeLimit'
 
 /** What an exchange tells the run that owns it. */
@@ -43,6 +48,8 @@ export class RequestExchange {
   isOvertime = false
   /** Whether the run reports the response although it has not ended. */
   isShownOpen = false
+  /** Whether the declared request itself was opened; not before the answer of the sign-in the attempt may begin with. */
+  isDeclaredOpen: boolean
   private readonly requestLimit: RunningTimeLimit
   private readonly settleLimit: RunningTimeLimit
   private cancelWall?: () => void
@@ -54,7 +61,10 @@ export class RequestExchange {
     readonly sent: NodeServerSentRequest,
     private readonly clock: RunClock,
     private readonly listeners: ExchangeListeners,
+    /** What is under way: the run's sign-in, with which the attempt of the first request begins, or the declared request. */
+    public phase: 'sign-in' | 'request' = 'request',
   ) {
+    this.isDeclaredOpen = phase === 'request'
     this.requestLimit = new RunningTimeLimit(
       NODE_SERVER_REQUEST_TIMEOUT_MS,
       clock,
@@ -81,7 +91,24 @@ export class RequestExchange {
 
   /** The sign-in of the exchange was answered: its declared request has still to be connected and written. @example exchange.prepareDeclared() */
   prepareDeclared(): void {
+    this.phase = 'request'
     this.state = 'prepared'
+  }
+
+  /** Whether the first byte of the declared request has still to leave, also while its sign-in is out. @example exchange.isBeforeDeclaredByte // => true while the connection is checked */
+  get isBeforeDeclaredByte(): boolean {
+    return this.phase === 'sign-in'
+      ? !isAttemptOver(this.state)
+      : this.state === 'prepared'
+  }
+
+  /** Says how far the answer is, for a later request that needs something of it. @example exchange.answerProgress() // => { hasHeaders: true, isOut: false } */
+  answerProgress(): AnswerProgress {
+    return {
+      // An answer whose headers could not be shown is known by its end.
+      hasHeaders: this.status !== undefined || this.state === 'ended',
+      isOut: !isAttemptOver(this.state) && !this.isOvertime,
+    }
   }
 
   /** Starts the time limits, when the request's window opens. @example exchange.start() */

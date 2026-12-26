@@ -27,6 +27,7 @@ import {
   type RecordedAttempt,
 } from './readRequestAttempts'
 import {
+  carriedOf,
   declaredHeadersOf,
   declaredRequestsOf,
   hasSeveralRequests,
@@ -107,7 +108,7 @@ function oneRequestRegion(
       describeServerRequestClaim({
         sent: wasWrittenAt(attempt, selected.sequence),
         ...withdrawalOf(model, attempt, state),
-      }) + requestDetails(model, selected, requestNumber),
+      }) + requestDetails(model, selected, attempt),
   }
 }
 
@@ -132,14 +133,22 @@ function withdrawalOf(
     : {}
 }
 
+/** Finds the entry that opened an attempt. */
+function openingOf(
+  model: ServerReplayModel,
+  attempt: RecordedAttempt | undefined,
+): ServerReplayEvent | undefined {
+  return model.events.find(
+    ({ sequence }) => sequence === attempt?.opened.sequence,
+  )
+}
+
 /** Words the request line of an attempt. @example requestLineOf(model, attempt) // => 'GET /events' */
 function requestLineOf(
   model: ServerReplayModel,
   attempt: RecordedAttempt | undefined,
 ): string {
-  const request = model.events.find(
-    ({ sequence }) => sequence === attempt?.opened.sequence,
-  )
+  const request = openingOf(model, attempt)
   return request?.type === 'request' ? `${request.method} ${request.path}` : ''
 }
 
@@ -179,21 +188,28 @@ function requestPlace(model: ServerReplayModel, requestNumber: number): string {
 }
 
 /**
- * Words what a request met and carried beside its line: the other requests still open, and its declared headers.
+ * Words what a request met and carried beside its line: the other requests still open, what it took from earlier answers, and its declared headers.
  * Called by {@link oneRequestRegion}.
  * @param model - The replay model.
  * @param selected - The selected event.
- * @param requestNumber - The request of the moment.
+ * @param attempt - The attempt of the moment.
  * @returns The details, each behind ` · `; nothing for one plain request.
- * @example requestDetails(model, selected, 2) // => ' · request 1 still open · accept-language: xx'
+ * @example requestDetails(model, selected, attempt) // => ' · request 1 still open · with the cookies of earlier answers · accept-language: xx'
  */
 function requestDetails(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
-  requestNumber: number,
+  attempt: RecordedAttempt,
 ): string {
-  const headers = declaredHeadersOf(model, requestNumber)
-  return `${openRequestsBeside(model, requestNumber, selected)}${headers === undefined ? '' : ` · ${headers}`}`
+  const { requestNumber } = attempt
+  const details = [
+    carriedOf(openingOf(model, attempt)),
+    declaredHeadersOf(model, requestNumber),
+  ].filter((detail) => detail !== undefined)
+  return (
+    openRequestsBeside(model, requestNumber, selected) +
+    details.map((detail) => ` · ${detail}`).join('')
+  )
 }
 
 /**

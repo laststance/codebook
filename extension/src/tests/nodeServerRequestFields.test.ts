@@ -8,6 +8,14 @@ import { nodeServerHistoryHeaderFormatOf } from '../utils/nodeServerHistoryHeade
 
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 
+/** A sign-in as a chat declares it. */
+const SIGN_IN = {
+  path: '/login',
+  fields: { email: 'learner@example.test' },
+  secretField: 'password',
+  secret: 'ask-learner',
+}
+
 /** A declaration of one plain GET, the base every test changes in one place. */
 function declarationWith(changes: Record<string, unknown> = {}) {
   const browser = createConfiguredStudy().configuration
@@ -197,7 +205,7 @@ test('a run may declare plain variables and none that holds a secret, loads code
   assert.match(answers.empty, /expected 1 to 16 variables/)
 })
 
-// protects=the bound of a run and the places a stop may name; fails_when=nine requests, a stop of an undeclared request, or a second request beside signIn is accepted; no_claim=the run's own order
+// protects=the bound of a run and the places a stop may name; fails_when=nine requests or a stop of an undeclared request is accepted, or a second request behind a sign-in is refused; no_claim=the run's own order
 test('a run declares at most eight requests, and a stop names one of them', () => {
   // Arrange
   const more = (count: number) =>
@@ -215,25 +223,20 @@ test('a run declares at most eight requests, and a stop names one of them', () =
       source: { ...source, afterRequest: 3 },
     }),
     single: answerTo({ source: { ...source, afterRequest: 1 } }),
-    signIn: answerTo({
-      additionalRequests: more(1),
-      signIn: {
-        path: '/login',
-        fields: { email: 'learner@example.test' },
-        secretField: 'password',
-        secret: 'ask-learner',
-      },
-    }),
+    signIn: answerTo({ additionalRequests: more(1), signIn: SIGN_IN }),
   }
   // Assert
   assert.equal(answers.eight, 'accepted')
-  assert.match(answers.nine, /expected at most 7 additional requests/)
+  assert.match(
+    answers.nine,
+    /expected at most 7 additional requests; send the rest in another run\./,
+  )
   assert.match(
     answers.beyond,
     /source\.afterRequest: expected a request from 1 to 2/,
   )
   assert.match(answers.single, /only beside additionalRequests/)
-  assert.match(answers.signIn, /expected no additionalRequests beside signIn/)
+  assert.equal(answers.signIn, 'accepted')
 })
 
 // protects=older versions: only a run that uses a new field gets a format they list as saved by a newer Codebook, and a plain one keeps its own; fails_when=a plain run changes its format, or a new field is saved in an old one; no_claim=what an older version prints
@@ -243,12 +246,7 @@ test('only a run that declares headers, variables or several requests is saved i
     nodeServerHistoryHeaderFormatOf(
       nodeServerConfigSchema.parse(declarationWith(changes)),
     )
-  const signIn = {
-    path: '/login',
-    fields: { email: 'learner@example.test' },
-    secretField: 'password',
-    secret: 'ask-learner',
-  }
+  const signIn = SIGN_IN
   // Act
   const formats = [
     formatOf({}),
@@ -261,7 +259,81 @@ test('only a run that declares headers, variables or several requests is saved i
     }),
     formatOf({ additionalRequests: [{ method: 'GET', path: '/' }] }),
     formatOf({ signIn, env: { LIMIT: '1' } }),
+    formatOf({ signIn: { ...signIn, token: { field: 'token' } } }),
   ]
   // Assert
-  assert.deepEqual(formats, [2, 3, 4, 8, 8, 8, 8, 9])
+  assert.deepEqual(formats, [2, 3, 4, 8, 8, 8, 8, 9, 9])
+})
+
+/** The answer to what the second of two requests carries. */
+function answerToCarries(
+  carries: unknown,
+  changes: Record<string, unknown> = {},
+): string {
+  return answerTo({
+    additionalRequests: [{ method: 'GET', path: '/', ...changes, carries }],
+  })
+}
+
+// protects=a chat that needs a session cookie, a CSRF token or a bearer token of an earlier answer can say where it stands; fails_when=one of these declarations is refused; no_claim=that the answer holds it
+test('a later request may carry the cookies and a token of earlier answers', () => {
+  // Arrange
+  const token = { request: 1, field: 'data.accessToken' }
+  // Act
+  const answers = [
+    answerToCarries({ cookies: true }),
+    answerToCarries({ token }),
+    answerToCarries({
+      cookies: true,
+      token: { ...token, header: 'X-CSRF-Token', scheme: '' },
+    }),
+    answerTo({ signIn: { ...SIGN_IN, token: { field: 'token' } } }),
+  ]
+  // Assert
+  assert.deepEqual(answers, ['accepted', 'accepted', 'accepted', 'accepted'])
+})
+
+// protects=each refusal says what to change, and no value of a token gets into a saved declaration; fails_when=a request may carry from itself or a later one, a token value is taken for a property name, or two values claim one header; no_claim=the run
+test('a carried value no earlier answer can give, or that is written out, is refused with what to change', () => {
+  // Arrange
+  const token = { request: 1, field: 'token' }
+  const written = `eyJ${'a'.repeat(12)}.eyJ${'b'.repeat(12)}.${'c'.repeat(12)}`
+  // Act
+  const answers = {
+    first: answerTo({
+      request: { method: 'GET', path: '/', carries: { cookies: true } },
+    }),
+    itself: answerToCarries({ token: { ...token, request: 2 } }),
+    empty: answerToCarries({}),
+    value: answerToCarries({ token: { ...token, field: written } }),
+    host: answerToCarries({ token: { ...token, header: 'Host' } }),
+    cookie: answerToCarries({ token: { ...token, header: 'cookie' } }),
+    twice: answerToCarries(
+      { token: { ...token, header: 'x-tenant' } },
+      { headers: { 'X-Tenant': 'b' } },
+    ),
+    signInToo: answerTo({
+      signIn: { ...SIGN_IN, token: { field: 'token' } },
+      additionalRequests: [{ method: 'GET', path: '/', carries: { token } }],
+    }),
+  }
+  // Assert
+  assert.match(
+    answers.first,
+    /request\.carries: expected no carries on the first request.*declare signIn/,
+  )
+  assert.match(
+    answers.itself,
+    /carries\.token\.request: expected an earlier request, from 1 to 1/,
+  )
+  assert.match(answers.empty, /expected cookies, token or both/)
+  assert.match(answers.value, /expected the name of the JSON property/)
+  assert.equal(answers.value.includes('aaaa'), false)
+  assert.match(
+    answers.host,
+    /expected the name of a header the server reads the token from/,
+  )
+  assert.match(answers.cookie, /for cookies use carries\.cookies/)
+  assert.match(answers.twice, /expected x-tenant once/)
+  assert.match(answers.signInToo, /expected another header than authorization/)
 })
