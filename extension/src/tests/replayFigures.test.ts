@@ -361,7 +361,7 @@ test('a name that stands for several values is refused with the names that tell 
   )
 })
 
-// Value: protects=a chat that mistyped one part of a path; fails_when=the refusal lists the frame's names instead of what stands inside the object, or says a limit of the recording was a mistake of the path; why_new=Cycle 0199; seam=none
+// Value: protects=a chat that mistyped one part of a path; fails_when=the refusal lists the frame's names instead of what stands inside the object, or says a limit of the recording was a mistake of the path, as of an array of which only the first elements were recorded; why_new=Cycle 0199, 0.2.196 review; seam=none
 test('a path that ends nowhere is answered with the names inside the last object it reaches', () => {
   // Arrange
   const stops = [
@@ -379,6 +379,11 @@ test('a path that ends nowhere is answered with the names inside the last object
               unavailable: 'Not opened during the run.',
             },
             times: { value: '[…]', members: { '[0]': '1.5', '[1]': '2.5' } },
+            files: {
+              value: '(40)',
+              members: { '[0]': '"a"', '[1]': '"b"' },
+              unavailable: '2 of 40 elements were recorded.',
+            },
           },
         ],
       ],
@@ -393,16 +398,20 @@ test('a path that ends nowhere is answered with the names inside the last object
   })
 
   // Act
-  const refusal = answerOf([record('card.orign.x', 'bytes[0]')], stops)
+  const refusal = answerOf(
+    [record('card.orign.x', 'bytes[0]', 'files[7]')],
+    stops,
+  )
   const figure = drawnFrom(record('times[1]', 'times.[0]'), stops)
 
   // Assert
   assert.equal(
     refusal,
     [
-      '2 places in the figures (explainers) must be corrected:',
+      '3 places in the figures (explainers) must be corrected:',
       '- “paths” steps[0]: stop 3 does not hold “card.orign.x”. “card” holds origin, size.',
       '- “paths” steps[1]: stop 3 does not hold “bytes[0]”. What is inside “bytes” is not recorded at stop 3 (Not opened during the run).',
+      '- “paths” steps[2]: stop 3 does not hold “files[7]”. “files” holds [0], [1] (2 of 40 elements were recorded).',
     ].join('\n'),
   )
   assert.deepEqual(

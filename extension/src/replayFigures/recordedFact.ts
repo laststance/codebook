@@ -273,8 +273,14 @@ export function namesHeldBy(stop: RecordedStop, path: string): string {
     const members = membersOf(holder, stop.snapshot).flatMap(({ variable }) =>
       isReplayValueStandIn(variable) ? [] : [variable.name],
     )
-    if (members.length > 0) return `“${holder.name}” holds ${listed(members)}.`
-    return `What is inside “${holder.name}” is not recorded at stop ${stop.sequence}${holder.unavailable === undefined ? '' : ` (${holder.unavailable.replace(/\.$/, '')})`}.`
+    // An array can have more elements than were recorded; its note says so.
+    const note =
+      holder.unavailable === undefined
+        ? ''
+        : ` (${holder.unavailable.replace(/\.$/, '')})`
+    return members.length > 0
+      ? `“${holder.name}” holds ${listed(members)}${note}.`
+      : `What is inside “${holder.name}” is not recorded at stop ${stop.sequence}${note}.`
   }
   const names = [
     ...stop.facts.flatMap(({ mode, path: named, display, type }) =>
