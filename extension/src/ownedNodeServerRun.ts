@@ -354,7 +354,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private maskRevision = 0
   /** Where the run reports what a replay saves; {@link heldHistory} itself in a run whose stops may show a value before it is known. */
   private readonly history?: NodeServerHistorySink
-  private readonly heldHistory?: HeldServerHistory
+  private readonly heldHistory: HeldServerHistory | undefined
   /** Optional read-only editor-area terminal showing live masked server output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
   /** Active external {@link stop} calls in flight so a preparation unwinding inside `core.stop()` delegates deadline-bounded terminal release to `stop()`. */
@@ -380,13 +380,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const { secrets, words } = this.declaredSecrets
     this.holdsValues = this.carried.isUsed || secrets.length + words.length > 0
     this.addLocalSecrets([...secrets, ...words])
-    if (input.history && this.holdsValues)
-      this.heldHistory = new HeldServerHistory(input.history, {
-        text: (text) => this.maskText(text),
-        data: (value) => maskLearnerSecretData(value, this.localSecrets),
-      })
-    // No answer can teach the run another value, so nothing has to wait.
-    if (!this.carried.isUsed) this.heldHistory?.release()
+    this.heldHistory = this.heldHistoryFor(input.history)
     this.history = this.heldHistory ?? input.history
     this.core = new NodeProcessRun({
       workspace: input.workspace,
@@ -448,6 +442,25 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   private get dependencies(): NodeServerRunDependencies {
     return this.input.dependencies
+  }
+
+  /**
+   * Puts the run's mask before its history, for a run that holds values to hide.
+   * Called by the constructor.
+   * @param history - Where the run reports what a replay saves.
+   * @returns The history that masks, and waits while an answer may still give a value; `undefined` for a run without a history or without such values.
+   */
+  private heldHistoryFor(
+    history: NodeServerHistorySink | undefined,
+  ): HeldServerHistory | undefined {
+    if (!history || !this.holdsValues) return undefined
+    const held = new HeldServerHistory(history, {
+      text: (text) => this.maskText(text),
+      data: (value) => maskLearnerSecretData(value, this.localSecrets),
+    })
+    // No answer can teach the run another value, so nothing has to wait.
+    if (!this.carried.isUsed) held.release()
+    return held
   }
 
   /** Journals one event of the run, with the run's known secret values masked in every string of its detail. */
