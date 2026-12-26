@@ -26,7 +26,7 @@ export function rustCargoHelp(profile: keyof typeof PROFILE_WORDS) {
     cargoFolder:
       'The folder Cargo runs in, relative to the repository root, when the code belongs to a Cargo workspace or package that the root Cargo.toml does not hold (a vendored workspace, an excluded crate, a crate in a repository without a root Cargo.toml). Declare the folder in which the project itself calls cargo, for example "vendor/aube": its .cargo/config.toml and rust-toolchain.toml then apply. Every other path, cwd included, stays relative to the repository root. A refusal outside-package names the folder to declare in details.cargoFolder when it knows one.',
     features:
-      'features (a list of names), noDefaultFeatures and allFeatures are --features, --no-default-features and --all-features for the package. Take them from the command the project uses; allFeatures stands alone. Cargo refuses a target whose required-features are off before it compiles anything: the run ends with reason required-features, and details.features holds the list to declare.',
+      'features (a list of names), noDefaultFeatures and allFeatures are --features, --no-default-features and --all-features for the package. Take them from the command the project uses; allFeatures stands alone. A target whose required-features are off is refused before anything is compiled, by Codebook or by Cargo itself: the reason is required-features, and details.features holds the list to declare.',
     ...(profile === 'rust-bin'
       ? {
           example:

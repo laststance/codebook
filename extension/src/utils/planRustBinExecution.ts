@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { z } from 'zod'
 
@@ -21,6 +22,10 @@ import { isRustupInstalling } from './firstRustCommandLimits'
 import { formatRustBinArgsForModal } from './formatRustBinArgsForModal'
 import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
+import {
+  type CargoFeatureTable,
+  missingCargoFeatures,
+} from './missingCargoFeatures'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { resolveCargoFolder } from './resolveCargoFolder'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
@@ -75,7 +80,9 @@ type ResolvedBinTarget = {
 /** One resolved Cargo workspace member with the programs it builds. */
 type ResolvedBinPackage = RustPackageFolder & {
   id: string
+  /** Its `Cargo.toml` as Cargo names it. */
   manifestPath: string
+  featureTable: CargoFeatureTable
   bins: ResolvedBinTarget[]
   examples: ResolvedBinTarget[]
 }
@@ -93,6 +100,7 @@ export type RustBinExecutionPlan = {
   packageId: string
   packageName: string
   packageRoot: string
+  /** The package's `Cargo.toml` as Cargo names it. */
   manifestPath: string
   targetDirectory: string
   bin: {
@@ -300,6 +308,7 @@ async function resolveBinMember(
     id: pkg.id,
     name: pkg.name,
     ...place,
+    featureTable: pkg,
     bins: programs.filter(({ kind }) => kind === 'bin'),
     examples: programs.filter(({ kind }) => kind === 'example'),
   }
@@ -524,10 +533,31 @@ function selectProgram(
   return selectFromDeclaredPackage(pkg, choice)
 }
 
+/** Refuses a program whose `required-features` are certainly off, before the learner is asked to agree to a build Cargo would refuse. */
+function assertRequiredFeatures(
+  { pkg, bin }: PackagedProgram,
+  selection: CargoFeatureSelection,
+): void {
+  const missing = missingCargoFeatures(
+    pkg.featureTable,
+    bin.requiredFeatures,
+    selection,
+  )
+  if (missing.length === 0) return
+  const features = [
+    ...new Set([...(selection.features ?? []), ...bin.requiredFeatures]),
+  ]
+  throw rustBinSourceRefusal(
+    'required-features',
+    `The ${PROGRAM_NOUNS[bin.kind]} "${bin.name}" of package "${pkg.name}" requires Cargo features that are off: ${missing.join(', ')}. Declare features: ${JSON.stringify(features)}. Nothing was built or run.`,
+    { package: pkg.name, [bin.kind]: bin.name, features },
+  )
+}
+
 /**
  * Resolves a validated `rust-bin` configuration against the trusted Cargo workspace BEFORE asking the learner to confirm or building anything.
  *
- * Why it exists: verifies working directory containment and identity, `.rs` stop hashes, single-stop-per-line rule, the folder Cargo runs in, host target triple, safe Cargo config (no custom runner or cross-target `build.target`), exact resolution of the package and its binary or example, and the package that holds each stop. Of the project's files it reads manifests and Cargo configuration, and the only Cargo command is `cargo metadata --no-deps`, so nothing of the project is executed.
+ * Why it exists: verifies working directory containment and identity, `.rs` stop hashes, single-stop-per-line rule, the folder Cargo runs in, host target triple, safe Cargo config (no custom runner or cross-target `build.target`), exact resolution of the package and its binary or example, the features that program requires, and the package that holds each stop. Of the project's files it reads manifests and Cargo configuration, and the only Cargo command is `cargo metadata --no-deps`, so nothing of the project is executed.
  * Called by {@link OwnedRustBinRun} during preparation before the learner confirmation dialog.
  *
  * @param workspace - Opened repository root.
@@ -599,6 +629,7 @@ export async function planRustBinExecution(
     configuration,
     await otherWorkspaceOf(cargoWorkspace, stops[0]),
   )
+  assertRequiredFeatures(selected, configuration)
   const { kind, name, srcRealPath } = selected.bin
   const owners = await findRustStopOwners(
     cargoWorkspace,
@@ -615,7 +646,10 @@ export async function planRustBinExecution(
       declaredFolder: configuration.cargoFolder ?? '.',
       cargoRoot,
       cargoWorkspaceRoot,
-      packageManifest: selected.pkg.manifestPath,
+      packageManifests: [
+        selected.pkg.manifestPath,
+        ...owners.stopDependencies.map(({ root }) => join(root, 'Cargo.toml')),
+      ],
     }),
     hostTriple,
     packageId: selected.pkg.id,

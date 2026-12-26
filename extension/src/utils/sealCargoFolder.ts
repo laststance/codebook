@@ -24,7 +24,7 @@ type SealedManifest = {
 export type SealedCargoFolder = {
   /** The folder as it was declared, and the one it led to. */
   folder: DeclaredFolder
-  /** The `Cargo.toml` of the folder Cargo runs in, of the Cargo workspace, and of the built package. */
+  /** The `Cargo.toml` of the folder Cargo runs in, of the Cargo workspace, of the built package, and of each package outside the workspace that holds a stop. */
   manifests: readonly SealedManifest[]
 }
 
@@ -74,10 +74,10 @@ async function sealManifest(
  * @param input.declaredFolder - The declared `cargoFolder`, which can be a link; `.` without one.
  * @param input.cargoRoot - The canonical folder it led to.
  * @param input.cargoWorkspaceRoot - The root of the Cargo workspace as `cargo metadata` names it: its manifest gives members their versions, dependencies and patches, and can stand above `cargoRoot`.
- * @param input.packageManifest - The `Cargo.toml` of the built package.
+ * @param input.packageManifests - The `Cargo.toml` of the built package, and of each package outside the workspace that holds a stop.
  * @returns The seal {@link assertCargoFolderUnchanged} compares with.
  * @throws The refusal `cargo-folder-invalid` for a manifest that is a link out of the repository.
- * @example await sealCargoFolder({ repositoryRoot: '/repo', refuse, declaredFolder: 'vendor/aube', cargoRoot: '/repo/vendor/aube', cargoWorkspaceRoot: '/repo/vendor/aube', packageManifest: '/repo/vendor/aube/crates/aube/Cargo.toml' })
+ * @example await sealCargoFolder({ repositoryRoot: '/repo', refuse, declaredFolder: 'vendor/aube', cargoRoot: '/repo/vendor/aube', cargoWorkspaceRoot: '/repo/vendor/aube', packageManifests: ['/repo/vendor/aube/crates/aube/Cargo.toml'] })
  */
 export async function sealCargoFolder(input: {
   repositoryRoot: string
@@ -85,12 +85,12 @@ export async function sealCargoFolder(input: {
   declaredFolder: string
   cargoRoot: string
   cargoWorkspaceRoot: string
-  packageManifest: string
+  packageManifests: readonly string[]
 }): Promise<SealedCargoFolder> {
   const paths = new Set([
     join(input.cargoRoot, 'Cargo.toml'),
     join(input.cargoWorkspaceRoot, 'Cargo.toml'),
-    input.packageManifest,
+    ...input.packageManifests,
   ])
   return {
     folder: {

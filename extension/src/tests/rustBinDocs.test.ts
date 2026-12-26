@@ -66,7 +66,7 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
     // pregate-literal: API_VERSION=1.54 rust-bin was introduced in API 1.54 and keeps its historical README line
     'The `rust-bin` profile (Codebook 0.2.177.0, MCP API 1.54)',
     'RUST_BIN_NOT_CONFIRMED',
-    'A binary or example whose `required-features` are off is refused by Cargo right after the dialog, before it compiles anything',
+    'A binary or example whose `required-features` are off is refused before the dialog with the list to declare',
     'Codebook · Binary output',
     'Raw positional CLI arguments stay in memory',
     '**Delete saved study…** moves a Rust binary replay to the system Trash (Recycle Bin on Windows), including while it is open',

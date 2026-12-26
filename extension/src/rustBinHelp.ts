@@ -129,6 +129,7 @@ export function rustBinHelp() {
     confirmation: [
       'Before `cargo build` or binary launch, Codebook asks the learner in a native editor modal naming the resolved Cargo package, binary or example, working directory (`cwd`), declared `cargoFolder` and features, and redacted CLI arguments.',
       'While waiting, the run resource reads `state: "confirming"` and starting another run is refused with `BUSY` (`reason: "awaiting-confirmation"`). Tell the learner to confirm or cancel in the editor; the chat AI cannot confirm it.',
+      'After the answer Codebook builds only what was asked about: when the folder Cargo runs in, or the `Cargo.toml` of that folder, of its workspace, of the package or of another package with a stop has changed, the run is refused with `cargo-folder-changed`. Sources, build scripts and the rest of `.cargo/config.toml` are read as they stand at the build.',
       'Declining or letting the confirmation time out fails the run with `RUST_BIN_NOT_CONFIRMED` (`sideEffects: "none"`) and creates no history folder on disk.',
     ],
     stops: [

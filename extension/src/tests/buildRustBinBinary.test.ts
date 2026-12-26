@@ -105,7 +105,7 @@ async function createBinBuildHarness(context: {
       declaredFolder: '.',
       cargoRoot: workspace,
       cargoWorkspaceRoot: workspace,
-      packageManifest: join(workspace, 'crates/cli/Cargo.toml'),
+      packageManifests: [join(workspace, 'crates/cli/Cargo.toml')],
     }),
     hostTriple: 'aarch64-apple-darwin',
     packageId: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
@@ -975,7 +975,7 @@ async function harnessInLinkedMember(
         declaredFolder: 'cli',
         cargoRoot,
         cargoWorkspaceRoot: workspace,
-        packageManifest: join(cargoRoot, 'Cargo.toml'),
+        packageManifests: [join(cargoRoot, 'Cargo.toml')],
       }),
     },
   }
@@ -1026,7 +1026,7 @@ test('an unchanged Cargo.toml that is a link is no change', async (context) => {
     declaredFolder: '.',
     cargoRoot: harness.workspace,
     cargoWorkspaceRoot: harness.workspace,
-    packageManifest: harness.plan.manifestPath,
+    packageManifests: [harness.plan.manifestPath],
   })
   const { spawner } = createBinBuildSpawner(harness)
 
@@ -1062,7 +1062,7 @@ test('a workspace manifest that is a link out of the repository is refused befor
     declaredFolder: '.',
     cargoRoot: harness.workspace,
     cargoWorkspaceRoot: harness.workspace,
-    packageManifest: harness.plan.manifestPath,
+    packageManifests: [harness.plan.manifestPath],
   })
 
   // Assert

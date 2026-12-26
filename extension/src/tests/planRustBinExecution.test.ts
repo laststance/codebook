@@ -282,8 +282,7 @@ test('a binary with a stop outside the workspace is planned from manifests alone
     fixture.root,
     { cargo: 'cargo', rustc: 'rustc' },
     makeConfig(fixture, {
-      // Its required feature is off: Cargo says so once the learner agreed.
-      bin: 'fallow-schema-emit',
+      bin: 'fallow',
       cargoFolder: 'crates/cli',
       source: {
         path: 'vendor/lock/src/lib.rs',
@@ -319,8 +318,59 @@ test('a binary with a stop outside the workspace is planned from manifests alone
   assert.equal(plan.cargoFolderSeal.folder.declaredPath, 'crates/cli')
   assert.deepEqual(
     plan.cargoFolderSeal.manifests.map(({ path }) => path),
-    [fixture.file('crates/cli/Cargo.toml'), fixture.file('Cargo.toml')],
+    [
+      fixture.file('crates/cli/Cargo.toml'),
+      fixture.file('Cargo.toml'),
+      fixture.file('vendor/lock/Cargo.toml'),
+    ],
   )
+})
+
+// protects=the learner is not asked to agree to a program Cargo will refuse, nothing is recorded for it, and the chat reads the whole list to declare; fails_when=the features the manifest itself decides are left to the build
+test('a program whose required features are off is refused before the learner is asked, with the list to declare', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const planWith = (overrides: Parameters<typeof makeConfig>[1]) =>
+    planRustBinExecution(
+      fixture.root,
+      { cargo: 'cargo', rustc: 'rustc' },
+      makeConfig(fixture, overrides),
+      new AbortController().signal,
+      {
+        spawner: createPlannerSpawner(fixture.metadataJson()).spawner,
+        clock: createLibraryClock(),
+        env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+        homeDirectory: dirname(fixture.root),
+      },
+    )
+
+  // Act
+  const refused = await planWith({
+    bin: 'fallow-schema-emit',
+    features: ['bundle'],
+  }).catch((error: unknown) => error)
+  const declared = await planWith({
+    bin: 'fallow-schema-emit',
+    features: ['schema-emit'],
+  })
+  const byDefault = await planWith({ bin: 'fallow-default-feat' })
+
+  // Assert
+  assert.ok(refused instanceof StudyError, String(refused))
+  assert.equal(refused.code, 'RUST_BIN_SOURCE_REFUSED')
+  assert.equal(
+    refused.message,
+    'The binary "fallow-schema-emit" of package "fallow-cli" requires Cargo features that are off: schema-emit. Declare features: ["bundle","schema-emit"]. Nothing was built or run.',
+  )
+  assert.deepEqual(refused.details, {
+    reason: 'required-features',
+    sideEffects: 'none',
+    package: 'fallow-cli',
+    bin: 'fallow-schema-emit',
+    features: ['bundle', 'schema-emit'],
+  })
+  assert.equal(declared.bin.name, 'fallow-schema-emit')
+  assert.equal(byDefault.bin.name, 'fallow-default-feat')
 })
 
 test('planRustBinExecution refuses ambiguous bin selection with candidates and resolves unique bin without package', async (context) => {

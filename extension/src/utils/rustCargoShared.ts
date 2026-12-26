@@ -69,6 +69,15 @@ export function cargoMetadataSchemaOf<Target extends z.ZodType>(
         name: z.string().min(1),
         manifest_path: z.string().min(1),
         targets: z.array(targetSchema),
+        features: z.record(z.string(), z.array(z.string())).optional(),
+        dependencies: z
+          .array(
+            z.object({
+              kind: z.string().nullable().optional(),
+              path: z.string().nullable().optional(),
+            }),
+          )
+          .optional(),
       }),
     ),
     workspace_members: z.array(z.string()),
