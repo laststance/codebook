@@ -125,7 +125,7 @@ const otherHostReferences = (origin) =>
 const REFRESH_WAIT_MS = 2_500
 /** The sample page and the cases of each family of figures but the first, whose cases stand in this script, by the family's module. A new family adds one line and its file in `wiki-figures`. */
 const FIGURE_FAMILIES = { 'explainer-models.mjs': smallModels }
-/** The hash of the script of a family, as a policy names it. @example figureScriptHashOf('explainer-models.mjs') // => 'oJijQPSr…=' */
+/** The hash of the script of a family, as a policy names it. @example figureScriptHashOf('explainer-models.mjs') // => 'Ry1iZvPU…=' */
 const figureScriptHashOf = (module) =>
   createHash('sha256')
     .update(

@@ -1933,7 +1933,7 @@ export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
-  'oJijQPSrEpzbSwClkd+pY2iZng3/vBKeNi2HVkzGYlQ=',
+  'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
@@ -3373,11 +3373,8 @@ export const NODE_SERVER_OUTPUT_BUDGET_BYTES = 2_097_152
 /** How much server output waits in memory while a run may still learn a value to mask ({@link HeldServerHistory}): twice what a history keeps ({@link NODE_SERVER_OUTPUT_BUDGET_BYTES}), because a mask shortens it and the history's own cut is what says that some is missing. */
 export const NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS =
   2 * NODE_SERVER_OUTPUT_BUDGET_BYTES
-/** How many output entries a history that waited may write at once before neighbouring ones are joined over a longer time ({@link joinHeldOutput}): each takes about 10 ms on a busy disk, and the seal behind them has {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS}. */
+/** How many output entries a history that waited may write at once before neighbouring ones are joined over a longer time ({@link joinHeldOutput}), and before the rest is cut as at the output's budget: each takes about 10 ms on a busy disk, and the seal behind them has {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS}. */
 export const NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT = 200
-/** What stands in a saved history for the output past {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT}, at the time of its first line. */
-export const NODE_SERVER_HELD_OUTPUT_LEFT_OUT =
-  '[Codebook left out more output here: stdout and stderr were written in turn too often while an answer was awaited.]\n'
 /** Journal bytes kept free of output for the request, sources, stops, terminal entry and `end`. */
 export const NODE_SERVER_STRUCTURAL_HEADROOM_BYTES = 1_048_576
 /** Journal entries kept free of output for the request, sources, stops, terminal entry and `end`. */

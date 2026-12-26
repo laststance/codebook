@@ -280,6 +280,36 @@ test('two neighbouring values of an input never read alike', async () => {
   assert.match(html, /Rate, 1000\.0001 to 1000\.0003 in steps of 0\.0001/)
 })
 
+// Value: protects=the learner of a model about identifiers or money in the smallest unit; fails_when=neighbouring whole numbers of an input read alike; why_new=review of 0.2.198; seam=an invented model with large whole numbers
+test('two neighbouring large whole numbers of an input never read alike', async () => {
+  // Arrange
+  const large = {
+    ...calculating('n'),
+    inputs: [
+      {
+        type: 'number',
+        id: 'n',
+        label: 'Id',
+        min: 1_000_000_000_000_000,
+        max: 1_000_000_000_000_002,
+        step: 1,
+        start: 1_000_000_000_000_001,
+      },
+    ],
+    expect: [1_000_000_000_000_000, 1_000_000_000_000_002].map((n) => ({
+      with: { n },
+      is: 'used > 0',
+    })),
+  }
+
+  // Act
+  const html = await drawn(large)
+
+  // Assert
+  assert.equal(wordsIn(html, 'xp-given'), 'Id: 1000000000000001')
+  assert.match(html, /Id, 1000000000000000 to 1000000000000002/)
+})
+
 // Value: protects=the reader who would read a number that means nothing, and the browser of a page with an endless formula; fails_when=a division by zero, an overflow, a text taken for a number, a place outside a list or too much work gives a result instead of a refusal; why_new=Cycle 0208; seam=an invented model of one formula
 test('a formula that gives no honest number, or needs too much work, is refused with the input that shows it', async () => {
   // Arrange
