@@ -24,18 +24,37 @@ li.figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-li
 /**
  * Draws the figures of a saved replay in the Learning summary and keeps them at the replay's one playhead.
  * Why: a figure explains with recorded values, so it must show the same moment as the application, the source and the debugger, also while the replay plays, goes back or crosses a gap. It has no moment of its own: pressing a row or a step gives the page's own `node-history-event` message, by the sequence its button carries, and the host's next message says where the figure stands.
- * Installed once by the Study page, which receives this function as source text, so it reads nothing outside its argument. Every text becomes a text node; no text of a record or a recording is ever read as markup.
+ * A chat can save the figures again while the learner reads them or writes in the chat, so only the figures that changed are drawn again, and the keyboard's place goes to the same control of the new drawing by the page's own rules for a control that left.
+ * Installed once by the Study page, which receives this function as source text, so it reads nothing outside its arguments. Every text becomes a text node; no text of a record or a recording is ever read as markup.
  * @param container - The element the figures stand in.
+ * @param keyboard - The page's memory of the control the keyboard stands at, also while the learner is in another part of the editor, and its rule that places the focus of a control that left.
  * @returns A function that shows the figures of a Study message, or none.
- * @example const showFigures = installReplayFigures(element('node-learning-figures')); showFigures(message.nodeHistoryFigures)
+ * @example const showFigures = installReplayFigures(element('node-learning-figures'), { keyboardControl, moveFocusOf }); showFigures(message.nodeHistoryFigures)
  */
 export function installReplayFigures(
   container: HTMLElement,
+  {
+    keyboardControl,
+    moveFocusOf,
+  }: {
+    keyboardControl: () => HTMLElement | undefined
+    moveFocusOf: (
+      leaving: Element,
+      target: () => HTMLElement | null | undefined,
+    ) => void
+  },
 ): (view: ReplayFiguresView | undefined) => void {
   type Part = { element: HTMLElement; press: HTMLButtonElement }
-  type DrawnFigure = {
-    element: HTMLElement
+  type DrawnBody = {
+    body: HTMLElement
     parts: Part[]
+    /** The element a table that does not fit scrolls in. */
+    scroller?: HTMLElement
+  }
+  type DrawnFigure = Pick<DrawnBody, 'parts' | 'scroller'> & {
+    /** What the figure was drawn from. */
+    key: string
+    element: HTMLElement
     bar?: {
       back: HTMLButtonElement
       next: HTMLButtonElement
@@ -109,22 +128,23 @@ export function installReplayFigures(
     return element
   }
   // A table that does not fit is a named place of its own for the keyboard, which scrolls it with the arrow keys; one that fits is no tab stop.
-  const scrollers = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      if (target.scrollWidth > target.clientWidth) {
-        target.setAttribute('tabindex', '0')
-        target.setAttribute('role', 'region')
-      } else {
-        target.removeAttribute('tabindex')
-        target.removeAttribute('role')
-      }
+  const markTabStop = (scroller: Element): void => {
+    if (scroller.scrollWidth > scroller.clientWidth) {
+      scroller.setAttribute('tabindex', '0')
+      scroller.setAttribute('role', 'region')
+    } else {
+      scroller.removeAttribute('tabindex')
+      scroller.removeAttribute('role')
     }
+  }
+  const scrollers = new ResizeObserver((entries) => {
+    for (const { target } of entries) markTabStop(target)
   })
 
   const drawTraceTable = (
     figure: Extract<ReplayFigureView, { kind: 'trace-table' }>,
     titleId: string,
-  ): { body: HTMLElement; parts: Part[] } => {
+  ): DrawnBody => {
     const heads = figure.columns.map(({ label, fact }) => {
       const head = draw('th', '', label)
       head.scope = 'col'
@@ -157,12 +177,11 @@ export function installReplayFigures(
     table.setAttribute('aria-labelledby', titleId)
     const body = draw('div', 'figure-scroll', table)
     body.setAttribute('aria-labelledby', titleId)
-    scrollers.observe(body)
-    return { body, parts }
+    return { body, parts, scroller: body }
   }
   const drawCarry = (
     figure: Extract<ReplayFigureView, { kind: 'carry' }>,
-  ): { body: HTMLElement; parts: Part[] } => {
+  ): DrawnBody => {
     const parts = figure.steps.map((step) => {
       const press = drawPress(step)
       const element = draw(
@@ -180,9 +199,11 @@ export function installReplayFigures(
       parts,
     }
   }
-  const drawFigure = (figure: ReplayFigureView, index: number): DrawnFigure => {
+  // Counts the drawings, so a title that is drawn again beside figures that stay has an id of its own.
+  let drawings = 0
+  const drawFigure = (figure: ReplayFigureView, key: string): DrawnFigure => {
     const title = draw('strong', '', figure.title)
-    title.id = `node-learning-figure-${index}`
+    title.id = `node-learning-figure-${drawings++}`
     const caption = draw('figcaption', '', title)
     if (figure.point !== undefined) caption.append(draw('p', '', figure.point))
     const element = draw('figure', 'replay-figure', caption)
@@ -191,9 +212,9 @@ export function installReplayFigures(
     // A figure of a newer Codebook, or one that no longer fits, says so in its place.
     if (figure.kind === 'notice') {
       element.append(draw('p', 'muted', figure.notice))
-      return { element, parts: [] }
+      return { key, element, parts: [] }
     }
-    const { body, parts } =
+    const { body, parts, scroller } =
       figure.kind === 'trace-table'
         ? drawTraceTable(figure, title.id)
         : drawCarry(figure)
@@ -214,7 +235,7 @@ export function installReplayFigures(
         `Values come from the recording. Press a ${part} to move the replay there.${hasChange ? ' Bold: changed since the row above.' : ''}`,
       ),
     )
-    return { element, parts, bar: { back, next, now } }
+    return { key, element, parts, scroller, bar: { back, next, now } }
   }
   /** Marks where the replay's playhead stands in a figure, on what is drawn already, so a move keeps the keyboard's place and the scroll position. */
   const follow = (
@@ -246,28 +267,69 @@ export function installReplayFigures(
     if (bar.now.textContent !== state.now) bar.now.textContent = state.now
   }
 
-  /** Finds the button that holds the keyboard in a figure, by what it stands for, so the same one can take it back in a new drawing. */
-  const focusedPress = (): string | undefined => {
-    const focused = document.activeElement
-    if (!(focused instanceof HTMLElement) || !container.contains(focused))
-      return undefined
-    const figure = focused.closest<HTMLElement>('.replay-figure')
-    const place = figure
-      ? Array.from(figure.querySelectorAll('button')).findIndex(
-          (button) => button === focused,
-        )
-      : -1
-    return JSON.stringify([figure?.dataset.figure, place])
+  let drawn: DrawnFigure[] = []
+  /** Lists what the keyboard can stand on in a figure: its buttons and its table's scroller. */
+  const controlsOf = ({ element }: DrawnFigure): HTMLElement[] =>
+    Array.from(element.querySelectorAll<HTMLElement>('button,.figure-scroll'))
+  /** Names the figure's control the keyboard stands at by what stays the same in a new drawing: the figure's id and the control's place in it. */
+  const keyboardPlace = ():
+    | { control: HTMLElement; id: string | undefined; place: number }
+    | undefined => {
+    const control = keyboardControl()
+    const figure =
+      control && drawn.find(({ element }) => element.contains(control))
+    return figure
+      ? {
+          control,
+          id: figure.element.dataset.figure,
+          place: controlsOf(figure).indexOf(control),
+        }
+      : undefined
   }
-  const focusPress = (press: string | undefined): void => {
-    if (press === undefined) return
-    const [id, place]: [string | undefined, number] = JSON.parse(press)
-    const figure = Array.from(
-      container.querySelectorAll<HTMLElement>('.replay-figure'),
-    ).find((one) => one.dataset.figure === id)
-    figure
-      ?.querySelectorAll<HTMLButtonElement>('button')
-      [place]?.focus({ preventScroll: true })
+  /** Finds the control at a place in what is drawn now. A table that fits now is no tab stop, so its first row stands in for its scroller. */
+  const controlAt = (
+    id: string | undefined,
+    place: number,
+  ): HTMLElement | null | undefined => {
+    const figure = drawn.find(({ element }) => element.dataset.figure === id)
+    const control = figure && controlsOf(figure)[place]
+    return control?.matches('button,[tabindex]')
+      ? control
+      : control?.querySelector('button')
+  }
+  /** Draws the figures that are new or changed, and leaves the others as they stand. A table keeps its scroll position in a new drawing too. */
+  const redraw = (figures: readonly ReplayFigureView[]): void => {
+    const held = keyboardPlace()
+    const scrolledTo = new Map(
+      drawn.map(({ element, scroller }) => [
+        element.dataset.figure,
+        scroller?.scrollLeft ?? 0,
+      ]),
+    )
+    const leaving = drawn
+    drawn = figures.map((figure) => {
+      const key = JSON.stringify(figure)
+      const place = leaving.findIndex((one) => one.key === key)
+      const [same] = place < 0 ? [] : leaving.splice(place, 1)
+      return same ?? drawFigure(figure, key)
+    })
+    // These leave first, so that a figure that stays is not moved, which would take its focus and its scroll position.
+    for (const { element, scroller } of leaving) {
+      element.remove()
+      if (scroller) scrollers.unobserve(scroller)
+    }
+    drawn.forEach(({ element, scroller }, index) => {
+      const standsHere = container.children[index] ?? null
+      if (standsHere === element) return
+      container.insertBefore(element, standsHere)
+      if (!scroller) return
+      // Measured at once: a scroller takes the focus only as a tab stop.
+      markTabStop(scroller)
+      scroller.scrollLeft = scrolledTo.get(element.dataset.figure) ?? 0
+      scrollers.observe(scroller)
+    })
+    if (held && document.activeElement !== held.control)
+      moveFocusOf(held.control, () => controlAt(held.id, held.place))
   }
 
   // A press anywhere on a row or a step counts, but not the end of a selection of its text.
@@ -281,18 +343,13 @@ export function installReplayFigures(
   })
 
   let drawnKey = ''
-  let drawn: DrawnFigure[] = []
   return (view): void => {
     const figures = view?.figures ?? []
     const key = JSON.stringify(figures)
     // The same figures stay as they are drawn; only their state moves.
     if (key !== drawnKey) {
-      const press = focusedPress()
-      scrollers.disconnect()
       drawnKey = key
-      drawn = figures.map(drawFigure)
-      container.replaceChildren(...drawn.map(({ element }) => element))
-      focusPress(press)
+      redraw(figures)
     }
     drawn.forEach((figure, index) => follow(figure, view?.states[index]))
   }

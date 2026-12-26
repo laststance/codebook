@@ -378,7 +378,6 @@ function studyClient(
     if (!found) throw new Error(`Missing reader element ${id}`)
     return found
   }
-  const showFigures = installFigures(element('node-learning-figures'))
   const send = (message: object): void =>
     api.postMessage({ ...message, revision: current?.revision })
   const button = (action: string) =>
@@ -3095,6 +3094,10 @@ function studyClient(
       focusSummaryStart()
     },
   )
+  const showFigures = installFigures(element('node-learning-figures'), {
+    keyboardControl,
+    moveFocusOf,
+  })
   /**
    * Says whether a control lost the focus without the learner taking it off inside the pane: the editor took it when the learner left the pane at that control, or the page took it by disabling the control or by taking it out. Read by {@link keptFocusHolder}.
    * @param control - The control that held the focus.

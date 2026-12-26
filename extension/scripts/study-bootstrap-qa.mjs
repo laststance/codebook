@@ -13253,6 +13253,118 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner whose chat saves the explanation again while the keyboard stands in a figure, in the pane or away in the chat: the keyboard and the table's scroll position stay where they were; fails_when=the return gives the focus to the title, a focus is placed while the pane is away, or a figure that did not change is drawn again and loses its scroll position; why_new=review of 0.2.196: the figures read document.activeElement, which is the page body once the editor took the focus; seam=leavePane and returnToPane, the figures' views from the product's projection; no_claim=the hosts' own focus events
+    await regionTwoCase(
+      'a figure keeps the keyboard’s place when a chat saves the figures again',
+      async () => {
+        /** A Study message at the first stop with the figures a chat saved in place of the ones shown, in their new order. */
+        const savedAgain = (order, changes = {}) => {
+          const { figures, states } = options.replayFigures[2]
+          return regionTwoAt(2, {
+            nodeHistoryFigures: {
+              figures: order.map((index) => ({
+                ...figures[index],
+                ...changes[index],
+              })),
+              states: order.map((index) => states[index]),
+            },
+          })
+        }
+        /** Reads where the keyboard stands and how the table is drawn. */
+        const tableState = () =>
+          page.evaluate(() => {
+            const scroller = document.querySelector('.figure-scroll')
+            return {
+              title: document.querySelector('[data-figure=rows-read] strong')
+                .textContent,
+              isFocused: document.activeElement === scroller,
+              isSameTable: scroller === window.tableBefore,
+              scrollLeft: scroller.scrollLeft,
+            }
+          })
+        // Arrange: the keyboard on a row, then the learner goes to the chat, which saves twice.
+        await freshPane('context', { width: 320, height: 900 })
+        await publish(savedAgain([0, 1, 2]))
+        await page
+          .locator('[data-figure=rows-read] .figure-press')
+          .first()
+          .focus()
+        await leavePane()
+        // Act
+        await publish(savedAgain([0, 1, 2], { 0: { title: 'First again' } }))
+        await publish(savedAgain([0, 1, 2], { 0: { title: 'Second again' } }))
+        const whileAway = await focusName()
+        await returnToPane()
+        const afterReturn = await focusedFigureControl()
+        // Arrange: the keyboard on the table's scroller, which the learner scrolled, in the pane.
+        await page.locator('.figure-scroll[tabindex]').focus()
+        await page.evaluate(() => {
+          window.tableBefore = document.querySelector('.figure-scroll')
+          window.tableBefore.scrollLeft = 80
+        })
+        // Act
+        const second = { title: 'Second again' }
+        await publish(
+          savedAgain([0, 1, 2], { 0: second, 1: { title: 'The month' } }),
+        )
+        const afterOtherChanged = await tableState()
+        await publish(savedAgain([1, 0, 2], { 0: second }))
+        const afterMoved = await tableState()
+        await publish(savedAgain([1, 0, 2], { 0: { title: 'Third again' } }))
+        const afterChanged = await tableState()
+        const [column] = options.replayFigures[2].figures[0].columns
+        await publish(
+          savedAgain([1, 0, 2], {
+            0: {
+              columns: [column],
+              rows: options.replayFigures[2].figures[0].rows.map((row) => ({
+                ...row,
+                cells: row.cells.slice(0, 1),
+              })),
+            },
+          }),
+        )
+        const afterItFits = await focusedFigureControl()
+        // Assert
+        const actual = {
+          whileAway,
+          afterReturn,
+          afterOtherChanged,
+          afterMoved,
+          afterChanged,
+          afterItFits,
+        }
+        cases.push({
+          name: 'a row and a scrolled table of a replay’s figures keep the keyboard and the scroll position when a chat saves the figures again, also while the learner is in the chat; nothing takes the focus until the learner returns',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              whileAway: 'body',
+              afterReturn: 'rows-read: before the query',
+              afterOtherChanged: {
+                title: 'Second again',
+                isFocused: true,
+                isSameTable: true,
+                scrollLeft: 80,
+              },
+              afterMoved: {
+                title: 'Second again',
+                isFocused: true,
+                isSameTable: true,
+                scrollLeft: 80,
+              },
+              afterChanged: {
+                title: 'Third again',
+                isFocused: true,
+                isSameTable: false,
+                scrollLeft: 80,
+              },
+              afterItFits: 'rows-read: before the query',
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
