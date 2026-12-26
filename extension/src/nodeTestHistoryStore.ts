@@ -63,8 +63,10 @@ import type { SavedFigure } from './replayFigures/resolveExplainer'
 import {
   checkedExplainers,
   figureOfSavedRecord,
+  refusalAfterWrite,
   type SavedExplainers,
   type SavedRecord,
+  unreadableFiguresRefusal,
 } from './replayFigures/savedExplainers'
 export { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
 export type { NodeTestHistorySummary } from './nodeTestHistoryTypes'
@@ -1510,7 +1512,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @returns
    * - `explainers`: the records to write, absent for none
    * - `replacedRevision`: the stored revision they were decided against, 0 before the first save; {@link publishLearningMaterial} decides again when another save came between
-   * @throws The refusal of a record that does not fit the recording ({@link checkedExplainers}); a transient file error, so that no figures are lost to a busy file.
+   * @throws The refusal of a record that does not fit the recording ({@link checkedExplainers}), or of a save that would lose figures it cannot read ({@link unreadableFiguresRefusal}); a transient file error, so that no figures are lost to a busy file.
    * @example await this.decideFigures(studyId, undefined, stopsOf) // => { explainers: the stored records, replacedRevision: 2 }
    */
   private async decideFigures(
@@ -1525,8 +1527,10 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const kept =
       stored &&
       (await this.readExplainersOf(studyId, stored).catch((error: unknown) => {
-        // Figures no reader can read are not shown either; after a busy file the next try can read them.
+        // After a busy file the next try can read them.
         if (isTransientFileError(error)) throw error
+        // A save that says nothing of figures promises to keep them; a list takes the place of whatever stands there.
+        if (offered === undefined) throw unreadableFiguresRefusal()
         return undefined
       }))
     if (offered === undefined)
@@ -1662,7 +1666,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     // A seal or an entry another window wrote without the lock between the check and the rename refuses the save as the check would have; the revision written reads with that step withdrawn.
     if (this.historyChangedSince(studyId, prepared)) {
       const afterWrite = await this.prepareLearningMaterial(studyId, offered)
-      if (afterWrite.refusal) throw afterWrite.refusal
+      if (afterWrite.refusal) throw refusalAfterWrite(afterWrite.refusal)
     }
     return material
   }

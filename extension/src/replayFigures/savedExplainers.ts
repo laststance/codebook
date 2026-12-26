@@ -118,6 +118,45 @@ export function checkedExplainers(
     records,
   }
 }
+/** What a refusal says as its cause as long as nothing was written, so that a chat knows that the explanation is not saved either. */
+const NOTHING_SAVED = 'Nothing was saved.'
+/** What a chat reads of figures that stand beside an explanation and cannot be read: damaged, or without the right to read them. */
+const FIGURES_UNREADABLE =
+  'The figures saved with this explanation cannot be read.'
+/** The two ways on: Codebook takes no figures away that it could not read, unless it is told to. */
+const REPLACE_OR_TAKE_AWAY =
+  'a list of figures takes their place, and [] takes them away.'
+/** What the learning-material resource says in place of such figures ({@link withFigureRecords}). */
+export const FIGURES_UNREADABLE_NOTE = `${FIGURES_UNREADABLE} Send explainers with the next save: ${REPLACE_OR_TAKE_AWAY}`
+/**
+ * Refuses a save that leaves `explainers` out, which promises to keep the figures, when they cannot be read and so not be kept.
+ * Called by {@link NodeHistoryStore} inside the check of a learning material, before anything is written.
+ * @returns `EVIDENCE_UNAVAILABLE` with the two ways on.
+ * @example unreadableFiguresRefusal().describe().cause // => 'Nothing was saved.'
+ */
+export const unreadableFiguresRefusal = (): StudyError =>
+  new StudyError(
+    'EVIDENCE_UNAVAILABLE',
+    `${FIGURES_UNREADABLE} A save without explainers would lose them.`,
+    NOTHING_SAVED,
+    `Send the whole save again with explainers: ${REPLACE_OR_TAKE_AWAY} Ask the learner before you take figures away.`,
+  )
+/**
+ * Corrects a refusal of figures that was found after the revision had been written: “Nothing was saved.” is no longer true.
+ * Called by {@link NodeHistoryStore} for the check right after the write.
+ * @param refusal - What the check threw.
+ * @returns The refusal with a cause that says what was saved; any other refusal, which claims nothing of the kind, as it is.
+ * @example refusalAfterWrite(unreadableFiguresRefusal()) // => its cause: 'The explanation was saved, and the recording changed during the save. …'
+ */
+export const refusalAfterWrite = (refusal: unknown): unknown =>
+  refusal instanceof StudyError && refusal.causeDetail === NOTHING_SAVED
+    ? new StudyError(
+        refusal.code,
+        refusal.message,
+        "The explanation was saved, and the recording changed during the save. Read the history's learning-material resource for the revision it has now.",
+        refusal.recoveryOverride,
+      )
+    : refusal
 /** Words the refusal of a save's figures. Called by {@link checkedExplainers}. @example refusalOf(['“card” title: is missing.']).message // => '1 place in the figures (explainers) must be corrected:\n- “card” title: is missing.' */
 function refusalOf(problems: readonly string[]): StudyError {
   const count = `${problems.length} ${problems.length === 1 ? 'place' : 'places'}`
@@ -129,7 +168,7 @@ function refusalOf(problems: readonly string[]): StudyError {
       ...problems.slice(0, NAMED_PROBLEMS).map((problem) => `- ${problem}`),
       ...(more > 0 ? [`- and ${more} more`] : []),
     ].join('\n'),
-    'Nothing was saved.',
+    NOTHING_SAVED,
     'Correct each place, then send the whole save again with every figure. A value that its stop does not hold is a gap: its fact goes into "gaps" of the row, or the step gets "gap": true. The formats stand in references/explainer-recorded.md of Codebook\'s skill folder.',
   )
 }

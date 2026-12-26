@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { before, test } from 'node:test'
 
+import { NODE_TEST_HISTORY_DIRECTORY } from '../constants'
 import { StudyError } from '../errors'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -520,6 +523,44 @@ test('a figure of an Extension replay stands at its pauses and stays lit as long
     })
     assert.deepEqual(atFrame.current, [0])
     assert.equal(afterClose.now, 'Not recorded at this moment · after row 1')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat that revises an explanation whose figures cannot be read; fails_when=the resource answers as if the replay had none, so the chat learns of them only from a refused save; why_new=0.2.196 review; seam=the figures' file is damaged by hand
+test('the learning material says that its figures cannot be read, and what a save can do', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const store = harness.service.nodeHistoryStore!
+    const { studyId } = await saveTwoStopNodeHistory(store)
+    await explainAs(harness, studyId, 0, 'first')
+    await writeFile(
+      join(
+        store.learningDirectory,
+        NODE_TEST_HISTORY_DIRECTORY,
+        studyId,
+        'explainers.r1.json',
+      ),
+      '{',
+    )
+
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${studyId}/learning-material`,
+    )
+
+    // Assert
+    assert.ok('text' in resource)
+    const material = JSON.parse(JSON.parse(resource.text).content)
+    assert.equal(material.revision, 1)
+    assert.equal('explainers' in material, false)
+    assert.equal(
+      material.explainersUnreadable,
+      'The figures saved with this explanation cannot be read. Send explainers with the next save: a list of figures takes their place, and [] takes them away.',
+    )
   } finally {
     await harness.close()
   }

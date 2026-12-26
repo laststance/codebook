@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmod,
   mkdtemp,
   readdir,
   readFile,
@@ -13,6 +14,7 @@ import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
 import { NODE_TEST_HISTORY_DIRECTORY } from '../constants'
+import { StudyError } from '../errors'
 import {
   nodeTestLearningMaterialSchema,
   type NodeTestLearningMaterialContent,
@@ -325,6 +327,103 @@ test('figures of a newer version are kept through a save of this one and say tha
   )
   assert.deepEqual(saved, { version: 2, records: [newer, THEMES] })
 })
+
+// Value: protects=the figures a newer Codebook saved within its own, larger limits; fails_when=this version's limits make its file unreadable here, so its figures vanish from the replay and from the next save; why_new=0.2.196 review; seam=the newer file is written by hand
+test('a newer version’s file with more figures and more text than this version allows is kept through a save of this one', async (context) => {
+  // Arrange: 30 figures and more than 131,072 bytes.
+  const { store, studyId, directory } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  const file = join(directory, 'explainers.r1.json')
+  const records = Array.from({ length: 30 }, (_, index) => ({
+    id: `hot-${index}`,
+    kind: 'flame-graph',
+    title: 'Hot code',
+    frames: 'x'.repeat(5_000),
+  }))
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...JSON.parse(await readFile(file, 'utf8')),
+      version: 2,
+      records,
+    }),
+  )
+
+  // Act
+  await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
+  const saved = await store.readSavedExplainers(studyId)
+
+  // Assert
+  assert.deepEqual(saved, { version: 2, records })
+})
+
+for (const { state, spoil } of [
+  {
+    state: 'damaged',
+    spoil: (file: string): Promise<void> => writeFile(file, '{ "version": 1'),
+  },
+  {
+    state: 'above the limits of its version',
+    spoil: async (file: string): Promise<void> =>
+      writeFile(
+        file,
+        JSON.stringify({
+          ...JSON.parse(await readFile(file, 'utf8')),
+          records: Array.from({ length: 25 }, (_, index) => ({
+            ...THEMES,
+            id: `t${index}`,
+          })),
+        }),
+      ),
+  },
+  // Windows has no permission bits, and root reads every file.
+  ...(process.platform === 'win32' || process.getuid?.() === 0
+    ? []
+    : [
+        {
+          state: 'closed to the reader',
+          spoil: (file: string): Promise<void> => chmod(file, 0),
+        },
+      ]),
+])
+  // Value: protects=the figures of a learner whose file cannot be read for now: they are taken away by a word, not by silence; fails_when=a save that leaves figures out is written without them, the refusal names no way on, or [] is refused as well; why_new=0.2.196 review; seam=real filesystem
+  test(`a save that says nothing of figures whose file is ${state} is refused with the way out, and [] takes them away`, async (context) => {
+    // Arrange
+    const { store, studyId, directory, figureFiles } =
+      await savedHistory(context)
+    const first = await store.saveLearningMaterial(studyId, 0, CONTENT, [
+      THEMES,
+    ])
+    await spoil(join(directory, 'explainers.r1.json'))
+
+    // Act
+    const refusal = await store
+      .saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
+      .catch((error: unknown) => error)
+    const afterRefusal = {
+      material: await store.readLearningMaterial(studyId),
+      files: await figureFiles(),
+    }
+    const taken = await store.saveLearningMaterial(studyId, 1, CONTENT, [])
+
+    // Assert
+    assert.ok(refusal instanceof StudyError)
+    assert.deepEqual(refusal.describe(), {
+      code: 'EVIDENCE_UNAVAILABLE',
+      message:
+        'The figures saved with this explanation cannot be read. A save without explainers would lose them.',
+      cause: 'Nothing was saved.',
+      recovery:
+        'Send the whole save again with explainers: a list of figures takes their place, and [] takes them away. Ask the learner before you take figures away.',
+      docs: 'codebook://help/errors/EVIDENCE_UNAVAILABLE',
+    })
+    assert.deepEqual(afterRefusal, {
+      material: first,
+      files: ['explainers.r1.json'],
+    })
+    assert.equal(taken.revision, 2)
+    assert.deepEqual(await figureFiles(), [])
+  })
 
 // Value: protects=the learner's other files and the editor from a file that is not Codebook's; fails_when=a link in the file's place is followed, or a damaged file ends the save that would replace it; why_new=Cycle 0199; seam=real filesystem
 test('a link or a damaged file in the figures’ place is not read, and a save with figures replaces it', async (context) => {

@@ -9,7 +9,10 @@ import { atomicPrivateWrite } from '../utils/atomicPrivateWrite'
 import { readRegularFileWithinLimit } from '../utils/readRegularFileWithinLimit'
 import { systemErrorCode } from '../utils/systemErrorCode'
 
-import { REPLAY_FIGURE_LIMITS } from './explainerRecords'
+import {
+  EXPLAINER_RECORDS_VERSION,
+  REPLAY_FIGURE_LIMITS,
+} from './explainerRecords'
 import { savedRecordSchema, type SavedExplainers } from './savedExplainers'
 
 /** The revision of a history's explanation that a file of figures belongs to. */
@@ -29,10 +32,17 @@ const explainersFileSchema = z.looseObject({
   studyId: studyIdSchema,
   revision: z.number().int().positive(),
   materialHash: repositoryHashSchema,
-  records: z.array(savedRecordSchema).max(REPLAY_FIGURE_LIMITS.records),
+  records: z.array(savedRecordSchema),
 })
 /** Bounds the file: the records and what names their study and revision. */
 const EXPLAINERS_FILE_LIMIT_BYTES = REPLAY_FIGURE_LIMITS.bytes + 4_096
+/** Bounds the file of a newer Codebook, whose own limits this one cannot know: far more than its own, and still no load for the editor's window. */
+const NEWER_FILE_LIMIT_BYTES = 8 * EXPLAINERS_FILE_LIMIT_BYTES
+/** Gives the most bytes a figures' file of a version may have. @example fileLimitOf(1) // => 135168 */
+const fileLimitOf = (version: number): number =>
+  version > EXPLAINER_RECORDS_VERSION
+    ? NEWER_FILE_LIMIT_BYTES
+    : EXPLAINERS_FILE_LIMIT_BYTES
 /** The name of the figures' file of a revision. @example explainersFileName(3) // => 'explainers.r3.json' */
 const explainersFileName = (revision: number): string =>
   `explainers.r${revision}.json`
@@ -45,7 +55,7 @@ const EXPLAINERS_FILE_NAME = /^explainers\.r\d+\.json(?:\.[0-9a-f-]{36}\.tmp)?$/
  * @param directory - The history's folder.
  * @param revision - The revision of the learning material that stands there now.
  * @returns The records, or undefined when that revision has none; a file that names another study, revision or material belongs to another explanation and counts as none.
- * @throws When the file is no bounded regular file or does not parse.
+ * @throws When the file is no bounded regular file, does not parse, or holds more than its version allows; this version's own limits say nothing of a newer one's file.
  * @example await readExplainersFile(directory, { studyId, revision: 3, materialHash }) // => { version: 1, records: [{ id: 'card', … }] }
  */
 export async function readExplainersFile(
@@ -55,7 +65,7 @@ export async function readExplainersFile(
   const path = join(directory, explainersFileName(revision))
   let bytes: Buffer | undefined
   try {
-    bytes = await readRegularFileWithinLimit(path, EXPLAINERS_FILE_LIMIT_BYTES)
+    bytes = await readRegularFileWithinLimit(path, NEWER_FILE_LIMIT_BYTES)
   } catch (error) {
     if (systemErrorCode(error) === 'ENOENT') return undefined
     throw error
@@ -63,6 +73,12 @@ export async function readExplainersFile(
   if (!bytes)
     throw new Error('The saved figures are not a bounded regular file.')
   const file = explainersFileSchema.parse(JSON.parse(bytes.toString('utf8')))
+  const isAboveLimits =
+    bytes.length > fileLimitOf(file.version) ||
+    (file.version <= EXPLAINER_RECORDS_VERSION &&
+      file.records.length > REPLAY_FIGURE_LIMITS.records)
+  if (isAboveLimits)
+    throw new Error('The saved figures are more than a replay can have.')
   const isOfRevision =
     file.studyId === studyId &&
     file.revision === revision &&
@@ -86,7 +102,7 @@ export async function writeExplainersFile(
   await atomicPrivateWrite(
     join(directory, explainersFileName(revision)),
     { version, studyId, revision, materialHash, records },
-    EXPLAINERS_FILE_LIMIT_BYTES,
+    fileLimitOf(version),
   )
 }
 
