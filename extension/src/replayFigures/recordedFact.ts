@@ -162,11 +162,11 @@ export function isOneValueAt(
   path: string,
   other: string,
 ): boolean {
-  const [one] = variablesAt(stop, path)
+  const [one] = variablesAt(stop.snapshot, path)
   return (
     comparablePathOf(path) === comparablePathOf(other) ||
     (one !== undefined &&
-      variablesAt(stop, other).some(
+      variablesAt(stop.snapshot, other).some(
         ({ variable }) => variable === one.variable,
       ))
   )
@@ -193,7 +193,7 @@ export function recordedMembersAt(
   stop: RecordedStop,
   path: string,
 ): RecordedMember[] | undefined {
-  const [only, ...others] = variablesAt(stop, path)
+  const [only, ...others] = variablesAt(stop.snapshot, path)
   if (!only || others.length > 0) return undefined
   const { children, unavailable, value } = only.variable
   if (unavailable !== undefined || value === REDACTION_MASK) return undefined
