@@ -4563,6 +4563,8 @@ export const GIT_CONFIGURATION_IN_OPENED_FOLDER = [
   '-c',
   'core.fsmonitor=false',
 ] as const
+/** The empty file Codebook names as Git's global configuration, so the learner's own configuration takes no part. Git for Windows maps this very name to the null device itself and refuses the name Node gives it (`\\.\nul`), so it is the same text on every system. */
+export const GIT_NO_CONFIGURATION_FILE = '/dev/null'
 /** What the name of every managed browser profile folder begins with; the rest is random. */
 export const MANAGED_PROFILE_PREFIX = 'codebook-browser-'
 /** The file in a managed browser profile folder that names the editor process, the machine and the boot that made it, and, since CX7, the operating-system user it ran as. Only a folder that carries it is ever removed by a later run, and a sweep leaves a folder whose marker names another user, on every system. */

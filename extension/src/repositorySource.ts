@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants, type BigIntStats } from 'node:fs'
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises'
-import { devNull } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -26,7 +25,7 @@ import {
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { ShellSourceFinder } from './shellSourceFinder'
 import { describeNestedWorkspaceRefusal } from './utils/describeNestedWorkspace'
-import { gitEnvironmentWithoutInherited } from './utils/gitEnvironmentWithoutInherited'
+import { gitEnvironmentWithoutConfiguration } from './utils/gitEnvironmentWithoutConfiguration'
 import { gitExecutablePath } from './utils/gitExecutablePath'
 import { isNamedForSecrets } from './utils/isNamedForSecrets'
 import { shellKindOfPath, sourceLimitBytesOf } from './utils/isShellSource'
@@ -487,7 +486,6 @@ export class RepositorySourceService {
   /** Reads only Git index names with fixed arguments and isolated Git overrides; invoked once per explicit list/acquisition. @example await this.catalog() */
   private async catalog(control?: AcquisitionControl): Promise<SourceCatalog> {
     this.assertActive(control)
-    const environment = gitEnvironmentWithoutInherited()
     try {
       const root = await realpath(this.workspace),
         rootIdentity = await lstat(root, { bigint: true })
@@ -496,11 +494,7 @@ export class RepositorySourceService {
       const options = {
         cwd: root,
         maxBuffer: REPOSITORY_GIT_LIMIT_BYTES,
-        env: {
-          ...environment,
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_CONFIG_GLOBAL: devNull,
-        },
+        env: gitEnvironmentWithoutConfiguration(),
         encoding: 'utf8' as const,
         signal: control?.signal,
       }
