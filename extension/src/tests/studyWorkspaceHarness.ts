@@ -219,6 +219,7 @@ export async function workspaceHarness(
   const nativeVariablesWaiters = new Set<() => void>()
   const trashMoves: { path: string; options: unknown }[] = []
   /** The reader's listeners for a changed editor setting; see `setSavedStudyCapacity`. */
+  const workspaceTrust = { isGranted: true }
   const configurationListeners = new Set<
     (event: { affectsConfiguration(section: string): boolean }) => void
   >()
@@ -6403,6 +6404,9 @@ export async function workspaceHarness(
         },
       },
       workspace: {
+        get isTrusted() {
+          return workspaceTrust.isGranted
+        },
         getConfiguration: (section: string) => ({
           get: (key: string) => configuredValues()[`${section}.${key}`],
           inspect: (key: string) => inspectedValues(`${section}.${key}`),
@@ -6491,7 +6495,15 @@ export async function workspaceHarness(
         },
       },
     },
-    './environment': { requireWorkspace: () => harness.directory },
+    './environment': {
+      requireWorkspace: () => {
+        if (!workspaceTrust.isGranted)
+          throw new Error(
+            'Trust this workspace before starting the agent server.',
+          )
+        return harness.directory
+      },
+    },
     './runtimeSupport/browserViewport': { BrowserViewport: WorkspaceViewport },
     // The parts cut out of the reader name the same stand-in from their own folder.
     '../runtimeSupport/browserViewport': { BrowserViewport: WorkspaceViewport },
@@ -6710,6 +6722,8 @@ export async function workspaceHarness(
         [...playbackPanelListeners].map((listener) => listener(message)),
       )
     },
+    /** Whether the learner trusts the open folder; set it to `false` for a window in Restricted Mode, and back once they do. */
+    workspaceTrust,
     async resolveRestoredObservedMoments(): Promise<void> {
       assert.ok(playbackPanelProvider)
       await playbackPanelProvider.resolveWebviewView(playbackPanel)

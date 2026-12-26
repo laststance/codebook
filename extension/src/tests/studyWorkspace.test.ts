@@ -62,6 +62,34 @@ test('restored Observed moments leaves its loading state after workspace initial
   }
 })
 
+// Value: protects=the learner who trusts a folder after its window opened, with Codebook's pane already in the bottom panel; fails_when=the pane keeps the editor's own error page, so a replay opened afterwards has no Play and no timeline until the window is reloaded; why_new=seen in VS Code 1.151.1 on 2026-12-26 (rehearsal of 0.2.197); seam=the workspace check answers as in Restricted Mode; no_claim=the editor's own trust dialog
+test('a pane restored in a folder that is not trusted yet fills with the first replay after the folder is trusted', async () => {
+  // Arrange: no service runs before the folder is trusted.
+  const harness = await workspaceHarness(false)
+  try {
+    harness.workspaceTrust.isGranted = false
+
+    // Act
+    await harness.resolveRestoredObservedMoments()
+    const beforeTrust = harness.playbackPanelMessages.length
+    harness.workspaceTrust.isGranted = true
+    await harness.reader.attach(harness.service)
+    await harness.reader.open()
+    await waitUntil(
+      () => harness.playbackPanelMessages.length > beforeTrust,
+      'a message to the pane',
+    )
+
+    // Assert
+    const message = harness.playbackPanelMessages.at(-1)
+    assert.ok(message)
+    assert.equal(message.type, 'study')
+    assert.equal(message.loading, false)
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=an unreadable test history folder being reported on the archive line while the saved-study reader still opens; fails_when=the reader fails to open or the failure is silent; why_new=the history store reads beside the library; seam=a folder made unreadable by the test; no_claim=the folder's real permissions
 test('an unreadable Node history folder is reported while the saved-study reader still opens', async () => {
   // Arrange
