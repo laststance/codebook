@@ -11,6 +11,14 @@ export const HEAVY_TEST_HELPERS = {
     'starts a server of a project',
 }
 
+/** Product modules that start a server or a debugged test run. A test that imports one itself, or through a helper of the tests, calls it (every such test did on 2026-12-26); product code that imports one starts nothing by being loaded. The reason is what the run prints. */
+const STARTING_MODULES = [
+  [/^src\/utils\/launch\w*Server\.ts$/, 'starts a server'],
+  [/^src\/utils\/launchNodeTest\.ts$/, 'debugs a test run'],
+]
+/** The files of the tests: test files and their helpers. */
+const TEST_SIDE = /^src\/tests\//
+
 /** How many imports nearer a test counts that the pull request itself changes: it is likely written for the change, but one that reaches the file through half of the extension is not. */
 const CHANGED_TEST_LEAD = 2
 
@@ -33,12 +41,24 @@ function distancesFrom(test, imports) {
   return distances
 }
 
-/** Says why a test is not run against changes, or nothing when it is. @example reasonToLeaveOut('src/tests/a.test.ts', distances, { recordedMs: 9000, slowestMs: 3000 }) // => 'takes 9 s' */
-function reasonToLeaveOut(test, distances, { recordedMs, slowestMs }) {
+/** Says what a test starts through the product, or nothing when it starts nothing. @example startedBy(distancesFrom('src/tests/a.test.ts', imports), imports) // => 'starts a server' for a test that imports `launchNodeServer.ts` */
+function startedBy(distances, imports) {
+  const ownImports = [...distances.keys()]
+    .filter((file) => TEST_SIDE.test(file))
+    .flatMap((file) => imports.get(file) ?? [])
+  return STARTING_MODULES.find(([module]) =>
+    ownImports.some((file) => module.test(file)),
+  )?.[1]
+}
+
+/** Says why a test is not run against changes, or nothing when it is. @example reasonToLeaveOut('src/tests/a.test.ts', distances, imports, { recordedMs: 9000, slowestMs: 3000 }) // => 'takes 9 s' */
+function reasonToLeaveOut(test, distances, imports, { recordedMs, slowestMs }) {
   const named = LEFT_OUT_TESTS.find(([name]) => name.test(test))
   if (named !== undefined) return named[1]
   for (const [helper, reason] of Object.entries(HEAVY_TEST_HELPERS))
     if (distances.has(helper)) return reason
+  const started = startedBy(distances, imports)
+  if (started !== undefined) return started
   return recordedMs > slowestMs
     ? `takes ${Math.round(recordedMs / 1000)} s`
     : undefined
@@ -75,7 +95,7 @@ export function chooseMutationTests({
     const reached = changedFiles.filter((file) => distances.has(file))
     if (reached.length === 0) continue
     const recorded = recordedMs(test)
-    const reason = reasonToLeaveOut(test, distances, {
+    const reason = reasonToLeaveOut(test, distances, imports, {
       recordedMs: recorded ?? 0,
       slowestMs: limits.slowestMs,
     })

@@ -22,7 +22,7 @@
 // Exit 1: the score of a whole run is below `--min-score`.
 // Exit 2: the run could not start or broke, or it measured nothing: every chosen test fails without any change, none was
 //    chosen or loaded the changed code, the time ran out before the first mutant was decided, or the plan names mutants in
-//    words this script does not know.
+//    words this script does not know. A run that broke off after some mutants ends with 2 too: their share is no score.
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
@@ -36,6 +36,7 @@ import {
   describeMutationRun,
   describeNothingMeasured,
 } from './utils/describeMutationRun.mjs'
+import { dropSlowTests } from './utils/dropSlowTests.mjs'
 import { parseSecondsOption } from './utils/parseSecondsOption.mjs'
 import { readImports } from './utils/readImports.mjs'
 import { readTestTimings } from './utils/readTestTimings.mjs'
@@ -59,8 +60,6 @@ const TRIAL_LIMIT_MS = 2_000
 const ENDING_MS = 45_000
 /** The fewest mutants a score counts from: with fewer, one of them moves the score by more than two points. */
 const FEWEST_MUTANTS = 50
-/** The code Fallow ends with when a run broke, also after it wrote a report of what it knows. */
-const FALLOW_BROKE = 2
 /** More processes than this only share the runner's four cores. */
 const MOST_PROCESSES = 4
 const TEST_FILE =
@@ -165,37 +164,47 @@ async function runFallow(reportName, options, timeoutMs) {
     )
     process.exit(2)
   }
-  return { answer, hasFailed: status === FALLOW_BROKE }
+  // Fallow ends with 0 also for a run its time or its limit ended; an interrupted one ends with 130, and a killed one with no code.
+  return { answer, hasFailed: status !== 0 }
 }
 
-/** Runs each test file without a recorded time once and answers the ones that end in time. A file with a failing test stays: Fallow leaves that test out by itself. @example await dropSlowTests(['src/tests/new.test.ts'], () => undefined) // => ['src/tests/new.test.ts'] */
-async function dropSlowTests(tests, recordedMs) {
-  const slow = new Set()
-  const queue = tests.filter((test) => recordedMs(test) === undefined)
-  await Promise.all(
-    Array.from({ length: processes }, async () => {
-      for (let test = queue.shift(); test !== undefined; test = queue.shift()) {
-        const { timedOut } = await runBuildWithLimit({
-          command: process.execPath,
-          args: [
-            '--test',
-            `--test-timeout=${TRIAL_LIMIT_MS}`,
-            '--test-reporter=dot',
-            `--test-reporter-destination=${RUN_FOLDER}/trial.txt`,
-            test,
-          ],
-          cwd: extension,
-          timeoutMs: TRIAL_LIMIT_MS,
-        })
-        if (timedOut) slow.add(test)
-      }
-    }),
-  )
-  if (slow.size > 0)
+/** Runs one test file within a limit of time and answers whether it passed the limit. @example await runTrial('src/tests/new.test.ts', 2_000) // => { status: 0, …, timedOut: false } */
+function runTrial(test, timeoutMs) {
+  return runBuildWithLimit({
+    command: process.execPath,
+    args: [
+      '--test',
+      `--test-timeout=${Math.ceil(timeoutMs)}`,
+      '--test-reporter=dot',
+      `--test-reporter-destination=${RUN_FOLDER}/trial.txt`,
+      test,
+    ],
+    cwd: extension,
+    timeoutMs,
+  })
+}
+
+/** Leaves out the chosen tests that turn out slow or that no time is left to try, and says so. @example await keepQuickTests(['src/tests/new.test.ts'], () => undefined) // => ['src/tests/new.test.ts'] */
+async function keepQuickTests(tests, recordedMs) {
+  const { kept, slow, untried } = await dropSlowTests({
+    tests,
+    recordedMs,
+    processes,
+    limitMs: TRIAL_LIMIT_MS,
+    // The changes and the report still need their time.
+    msLeft: () => msLeft() - ENDING_MS,
+    runTrial,
+  })
+  const names = (paths) => paths.map((path) => basename(path)).join(', ')
+  if (slow.length > 0)
     say(
-      `${slow.size} test files take over ${TRIAL_LIMIT_MS / 1000} s and do not run: ${[...slow].map((test) => basename(test)).join(', ')}`,
+      `${slow.length} test files take over ${TRIAL_LIMIT_MS / 1000} s and do not run: ${names(slow)}`,
     )
-  return tests.filter((test) => !slow.has(test))
+  if (untried.length > 0)
+    say(
+      `${untried.length} new test files do not run, because no time was left to try them: ${names(untried)}`,
+    )
+  return kept
 }
 
 /** Writes the result to stdout and, on GitHub's runner, to the job summary and to the changed lines. @example await publish({ summary: '## Mutation', annotations: [] }) */
@@ -252,7 +261,7 @@ async function testsFor(changedFiles) {
   say(
     `${changedFiles.length} changed files, ${chosen.length} test files near them, ${leftOut.size} slower or heavier ones left out`,
   )
-  return { all, chosen: await dropSlowTests(chosen, recordedMs) }
+  return { all, chosen: await keepQuickTests(chosen, recordedMs) }
 }
 
 /** Runs the script; see the head of this file. @example await main() // => 0 */

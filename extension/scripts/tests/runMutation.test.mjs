@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 
 import { chooseMutationTests } from '../utils/chooseMutationTests.mjs'
 import { describeMutationRun } from '../utils/describeMutationRun.mjs'
+import { dropSlowTests } from '../utils/dropSlowTests.mjs'
 import { readImports } from '../utils/readImports.mjs'
 
 const run = promisify(execFile)
@@ -46,6 +47,7 @@ function reportOf({
   killed = 0,
   survived = 0,
   timeout = 0,
+  pending = 5,
   reasons = [],
   mutants = [],
   baselineFailures = [],
@@ -54,7 +56,7 @@ function reportOf({
 }) {
   return {
     summary: {
-      counts: { killed, timeout, survived, pending: 5, no_coverage: 7 },
+      counts: { killed, timeout, survived, pending, no_coverage: 7 },
     },
     completion: { reasons },
     mutants,
@@ -194,6 +196,67 @@ test('a test that starts Chrome, builds the extension or takes too long is left 
   )
 })
 
+// Value: protects=the runner from a server or a debugged process that runs changed code: the test that starts it through the product's own launch function is left out, whatever its name says, also when a helper of the tests starts it; fails_when=such a test is chosen for the launch function it calls, or a test that only reads product code which could start one is left out too; why_new=the list named helpers of the tests alone, and tests without one were chosen (viteServerLauncher, launchNodeServerBun); seam=a made-up graph of imports, and the extension's own; no_claim=a test that spells its own command line for a debugger
+test('a test that starts a server or a debugged test run through the product is left out, by what it imports', async () => {
+  // Arrange
+  const imports = new Map([
+    ['src/tests/starts.test.ts', ['src/utils/launchNodeServer.ts']],
+    ['src/tests/helped.test.ts', ['src/tests/utils/startsVite.ts']],
+    [
+      'src/tests/utils/startsVite.ts',
+      ['src/utils/launchViteDevelopmentServer.ts'],
+    ],
+    ['src/tests/debugs.test.ts', ['src/utils/launchNodeTest.ts']],
+    ['src/tests/reads.test.ts', ['src/adapter.ts']],
+    [
+      'src/adapter.ts',
+      [
+        'src/utils/launchNodeServer.ts',
+        'src/utils/launchViteDevelopmentServer.ts',
+        'src/utils/launchNodeTest.ts',
+      ],
+    ],
+  ])
+  const choose = (graph, changedFiles) =>
+    chooseMutationTests({
+      changedFiles,
+      tests: [...graph.keys()].filter((path) => path.endsWith('.test.ts')),
+      imports: graph,
+      changedTests: new Set(),
+      recordedMs: () => 100,
+      limits: LIMITS,
+    })
+  const launchers = [
+    'src/utils/launchNodeServer.ts',
+    'src/utils/launchViteDevelopmentServer.ts',
+    'src/utils/launchNodeTest.ts',
+  ]
+  const extension = fileURLToPath(new URL('../../', import.meta.url))
+
+  // Act
+  const madeUp = choose(imports, launchers)
+  const real = choose(await readImports(extension), launchers)
+
+  // Assert
+  assert.deepEqual(madeUp.chosen, ['src/tests/reads.test.ts'])
+  assert.deepEqual(
+    [...madeUp.leftOut],
+    [
+      ['src/tests/starts.test.ts', 'starts a server'],
+      ['src/tests/helped.test.ts', 'starts a server'],
+      ['src/tests/debugs.test.ts', 'debugs a test run'],
+    ],
+  )
+  assert.equal(
+    real.leftOut.get('src/tests/viteServerLauncher.test.ts'),
+    'starts a server',
+  )
+  assert.equal(
+    real.leftOut.get('src/tests/launchNodeServerBun.test.ts'),
+    'starts a server',
+  )
+})
+
 test('an import that only the type checker reads brings no test near a file, a compiled file named as text does', async (context) => {
   // Arrange
   const folder = await folderWith(context, {
@@ -305,6 +368,39 @@ test('a run that measured nothing is no pass and names its cause', () => {
   assert.match(results.onlyTimeOuts.summary, /\(3\) ended at its time limit/)
   assert.match(results.notLoaded.summary, /no changed file \(src\/a\.ts\)/)
   assert.match(results.unknown.summary, /Fallow broke off \(interrupted\)/)
+})
+
+// Value: protects=the mutation job from calling a run a pass that was cut off after its first changes: one noticed change of 250 is 100%; fails_when=a report with `interrupted`, or one of a Fallow that ended with an error, passes because some change was decided, or an end by the time budget, which Fallow counts as finished, fails; why_new=the cause was asked for only when nothing was decided; seam=made-up reports whose reasons and exit codes were measured with Fallow 4.0.1 (an interruption ends with 130 and may still write a report); no_claim=how Fallow handles the interruption
+test('a run that broke off after some changes is no pass, and one that its time budget ended is', () => {
+  // Arrange
+  const cutOff = { killed: 1, pending: 249 }
+  const reports = [
+    [{ ...cutOff, reasons: ['mutant-limit', 'interrupted'] }, true],
+    [{ ...cutOff, reasons: ['mutant-limit', 'interrupted'] }, false],
+    [cutOff, true],
+    [{ ...cutOff, reasons: ['mutant-limit', 'time-budget'] }, false],
+  ]
+
+  // Act
+  const ends = reports.map(([report, hasFallowFailed]) =>
+    describeMutationRun(reportOf(report), { ...RUN, hasFallowFailed }),
+  )
+
+  // Assert
+  assert.deepEqual(
+    ends.map(({ exitCode }) => exitCode),
+    [2, 2, 2, 0],
+  )
+  assert.match(
+    ends[0].summary,
+    /The run broke off, so it is no pass\. Fallow ended early \(mutant-limit, interrupted\): 1 change was decided and 249 did not run\./,
+  )
+  assert.match(ends[2].summary, /Fallow ended early \(it gave no reason\)/)
+  assert.doesNotMatch(ends[0].summary, /Nothing was measured|Score/)
+  assert.match(
+    ends[0].annotations[0],
+    /^::error title=Mutation::The run broke off/,
+  )
 })
 
 test('changes that no working test reaches are told and fail no pull request', () => {
@@ -557,6 +653,11 @@ test('the mutation script ends with 2 when Fallow fails, writes no report, or pl
       /Nothing was measured, so this run is no pass\. Fallow's plan has no list of changes\./,
     ],
     [
+      'an interrupted plan',
+      { status: 130, report: planOf([]) },
+      /Nothing was measured, so this run is no pass\. Fallow broke off while it planned\./,
+    ],
+    [
       'a broken plan',
       { status: 2, report: planOf([]) },
       /Nothing was measured, so this run is no pass\. Fallow broke off while it planned\./,
@@ -598,4 +699,59 @@ test('the mutation script passes when the changed lines hold nothing to try and 
     /No test was tried: Fallow left out all 2 changes it could make to the changed lines \(side-effect-sink: 2\)\./,
   )
   assert.doesNotMatch(ends[1].text, /No line of the shipped code changed/)
+})
+
+// Value: protects=the limit of the whole script for a pull request with many new test files: their first runs share the time that is left beside the end of the run, and none starts without any; fails_when=each first run gets its full 2 s although less is left, or tests go on being tried after the time is spent, so the job is cut off before Fallow starts; why_new=the first runs never looked at the clock; seam=a clock that each first run moves by the time it may take; no_claim=how long a real test file takes to start
+test('first runs of new tests stop when the time is spent, and each may take no more than what is left', async () => {
+  // Arrange: 5 s are left for first runs, and every new test would run for ever.
+  let leftMs = 5_000
+  const limits = []
+
+  // Act
+  const { kept, slow, untried } = await dropSlowTests({
+    tests: ['known', 'new1', 'new2', 'new3', 'new4', 'new5'],
+    recordedMs: (test) => (test === 'known' ? 40 : undefined),
+    processes: 1,
+    limitMs: 2_000,
+    msLeft: () => leftMs,
+    runTrial: async (test, limitMs) => {
+      limits.push([test, limitMs])
+      leftMs -= limitMs
+      return { timedOut: true }
+    },
+  })
+
+  // Assert
+  assert.deepEqual(limits, [
+    ['new1', 2_000],
+    ['new2', 2_000],
+    ['new3', 1_000],
+  ])
+  assert.deepEqual(kept, ['known'])
+  assert.deepEqual(slow, ['new1', 'new2'])
+  assert.deepEqual(untried, ['new3', 'new4', 'new5'])
+})
+
+// Value: protects=a new test file that ends in time, which is most likely written for the change; fails_when=it is dropped for having no recorded time; why_new=the first runs moved to a function of their own; seam=first runs that end at once; no_claim=Fallow's own dry run
+test('new tests that end in time are kept beside the known ones, in their order', async () => {
+  // Arrange
+  const tried = []
+
+  // Act
+  const { kept, slow, untried } = await dropSlowTests({
+    tests: ['new1', 'known', 'new2'],
+    recordedMs: (test) => (test === 'known' ? 40 : undefined),
+    processes: 4,
+    limitMs: 2_000,
+    msLeft: () => 60_000,
+    runTrial: async (test) => {
+      tried.push(test)
+      return { timedOut: false }
+    },
+  })
+
+  // Assert
+  assert.deepEqual(kept, ['new1', 'known', 'new2'])
+  assert.deepEqual([slow, untried], [[], []])
+  assert.deepEqual(tried, ['new1', 'new2'])
 })

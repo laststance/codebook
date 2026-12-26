@@ -102,6 +102,25 @@ function causeOfNothingMeasured(report, { testFiles, hasFallowFailed }) {
 }
 
 /**
+ * Says that a run broke off after some changes were decided, so that their share is never taken for a score.
+ *
+ * Why: one noticed change of 250 reads 100%. Fallow ends with 0 for every run it finished, also one that its time budget or its limit of changes ended, and with another code for one that broke; an interrupted one ends with 130 and may still write its report (measured with 4.0.1).
+ * Called by {@link describeMutationRun}.
+ * @param report - The report of `fallow mutation --format json`.
+ * @param hasFallowFailed - Whether Fallow ended with the code of a run that broke.
+ * @returns The sentences; `undefined` for a finished run, and for one that decided nothing ({@link causeOfNothingMeasured}).
+ * @example breakOf(report, true) // => 'The run broke off, so it is no pass. Fallow ended early (interrupted): 1 change was decided and 249 did not run.'
+ */
+function breakOf({ summary, completion }, hasFallowFailed) {
+  const { killed, survived, pending } = summary.counts
+  const decided = killed + survived
+  const { reasons } = completion
+  if (decided === 0 || !(hasFallowFailed || reasons.includes('interrupted')))
+    return undefined
+  return `The run broke off, so it is no pass. Fallow ended early (${reasons.join(', ') || 'it gave no reason'}): ${decided} ${decided === 1 ? 'change was' : 'changes were'} decided and ${pending} did not run.`
+}
+
+/**
  * Decides whether a run's score may fail the job.
  *
  * Why: the score repeats while the same changes run against the same tests. A run that its time ended ran the cheapest changes of that machine, and a few changes move the score by many points, so neither is held against the limit. A change that ended at its time limit counts on neither side: a slow machine reaches that limit as well as an endless loop does, so with it the verdict could change from one machine to the next.
@@ -216,7 +235,11 @@ function besidesAnnotations({ failing, changedPaths }) {
  * @example describeNothingMeasured('The time ran out before a change was tried.').summary // => '## Mutation\n\nNothing was measured, so this run is no pass. The time ran out before a change was tried.\n'
  */
 export function describeNothingMeasured(cause) {
-  const text = `Nothing was measured, so this run is no pass. ${cause}`
+  return noPassOf(`Nothing was measured, so this run is no pass. ${cause}`)
+}
+
+/** Builds the end of a run that is no pass, with one error that says why. @example noPassOf('The run broke off, so it is no pass. …').exitCode // => 2 */
+function noPassOf(text) {
   return {
     exitCode: 2,
     summary: `## Mutation\n\n${text}\n`,
@@ -288,7 +311,7 @@ export function describeEmptyPlan(plan, { hasFallowFailed }) {
  * @param options.testFiles - How many test files were chosen to run against the changes.
  * @param options.hasFallowFailed - Whether Fallow ended with its code for a run that broke.
  * @param options.sources - The bytes of the changed files by path, for the code of a change.
- * @returns `{ exitCode, summary, annotations }`: 0 for a pass, 1 for a score below the limit and 2 for a run that measured nothing; the Markdown for the job summary; and the workflow commands, one for each of the first survivors among them.
+ * @returns `{ exitCode, summary, annotations }`: 0 for a pass, 1 for a score below the limit and 2 for a run that measured nothing or broke off; the Markdown for the job summary; and the workflow commands, one for each of the first survivors among them.
  * @example
  * describeMutationRun(report, { minScore: 60, fewestMutants: 50, testFiles: 80, hasFallowFailed: false, sources }).annotations[0]
  * // => '::warning file=extension/src/a.ts,line=3,title=No test notices this change::`>` → `>=` in sizeOf …'
@@ -302,12 +325,16 @@ export function describeMutationRun(
     changedPaths: report.worktree.changed_paths,
   }
   const cause = causeOfNothingMeasured(report, { testFiles, hasFallowFailed })
-  if (cause !== undefined) {
-    const nothing = describeNothingMeasured(cause)
+  const brokenOff = breakOf(report, hasFallowFailed)
+  if (cause !== undefined || brokenOff !== undefined) {
+    const noPass =
+      brokenOff === undefined
+        ? describeNothingMeasured(cause)
+        : noPassOf(brokenOff)
     return {
-      ...nothing,
-      summary: [nothing.summary, ...besidesOf(besides)].join('\n'),
-      annotations: [...nothing.annotations, ...besidesAnnotations(besides)],
+      ...noPass,
+      summary: [noPass.summary, ...besidesOf(besides)].join('\n'),
+      annotations: [...noPass.annotations, ...besidesAnnotations(besides)],
     }
   }
   const { counts } = report.summary
