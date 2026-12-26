@@ -1,11 +1,14 @@
 import {
   ANTIGRAVITY_BRIDGE_WORDS,
   CLAUDE_BRIDGE_WORDS,
+  CLAUDE_TERMINAL_BRIDGE_WORDS,
   runClaudeMcpBridge,
 } from './claudeMcpBridge'
 import {
   ANTIGRAVITY_BRIDGE_ARGUMENT,
+  CLAUDE_ENTRYPOINT_ENV,
   CLAUDE_SETUP_CHECK_ENV,
+  CLAUDE_TERMINAL_ENTRYPOINT,
 } from './constants'
 import { exitAfterBridgeRefusal } from './utils/exitAfterBridgeRefusal'
 import { parentPidOf } from './utils/parentPidOf'
@@ -13,7 +16,12 @@ import { parentPidOf } from './utils/parentPidOf'
 const agentDir = process.argv[2]
 // The entry Antigravity's setup hands out passes `antigravity` as its second argument; the Claude Code entry passes none. The window's folder is the process's own working folder there (Issue 412 experiment E1), and Claude Code's project variable must not name another window's folder.
 const isAntigravity = process.argv[3] === ANTIGRAVITY_BRIDGE_ARGUMENT
-const words = isAntigravity ? ANTIGRAVITY_BRIDGE_WORDS : CLAUDE_BRIDGE_WORDS
+// Every `claude` in a terminal starts the user-scope entry too, and no window owns such a session. The bridge still looks for the window first: only its refusal is worded for the terminal.
+const claudeWords =
+  process.env[CLAUDE_ENTRYPOINT_ENV] === CLAUDE_TERMINAL_ENTRYPOINT
+    ? CLAUDE_TERMINAL_BRIDGE_WORDS
+    : CLAUDE_BRIDGE_WORDS
+const words = isAntigravity ? ANTIGRAVITY_BRIDGE_WORDS : claudeWords
 // A health check of a `claude mcp` command that Codebook's setup ran starts this entry, not a chat session: end at once instead of waiting for a window. Any value counts, the empty one too, as in the launcher.
 if (process.env[CLAUDE_SETUP_CHECK_ENV] !== undefined)
   exitAfterBridgeRefusal(

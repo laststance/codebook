@@ -19,10 +19,7 @@ import {
 import { describeScriptReplayRow } from '../utils/describeNodeScriptReplay'
 import { nodeOptionWords } from '../utils/nodeOptionWords'
 import { nodeServerHistoryHeaderFormatOf } from '../utils/nodeServerHistoryHeaderFormat'
-import {
-  headerVersionAllowsUnattributedStops,
-  nodeTestHistoryHeaderVersionOf,
-} from '../utils/nodeTestHistoryHeaderVersion'
+import { nodeTestHistoryHeaderVersionOf } from '../utils/nodeTestHistoryHeaderVersion'
 
 const SHARED = {
   version: 1,
@@ -217,11 +214,6 @@ test('saved runs that declare how Node starts take header formats of their own, 
   assert.deepEqual(server, [2, 2, 6, 7])
   assert.deepEqual(script, [1, 3, 5])
   assert.deepEqual(tests, [2, 4, 5])
-  assert.deepEqual([2, 4, 5].map(headerVersionAllowsUnattributedStops), [
-    false,
-    true,
-    true,
-  ])
 })
 
 // Protects from: a script replay that shows its file and leaves out how Node started it.

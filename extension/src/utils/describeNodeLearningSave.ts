@@ -34,7 +34,7 @@ export type NodeLearningSaveMessage =
       capture: readonly NodeLearningCapturePart[]
     }
   | { kind: 'nothing-yet' }
-  | { kind: 'open-refused' }
+  | { kind: 'open-refused'; profile?: OpenFailedProfile }
   | {
       kind: 'open-failed'
       title: string
@@ -185,13 +185,13 @@ export function describeNodeLearningSave(
       }
     case 'open-refused':
       return {
-        text: 'Codebook shows one replay at a time. Close the browser replay to open this test replay.',
+        text: `Codebook shows one replay at a time. Close the browser replay to open this ${openFailedReplayWord(message.profile)} replay.`,
         actions: [NODE_LEARNING_SAVE_ACTION.closeBrowserReplay],
       }
     case 'open-failed':
       return {
         // A cause that ends its own sentence is not given a second full stop.
-        text: `Codebook could not open the ${openFailedReplayWord(message.profile)} replay "${message.title}": ${cutCauseForDisplay(message.cause).replace(/\.$/, '')}. The saved history is unchanged; open it again from Saved studies.`,
+        text: `Codebook could not open the ${openFailedReplayWord(message.profile)} replay "${message.title}": ${cutCauseForDisplay(message.cause).replace(/\.$/, '')}. The saved history is unchanged; open it again from the Learning Library.`,
         actions: [NODE_LEARNING_SAVE_ACTION.showDetails],
       }
   }
@@ -205,6 +205,7 @@ const OPEN_FAILED_REPLAY_WORDS = {
   'rust-test': 'Rust test',
   'rust-bin': 'Rust binary',
   'swift-test': 'Swift test',
+  'bash-script': 'Bash script',
   'chrome-extension': 'Extension',
 } as const
 

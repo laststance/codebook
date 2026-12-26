@@ -911,33 +911,12 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
     const newGroupLeftIdx = markLabels.indexOf('new-group-left')
     const createTerminalIdx = markLabels.indexOf('create-terminal-in-editor')
     const lockLeftIdx = markLabels.indexOf('lock-left-group')
-    const allSnapshots = [
-      ...trace.marks.map((mark) => mark.snapshot),
-      ...trace.segments.flatMap((segment) =>
-        segment.events.map((event) => event.snapshot),
-      ),
-      trace.finalSnapshot,
-    ]
-    const terminalInCol1Snapshot = allSnapshots.find((snapshot) => {
-      const col1 = snapshot?.groups.find((group) => group.viewColumn === 1)
-      const col2 = snapshot?.groups.find((group) => group.viewColumn === 2)
-      return (
-        Boolean(col1?.tabs.some((tab) => tab.input.kind === 'terminal')) &&
-        Boolean(col2?.tabs.some((tab) => tab.label === 'actions.ts'))
-      )
-    })
-    const layouts = trace.segments
-      .flatMap((segment) => segment.events)
-      .map((event) => event.layout)
-      .filter((layout): layout is object =>
-        Boolean(layout && typeof layout === 'object'),
-      )
-    const sideBySideLayout = layouts.find(
-      (layout) =>
-        Reflect.get(layout, 'orientation') === 0 &&
-        Array.isArray(Reflect.get(layout, 'groups')) &&
-        (Reflect.get(layout, 'groups') as unknown[]).length === 2,
-    )
+    // The state the lock step starts from: the terminal must stand in column 1 at that very moment, not only somewhere in the take.
+    const beforeLock = trace.marks[lockLeftIdx]
+    const labelsBeforeLock = (viewColumn: number) =>
+      beforeLock?.snapshot?.groups
+        .find((group) => group.viewColumn === viewColumn)
+        ?.tabs.map((tab) => ({ label: tab.label, kind: tab.input.kind }))
 
     // Assert: trace contract
     assert.equal(trace.header.host, fixture.host, fixture.file)
@@ -952,22 +931,23 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
       true,
       `${fixture.file}: lock-left-group after create-terminal-in-editor`,
     )
-    assert.ok(
-      sideBySideLayout,
-      `${fixture.file}: missing 2-column horizontal layout`,
-    )
     assert.deepEqual(
-      (
-        Reflect.get(sideBySideLayout, 'groups') as {
-          size: number
-        }[]
-      ).map((group) => group.size),
-      fixture.expectedSplit,
+      beforeLock?.layout,
+      {
+        orientation: 0,
+        groups: fixture.expectedSplit.map((size) => ({ size })),
+      },
       fixture.file,
     )
-    assert.ok(
-      terminalInCol1Snapshot,
-      `${fixture.file}: terminal must open in column 1 beside actions.ts in column 2`,
+    assert.deepEqual(
+      labelsBeforeLock(1),
+      [{ label: 'terminal', kind: 'terminal' }],
+      `${fixture.file}: the terminal alone in column 1 before the lock`,
+    )
+    assert.deepEqual(
+      labelsBeforeLock(2),
+      [{ label: 'actions.ts', kind: 'text' }],
+      `${fixture.file}: actions.ts in column 2 before the lock`,
     )
   }
 
@@ -1082,9 +1062,8 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
   }
 })
 
-// Value: protects=StudyWorkspace output-terminal ownership invariants across Pass 1/2 edge cases: closing an Application pane prevents hijacking the old group (even with a learner tab inside it), expected terminal label rejects an unrelated learner terminal, Open Study Workspace during an active non-page terminal adopts Column 1 instead of inserting a third column, sole surviving empty output-terminal column unlocks on release, Cursor sole-group + empty chat group still creates a right-hand source column, and failed Restore rolls back adopted manual layout; fails_when=a closed Application group is hijacked, a learner terminal satisfies finalizeAfterOpen, Study opens a 3rd column displacing the live terminal, sole empty terminal group stays locked, Cursor mistakes its empty chat group for a source column, or failed Restore overwrites owned.layout; why_new=Pass 1 and Pass 2 review findings in studyWorkspace.ts and presentationGuards.ts; seam=none; no_claim=real VS Code multi-window drag timing
-test('output-terminal reuse refuses closed Application groups, Study entry adopts an active terminal group, finalize rejects missing terminal, and failed Restore rolls back manual layout', async () => {
-  // 1. Closing the Application pane prevents prepareOutputTerminalPlace from hijacking the old group, and expectedTerminalName rejects unrelated learner terminals
+// Value: protects=the learner's tab and terminal in a column that Codebook gave up: after the Application pane was closed the run's output gets a new column, and the learner's own zsh there neither completes the reservation nor is closed by its release; fails_when=the old Application group is taken again, a terminal of another name satisfies finalizeAfterOpen, or release closes the learner's zsh; why_new=Cycle 0173 ship review passes 1 and 2; seam=none; no_claim=real VS Code PTY rendering
+test("a closed Application pane's column is not taken for a run's output, and a terminal of another name does not complete the output's column", async () => {
   const closedAppHarness = await workspaceHarness(false)
   await closedAppHarness.reader.attach(closedAppHarness.service)
   readerSeams(closedAppHarness).stopOwnTimer()
@@ -1147,6 +1126,11 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
       ),
       0,
     )
+    // The learner's own terminal still stands in column 1.
+    assert.deepEqual(
+      closedAppHarness.groups[0]!.tabs.map((tab) => tab.label),
+      ['zsh'],
+    )
     unrelated.dispose()
     await closedAppHarness.editor.window.tabGroups.close(
       closedAppHarness.groups[0]!,
@@ -1156,8 +1140,10 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
   } finally {
     await closedAppHarness.close()
   }
+})
 
-  // 2. Opening Study Workspace in Live during an active non-page output terminal adopts Column 1 without adding a 3rd column
+// Value: protects=the two columns of a learner who opens Study during a run without a page: the Application joins the output's column, and the source stays in column 2; fails_when=Study inserts a third column and pushes the output beside the source, or the run's end takes the lock or the pane of the adopted column away; why_new=Cycle 0173 ship review pass 2; seam=none; no_claim=real VS Code PTY rendering
+test("Study opened in Live while a run's output terminal stands in column 1 takes that column instead of adding a third one", async () => {
   const adoptHarness = await workspaceHarness(false, true)
   adoptHarness.acknowledgeContext()
   await adoptHarness.reader.attach(adoptHarness.service)
@@ -1207,8 +1193,10 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
   } finally {
     await adoptHarness.close()
   }
+})
 
-  // 2b. Sole surviving empty output-terminal column unlocks cleanly on release (instead of staying locked after retireOnlyMainGroupInPlace)
+// Value: protects=a learner who closed every other column during a run: the column that is left takes files again once the output closed; fails_when=the only column stays locked after the release; why_new=Cycle 0173 ship review pass 2; seam=none; no_claim=real VS Code window geometry
+test("a run's output column that is the only column left is unlocked when the run ends", async () => {
   const soleHarness = await workspaceHarness(false)
   await soleHarness.reader.attach(soleHarness.service)
   readerSeams(soleHarness).stopOwnTimer()
@@ -1242,8 +1230,10 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
   } finally {
     await soleHarness.close()
   }
+})
 
-  // 2c. Cursor sole main group beside separate empty Agent chat group creates a right-hand source group via newGroupRight (does not mistake chat group at col 2 for source)
+// Value: protects=the stop files of a run started in Cursor after Close All Editors, beside an Agent chat without a tab: a source column is made at the right of the output; fails_when=the chat's empty group at column 2 is taken for that source column, so no group is made and the files open over the output; why_new=Cycle 0173 ship review pass 1; seam=addSeparateEditorPart with its chat tab closed after the reservation; no_claim=Cursor's real drawing
+test('in Cursor an empty Agent chat group beside the only column is not taken for the source column of a run', async () => {
   const cursorSoleHarness = await workspaceHarness(false)
   await cursorSoleHarness.reader.attach(cursorSoleHarness.service)
   readerSeams(cursorSoleHarness).stopOwnTimer()
@@ -1274,8 +1264,15 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
       strictSequence: false,
     })
     await terminal.ready(new AbortController().signal)
+    // The learner closes the chat's only tab: its group stays, without a tab, right of the output.
+    cursorSoleChat.closeChatTab()
+    assert.deepEqual(
+      cursorSoleHarness.groups.map((group) => group.tabs.length),
+      [1, 0],
+    )
     const cmdsBeforeFinalize = cursorSoleHarness.commands.length
     await placement.finalizeAfterOpen(undefined, terminalName)
+    assert.equal(cursorSoleHarness.groups.length, 3)
     assert.equal(
       cursorSoleHarness.commands
         .slice(cmdsBeforeFinalize)
@@ -1287,8 +1284,10 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
   } finally {
     await cursorSoleHarness.close()
   }
+})
 
-  // 3. Failed explicit Restore rolls back adopted manual layout immediately, keeping stored manualVertical intact
+// Value: protects=the learner's own rows after a Restore that the editor could not confirm; fails_when=the refused Restore leaves its own layout in the kept Application group, so the next run arranges columns over the learner's rows; why_new=Cycle 0173 ship review pass 2; seam=reads the reader's kept applicationGroup.layout, which no message shows; no_claim=real VS Code window geometry
+test('a refused Restore keeps the layout the learner made by hand', async () => {
   const rollbackHarness = await recordedReaderHarness(true, true)
   try {
     await rollbackHarness.reader.close()

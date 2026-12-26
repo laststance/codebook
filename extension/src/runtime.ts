@@ -1,3 +1,4 @@
+import type { BashScriptRuntime } from './bashScriptRuntimeTypes'
 import type {
   ExtensionClickOutcome,
   ExtensionSideEffect,
@@ -40,6 +41,7 @@ import type {
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
 import type { ErrorCode, StudyError } from './errors'
@@ -59,6 +61,7 @@ import type {
   OperationsConfirmationState,
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
+import type { OwnedBashScriptRunDependencies } from './ownedBashScriptRun'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import type { OwnedRustBinRunDependencies } from './ownedRustBinRun'
 import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
@@ -814,6 +817,7 @@ export interface StudyEnvironment {
         | typeof RUST_TEST_PROFILE
         | typeof RUST_BIN_PROFILE
         | typeof SWIFT_TEST_PROFILE
+        | typeof BASH_SCRIPT_PROFILE
         | typeof CHROME_EXTENSION_PROFILE,
         {
           ready: boolean
@@ -874,6 +878,11 @@ export interface StudyEnvironment {
   }>
   /** The prerequisites a `swift-test` start waits on: the window's workspace and the passive check of Apple's developer tools. */
   swiftTestStartPrerequisites?(): Promise<{
+    ready: boolean
+    missing: string[]
+  }>
+  /** The prerequisites a `bash-script` start waits on: the window's workspace and a supported system. */
+  bashScriptStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
   }>
@@ -993,6 +1002,18 @@ export interface StudyEnvironment {
       | 'onConfirmed'
     >,
   ): Promise<SwiftTestRuntime>
+  /** Creates one live `bash-script` run ({@link OwnedBashScriptRun}); the environment adds the debugger, the dialog and the output terminal's place. */
+  createBashScriptRun?(
+    input: Pick<
+      OwnedBashScriptRunDependencies,
+      | 'configuration'
+      | 'record'
+      | 'citedSources'
+      | 'runId'
+      | 'privateRoots'
+      | 'onConfirmed'
+    >,
+  ): Promise<BashScriptRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.
    */

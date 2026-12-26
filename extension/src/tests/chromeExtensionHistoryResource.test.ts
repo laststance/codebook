@@ -189,6 +189,21 @@ test('the history events resource is lean and carries no snapshot or storage pat
   assert.equal(captureState.debuggerSnapshot.frames[0].name, 'onClick')
   assert.equal(top.profile, 'chrome-extension')
   assert.equal(top.status, 'partial')
+  // A step that cites the stop has to name its context.
+  assert.deepEqual(
+    top.citableEvents.map((event: Record<string, unknown>): unknown[] => [
+      event.sequence,
+      event.type,
+      event.path,
+      event.line,
+      event.sourceHash,
+      event.context,
+    ]),
+    [
+      [2, 'stop', detail.path, detail.line, detail.sourceHash, 'page'],
+      [4, 'result', undefined, undefined, undefined, undefined],
+    ],
+  )
 })
 
 // protects=a run started on a full library runs live unrecorded: history unavailable with the full-library sentence as its issue; fails_when=the run is refused, or history reads recording or lacks the sentence; no_claim=the save refusal (the save path)

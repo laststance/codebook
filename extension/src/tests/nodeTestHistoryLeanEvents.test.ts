@@ -9,7 +9,10 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ExplainNodeHistoryInput } from '../schemas'
 
 import { createHarness } from './helpers'
-import { saveFailedBunTestHistoryAtExitZero } from './utils/bunTestHistoryFixture'
+import {
+  saveFailedBunTestHistoryAtExitZero,
+  saveRefusedBunTestHistory,
+} from './utils/bunTestHistoryFixture'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 
 type ExplainNodeHistoryStep =
@@ -296,6 +299,73 @@ test('a save citing the sequences of the lean events list is accepted', async ()
 
     // Assert
     assert.equal(saved.revision, 1)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Protects from: a chat that reads a test's whole output to learn the sequences its explanation has to cite.
+test("a test history's own page names its stop and its result with what a step cites, without facts or output text", async () => {
+  // Arrange
+  const { harness, header, studyId } = await serviceWithLargeStopHistory()
+  try {
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${studyId}`,
+    )
+    if (!('text' in resource)) throw new Error('The page is no JSON.')
+    const { citableEvents, outputEvents } = JSON.parse(
+      JSON.parse(resource.text).content,
+    )
+
+    // Assert
+    assert.deepEqual(citableEvents, [
+      {
+        sequence: 2,
+        type: 'stop',
+        elapsedMs: 5,
+        declaredStopIndex: 0,
+        path: 'src/theme.ts',
+        line: 1,
+        sourceHash: header.configuration.source.hash,
+      },
+      { sequence: 3, type: 'result', elapsedMs: 9 },
+    ])
+    assert.deepEqual(outputEvents, {
+      count: 1,
+      firstSequence: 1,
+      lastSequence: 1,
+    })
+  } finally {
+    await harness.close()
+  }
+})
+
+// Protects from: a list that offers stops which Bun's report could not attribute to the cited test: the save would refuse them.
+test('a Bun test history whose stops belong to no test names only its result on its own page', async () => {
+  // Arrange
+  const harness = await createHarness()
+  try {
+    const store = new NodeTestHistoryStore(
+      join(harness.directory, '.learning'),
+      '0'.repeat(64),
+    )
+    const header = await saveRefusedBunTestHistory(store, 'Two tests ran.')
+    harness.service.nodeHistoryStore = store
+
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${header.studyId}`,
+    )
+    if (!('text' in resource)) throw new Error('The page is no JSON.')
+    const { citableEvents } = JSON.parse(JSON.parse(resource.text).content)
+
+    // Assert
+    assert.deepEqual(citableEvents, [
+      { sequence: 3, type: 'result', elapsedMs: 400 },
+    ])
   } finally {
     await harness.close()
   }

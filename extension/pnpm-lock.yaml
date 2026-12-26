@@ -226,8 +226,8 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       devtools-protocol:
-        specifier: 0.0.1779893
-        version: 0.0.1779893
+        specifier: 0.0.1781925
+        version: 0.0.1781925
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -247,8 +247,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       webpack:
-        specifier: 5.114.2
-        version: 5.114.2(esbuild@0.28.2)
+        specifier: 5.114.3
+        version: 5.114.3(esbuild@0.28.2)
       xml2js:
         specifier: 0.6.2
         version: 0.6.2
@@ -1264,8 +1264,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devtools-protocol@0.0.1779893:
-    resolution: {integrity: sha512-C1nt/tGSKi+xtWE5oYn3FM0Cjx5rE3By0P0GNGB2lCN34Pz9/PXF1N/9DLGfXj86SCNKJdrjCNKZJRWkcsrEzQ==}
+  devtools-protocol@0.0.1781925:
+    resolution: {integrity: sha512-W5pzUwkaiwSNQ+6/dESUT2lCgwS0J32XrTVFC1D8ak4p4ARtw3ZkE9IhGsy1RjpqXfc5rNyHnZcVNliq4n66Dg==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -1875,8 +1875,8 @@ packages:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
 
-  node-releases@2.0.70:
-    resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
+  node-releases@2.0.71:
+    resolution: {integrity: sha512-cStaBkGexA4a3nKGgUOEwSMTmRkRtj6KQGFAPpa/erYWTA72Hkc63mAP1pAC+TA96cdXdGbX5mKDojzdqRR1Kg==}
     engines: {node: '>=18'}
 
   object-assign@4.1.1:
@@ -2195,8 +2195,8 @@ packages:
   unrs-resolver@1.13.0:
     resolution: {integrity: sha512-mcPQo9Vm6kXd84d/WqMiYBi2CcA57QHBX/ev5PoUEb8b2oQzUvJ6xYsfseQblnCncgnVmCZGWiFwK7KkS5JZJA==}
 
-  update-browserslist-db@1.4.0:
-    resolution: {integrity: sha512-WPJuOnjI9FWDct4fB+ej4Mz8opLaw5CDcZ2t44tFZ0vIQVYWzBhWR3mkixuUj/A7+vY4V9+ApOZ2YYLwdgq46w==}
+  update-browserslist-db@1.4.1:
+    resolution: {integrity: sha512-6wmRjs6dnDMdO/Lez70VsBVHFnnKnhH2klppmVds65i3Pf4U93jaxLp789FgG0lJcAdED7bvxPSK5HFDvbMlzQ==}
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
@@ -2227,8 +2227,8 @@ packages:
     resolution: {integrity: sha512-OjcooOB+EABwfODAWGMN+SU8RLET9q1maeasrRq1gHprkMwRV0N6xwEOrZsHyZPuNFBaY6StBn9TZUIOgXPHig==}
     engines: {node: '>=10.13.0'}
 
-  webpack@5.114.2:
-    resolution: {integrity: sha512-2AQAmMaht1vlg1IVmge7XN4NHKCLjSy4WxrvfmKRODUksGi/OpOJh8uHUzuGCLfk5dDdD5rYNwRIEt3vbXdsOA==}
+  webpack@5.114.3:
+    resolution: {integrity: sha512-ydyrUjY9m0h30gKmcOnVf92RpOWejh+e+t81HrPlTIKgRNsh3pxr2HKTaq0aNQkVjakHYpLxL2KwvH27V2fNhQ==}
     engines: {node: '>=10.13.0'}
     hasBin: true
     peerDependencies:
@@ -3132,8 +3132,8 @@ snapshots:
       baseline-browser-mapping: 2.11.46
       caniuse-lite: 1.0.30001835
       electron-to-chromium: 1.5.514
-      node-releases: 2.0.70
-      update-browserslist-db: 1.4.0(browserslist@4.30.0)
+      node-releases: 2.0.71
+      update-browserslist-db: 1.4.1(browserslist@4.30.0)
 
   buffer-crc32@0.2.13: {}
 
@@ -3245,7 +3245,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devtools-protocol@0.0.1779893: {}
+  devtools-protocol@0.0.1781925: {}
 
   dunder-proto@1.0.1:
     dependencies:
@@ -3833,12 +3833,12 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.10
       brace-expansion: 5.1.6
 
-  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.2(esbuild@0.28.2)):
+  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.3(esbuild@0.28.2)):
     dependencies:
       jest-worker: 27.5.1
-      schema-utils: 4.8.7(webpack@5.114.2(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.3(esbuild@0.28.2))
       terser: 5.51.4
-      webpack: 5.114.2(esbuild@0.28.2)
+      webpack: 5.114.3(esbuild@0.28.2)
     optionalDependencies:
       esbuild: 0.28.2
 
@@ -3856,7 +3856,7 @@ snapshots:
     dependencies:
       content-type: 2.1.0
 
-  node-releases@2.0.70: {}
+  node-releases@2.0.71: {}
 
   object-assign@4.1.1: {}
 
@@ -3984,14 +3984,14 @@ snapshots:
 
   sax@2.0.0: {}
 
-  schema-utils@4.8.7(webpack@5.114.2(esbuild@0.28.2)):
+  schema-utils@4.8.7(webpack@5.114.3(esbuild@0.28.2)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.114.2(esbuild@0.28.2)
+      webpack: 5.114.3(esbuild@0.28.2)
 
   semver@7.8.6: {}
 
@@ -4201,7 +4201,7 @@ snapshots:
       '@unrs/resolver-binding-win32-ia32-msvc': 1.13.0
       '@unrs/resolver-binding-win32-x64-msvc': 1.13.0
 
-  update-browserslist-db@1.4.0(browserslist@4.30.0):
+  update-browserslist-db@1.4.1(browserslist@4.30.0):
     dependencies:
       browserslist: 4.30.0
       escalade: 3.2.0
@@ -4229,7 +4229,7 @@ snapshots:
 
   webpack-sources@3.8.1: {}
 
-  webpack@5.114.2(esbuild@0.28.2):
+  webpack@5.114.3(esbuild@0.28.2):
     dependencies:
       '@types/estree': 1.0.11
       '@types/json-schema': 7.0.15
@@ -4242,8 +4242,8 @@ snapshots:
       events: 3.3.0
       graceful-fs: 4.2.12
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.2(esbuild@0.28.2))
-      schema-utils: 4.8.7(webpack@5.114.2(esbuild@0.28.2))
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.3(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.3(esbuild@0.28.2))
       tapable: 2.3.6
       watchpack: 2.8.1
       webpack-sources: 3.8.1

@@ -186,7 +186,12 @@ test('the LLM Wiki view follows Repository Wiki and every row action is a contri
   // Assert
   assert.deepEqual(
     manifest.contributes.views.codebook.map((view) => view.id),
-    ['codebook.repositoryWiki', 'codebook.llmWiki', 'codebook.learningOutline'],
+    [
+      'codebook.learningLibrary',
+      'codebook.repositoryWiki',
+      'codebook.llmWiki',
+      'codebook.learningOutline',
+    ],
   )
   assert.deepEqual(missing, [])
   assert.deepEqual(

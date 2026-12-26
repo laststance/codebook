@@ -3,7 +3,13 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** The kind of replay a Save notice calls the saved study. */
 export type ReplayLabel =
-  'Server' | 'Extension' | 'Script' | 'Rust test' | 'Rust binary' | 'Swift test'
+  | 'Server'
+  | 'Extension'
+  | 'Script'
+  | 'Rust test'
+  | 'Rust binary'
+  | 'Swift test'
+  | 'Bash script'
 
 /** The three notices that end a Save whose history was sealed and read. */
 export type ProfileSaveOutcome =

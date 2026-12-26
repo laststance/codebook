@@ -39,7 +39,7 @@ import type {
 } from './nodeServerDebugger'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeServerCapture } from './runtime'
@@ -176,9 +176,7 @@ type NodeScriptRunInput = {
   /** Where an unexpected failure points the chat to reconcile what the script did (the run's history resource). */
   traceUri?: string
   /** Optional editor presentation hook reserving the left editor column for live script output. */
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   /** Native editor API paired with {@link prepareOutputTerminalPlace}; omitted in plain-Node tests. */
   outputTerminalEditor?: OutputTerminalEditor
   dependencies: NodeScriptRunDependencies
@@ -1273,7 +1271,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   }
 
   /**
-   * Checks everything that needs no process before the learner is asked, so a run that cannot start is never offered: the package root, entry, loader and stops resolve, every stop lies in the package's own source, and any declared CLI arguments fit the full redacted modal preview limit.
+   * Checks everything that runs nothing of the repository before the learner is asked, so a run that cannot start is never offered (for `loader: "bun"` the installed Bun is asked for its version, in an empty folder of its own): the package root, entry, loader and stops resolve, every stop lies in the package's own source, and any declared CLI arguments fit the full redacted modal preview limit.
    * @throws `NODE_SCRIPT_SOURCE_REFUSED` (with `sideEffects: none`) or `SOURCE_CHANGED`.
    */
   private async checkSource(): Promise<void> {
@@ -1458,7 +1456,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   }
 
   /**
-   * Asks the learner in the editor and waits at most the pause hold; a cancel, a dismissal or no answer ends the run before anything is spawned.
+   * Asks the learner in the editor and waits at most the pause hold; a cancel, a dismissal or no answer ends the run before the script or a library build is started.
    * @throws `SCRIPT_NOT_CONFIRMED` with `sideEffects: none`.
    */
   private async askLearner(): Promise<void> {

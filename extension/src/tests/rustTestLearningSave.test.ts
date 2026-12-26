@@ -288,8 +288,8 @@ test('the Save item of a Rust test run reads recording, finished and saved with 
   assert.equal(saved?.command?.command, 'codebook.openLearningReplay')
 })
 
-// protects=the finished Save item of a Rust test run whose test exited (history sealed, run and output terminal kept) keeps its label and says in its tooltip that Save stops the run and closes the output terminal, and that the replay keeps the output; fails_when=the tooltip says only that Save saves the sealed history, so a click closes the terminal unannounced, or the label changes; no_claim=the status bar's drawing of the tooltip
-test('the finished Save item of a Rust test run whose test exited says Save closes the output terminal', async (context) => {
+// protects=the finished Save item of a Rust test run whose test exited (history sealed, run and output terminal kept) keeps its label and says in its tooltip that Save stops the run, that the output stays in the left column, and that the replay keeps it; fails_when=the tooltip says only that Save saves the sealed history, so a click stops the run unannounced, it says the output closes, or the label changes; no_claim=the status bar's drawing of the tooltip
+test('the finished Save item of a Rust test run whose test exited says Save stops the run and its output stays', async (context) => {
   // Arrange
   const started = await saveOverRustRun(context)
   const { save, record, run } = started
@@ -310,7 +310,7 @@ test('the finished Save item of a Rust test run whose test exited says Save clos
   )
   assert.equal(
     finished?.tooltip,
-    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
+    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the run is still open, Save stops it. Its output stays in the left column until a replay or the next run opens there; the replay keeps it too.",
   )
 })
 

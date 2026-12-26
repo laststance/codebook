@@ -695,7 +695,7 @@ test(
   },
 )
 
-// protects=a healthy descriptor being chosen on a home folder whose listing takes longer than one scan wait; fails_when=each scan starts a new readdir and discards a listing slower than the scan wait, so no listing ever answers within the startup budget; no_claim=a real slow disk (the listing stand-in answers after 1,500 ms)
+// protects=a healthy descriptor being chosen on a home folder whose listing takes longer than one scan wait; fails_when=each scan starts a new readdir and discards a listing slower than the scan wait, so a second listing starts while the first still runs and no listing ever answers within the startup budget; no_claim=a real slow disk (the listing stand-in answers after 1,500 ms), and how many listings follow one that answered (a descriptor whose owner check outlasts its scan is listed again)
 test(
   'a folder listing slower than one scan wait still selects the descriptor within the startup budget',
   { timeout: 20_000 },
@@ -708,15 +708,18 @@ test(
       workspace,
       process.pid,
     )
-    let listings = 0
+    let runningListings = 0
+    let mostListingsAtOnce = 0
     const bridgeModule = await loadModule<typeof DevinMcpBridgeModule>(
       resolve(__dirname, '../devinMcpBridge.js'),
       {
         'node:fs/promises': {
           // Every listing takes 1,500 ms, longer than the 1,000 ms scan wait.
           readdir: async (path: string) => {
-            listings += 1
+            runningListings += 1
+            mostListingsAtOnce = Math.max(mostListingsAtOnce, runningListings)
             await new Promise<void>((done) => setTimeout(done, 1_500))
+            runningListings -= 1
             return readdir(path)
           },
         },
@@ -731,7 +734,7 @@ test(
     )
     // Assert
     assert.equal(selection?.descriptorPath, healthyPath)
-    assert.equal(listings, 1)
+    assert.equal(mostListingsAtOnce, 1)
   },
 )
 

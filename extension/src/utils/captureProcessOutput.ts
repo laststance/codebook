@@ -56,7 +56,7 @@ export type ProcessOutputOptions = {
 }
 
 /** Real-timer {@link RootHoldTimer}`.schedule`: unref'd so a pending release never keeps the process alive. */
-const scheduleWithRealTimer: RootHoldTimer['schedule'] = (
+export const scheduleWithRealTimer: RootHoldTimer['schedule'] = (
   callback,
   delayMs,
 ) => {

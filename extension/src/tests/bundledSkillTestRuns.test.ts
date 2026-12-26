@@ -101,7 +101,7 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
   assert.match(
     skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*read the history's events at `rustTest\.historyUri` and save the question, summary and sequence with steps that cite only what those events list/,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*Otherwise read `rustTest\.historyUri`: its `citableEvents` \(from API 1\.64 on; before it, only its `\/events`\) list every stop and the end\. Read its `\/events` only for output you want to cite\. Save the question, summary and sequence with steps that cite only what those lists hold/,
   )
   assert.match(
     skill,
@@ -109,7 +109,7 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
   assert.match(
     skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the Learning Library opens it\. Saving stores your explanation only and never marks the learner's understanding/,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens it\. Saving stores your explanation only and never marks the learner's understanding/,
   )
   assert.match(
     skill,
@@ -190,7 +190,7 @@ test('the bundled skill declares the release version in its metadata', async () 
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
-  assert.ok(skill.includes('metadata:\n  version: "1.1.11"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.12"\n'))
 })
 
 // Value: protects=a test stop explained in chat, never through codebook_explain, which belongs to the browser profile; fails_when=the skill tells the chat to save every committed pause with codebook_explain, which refuses a test stop; why_new=1.0.45 said codebook_explain at every pause of any run (C49-7, AC9); seam=none; no_claim=the refusal codebook_explain gives a test stop (service tests)
@@ -300,21 +300,18 @@ test('the bundled skill has the chat say that a failing test did not pass, with 
   assert.match(skill, /say that the replay holds the failing run/)
 })
 
-// Value: protects=the learner pointed to Save learning replay and Open replay in the status bar, and the chat not driving a test replay through codebook_playback; fails_when=the chat promises to open the replay itself or sends codebook_playback a test replay; why_new=C49-2's controls and X2's refusal (C49-7); seam=none; no_claim=the status bar item's states (NodeLearningSave tests)
-test('the bundled skill points the learner to Save learning replay and Open replay in the status bar and leaves the test replay to the learner', async () => {
+// Value: protects=the learner pointed to Save learning replay in the status bar and to the Learning Library, and the chat not driving a test replay through codebook_playback; fails_when=the chat promises to open the replay itself or sends codebook_playback a test replay; why_new=C49-2's controls and X2's refusal (C49-7); seam=none; no_claim=the status bar item's states (NodeLearningSave tests)
+test('the bundled skill points the learner to Save learning replay in the status bar and to the Learning Library, and leaves the test replay to the learner', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
   )
 
   // Assert
+  assert.match(skill, /\*\*Save learning replay\*\* is in the status bar/)
   assert.match(
     skill,
-    /\*\*Save learning replay\*\* and \*\*Open replay\*\* are in the status bar/,
-  )
-  assert.match(
-    skill,
-    /the learner opens the test replay \(`codebook_playback` controls browser recordings only\)/,
+    /the learner opens the test replay from the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or with \*\*Codebook: Open Saved Replay…\*\* \(`codebook_playback` controls browser recordings only\)/,
   )
 })
 

@@ -35,23 +35,24 @@ export function runBuildWithLimit({
 }) {
   return new Promise((resolve) => {
     let child
+    const endTree = () =>
+      endProcessTree(child, { platform, environment, killGraceMs })
+    // The runner's own end by a signal ends the build's tree, and waits for it, before the runner exits. Registered before the build starts: a busy host can stop this process right after the start while the build already runs, and a signal in that moment would end the runner alone and leave the build.
+    const releaseSignalEnd = endChildrenOnSignal(endTree)
     try {
       // Inside the runner's process group: a signal to the group reaches the build.
       child = spawn(command, args, { cwd, stdio: 'inherit' })
     } catch (error) {
-      // Node throws at once, and emits no `error` event, for a start the system refuses (E2BIG for a long environment, ENOMEM): the build could not start, as when its `error` event comes, and nothing was set up for it yet (Cycle 0048 task 216).
+      releaseSignalEnd()
+      // Node throws at once, and emits no `error` event, for a start the system refuses (E2BIG for a long environment, ENOMEM): the build could not start, as when its `error` event comes, and only the signal's handler was set up for it (Cycle 0048 task 216).
       resolve({ status: null, signal: null, timedOut: false, error })
       return
     }
     let timedOut = false
-    const endTree = () =>
-      endProcessTree(child, { platform, environment, killGraceMs })
     const limitTimer = setTimeout(() => {
       timedOut = true
       endTree()
     }, timeoutMs)
-    // The runner's own end by a signal ends the build's tree, and waits for it, before the runner exits.
-    const releaseSignalEnd = endChildrenOnSignal(endTree)
     const stop = () => {
       clearTimeout(limitTimer)
       releaseSignalEnd()

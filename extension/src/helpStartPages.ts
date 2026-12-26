@@ -43,7 +43,7 @@ const SOURCE_RANGE_RULE =
 
 /** Which of a run's two lists of events a saved step cites: the first save of a native run was refused because the chat took the numbers it had read during the run. */
 const CITED_EVENTS_RULE =
-  "When you save after the run, take each step's sequence from the history's events (the run's historyUri followed by /events), never from the run's eventsUri: they count differently."
+  "When you save after the run, take each step's sequence from citableEvents at the run's historyUri (for output from its /events), never from the run's eventsUri: they count differently."
 
 /** Which values a JavaScript debugger reads without running code. */
 const INSPECTION_RULE =
@@ -68,9 +68,9 @@ const BROWSER_PLACE_RULES = [
   "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
 ] as const
 
-/** How the Study workspace is opened before a run that needs it. */
-const OPEN_STUDY_STEP =
-  'Open the Study first, from the presentation that codebook_status answers: when its state is closed, codebook_presentation with action select, its mode, its presentationId and its presentationControlRevision as expectedRevision; then, when reader.contentTab is not live or reader.followingCurrentRun is false, codebook_return_current with reader.contentRevision as expectedRevision. Start once layoutConfirmed is true. codebook_open_book is no step of a run.'
+/** Who arranges the editor for a run whose panes a chat used to open itself: the Study then stood on Overview as a third column beside the run. */
+const PANES_RULE =
+  'codebook_start arranges the panes of its run by itself: call neither codebook_presentation nor codebook_open_book for it.'
 
 /** What a run on the checked-out library does before the Example starts. */
 const LIBRARY_BUILD_DUTY =
@@ -99,6 +99,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       ARTICLE_RULE,
       { from: 'testSelection' },
       TEST_NODE_OPTIONS_LOOK_UP,
+      PANES_RULE,
       NODE_INSPECTION_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
@@ -107,7 +108,6 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       'Which test runs, and that it does whatever its code does.',
     ],
     callsToFirstStop: [
-      OPEN_STUDY_STEP,
       { from: 'walkthrough', beginning: 'codebook_sources, then' },
       { from: 'walkthrough', beginning: 'codebook_publish_book:' },
       { from: 'walkthrough', beginning: 'codebook_start with' },
@@ -244,6 +244,31 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'walkthrough', beginning: '4. At each' },
     ],
   },
+  'bash-script': {
+    chooseWhen:
+      'What a Bash script of this repository does with its arguments, or what a function of it does, also one in a file it sources.',
+    example: 'configurationExample',
+    completes: { profile: 'bash-script' },
+    rules: [
+      { from: 'refusedScripts' },
+      ARTICLE_RULE,
+      { from: 'stops', beginning: 'Put a stop on the line' },
+      { from: 'stops', beginning: 'Lines inside a' },
+      { from: 'stops', beginning: 'Once the script has set a trap handler' },
+      { from: 'values', beginning: 'Inspect a name' },
+      SOURCE_RANGE_RULE,
+      CITED_EVENTS_RULE,
+    ],
+    tellTheLearnerFirst: [
+      'Which script runs, in which folder and with which arguments, and what it changes with them: it does whatever it does from a terminal, also to files, databases and remote services. The editor will ask them to confirm, and the chat cannot answer that dialog.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: '1. Read' },
+      { from: 'walkthrough', beginning: '2. Call' },
+      { from: 'walkthrough', beginning: '3. Read the run' },
+      { from: 'walkthrough', beginning: '4. At each' },
+    ],
+  },
   'chrome-extension': {
     chooseWhen:
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
@@ -286,20 +311,21 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     completes: { profile: REPOSITORY_BROWSER_PROFILE },
     rules: [
       ARTICLE_RULE,
+      PANES_RULE,
       DEV_SERVER_LOOK_UP,
       ...BROWSER_PLACE_RULES,
       INSPECTION_RULE,
       SOURCE_RANGE_RULE,
     ],
     tellTheLearnerFirst: BROWSER_DUTIES,
-    callsToFirstStop: [OPEN_STUDY_STEP, { from: 'viteQuickStart.callOrder' }],
+    callsToFirstStop: [{ from: 'viteQuickStart.callOrder' }],
   },
 }
 
 /** What a browser adapter's quick start needs beside it before a first start. */
 export const BROWSER_QUICK_START_RULES = [
-  OPEN_STUDY_STEP,
   ARTICLE_RULE,
+  PANES_RULE,
   ...BROWSER_PLACE_RULES,
   INSPECTION_RULE,
   SOURCE_RANGE_RULE,
@@ -416,13 +442,16 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   signIn: 'a server path behind sign-in',
   since: 'what changed with the API versions',
   sourceBinding: 'how a stop binds to the running code',
+  sources: 'which Bash files can be cited, long ones in ranges',
   states: 'the states of a run',
   stopRules: 'where a stop can stand',
+  stopping: 'how a run is stopped, and what it can leave running',
   stops: 'where a stop can stand and what it reads',
   summary: 'what a run does',
   supportedShape: 'what can run',
   test: 'how the test is named and recognized',
   testSelection: 'how the test is named',
+  values: 'which variables a stop reads, and how they are named',
   viteApiServer: 'a Vite page that calls a Node API of this repository',
   viteFirstRun: "a Vite app's first run",
   viteLibrary: 'a Vite Example run on the checked-out library',

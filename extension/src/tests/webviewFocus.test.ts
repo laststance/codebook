@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import { focusWebview } from '../utils/focusWebview'
-import { readWebviewFocus } from '../utils/readWebviewFocus'
+import { readWebviewFocus, readWebviewHeight } from '../utils/readWebviewFocus'
 
 /** Executes the actual serialized renderer protocol with isolated document events, without claiming native focus proof. @example const renderer = focusRenderer(); renderer.send(request) */
 function focusRenderer(emit: (message: unknown) => void = () => {}) {
@@ -26,6 +26,7 @@ function focusRenderer(emit: (message: unknown) => void = () => {}) {
       },
     },
     window: {
+      innerHeight: 620,
       addEventListener: (
         name: string,
         listener: (event: { data?: unknown }) => void,
@@ -137,6 +138,11 @@ function focusHarness() {
       }),
     inspect: (timeoutMs = 1_000): Promise<boolean | undefined> =>
       readWebviewFocus(panel, timeoutMs),
+    height: (timeoutMs = 1_000): Promise<number | undefined> =>
+      readWebviewHeight(panel, timeoutMs),
+    hidePanel(): void {
+      panel.visible = false
+    },
     intercept(value: typeof onPost): void {
       onPost = value
     },
@@ -182,6 +188,23 @@ test('inspecting an owned pane leaves outside typing untouched and releases its 
   )
   assert.deepEqual(harness.reveals, [])
   assert.equal(harness.renderer().calls(), 0)
+  assert.equal(harness.listenerCount(), 0)
+})
+
+// protects=the bottom panel a replay opened never closes at the next run, because no pane says that it got lower; or a pane takes the keyboard when it is asked.
+test('a pane tells how high it is drawn without taking the keyboard, and a hidden one tells nothing', async () => {
+  // Arrange
+  const harness = focusHarness()
+
+  // Act
+  const shown = await harness.height()
+  harness.hidePanel()
+  const hidden = await harness.height()
+
+  // Assert
+  assert.equal(shown, 620)
+  assert.equal(hidden, undefined)
+  assert.deepEqual(harness.reveals, [])
   assert.equal(harness.listenerCount(), 0)
 })
 
@@ -270,6 +293,7 @@ for (const failure of [
             failure === 'wrong request' ? randomUUID() : message.requestId,
           epoch: randomUUID(),
           focused: true,
+          height: 620,
         })
       }
       return Promise.resolve(true)
@@ -410,6 +434,7 @@ for (const wrong of ['request', 'epoch'] as const)
           requestId: wrong === 'request' ? randomUUID() : message.requestId,
           epoch: wrong === 'epoch' ? randomUUID() : message.epoch,
           focused: true,
+          height: 620,
         })
       return undefined
     })

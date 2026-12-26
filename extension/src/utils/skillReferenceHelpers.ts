@@ -63,6 +63,16 @@ export type TransactionDestination = {
   removalPath: string
 }
 
+/** Words what changed on the way to the skill, for the refusals of a setup and a removal that found it right before they moved a file. @example describeChangedDestination(destination) // => '/home/me/.config/… no longer points to /home/me/dotfiles/work/…' */
+export function describeChangedDestination({
+  targetPath,
+  resolvedTargetPath,
+}: TransactionDestination): string {
+  return resolvedTargetPath === undefined
+    ? `a folder on the way to ${targetPath} was replaced`
+    : `${targetPath} no longer points to ${resolvedTargetPath}`
+}
+
 /** Packaged skill entry and sibling references prepared from the running extension installation. */
 export type PackagedSkillBundle = {
   bytes: Buffer
@@ -126,6 +136,8 @@ export type SkillTransactionRuntime = {
   ) => Promise<void>
   ensureLeafSkillDirectory: () => Promise<void>
   isDestinationUnchanged: (commandToRunAgain: string) => Promise<boolean>
+  /** Refuses when the folders above the skill lead elsewhere by now; missing folders are no refusal, because a removal can have taken them. */
+  assertRecoveryDestination: (commandToRunAgain: string) => Promise<void>
   readSkillReceipt: (
     commandToRunAgain: string,
   ) => Promise<SkillReceiptRecord | undefined>

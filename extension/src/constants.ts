@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
  * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
  * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
@@ -68,10 +69,17 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.63'
+export const API_VERSION = '1.64'
+/** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
+export const CITABLE_EVENTS_MINIMUM_API = '1.64'
+/** How many stops that list holds; a history with more names the events list for the rest. */
+export const CITABLE_STOPS_LISTED_LIMIT = 64
 /** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
 export const EXPLAIN_STOP_BEFORE_CONTINUING =
   'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
+/** Stands in the run resource while a dialog or an input box of the editor waits for the learner (`whileAsking`): a chat whose second read answered at once asked the learner in the chat whether they had chosen Run once (Copilot Chat with MAI Code 2, 2026-12-25). */
+export const WHILE_EDITOR_ASKS =
+  'The editor asks the learner now. Tell them so once, in one sentence, then read runUri again with waitSeconds: 45: it answers when they have decided. Do not ask them in the chat.'
 /** The longest `waitSeconds` of `codebook_read_resource`: under the 60 s after which an MCP client gives a call up by default. */
 export const RUN_NEWS_MAX_WAIT_SECONDS = 45
 /** How often a waiting read looks at its run ({@link waitForRunNews}). */
@@ -127,6 +135,12 @@ export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
 
 /** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
 export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
+
+/** The API that first serves the `bash-script` profile (`adapter: "bash"`, Cycle 0195): live run, saving and replay. */
+export const BASH_SCRIPT_API = '1.64'
+
+/** The first extension version that offers the `bash-script` profile, for `codebook_status`. */
+export const BASH_SCRIPT_MINIMUM_EXTENSION_VERSION = '0.2.195'
 
 /** The API that first serves the `swift-test` profile (`adapter: "swiftc-command"`, Cycle 0194): live run, saving and replay. */
 export const SWIFT_TEST_API = '1.62'
@@ -543,7 +557,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.194'
+export const EXTENSION_VERSION = '0.2.195'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -700,6 +714,10 @@ export const CLAUDE_PARENT_PID_TIMEOUT_MS = 3_000
 export const CLAUDE_CLI_TIMEOUT_MS = 30_000
 /** The environment variable every `claude mcp` command of the setup carries: Claude Code can start an entry's server as a health check, and a bridge that sees this variable ends at once, because the check is no chat session and names no window. Codebook reads the entry from Claude Code's configuration file and runs no `claude mcp get` or `claude mcp list`, which both start the server. */
 export const CLAUDE_SETUP_CHECK_ENV = 'CODEBOOK_CLAUDE_SETUP_CHECK'
+/** The variable that names how a Claude Code session was started, which its MCP servers get too: `claude-vscode` from the VS Code extension, `cli` from `claude` in a terminal (read in Claude Code 2.1.358 and its extension; Claude Code does not document it, so another value or none changes nothing). */
+export const CLAUDE_ENTRYPOINT_ENV = 'CLAUDE_CODE_ENTRYPOINT'
+/** The value of {@link CLAUDE_ENTRYPOINT_ENV} for a session that `claude` started in a terminal. */
+export const CLAUDE_TERMINAL_ENTRYPOINT = 'cli'
 /** The largest `.mcp.json` that the Claude Code setup reads to find a `codebook` server declared there, in an opened project (a larger file is skipped unread: it declares nothing) and in the home folder (a larger file is no answer, so the setup and the removal refuse); a real one holds a few servers. */
 export const CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES = 1_048_576
 /** The largest managed file of an organization (`managed-mcp.json`, `managed-settings.json`, a file of `managed-settings.d`) that the Claude Code setup reads to find a `codebook` server the organization provides; a larger file is no answer, so the setup and the removal refuse. A real one holds a policy of a few kilobytes. */
@@ -1001,6 +1019,10 @@ export const APPLICATION_GROUP_MARKER_VERSION = 1
 /** The version of the record under {@link APPLICATION_GROUP_MARKER_KEY} that names two or more groups Codebook created by their `columns` (the Application's group and the Study Context's created group, finding 599); a reader of {@link APPLICATION_GROUP_MARKER_VERSION} alone ignores it, so it never retires one group of the pair on a proof made for the pair. */
 export const STUDY_GROUPS_MARKER_VERSION = 2
 export const PRESENTATION_READY_TIMEOUT_MS = 5_000
+/** How long the reader waits for the editor to list the tab of an output terminal that is ready, before it takes the terminal for one that opened outside its column. */
+export const OUTPUT_TERMINAL_TAB_PUBLICATION_TIMEOUT_MS = 500
+/** How long before a terminal's close report its tab's removal may have been reported and still count as the same close: the editors send the two in either order. */
+export const OUTPUT_TERMINAL_TAB_CLOSED_FIRST_MS = 500
 /** How often an entry looks whether the editor registered its Application ({@link StudyWorkspace}): the lock of a window's only group is off until then, so the wait ends soon after the pane's tab came. */
 export const APPLICATION_REGISTRATION_POLL_MS = 10
 /** Bounds the wait for the Application's tab to stop being a preview after Keep Open ({@link StudyWorkspace}): the editor reports the kept tab within milliseconds, and a tab still a preview after this bound is accepted as it is, so a host where Keep Open leaves a webview tab a preview must not stall every run start by {@link PRESENTATION_READY_TIMEOUT_MS}. */
@@ -1144,24 +1166,39 @@ export const REPOSITORY_WIKI_COVERED_STUDY_PANE_MESSAGE =
 export const READ_ENDED_FOR_AGENT_KEYBOARD_MESSAGE =
   'Codebook ended your Read for the Study arrangement an agent asked for and showed the side bars the Read had hidden. Showing a side bar takes the keyboard in this editor, so the pane you were reading has it now: if you were typing in the terminal, a view or the chat, click there to type again.'
 /**
- * What the reader tells the learner, once in an editor session, when an entry an agent asked for (a recording's open through codebook_playback, a Study selection through codebook_presentation while a replay is loaded) leaves the Learning summary behind the view in front of VS Code's secondary side bar. VS Code puts its chat there by default, and opening the summary's container in that bar removes the chat's element with the keyboard inside, even when the focus is kept (1.140.0 `workbench.desktop.main.js` 1639:157175, 1106:186495, 1106:190002), so the agent's answer would be hidden and the keyboard lost; Codebook keeps the chat in front and says where the summary waits. The same entry leaves the bottom panel as it is unless Observed moments is shown there already (row 621): its container would replace the learner's terminal, or a chat moved into the panel, the same way. The summary and the panel's codebook tab both carry the replay's transport, so the sentence names both places. The learner's own replay open still brings both to the front. Antigravity's learner is told {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} instead, because the click this sentence names does not exist there.
+ * What the reader tells the learner, once in an editor session, when an entry an agent asked for (a recording's open through codebook_playback, a Study selection through codebook_presentation while a replay is loaded) leaves the Learning summary behind the view in front of VS Code's secondary side bar. VS Code puts its chat there by default, and opening the summary's container in that bar removes the chat's element with the keyboard inside, even when the focus is kept (1.140.0 `workbench.desktop.main.js` 1639:157175, 1106:186495, 1106:190002), so the agent's answer would be hidden and the keyboard lost; Codebook keeps the chat in front and says where the summary waits. The same entry leaves the bottom panel as it is unless Observed moments is shown there already (row 621): its container would replace the learner's terminal, or a chat moved into the panel, the same way. The summary and the panel's codebook tab both carry the replay's transport, so the sentence names both; for the summary it offers {@link SHOW_LEARNING_SUMMARY_ACTION} and no place, because a profile whose learner never opened a replay themselves has it behind an Activity Bar icon and every other one in the secondary side bar. The learner's own replay open still brings both to the front. Antigravity's learner is told {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} and Devin Desktop's {@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE} instead, which name the way back to their agent.
  * @example void showPlainNotice(vscode.window, 'information', LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE)
  */
 export const LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE =
-  'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).'
+  'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).'
 /**
- * What the reader tells the Antigravity learner, once in an editor session, in place of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE} when an entry an agent asked for leaves the Learning summary behind the view in front of the secondary side bar. With the Agent panel in front, Antigravity's side bar head shows only the conversation's controls (Antigravity IDE 2.10.0, Cycle 0165 E2), so the learner has no click on the summary to be told; the sentence offers the notice's own button ({@link SHOW_LEARNING_SUMMARY_ACTION}) and the bottom panel's codebook tab, names the learner's own Show Learning Summary command for the later agent opens that tell nothing (the notice is told once), and says how to go back to the Agent panel after that (the Agent toggle in the title bar) and that the replay stays where it was. It claims nothing about where the keyboard is: the notice is told whenever the summary stays behind, the learner may have closed the Agent panel or moved to the terminal while the agent worked (so it names the Agent panel "or whatever you are using"), and the same agent open can give a captured source the keyboard (a native Antigravity window told that notice beside this one, Cycle 0165), so it says only that the place is kept. It names no shortcut key, because the learner may have rebound it. The other editors keep {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE} and get no button.
+ * What the reader tells the Antigravity learner, once in an editor session, in place of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE} when an entry an agent asked for leaves the Learning summary behind the view in front of the secondary side bar. With the Agent panel in front, Antigravity's side bar head shows only the conversation's controls (Antigravity IDE 2.10.0, Cycle 0165 E2), so the learner has no click on the summary to be told; the sentence offers the notice's own button ({@link SHOW_LEARNING_SUMMARY_ACTION}) and the bottom panel's codebook tab, names the learner's own Show Learning Summary command for the later agent opens that tell nothing (the notice is told once), and says how to go back to the Agent panel after that (the Agent toggle in the title bar) and that the replay stays where it was. It claims nothing about where the keyboard is: the notice is told whenever the summary stays behind, the learner may have closed the Agent panel or moved to the terminal while the agent worked (so it names the Agent panel "or whatever you are using"), and the same agent open can give a captured source the keyboard (a native Antigravity window told that notice beside this one, Cycle 0165), so it says only that the place is kept. It names no shortcut key, because the learner may have rebound it. Devin Desktop has its own sentence ({@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE}); the other editors keep {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}.
  * @example void showPlainNotice(vscode.window, 'information', LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE, SHOW_LEARNING_SUMMARY_ACTION)
  */
 export const LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE =
   "Codebook showed the replay an agent asked for and left its controls in the background, so the Agent panel, or whatever you are using, keeps its place. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). To go back to the Agent panel after that, use Antigravity's Agent toggle in the title bar; the replay stays where it was."
-/** The one button of {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE}: it brings the Learning summary to the front where it stands, as the learner's own Show Learning Summary does. */
+/**
+ * What the reader tells the Devin Desktop learner, once in an editor session, in place of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}. With Devin Local in front, the head of Devin's side bar shows only its conversations and their controls (Devin Desktop 3.17.21, Issue 473), so there is no Learning summary to click there; the sentence offers the same button and the same other places as {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE}, and names Devin's own control for the way back.
+ * @example void showPlainNotice(vscode.window, 'information', LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE, SHOW_LEARNING_SUMMARY_ACTION)
+ */
+export const LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE =
+  'Codebook showed the replay an agent asked for and left its controls in the background, so Devin Local, or whatever you are using, keeps its place. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). To go back to Devin Local after that, use Toggle Agent Sidebar in the title bar; the replay stays where it was.'
+/** The one button of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} and {@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE}: it brings the Learning summary to the front where it stands, as the learner's own Show Learning Summary does. */
 export const SHOW_LEARNING_SUMMARY_ACTION = 'Show Learning Summary'
-/** The command id of the learner's own Show Learning Summary (the title `Codebook: Show Learning Summary` in `package.json`): the extension registers it, and the button of {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} runs it, so a press reaches the reader the extension holds when it is pressed. */
+/** The command id of the learner's own Show Learning Summary (the title `Codebook: Show Learning Summary` in `package.json`): the extension registers it, and {@link SHOW_LEARNING_SUMMARY_ACTION} runs it, so a press reaches the reader the extension holds when it is pressed. */
 export const SHOW_LEARNING_SUMMARY_COMMAND = 'codebook.showLearningSummary'
 /** The sentence `StudyWorkspace.showLearningSummary` refuses with, under the code `EVIDENCE_UNAVAILABLE`, when the window shows no replay (the reader was closed, or no saved learning was opened). The button of {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} ends its press quietly on this refusal alone (`showLearningSummaryFromNotice`), told by its code and this sentence together, because an `EvidenceIntegrityError` carries the same code with another sentence. */
 export const LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE =
-  'Open saved learning before showing its summary.'
+  'Open a replay from the Learning Library before showing its summary.'
+/**
+ * What the reader tells the learner when a run starts and the editor keeps tabs of the replay that made way for it.
+ * @param tabs - The tabs' titles in quotes.
+ * @example replayTabsKeptMessage(['"Captured-theme.ts"'])
+ */
+export const replayTabsKeptMessage = (tabs: readonly string[]): string =>
+  tabs.length === 1
+    ? `The editor kept a tab of the replay open: ${tabs[0]}. It does not belong to the new run; close it yourself.`
+    : `The editor kept tabs of the replay open: ${tabs.join(', ')}. They do not belong to the new run; close them yourself.`
 /**
  * What the reader tells the learner, once in an editor session, when it placed the Application pane in a new editor group of the only editor part without focusing any editor group, and nothing proved where the keyboard was: `workbench.action.newGroupAbove` gives the new group the keyboard only when the editor area or the page body had it (VS Code 1.140.0 `workbench.desktop.main.js` 990:31741, Cursor 17388:33629), and a chat view, the terminal or another view keeps it. The extension API reads the same for a file of the first group that had the keyboard without a fresh sign of the learner's hand ({@link LEARNER_SIGN_FRESH_MS}) and for a chat view beside it, and no command focuses a group or a pane only when the editor area has the keyboard short of adding or removing a group, so the sentence names both cases (Cycle 0046 row 614).
  * @example void showPlainNotice(vscode.window, 'information', APPLICATION_GROUP_MAY_HAVE_KEYBOARD_MESSAGE)
@@ -1296,6 +1333,38 @@ export const STUDY_LAYOUT_STABLE_MISMATCH_MS = 750
 export const EDITOR_GROUP_MINIMUM_HEIGHT_PX = 70
 /** The width VS Code and Cursor give an editor group at least (their `DEFAULT_EDITOR_MIN_DIMENSIONS`, 220 × 70 px). Used by {@link hasGroupAtMinimumSize} and {@link spaceGroupsAtOneSize} to keep horizontal splits from collapsing a neighbour on activation. */
 export const EDITOR_GROUP_MINIMUM_WIDTH_PX = 220
+/** How long a run waits after its window has the focus before it asks again for the output column the editor refused ({@link ProcessOutputTerminalSlot}): the focus the learner's click gives settles first. */
+export const RUN_OUTPUT_RETRY_DELAY_MS = 500
+/** How many refusals of a run's output column, each in a window that had the focus, make {@link ProcessOutputTerminalSlot} show the output without a reserved column. */
+export const RUN_OUTPUT_FOCUSED_REFUSAL_LIMIT = 2
+/** How much of a run's output {@link OutputBacklog} keeps while no terminal shows it; the terminal says when the beginning was left out. */
+export const RUN_OUTPUT_BACKLOG_MAX_CHARS = 200_000
+/** How long the editor's tabs and groups must stay as they are before {@link StudyWorkspace} writes the record of its own groups at the new grid: a run's start and a replay's entry change them several times within a second and write the record themselves. */
+export const GRID_RECORD_SETTLE_MS = 1_500
+/** The most two editor columns may differ in width for the editor to treat them as evenly spaced and space them evenly again when one comes or goes (`areViewsDistributed`, VS Code 1.151.1); read by {@link columnsWithoutFirst}. */
+export const EDITOR_EVEN_COLUMNS_TOLERANCE_PX = 2
+/** How long one question for a pane's height waits for the answer. A pane whose document is replaced while it loads loses the question, so it is asked again. */
+export const PANE_HEIGHT_READ_TIMEOUT_MS = 150
+/** The height HTML gives an iframe nobody laid out (300 × 150): a new pane's document can answer with it before the editor gave the pane its place, so it says nothing of the pane (measured in VS Code 1.151.1). */
+export const UNPLACED_IFRAME_HEIGHT_PX = 150
+/** The pause before a pane without an answer is asked for its height again: about one frame of the screen. */
+export const PANE_HEIGHT_RETRY_DELAY_MS = 16
+/** How long a new pane may take until its document answers how high it is drawn; the first webview of a window needs the longest. */
+export const PANE_HEIGHT_FIRST_ANSWER_TIMEOUT_MS = 1_500
+
+/** The workspace-state key that says whether a replay opened the bottom panel, for the window after a reload ({@link StudyWorkspace}). */
+export const REPLAY_PANEL_CLAIM_KEY = 'codebook.replayPanel.v1'
+/** The least change of a pane's height that says the bottom panel opened, closed or was resized below it: lower than the lowest panel the editors draw (77 px), more than a tab or status row. */
+export const BOTTOM_PANEL_MIN_HEIGHT_CHANGE_PX = 40
+/** How often the pane above the bottom panel is asked for its new height after a replay showed its controls there. */
+export const BOTTOM_PANEL_PROOF_ATTEMPTS = 8
+/** The pause between two of these questions. */
+export const BOTTOM_PANEL_PROOF_INTERVAL_MS = 100
+/** The editor's Hide Panel. It gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`, Cursor alike outside its unified layout). */
+export const CLOSE_BOTTOM_PANEL_COMMAND = 'workbench.action.closePanel'
+/** Gives the view in front of the secondary side bar the keyboard: the chat, in every supported editor but Cursor. */
+export const FOCUS_SECONDARY_SIDE_BAR_COMMAND =
+  'workbench.action.focusAuxiliaryBar'
 /**
  * The tab input classes of editors besides `TabInputText` and `TabInputWebview`, by the names under which both editors' extension hosts export them on `vscode` (a diff, a custom editor, a notebook and its diff, a terminal in the editor area); a host that exports one of them not is asked for it in vain and skips it. A group that holds such a tab belongs to a part with editors, not to a chat part (Cycle 0046 row 689).
  * Each name must be an export of the editor's API types (`@types/vscode`), so a misspelled name fails the type check instead of being skipped as a missing export (Cycle 0046 T7). The import of those types is erased from the emitted module, which is also loaded where the editor's API does not exist.
@@ -2126,6 +2195,62 @@ export const OPEN_SETTINGS_COMMAND = 'workbench.action.openSettings'
 export const WIKI_OUTPUT_DIRECTORY_SETTING = 'codebook.wikiOutputDirectory'
 /** The settings search that shows the setting naming the Wiki output folder, the argument of {@link OPEN_SETTINGS_COMMAND}. */
 export const WIKI_OUTPUT_SETTINGS_QUERY = `@id:${WIKI_OUTPUT_DIRECTORY_SETTING}`
+/** The id of the Learning Library tree view, the first in Codebook's Activity Bar container; the editor makes `<id>.focus` of it. */
+export const LEARNING_LIBRARY_VIEW_ID = 'codebook.learningLibrary'
+/** The context key that says what the Learning Library shows, so its welcome text shows for an empty library only. */
+export const LEARNING_LIBRARY_STATE_CONTEXT_KEY =
+  'codebook.learningLibrary.state'
+/** How long the Learning Library waits after the first change of this window's Study reader before it reads the rows again: the changes inside this time become one read. */
+export const LEARNING_LIBRARY_REFRESH_DEBOUNCE_MS = 200
+/** The Command Palette's way to the Learning Library view. */
+export const OPEN_LEARNING_LIBRARY_COMMAND = 'codebook.openLearningLibrary'
+/** The command that offers the saved replays in a Quick Pick. */
+export const OPEN_SAVED_REPLAY_COMMAND = 'codebook.openSavedReplay'
+/** The command that reads the saved replays from the storage again; the view's title and its failure row run it. */
+export const REFRESH_LEARNING_LIBRARY_COMMAND =
+  'codebook.refreshLearningLibrary'
+/** The command of a Learning Library row that opens its replay; the click, Enter and the row's Open action run it. */
+export const LEARNING_LIBRARY_OPEN_COMMAND =
+  'codebook.learningLibrary.openReplay'
+/** The command of a Learning Library row whose catalog file is missing or out of date: it writes the file again, as Retry storage / refresh does. */
+export const LEARNING_LIBRARY_REPAIR_COMMAND =
+  'codebook.learningLibrary.repairStudy'
+/** The command of a Learning Library row that deletes its study after the usual confirmation. */
+export const LEARNING_LIBRARY_DELETE_COMMAND =
+  'codebook.learningLibrary.deleteStudy'
+/** The longest label of a saved replay, in characters: more than a wide side bar shows, less than a pasted question can hold. */
+export const SAVED_REPLAY_LABEL_MAX_CHARS = 120
+/** After how many names read from saved files the lists are drawn again. */
+export const SAVED_STUDY_NAMES_PER_UPDATE = 8
+/** How long the Quick Pick of saved replays waits for the names that are still being read; after that it offers the replays with the names it has. */
+export const SAVED_STUDY_NAMES_WAIT_MS = 1_500
+/** What a learner without a saved replay is told by Open Saved Replay… and Show Learning Summary. */
+export const NO_SAVED_REPLAY_MESSAGE =
+  'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.'
+/** Where the learner opens a saved replay of any kind, in the words a chat repeats; every help, answer and refusal names it from here. */
+export const SAVED_REPLAY_ROUTE =
+  "the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette)"
+/** What a chat is told once a run without a page is saved: no tool opens its replay, so a chat asked to open it names the learner's way. */
+export const OPEN_SAVED_REPLAY_HELP = `Only the learner opens the replay: when they ask you to, name ${SAVED_REPLAY_ROUTE}.`
+/** Why a row that was pressed opens or deletes nothing: another window deleted its study meanwhile. */
+export const SAVED_REPLAY_GONE_MESSAGE =
+  'This saved replay is no longer in the Learning Library. It was deleted, or its files were moved.'
+/** Why the replay of a run in progress does not open yet. */
+export const SAVED_REPLAY_RECORDING_MESSAGE =
+  'This run is still being recorded. Its replay opens here once the run has ended and is saved.'
+/** Why a browser study does not open that has no recording, and where its explanation is read. */
+export const SAVED_REPLAY_WITHOUT_RECORDING_MESSAGE =
+  'This study was saved without a recording, so there is nothing to replay. To read its explanation, run Codebook: Open Study Workspace and choose it in Saved studies.'
+/** What Repair Saved Study tells when the study it was pressed on still does not open. */
+export const SAVED_REPLAY_NOT_REPAIRED_MESSAGE =
+  'Codebook could not repair this study. Its files are unchanged. Output › Codebook names the cause; once it is gone, repair the study again.'
+/** Why a replay does not open whose store gives no reason of its own. */
+export const SAVED_REPLAY_UNREADABLE_MESSAGE =
+  'The files of this replay could not be read.'
+/** The button that reads the saved replays again after a storage failure. */
+export const RETRY_ACTION = 'Retry'
+/** The button that copies the paths of a study's files, in a window without a Trash. */
+export const COPY_PATHS_ACTION = 'Copy Paths'
 /** The id of the LLM Wiki tree view in the Activity Bar (Cycle 0055 pt2). */
 export const LLM_WIKI_VIEW_ID = 'codebook.llmWiki'
 /** The context key that says what the LLM Wiki view shows, so its welcome content shows in the empty state only: `loading` until the first read ends, `none` when the folder holds no Wiki and no run, `other` for every row. */
@@ -2573,6 +2698,103 @@ export const RUST_TEST_FAILURE_REASONS = [
   'debugger-exited',
   'developer-mode-disabled',
 ] as const
+/** The profile of one run of a Bash script of the opened repository. */
+export const BASH_SCRIPT_PROFILE = 'bash-script'
+/** The largest Bash file an article may cite; a command line tool can be one script of several hundred kilobytes. The same bound as {@link WIKI_SOURCE_LIMIT_BYTES}. */
+export const BASH_SCRIPT_SOURCE_LIMIT_BYTES = 1_048_576
+/** The most tracked files without an extension the source catalog looks into for a Bash first line; a repository of data files without extensions would otherwise cost a file read each. */
+export const SHELL_SOURCE_CANDIDATE_LIMIT = 2_000
+/** How many of them are read at once. */
+export const SHELL_SOURCE_READ_CONCURRENCY = 32
+/** The largest script a bash-script run starts. It need not be cited, so a check script of some megabytes can run while the stop lies in a file it sources. */
+export const BASH_SCRIPT_FILE_LIMIT_BYTES = 16 * 1024 * 1024
+/** How long a bash-script run may take in all, outside its pauses. */
+export const BASH_SCRIPT_RUN_TIMEOUT_MS = 120_000
+/** The debug type of a Bash run, whose debugger runs inside the extension host ({@link BashDebugServer}). */
+export const BASH_DEBUG_TYPE = 'codebook-bash'
+/** The debug session name of a bash-script run starts with this; the run's id follows. */
+export const BASH_SCRIPT_SESSION_NAME_PREFIX = 'codebook bash '
+/** The most bytes a paused shell's connection may leave unread; one report holds a command and up to 256 arguments. */
+export const BASH_DEBUG_CONNECTION_LIMIT_BYTES = 8 * 1024 * 1024
+/** The lowest limit of open files (`ulimit -n`) under which `codebook-debug.bash` can open its descriptors, 211 and 212. */
+export const BASH_DEBUG_MIN_OPEN_FILES = 213
+/** A function with a longer name is not looked for in a file; the shell cuts the list of names in parts of 2,000. */
+export const BASH_FUNCTION_NAME_MAX_CHARS = 1_000
+/** How long a connection to the Bash debugger may take to name its run's secret. */
+export const BASH_DEBUG_GREETING_TIMEOUT_MS = 5_000
+/** How long a stop waits for a paused shell to answer what it was just asked; a shell that its traps let go on does so after this time. */
+export const BASH_QUESTION_WAIT_MS = 500
+/** How long after the learner or Codebook asked a script to end it is killed; its `EXIT` trap has that time. */
+export const BASH_END_DEADLINE_MS = 5_000
+/** How long Codebook waits after the script's end for output that a process it left behind still holds open. */
+export const BASH_OUTPUT_DRAIN_MS = 1_000
+/** How long the programs a script left in its process group may take to end after `SIGTERM`, before `SIGKILL`. */
+export const BASH_LEFTOVER_TERM_WAIT_MS = 2_000
+/** How long Codebook waits after that `SIGKILL` until the group is gone; then the run says that a program is still running. */
+export const BASH_LEFTOVER_KILL_WAIT_MS = 1_000
+/** The exit code of a Bash that could not reach the debugger, set by `codebook-debug.bash` before the script's first line. */
+export const BASH_NO_CONTACT_EXIT_CODE = 97
+/** A file shorter than this is never taken for a copy of a cited one. */
+export const BASH_SOURCED_COPY_MIN_CHARS = 200
+/** The longest value of a variable Codebook shows; of a longer one it says the length alone, since a part could hold half a secret. */
+export const BASH_VALUE_MAX_CHARS = 4_096
+/** How many variables of a paused script one scope lists; each is a question to the shell, and the view reads them all when it opens. */
+export const BASH_LISTED_VARIABLES_LIMIT = 256
+/** The longest version text of a Bash, and the longest first line of a script, a history keeps. */
+export const BASH_VERSION_MAX_CHARS = 64
+export const BASH_FIRST_LINE_MAX_CHARS = 256
+/** The folder of bash-script histories beside `swift-tests.v1`, so older Codebooks never read it. */
+export const BASH_SCRIPT_HISTORY_DIRECTORY = 'bash-scripts.v1'
+/** The `formatVersion` of a bash-script history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const BASH_SCRIPT_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a bash-script history's seal. */
+export const BASH_SCRIPT_HISTORY_SEAL_VERSION = 1
+/** How a bash-script run ended, as the `end` entry of its history records it. */
+export const BASH_SCRIPT_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** Who stopped a bash-script run: the learner in the debugger's toolbar, or Codebook (the chat, the window's close, a limit). */
+export const BASH_SCRIPT_STOPPERS = ['learner', 'codebook'] as const
+/** Why a line that ran was not shown as a stop: Codebook could not prove that the text it has for the line is what Bash ran ({@link describeBashStopDoubt}). */
+export const BASH_STOP_DOUBTS = [
+  'text-changed',
+  'two-files',
+  'which-file',
+  'read-unseen',
+  'other-command',
+] as const
+/** The error codes of a bash-script run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const BASH_SCRIPT_END_FAILURE_CODES = [
+  'BASH_SCRIPT_SOURCE_REFUSED',
+  'BASH_SCRIPT_NOT_CONFIRMED',
+  'BASH_SCRIPT_FAILED',
+] as const
+/** Every `details.reason` word the bash-script run modules throw, as the recovery texts of the `BASH_SCRIPT_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const BASH_SCRIPT_FAILURE_REASONS = [
+  'script-file',
+  'interpreter',
+  'debugger-conflict',
+  'cwd-invalid',
+  'args-preview-too-long',
+  'stop-file',
+  'stop-line',
+  'declined',
+  'debugger-not-reached',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'cwd-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'cleanup-unconfirmed',
+] as const
+/** The most variables one recorded stop of a bash-script run holds, an array's elements counted. */
+export const BASH_REPLAY_MAX_VARIABLES = 256
+/** How many of an array's first elements a bash-script replay records. */
+export const BASH_REPLAY_MAX_ELEMENTS = 16
+/** The most characters all values of one recorded stop may have together, so eight stops fit the journal beside a large script. */
+export const BASH_REPLAY_MAX_VALUE_CHARS = 131_072
 /** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
@@ -3586,7 +3808,6 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
-export const REPOSITORY_RUN_TIMEOUT_MS = 600_000
 export const REPOSITORY_RESERVED_INSPECTION_ROOTS = [
   'await',
   'break',
@@ -3658,6 +3879,7 @@ export {
   RUN_TIMEOUT_MS,
   HOLD_DURATION_MS,
   CONTROL_RESPONSE_LIMIT_MS,
+  REPOSITORY_RUN_TIMEOUT_MS,
 } from './runtimeSupport/constants'
 export const REPOSITORY_JAVASCRIPT_LIMIT_BYTES = 8_388_608
 export const REPOSITORY_CHUNK_LIMIT_BYTES = 33_554_432
@@ -4138,6 +4360,9 @@ export const STATUS_WORD_LIMIT_CHARS = 40
 export const RESOURCE_JSON_PAGE_BYTES = 6_656
 /** The API from which the first answer of a recorded stop holds its facts and names, and its whole debugger state stands at `debuggerSnapshotUri` ({@link readStopDetail}). */
 export const STOP_ANSWER_MINIMUM_API = '1.63'
+/** What the help of every test runner says about a test's own timeout; {@link testStopNotesOf} gives the `timeoutNote` it names. */
+export const NODE_TEST_OWN_TIMEOUT_HELP =
+  "While Codebook runs a test, the timeout its file gives it is off, so a pause never ends it and a test that hangs ends at the run's limit or by codebook_stop. A stop of such a test carries timeoutNote: tell the learner, and never read a pass as fast enough. It says instead that pauses count when Codebook could not switch the timeout off, with the reason in node-test.own-timeouts-count-pauses among the run's events: tell the learner before you continue, and again beside a result that is a timeout."
 /** What API 1.63 changed, said in the server's instructions ({@link createProtocol}) and in the node-test help ({@link readResource}), so a client written for an older API finds the recorded state that left a stop's first answer ({@link readStopDetail}). */
 export const STOP_ANSWER_SINCE_API_1_63_HELP = `Since API ${STOP_ANSWER_MINIMUM_API} the first answer of a recorded stop (node-stops/<index> of a node-test run, events/<sequence> of a saved history) holds its facts, the names of its frames and locals, and debuggerSnapshotUri, and no longer debuggerSnapshot: explain the stop from its facts, and read debuggerSnapshotUri, which answers the whole recorded state with its values first, only for a value you need that is not among the facts or is cut short.`
 /** How many stack frames (those of the top), locals and limitation sentences the first answer of a stop names: as many as the first form allows, and fewer when its facts need the page ({@link readStopDetail}). The rest is counted beside each list and stands at `debuggerSnapshotUri`. */
@@ -4329,7 +4554,7 @@ export const SUMMARY_CHOICE_DROPPED_REASON_CLOSING =
 
 /** The reason when the reader had left the summary composition (the Study pane stands again). See {@link SUMMARY_CHOICE_DROPPED_REASON_CLOSED}. */
 export const SUMMARY_CHOICE_DROPPED_REASON_COMPOSITION_LEFT =
-  'the Learning summary is not showing a replay. Open a replay from Saved studies, then make your choice again.'
+  'the Learning summary is not showing a replay. Open a replay from the Learning Library, then make your choice again.'
 
 /** What the learner's notice for a dropped Learning summary choice starts with, before the reason. */
 export const SUMMARY_CHOICE_DROPPED_NOTICE_PREFIX =
@@ -4522,6 +4747,23 @@ export const SWIFT_TEST_HISTORY_REASON_CODES = {
   sizeLimit: 'SWIFT_TEST_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'SWIFT_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'SWIFT_TEST_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The reason a saved stop gives for a required inspection that was only not set there; any other one the debugger could not read. {@link capturedStopReasons} words the history's gap from it. */
+export const VALUE_NOT_SET_REASON = 'It was not set at this stop.'
+/** The stable codes of the reasons a bash-script history is partial; every code in its `captureMissing` is one of these. */
+export const BASH_SCRIPT_HISTORY_REASON_CODES = {
+  endMissing: 'BASH_SCRIPT_HISTORY_END_MISSING',
+  runStopped: 'BASH_SCRIPT_HISTORY_RUN_STOPPED',
+  runFailed: 'BASH_SCRIPT_HISTORY_RUN_FAILED',
+  targetMissing: 'BASH_SCRIPT_HISTORY_TARGET_MISSING',
+  stopNotReached: 'BASH_SCRIPT_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'BASH_SCRIPT_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'BASH_SCRIPT_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'BASH_SCRIPT_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'BASH_SCRIPT_HISTORY_APPEND_FAILED',
+  sizeLimit: 'BASH_SCRIPT_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'BASH_SCRIPT_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'BASH_SCRIPT_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'
@@ -4742,13 +4984,13 @@ export const EXTENSION_HISTORY_REASON_CODES = {
 export const EXTENSION_REPLAY_FRAME_CACHE_SIZE = 8
 /** The folder under the learning directory a removed history's folder is renamed into before it goes to the Trash; no listing or count scans it, so the rename is the removal's one atomic step. */
 export const NODE_HISTORY_REMOVAL_DIRECTORY = 'removed-histories.v1'
-/** What a listing says of a chrome-extension history one of whose entries names a context this build does not know. */
+/** What a listing says of a chrome-extension history one of whose entries names a context this build does not know, and a read of a bash-script history in a newer format. */
 export const EXTENSION_HISTORY_FORMAT_NEWER_TEXT =
   'Recorded by a newer Codebook; update Codebook to open it.'
 
 /** What `codebook_explain` answers for a chrome-extension run: its stops are saved in the durable history, read at `chromeExtension.historyUri`, and the explanation is saved through `codebook_explain_node_history`. */
 export const CHROME_EXTENSION_EXPLAIN_REDIRECT =
-  'Extension stops are saved in their durable history instead: read chromeExtension.historyUri in the run resource and its events, then save learning through codebook_explain_node_history after codebook_stop.'
+  'Extension stops are saved in their durable history instead: read the history at chromeExtension.historyUri of the run resource (its citableEvents name what a step cites), then save learning through codebook_explain_node_history after codebook_stop.'
 /** What `codebook_explain_node_history` answers, with the code `HISTORY_STILL_RECORDING`, for a chrome-extension history whose run has not ended: the fix and what changed. */
 export const EXTENSION_HISTORY_STILL_RECORDING_TEXT =
   'The chrome-extension history is still recording, so its learning material cannot be saved yet. Stop the run with codebook_stop, then save.'

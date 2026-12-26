@@ -62,3 +62,67 @@ test('Claude Code bridge entry refuses with the unknown-window sentence and star
   assert.deepEqual(bridgeStarts, [])
   assert.deepEqual(parentLookups, [4242])
 })
+
+/**
+ * Starts the bridge entry for one Claude Code session whose window Codebook does not find, and reads the line it ends with.
+ * @param entrypoint - What Claude Code says started the session (`CLAUDE_CODE_ENTRYPOINT`).
+ * @returns The refusal line.
+ * @example await refusalOfSession('cli') // => 'Codebook works with the Claude Code extension of VS Code, …'
+ */
+async function refusalOfSession(entrypoint: string): Promise<string> {
+  const refusalLines: string[] = []
+  await loadModule<unknown>(
+    join(__dirname, '../claudeMcpBridgeEntry.js'),
+    {
+      // The real sentences stay. The bridge stands in for a selection that found no window in time.
+      './claudeMcpBridge': {
+        ...claudeMcpBridge,
+        runClaudeMcpBridge: (
+          _agentDir: string,
+          projectDir: string,
+          _hostPid: number,
+          _options: unknown,
+          words: claudeMcpBridge.BridgeWords,
+        ) => Promise.resolve(words.notRunning(projectDir)),
+      },
+      './utils/parentPidOf': { parentPidOf: () => Promise.resolve(4711) },
+      './utils/exitAfterBridgeRefusal': {
+        exitAfterBridgeRefusal: (line: string) => {
+          refusalLines.push(line)
+        },
+      },
+    },
+    {
+      process: {
+        argv: ['node', 'claudeMcpBridgeEntry.js', '/private/agent'],
+        env: {
+          CLAUDE_PROJECT_DIR: '/learner/project',
+          CLAUDE_CODE_ENTRYPOINT: entrypoint,
+        },
+        ppid: 4242,
+      },
+    },
+  )
+  await waitUntil(
+    () => refusalLines.length > 0,
+    'the refusal line of the bridge entry',
+  )
+  return refusalLines[0]!
+}
+
+// Value: protects=a learner who runs `claude` in a terminal, where the entry of the user scope starts Codebook's bridge too: the line says that Codebook answers the VS Code extension's sessions, instead of sending the learner to open a folder and run a setup that are fine; fails_when=a terminal session gets the sentence about its VS Code window, or a session of the extension gets the terminal's; no_claim=that Claude Code sets the variable (read in Claude Code 2.1.358 and its extension) and where it shows the line
+test('a Claude Code session in a terminal is told that Codebook works with the VS Code extension', async () => {
+  // Act
+  const terminal = await refusalOfSession('cli')
+  const extension = await refusalOfSession('claude-vscode')
+
+  // Assert
+  assert.equal(
+    terminal,
+    'Codebook works with the Claude Code extension of VS Code, and this Claude Code session runs in a terminal. Open the project in VS Code and ask in a session of the extension there.',
+  )
+  assert.equal(
+    extension,
+    'Codebook is not running for /learner/project in this VS Code window. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Claude Code session.',
+  )
+})

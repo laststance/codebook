@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { z } from 'zod'
 
+import { bashScriptConfigSchema } from '../bashScriptConfigSchemas'
 import { chromeExtensionConfigSchema } from '../chromeExtensionConfigSchemas'
 import { ERROR_RECOVERY, StudyError } from '../errors'
 import { nodeScriptConfigSchema } from '../nodeScriptConfigSchemas'
@@ -251,6 +252,7 @@ test('the example of every start page is a complete codebook_start once its plac
     'rust-test': rustTestConfigSchema,
     'rust-bin': rustBinConfigSchema,
     'swift-test': swiftTestConfigSchema,
+    'bash-script': bashScriptConfigSchema,
     'chrome-extension': chromeExtensionConfigSchema,
   }
   for (const [profile, schema] of Object.entries(schemas)) {
@@ -346,7 +348,7 @@ test('every start page of a run that is saved from its history says which event 
     if (
       !rules.some((rule: unknown) =>
         String(rule).includes(
-          "(the run's historyUri followed by /events), never from the run's eventsUri",
+          "from citableEvents at the run's historyUri (for output from its /events), never from the run's eventsUri",
         ),
       )
     )

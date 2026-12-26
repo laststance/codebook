@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.194",
+  "version": "0.2.195",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -65,6 +65,28 @@
             }
           }
         }
+      },
+      {
+        "type": "codebook-bash",
+        "label": "Codebook Bash Debugger",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "codebookRustOwner"
+            ],
+            "properties": {
+              "codebookRustOwner": {
+                "type": "string",
+                "description": "Owned by Codebook's bash-script runs. Start Bash debugging through Codebook rather than launch.json."
+              }
+            }
+          }
+        }
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "shellscript"
       }
     ],
     "chatSkills": [
@@ -120,6 +142,35 @@
       {
         "command": "codebook.removeManagedAntigravitySetup",
         "title": "Codebook: Remove Antigravity Setup"
+      },
+      {
+        "command": "codebook.openLearningLibrary",
+        "title": "Codebook: Open Learning Library"
+      },
+      {
+        "command": "codebook.openSavedReplay",
+        "title": "Codebook: Open Saved Replay…"
+      },
+      {
+        "command": "codebook.refreshLearningLibrary",
+        "title": "Codebook: Refresh Learning Library",
+        "shortTitle": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codebook.learningLibrary.openReplay",
+        "title": "Open Replay",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codebook.learningLibrary.repairStudy",
+        "title": "Repair Saved Study",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "codebook.learningLibrary.deleteStudy",
+        "title": "Delete Saved Study…",
+        "icon": "$(trash)"
       },
       {
         "command": "codebook.openStudyWorkspace",
@@ -360,7 +411,7 @@
           "minimum": 1,
           "maximum": 256,
           "scope": "resource",
-          "description": "Maximum new saved studies and recordings per workspace. When the library is full, increase this or delete a saved study from Saved studies in the Study workspace. Lowering it keeps existing history readable; no recordings are automatically deleted. Each recording consumes disk space. Changes apply to the next admission without restarting."
+          "description": "Maximum new saved studies and recordings per workspace. When the library is full, increase this or delete a saved study in the Learning Library. Lowering it keeps existing history readable; no recordings are automatically deleted. Each recording consumes disk space. Changes apply to the next admission without restarting."
         },
         "codebook.skill.allowHomeDirectorySymlinks": {
           "type": "boolean",
@@ -402,16 +453,24 @@
     "views": {
       "codebook": [
         {
+          "id": "codebook.learningLibrary",
+          "name": "Learning Library",
+          "initialSize": 4
+        },
+        {
           "id": "codebook.repositoryWiki",
-          "name": "Repository Wiki"
+          "name": "Repository Wiki",
+          "visibility": "collapsed"
         },
         {
           "id": "codebook.llmWiki",
-          "name": "LLM Wiki"
+          "name": "LLM Wiki",
+          "initialSize": 1
         },
         {
           "id": "codebook.learningOutline",
-          "name": "Learning outline"
+          "name": "Learning outline",
+          "visibility": "collapsed"
         }
       ],
       "codebookMoments": [
@@ -430,6 +489,21 @@
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == empty && codebook.host != devin",
+        "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+      },
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == empty && codebook.host == devin",
+        "contents": "No learning replay is saved in this project yet.\nAsk Devin Local about your code with /devin:codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+      },
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == no-folder",
+        "contents": "Saved replays belong to a project.\n[Open Folder](command:vscode.openFolder)"
+      },
       {
         "view": "codebook.llmWiki",
         "when": "codebook.llmWiki.state == none && codebook.host == vscode",
@@ -459,11 +533,21 @@
       {
         "command": "codebook.showKeyboardShortcuts",
         "key": "shift+/",
-        "when": "focusedView =~ /^codebook\\.(repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus"
+        "when": "focusedView =~ /^codebook\\.(learningLibrary|repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "codebook.refreshLearningLibrary",
+          "when": "view == codebook.learningLibrary",
+          "group": "navigation"
+        },
+        {
+          "command": "codebook.showKeyboardShortcuts",
+          "when": "view == codebook.learningLibrary",
+          "group": "navigation@99"
+        },
         {
           "command": "codebook.showKeyboardShortcuts",
           "when": "view == codebook.repositoryWiki",
@@ -506,6 +590,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "false"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "false"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "false"
+        },
         {
           "command": "codebook.removeManagedDevinSetup",
           "when": "codebook.isDevinDesktop"
@@ -579,6 +675,36 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[open\\]/",
+          "group": "inline@0"
+        },
+        {
+          "command": "codebook.learningLibrary.openReplay",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[open\\]/",
+          "group": "learningLibrary@0"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[repair\\]/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codebook.learningLibrary.repairStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[repair\\]/",
+          "group": "learningLibrary@1"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[delete\\]/",
+          "group": "inline@2"
+        },
+        {
+          "command": "codebook.learningLibrary.deleteStudy",
+          "when": "view == codebook.learningLibrary && viewItem =~ /\\[delete\\]/",
+          "group": "learningLibrary@2"
+        },
         {
           "command": "codebook.updateDeepWiki",
           "when": "view == codebook.llmWiki && viewItem =~ /\\[update\\]/",
@@ -748,14 +874,14 @@
     "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "4.0.0",
     "c8": "12.0.0",
-    "devtools-protocol": "0.0.1779893",
+    "devtools-protocol": "0.0.1781925",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-ts-prefixer": "5.1.0",
     "fallow": "3.59.1",
     "lint-staged": "17.7.1",
     "typescript": "6.0.3",
-    "webpack": "5.114.2",
+    "webpack": "5.114.3",
     "xml2js": "0.6.2",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"

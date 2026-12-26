@@ -11,12 +11,14 @@ import {
 } from './utils/nativeTrialJournal.mjs'
 
 const HELP = `Usage: node extension/scripts/native-trial.mjs COMMAND [options]
-  watch --id ID --cycle N --profile LABEL [--interval SECONDS] [--duration SECONDS]
+  watch --id ID --cycle N --profile LABEL [--space SPACE] [--interval SECONDS] [--duration SECONDS]
   plan-stop --id ID                 record intent before issuing a normal stop
   finish --id ID --outcome healthy|disconnected|unknown
   report [--json]                   summarize all trials across cycles
 Every command accepts --root DIR. The default is $XDG_STATE_HOME/codebook/native-trials
 or ~/.local/state/codebook/native-trials on the host. Use short public labels, never secrets.
+--space names the QA Space to watch (local:codebook-qa when left out, or local:codebook-qa-2);
+finish and plan-stop read the Space the trial recorded.
 Start watch before ordinary QA. When it prints the first sample, the evidence is on the host.
 Run QA normally and use finish on completion. Leave watch running through a planned stop.
 An unexpectedly stopped VM requires a previously observed running state. The cause is unknown.
@@ -39,6 +41,7 @@ async function main() {
         'id',
         'cycle',
         'profile',
+        'space',
         'interval',
         'duration',
         'outcome',

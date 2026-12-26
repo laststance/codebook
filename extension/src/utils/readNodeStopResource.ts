@@ -11,6 +11,7 @@ import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import { createHistoryJsonPager } from './readNodeRunHistoryResource'
 import { readStopDetail } from './readStopDetail'
+import { testStopNotesOf } from './testStopNotesOf'
 import { unreadNodeTestFacts } from './unreadNodeTestFacts'
 
 /** The prepared declaration and sources of a Node test run. */
@@ -109,6 +110,7 @@ export function readNodeStopResource(
         line: stop.frame.line,
         column: stop.frame.column,
       },
+      ...testStopNotesOf(stop),
       facts,
       unavailable: unreadNodeTestFacts(configuration, {
         index,

@@ -8,11 +8,14 @@ import { repositoryPathSchema } from '../repositorySchemas'
 
 import { COMPONENT_SOURCE_EXTENSIONS } from './componentScriptLines'
 import { isNamedForSecrets } from './isNamedForSecrets'
+import { shellKindOfPath } from './isShellSource'
 
 /** Optional policy switches for {@link sourceExclusion}. */
 interface SourceExclusionOptions {
   /** Whether to admit single-file component extensions (`.svelte`, `.vue`, `.astro`). Defaults to `false` so runtime Next.js Pages server-bundle citation checks stay unchanged. */
   includeComponents?: boolean
+  /** Whether to admit `.sh` and `.bash`, which a `bash-script` run pauses; the source catalog alone asks for them. A Bash file without an extension reads `unsupported-extension` here, since its first line decides ({@link isShellSource}). */
+  includeShell?: boolean
 }
 
 const excludedDirectories: ReadonlySet<string> = new Set(
@@ -129,9 +132,12 @@ function isCargoTargetOutputPath(parts: readonly string[]): boolean {
   return false
 }
 
-/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` is code, as no lockfile has that extension. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
+/** The code whose extension no lockfile has, and whose names say in more ways than by separators that a file holds secrets ({@link isNamedForSecrets}). */
+const SWIFT_OR_SHELL_FILE = /\.(?:swift|sh|bash)$/i
+
+/** Tells whether a lowercased file name is a lockfile's. `Lock.swift` and `gui-lock.sh` are code. Called by {@link sourceExclusion}. @example isLockfileName('pnpm-lock.yaml') // => true */
 function isLockfileName(name: string): boolean {
-  if (name.endsWith('.swift')) return false
+  if (SWIFT_OR_SHELL_FILE.test(name)) return false
   return (
     /(?:^|[.-])lock(?:\.|$)/.test(name) ||
     name === 'package-lock.json' ||
@@ -139,7 +145,7 @@ function isLockfileName(name: string): boolean {
   )
 }
 
-/** Tells whether a path is named for a secret: by its separators in every language, and by its words in Swift (`AppSecrets.swift`), whose names have none. Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
+/** Tells whether a path is named for a secret: by its separators in every language, and in Swift and Bash also by its words (`AppSecrets.swift`) and as a file that sets an environment (`env.sh`). Called by {@link sourceExclusion}. @example isSensitivePath(['config', 'api-secrets.ts'], 'config/api-secrets.ts') // => true */
 function isSensitivePath(parts: readonly string[], path: string): boolean {
   return (
     parts.some((part) =>
@@ -148,7 +154,7 @@ function isSensitivePath(parts: readonly string[], path: string): boolean {
       ),
     ) ||
     /^(?:id_rsa|id_ed25519)(?:\.|$)/i.test(parts.at(-1) ?? '') ||
-    (path.toLowerCase().endsWith('.swift') && isNamedForSecrets(path))
+    (SWIFT_OR_SHELL_FILE.test(path) && isNamedForSecrets(path))
   )
 }
 
@@ -188,7 +194,8 @@ export function sourceExclusion(
   const extension = extname(name)
   if (
     !sourceExtensions.has(extension) &&
-    !(options?.includeComponents && componentExtensions.has(extension))
+    !(options?.includeComponents && componentExtensions.has(extension)) &&
+    !(options?.includeShell && shellKindOfPath(name) === 'yes')
   )
     return 'unsupported-extension'
   return undefined

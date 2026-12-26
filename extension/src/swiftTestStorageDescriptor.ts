@@ -5,12 +5,7 @@ import {
   SWIFT_TEST_HISTORY_FORMAT_VERSION,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
-import {
-  buildNodeRunLearningCodec,
-  citedSequencesOf,
-  summarizeRunEvidence,
-  verifyRunSeal,
-} from './nodeRunStorageParts'
+import { buildNodeRunLearningCodec } from './nodeRunStorageParts'
 import {
   nodeScriptLearningMaterialContentSchema,
   nodeScriptLearningMaterialSchema,
@@ -27,7 +22,6 @@ import type {
   SwiftTestHistoryTypes,
 } from './swiftTestHistoryTypes'
 import { SwiftTestHistoryWriter } from './swiftTestHistoryWriter'
-import { evaluateNodeScriptLearning } from './utils/evaluateNodeScriptLearning'
 import { evaluateSwiftTestCapture } from './utils/evaluateSwiftTestCapture'
 import {
   acceptSwiftTestEntry,
@@ -37,6 +31,11 @@ import {
   citableRustRunEvent,
   findRustTargetAndEnd,
 } from './utils/rustHistoryShared'
+import {
+  confirmedRunSealCheck,
+  isKeptForSummary,
+  summarizeConfirmedRun,
+} from './utils/summarizeConfirmedRun'
 
 const SUBJECT = 'Swift test history'
 
@@ -111,44 +110,17 @@ export const swiftTestStorageDescriptor: HistoryStorageDescriptor<SwiftTestHisto
       start: newNodeServerJournalProgress,
       accept: acceptSwiftTestEntry,
       citableOf: citableRustRunEvent,
-      keeps: (entry: SwiftTestHistoryEntry) =>
-        entry.type === 'source'
-          ? entry.sourceUnavailable !== undefined
-          : entry.type !== 'output',
+      keeps: isKeptForSummary,
     },
     createWriter: (directory, header, onClosed) =>
       new SwiftTestHistoryWriter(directory, header, onClosed),
-    verifySeal: ({ seal, entries, progress, hasIncompleteLine }) =>
-      verifyRunSeal(SUBJECT, {
-        seal,
-        entries,
-        hasIncompleteLine,
-        storyIsWhole: progress.hasEnd && progress.hasRustTarget,
-      }),
+    verifySeal: confirmedRunSealCheck(SUBJECT),
     emptySummary,
-    summarize: ({ history, materialContent, materialRevision }) => {
-      const { header, entries, seal, status, reason } = history
-      const interrupted = status === 'interrupted'
-      const evidence = summarizeRunEvidence({
-        status,
-        reason,
-        entries,
-        reasons:
-          seal?.reasons ??
-          evaluateSwiftTestCapture(header, entries, { interrupted }),
-        learning: evaluateNodeScriptLearning(
-          entries,
-          materialContent && citedSequencesOf(materialContent),
-        ),
-        materialContent,
-        materialRevision,
-      })
-      return {
-        summary: {
-          ...emptySummary(header),
-          ...evidence,
-          ...endFields(entries),
-        },
-      }
-    },
+    summarize: (input) => ({
+      summary: {
+        ...emptySummary(input.history.header),
+        ...summarizeConfirmedRun(input, evaluateSwiftTestCapture),
+        ...endFields(input.history.entries),
+      },
+    }),
   }

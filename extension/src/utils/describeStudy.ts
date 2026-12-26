@@ -61,7 +61,7 @@ function describedAction(
 const NO_STUDY = {
   title: 'No study is open',
   overview:
-    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved studies open from the Codebook view.',
+    'A run of a test, script or server shows its stops in the editor and in the debugger. Saved replays open from the Learning Library in Codebook’s side bar.',
 }
 /** What the reader shows for an article whose preparation gave no title or source. */
 const UNPREPARED_ARTICLE = {

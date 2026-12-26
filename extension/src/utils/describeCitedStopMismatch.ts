@@ -4,16 +4,18 @@ import {
   type RUST_BIN_PROFILE,
   type RUST_TEST_PROFILE,
   type SWIFT_TEST_PROFILE,
+  type BASH_SCRIPT_PROFILE,
 } from '../constants'
 
 import type { CitedStopMismatch } from './assertConfiguredDescriptor'
 
-/** The profile a cited-stop refusal's opening names (`<profile> preparation refused:`): `rust-test` / `rust-bin` for Rust runs, `swift-test` for Swift runs, `node-test` for Node runs. */
+/** The profile a cited-stop refusal's opening names (`<profile> preparation refused:`): `rust-test` / `rust-bin` for Rust runs, `swift-test` for Swift runs, `bash-script` for Bash runs, `node-test` for Node runs. */
 export type CitedStopRefusalProfile =
   | typeof NODE_TEST_PROFILE
   | typeof RUST_TEST_PROFILE
   | typeof RUST_BIN_PROFILE
   | typeof SWIFT_TEST_PROFILE
+  | typeof BASH_SCRIPT_PROFILE
 
 /**
  * Words the refusal of a stop whose declared position does not fit its retained citation: which stop, which anchor, the cited path and lines, which condition failed, and what to send instead; called by {@link pinCitedBookNode} with the condition {@link assertCitedSourceStops} found, so the chat does not have to guess among them.

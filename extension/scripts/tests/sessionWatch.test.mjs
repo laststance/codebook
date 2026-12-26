@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -136,6 +137,24 @@ test('the repository hooks run the session watch and keep the compaction restore
   assert.deepEqual(postTool, [
     'node "$CLAUDE_PROJECT_DIR/tools/session-watch/session-watch.mjs" --hook',
   ])
+})
+
+// Value: protects=a Mac saturated by work no session's process tree holds (on 2026-12-05 the background shells and 84 headless Chrome processes of another project, load 50 on 16 cores, while its session read 297% CPU) from more Codebook builds; fails_when=the cap reads the sessions alone, so four or two build-running workers are allowed on a saturated host; no_claim=who caused the load
+test('a host whose load is twice its cores allows one build-running worker, whatever the sessions show', () => {
+  // Arrange
+  const codebook = { project: 'codebook', cpu: 20, rssMb: 900, heavy: [] }
+  const idleOther = { project: '~/other', cpu: 5, rssMb: 600, heavy: [] }
+  const saturated = { load1: 50, cores: 16, freePercent: 60 }
+
+  // Act
+  const alone = verdict([codebook], saturated)
+  const shared = verdict([codebook, idleOther], saturated)
+
+  // Assert
+  assert.deepEqual(
+    { alone: alone.buildCap, shared: shared.buildCap },
+    { alone: 1, shared: 1 },
+  )
 })
 
 // Value: protects=a failed process read never reported as Codebook alone; fails_when=a ps failure or empty output yields sessions and two VMs; no_claim=the real ps timeout
@@ -599,6 +618,59 @@ test('a sample whose Git lookups of other projects run past the deadline stops t
     assert.ok(
       otherFoldersAsked.length <= 1,
       `git was asked about ${otherFoldersAsked.length} other folders`,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// Value: protects=a hook's synchronous sample ending inside Claude Code's 5 s hook limit when lsof is slow, with the memory it had no time to read told as unknown; fails_when=each read keeps its own 4 s limit (two sessions and the memory read then take 9 s and the hook reports nothing), or memory that was not read is told as 0% free; no_claim=the production deadline of 4 s (SESSION_WATCH_DEADLINE_MS shortens it to 1 s here; scripts stand in for the commands)
+test('a sample whose folder reads run past its deadline stops there and says that the free memory is unknown', () => {
+  // Arrange: two Claude Code sessions; lsof answers after 3 s, past the 1 s deadline, and memory_pressure notes that it was asked.
+  const root = mkdtempSync(join(tmpdir(), 'session-watch-'))
+  const binFolder = join(root, 'bin')
+  const lsofAnswered = join(root, 'lsof-answered.txt')
+  const memoryAsked = join(root, 'memory-asked.txt')
+  mkdirSync(binFolder)
+  writeFakeCommand(binFolder, 'ps', [
+    "echo '100 1 1.0 1024 ttys001 /usr/local/bin/claude'",
+    "echo '101 1 1.0 1024 ttys002 /usr/local/bin/claude'",
+  ])
+  const fakeLsof = join(binFolder, 'lsof')
+  writeFileSync(
+    fakeLsof,
+    `#!${process.execPath}\nsetTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(lsofAnswered)}, ''), 3000)\n`,
+  )
+  chmodSync(fakeLsof, 0o755)
+  writeFakeCommand(binFolder, 'memory_pressure', [
+    `echo asked > ${JSON.stringify(memoryAsked)}`,
+  ])
+  const watcher = fileURLToPath(
+    new URL('../../../tools/session-watch/session-watch.mjs', import.meta.url),
+  )
+  try {
+    // Act: the second call reads the stored sample.
+    const print = () =>
+      execFileSync(process.execPath, [watcher, '--print'], {
+        encoding: 'utf8',
+        env: {
+          PATH: binFolder,
+          XDG_STATE_HOME: join(root, 'state'),
+          SESSION_WATCH_DEADLINE_MS: '1000',
+        },
+      })
+    const printed = print()
+    const printedAgain = print()
+
+    // Assert
+    assert.match(printed, /memory free unknown, swap/)
+    assert.equal(printedAgain, printed)
+    assert.deepEqual(
+      {
+        lsofAnswered: existsSync(lsofAnswered),
+        memoryAsked: existsSync(memoryAsked),
+      },
+      { lsofAnswered: false, memoryAsked: false },
     )
   } finally {
     rmSync(root, { recursive: true, force: true })

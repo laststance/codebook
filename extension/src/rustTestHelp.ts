@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_RUN_TIMEOUT_MS,
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
@@ -13,6 +14,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /**
  * Builds the `save` section of `codebook://help/rust-test`: what a Rust test replay records, when it is complete or partial and why, what its replay shows, and the route that saves the chat's explanation through `codebook_explain_node_history`.
@@ -50,10 +52,11 @@ function rustTestSaveHelp() {
     route: [
       'Explain each stop in the chat as before; the history is sealed once the run reads ended, stopped or failed.',
       'Read rustTest.history: unavailable or failed saves nothing, so say why and keep the explanation in the chat.',
-      'Read the events at rustTest.historyUri, then call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that cite every stop you explained (with its sourceHash), the end, and the output you rely on (with its channel). Cite only entries the events list; a step citing anything else is refused with INVALID_REFERENCE.',
+      citableEventsHelp('rustTest.historyUri', 'every stop and the end'),
+      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that cite every stop you explained (with its sourceHash), the end, and the output you rely on (with its channel). Cite only entries these lists name; a step citing anything else is refused with INVALID_REFERENCE.',
       "Claim a saved replay only when rustTest.learningCoverage is complete and rustTest.captureMissing is empty; otherwise name each missing part in the learner's words. The save stores your explanation only and never marks the learner's understanding.",
       "A Rust test run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustTest.history (sealed) with rustTest.learningCoverage and rustTest.captureMissing, not from those two fields.",
-      'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
+      `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
     example: {
       tool: 'codebook_explain_node_history',
@@ -110,13 +113,13 @@ export function rustTestHelp() {
     walkthrough: [
       '1. Read the repository `.rs` files with `codebook_source` and publish an immutable source-only article first.',
       `2. Call \`codebook_start\` with \`profile: "rust-test"\` and a configuration of \`version: 1\`, \`adapter: "cargo-test"\`, the article \`book\` selection, \`testFile\`, \`testHash\`, \`testName\` (the test's path inside its target, read from the source: module path and function name joined by \`::\`; do not run Cargo yourself to list tests, a wrong name is refused with close candidates), the \`source\` stop (\`.rs\` path, SHA-256 hash, 1-based line) and concrete \`inspections\` (a local or argument, or a field below it: up to four Rust names joined by dots, such as \`order.customer\`; a name like \`export\` or \`class\` is an ordinary Rust name, and a tuple field such as \`pair.0\` cannot be required); add \`package\` and \`target\` only when Cargo cannot infer them from \`testFile\` (a declared \`target\` is taken as given unless \`testFile\` is the root file of another target, which \`target-not-found\` names in \`details.candidates\`; the compiled target's own test list checks that \`testName\` exists, not that it is the test written in \`testFile\`, so take the module path from that file: a test of the same name path elsewhere in the target would run instead; a stop in code that target does not compile refuses the run before the test starts), and up to ${CONFIGURED_OBSERVATION_LIMIT - 1} \`additionalStops\` (each with its own \`anchorIndex\` and \`inspections\`) for later stops in declared order. Every stop's line must lie inside the lines its article anchor cites (the \`book\` selection's anchor for \`source\`, the stop's own \`anchorIndex\` for an additional stop): cite each stop's code in the article before you start.`,
-      '3. Read the run until `rustTest.pause`, `rustTest.verdict` or the run\'s `error`. The first build of a package can take minutes; a run that reads `building` is compiling. Read it with `waitSeconds: 45`, which answers as soon as the test pauses, ends or fails, and never wait with a sleep command. A build that reaches its time limit answers `RUST_TEST_BUILD_FAILED` with `details.reason: "timeout"`; Cargo keeps what it compiled, so one new run continues the build. Read the events of the run (`eventsUri`) when the run first reads `rustTest.pause`, `rustTest.verdict` or its `error` (the terminal is placed after the first Cargo call of the run, so a read right after the start can miss the event): an event of type `node-server.output-surface-unavailable` means the **Codebook · Test output** terminal could not be placed in the left editor column, and its `cause` says why (an empty editor group in the first column, an unfocused window); the run goes on without the terminal and `rustTest.outputTail` still holds the output, so tell the learner that cause and what it asks them to do before the next run.',
+      '3. Read the run until `rustTest.pause`, `rustTest.verdict` or the run\'s `error`. The first build of a package can take minutes; a run that reads `building` is compiling. Read it with `waitSeconds: 45`, which answers as soon as the test pauses, ends or fails, and never wait with a sleep command. A build that reaches its time limit answers `RUST_TEST_BUILD_FAILED` with `details.reason: "timeout"`; Cargo keeps what it compiled, so one new run continues the build. Read the events of the run (`eventsUri`) when the run first reads `rustTest.pause`, `rustTest.verdict` or its `error` (the terminal is placed after the first Cargo call of the run, so a read right after the start can miss the event): an event of type `node-server.output-surface-unavailable` means the **Codebook · Test output** terminal could not be placed in the left editor column, and its `cause` says why (an unfocused window, for example); the run goes on, `rustTest.outputTail` holds the output, and the terminal opens with it once the window has the focus, so tell the learner that cause and ask them to click into the editor window.',
       "4. At a pause, read `rustTest.pause` (`stopIndex`, `path`, `line`, `function`, the captured `facts`, in whose `display` a `\\n` or `\\t` is a line break or a tab the value holds and a `\\\\` one backslash, `unavailable` for a required value that could not be read, and `unavailableReason` when the debugger did not answer in time and no value of the stop was read) and the editor's Variables and Call Stack, and explain the stop in the chat from those facts before you continue: the learner is looking at the paused line and its values now, and a continue takes that pause away. Then call `codebook_continue` with `rustTest.continueArguments` exactly as given.",
       '5. When the run reads `learner-paused`, the learner holds the pause in the native debugger (`rustTest.heldPause.reason`): ask them to continue there and read the run again. Codebook never resumes that pause.',
       "6. When the run reads `ended`, `rustTest.verdict.outcome` is `passed`, `failed`, `ignored` or `unverified`, with the exit code; `rustTest.outputTail` holds the last lines the test wrote, as it wrote them, with secrets masked, private folders shown as `<workspace>` or `~`, color and other terminal sequences left out (a colored line that shows a secret reads `[masked]` as a whole), backslashes and control characters escaped; no line is cut: a line longer than 4,096 characters reads `[line not shown: longer than 4,096 characters]`, and a line the run was stopped or failed in reads `[line not shown: unfinished when the run ended]`. A failed test is the test failing, not an error of the run. `unverified` means the output did not confirm the test's own result.",
-      '7. After the verdict (or once the run reads `stopped` or `failed`), read `rustTest.history` and `rustTest.historyIssue` in the run resource: `unavailable` or `failed` means nothing of this run was saved, so tell the learner the cause and keep the explanation in the chat. Otherwise read the recorded run at `rustTest.historyUri` (its `events`, and one entry with `events/<sequence>`).',
+      '7. After the verdict (or once the run reads `stopped` or `failed`), read `rustTest.history` and `rustTest.historyIssue` in the run resource: `unavailable` or `failed` means nothing of this run was saved, so tell the learner the cause and keep the explanation in the chat. Otherwise read the recorded run at `rustTest.historyUri`: its `citableEvents` list every stop and the end, its `/events` also the output, and `/events/<sequence>` gives one entry in full.',
       "8. Explain the recorded run with `codebook_explain_node_history` (see save): its steps cite only what the history lists, each stop you explained with its `sourceHash`, the output lines you rely on with their `channel`, and the end. Then read the run again: claim a saved replay only when `rustTest.learningCoverage` is `complete` and `rustTest.captureMissing` is empty, and otherwise name each missing part in the learner's words. Never mark or claim the learner's understanding.",
-      '9. Tell the learner that **Save learning replay** in the status bar keeps the replay and that the Learning Library opens it. The output stays in the terminal until the run is stopped: call `codebook_stop` once the learner has read it or asks something else. Do not call `codebook_explain` for this run.',
+      '9. Tell the learner that **Save learning replay** in the status bar keeps the replay, and how they open it (see save). Then call `codebook_stop`: it ends the run, and the output stays in its terminal until the next run or a replay takes the column. Do not call `codebook_explain` for this run.',
     ],
     save: rustTestSaveHelp(),
     configurationExample: {
@@ -125,7 +128,7 @@ export function rustTestHelp() {
       book: {
         bookId: '<bookId>',
         nodeId: '<nodeId>',
-        revision: '<revision>',
+        revision: 1,
         anchorIndex: 0,
       },
       package: 'fallow-core',

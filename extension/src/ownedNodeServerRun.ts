@@ -19,7 +19,7 @@ import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
 import type { NodeServerHistorySink } from './nodeServerHistorySink'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type {
   NodeServerResponse,
@@ -219,9 +219,7 @@ type NodeServerRunInput = {
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before secrets enter the run's output or requests. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
   /** Optional editor presentation hook reserving the left editor column for live masked server output. */
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   /** Native editor API paired with {@link prepareOutputTerminalPlace}; omitted in plain-Node tests. */
   outputTerminalEditor?: OutputTerminalEditor
   dependencies: NodeServerRunDependencies

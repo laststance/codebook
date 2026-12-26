@@ -13,6 +13,7 @@ import {
   CURSOR_FOCUS_AGENT_COMMAND,
   NATIVE_DEBUG_FOCUS_SESSION_COMMAND,
   type ReaderErrorKind,
+  REPLAY_PANEL_CLAIM_KEY,
 } from '../constants'
 import type { RepositorySelection } from '../learnerSchemas'
 import type { NodeTestHistoryStore } from '../nodeTestHistoryStore'
@@ -37,6 +38,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { ViewportAckTimeoutError } from '../runtimeSupport/utils/viewportAckTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type * as StudyWorkspaceModule from '../studyWorkspace'
+import type { SavedReplaysChange } from '../studyWorkspace/savedReplaysHost'
 import type { StudyFilesCopied, StudyViewMessage } from '../ui/studyHtml'
 import { bookObservationHash } from '../utils/bookObservationHash'
 import type { NodeTestOutputUpdate } from '../utils/installNodeTestOutput'
@@ -53,6 +55,7 @@ import {
   type HostTraceInputKind,
   type ParsedHostTrace,
 } from './utils/hostTraceReplay'
+import { languageOfNewDocument } from './utils/languageOfNewDocument'
 import { loadModule } from './utils/loadModule'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
@@ -374,6 +377,13 @@ export async function workspaceHarness(
     constructor(readonly viewType: string) {}
   }
   class TabInputUnknown {}
+  /** The input of a custom editor's tab, as an image opened by one click has it: its file and the editor that shows it. */
+  class TabInputCustom {
+    constructor(
+      readonly uri: Uri,
+      readonly viewType: string,
+    ) {}
+  }
   /** VS Code's input of a chat editor tab (Chat: Open Chat in Editor): a class without properties, which the extension host exports as `vscode.TabInputChat` while the API's typings do not name it (1.140.0 `extensionHostProcess.js` 173:38462, 163:116170, 295:178349). */
   class TabInputChat {}
   /** The input of a terminal in the editor area (Terminal: Create Terminal in Editor Area), which both editors type as `TabInputTerminal`. */
@@ -1318,8 +1328,8 @@ export async function workspaceHarness(
   let closeEmptyGroupsOnMove = false
   /** Whether the editor's Keep Open command leaves a webview tab a preview, as a host that reports the kept webview late or never; see `keepEditorLeavesWebviewPreviews`. */
   let keepEditorLeavesWebviewPreviewsFlag = false
-  /** Whether the editor's Keep Open command rejects, as a command the editor refuses; see `rejectsKeepEditor`. */
-  let rejectsKeepEditorFlag = false
+  /** How many times the editor's Keep Open command still rejects, as a command the editor refuses; see `rejectsKeepEditor`. */
+  let keepEditorRejections = 0
   /** Whether the group a pane's move left empty goes {@link MOVED_PANE_GROUP_REMOVAL_DELAY_MS} after the move instead of with it; see `removeGroupLeftByPanelMoveLater`. */
   let removesGroupLeftByMoveLater = false
   /** Whether a pane's move is reported as its tab opening in the new group first and closing in the old group after that; see `reportsPaneMoveAsOpenThenClose`. */
@@ -1367,6 +1377,36 @@ export async function workspaceHarness(
     return next
   }
   /**
+   * Lists the groups as the editor's API does: the main editor's in the order they were made, wherever they stand, then those of a chat part or a floating window; the model behind `listGroupsInCreationOrder`.
+   * @returns The groups of the model, or the model itself while the list follows the columns.
+   * @example listedGroups() // => the source's group first and the output's group, made later at its left, second
+   */
+  function listedGroups(): typeof groups {
+    if (!creationOrder) return groups
+    const order = creationOrder
+    const placed = new Map<(typeof groups)[number], number>()
+    // A rebuilt group keeps the place of the object it replaced.
+    for (const [first, place] of order) {
+      const current = currentGroupOf(first)
+      if (current) placed.set(current, place)
+    }
+    // A group the list does not know yet was made last.
+    for (const group of groups)
+      if (!placed.has(group)) {
+        placed.set(group, order.size)
+        order.set(group, order.size)
+      }
+    const isOutsideMain = (group: (typeof groups)[number]): boolean =>
+      group === separateEditorPart?.group ||
+      Boolean(floatingEditorWindow?.groups.includes(group))
+    return groups.toSorted((left, right) => {
+      const outside = Number(isOutsideMain(left)) - Number(isOutsideMain(right))
+      if (outside) return outside
+      // The groups outside keep the model's own order.
+      return isOutsideMain(left) ? 0 : placed.get(left)! - placed.get(right)!
+    })
+  }
+  /**
    * Follows a group object through the rebuilds since it was taken to the object the fake model holds now; called by late reports that name a group taken before they run.
    * @returns The live object, or `undefined` when the group left the model.
    * @example currentGroupOf(inserted) // => the inserted group's object after two rebuilds
@@ -1408,6 +1448,8 @@ export async function workspaceHarness(
   let viewInSecondarySideBar = false
   /** Says that the learner's terminal stands in front of the bottom panel, where the Observed moments' container also stands; see `focusTerminalInBottomPanel`. */
   let terminalInFrontOfPanel = false
+  /** How high the open bottom panel is, whatever view stands in front of it; `0` while it is closed. */
+  let bottomPanelHeightPx = 0
   /** The reader's debug adapter tracker factories; `pauseDebugger` sends each of them the adapter's `stopped` event, as the editor does before it opens the paused file. */
   const debugAdapterTrackerFactories = new Set<{
     createDebugAdapterTracker(session: {
@@ -1507,6 +1549,8 @@ export async function workspaceHarness(
   let closeDisposedPanelTabsDuringLayoutRead = false
   /** The fake editor answers every tab change with new TabGroup objects, as Cursor does; see `replaceGroupObjectsOnTabChanges`. */
   let replacesGroupObjectsOnTabChanges = false
+  /** The place of each group in the editor's own list, by the first object it had; `undefined` while the list follows the columns (`listGroupsInCreationOrder`). */
+  let creationOrder: Map<(typeof groups)[number], number> | undefined
   /** Whether a text tab opened as a preview replaces the preview tab its group already shows, a Codebook pane included; see `replacesPreviewTabOnTextPreview`. */
   let replacesPreviewTabOnTextPreviewFlag = false
   /** The fake editor answers a removed group with new Tab objects, as Cursor does; see `rebuildTabObjectsAtGroupRemoval`. */
@@ -1926,9 +1970,11 @@ export async function workspaceHarness(
           : GROUP_MINIMUM_PX.width
     // Both editors' split view sizes the split the first group stands in along the insertion axis; a grid in proportions keeps halving the first leaf.
     if (pixelSplit) {
+      const stacksRows = targetOrientation === 1
       const [added, ...kept] = sizesAfterNewGroupBefore(
         pixelSplit.map(layoutSize),
         minimumPx,
+        pixelSplit.map((node) => minimumAlong(node, stacksRows, !stacksRows)),
       )
       pixelSplit.splice(
         0,
@@ -2308,31 +2354,39 @@ export async function workspaceHarness(
   /**
    * Sizes siblings after `workbench.action.newGroupLeft` or `workbench.action.newGroupAbove` inserts a group before the first one, as VS Code 1.140.0's split view does with its default `workbench.editor.splitSizing` ("auto"): siblings within 2 px of each other are distributed evenly; otherwise the new group takes half of the first sibling (clamped to at least `minimumPx`) and the missing span is taken from the last sibling backward, each giving only what it has above `minimumPx`.
    * @param siblings - The widths or heights of the existing siblings along the split axis before insertion.
-   * @param minimumPx - The axis minimum (220 px horizontally, 70 px vertically).
+   * @param minimumPx - The axis minimum of the new group (220 px horizontally, 70 px vertically).
+   * @param siblingMinimums - The axis minimum of each existing sibling ({@link minimumAlong}); a sibling that is a split of columns needs the sum of theirs.
    * @returns The sibling sizes after insertion, the new group first.
    * @example
-   * sizesAfterNewGroupBefore([343, 344], 70) // => [229, 229, 229]
-   * sizesAfterNewGroupBefore([524, 163], 70) // => [262, 355, 70]
+   * sizesAfterNewGroupBefore([343, 344], 70, [70, 70]) // => [229, 229, 229]
+   * sizesAfterNewGroupBefore([524, 163], 70, [70, 70]) // => [262, 355, 70]
+   * sizesAfterNewGroupBefore([400, 500], 220, [220, 440]) // => [220, 240, 440]
    */
   function sizesAfterNewGroupBefore(
     siblings: readonly number[],
     minimumPx: number,
+    siblingMinimums: readonly number[],
   ): number[] {
-    const total = siblings.reduce((sum, size) => sum + size, 0)
-    // Siblings that are distributed already stay distributed, the new one among them.
-    if (Math.max(...siblings) - Math.min(...siblings) <= 2) {
-      const even = Math.floor(total / (siblings.length + 1))
-      return [
-        total - even * siblings.length,
-        ...Array.from({ length: siblings.length }, () => even),
-      ]
-    }
-    const insertedSize = Math.max(minimumPx, siblings[0]! / 2)
-    const sized = [insertedSize, ...siblings]
-    let missing = insertedSize
+    const total = siblings.reduce((sum, size) => sum + size, 0),
+      minimums = [minimumPx, ...siblingMinimums],
+      isDistributed = Math.max(...siblings) - Math.min(...siblings) <= 2,
+      even = Math.floor(total / (siblings.length + 1))
+    // Siblings that are distributed already stay distributed, the new one among them; otherwise the new group takes half of the first.
+    const sized = isDistributed
+      ? [
+          total - even * siblings.length,
+          ...siblings.map((_size, index) =>
+            Math.max(even, siblingMinimums[index]!),
+          ),
+        ]
+      : [Math.max(minimumPx, siblings[0]! / 2), ...siblings]
+    let missing = sized.reduce((sum, size) => sum + size, 0) - total
     // From the last sibling back to the new one, each gives only what it has above its axis minimum.
     for (let index = sized.length - 1; index >= 0 && missing > 0; index--) {
-      const given = Math.max(0, Math.min(missing, sized[index]! - minimumPx))
+      const given = Math.max(
+        0,
+        Math.min(missing, sized[index]! - minimums[index]!),
+      )
       sized[index]! -= given
       missing -= given
     }
@@ -3207,29 +3261,11 @@ export async function workspaceHarness(
     )
   }
   /**
-   * Adds the empty main-editor group beside (right or below) the active group, as `workbench.action.newGroupRight` / `workbench.action.newGroupBelow` does with the main editor holding the keyboard: the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. Preserves pixel splits when the sole group carries a measured span along `targetOrientation`.
-   * @example insertNativeGroupBesideActiveGroup(0) // column 2 is the new empty group; the Agent part's group moves to column 3
+   * Splits the layout of a main editor of one group into two equal ones; asked by {@link insertNativeGroupBesideActiveGroup} and by a terminal that a locked only group sends beside it.
+   * @param targetOrientation - `0` for two columns, `1` for two rows.
+   * @example splitSoleGroupInLayout(0) // { groups: [{ size: 1100 }] } => { orientation: 0, groups: [{ size: 550 }, { size: 550 }] }
    */
-  function insertNativeGroupBesideActiveGroup(
-    targetOrientation: 0 | 1 = 0,
-  ): void {
-    // The command acts on the active part's active group: a chat that is still the active part would get the group.
-    assert.equal(Boolean(separateEditorPart?.lastActive), false)
-    const mainGroups = groups.filter(
-      (group) => group !== separateEditorPart?.group,
-    )
-    assert.equal(
-      mainGroups.length,
-      1,
-      'the model of newGroupRight/newGroupBelow splits a main editor of one group only',
-    )
-    const column = activeTabGroup.viewColumn + 1
-    for (const group of groups)
-      if (group.viewColumn >= column) group.viewColumn++
-    for (const current of panels)
-      current.viewColumn = groups.find((group) =>
-        group.tabs.includes(current.nativeTab),
-      )?.viewColumn
+  function splitSoleGroupInLayout(targetOrientation: 0 | 1): void {
     const currentLayout = editorLayout as
       { orientation?: number; groups?: { size?: number }[] } | undefined
     const soleSize =
@@ -3246,6 +3282,29 @@ export async function workspaceHarness(
           ? [{ size: soleSize / 2 }, { size: soleSize / 2 }]
           : [{ size: 0.5 }, { size: 0.5 }],
     }
+  }
+  /**
+   * Adds the empty main-editor group beside (right or below) the active group, as `workbench.action.newGroupRight` / `workbench.action.newGroupBelow` does with the main editor holding the keyboard: the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. Preserves pixel splits when the sole group carries a measured span along `targetOrientation`.
+   * @example insertNativeGroupBesideActiveGroup(0) // column 2 is the new empty group; the Agent part's group moves to column 3
+   */
+  function insertNativeGroupBesideActiveGroup(
+    targetOrientation: 0 | 1 = 0,
+  ): void {
+    // The command acts on the active part's active group: a chat that is still the active part would get the group.
+    assert.equal(Boolean(separateEditorPart?.lastActive), false)
+    assert.equal(
+      groups.filter(isMainEditorGroup).length,
+      1,
+      'the model of newGroupRight/newGroupBelow splits a main editor of one group only',
+    )
+    const column = activeTabGroup.viewColumn + 1
+    for (const group of groups)
+      if (group.viewColumn >= column) group.viewColumn++
+    for (const current of panels)
+      current.viewColumn = groups.find((group) =>
+        group.tabs.includes(current.nativeTab),
+      )?.viewColumn
+    splitSoleGroupInLayout(targetOrientation)
     const created: (typeof groups)[number] = { viewColumn: column, tabs: [] }
     groups.push(created)
     groups.sort((left, right) => left.viewColumn - right.viewColumn)
@@ -3590,6 +3649,8 @@ export async function workspaceHarness(
             return true
           }
           if (message.type === 'codebook-focus') {
+            // The answer is a script's of the page: a pane nobody wrote a page for takes the question and stays silent (measured in VS Code 1.151.1).
+            if (!value.webview.html) return true
             if (message.phase === 'prepare' || message.phase === 'inspect')
               emit({
                 type: 'codebook-focus-receipt',
@@ -3597,6 +3658,7 @@ export async function workspaceHarness(
                 requestId: message.requestId,
                 epoch,
                 focused: innerFocusedPanel === kind,
+                height: 800 - bottomPanelHeightPx,
               })
             if (message.phase === 'commit' && message.epoch === epoch) {
               const group = groups.find(
@@ -3620,6 +3682,7 @@ export async function workspaceHarness(
                 requestId: message.requestId,
                 epoch,
                 focused: innerFocusedPanel === kind,
+                height: 800 - bottomPanelHeightPx,
               })
               if (held) {
                 held.entered()
@@ -4584,6 +4647,34 @@ export async function workspaceHarness(
       displayedImage = undefined
     }
   }
+  /** Gives a document model the face of the editor's TextDocument. @example documentOfModel(uri, model).getText() */
+  const documentOfModel = (
+    uri: Uri,
+    model: { text: string; languageId: string },
+  ) => {
+    /** Moves a position into the document's text, as the editor's TextDocument does. */
+    const validatePosition = (position: Position): Position => {
+      const lines = model.text.split('\n'),
+        line = Math.min(position.line, lines.length - 1)
+      return new Position(
+        line,
+        Math.min(position.character, lines[line]!.length),
+      )
+    }
+    return {
+      uri,
+      getText: () => model.text,
+      get languageId() {
+        return model.languageId
+      },
+      validatePosition,
+      // A Repository Wiki citation moves its cited lines into the document before it selects them (createRepositoryWikiReader).
+      validateRange: (range: Range): Range =>
+        new Range(validatePosition(range.start), validatePosition(range.end)),
+    }
+  }
+  /** The one document object of each open virtual document, as the editor keeps it while the document is open, also when its language changes. */
+  const virtualDocuments = new Map<string, ReturnType<typeof documentOfModel>>()
   /** Resolves displayed URIs through the fake workspace loader so native source tabs keep real document text. @example (await openSourceDocument(Uri.file(path))).getText() */
   const openSourceDocument = async (uri: Uri) => {
     const held =
@@ -4609,29 +4700,14 @@ export async function workspaceHarness(
           : await sourceProvider(uri)
     const model = existing || {
       text: text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
-      languageId: uri.path.endsWith('.tsx') ? 'typescriptreact' : 'typescript',
+      languageId: languageOfNewDocument(uri.path, text),
     }
-    if (uri.scheme !== 'file') virtualSourceDocuments.set(uri.toString(), model)
-    /** Moves a position into the document's text, as the editor's TextDocument does. */
-    const validatePosition = (position: Position): Position => {
-      const lines = model.text.split('\n'),
-        line = Math.min(position.line, lines.length - 1)
-      return new Position(
-        line,
-        Math.min(position.character, lines[line]!.length),
-      )
-    }
-    return {
-      uri,
-      getText: () => model.text,
-      get languageId() {
-        return model.languageId
-      },
-      validatePosition,
-      // A Repository Wiki citation moves its cited lines into the document before it selects them (createRepositoryWikiReader).
-      validateRange: (range: Range): Range =>
-        new Range(validatePosition(range.start), validatePosition(range.end)),
-    }
+    if (uri.scheme === 'file') return documentOfModel(uri, model)
+    virtualSourceDocuments.set(uri.toString(), model)
+    const document =
+      virtualDocuments.get(uri.toString()) ?? documentOfModel(uri, model)
+    virtualDocuments.set(uri.toString(), document)
+    return document
   }
   const summaryListeners = new Set<(message: unknown) => void>()
   const summaryVisibilityListeners = new Set<() => void>()
@@ -4802,6 +4878,7 @@ export async function workspaceHarness(
       CodeLens,
       Uri,
       TabInputText,
+      TabInputCustom,
       TabInputTextDiff,
       TabInputWebview,
       TabInputChat,
@@ -4925,6 +5002,8 @@ export async function workspaceHarness(
               }
             }
             playbackPanel.visible = true
+            // An open panel keeps its height when another view comes in front of it.
+            bottomPanelHeightPx ||= 260
             if (!playbackPanelResolved) {
               playbackPanelResolved = true
               await playbackPanelProvider.resolveWebviewView(playbackPanel)
@@ -4951,6 +5030,16 @@ export async function workspaceHarness(
             for (const listener of summaryVisibilityListeners) listener()
           }
           commands.push(name)
+          // Hiding the panel gives the main editor's active group the keyboard, whoever had it (VS Code 1.151.1 `setPanelHidden`).
+          if (name === 'workbench.action.closePanel') {
+            bottomPanelHeightPx = 0
+            terminalInFrontOfPanel = false
+            playbackPanel.visible = false
+            keyboardInView = false
+            keyboardInSideBar = false
+            keyboardOnBody = false
+            for (const listener of playbackPanelVisibilityListeners) listener()
+          }
           // The historical session's frame comes to the front of its group, which becomes the active one, without the keyboard (row 721).
           if (name === NATIVE_DEBUG_FOCUS_SESSION_COMMAND)
             revealHistoricalStopSource()
@@ -5066,17 +5155,34 @@ export async function workspaceHarness(
             setGroupLock(activeTabGroup, false)
             return
           }
-          if (name === 'workbench.action.keepEditor' && rejectsKeepEditorFlag)
-            throw new Error('Injected Keep Open failure')
           if (
             name === 'workbench.action.keepEditor' &&
-            activeTabGroup.activeTab &&
-            !(
-              keepEditorLeavesWebviewPreviewsFlag &&
-              activeTabGroup.activeTab.input instanceof TabInputWebview
+            keepEditorRejections > 0
+          ) {
+            keepEditorRejections -= 1
+            throw new Error('Injected Keep Open failure')
+          }
+          if (name === 'workbench.action.keepEditor') {
+            // Given a file, the editor keeps the tab that shows it, in whatever group and also behind another tab; without one, or when no tab shows it, the active tab (VS Code 1.151.1 and Cursor 3.36.6, `resolveCommandsContext`).
+            const file = layout instanceof Uri ? layout.toString() : undefined
+            const kept =
+              groups
+                .flatMap((group) => group.tabs)
+                .find(
+                  ({ input }) =>
+                    file !== undefined &&
+                    'uri' in input &&
+                    input.uri.toString() === file,
+                ) ?? activeTabGroup.activeTab
+            if (
+              kept &&
+              !(
+                keepEditorLeavesWebviewPreviewsFlag &&
+                kept.input instanceof TabInputWebview
+              )
             )
-          )
-            activeTabGroup.activeTab.isPreview = false
+              kept.isPreview = false
+          }
           // The learner's Close Editor closes the tab the focused group shows, as a close request for that tab does.
           if (
             name === 'workbench.action.closeActiveEditor' &&
@@ -5689,28 +5795,32 @@ export async function workspaceHarness(
           location?: { viewColumn?: number; preserveFocus?: boolean }
           isTransient?: boolean
         }) => {
-          const isMainGroup = (group: (typeof groups)[number]): boolean =>
-            group !== separateEditorPart?.group &&
-            !floatingEditorWindow?.groups.includes(group)
           const requestedColumn = options.location?.viewColumn
           const requestedGroup =
             requestedColumn === undefined
               ? undefined
               : groups.find(
                   (group) =>
-                    isMainGroup(group) && group.viewColumn === requestedColumn,
+                    isMainEditorGroup(group) &&
+                    group.viewColumn === requestedColumn,
                 )
           // Match real VS Code/Cursor locked-group behavior: an editor terminal requested into a locked main group redirects to another unlocked main group, or opens a new unlocked main group beside it if every main group is locked.
           const lockedAtOpen = Boolean(requestedGroup?.locked)
           let targetGroup = lockedAtOpen
-            ? groups.find((group) => isMainGroup(group) && !group.locked)
+            ? groups.find((group) => isMainEditorGroup(group) && !group.locked)
             : requestedGroup
           let createdRedirectGroup: (typeof groups)[number] | undefined
           if (lockedAtOpen && !targetGroup && requestedGroup) {
+            assert.equal(
+              groups.filter(isMainEditorGroup).length,
+              1,
+              'the model of a terminal beside locked groups knows a main editor of one group only',
+            )
+            splitSoleGroupInLayout(0)
             const nextColumn =
               Math.max(
                 0,
-                ...groups.filter(isMainGroup).map((g) => g.viewColumn),
+                ...groups.filter(isMainEditorGroup).map((g) => g.viewColumn),
               ) + 1
             for (const group of groups)
               if (group.viewColumn >= nextColumn) group.viewColumn++
@@ -5757,13 +5867,18 @@ export async function workspaceHarness(
             if (!targetGroup) return
             const currentGroup = currentGroupOf(targetGroup)
             if (!currentGroup) return
-            const tabIndex = currentGroup.tabs.indexOf(terminalTab)
-            if (tabIndex === -1) return
-            currentGroup.tabs.splice(tabIndex, 1)
-            if (currentGroup.activeTab === terminalTab)
+            // The editor may have given the terminal another Tab object since; its input stays the same one.
+            const openTab = currentGroup.tabs.find(
+              (tab) => tab.input === terminalTab.input,
+            )
+            if (!openTab) return
+            currentGroup.tabs = currentGroup.tabs.filter(
+              (tab) => tab !== openTab,
+            )
+            if (currentGroup.activeTab === openTab)
               currentGroup.activeTab = currentGroup.tabs.at(-1)
             for (const listener of tabChangeListeners)
-              listener({ opened: [], closed: [terminalTab], changed: [] })
+              listener({ opened: [], closed: [openTab], changed: [] })
             if (
               closeDisposedPanelTabsLater &&
               currentGroup.tabs.length === 0 &&
@@ -6144,7 +6259,7 @@ export async function workspaceHarness(
               groupsReadFailure = undefined
               throw error
             }
-            return groups
+            return listedGroups()
           },
           get activeTabGroup() {
             return staleNamedGroup ?? activeTabGroup
@@ -6419,8 +6534,12 @@ export async function workspaceHarness(
   )
   const articleOpens: RepositorySelection[] = [],
     articleReturns: RepositorySelection[] = []
+  const savedReplaysChanges: SavedReplaysChange[] = []
   const controls = {
     connect: async (): Promise<void> => {},
+    savedReplaysChanged: (change: SavedReplaysChange): void => {
+      savedReplaysChanges.push(change)
+    },
     returnToRepository: async (
       selection: RepositorySelection,
     ): Promise<void> => {
@@ -6449,6 +6568,8 @@ export async function workspaceHarness(
         front.viewType.endsWith('codebook.repositoryWiki')
       )
     },
+    // The extension's activation asks for it; a test sets it before `createReader` to model the start of a window.
+    closesLeftoversAtStart: false,
   }
   /**
    * Gives a value the way the editor's `Memento` keeps it: as JSON, so a Date becomes its text, a Map becomes an empty object and a function disappears, where `structuredClone` would keep them.
@@ -6461,21 +6582,23 @@ export async function workspaceHarness(
     return text === undefined ? undefined : JSON.parse(text)
   }
   const presentationPreferences = new Map<string, unknown>()
-  /** The workspace state's Application group record (finding 590), kept apart from the presentation preferences: a test that asserts no preference was saved counts only those, and the injected preference holds and failures do not reach this record. */
+  /** The workspace state's records for the window after a reload, the Application group's (finding 590) and the replay's bottom panel's, kept apart from the presentation preferences: a test that asserts no preference was saved counts only those, and the injected preference holds and failures do not reach this record. */
   const applicationGroupMarkers = new Map<string, unknown>()
+  /** Says whether a key of the workspace state is a record for the window after a reload, which {@link applicationGroupMarkers} holds. */
+  const isReloadRecord = (key: string): boolean =>
+    key === APPLICATION_GROUP_MARKER_KEY || key === REPLAY_PANEL_CLAIM_KEY
   let preferenceFailure = false
   let nextPreference: { wait: Promise<void>; entered(): void } | undefined
   const workspaceState = {
     get: <Value>(key: string, defaultValue?: Value) => {
-      const stored =
-        key === APPLICATION_GROUP_MARKER_KEY
-          ? applicationGroupMarkers.get(key)
-          : presentationPreferences.get(key)
+      const stored = isReloadRecord(key)
+        ? applicationGroupMarkers.get(key)
+        : presentationPreferences.get(key)
       // The Memento answers the default only for a key whose value is `undefined`; a stored `null` is a value.
       return (stored === undefined ? defaultValue : stored) as Value | undefined
     },
     update: async (key: string, value: unknown): Promise<void> => {
-      if (key === APPLICATION_GROUP_MARKER_KEY) {
+      if (isReloadRecord(key)) {
         applicationGroupMarkers.set(key, toMementoValue(value))
         return
       }
@@ -6499,6 +6622,8 @@ export async function workspaceHarness(
       else profileState.set(key, toMementoValue(value))
     },
   }
+  /** What the start of a browser run does to the Study here: `always` is the product's way, `open` leaves a closed Study closed, `never` leaves an open one as it is too. */
+  let startsArrangeStudy: 'always' | 'open' | 'never' = 'open'
   /** Makes one more reader over the same fake editor and storage, as the extension does after a change of the workspace's folders; `handedOverArchives` are the study archives the reader before it could not save and released. @example const replacement = harness.createReader(undefined, harness.reader.releaseUnsavedStudies()) */
   const createReader = (
     extensionPath = join(harness.directory, 'extension'),
@@ -6518,6 +6643,15 @@ export async function workspaceHarness(
       handedOverArchives,
       slotTimers,
     )
+    // A learner can close the Study while a run goes on, and most scenarios begin there: they start a run beside a closed Study and open it at a moment of their own.
+    const makeWayForRun = made.makeWayForRun.bind(made)
+    made.makeWayForRun = async (needsReader): Promise<void> => {
+      const leavesStudy =
+        startsArrangeStudy === 'never' ||
+        (startsArrangeStudy === 'open' &&
+          made.presentationState().state === 'closed')
+      if (!needsReader || !leavesStudy) await makeWayForRun(needsReader)
+    }
     currentReader = made
     return made
   }
@@ -6722,6 +6856,14 @@ export async function workspaceHarness(
     createdTerminals,
     reader,
     createReader,
+    /** From now on a browser run opens a closed Study at its start, as it does in the product. @example harness.letStartsOpenStudy(); await start(harness) */
+    letStartsOpenStudy(): void {
+      startsArrangeStudy = 'always'
+    },
+    /** From now on the start of a browser run leaves an open Study as it is, for a scenario whose reader enters the live run at a later moment of its own, as after a look at a saved study during the run. @example harness.letStartsLeaveStudy(); await harness.reader.open() */
+    letStartsLeaveStudy(): void {
+      startsArrangeStudy = 'never'
+    },
     groups,
     controls,
     outline,
@@ -6729,6 +6871,8 @@ export async function workspaceHarness(
     viewFocusCommands,
     /** The ids of the extension's own commands the fake editor ran to their end, answered or rejected, in order; see `registeredCommands`. @example await waitUntil(() => harness.settledExtensionCommands.includes('codebook.showLearningSummary'), 'the press to end', 5_000) */
     settledExtensionCommands,
+    /** What the reader told the Learning Library, in order. @example harness.savedReplaysChanges.at(-1) // => 'understanding' */
+    savedReplaysChanges,
     articleOpens,
     articleReturns,
     /** Delivers a message as the pane that shows the study's content posts it: the Study pane, or the Learning summary view while a replay holds the summary composition and the Study pane is closed (Cycle 0051, DS-A). @example harness.receiveContext({ type: 'node-history-step', studyId, direction: 'next', unit: 'stop' }) */
@@ -7440,11 +7584,12 @@ export async function workspaceHarness(
       keepEditorLeavesWebviewPreviewsFlag = true
     },
     /**
-     * Makes the editor's Keep Open command reject, as an editor that refuses the command for the focused tab.
+     * Makes the editor's Keep Open command reject, as an editor that refuses the command for a tab.
+     * @param times - How many of the next commands reject; left out, all of them.
      * @example harness.rejectsKeepEditor()
      */
-    rejectsKeepEditor(): void {
-      rejectsKeepEditorFlag = true
+    rejectsKeepEditor(times = Number.POSITIVE_INFINITY): void {
+      keepEditorRejections = times
     },
     /**
      * Makes the fake editor remove the group a pane's move left empty after the move, which is reported at once, instead of with the move: while the next layout read is pending, or by itself {@link MOVED_PANE_GROUP_REMOVAL_DELAY_MS} after the move when no read comes, as VS Code 1.140.0 did with the earlier window's leftover after the Application's move into its own group in C58 round 1d (the group events at +571 ms of the Return, during the layout read issued at +564 and answered at +611; Cycle 0046 row 658). Only in the model of `closeEmptyGroupsAfterPanelMove`.
@@ -7606,6 +7751,14 @@ export async function workspaceHarness(
      */
     replaceGroupObjectsOnTabChanges(): void {
       replacesGroupObjectsOnTabChanges = true
+    },
+    /**
+     * Makes `tabGroups.all` list the groups in the order they were made, as every supported editor does: after a group opened at the left the recorded takes read columns `[2, 1]`, and `[2, 1, 3]` beside a chat part (`cursor-side-by-side-terminal-*`, `vscode-first-presentation-*`, `devin-side-by-side-terminal-*`).
+     * Off by default: the list then follows the columns, as `harness.groups` always does.
+     * @example harness.listGroupsInCreationOrder()
+     */
+    listGroupsInCreationOrder(): void {
+      creationOrder = new Map(groups.map((group, place) => [group, place]))
     },
     /**
      * Makes the fake editor answer every removal of a group with new Tab objects for every tab that remains, as Cursor 3.23.12 does: its editor sends a whole new tab model when a group is removed (`workbench.desktop.main.js` 17269:26248 `onDidRemoveGroup` → `_createTabsModel`), and its extension host builds every tab object anew from it (`$acceptEditorTabModel`), so no tab object survives the removal (Cycle 0046 OCR1-1).
@@ -8287,9 +8440,16 @@ export async function workspaceHarness(
       keyboardInView = true
       viewInSecondarySideBar = false
       terminalInFrontOfPanel = true
+      bottomPanelHeightPx ||= 260
       keyboardOnBody = false
       innerFocusedPanel = undefined
       leaveChatForView()
+    },
+    /** How high the bottom panel is now, `0` while it is closed; the panes above it are that much lower than 800 px. @example harness.bottomPanelHeightPx() // => 260 after a replay showed its controls */
+    bottomPanelHeightPx: (): number => bottomPanelHeightPx,
+    /** Drags the border of the open bottom panel, as a learner does. @example harness.resizeBottomPanel(400) */
+    resizeBottomPanel(heightPx: number): void {
+      bottomPanelHeightPx = heightPx
     },
     /** Says whether the learner's terminal still stands in front of the bottom panel; see `focusTerminalInBottomPanel`. @example harness.terminalInFrontOfPanel() // => false after the moments' container replaced it */
     terminalInFrontOfPanel: () => terminalInFrontOfPanel,
@@ -9229,6 +9389,8 @@ export async function workspaceHarness(
         })
       activeTextEditorChanged(focusedSourceEditor())
     },
+    /** The document object the editor keeps for an open virtual document, with its language; `undefined` when no such document is open. @example harness.openDocument(slotUri)?.languageId // => 'shellscript' */
+    openDocument: (uri: string) => virtualDocuments.get(uri),
     /** The text an open virtual document holds right now, as the editor's document model keeps it (not what the provider would serve); `undefined` when no such document is open. @example harness.documentTextOf(slotUri) // => 'const nextTheme = "dark";\n' */
     documentTextOf: (uri: string): string | undefined =>
       virtualSourceDocuments.get(uri)?.text,
@@ -9525,13 +9687,21 @@ export async function workspaceHarness(
      * Opens a learner's non-text preview tab (an image or a custom editor) in a group, as the tab the group shows; the editor keeps it with its own `workbench.action.keepEditor` while that group has the focus.
      * @param label - The tab's title.
      * @param column - The view column of the group.
-     * @param isFront - Whether the tab is the one the group shows; a preview behind another tab cannot be kept by the command.
+     * @param isFront - Whether the tab is the one the group shows; a preview behind another tab cannot be kept by the command unless it names its file.
+     * @param path - The absolute path of the image, which the editor gives with the tab; left out, a page without a file, as Welcome is.
      * @returns The tab.
      * @example const image = harness.addNonTextPreview('diagram.png', 1)
      */
-    addNonTextPreview(label: string, column: number, isFront = true) {
+    addNonTextPreview(
+      label: string,
+      column: number,
+      isFront = true,
+      path?: string,
+    ) {
       const tab: Tab = {
-        input: new TabInputUnknown(),
+        input: path
+          ? new TabInputCustom(Uri.file(path), 'imagePreview.previewEditor')
+          : new TabInputUnknown(),
         label,
         isPreview: true,
         isDirty: false,
@@ -10135,6 +10305,23 @@ export async function recordedReaderHarness(
     record,
     png,
     controller: service.playbackController!,
+    /**
+     * Opens the recording as the learner does and moves it before its stop, which a recording opens at by itself, for a scenario whose next seek reaches the stop.
+     * @param positionMs - Where the recording stands afterwards: at 0 ms it shows nothing yet, from 20 ms on its first frame.
+     * @example await harness.openBeforeStop() // presentedMs is 0
+     */
+    async openBeforeStop(positionMs = 0): Promise<void> {
+      const controller = service.playbackController!
+      await harness.reader.openRecording(studyId)
+      await controller.settle()
+      controller.command({
+        action: 'seek',
+        studyId,
+        expectedRevision: controller.state().revision,
+        positionMs,
+      })
+      await controller.settle()
+    },
     /**
      * Holds every playback position save this harness's reader starts from now on behind a storage lock, as a slow disk does, until `release()`.
      * The hold is put on the recording store the reader owns, so the reader of another harness goes on saving.

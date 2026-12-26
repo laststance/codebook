@@ -520,7 +520,7 @@ test('API 1.26 is served with a note for the additive node-script profile', asyn
       .split('\n')
       .find((line) => line.startsWith(' * 1.26 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.63')
+  assert.equal(API_VERSION, '1.64')
   assert.equal(NODE_SCRIPT_HISTORY_DIRECTORY, 'node-scripts.v1')
   for (const phrase of [
     '`node-script` profile',
@@ -562,7 +562,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.11"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.12"\n'))
   for (const phrase of [
     '**Script runs (API 1.26).**',
     'uses the `node-script` profile, only when `codebook_status` lists it and reports API 1.26 or later',
@@ -577,7 +577,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
     '**Saving a script run.**',
     'Say a Script replay is saved only when the run resource reads `nodeScript.learningCoverage` `complete` and an empty `nodeScript.captureMissing`',
     'Read `nodeScript.history` and `nodeScript.historyIssue` on the run resource',
-    'at `nodeScript.historyUri`',
+    'Otherwise read `nodeScript.historyUri`: its `citableEvents` (from API 1.64 on; before it, only its `/events`) list every stop and the end.',
     'First check that `codebook_status` reports API 1.26 or later (compare the number after the dot as a whole number: 1.30 is later than 1.26)',
   ])
     assert.ok(skill.includes(phrase), phrase)
@@ -596,9 +596,9 @@ test('the README documents the Node script run, its confirmation, its end and it
     "At stops the chat declares in the package's own source",
     'A nonzero exit is the script failing, not a Codebook error',
     'saved through `codebook_explain_node_history` as a Script replay',
-    'with **MCP API 1.63**',
+    'with **MCP API 1.64**',
     '`SCRIPT_NOT_CONFIRMED`',
-    "so Cursor's managed skill updates to **1.1.11**",
+    "so Cursor's managed skill updates to **1.1.12**",
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

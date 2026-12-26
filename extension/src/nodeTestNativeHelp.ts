@@ -1,9 +1,12 @@
+import { NODE_TEST_OWN_TIMEOUT_HELP } from './constants'
 import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_NATIVE_TEST_API,
   NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
   NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+  NODE_NATIVE_TIMING_DOUBT_TEXT,
+  NODE_TEST_TIMING_STOP_TEXT,
   nodeNativeTestGlobPathRefusalText,
   severalNodeNativeTestsEnteredText,
   unconfirmedNodeNativeTestWindowText,
@@ -80,14 +83,18 @@ export function nodeTestNativeHelp() {
     results: [
       `Codebook verifies the private 0700 NDJSON report after confirmed process-group exit using a bounded O_NOFOLLOW regular-file read (limit ${NODE_NATIVE_TEST_REPORT_LIMIT_BYTES} bytes). Exactly one executed leaf matching the exact testTitles array and canonical testFile, plus a terminal test:complete summary, is required. Report refusals: "${NODE_NATIVE_REPORT_REFUSAL.noReport}", "${NODE_NATIVE_REPORT_REFUSAL.incomplete}", "${NODE_NATIVE_REPORT_REFUSAL.noMatch('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}", "${NODE_NATIVE_REPORT_REFUSAL.differentTest('<its title path>')}", "${NODE_NATIVE_REPORT_REFUSAL.otherFile('<file>')}", "${NODE_NATIVE_REPORT_REFUSAL.missingFile}", "${NODE_NATIVE_REPORT_REFUSAL.hookFailed('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.cancelled('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.skipped('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.todo('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.countMismatch}", "${NODE_NATIVE_REPORT_REFUSAL.unreadable}", and "${NODE_NATIVE_REPORT_REFUSAL.tooLarge(NODE_NATIVE_TEST_REPORT_LIMIT_BYTES)}".`,
       `When a test exits before a declared stop, Codebook reads the private NDJSON report first and reports any pattern/report problem; otherwise it appends "${NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT}" if the stop paused only outside the cited test body, or "${NODE_NATIVE_TEST_UNREACHED_STOP_TEXT}".`,
-      `If the report cannot confirm exclusive execution of the cited leaf, or if a pause occurred after a second test entered ("${severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>')}") or with an unconfirmed synchronous test window ("${unconfirmedNodeNativeTestWindowText('<testFile>', '<K>')}"), Codebook withdraws stop attribution and seals the header-v4 (v5 with nodeOptions) history partial with unattributedStops.`,
+      `A stop counts as the cited test's when the test's own work reaches it (its calls, awaits, timers, streams and the request handlers of a server it opened), and also when work without an async context of its own reaches it while the cited test, and only that test, runs: Node 24 gives the events of an accepted connection (its close, its end, a plain socket's data) and all they start no async context, so library code that a disconnecting client runs counts this way. Such a stop carries attribution "timing" and attributionNote in nodeTest.stops, in its node-stops/<index> resource and in the saved history's events: "${NODE_TEST_TIMING_STOP_TEXT}" Say so when you explain it, and write neither that the test called it nor that an event did; the test replay shows the same sentence. A stop without attribution is the test's own work.`,
+      `Work that Codebook cannot tell from other work is resumed, not counted: node-test.stop-outside-test then names the reason, and the error of a run that ends before the stop repeats it. The reasons: "${NODE_NATIVE_TIMING_DOUBT_TEXT['other-server']}", "${NODE_NATIVE_TIMING_DOUBT_TEXT['other-work']}" and "${NODE_NATIVE_TIMING_DOUBT_TEXT['unmarked-load']}"`,
+      `If the report cannot confirm exclusive execution of the cited leaf, or if a pause occurred after a second test entered ("${severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>')}") or with an unconfirmed synchronous test window ("${unconfirmedNodeNativeTestWindowText('<testFile>', '<K>')}"), Codebook withdraws stop attribution and seals the history partial with unattributedStops.`,
     ],
     limits: [
-      'Stop attribution uses synchronous AsyncLocalStorage wrapped around ESM import and CJS require of node:test via Node 24 registerHooks: pauses during module initialization (phase "outside"), before/after hooks (phase "hook"), beforeEach (phase "beforeEach"), afterEach (phase "afterEach"), or another test body are distinguished even across awaits and never attributed to the cited test.',
+      'Stop attribution uses synchronous AsyncLocalStorage wrapped around ESM import and CJS require of node:test via Node 24 registerHooks: pauses during module initialization (phase "outside"), before/after hooks (phase "hook"), beforeEach (phase "beforeEach"), afterEach (phase "afterEach"), or another test body are distinguished even across awaits and never attributed to the cited test, and neither is what they started, also while the cited test runs: a timer the file set while it loaded, the timer of a hook, the request handler of a server a hook opened, or anything after the test ended or timed out.',
+      "The events of a connection to a server that a before or beforeEach hook, or the loading file, opened are never the cited test's, and once such a server accepted a connection, no event without an async context counts any more in that run: cite a test that opens its server itself.",
+      NODE_TEST_OWN_TIMEOUT_HELP,
       'If a test bypasses import/require("node:test") (for example via process.getBuiltinModule("node:test")), registrationsCount remains 0 and Codebook marks node-test.test-window-unconfirmed and withdraws stop attribution truthfully rather than claiming a verified test-body pause.',
       "Post-run NDJSON verification detects title collisions after execution rather than preventing them before launch because Node's --test-name-pattern has no dry-run listing.",
       "Non-erasable TypeScript syntax (such as enum or parameter properties) fails under Node 24 strip-only mode; Codebook surfaces Node's diagnostic output truthfully.",
-      'Saved node-native histories use header format version 4 (node-tests.v1), or 5 for a run that declares nodeOptions, leaving v1–v3 histories untouched and allowing older Codebook builds to skip v4 histories safely.',
+      'Saved node-native histories use header format version 4 (node-tests.v1), or 5 for a run that declares nodeOptions, leaving v1–v3 histories untouched and allowing older Codebook builds to skip v4 histories safely; a history with a stop of attribution "timing" uses version 6, which builds that know only versions 4 and 5 skip the same way.',
     ],
   }
 }

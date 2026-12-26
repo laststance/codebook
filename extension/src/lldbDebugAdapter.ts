@@ -6,6 +6,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
 import {
+  BASH_DEBUG_TYPE,
   EXTENSION_BUILD_TREE_POLL_MS,
   LLDB_DAP_HEADER_SEPARATOR,
   LLDB_DAP_MAX_BODY_BYTES,
@@ -66,7 +67,7 @@ const RUNS_ONCE =
 
 /** How a refusal names the run: a Rust binary's session has always read as `rust-test`. */
 function runNameOf(profile: LldbRunProfile | undefined): string {
-  return profile === 'swift-test' ? profile : 'rust-test'
+  return profile === undefined || profile === 'rust-bin' ? 'rust-test' : profile
 }
 
 /** The answer to a `launch` that arrives after the owner admitted a stop or a failure of the run: no test is started for a run that ended. */
@@ -81,6 +82,8 @@ export type ExpectedLldbLaunch = {
   workspace: string
   sessionName: string
   lldbDapExecutable: string
+  /** The debugger of a language `lldb-dap` does not know, run inside the extension host in its place; it is started where `lldb-dap` would be. */
+  ownDebugger?: OwnDebugger
   program: string
   /** The test binary's identity recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the editor's `configurationDone` reaches `lldb-dap` only while {@link ExpectedLldbLaunch.program} still names that file ({@link LldbSessionGate.launchVerdict}). Set by every run; a launch without it (unit tests of the adapter alone) is not compared. */
   programIdentity?: FileIdentity
@@ -124,6 +127,16 @@ export type ExpectedLldbLaunch = {
   onAdapterExit(code: number | null, signal: NodeJS.Signals | null): void
   /** Called once when `lldb-dap`'s message stream cannot be read any more (a header or a body over its bound, a header without a length, a body that is not JSON, a breakpoint answer without a list); the adapter reads nothing after it, because a session that lost one message can only hang. */
   onProtocolFailure(reason: string): void
+}
+
+/** A debugger of Codebook's own that speaks `lldb-dap`'s framed messages ({@link BashDebugServer}). */
+export type OwnDebugger = {
+  /** The session's contributed debug type. */
+  readonly debugType: typeof BASH_DEBUG_TYPE
+  /** Creates the debugger of one session; nothing of the repository runs yet. */
+  start(): SpawnedLldbProcess
+  /** Gives the sentence a request is answered with instead of reaching the debugger and the gate; a pause then stays whose it was. */
+  refusalOf(command: string): string | undefined
 }
 
 /** Handle to one spawned `lldb-dap` process and its OS process tree, injectable for unit tests. */
@@ -436,6 +449,13 @@ function tryCanonicalPath(target: string): string {
   }
 }
 
+/** The contributed debug type of a launch. */
+function debugTypeOf(
+  expected: Pick<ExpectedLldbLaunch, 'ownDebugger'>,
+): string {
+  return expected.ownDebugger?.debugType ?? RUST_LLDB_DEBUG_TYPE
+}
+
 /**
  * Tells whether the identity fields of a session configuration equal the registered launch.
  *
@@ -456,7 +476,7 @@ function matchesRegisteredLaunch(
   expected: ExpectedLldbLaunch,
 ): boolean {
   return (
-    config.type === RUST_LLDB_DEBUG_TYPE &&
+    config.type === debugTypeOf(expected) &&
     config.request === 'launch' &&
     config.name === expected.sessionName &&
     config.internalConsoleOptions === 'neverOpen'
@@ -610,7 +630,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.expected.onGateNotice?.({ kind: 'binary-changed' })
       this.answerWithError(
         request,
-        'Compiled binary changed after it was checked; Codebook did not start it.',
+        'The program changed after it was checked; Codebook did not start it.',
       )
       return
     }
@@ -621,7 +641,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.expected.onGateNotice?.({ kind: 'cwd-changed' })
       this.answerWithError(
         request,
-        'Working folder changed after it was approved; Codebook did not start the binary.',
+        'Working folder changed after it was approved; Codebook did not start the program.',
       )
       return
     }
@@ -694,6 +714,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
    */
   private refusalOf(request: DebugProtocol.Request): string | undefined {
     if (REFUSED_REQUESTS.has(request.command)) return RUNS_ONCE
+    const unserved = this.expected.ownDebugger?.refusalOf(request.command)
+    if (unserved !== undefined) return unserved
     if (request.command !== 'launch') return undefined
     if (this.gate.targetEvidence().target !== 'not-launched') return RUNS_ONCE
     return this.expected.isStopAdmitted()
@@ -993,7 +1015,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
   private readonly revoked = new Map<string, number>()
   /** The adapters this host started whose `lldb-dap` has not exited yet; deactivation ends them. */
   private readonly activeAdapters = new Set<InlineLldbDebugAdapter>()
-  private readonly disposable: vscode.Disposable
+  private readonly disposables: vscode.Disposable[]
   private closed = false
 
   constructor(
@@ -1007,12 +1029,12 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     private readonly spawnLldb: LldbProcessSpawner = spawnLldbDapProcess,
     private readonly nowMs: () => number = () => Date.now(),
   ) {
-    this.disposable = this.editor.debug.registerDebugAdapterDescriptorFactory(
-      RUST_LLDB_DEBUG_TYPE,
-      {
-        createDebugAdapterDescriptor: (session) =>
-          this.createDescriptor(session),
-      },
+    this.disposables = [RUST_LLDB_DEBUG_TYPE, BASH_DEBUG_TYPE].map(
+      (debugType) =>
+        this.editor.debug.registerDebugAdapterDescriptorFactory(debugType, {
+          createDebugAdapterDescriptor: (session) =>
+            this.createDescriptor(session),
+        }),
     )
   }
 
@@ -1031,7 +1053,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     })
     // Identity only: the program, arguments, folder, environment and init commands travel in the sealed `launch`, out of the editor's reach.
     const configuration: vscode.DebugConfiguration = {
-      type: RUST_LLDB_DEBUG_TYPE,
+      type: debugTypeOf(expected),
       name: expected.sessionName,
       request: 'launch',
       internalConsoleOptions: 'neverOpen',
@@ -1084,7 +1106,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     this.closed = true
     this.pending.clear()
     this.revoked.clear()
-    this.disposable.dispose()
+    for (const disposable of this.disposables) disposable.dispose()
     for (const adapter of this.activeAdapters) adapter.endAtDeactivation()
     this.activeAdapters.clear()
   }
@@ -1105,9 +1127,11 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       )
     validateLaunchConfiguration(session, entry.expected)
     // The debugger process gets the trusted allowlist only; the test's own environment travels in the `launch` request.
-    const proc = this.spawnLldb(entry.expected.lldbDapExecutable, {
-      ...entry.expected.adapterEnv,
-    })
+    const proc =
+      entry.expected.ownDebugger?.start() ??
+      this.spawnLldb(entry.expected.lldbDapExecutable, {
+        ...entry.expected.adapterEnv,
+      })
     const adapter = new InlineLldbDebugAdapter(
       proc,
       entry.expected,
@@ -1119,7 +1143,10 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     entry.onClaimed({
       sessionId: session.id,
       session,
-      adapterPid: proc.pid,
+      // An own debugger knows its process only once the script runs.
+      get adapterPid() {
+        return proc.pid
+      },
       terminateOwnedTree: (deadlineMs, deadlineAtMs) =>
         adapter.terminateOwnedTree(deadlineMs, deadlineAtMs),
       targetEvidence: () => adapter.targetEvidence(),

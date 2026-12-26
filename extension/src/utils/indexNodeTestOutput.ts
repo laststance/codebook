@@ -1,3 +1,4 @@
+import type { BashScriptEndEntry } from '../bashScriptHistorySchemas'
 import type { NodeScriptEndEntry } from '../nodeScriptHistorySchemas'
 import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
@@ -19,6 +20,7 @@ type OutputReadableEntry =
   | RustTestEndEntry
   | RustBinEndEntry
   | SwiftTestEndEntry
+  | BashScriptEndEntry
 
 /** One line of a test's recorded output, as the Application pane shows it: the channel that wrote it and its text without a line end. */
 export type NodeTestOutputLine = {

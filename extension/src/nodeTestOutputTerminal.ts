@@ -5,9 +5,15 @@ import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 
 const TERMINAL_READY_TIMEOUT_MS = 8_000
 
-/** Minimal native editor API needed by {@link RunOutputTerminal} and {@link NodeTestOutputTerminal}. */
+/** Minimal native editor API needed by {@link RunOutputTerminal} and {@link NodeTestOutputTerminal}; the window's focus is absent in plain-Node tests, where a refused output column is not asked for again. */
 export type OutputTerminalEditor = Pick<typeof vscode, 'EventEmitter'> & {
-  window: Pick<typeof vscode.window, 'createTerminal'>
+  window: Pick<typeof vscode.window, 'createTerminal'> &
+    Partial<
+      Pick<
+        typeof vscode.window,
+        'state' | 'onDidChangeWindowState' | 'tabGroups'
+      >
+    >
 }
 
 /**
@@ -21,8 +27,40 @@ export interface OutputTerminalPlacement {
     expectedTerminalName?: string,
   ): Promise<void>
   release(): Promise<void>
+  /** Takes the terminal's name as soon as the terminal was asked for, so that a {@link release} before {@link finalizeAfterOpen} (the terminal was never ready) waits for the tab the editor still shows. */
+  noteTerminalName?(name: string): void
   /** Optional notification that the user manually dismissed the run's terminal tab before `release()` ran so ownership tracking drops that label immediately. */
   noteTerminalClosed?(): void
+  /**
+   * Takes over the terminal of a run that is over, so the learner can compare the chat's answer with what the program printed; absent where nobody could close it later (plain-Node tests).
+   * @param close - Closes the terminal and gives its column back; answers whether the terminal is gone, and is called again while it is not.
+   * @returns `true` when the terminal stands from now on until the next run or a replay takes the column; `false` when the window is going away, and the run closes the terminal.
+   */
+  keepAfterRun?(close: () => Promise<boolean>): boolean
+}
+
+/**
+ * Reserves the place of a run's output terminal, given to the runs by {@link StudyPresentation}.
+ * @param signal - Cancellation of the reservation.
+ * @param isBesideTabs - `true` for the place of last resort: a tab beside the ones that are there, in no column of its own.
+ */
+export type PrepareOutputTerminalPlace = (
+  signal?: AbortSignal,
+  isBesideTabs?: boolean,
+) => Promise<OutputTerminalPlacement>
+
+/**
+ * The refusal of {@link OutputTerminalPlacement.finalizeAfterOpen} while another window has the focus: the terminal stands and can be used, only its column got no lock.
+ * Thrown by {@link StudyWorkspace}; {@link openNodeTestOutputTerminal} lets the test start all the same.
+ * @example throw new OutputTerminalFocusLostError()
+ */
+export class OutputTerminalFocusLostError extends Error {
+  override readonly name = 'OutputTerminalFocusLostError'
+  constructor() {
+    super(
+      'Focus this Codebook window before locking its output terminal group.',
+    )
+  }
 }
 
 /** Configuration for {@link RunOutputTerminal}. */
@@ -56,6 +94,10 @@ export class RunOutputTerminal {
   private isOpen = false
   private closed = false
   private notifiedClosed = false
+  /** Whether the run printed something the learner can still read here. */
+  private hasPrinted = false
+  /** Hears of a close the learner made; the run's own until {@link outliveRun}. */
+  private onUnexpectedClose?: () => void
   private disposed = false
   private emitterDisposed = false
   private sequence = 0
@@ -63,6 +105,7 @@ export class RunOutputTerminal {
 
   constructor(options: RunOutputTerminalOptions) {
     this.strictSequence = options.strictSequence ?? true
+    this.onUnexpectedClose = options.onUnexpectedClose
     this.surfaceLabel = this.strictSequence
       ? 'Owned Node test output terminal'
       : 'Owned run output terminal'
@@ -91,7 +134,7 @@ export class RunOutputTerminal {
           this.notifiedClosed = true
           options.onClosed?.()
         }
-        if (!this.disposed && !alreadyClosed) options.onUnexpectedClose?.()
+        if (!this.disposed && !alreadyClosed) this.onUnexpectedClose?.()
       },
     }
     let created: vscode.Terminal | undefined
@@ -143,7 +186,7 @@ export class RunOutputTerminal {
         throw new Error(`${this.surfaceLabel} was closed.`)
       return
     }
-    this.emitter.fire(text.replace(/\r?\n/g, '\r\n'))
+    this.print(text)
   }
 
   /** Writes only the next observed output receipt without echoing input or synthesizing a test result. @example output.write({sequence:1,elapsedMs:12,channel:'stdout',text:'RUN\n'}) */
@@ -161,7 +204,27 @@ export class RunOutputTerminal {
       )
     this.sequence = event.sequence
     this.elapsedMs = event.elapsedMs
-    this.emitter.fire(event.text.replace(/\r?\n/g, '\r\n'))
+    this.print(event.text)
+  }
+
+  /** Hands text to the editor's terminal; the last step of both writes. @example this.print('ready\n') */
+  private print(text: string): void {
+    this.hasPrinted ||= text.trim() !== ''
+    this.emitter.fire(text.replace(/\r?\n/g, '\r\n'))
+  }
+
+  /** Says whether the terminal still stands and shows something the run printed; asked at the run's end. @example output.showsOutput() // => false for a server that was stopped before its first line */
+  showsOutput(): boolean {
+    return this.isOpen && !this.closed && this.hasPrinted
+  }
+
+  /**
+   * Lets the terminal stand after its run: a close by the learner is no longer the run's, whose journal is sealed.
+   * @param onClosed - Hears of that close instead.
+   * @example output.outliveRun(() => void close())
+   */
+  outliveRun(onClosed: () => void): void {
+    this.onUnexpectedClose = onClosed
   }
 
   /** Releases only this run's terminal and event source after owned execution ends, keeping native close retryable if `terminal.dispose()` throws. @example output.dispose() */

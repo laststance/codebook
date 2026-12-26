@@ -139,25 +139,24 @@ test('the bundled skill opens no Study workspace for a server run', async () => 
   )
   assert.match(
     skill,
-    /Rust, Swift, script, server and extension runs open their own panes instead/,
+    /Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it\./,
   )
 })
 
-// protects=a test run still opens the Study presentation before its first input: the server route narrows that rule for server runs only; fails_when=the rule names browser requests alone, so the chat skips the Study view for a test run as it does for a server run; no_claim=the test flow's later steps
-test('the bundled skill still opens the Study presentation for a test run', async () => {
+// protects=the learner sees an empty Application, "No study is open" and an old article before a run, and the Study as a third column beside a browser run (all seen natively); fails_when=the skill or a start page has the chat open the Study or an article before a run
+test('the bundled skill and the start pages have a chat open no pane before a run', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('SKILL.md')
-  const calls = JSON.stringify(HELP_START_PAGES['node-test']?.callsToFirstStop)
+  const calls = JSON.stringify(
+    Object.values(HELP_START_PAGES).map((page) => page.callsToFirstStop),
+  )
 
   // Assert
   assert.match(
     skill,
-    /Only browser and `node-test` runs open the Study first, as their start pages say/,
+    /Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it\./,
   )
-  assert.match(
-    calls,
-    /^\["Open the Study first, from the presentation that codebook_status answers/,
-  )
+  assert.doesNotMatch(calls, /codebook_presentation|codebook_return_current/)
 })
 
 // protects=secret files' values never read by the chat's own tools (task 17); fails_when=the chat reads the server's .env; no_claim=file permissions

@@ -11,11 +11,13 @@ import { systemTrashName, type SystemTrashName } from './systemTrashName'
  * - A test run refused during its preparation: the sentence that points to the run's error
  * - A test run stopped before its history began: the sentence that says nothing was recorded
  * - Removed by the learner with this window's delete: the removal sentence with the host's Trash word
+ * - Deleted by the learner in this window while the Trash has not taken the replay's folder: the sentence that says so, true while the move is under way and after the Trash refused it; it names no storage path, which only the learner's Study pane shows
  * - The archive left the library without such a removal (files removed by hand, or by another window): the sentence that names the archive and both ways; it names no Trash, which a window that lists files for removal by hand does not have
  * - Awaiting its admission, or not excluded: `undefined`
  * @example
  * historyExclusionReason('refused-at-admission') // => 'The run was refused before it started; nothing was saved.'
  * historyExclusionReason('removed-by-learner', 'Trash') // => 'The learner moved this saved study to the Trash.'
+ * historyExclusionReason('left-saved-studies', 'Trash') // => 'The learner deleted this replay from Saved studies; its files are not confirmed to be in the Trash.'
  * historyExclusionReason('archive-removed') // => "The archive of this run's saved study is no longer in the study library: its files were removed by hand or by another Codebook window."
  */
 export function historyExclusionReason(
@@ -38,6 +40,8 @@ export function historyExclusionReason(
     return 'The test run ended before its history began; nothing was recorded.'
   if (exclusion === 'removed-by-learner')
     return `The learner moved this saved study to the ${trashName}.`
+  if (exclusion === 'left-saved-studies')
+    return `The learner deleted this replay from Saved studies; its files are not confirmed to be in the ${trashName}.`
   if (exclusion === 'archive-removed')
     return "The archive of this run's saved study is no longer in the study library: its files were removed by hand or by another Codebook window."
   return undefined

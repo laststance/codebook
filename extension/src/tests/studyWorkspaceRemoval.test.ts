@@ -49,7 +49,7 @@ type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 const TRASH = systemTrashName()
 
 const FULL_LIBRARY_REFUSAL =
-  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
+  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
 
 /**
  * Saves one configured study into the reader's library as an earlier explained run left it, and lets the reader list it.
@@ -7565,7 +7565,7 @@ test('a start that repeats the key of a refused run after a removal made room be
     // Assert
     assert.equal(
       refused.error?.message,
-      'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
+      'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
     )
     assert.notEqual(repeatedReceipt.runId, refusedReceipt.runId)
     assert.equal(repeated.error, undefined)

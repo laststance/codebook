@@ -1,3 +1,4 @@
+import type { BashScriptHistoryRecorder } from '../bashScriptHistoryRecorder'
 import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
@@ -15,6 +16,7 @@ type NodeServerHistoryProjectionInput = {
     | RustTestHistoryRecorder
     | RustBinHistoryRecorder
     | SwiftTestHistoryRecorder
+    | BashScriptHistoryRecorder
     | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined
@@ -66,7 +68,7 @@ function sealFailedIssue(
       code: 'HISTORY_SEAL_FAILED',
       message,
       preserved:
-        'The run is stopped; what was recorded stays on disk and opens read-only from Saved studies when it can be read.',
+        'The run is stopped; what was recorded stays on disk and opens read-only from the Learning Library when it can be read.',
       next: 'Do not claim saved learning and do not stop again; tell the learner the save failed.',
     }
   return {

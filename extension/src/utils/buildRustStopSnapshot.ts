@@ -199,13 +199,13 @@ function callerLocationOf(
 
 /**
  * Builds a caller frame of the snapshot: its name and place and where it ran, with no values (the snapshot's limitations say so).
- * Called by {@link buildRustStopSnapshot} for each frame below the stopped one.
+ * Called by {@link buildRustStopSnapshot} and {@link buildBashStopSnapshot} for each frame below the stopped one.
  * @param frame - The debugger's frame.
  * @param input - The snapshot's input.
  * @returns The recorded frame.
  * @example callerFrameOf({ id: 2, name: 'run_test', line: 40, column: 5 }, input).scopes // => []
  */
-function callerFrameOf(
+export function callerFrameOf(
   frame: DebugProtocol.StackFrame,
   input: Pick<RustStopSnapshotInput, 'workspaceRoot' | 'hideRoots'>,
 ): RecordedFrame {

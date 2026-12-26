@@ -21,14 +21,21 @@ const ANTIGRAVITY_SUMMARY_BEHIND_AGENT_PANEL_NOTICE = {
   items: ['Show Learning Summary'],
 }
 
-/** What a VS Code or Devin Desktop learner is told, with no button, when an agent's replay open leaves the Learning summary behind the chat. */
-const SUMMARY_BEHIND_CHAT_NOTICE = {
+/** What a Devin Desktop learner is told, with its one button, when an agent's replay open leaves the Learning summary behind Devin Local. */
+const DEVIN_SUMMARY_BEHIND_DEVIN_LOCAL_NOTICE = {
   message:
-    'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
-  items: [],
+    'Codebook showed the replay an agent asked for and left its controls in the background, so Devin Local, or whatever you are using, keeps its place. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel). To go back to Devin Local after that, use Toggle Agent Sidebar in the title bar; the replay stays where it was.',
+  items: ['Show Learning Summary'],
 }
 
-/** The one button of the Antigravity notice. */
+/** What a VS Code learner is told when an agent's replay open leaves the Learning summary behind the chat; it names no place of the summary, which a fresh profile has behind its Activity Bar icon. */
+const SUMMARY_BEHIND_CHAT_NOTICE = {
+  message:
+    'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+  items: ['Show Learning Summary'],
+}
+
+/** The one button of the notice in every editor. */
 const SHOW_LEARNING_SUMMARY_BUTTON = 'Show Learning Summary'
 
 /** The id the button's press runs: the learner's own Show Learning Summary command. */
@@ -180,7 +187,7 @@ test('pressing Show Learning Summary on the notice of an agent’s replay open i
   }
 })
 
-// Value: protects=the learner who presses Show Learning Summary after the replay was closed: the press ends quietly, with nothing thrown, nothing of the closed replay brought to the front, no error notification and no refusal line on the reader; fails_when=the press runs the summary's focus command for a closed reader (the closed replay's placeholder comes to the front), or tells the command's refusal ("Open saved learning before showing its summary.") as an error notification or as a line of the reader's errors; why_new=Cycle 0165 Task 5.1 (a notification outlives the replay it names); seam=as the third test, with the answer held until the reader's close ended, the end of the press awaited with waitUntil on settledExtensionCommands and the reader's errors read; no_claim=a press while the replay is replaced by another (the test below)
+// Value: protects=the learner who presses Show Learning Summary after the replay was closed: the press ends quietly, with nothing thrown, nothing of the closed replay brought to the front, no error notification and no refusal line on the reader; fails_when=the press runs the summary's focus command for a closed reader (the closed replay's placeholder comes to the front), or tells the command's refusal ("Open a replay from the Learning Library before showing its summary.") as an error notification or as a line of the reader's errors; why_new=Cycle 0165 Task 5.1 (a notification outlives the replay it names); seam=as the third test, with the answer held until the reader's close ended, the end of the press awaited with waitUntil on settledExtensionCommands and the reader's errors read; no_claim=a press while the replay is replaced by another (the test below)
 test('pressing Show Learning Summary after the replay was closed shows nothing and throws nothing', async () => {
   // Arrange: as the third test, but the learner presses the button only after the Study workspace was closed.
   const harness = await recordedReaderHarness(true, true)
@@ -498,7 +505,7 @@ test('pressing Show Learning Summary when the summary fails with the no-replay s
 
     // Assert
     assert.deepEqual(harness.errorMessages, [
-      'Open saved learning before showing its summary.',
+      'Open a replay from the Learning Library before showing its summary.',
     ])
     assert.equal(harness.summary.visible, false)
   } finally {
@@ -596,32 +603,68 @@ test('a second agent replay open in the same Antigravity session does not show t
   }
 })
 
-for (const host of [
-  { name: 'VS Code', appName: 'Visual Studio Code', uriScheme: 'vscode' },
-  { name: 'Devin Desktop', appName: 'Devin', uriScheme: 'devin' },
-] as const)
-  // Value: protects=the other editors' notice, which keeps today's sentence (its click on Learning summary exists there) and gets no button, so the Antigravity step reaches no other editor; fails_when=an editor other than Antigravity is given the button, or the Antigravity sentence; why_new=Cycle 0165 Task 5.1; seam=recordedReaderHarness, useHostAppName and useHostUriScheme for the editor, the reader's close, useNativeLayout, focusChatInSecondarySideBar, the service's playback and the information messages with their buttons; no_claim=the sentence's wording, which studyWorkspaceReplayAgentKeyboard.test.ts pins; this test pins behavior the baseline already has and is shown red with a mutant that gives every editor the button
-  test(`an agent’s replay open in ${host.name} while the chat has the keyboard keeps today’s sentence and shows no button`, async () => {
-    // Arrange: as the first test, in another editor.
-    const harness = await recordedReaderHarness(true, true)
-    try {
-      harness.useHostAppName(host.appName)
-      harness.useHostUriScheme(host.uriScheme)
-      await harness.reader.close()
-      harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
-      harness.leaveEmptyGroup(1)
-      harness.focusMutableDraft('actions.ts', 1)
-      harness.focusChatInSecondarySideBar()
+// Value: protects=the VS Code learner's way to the replay an agent opened: in a fresh profile the summary still stands at the bottom, so the side bar's head has no Learning summary to click and the button is the way; fails_when=VS Code is given no button, or a sentence of Antigravity or Devin Desktop; why_new=Cycle 0165 Task 5.1, Issue 498; seam=recordedReaderHarness, useHostAppName and useHostUriScheme for the editor, the reader's close, useNativeLayout, focusChatInSecondarySideBar, the service's playback and the information messages with their buttons; no_claim=the sentence's wording, which studyWorkspaceReplayAgentKeyboard.test.ts pins
+test('an agent’s replay open in VS Code while the chat has the keyboard has a sentence of its own and offers Show Learning Summary', async () => {
+  // Arrange: as the first test, in VS Code.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Visual Studio Code')
+    harness.useHostUriScheme('vscode')
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
 
-      // Act
-      await agentOpensRecording(harness)
+    // Act
+    await agentOpensRecording(harness)
 
-      // Assert
-      assert.deepEqual(harness.informationMessages, [
-        APPLICATION_GROUP_NOTICE,
-        SUMMARY_BEHIND_CHAT_NOTICE,
-      ])
-    } finally {
-      await harness.close()
-    }
-  })
+    // Assert
+    assert.deepEqual(harness.informationMessages, [
+      APPLICATION_GROUP_NOTICE,
+      SUMMARY_BEHIND_CHAT_NOTICE,
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the Devin Desktop learner's route to the replay an agent opened: with Devin Local in front, the head of Devin's side bar shows only its conversations (Devin Desktop 3.17.21, Issue 473), so the notice names no Learning summary click there, and its button brings the summary to the front; fails_when=Devin Desktop is told the VS Code sentence ("click Learning summary at the top of the secondary side bar") with no button, or the button runs nothing; why_new=Issue 473 item 1; seam=as the first and the third test, under Devin's application name and URI scheme; no_claim=what Devin's Toggle Agent Sidebar brings back (a native check)
+test('an agent’s replay open in Devin Desktop offers Show Learning Summary, and pressing it brings the Learning summary to the front', async () => {
+  // Arrange: as the first test, in Devin Desktop, and the learner presses the notice's button.
+  const harness = await recordedReaderHarness(true, true)
+  try {
+    harness.useHostAppName('Devin')
+    harness.useHostUriScheme('devin')
+    await harness.reader.close()
+    harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
+    harness.leaveEmptyGroup(1)
+    harness.focusMutableDraft('actions.ts', 1)
+    harness.focusChatInSecondarySideBar()
+    const viewFocusBefore = harness.viewFocusCommands.length
+    harness.answerInformationMessages(async (buttons) =>
+      buttons.includes(SHOW_LEARNING_SUMMARY_BUTTON)
+        ? SHOW_LEARNING_SUMMARY_BUTTON
+        : undefined,
+    )
+
+    // Act
+    await agentOpensRecording(harness)
+    await waitUntil(
+      () => harness.summary.visible,
+      'the Learning summary to come to the front after the press',
+      5_000,
+    )
+
+    // Assert: Devin's sentence with its one button, and the learner's own focus call, with the focus taken, once.
+    assert.deepEqual(harness.informationMessages, [
+      APPLICATION_GROUP_NOTICE,
+      DEVIN_SUMMARY_BEHIND_DEVIN_LOCAL_NOTICE,
+    ])
+    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [
+      { command: 'codebook.learningSummary.focus', preserveFocus: false },
+    ])
+  } finally {
+    await harness.close()
+  }
+})

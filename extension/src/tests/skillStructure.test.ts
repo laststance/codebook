@@ -123,7 +123,7 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
 })
 
 // Value: protects=a chat reads one start page before a run's first codebook_start, not the whole help or a reference: a new run takes its profile from the question and codebook_status and its start page from helpUri; a run already in progress takes the profile its run resource holds, and a saved study that of the run it saved; the chat reads the reference of that kind once the run has started, before inspecting, continuing, saving or replaying it and before answering without a run; a stop needs no reference, so a stop the learner asks for, or of a branch whose reference cannot be read, reaches codebook_stop; a web app or server question reads the browser and server runs; an Example app of a library run on the checked-out library reads both references (its pack-route rules sit in the script runs); a test, extension or script question reads the test, extension and script runs; a question that spans two kinds reads both; fails_when=the Run kinds paragraph loses the start page, what the learner hears first, the address of a section or of an error, the run resource's profile, the saved study's profile, a read trigger, the stop-needs-no-reference sentence or the spans-two-kinds sentence, or changes any other word, or the table loses or gains a row, swaps a question cell, or sends a row to another profile or file; no_claim=that a chat picks the right row, reads at those steps or stops a run (native checks)
-test('the run kinds of SKILL.md send each of eight kinds of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, read its start page before the start and that reference before every later step except a stop', async () => {
+test('the run kinds of SKILL.md send each of nine kinds of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, read its start page before the start and that reference before every later step except a stop', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
   const runKinds = lines.findIndex((line) => line.startsWith('**Run kinds.**'))
@@ -187,6 +187,11 @@ test('the run kinds of SKILL.md send each of eight kinds of question to its prof
     [
       'A Swift test that a script builds with `swiftc`',
       '`swift-test`',
+      '`references/test-extension-script-runs.md`',
+    ],
+    [
+      'What a Bash script of the repository does',
+      '`bash-script`',
       '`references/test-extension-script-runs.md`',
     ],
   ])

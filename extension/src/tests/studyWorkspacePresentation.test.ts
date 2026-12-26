@@ -1151,6 +1151,8 @@ test('Close cancels pending focus recovery after a native layout failure without
       state = harness.reader.presentationState()
     let focusRequests = 0
     harness.onNextPanel('codebook.scopedBrowser', (app) => {
+      // Only a page answers a focus request.
+      app.webview.html = '<p>The page of the pane</p>'
       const post = app.webview.postMessage.bind(app.webview)
       context.mock.method(
         app.webview,
@@ -1644,7 +1646,7 @@ test('an unknown presentation preference survives opening until an explicit repl
   }
 })
 
-test('a foreign preview is preserved without Keep Editor or relocation when selecting another presentation', async () => {
+test('a preview tab the editor does not keep is preserved without relocation when selecting another presentation', async () => {
   // Arrange
   const harness = await workspaceHarness(false)
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
@@ -1652,6 +1654,7 @@ test('a foreign preview is preserved without Keep Editor or relocation when sele
     await harness.reader.open()
     const draft = harness.addForeignDraft(1)
     Reflect.set(draft, 'isPreview', true)
+    harness.rejectsKeepEditor()
     const state = harness.reader.presentationState(),
       commands = [...harness.commands],
       reveals = harness.panelReveals()
@@ -1669,7 +1672,10 @@ test('a foreign preview is preserved without Keep Editor or relocation when sele
           'A destination group contains a foreign preview: "notes.txt" in editor group 1. Close that tab, or keep it open (double-click its tab), then try again.',
       },
     )
-    assert.deepEqual(harness.commands, commands)
+    assert.deepEqual(harness.commands, [
+      ...commands,
+      'workbench.action.keepEditor',
+    ])
     assert.deepEqual(harness.panelReveals(), reveals)
     assert.equal(Reflect.get(draft, 'isPreview'), true)
     assert.equal(draft.isDirty, true)
@@ -1697,6 +1703,7 @@ test('a Restore refused for a foreign preview tab shows its refusal once in the 
     await harness.reader.open()
     const draft = harness.addForeignDraft(1)
     Reflect.set(draft, 'isPreview', true)
+    harness.rejectsKeepEditor()
 
     // Act
     await harness.reader.action('arrange')

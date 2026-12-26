@@ -16,7 +16,7 @@ export const RUST_TEST_SAVE_WORDS: StructuredSaveWords = {
   outcomeName: 'result',
   // The test's own exit seals the history but keeps the run, so Save may still have a run and its output terminal to release.
   finishedTooltip:
-    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
+    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the run is still open, Save stops it. Its output stays in the left column until a replay or the next run opens there; the replay keeps it too.",
 }
 
 /** The Save of a rust-test run: its history state, its words and its counts of the stops and the result. */

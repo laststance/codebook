@@ -26,6 +26,8 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/build.json',
   'src/assets/book.svg',
   'src/assets/learning.svg',
+  // The debugger's half that runs inside a learner's Bash, read through BASH_ENV as it is.
+  'src/assets/codebook-debug.bash',
   'skills/codebook/SKILL.md',
   'skills/codebook/references/browser-and-server-runs.md',
   'skills/codebook/references/test-extension-script-runs.md',

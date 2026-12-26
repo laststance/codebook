@@ -133,7 +133,7 @@ test('the node-test help routes a bun-test start to Bun readiness and the bunTes
   )
 })
 
-// Value: protects=the walkthrough's order of calls from status to the learner's Open replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
+// Value: protects=the walkthrough's order of calls from status to the learner's own open of the replay; fails_when=a call is missing or out of order, so an agent assembles the run by guessing; why_new=the help listed no ordered calls (X9, AC18); seam=none; no_claim=the agent's following of it (pilot)
 test('the node-test help’s walkthrough names every call in order', async () => {
   // Arrange
   const { body } = await servedNodeTestHelp()
@@ -146,10 +146,11 @@ test('the node-test help’s walkthrough names every call in order', async () =>
     'first stop, or until it has an error',
     'codebook_continue',
     'codebook_stop',
-    'events page',
+    'nodeTest.historyUri: its citableEvents',
     'codebook_explain_node_history',
     'nodeTest.learningCoverage complete',
-    'Save learning replay and Open replay',
+    'Save learning replay in the status bar',
+    'the Learning Library',
   ]
 
   // Act
@@ -336,7 +337,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
 
     // Assert
-    assert.match(instructions, /^API 1\.63\. /)
+    assert.match(instructions, /^API 1\.64\. /)
     assert.match(
       instructions,
       /Since API 1\.8 a node-test run reads demonstrated/,
@@ -376,7 +377,7 @@ test('the server instructions and tool descriptions carry the API 1.8 sentences 
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,
-      /node-test, node-server, node-script, rust-test, rust-bin, swift-test or chrome-extension/,
+      /node-test, node-server, node-script, rust-test, rust-bin, swift-test, bash-script or chrome-extension/,
     )
     assert.match(
       tools.get('codebook_explain_node_history')!,

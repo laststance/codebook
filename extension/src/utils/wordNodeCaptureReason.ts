@@ -24,7 +24,8 @@ export function wordNodeCaptureReason(
     | 'node-script'
     | 'rust-test'
     | 'rust-bin'
-    | 'swift-test' = 'node-test',
+    | 'swift-test'
+    | 'bash-script' = 'node-test',
 ): string | undefined {
   // The kind of history a stored reason calls "Node <kind> history", and the replay word it is read as.
   const kind = {
@@ -34,6 +35,7 @@ export function wordNodeCaptureReason(
     'rust-test': 'Rust test',
     'rust-bin': 'Rust binary',
     'swift-test': 'Swift test',
+    'bash-script': 'Bash script',
   }[profile]
   const words = stripTerminalControls(reason ?? '')
     // ANSI sequences, C1 and bidirectional controls are gone (F288); the line breaks and tabs left become a blank.

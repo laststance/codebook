@@ -32,7 +32,6 @@ import type { StudyWorkspace } from '../studyWorkspace'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 import { editorShowsDocument } from '../utils/editorShowsDocument'
 import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
-import { foreignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { isChatEditorTabInput } from '../utils/isChatEditorTabInput'
 import { isCodebookPaneViewType } from '../utils/isCodebookPaneViewType'
 import { isEditorUncoveredByMove } from '../utils/isEditorUncoveredByMove'
@@ -194,6 +193,7 @@ export class PresentationGuards {
       await this.host.initialize()
       this.host.assertLifetime(lifetime)
       this.assertSelectionOutlastsClose(input)
+      await this.host.assertPreviewsKept(transition.cancellation.signal)
       // Read before the close's proof of the earlier window's groups moves the keyboard: the chat that had it gets it back below.
       const giveKeyboardBack = this.host.retainForeignTabFocus(undefined)
       closed = await this.host.closeLeftoverTabs(transition.cancellation.signal)
@@ -1152,18 +1152,15 @@ export class PresentationGuards {
   /**
    * Retains the logical reading region for one admitted handoff; foreign editors still require an exact source receipt. Called by {@link admitPresentation} before a selection or restore changes any pane.
    * @param activatedByClose - The tab the editor activated in place of a focused leftover tab this selection just closed; `undefined` when no focused tab closed or its group is now empty. That tab was never the learner's reading position, so only the group focus is kept.
-   * @param placesPaneInFocusedGroup - `false` for an Application preparation ({@link captureApplicationPreparationReturn}), whose pane goes into a new group of its own and never replaces a preview tab: a focused preview tab is then kept like any other foreign tab (Cycle 0062 task 1). Left out, a presentation that may place a pane in the focused tab's group.
    * @returns The function that gives focus back once the presentation is placed. Its third argument is `true` only after a confirmed placement: a learner's document that shares the captured source's group then stays open behind that source instead of covering it. For a focused tab that is neither a text editor nor a Study pane (an agent chat, a settings page) the function does nothing: that tab stays where it is, and {@link retainForeignTabFocus} gives its group the focus back.
-   * @throws `PRESENTATION_UNAVAILABLE`, naming the tab and how to clear it, when the focused tab is a preview that a pane placed in its group would replace, or a captured source the editor reports no text editor for.
+   * @throws `PRESENTATION_UNAVAILABLE`, naming the tab and how to clear it, when the focused tab is a captured source the editor reports no text editor for.
    * @example
    * ```ts
    * const restore = this.capturePresentationFocus(undefined)
-   * const restoreAfterPreparation = this.capturePresentationFocus(undefined, false) // beside a focused image preview: no refusal
    * ```
    */
   capturePresentationFocus(
     activatedByClose: vscode.Tab | undefined,
-    placesPaneInFocusedGroup = true,
   ): (
     signal?: AbortSignal,
     assertSourceFocus?: () => void,
@@ -1257,15 +1254,6 @@ export class PresentationGuards {
         )
       }
     const activeColumn = vscode.window.tabGroups.activeTabGroup.viewColumn
-    // A preview tab would be replaced by a pane placed in its group, so it refuses the arrangement whichever tab has the focus; the refusal names it and how to clear it. An Application preparation places its pane in a new group, so the preview stays as it is.
-    if (activeTab.isPreview && placesPaneInFocusedGroup)
-      throw new StudyError(
-        'PRESENTATION_UNAVAILABLE',
-        foreignPreviewObstacle(
-          this.host.editorTabName(activeTab),
-          activeColumn,
-        ),
-      )
     // A captured source the editor shows without a text editor (a leftover of an earlier session it would not close, or another workspace's) is told by what the tab is: its document is a captured source. It has no reading position to return to. One whose text editor is visible is the reader's own source named beside another editor part that holds the keyboard (Cursor's chat input after a selection made from it): it stays as it is, like a learner's file in that state.
     if (
       this.host.isCapturedSourceInput(activeTab.input) &&
@@ -1761,6 +1749,7 @@ export class PresentationGuards {
    */
   private noteSessionWentOn(sessionId: string): void {
     this.host.sessionsWentOnAtMs.set(sessionId, performance.now())
+    this.host.settleStopPreviews(sessionId)
     this.doubtStopOf(sessionId)
     // A session that goes on ends its stop, so its next stop gets a keyboard hand-over of its own.
     this.host.stopHandOver.disarm(sessionId)
@@ -1773,6 +1762,8 @@ export class PresentationGuards {
    * @example onWillStopSession: () => this.forgetSession(session.id)
    */
   private forgetSession(sessionId: string): void {
+    // Asked before the ledger forgets the session.
+    this.host.settleStopPreviews(sessionId)
     this.host.followedSessions.delete(sessionId)
     this.host.announcedStops.delete(sessionId)
     this.storedStops.forget(sessionId)
@@ -1801,6 +1792,7 @@ export class PresentationGuards {
     })
     // Before the editor opens the stop's file: a kept Application pane in front can be covered by it (Cycle 0134 D22).
     this.host.noteApplicationFrontAtStop(sessionId)
+    this.host.noteTabsAtStop(sessionId)
     if (this.isLearnersStopFromEditor(stop.reason))
       this.host.keyboardOutsideEditors = undefined
     // The stop waits for the keyboard hand-over, which the editor's report of its frame resolves; a stop whose adapter asked to keep the focus never does.
@@ -1901,8 +1893,10 @@ export class PresentationGuards {
     this.host.learnerChoseEditorAtFrame = false
     this.previewTabOfFrame = this.previewTabInFront()
     // The first frame of a session that stopped behind the kept view counts even when the editor shows it late (no stop came with it).
-    if (isStackFrameItem(item))
+    if (isStackFrameItem(item)) {
       this.host.noteStopFileCoveringApplication(item.session)
+      this.host.noteStopPreview(item.session)
+    }
     if (this.host.frameCameWithStop) this.judgeKeyboardAtPauseBegin()
     else if (isStackFrameItem(item)) this.host.leavePauseToLearner()
     else this.judgeKeyboardAtPauseEnd()

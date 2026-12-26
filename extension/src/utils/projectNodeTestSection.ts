@@ -1,4 +1,5 @@
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
 
 import {
   describeNodeTestReplay,
@@ -8,6 +9,7 @@ import {
   describeNodeTestResult,
   type NodeTestVerdict,
 } from './describeNodeTestResult'
+import { ownTimeoutText } from './ownTimeoutFact'
 import { projectNodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeLearningSummaryProjection } from './projectNodeLearningSummary'
@@ -20,6 +22,8 @@ export type NodeTestSectionView = {
   status: string
   /** The selected event's locator (`Stop <n> of <m> · <t> s`, `Output · <t> s`, `Result · <verdict> · <t> s`), absent before a selection. */
   position?: string
+  /** That the selected stop counts by its timing, so the learner does not read it as called by the test; absent for every other event and replay. */
+  attribution?: string
   /** The selected step's explanation, or the line that no step explains the selected stop or result; absent for an output without a step. */
   explanation?: string
   /** The 4A line at an output, the result and a stop whose source does not verify. */
@@ -28,6 +32,8 @@ export type NodeTestSectionView = {
   unverified?: string
   /** Why the capture is interrupted or partial, worded without "Node" (DS14); absent for a complete capture or one without a stored reason. */
   captureReason?: string
+  /** What became of the test's own timeout ({@link ownTimeoutText}), at every moment, its result included; absent for a test without one and every other replay. */
+  timeoutNote?: string
   /** The line under a Script replay's title that says whether the run used the checked-out library; absent for every other replay. */
   libraryLine?: string
   /** Where the output up to the selected moment is, or that its pane is closed. */
@@ -80,6 +86,7 @@ export function projectNodeTestSection(
 ): NodeTestSectionView {
   const { history, selected, learning } = input
   const stops = history.entries.filter((entry) => entry.type === 'stop')
+  const ownTimeout = stops.find((stop) => stop.ownTimeout)?.ownTimeout
   const verdict = historyVerdict(history)
   // A moment that is only pending has no step, explanation or not-recorded line yet.
   const pendingMoment = input.pending === true
@@ -99,9 +106,11 @@ export function projectNodeTestSection(
   return {
     status: sectionStatus(history, stops, verdict, learning),
     ...captureReasonLine(history),
+    ...(ownTimeout && { timeoutNote: ownTimeoutText(ownTimeout) }),
     ...(selected
       ? { position: positionLine(selected, stops.length, pendingMoment) }
       : {}),
+    ...attributionLine(selected, pendingMoment),
     ...(explanation === undefined ? {} : { explanation }),
     // The 4A line stands at an output, the result and a stop whose source does not verify.
     ...(selected &&
@@ -174,6 +183,22 @@ function captureReasonLine(
       reason,
     }),
   }
+}
+
+/**
+ * Says that the selected stop counts by its timing; called by {@link projectNodeTestSection}.
+ * @param selected - The selected event, if any.
+ * @param pending - Whether the event is only the moment the selection is going to, whose lines wait until it commits.
+ * @returns `{ attribution }` for such a stop; nothing for any other event.
+ * @example attributionLine({ type: 'stop', attribution: 'timing', … }, false) // => { attribution: 'This code ran while the test was running; Codebook cannot tell what called it.' }
+ */
+function attributionLine(
+  selected: HistoryEvent | undefined,
+  pending: boolean,
+): Pick<NodeTestSectionView, 'attribution'> {
+  return !pending && selected?.type === 'stop' && selected.attribution
+    ? { attribution: NODE_TEST_TIMING_STOP_TEXT }
+    : {}
 }
 
 /** An event of a test replay. */

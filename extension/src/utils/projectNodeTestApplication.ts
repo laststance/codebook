@@ -29,6 +29,7 @@ export type NodeTestApplicationView = {
     | 'rust-test'
     | 'rust-bin'
     | 'swift-test'
+    | 'bash-script'
     | 'chrome-extension'
   /** An Extension replay's recorded surface frame for the moment; its document draws the image and the label instead of the output region. */
   frame?: {

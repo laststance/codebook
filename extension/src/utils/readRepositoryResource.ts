@@ -2,8 +2,6 @@ import { StudyError } from '../errors'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
 
-import { numberSourceLines } from './numberSourceLines'
-
 /** Resolves canonical instance-owned book history and copied source without substituting current or latest content. @example await readRepositoryResource(service, bookUri) */
 export async function readRepositoryResource(
   service: StudyService,
@@ -75,7 +73,7 @@ export async function readRepositoryResource(
       uri,
       mimeType: 'text/plain',
       text: source.text,
-      numberedText: numberSourceLines(source.text),
+      citedSource: source,
     }
   }
   return json({

@@ -175,7 +175,10 @@ test('the bundled skill saves an extension run only on API 1.13, reads history f
     paragraph,
     /only when `learningCoverage` is `complete` and `chromeExtension\.captureMissing` is empty/,
   )
-  assert.match(paragraph, /\*\*Open replay\*\* or Saved studies opens it/)
+  assert.match(
+    paragraph,
+    /the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens it/,
+  )
 })
 
 // protects=DX-8: saved steps of an extension run stand alone like those of a test or server run; fails_when=the rule names only test and server runs; no_claim=the rule's other sentences
@@ -203,7 +206,7 @@ test('the bundled skill opens no Study presentation for an extension run', async
   )
   assert.match(
     skill,
-    /Only browser and `node-test` runs open the Study first, as their start pages say; Rust, Swift, script, server and extension runs open their own panes instead/,
+    /Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it\./,
   )
 })
 

@@ -8,13 +8,10 @@ import {
 import { StudyError } from '../errors'
 import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
 
-import {
-  assertOneStopPerLine,
-  checkDeclaredSourceFile,
-} from './checkDeclaredSourceFile'
+import { checkDeclaredSourceFile } from './checkDeclaredSourceFile'
+import { checkDeclaredStops } from './checkDeclaredStops'
 import { lastLineBeforeNextSwiftBlock } from './lastLineBeforeNextSwiftBlock'
 import type { CheckedRustStop } from './planRustTestExecution'
-import { resolveRustDeclaredStops } from './rustCargoShared'
 import { swiftTestNameProblem } from './swiftTestNameProblem'
 
 /** A checked `swift-test` declaration: files that exist in the repository with the declared bytes. */
@@ -103,22 +100,12 @@ export async function planSwiftTestExecution(
     )
   const refuseStop = (message: string, details: Record<string, unknown>) =>
     sourceRefusal('stop-file', message, details)
-  const stops = await resolveRustDeclaredStops(
+  const stops = await checkDeclaredStops(
     root,
-    [
-      { ...configuration.source, inspections: configuration.inspections },
-      ...(configuration.additionalStops ?? []),
-    ],
+    configuration,
     signal,
-    (stopRoot, path, hash, index) =>
-      checkDeclaredSourceFile(
-        stopRoot,
-        { path, hash },
-        `Stop ${index} source`,
-        refuseStop,
-      ),
+    refuseStop,
   )
-  assertOneStopPerLine(stops, refuseStop)
   return {
     workspace: root,
     command,

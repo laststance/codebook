@@ -503,7 +503,7 @@ for (const replacesGroupObjects of [false, true])
 
 for (const reader of ['closed', 'open'] as const)
   // Value: protects=the refusal for a preview tab that would be replaced by a placed pane naming that tab and the step that clears it, also when that tab itself has the focus; fails_when=a focused image preview is answered with a refusal that names no tab, or the selection moves panes over it; why_new=Cycle 0045 NF-26: the tab was named only while a text editor had the focus (the refusal read "Focus a Codebook pane or text editor before selecting a presentation; the current foreign editor cannot be restored safely."); seam=addOpaqueTab, focusOpaqueTab
-  test(`a selection refused while an image preview has the focus names that tab and how to clear it, on ${reader === 'closed' ? 'a closed' : 'an open'} reader`, async () => {
+  test(`a selection refused while an image preview the editor does not keep has the focus names that tab and how to clear it, on ${reader === 'closed' ? 'a closed' : 'an open'} reader`, async () => {
     // Arrange: the learner single-clicked an image, which the editor shows as a preview tab in the first column, and it has the focus.
     const harness = await workspaceHarness(false)
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
@@ -512,6 +512,7 @@ for (const reader of ['closed', 'open'] as const)
       else await harness.reader.attach(harness.service)
       const image = harness.addOpaqueTab('logo.png', 1)
       image.isPreview = true
+      harness.rejectsKeepEditor()
       harness.focusOpaqueTab(image)
       const state = harness.reader.presentationState(),
         commands = [...harness.commands],
@@ -536,7 +537,10 @@ for (const reader of ['closed', 'open'] as const)
         harness.groups.flatMap((group) => group.tabs),
         tabsBefore,
       )
-      assert.deepEqual(harness.commands, commands)
+      assert.deepEqual(harness.commands, [
+        ...commands,
+        'workbench.action.keepEditor',
+      ])
       assert.deepEqual(harness.panelReveals(), reveals)
       assert.equal(harness.reader.presentationState().mode, 'study-workspace')
       assert.equal(harness.presentationPreferences.size, 0)
@@ -2394,71 +2398,50 @@ for (const reader of ['study-workspace', 'living-book'] as const)
     }
   })
 
-// Value: protects=a run started while the open reader shows a saved study ending before the application gets any input, with the step that makes the next start possible; fails_when=the run is admitted, starts the application and fails about 25 s later at its first capture with "Learner is viewing history; current capture was not displayed.", which names no step; why_new=Cycle 0045 finding OBS-1 (native observation round, and again in owed check 2: run 303345e4 ended after 25.6 s); seam=the recorded reader harness with the real service and reader
-test('a run started while the reader shows a saved study is refused before any input and names the return to the current run', async () => {
+// protects=the learner's next question costs a refused run while a recording is open: the start ended with "The run was not started: the reader shows saved history", and the chat had to return the reader and start again (seen natively); fails_when=a browser run is refused, or starts beside the recording and fails at its first capture with "Learner is viewing history; current capture was not displayed."
+test('a browser run started while the reader shows a saved recording brings the reader to the run and starts', async () => {
   // Arrange: the open reader shows a saved study's recording, so it does not follow the current run.
-  const harness = await recordedReaderHarness()
+  const harness = await recordedReaderHarness(true, true)
   const service = harness.service
-  let refused: ReturnType<typeof service.start> | undefined,
-    repeated: ReturnType<typeof service.start> | undefined
+  let started: ReturnType<typeof service.start> | undefined
   try {
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
-    const shown = harness.reader.presentationState(),
-      runtimesBefore = harness.runtimes.length,
-      library = await harness.reader.learningStorage(),
-      savedStudiesBefore = await library.savedStudyCount()
+    const shown = harness.reader.presentationState()
+
     // Act
-    refused = service.start({
+    started = service.start({
       instanceId: service.instanceId,
       profile: PROFILE_ID,
       configuration: harness.configuration,
-      key: 'saved',
+      key: 'next-question',
     })
-    const refusedRecord = service.record(refused)
-    await refusedRecord.preparation
-    await waitUntil(() => refusedRecord.stopped, 'the refused run ended', 1_000)
+    const record = service.record(started)
+    await record.preparation
+
     // Assert
-    assert.equal(shown.state, 'open')
     assert.equal(shown.reader.followingCurrentRun, false)
-    assert.equal(shown.reader.contentRevision, 3)
-    assert.equal(refusedRecord.error?.code, 'PRESENTATION_UNAVAILABLE')
-    assert.equal(
-      refusedRecord.error?.message,
-      "The run was not started: the reader shows saved history and does not follow the current run (reader.followingCurrentRun is false), so none of this run's captures would be displayed. Call codebook_return_current with expectedRevision 3 (reader.contentRevision), then start again with a new key.",
+    assert.equal(record.error, undefined)
+    assert.equal(record.prepared, true)
+    const after = harness.reader.presentationState()
+    assert.equal(after.state, 'open')
+    assert.equal(after.reader.followingCurrentRun, true)
+    assert.equal(after.reader.contentTab, 'live')
+    // The recording's debug session went with it.
+    assert.deepEqual(
+      harness.historicalDebuggers.map(({ available }) => available),
+      [false],
     )
-    // No runtime was created: the application was not started and got no input.
-    assert.equal(refusedRecord.runtime, undefined)
-    assert.equal(harness.runtimes.length, runtimesBefore)
-    // The refused run left nothing behind: no study was saved for it.
-    assert.equal(refusedRecord.historyExcluded, 'refused-at-admission')
-    assert.equal(await library.savedStudyCount(), savedStudiesBefore)
-    assert.equal(savedStudiesBefore, 1)
-    // The step the text names makes the next start possible.
-    const returned = await harness.reader.returnToCurrent({
-      presentationId: shown.presentationId,
-      expectedRevision: shown.reader.contentRevision,
-    })
-    repeated = service.start({
-      instanceId: service.instanceId,
-      profile: PROFILE_ID,
-      configuration: harness.configuration,
-      key: 'returned',
-    })
-    await service.record(repeated).preparation
-    assert.equal(returned.reader.followingCurrentRun, true)
-    assert.equal(service.record(repeated).error, undefined)
-    assert.equal(service.record(repeated).prepared, true)
-    // The status help, which names followingCurrentRun, says the same.
+    // The status help tells the chat the same.
     assert.equal(
       (await service.status()).presentation?.instructions.includes(
-        'Before a new run, if reader.contentTab is not live or reader.followingCurrentRun is false, use codebook_return_current with reader.contentRevision as expectedRevision; verify both live and followingCurrentRun true so captured values and explanations are visible. A run started while an open reader has followingCurrentRun false is not started: it ends before any application input and names this step; start again with a new key after it.',
+        'codebook_start arranges the panes of its run by itself; call nothing before it. A browser run (repository-browser) opens the learner workspace or brings an open one to the run. Every other run shows its source, values and output in the editor itself and closes an open replay, whose position stays saved.',
       ),
       true,
     )
   } finally {
     try {
-      if (repeated) await service.stop(repeated)
+      if (started) await service.stop(started)
     } finally {
       await harness.close()
     }
@@ -3535,6 +3518,8 @@ for (const situation of [
         harness.editor.window.activeTextEditor?.document.uri.path
           .split('/')
           .at(-1)
+      // The reader enters the run at this test's own moment.
+      harness.letStartsLeaveStudy()
       const receipt = harness.service.start({
         instanceId: harness.service.instanceId,
         profile: 'repository-browser',
@@ -3709,6 +3694,8 @@ test('an agent’s Return Current that meets a run the reader has not entered ye
       mode: 'study-workspace',
       action: 'select',
     })
+    // The reader enters the run at this test's own moment.
+    harness.letStartsLeaveStudy()
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',
@@ -3767,6 +3754,8 @@ test('the learner’s Return to current pause from the Study pane that meets a r
       () => harness.reader.presentationState().reader.contentTab === 'overview',
       'the Overview tab the learner chose',
     )
+    // The reader enters the run at this test's own moment.
+    harness.letStartsLeaveStudy()
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',

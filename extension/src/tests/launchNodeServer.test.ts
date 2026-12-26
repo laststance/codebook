@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { copyFile, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { get } from 'node:http'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -20,6 +19,7 @@ import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
 import { signalProcessGroup } from '../utils/signalProcessGroup'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+import { announcedPort } from './utils/startFixtureServer'
 
 /** The test-only HTTP server as compiled beside this test; it never ships. */
 const FIXTURE_SERVER = join(__dirname, 'fixtures/node-server/server.js')
@@ -29,22 +29,27 @@ const startedDetailSchema = z.looseObject({
   inheritedVariables: z.array(z.string()),
 })
 
-/** A loopback port that was free a moment ago, for the fixture server to listen on. */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const address = probe.address()
-  assert.ok(address && typeof address !== 'string')
-  probe.close()
-  await once(probe, 'close')
-  return address.port
+/**
+ * Waits until the released fixture server names the port the system gave it (its settings ask for port 0) and answers with that port.
+ * Why: a port probed free before the launch can be taken by another program until the fixture binds it; that program then answered the test's requests (seen on Linux CI: another process's inspector), or the fixture ended without listening.
+ * @param server - The launched server.
+ * @returns The port only this fixture listens on.
+ * @example const port = await listeningPort(server) // => 53811
+ */
+async function listeningPort(server: {
+  output: () => string
+}): Promise<number> {
+  return waitUntil(
+    () => announcedPort(server.output(), '127.0.0.1'),
+    'fixture readiness',
+    10_000,
+  )
 }
 
 /** Copies the fixture server into a new repository folder with its own settings file, as a repository's server reads its `.env`. */
 async function fixtureRepository(
   t: { after: (cleanup: () => Promise<void>) => void },
-  settings: { port: number; host: string; mode?: string },
+  settings: { mode?: string } = {},
 ): Promise<string> {
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-node-server-')),
@@ -53,7 +58,12 @@ async function fixtureRepository(
   await copyFile(FIXTURE_SERVER, join(workspace, 'server.cjs'))
   await writeFile(
     join(workspace, 'fixture-server.json'),
-    JSON.stringify({ mode: 'listen', ...settings }),
+    JSON.stringify({
+      mode: 'listen',
+      ...settings,
+      host: '127.0.0.1',
+      port: 0,
+    }),
   )
   return workspace
 }
@@ -88,8 +98,7 @@ async function getText(
 test('an owned server announces its loopback inspector, answers after release and closes its group with the port free', async (t) => {
   // protects: the launcher loop (announced port, release, readiness, a GET, close); fails_when: any step fails or the port stays held; no_claim: pwa-node's attach (ladder level 3).
   // Arrange
-  const port = await freePort()
-  const workspace = await fixtureRepository(t, { port, host: '127.0.0.1' })
+  const workspace = await fixtureRepository(t)
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.cjs',
@@ -110,11 +119,7 @@ test('an owned server announces its loopback inspector, answers after release an
     const endpoint = await server.inspectorEndpoint(AbortSignal.timeout(10_000))
     inspector = await Cdp.connect(endpoint, () => undefined)
     await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
-    await waitUntil(
-      async () => ((await accepts(port)) ? true : undefined),
-      'fixture readiness',
-      10_000,
-    )
+    const port = await listeningPort(server)
     const health = await getText(port, '/health')
     const connected = inspector
     const exit = await server.close(async () => connected.close())
@@ -193,8 +198,7 @@ test('an owned server inherits no parent variable outside the allowlist, no prox
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
   })
-  const port = await freePort()
-  const workspace = await fixtureRepository(t, { port, host: '127.0.0.1' })
+  const workspace = await fixtureRepository(t)
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.cjs',
@@ -218,11 +222,7 @@ test('an owned server inherits no parent variable outside the allowlist, no prox
     const endpoint = await server.inspectorEndpoint(AbortSignal.timeout(10_000))
     inspector = await Cdp.connect(endpoint, () => undefined)
     await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
-    await waitUntil(
-      async () => ((await accepts(port)) ? true : undefined),
-      'fixture readiness',
-      10_000,
-    )
+    const port = await listeningPort(server)
     // Act
     const environment = await getText(port, '/environment')
     const connected = inspector
@@ -245,8 +245,7 @@ test('an owned server inherits no parent variable outside the allowlist, no prox
 test('a credential the server prints, even split over two writes, reads [masked] in every output event and the tail', async (t) => {
   // protects: the redaction contract on node-server output (task 8 through the shared capture); fails_when: any part of the token reaches an event or the tail; no_claim: secrets with no known shape.
   // Arrange
-  const port = await freePort()
-  const workspace = await fixtureRepository(t, { port, host: '127.0.0.1' })
+  const workspace = await fixtureRepository(t)
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.cjs',
@@ -269,11 +268,7 @@ test('a credential the server prints, even split over two writes, reads [masked]
     const endpoint = await server.inspectorEndpoint(AbortSignal.timeout(10_000))
     inspector = await Cdp.connect(endpoint, () => undefined)
     await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
-    await waitUntil(
-      async () => ((await accepts(port)) ? true : undefined),
-      'fixture readiness',
-      10_000,
-    )
+    const port = await listeningPort(server)
     // Act
     await getText(port, '/log-credential')
     await waitUntil(
@@ -298,10 +293,7 @@ test('a credential the server prints, even split over two writes, reads [masked]
 test('an owned server that exits before it listens reports its exit code and its last output', async (t) => {
   // protects: SERVER_EXITED's facts (exit code, masked last output); fails_when: the exit or its output is lost; no_claim: the error code (pt2).
   // Arrange
-  const port = await freePort()
   const workspace = await fixtureRepository(t, {
-    port,
-    host: '127.0.0.1',
     mode: 'exit-before-listen',
   })
   const launch = await resolveNodeServerLaunch(workspace, {
@@ -425,8 +417,7 @@ test('a node launch whose code prints its own command line shows the baseline sw
 test('a server whose Node cannot be started fails its inspector wait with the start error', async (t) => {
   // protects: a failed spawn surfaces at once instead of waiting 45 s; fails_when: the wait times out or succeeds; no_claim: none.
   // Arrange
-  const port = await freePort()
-  const workspace = await fixtureRepository(t, { port, host: '127.0.0.1' })
+  const workspace = await fixtureRepository(t)
   const launch = await resolveNodeServerLaunch(workspace, {
     packageRoot: '.',
     entry: 'server.cjs',
@@ -454,10 +445,7 @@ async function launchFixture(
   t: { after: (cleanup: () => Promise<void>) => void },
   mode: string,
 ) {
-  const port = await freePort()
   const workspace = await fixtureRepository(t, {
-    port,
-    host: '127.0.0.1',
     mode,
   })
   const launch = await resolveNodeServerLaunch(workspace, {
@@ -479,41 +467,32 @@ async function launchFixture(
     if (!isProcessGroupGone(server.processGroup!))
       signalProcessGroup(server.processGroup!, 'SIGKILL')
   })
-  return { server, port, journal }
+  return { server, journal }
 }
 
-/** Releases a launched fixture server from its inspector pause and waits until it accepts connections; returns the inspector connection, which the test closes. */
+/** Releases a launched fixture server from its inspector pause and waits until it listens; returns the inspector connection, which the test closes. */
 async function releaseFixture(
   server: Awaited<ReturnType<typeof launchFixture>>['server'],
-  port: number,
 ): Promise<Cdp> {
   const inspector = await Cdp.connect(
     await server.inspectorEndpoint(AbortSignal.timeout(10_000)),
     () => undefined,
   )
   await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
-  await waitUntil(
-    async () => ((await accepts(port)) ? true : undefined),
-    'fixture readiness',
-    10_000,
-  )
+  await listeningPort(server)
   return inspector
 }
 
 // protects=a stop's SIGKILL lands by its kill bound counted from the admission, with the debugger detach and the SIGTERM grace inside it, for a server that ignores SIGTERM and a detach that never returns; fails_when=the kill waits for the detach and then a whole grace after it (about 6 s with the product's bounds); no_claim=the product's 5 s and 10 s values (the bounds are named here so the test stays short)
 test('a stop sends SIGKILL by its kill bound even when the debugger detach never returns and SIGTERM is ignored', async (t) => {
   // Arrange
-  const { server, port } = await launchFixture(t, 'ignore-sigterm')
+  const { server } = await launchFixture(t, 'ignore-sigterm')
   const inspector = await Cdp.connect(
     await server.inspectorEndpoint(AbortSignal.timeout(10_000)),
     () => undefined,
   )
   await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
-  await waitUntil(
-    async () => ((await accepts(port)) ? true : undefined),
-    'fixture readiness',
-    10_000,
-  )
+  await listeningPort(server)
   const admittedAt = performance.now()
   const signals: Array<{ signal: string; atMs: number }> = []
   // Act
@@ -639,8 +618,8 @@ test('node-server.closed records killed true only when the close sent SIGKILL', 
   // Arrange
   const polite = await launchFixture(t, 'listen')
   const stubborn = await launchFixture(t, 'ignore-sigterm')
-  const politeInspector = await releaseFixture(polite.server, polite.port)
-  const stubbornInspector = await releaseFixture(stubborn.server, stubborn.port)
+  const politeInspector = await releaseFixture(polite.server)
+  const stubbornInspector = await releaseFixture(stubborn.server)
   // Act
   await polite.server.close(async () => politeInspector.close(), {
     killByMs: 1_200,
@@ -685,8 +664,8 @@ test('a retried close whose group has ended by the kill bound sends no SIGKILL a
 // protects=a retried close checks the group's identity before SIGTERM and again before the kill bound, early enough that a slow check does not push SIGKILL past the bound (Cycle 0057 item 5; ship structured review: a group id reused after SIGTERM is never killed unchecked); fails_when=the second check starts at the bound so SIGKILL lands after it, or SIGKILL goes without a second check; no_claim=the product's 5 s value (a shorter one is named here)
 test('a retried close with a slow identity check confirms the group again and still sends SIGKILL by its kill bound', async (t) => {
   // Arrange
-  const { server, port } = await launchFixture(t, 'ignore-sigterm')
-  const inspector = await releaseFixture(server, port)
+  const { server } = await launchFixture(t, 'ignore-sigterm')
+  const inspector = await releaseFixture(server)
   const admittedAt = performance.now()
   const sinceAdmissionMs = (): number => performance.now() - admittedAt
   let confirmations = 0
@@ -717,8 +696,8 @@ test('a retried close with a slow identity check confirms the group again and st
 // protects=a probe that cannot tell whether the group has members at the kill bound sends no SIGKILL and fails the close, so the stop fails retryably instead of signalling on a guess; fails_when=the close sends SIGKILL after a probe that threw, or reports success; no_claim=which error the system raised
 test('a close whose group probe throws at the kill bound sends no SIGKILL and rejects', async (t) => {
   // Arrange
-  const { server, port } = await launchFixture(t, 'ignore-sigterm')
-  const inspector = await releaseFixture(server, port)
+  const { server } = await launchFixture(t, 'ignore-sigterm')
+  const inspector = await releaseFixture(server)
   const admittedAt = performance.now()
   const sinceAdmissionMs = (): number => performance.now() - admittedAt
   const signals: string[] = []

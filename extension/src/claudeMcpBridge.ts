@@ -56,6 +56,17 @@ export const CLAUDE_BRIDGE_WORDS: BridgeWords = {
   connectFailed: CLAUDE_CONNECT_FAILED_SENTENCE,
 }
 
+/** What the learner reads in a Claude Code session of a terminal: no VS Code window owns it, so the lines above would send the learner to a window and a setup that are fine. */
+export const CLAUDE_TERMINAL_SESSION_SENTENCE =
+  'Codebook works with the Claude Code extension of VS Code, and this Claude Code session runs in a terminal. Open the project in VS Code and ask in a session of the extension there.'
+
+/** The lines of a `claude` session in a terminal, where the entry in the user scope starts the bridge too. */
+export const CLAUDE_TERMINAL_BRIDGE_WORDS: BridgeWords = {
+  windowUnknown: CLAUDE_TERMINAL_SESSION_SENTENCE,
+  notRunning: () => CLAUDE_TERMINAL_SESSION_SENTENCE,
+  connectFailed: CLAUDE_CONNECT_FAILED_SENTENCE,
+}
+
 /** Antigravity's lines: each says what failed, that nothing ran, and the next step. The Agent panel shows none of the three refusals (Issue 412 experiment E1 found no line in the panel or in the logs for a server that exits at once), and where a serving bridge's stderr goes is not verified, so they are written for a terminal run of the entry; every line that names the window's folder uses its last segment alone, so no home folder's path lands in a log that keeps one. */
 export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
   windowUnknown:

@@ -29,6 +29,7 @@ import {
   type LlmWikiViewFacts,
   type LlmWikiViewModel,
 } from './readLlmWikiViewState'
+import { treeItemOfRow } from './treeItemOfRow'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 import type { WikiWelcomeHost } from './wikiWelcomeHostOf'
 
@@ -195,32 +196,7 @@ export function createLlmWikiView(options: LlmWikiViewOptions): LlmWikiView {
         }
         return model.rows.map((row) => row.id)
       },
-      getTreeItem: (rowId) => {
-        const row = model.rows.find((candidate) => candidate.id === rowId)
-        const item = new editor.TreeItem(
-          row?.label ?? rowId,
-          editor.TreeItemCollapsibleState.None,
-        )
-        if (!row) return item
-        item.id = row.id
-        item.description = row.description
-        item.tooltip = row.tooltip
-        // A string tooltip would be read as the accessible name, so the name is set apart: the label, then the description.
-        item.accessibilityInformation = {
-          label: row.description
-            ? `${row.label}, ${row.description}`
-            : row.label,
-        }
-        item.iconPath = new editor.ThemeIcon(row.icon)
-        item.contextValue = row.actions.map((key) => `[${key}]`).join('')
-        if (row.command)
-          item.command = {
-            command: row.command.command,
-            title: row.label,
-            arguments: row.command.arguments,
-          }
-        return item
-      },
+      getTreeItem: (rowId) => treeItemOfRow(editor, rowId, model.rows),
     },
   })
 

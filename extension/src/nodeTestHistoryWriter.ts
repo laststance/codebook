@@ -14,12 +14,13 @@ import {
   type NodeTestHistorySeal,
 } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
+import { NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION } from './nodeTestNativeConstants'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { cutHistoryReason } from './utils/cutHistoryReason'
+import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNodeTestAdapter'
 import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 import type { NodeLearningNeeds } from './utils/listMissingNodeExplanations'
-import { headerVersionAllowsUnattributedStops } from './utils/nodeTestHistoryHeaderVersion'
 import {
   nodeTestResultKind,
   type NodeTestResultFacts,
@@ -49,6 +50,20 @@ class NodeTestWriterRules implements HistoryWriterRules<NodeTestHistoryTypes> {
 
   parseEntry(value: unknown): NodeTestHistoryEntry {
     return nodeTestHistoryEntrySchema.parse(value)
+  }
+
+  /** Raises the header to {@link NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION} for the first stop that holds a field older builds do not know: an older Codebook then skips the history instead of failing on it, and a history without such a stop keeps its header. */
+  headerFor(
+    entry: NodeTestHistoryEntry,
+    header: NodeTestHistoryHeader,
+  ): NodeTestHistoryHeader | undefined {
+    const holdsAddedFact =
+      entry.type === 'stop' &&
+      (entry.attribution !== undefined || entry.ownTimeout !== undefined)
+    return holdsAddedFact &&
+      header.version !== NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION
+      ? { ...header, version: NODE_TEST_HISTORY_ADDED_FACTS_HEADER_VERSION }
+      : undefined
   }
 
   check(entry: NodeTestHistoryEntry): void {
@@ -177,6 +192,11 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
       ...(stop.unattributed === undefined
         ? {}
         : { unattributed: { reason: cutHistoryReason(stop.unattributed) } }),
+      // Written only for a stop that holds them, for the same reason; they raise the header ({@link NodeTestWriterRules.headerFor}).
+      ...(stop.attribution === undefined
+        ? {}
+        : { attribution: stop.attribution }),
+      ...(stop.ownTimeout === undefined ? {} : { ownTimeout: stop.ownTimeout }),
     })
   }
 
@@ -217,8 +237,8 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
    * @example await writer.appendStopsUnattributed("Bun had entered 2 tests of test/slug.test.ts when declared stop 2 paused (…); Codebook requires exactly the cited test.", 812)
    */
   appendStopsUnattributed(reason: string, elapsedMs: number): Promise<void> {
-    // A Vitest journal keeps the entries an older Codebook reads; Bun (header 3) and node-native (header 4) journals support unattributed stop marks.
-    if (!headerVersionAllowsUnattributedStops(this.header.version))
+    // A Vitest journal keeps the entries an older Codebook reads; Bun and node-native journals support unattributed stop marks.
+    if (!isReportAttributedNodeTestAdapter(this.header.configuration.adapter))
       return Promise.reject(
         new Error(
           'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
@@ -235,11 +255,11 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
    * Marks, for the seal, that no stop of this run is the cited test's observation: the run's test report could not confirm that exactly the cited test ran (two tests matched its title pattern, another test or file ran, a hook failed, a describe threw, or no readable report came), so the seal attributes the stops to no test and names the report's sentence (F3).
    * Called by {@link StudyService.sealNodeHistory} right before the seal of a Bun or Node-native test run whose report refused the cited test; a history with no stop has nothing to attribute, so its seal carries no mark.
    * @param reason - The report's sentence, already sanitized; it is cut to a seal reason's bound.
-   * @throws When the history is neither a Bun test history (header 3) nor a Node-native test history (header 4): an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
+   * @throws When the history is neither a Bun test history (header 3) nor a Node-native test history (header 4 or 5): an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
    * @example writer.markStopsUnattributed('The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.')
    */
   markStopsUnattributed(reason: string): void {
-    if (!headerVersionAllowsUnattributedStops(this.header.version))
+    if (!isReportAttributedNodeTestAdapter(this.header.configuration.adapter))
       throw new Error(
         'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
       )

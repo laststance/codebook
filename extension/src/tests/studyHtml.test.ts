@@ -126,7 +126,7 @@ test('the Study pane carries, for a window without a Trash, notes and reasons th
   )
   assert.equal(
     readerHtml.includes(
-      '"nodeReplayRecordingRefusals":{"node-test":{"withTrash":"Stop the run before deleting its test replay.","withoutTrash":"Stop the run before removing its test replay\'s files by hand."},"node-server":{"withTrash":"Stop the run before deleting its server replay.","withoutTrash":"Stop the run before removing its server replay\'s files by hand."},"chrome-extension":{"withTrash":"Stop the run before deleting its Extension replay.","withoutTrash":"Stop the run before removing its Extension replay\'s files by hand."},"node-script":{"withTrash":"Stop the run before deleting its script replay.","withoutTrash":"Stop the run before removing its script replay\'s files by hand."},"rust-test":{"withTrash":"Stop the run before deleting its Rust test replay.","withoutTrash":"Stop the run before removing its Rust test replay\'s files by hand."},"rust-bin":{"withTrash":"Stop the run before deleting its Rust binary replay.","withoutTrash":"Stop the run before removing its Rust binary replay\'s files by hand."},"swift-test":{"withTrash":"Stop the run before deleting its Swift test replay.","withoutTrash":"Stop the run before removing its Swift test replay\'s files by hand."}}',
+      '"nodeReplayRecordingRefusals":{"node-test":{"withTrash":"Stop the run before deleting its test replay.","withoutTrash":"Stop the run before removing its test replay\'s files by hand."},"node-server":{"withTrash":"Stop the run before deleting its server replay.","withoutTrash":"Stop the run before removing its server replay\'s files by hand."},"chrome-extension":{"withTrash":"Stop the run before deleting its Extension replay.","withoutTrash":"Stop the run before removing its Extension replay\'s files by hand."},"node-script":{"withTrash":"Stop the run before deleting its script replay.","withoutTrash":"Stop the run before removing its script replay\'s files by hand."},"rust-test":{"withTrash":"Stop the run before deleting its Rust test replay.","withoutTrash":"Stop the run before removing its Rust test replay\'s files by hand."},"rust-bin":{"withTrash":"Stop the run before deleting its Rust binary replay.","withoutTrash":"Stop the run before removing its Rust binary replay\'s files by hand."},"swift-test":{"withTrash":"Stop the run before deleting its Swift test replay.","withoutTrash":"Stop the run before removing its Swift test replay\'s files by hand."},"bash-script":{"withTrash":"Stop the run before deleting its Bash script replay.","withoutTrash":"Stop the run before removing its Bash script replay\'s files by hand."}}',
     ),
     true,
   )
@@ -153,6 +153,20 @@ test('Saved studies offers Repair saved study as the filled button and folds the
   assert.equal(
     readerHtml.includes(
       '<details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details>',
+    ),
+    true,
+  )
+})
+
+// Value: protects=a learner whose deleted replay is still on disk finding its folder and what to do with it behind one line of Saved studies; fails_when=the disclosure is shown without a folder, loses its note or its Retry, or offers a deletion Codebook does not make; why_new=folders an editor exit left in removed-histories.v1 were named nowhere; seam=none
+test('Saved studies holds a hidden disclosure for the folders of deleted replays still on disk, with what to do and Retry storage / refresh', () => {
+  // Act
+  const readerHtml = studyHtml('context')
+
+  // Assert
+  assert.equal(
+    readerHtml.includes(
+      '<details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">These replays left Saved studies and take no place there, but their folders are still on disk. Codebook does not delete them: remove a folder by hand, then press Retry storage / refresh.</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>',
     ),
     true,
   )

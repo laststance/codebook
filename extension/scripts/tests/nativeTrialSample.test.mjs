@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
@@ -17,6 +17,7 @@ const guestVmStat =
 
 /** Answers only the recorder's four read-only commands with fixtures. @example const { run } = fixtureRunner({ state: 'ready' }) */
 function fixtureRunner({
+  space = 'local:codebook-qa',
   state = 'Ready',
   precheck = {
     code: 3,
@@ -62,13 +63,13 @@ function fixtureRunner({
       if (program === '/usr/bin/vm_stat' && args.length === 0) return pages
       if (
         program === 'cua' &&
-        args.join(' ') === 'sandbox info local:codebook-qa --json'
+        args.join(' ') === `sandbox info ${space} --json`
       )
         return info
       if (
         program === 'cua' &&
         args.length === 4 &&
-        args.slice(0, 3).join(' ') === 'sb exec local:codebook-qa'
+        args.slice(0, 3).join(' ') === `sb exec ${space}`
       )
         return exec
       throw new Error('Unexpected sample command')
@@ -704,4 +705,69 @@ test('a late guest reply preserves the received start marker without reporting a
     assert.equal(guest.swapoutsObservedAt, null)
     assert.equal(guest.measurementsObservedAt, null)
   }
+})
+
+test('a trial in the second QA Space reads that Space from watch to finish and ends healthy', async (t) => {
+  // Value: protects=trials in local:codebook-qa-2, which AGENTS.md's Native QA runs beside the first QA Space; fails_when=the recorder reads local:codebook-qa whatever the trial names, so a healthy trial ends unknown while the first Space is stopped, or records the other Space's memory; no_claim=the real cua command and a real guest.
+  // Arrange: only the second Space answers; a read of the first one is an unexpected command.
+  const root = await mkdtemp(join(tmpdir(), 'codebook-second-space-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const id = 'second-space'
+  const clock = () => Date.parse(at)
+  const second = fixtureRunner({ space: 'local:codebook-qa-2' })
+  const sample = (options) =>
+    readNativeTrialSample({ ...options, run: second.run, now })
+  const trial = {
+    id,
+    cycle: 197,
+    profile: 'vm-only',
+    space: 'local:codebook-qa-2',
+  }
+
+  // Act
+  const result = await watchTrial(root, trial, {
+    now: clock,
+    sample,
+    sleep: () => controlTrial(root, id, 'finish', 'healthy', sample, clock),
+  })
+
+  // Assert
+  assert.equal(result.outcome, 'healthy')
+  assert.deepEqual(
+    [
+      ...new Set(
+        second.calls
+          .filter(([program]) => program === 'cua')
+          .map(([, args]) => args[2]),
+      ),
+    ],
+    ['local:codebook-qa-2'],
+  )
+  await assert.rejects(
+    watchTrial(
+      root,
+      { ...trial, space: 'local:codebook-qa' },
+      { now: clock, sample },
+    ),
+    /Trial ID already records another space/,
+  )
+})
+
+test('a trial that names no QA Space is refused before anything is recorded', async (t) => {
+  // Value: protects=every other Space on the Mac from the recorder's guest command; fails_when=any text after --space reaches the cua command line; no_claim=whether the named QA Space exists (its inventory read says unknown).
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'codebook-other-space-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+
+  // Act
+  const watch = watchTrial(root, {
+    id: 'other-space',
+    cycle: 197,
+    profile: 'vm-only',
+    space: 'local:someone-else',
+  })
+
+  // Assert
+  await assert.rejects(watch, /Invalid space\. Use local:codebook-qa/)
+  assert.deepEqual(await readdir(root), [])
 })

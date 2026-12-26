@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 import { STUDY_RESTORE_CONTROL_LABEL } from '../constants'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
@@ -104,6 +105,8 @@ export interface StudyViewMessage {
     >
   }
   liveState?: string
+  /** Set while this window's run has no page (a test, a script, a server, a program, an extension): no pause of it can be inspected or continued here, and Stop acts only while it goes on. */
+  liveRunHasNoPage?: true
   deadlineAt?: string
   busy: boolean
   saving: boolean
@@ -138,6 +141,8 @@ export interface StudyViewMessage {
   removalWithoutTrash?: true
   /** The files and folders the host listed for removal by hand in a window without a Trash, by study: every list a pane asked for, so each pane shows the one of the entry it has chosen. */
   studyFiles?: Record<string, string[]>
+  /** The folders of deleted non-browser replays that are still on disk: the Trash refused them, or the editor ended before it answered. Absent while there is none. */
+  removedReplayFolders?: string[]
   /** Why the current run never started; shown first in the error region and no reason to offer Retry storage. */
   runRefusal?: string
   /** The saved study of this window's run that has not stopped, which cannot be deleted. */
@@ -155,16 +160,19 @@ export interface StudyViewMessage {
   nodeRustBinHistoryCatalog?: RustBinHistorySummary[]
   /** The saved Swift test replays, beside {@link nodeHistoryCatalog}. */
   nodeSwiftTestHistoryCatalog?: SwiftTestHistorySummary[]
+  /** The saved Bash script replays, beside {@link nodeHistoryCatalog}. */
+  nodeBashScriptHistoryCatalog?: BashScriptHistorySummary[]
   /** The saved Extension replays, beside {@link nodeHistoryCatalog}. */
   nodeExtensionHistoryCatalog?: ExtensionHistorySummary[]
   nodeHistory?: NodeTestHistoryIndex
-  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test or Extension replay is shown; absent for a test replay. */
+  /** `node-server`, `node-script`, `rust-test`, `rust-bin`, `swift-test`, `bash-script` or `chrome-extension` while a server, script, Rust test, Rust binary, Swift test, Bash script or Extension replay is shown; absent for a test replay. */
   nodeReplayProfile?:
     | 'node-server'
     | 'node-script'
     | 'rust-test'
     | 'rust-bin'
     | 'swift-test'
+    | 'bash-script'
     | 'chrome-extension'
   /** The words of each event of the page `nodeHistory` holds, for a server or a script replay: its heading and body, by journal sequence. */
   nodeServerEvents?: { sequence: number; heading: string; body: string }[]
@@ -265,7 +273,7 @@ export function studyHtml(kind: 'context' | 'moments'): string {
   const learningSummaryButton = `<button id="show-learning-summary" type="button" data-action="focus-context" title="${STUDY_UI_OPTIONS.showLearningSummary}" aria-label="${STUDY_UI_OPTIONS.showLearningSummary}">${STUDY_UI_OPTIONS.learningSummaryButton}</button>`
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><style nonce="${nonce}">${STUDY_STYLES}</style></head><body class="${markupOnlyIn(kind, 'moments', 'moments-only')}">
 <p id="bootstrap-status" class="status" role="status" aria-live="polite">Loading study…</p><main id="study-content" hidden inert>
-<header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">Keyboard shortcuts <kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
+<header class="learning-header"><p id="reader-kind" class="muted">Codebook study</p><h1 id="title" tabindex="-1" data-focus-fallback>Codebook study</h1><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><span class="shortcut-help-label">Keyboard shortcuts </span><kbd>?</kbd></button></header><p id="study-library-line" class="muted"></p>
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
 <button data-action="return-wiki" hidden>← Return to Wiki</button><button data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
 <p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
@@ -280,9 +288,9 @@ export function studyHtml(kind: 'context' | 'moments'): string {
 <details id="study-controls"><summary>Study controls</summary><div id="next-scenario"><div class="row"><button class="primary" data-action="connect">Connect your editor agent</button><button data-action="click">Perform configured action once</button></div><p class="muted" id="profile-description">Ask your editor agent to explain a code path in the open repository.</p></div></details>
 <section><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
 <p id="recording-save-state" class="status" role="status" aria-live="polite"></p><details id="evidence-details" hidden><summary id="evidence-summary">Evidence status</summary><p id="study-state" class="status" hidden></p></details>
-<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><p id="node-history-library" class="muted"></p><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-status" class="status" role="status"></p><div class="clamped-text"><p id="node-history-capture-reason" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-history-capture-reason" aria-controls="node-history-capture-reason" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-history-material" hidden><div class="clamped-text"><p id="node-learning-question" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-question" aria-controls="node-learning-question" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div class="clamped-text"><p id="node-learning-summary" class="clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-summary" aria-controls="node-learning-summary" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div><details id="node-learning-steps-details"><summary id="node-learning-steps-summary">${STUDY_UI_OPTIONS.testReplay.stepDetails}</summary><div id="node-learning-steps"></div></details></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" tabindex="-1" data-focus-fallback hidden></h3><p id="node-history-position" class="status"></p><p id="node-history-explanation"></p></div><div id="node-step" hidden><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
+<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><p id="node-history-library" class="muted"></p><section id="node-history-learning" hidden><h3 id="node-learning-title"></h3></section><p id="node-history-status" class="status" role="status"></p><div class="clamped-text"><p id="node-history-capture-reason" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-history-capture-reason" aria-controls="node-history-capture-reason" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden><div class="clamped-text"><p id="node-learning-question" class="muted clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-question" aria-controls="node-learning-question" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div class="clamped-text"><p id="node-learning-summary" class="clamp"></p><button type="button" class="link show-more" data-show-more="node-learning-summary" aria-controls="node-learning-summary" aria-expanded="false" hidden>${STUDY_UI_OPTIONS.testReplay.showMore}</button></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div><details id="node-learning-steps-details"><summary id="node-learning-steps-summary">${STUDY_UI_OPTIONS.testReplay.stepDetails}</summary><div id="node-learning-steps"></div></details></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" tabindex="-1" data-focus-fallback hidden></h3><p id="node-history-position" class="status"></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation"></p></div><div id="node-step" hidden><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
-<section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details></section>
+<section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
 <section id="recording-transport">${markupOnlyIn(kind, 'context', valuesHint)}<div class="playback-row"><button type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?">?</button><button data-playback="start" title="Replay from start" aria-label="Replay from start">↤</button><button id="previous-moment" data-playback="previous" title="Previous recorded stop" aria-label="Previous recorded stop">◀|</button><button class="primary" id="playback-toggle" data-playback="play">Play</button><button id="next-moment" data-playback="next" title="Next recorded stop" aria-label="Next recorded stop">|▶</button><label for="playhead" class="visually-hidden">Recorded position</label><div class="timeline-track"><div id="operation-row" class="operation-row" role="group" aria-label="${STUDY_UI_OPTIONS.operations.groupName}" hidden></div><input id="playhead" type="range" min="0" max="0" step="1" value="0"><div id="history-coverage" role="img" aria-label="${STUDY_UI_OPTIONS.coverage.unknownName}" hidden></div><span id="history-coverage-label" class="muted">History coverage unknown</span></div><span id="playback-position"></span><span id="playback-events" class="playback-events" role="group" aria-label="${STUDY_UI_OPTIONS.testReplay.eventsGroup}" hidden><button id="previous-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.previousEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.previousEvent}</button><button id="next-event" type="button" title="${STUDY_UI_OPTIONS.testReplay.nextEvent}" disabled>${STUDY_UI_OPTIONS.testReplay.nextEvent}</button><button id="previous-operation" type="button" title="${STUDY_UI_OPTIONS.operations.previous}" hidden disabled>${STUDY_UI_OPTIONS.operations.previous}</button><button id="next-operation" type="button" title="${STUDY_UI_OPTIONS.operations.next}" hidden disabled>${STUDY_UI_OPTIONS.operations.next}</button></span></div><p id="operation-caption" class="muted" hidden></p><div id="first-execution-note" class="first-execution-note" hidden><span id="first-execution-text">${STUDY_UI_OPTIONS.pauses.firstExecutionNote}</span> <details id="first-execution-details"><summary>${STUDY_UI_OPTIONS.pauses.firstExecutionDetailsSummary}</summary><p>${STUDY_UI_OPTIONS.pauses.firstExecutionDetails}</p></details></div><span id="pause-announcement" class="visually-hidden" role="status" aria-live="polite"></span><span id="operation-status" class="visually-hidden" role="status" aria-live="polite"></span><div class="playback-status-row"><span id="recording-status" role="status" aria-live="polite"></span><span id="application-covered-remedy" class="${markupOnlyIn(kind, 'context', 'visually-hidden')}${markupOnlyIn(kind, 'moments', 'muted')}" role="status" aria-live="polite"></span><details id="playback-options"><summary>Playback details</summary><button data-action="reload-recording">Reload saved recording</button><p>Recorded history only. Playback does not run application code or mark understanding.</p><details id="playback-diagnostics" hidden><summary>Recording error details</summary><p id="playback-diagnostic" class="error"></p></details></details>${markupOnlyIn(kind, 'moments', learningSummaryButton)}</div><p id="playback-pending" class="muted"></p><p id="playback-reason" class="error"></p>${markupOnlyIn(kind, 'moments', valuesHint)}</section>
 </main>
 <script nonce="${nonce}">(${installShortcutHelp.toString()})(${JSON.stringify(STUDY_SHORTCUTS)}, '#study-content');(${studyClient.toString()})(${JSON.stringify(STUDY_UI_OPTIONS)}, ${kind === 'context' ? installWebviewFocus.toString() : 'undefined'}, ${savedStudyLabel.toString()}, ${savedLaterNote.toString()}, ${installPaneFocusMemory.toString()}, ${selectedLearningStep.toString()}, ${presentedInHistoryGap.toString()}, ${oneLineText.toString()})</script></body></html>`
@@ -1261,6 +1269,49 @@ function studyClient(
   readerOptions.querySelector('summary')?.addEventListener('click', () => {
     readerOptionsOpenedByLearner = !readerOptions.hasAttribute('open')
   })
+  let paneControlsStandBelow = false
+  /**
+   * Puts the pane controls where a replay's summary leaves them, folded below the explanation, and back on top of the Study pane; called for every Study message, and moves nothing while the page stays the same kind.
+   * Why: region 2 of the approved image starts with the title, the sentence and the diagram; the controls stood open above them at the first replay after a window reload (seen natively).
+   * They are moved in the page, not by the stylesheet, so the keyboard reaches them where they are seen.
+   * @param isReplay - Whether the page is a replay's Learning summary.
+   * @example placePaneControls(true)
+   */
+  const placePaneControls = (isReplay: boolean): void => {
+    if (isReplay === paneControlsStandBelow) return
+    paneControlsStandBelow = isReplay
+    element(isReplay ? 'node-history' : 'study-library-line').after(
+      readerOptions,
+    )
+    if (!isReplay) return
+    readerOptions.removeAttribute('open')
+    readerOptionsOpenedByLearner = false
+  }
+  /**
+   * Opens or folds the pane controls for the page that comes; called for every Study message, and changes nothing while the tab stays the same.
+   * On the Recording tab and on a narrow Live reader the captured evidence is the first visible content; the controls stay one click away, and open where the learner opened them.
+   * @param contentTab - The tab the message shows.
+   * @param isReplay - Whether the page is a replay's Learning summary, which keeps them folded ({@link placePaneControls}).
+   * @example foldPaneControlsForTab('overview', false) // open again after a visit to Live
+   */
+  const foldPaneControlsForTab = (
+    contentTab: StudyViewMessage['contentTab'],
+    isReplay: boolean,
+  ): void => {
+    placePaneControls(isReplay)
+    if (contentTab === selectedContentTab) return
+    const showsEvidenceFirst =
+      contentTab === 'recording' ||
+      (contentTab === 'live' &&
+        window.innerWidth <= options.compactReaderMaxWidthPx)
+    if (showsEvidenceFirst && !readerOptionsOpenedByLearner)
+      readerOptions.removeAttribute('open')
+    const leavesLive =
+      contentTab === 'overview' && selectedContentTab === 'live'
+    if (leavesLive && !isReplay) readerOptions.setAttribute('open', '')
+    selectedContentTab = contentTab
+    readerOptionsOpenedByLearner = false
+  }
   /** The fixed words the replay surfaces print now: the test catalog, or the server catalog while the message names a server replay; set at the start of each Study message ({@link useReplayWords}). */
   let replayWords: Readonly<Record<keyof typeof options.testReplay, string>> =
     options.testReplay
@@ -2041,6 +2092,7 @@ function studyClient(
       case 'rust-test':
       case 'rust-bin':
       case 'swift-test':
+      case 'bash-script':
         return value
       default:
         return undefined
@@ -2312,6 +2364,7 @@ function studyClient(
       'rust-test': message.nodeRustTestHistoryCatalog,
       'rust-bin': message.nodeRustBinHistoryCatalog,
       'swift-test': message.nodeSwiftTestHistoryCatalog,
+      'bash-script': message.nodeBashScriptHistoryCatalog,
     }
     return (
       Boolean(
@@ -2652,6 +2705,15 @@ function studyClient(
       offersRetry: refusal !== undefined,
     }
   }
+  /** Fills a list with one item per path, so the learner can select each; called for the files of "Remove by hand" and for the folders of deleted replays. @example listPaths('study-files-list', ['/storage/learning/<id>']) */
+  const listPaths = (id: string, paths: string[]): void =>
+    replace(id, paths, () =>
+      paths.map((path) => {
+        const item = document.createElement('li')
+        item.textContent = path
+        return item
+      }),
+    )
   /**
    * Writes what the "Remove by hand" disclosure holds: the sentence of its state, the listed paths, Copy paths beside paths only and Retry storage / refresh once the host answered. Called by {@link showStudyFilesAnswer} for an open disclosure and by {@link emptyStudyFiles} for a closed one.
    * @param view - What the disclosure holds.
@@ -2660,13 +2722,7 @@ function studyClient(
   const fillStudyFiles = (view: StudyFilesView): void => {
     text('study-files-note', view.note)
     element('study-files-note').classList.toggle('error', view.isRefusal)
-    replace('study-files-list', view.files, () =>
-      view.files.map((path) => {
-        const item = document.createElement('li')
-        item.textContent = path
-        return item
-      }),
-    )
+    listPaths('study-files-list', view.files)
     element('study-files-list').hidden = !view.files.length
     element('copy-study-files').hidden = !view.files.length
     const actions = element('copy-study-files').parentElement
@@ -2805,6 +2861,25 @@ function studyClient(
     keepFocusInSavedStudies(focusedBefore)
   }
   /**
+   * Shows the folders of deleted replays that are still on disk behind a closed disclosure whose summary counts them, and hides it once there is none; called by {@link renderStudyRemoval} on every render of the Saved studies section. The learner removes a folder by hand; the pane offers no deletion.
+   * @param message - The current Study message.
+   * @example showRemovedReplays(message) // the summary reads "Deleted replays still on disk (1)"
+   */
+  const showRemovedReplays = (message: StudyViewMessage): void => {
+    const folders = message.removedReplayFolders ?? [],
+      disclosure = element('removed-replays'),
+      focused = keyboardControl()
+    text(
+      'removed-replays-summary',
+      `${options.removedReplays.summary} (${folders.length})`,
+    )
+    listPaths('removed-replays-list', folders)
+    disclosure.hidden = !folders.length
+    // The last folder left while Retry storage / refresh in here held the focus.
+    if (focused && disclosure.contains(focused))
+      keepFocusInSavedStudies(focused)
+  }
+  /**
    * Says whether the keyboard still rests where the learner left it when asking: on the delete button, also while the pane is away because the editor's confirming dialog has the focus, or nowhere in a pane that has the focus. Read by {@link focusAfterRemoval}.
    * @example focusRestsOnDeleteButton() // => false once the learner put the focus on another control
    */
@@ -2847,7 +2922,7 @@ function studyClient(
     focusAfterRemoval(isOwn && removal?.status === 'moved')
   }
   /**
-   * Renders the Saved studies section's delete control: the note for an entry that cannot be opened with its repair button, whether the delete button can be used and why not, the last removal's outcome, the "Remove by hand" disclosure a window without a Trash offers in place of the delete button, and the focus after this pane's own request was answered.
+   * Renders the Saved studies section's delete control: the note for an entry that cannot be opened with its repair button, whether the delete button can be used and why not, the last removal's outcome, the "Remove by hand" disclosure a window without a Trash offers in place of the delete button, the folders of deleted replays still on disk, and the focus after this pane's own request was answered.
    * Called by {@link showChosenEntry} on every Study message and on the host's reply to an open request, by {@link askHostToOpen} when the learner chooses an entry the host opens, and by {@link chooseUnopenable} when the learner chooses an entry that cannot be opened.
    * @param message - The current Study message.
    * @example renderStudyRemoval(message)
@@ -2862,6 +2937,7 @@ function studyClient(
     showRemovalControl(message, reason, inProgress)
     showRemovalStatus(message, shownRemoval)
     showStudyFiles(message, chosen, reason)
+    showRemovedReplays(message)
     answerRemovalRequest(message.studyRemoval, inProgress)
   }
   /**
@@ -3526,6 +3602,7 @@ function studyClient(
       [message.nodeRustTestHistoryCatalog, 'rust-test'],
       [message.nodeRustBinHistoryCatalog, 'rust-bin'],
       [message.nodeSwiftTestHistoryCatalog, 'swift-test'],
+      [message.nodeBashScriptHistoryCatalog, 'bash-script'],
       [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
     ] as const
   /**
@@ -3546,6 +3623,7 @@ function studyClient(
       'rust-test': options.rustTestReplay,
       'rust-bin': options.rustBinReplay,
       'swift-test': options.swiftTestReplay,
+      'bash-script': options.bashScriptReplay,
       'node-server': options.serverReplay,
     }
     return profile ? byProfile[profile] : options.testReplay
@@ -3624,6 +3702,8 @@ function studyClient(
     'rust-bin': (m, id) => titleFromCatalog(m.nodeRustBinHistoryCatalog, id),
     'swift-test': (m, id) =>
       titleFromCatalog(m.nodeSwiftTestHistoryCatalog, id),
+    'bash-script': (m, id) =>
+      titleFromCatalog(m.nodeBashScriptHistoryCatalog, id),
     'chrome-extension': (m, id) => {
       const e = m.nodeExtensionHistoryCatalog?.find((c) => c.studyId === id)
       return e
@@ -3785,6 +3865,8 @@ function studyClient(
   const testReplayFieldLines = [
     ['node-history-library', 'libraryLine'],
     ['node-history-capture-reason', 'captureReason'],
+    ['node-history-timeout-note', 'timeoutNote'],
+    ['node-history-attribution', 'attribution'],
     ['node-history-explanation', 'explanation'],
     ['node-history-not-recorded', 'notRecorded'],
     ['node-history-unverified', 'unverified'],
@@ -4014,6 +4096,7 @@ function studyClient(
       'rust-test': options.rustTestReplayTimelineTitle,
       'rust-bin': options.rustBinReplayTimelineTitle,
       'swift-test': options.swiftTestReplayTimelineTitle,
+      'bash-script': options.bashScriptReplayTimelineTitle,
       'chrome-extension': options.extensionReplayTimelineTitle,
     }
     playheadInput.title = profile
@@ -4129,6 +4212,18 @@ function studyClient(
     )
   }
   /**
+   * Says whether the page's heading reads the learning title already, as it does for a replay that is no test with a name of its own; read by {@link renderTestReplayLearning}, which then shows the title once.
+   * @param message - The current Study message.
+   * @param title - The learning title.
+   * @returns `true` in the summary of a replay the catalog names by that title.
+   * @example isHeadingLearningTitle(message, 'Seeding the store') // => true for the script replay 'Seeding the store'
+   */
+  const isHeadingLearningTitle = (
+    message: StudyViewMessage,
+    title: string,
+  ): boolean =>
+    replayFamilyOf(message) === 'test' && testReplayTitle(message) === title
+  /**
    * Draws the test replay's learning material with the one renderer the browser replay uses (Design 5): the diagram, the numbered steps under Step details, the selected step marked `aria-current` and the selected event's other steps marked `Same recorded moment` (DS21); without material, the line that none was saved. Called by {@link renderTestReplay}.
    * @param message - The current Study message.
    * @param section - The section's worded view.
@@ -4158,6 +4253,10 @@ function studyClient(
       return
     }
     text('node-learning-title', learning.content.title)
+    element('node-learning-title').hidden = isHeadingLearningTitle(
+      message,
+      learning.content.title,
+    )
     // The title is clamped to two lines (DS19); its tooltip keeps the whole sentence.
     element('node-learning-title').title = learning.content.title
     text('node-learning-question', `Question: ${learning.content.question}`)
@@ -4715,7 +4814,7 @@ function studyClient(
     )
   }
   /**
-   * Builds one row of the test replay's event list: `Output · <channel> · <t> s` with its text, `Stop <n> · <path>:<line>:<column> · <t> s` with its frame and captured facts, or `Result · <verdict> · <t> s` with the output tail, then its controls; called by {@link renderTestReplayEvents}.
+   * Builds one row of the test replay's event list: `Output · <channel> · <t> s` with its text, `Stop <n> · <path>:<line>:<column> · <t> s` with its frame, that it counts by its timing where it does, and captured facts, or `Result · <verdict> · <t> s` with the output tail, then its controls; called by {@link renderTestReplayEvents}.
    * @param entry - The event.
    * @param message - The current Study message.
    * @param section - The section's worded view, which holds the verdict.
@@ -4830,6 +4929,8 @@ function studyClient(
         heading: `${words.eventStop} ${entry.index + 1} · ${entry.source.path}:${entry.source.line}:${entry.source.column} · ${time}`,
         body: [
           entry.frame.name,
+          // A stop that counts by its timing says so in its row too.
+          ...(entry.attribution ? [options.timingStop] : []),
           ...entry.facts.map((fact) => `${fact.path}: ${fact.display}`),
         ].join('\n'),
       }
@@ -4901,15 +5002,39 @@ function studyClient(
     return inspect
   }
   /**
-   * Says whether this pane shows the live strip for a Study message; read by {@link liveStripStatus}.
+   * Says whether this window's run is over, so no pause of it can be returned to or continued and no time limit still counts; read by {@link showsLiveStrip} and before the deadline's line is written.
    * @param message - The current Study message.
-   * @returns `true` while a run of this window has not stopped, except in the bottom panel during a replay ({@link isReplayInBottomPanel}).
-   * @example showsLiveStrip(message) // => false once the run stopped
+   * @returns `true` once the run completed, ended, failed or stopped, and without a run.
+   * @example isLiveRunOver({ ...message, liveState: 'ended' }) // => true
+   */
+  const isLiveRunOver = (message: StudyViewMessage): boolean =>
+    !message.liveState || options.overRunStates.includes(message.liveState)
+  /**
+   * Says whether this pane shows the live strip for a Study message; read by {@link liveStripStatus}.
+   * A replay's summary starts with the replay (region 2 of the approved image), so it shows the strip only beside a run that still goes on. Outside a replay an ended run keeps its strip until it is stopped, because Stop is what releases it.
+   * @param message - The current Study message.
+   * @returns `true` while a run of this window has not stopped, except in the bottom panel during a replay ({@link isReplayInBottomPanel}) and in a replay's summary once the run is over ({@link isLiveRunOver}).
+   * @example showsLiveStrip({ ...message, liveState: 'ended', replayFamily: 'test' }) // => false
    */
   const showsLiveStrip = (message: StudyViewMessage): boolean =>
     Boolean(message.liveState) &&
     message.liveState !== 'stopped' &&
-    !isReplayInBottomPanel(message)
+    !isReplayInBottomPanel(message) &&
+    !(replayFamilyOf(message) && isLiveRunOver(message))
+  /**
+   * Shows of the live strip's controls those that can act on the run; called on every Study message.
+   * A recorded moment is no pause of the run, so a replay's summary offers Continue only where it acts. A run without a page is explained in the chat and continued there or in the debugger: the strip offers its Stop while it goes on, and Return to current pause only to leave a replay.
+   * @param message - The current Study message.
+   * @example offerLiveControls({ ...message, liveState: 'completed', liveRunHasNoPage: true }) // the strip says the state and offers nothing
+   */
+  const offerLiveControls = (message: StudyViewMessage): void => {
+    const hasNoPage = message.liveRunHasNoPage === true
+    button('continue')!.hidden =
+      (hasNoPage || Boolean(replayFamilyOf(message))) &&
+      !message.model.continueArguments
+    button('return-current')!.hidden = hasNoPage && !message.nodeHistory
+    button('stop')!.hidden = hasNoPage && isLiveRunOver(message)
+  }
   /**
    * Gives what the live strip's status says; read on every Study message.
    * The strip is never taken from the page: its status is empty while this pane does not show the strip ({@link showsLiveStrip}), and the stylesheet shows nothing of a strip whose status is empty. The first state of a run therefore changes a status region that exists.
@@ -4917,8 +5042,8 @@ function studyClient(
    * @param profileTitle - The title of the live run's profile, when the message lists that profile.
    * @returns
    * - The pane does not show the strip (no run of this window is live, or the bottom panel shows a replay): an empty text
-   * - The run is paused at an item of the study: its title and that item
-   * - Otherwise: its title and its state
+   * - The run is paused at an item of the study whose title this window knows: its title and that item
+   * - Otherwise, as at a stop of a test or a script: its title and its state
    * @example liveStripStatus(message, 'Repository operation') // => 'Repository operation — paused at Theme'
    */
   const liveStripStatus = (
@@ -4926,8 +5051,9 @@ function studyClient(
     profileTitle: string | undefined,
   ): string => {
     if (!showsLiveStrip(message)) return ''
-    return message.model.currentItemId
-      ? `${liveRunName(message, profileTitle, 'Live study')} — paused at ${message.model.currentItemTitle}`
+    const { currentItemTitle } = message.model
+    return currentItemTitle
+      ? `${liveRunName(message, profileTitle, 'Live study')} — paused at ${currentItemTitle}`
       : `${liveRunName(message, profileTitle, 'Runtime')} — ${message.liveState}`
   }
   /**
@@ -5068,20 +5194,7 @@ function studyClient(
       Boolean(model.observation) &&
       model.observation?.id !== revealedFollowedObservationId &&
       window.innerWidth <= options.compactReaderMaxWidthPx
-    // On a narrow Live reader, make captured evidence the first visible content without hiding pane controls from the learner.
-    if (contentTab !== selectedContentTab) {
-      if (
-        (contentTab === 'recording' ||
-          (contentTab === 'live' &&
-            window.innerWidth <= options.compactReaderMaxWidthPx)) &&
-        !readerOptionsOpenedByLearner
-      )
-        readerOptions.removeAttribute('open')
-      if (contentTab === 'overview' && selectedContentTab === 'live')
-        readerOptions.setAttribute('open', '')
-      selectedContentTab = contentTab
-      readerOptionsOpenedByLearner = false
-    }
+    foldPaneControlsForTab(contentTab, Boolean(replayFamily))
     const mode = message.presentation,
       applying = mode?.state === 'applying'
     if (mode) {
@@ -5313,7 +5426,7 @@ function studyClient(
     text('runtime', liveStripStatus(message, liveProfile?.title))
     text(
       'deadline',
-      message.deadlineAt && !message.study?.terminal
+      message.deadlineAt && !message.study?.terminal && !isLiveRunOver(message)
         ? `Study wall limit: ${new Date(message.deadlineAt).toLocaleTimeString()}. History remains readable after expiry.`
         : 'Reading history does not restart execution.',
     )
@@ -5392,6 +5505,7 @@ function studyClient(
       savedRecording?.status !== 'partial'
     button('continue')!.disabled =
       applying || message.busy || message.loading || !model.continueArguments
+    offerLiveControls(message)
     // A selected Node history masks the live application even while following, so leaving it is always available.
     button('return-current')!.disabled =
       !message.nodeHistory &&

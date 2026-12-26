@@ -4,6 +4,7 @@ import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
   LLDB_TEST_SCOPE_MAX_UNATTRIBUTED_HITS,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_RUN_TIMEOUT_MS,
   SWIFT_COMMAND_RECORD_TIMEOUT_MS,
   SWIFT_REPLAY_MAX_ELEMENTS,
@@ -15,6 +16,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { swiftTestConfigSchema } from './swiftTestConfigSchemas'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** Builds the `save` section: what is recorded, when a replay is complete, and how the chat saves its explanation. */
 function swiftTestSaveHelp() {
@@ -33,9 +35,10 @@ function swiftTestSaveHelp() {
     route: [
       'Explain each stop in the chat while the run is paused there.',
       'Once the run reads ended, stopped or failed, read swiftTest.history: unavailable or failed saves nothing.',
-      'Read the events at swiftTest.historyUri and call codebook_explain_node_history with expectedRevision 0 (or the current revision), citing every explained stop (with its sourceHash), the end, and any output you rely on (with its channel).',
+      citableEventsHelp('swiftTest.historyUri', 'every stop and the end'),
+      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision), citing every explained stop (with its sourceHash), the end, and any output you rely on (with its channel).',
       "Say that the replay is saved only when swiftTest.learningCoverage is complete and swiftTest.captureMissing is empty; else name each missing part. Never mark the learner's understanding.",
-      'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
+      `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
   }
 }
@@ -88,7 +91,7 @@ export function swiftTestHelp() {
       '4. At each `paused` stop read `swiftTest.pause` and explain it in the chat, then call `codebook_continue` with `swiftTest.continueArguments` (`answer: "next"`).',
       '5. At `learner-paused` ask the learner to continue in the debugger, then read the run again.',
       '6. At `ended` read `swiftTest.result`: `testReached`, `testLines` and `exitCode`. The exit code covers every test of the program; say what the program printed about the declared test, and do not call it passed or failed on the exit code alone.',
-      '7. Save the explanation (section save), then call `codebook_stop` so the output terminal closes.',
+      '7. Save the explanation (section save), then call `codebook_stop`. The output stays in its terminal until the next run or a replay takes the column.',
     ],
     save: swiftTestSaveHelp(),
     configurationExample: {
@@ -97,7 +100,7 @@ export function swiftTestHelp() {
       book: {
         bookId: '<bookId>',
         nodeId: '<nodeId>',
-        revision: '<revision>',
+        revision: 1,
         anchorIndex: 0,
       },
       command: 'scripts/unit-tests',

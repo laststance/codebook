@@ -482,7 +482,7 @@ test('a Restore that cannot confirm its layout leaves the learner’s groups as 
       mode: 'study-workspace',
       action: 'select',
     })
-    harness.reactivatePreviousGroupAtNextLayoutRead(4)
+    harness.reactivatePreviousGroupAtNextLayoutRead(5)
     // The Return is refused; its switch to the live composition has already closed Codebook's own Study Context pane, which is no learner tab.
     await harness.reader.action('return-current').catch(() => undefined)
     const readmeGroupBefore = harness.groups.find((group) =>
@@ -524,6 +524,7 @@ for (const host of ['VS Code', 'Cursor'] as const)
       orientation: 1,
       groups: [{ size: 229 }, { size: 349 }, { size: 109 }],
     })
+    if (host === 'Cursor') harness.useHostAppName('Cursor')
     const chat = host === 'Cursor' ? harness.addSeparateEditorPart() : undefined
     harness.closeEmptyGroupsAfterPanelMove()
     try {
@@ -643,6 +644,7 @@ for (const situation of [
       orientation: 1,
       groups: [{ size: 229 }, { size: 349 }, { size: 109 }],
     })
+    if (situation.host === 'Cursor') harness.useHostAppName('Cursor')
     const chat =
       situation.host === 'Cursor' ? harness.addSeparateEditorPart() : undefined
     harness.closeEmptyGroupsAfterPanelMove()
@@ -1285,6 +1287,7 @@ for (const change of ['focus', 'tab'] as const)
 test("in Cursor, an agent's Return Current whose lock reaches the learner's group Cursor activated again locks only the Application's own group, and Close leaves no group locked", async () => {
   // Arrange: actions.ts in the first group and auth.ts in the second; the agent selected the Study from Cursor's chat, which put the Application pane into the first group. Cursor will activate that group again before the Return's lock arrives.
   const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   try {
@@ -1351,6 +1354,7 @@ test("in Cursor, an agent's Return Current whose lock reaches the learner's grou
 test("in Cursor, an agent's Return Current whose lock reached the learner's group takes that lock off again although another learner group is the active one by then, and Close leaves no group locked", async () => {
   // Arrange: actions.ts in the first group and auth.ts in the second; the agent selected the Study from Cursor's chat. Cursor will activate the actions.ts group again before the Return's lock arrives, and the auth.ts group right after the lock answered.
   const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   try {
@@ -1424,6 +1428,7 @@ test("in Cursor, an agent's Return Current whose lock reached the learner's grou
 test("in Cursor, an agent's Return Current whose lock reached the new Application group keeps the lock the learner set on their own group that Cursor names afterwards, through Close", async () => {
   // Arrange: actions.ts in the first group and auth.ts in the second; the agent selected the Study from Cursor's chat, and the learner then locked the group that shows actions.ts. Cursor will name the group that held the keyboard before the Return's insertion again only after the lock reached the new group.
   const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   try {
@@ -1503,6 +1508,7 @@ test("in Cursor, an agent's Return Current whose lock reached the new Applicatio
 test("in Cursor, an agent's Return Current whose lock reaches the learner's own locked group Cursor activated again keeps the learner's lock and locks the Application's own group", async () => {
   // Arrange: as above, but Cursor activates the learner's locked actions.ts group again before the lock arrives.
   const harness = await workspaceHarness(false)
+  harness.useHostAppName('Cursor')
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   try {

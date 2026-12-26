@@ -83,7 +83,7 @@ test('the browser reference holds the rules for pauses, failed checks and stops,
   assert.deepEqual(missing, [])
 })
 
-// protects=what a chat needs before its first browser start, which the reference tells too late: the Study is open and confirmed, the selectors are real and the stop can bind; fails_when=a page loses one of them, or the refusal of a layout no longer says how to go on; no_claim=the layout check itself
+// protects=what a chat needs before its first browser start, which the reference tells too late: the start arranges the panes, the selectors are real and the stop can bind; fails_when=a page loses one of them, or the refusal of a layout no longer says how to go on; no_claim=the layout check itself
 test('every browser start page and the refusal of a layout hold what a chat needs before the start', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -106,8 +106,7 @@ test('every browser start page and the refusal of a layout hold what a chat need
     const { rules } = JSON.parse(resource.text)
     missing.push(
       ...missingFrom(rules.join('\n'), [
-        'Start once layoutConfirmed is true. codebook_open_book is no step of a run.',
-        'reader.followingCurrentRun is false',
+        'codebook_start arranges the panes of its run by itself: call neither codebook_presentation nor codebook_open_book for it.',
         ':has-text() and other Playwright pseudos fail',
         "never from a library's defaults",
         'Put a stop on a statement that the action reaches',

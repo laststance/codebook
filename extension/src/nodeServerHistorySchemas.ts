@@ -20,7 +20,7 @@ import {
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   NODE_SERVER_PROFILE,
   NODE_SERVER_RESPONSE_BODY_LIMIT_CHARS,
-  NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES,
+  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   NODE_SERVER_STOP_UNAVAILABLE_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from './constants'
@@ -135,7 +135,8 @@ export const nodeRunSourceEntrySchema = z
     ...base,
     path: repositoryPath,
     hash: repositoryHashSchema,
-    text: z.string().max(NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES).optional(),
+    // The bound of a Bash file; {@link appendStopEvidence} holds each text to the bound of its own language.
+    text: z.string().max(BASH_SCRIPT_SOURCE_LIMIT_BYTES).optional(),
     sourceUnavailable: z.enum(['too large', 'not captured']).optional(),
   })
   .refine(

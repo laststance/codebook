@@ -177,11 +177,6 @@
         "count": 1
       }
     },
-    "src/utils/answerDeepWikiQuestion.ts": {
-      "complexity_moderate": {
-        "count": 2
-      }
-    },
     "src/utils/assertDevelopmentWorkspace.ts": {
       "complexity_moderate": {
         "count": 1
@@ -629,16 +624,6 @@
     },
     "src/ui/studyHtml.ts\u0000window.addEventListener(\"message\")": {
       "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/utils/answerDeepWikiQuestion.ts\u0000answerDeepWikiQuestionWithPrompt": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/answerDeepWikiQuestion.ts\u0000parseStructuredModelObject": {
-      "complexity_moderate": {
         "count": 1
       }
     },

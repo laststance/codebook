@@ -901,7 +901,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   )
   assert.match(
     help.walkthrough[8] ?? '',
-    /^9\. Tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the Learning Library opens it\./,
+    /^9\. Tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay, and how they open it \(see save\)\./,
   )
   assert.equal(
     help.save.requires,
@@ -988,7 +988,7 @@ test('the server instructions and the explain tools route a Rust test explanatio
   )
   assert.match(
     describe('codebook_explain_node_history'),
-    /whose profile is node-test, node-server, node-script, rust-test, rust-bin, swift-test or chrome-extension/,
+    /whose profile is node-test, node-server, node-script, rust-test, rust-bin, swift-test, bash-script or chrome-extension/,
   )
   assert.match(
     describe('codebook_explain_node_history'),

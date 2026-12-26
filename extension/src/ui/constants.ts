@@ -20,6 +20,8 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
+import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
+import { BASH_SCRIPT_REPLAY_TEXT } from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from '../utils/describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from '../utils/describeNodeServerReplay'
@@ -74,6 +76,9 @@ const RUST_BIN_PLAYHEAD_SELECTOR =
 /** The shared slider while it shows a Swift test replay: the page marks it with its profile, so a Swift test replay's shortcut entries name a Swift test replay. */
 const SWIFT_TEST_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="swift-test"]'
+/** The shared slider while it shows a Bash script replay: the page marks it with its profile, so a Bash script replay's shortcut entries name a Bash script replay. */
+const BASH_SCRIPT_PLAYHEAD_SELECTOR =
+  '#playhead[data-replay-family="test"][data-replay-profile="bash-script"]'
 /** The shared slider while it shows an Extension replay: the page marks it with its profile, so an Extension replay's shortcut entries name an Extension replay and never a test. */
 const EXTENSION_PLAYHEAD_SELECTOR =
   '#playhead[data-replay-family="test"][data-replay-profile="chrome-extension"]'
@@ -127,6 +132,13 @@ const SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
     ...entry,
     context: 'Focused Swift test replay timeline',
     selector: SWIFT_TEST_PLAYHEAD_SELECTOR,
+  }))
+/** The Bash script replay timeline's keys: the test replay's, under the Bash script replay's own name and slider. */
+const BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
+  TEST_REPLAY_TIMELINE_SHORTCUTS.map((entry) => ({
+    ...entry,
+    context: 'Focused Bash script replay timeline',
+    selector: BASH_SCRIPT_PLAYHEAD_SELECTOR,
   }))
 /** The Extension replay timeline's keys: the test replay's, under the Extension replay's own name and slider. */
 const EXTENSION_REPLAY_TIMELINE_SHORTCUTS: ShortcutHelpEntry[] =
@@ -207,6 +219,7 @@ export const STUDY_SHORTCUTS: ShortcutHelpEntry[] = [
   ...RUST_TEST_REPLAY_TIMELINE_SHORTCUTS,
   ...RUST_BIN_REPLAY_TIMELINE_SHORTCUTS,
   ...SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS,
+  ...BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS,
   ...EXTENSION_REPLAY_TIMELINE_SHORTCUTS,
   {
     action: 'Previous / next content tab',
@@ -242,8 +255,12 @@ const TIMELINE_COVERAGE_TEXT = {
   stopTitle: 'Recorded source and debugger',
 } as const
 export const STUDY_UI_OPTIONS = {
+  /** The states in which this window's run is over, whichever profile it has: the summary of a replay offers no control of such a run ({@link studyHtml}'s live strip). */
+  overRunStates: ['completed', 'ended', 'failed', 'stopped'],
   /** A test replay's fixed words (the String catalog); the pane's client code imports nothing, so they arrive here. */
   testReplay: NODE_TEST_REPLAY_TEXT,
+  /** The line of a test replay's stop that counts by its timing. */
+  timingStop: NODE_TEST_TIMING_STOP_TEXT,
   /** A server replay's fixed words, with the same keys; the pane switches to them while a server replay is shown. */
   serverReplay: NODE_SERVER_REPLAY_TEXT,
   /** A script replay's fixed words, with the same keys; the pane switches to them while a script replay is shown. */
@@ -254,6 +271,8 @@ export const STUDY_UI_OPTIONS = {
   rustBinReplay: RUST_BIN_REPLAY_TEXT,
   /** A Swift test replay's fixed words, with the same keys; the pane switches to them while a Swift test replay is shown. */
   swiftTestReplay: SWIFT_TEST_REPLAY_TEXT,
+  /** A Bash script replay's fixed words, with the same keys; the pane switches to them while a Bash script replay is shown. */
+  bashScriptReplay: BASH_SCRIPT_REPLAY_TEXT,
   /** An Extension replay's fixed words, with the same keys; the pane switches to them while an Extension replay is shown. */
   extensionReplay: NODE_EXTENSION_REPLAY_TEXT,
   /** The words of both transports' coverage strips. */
@@ -356,6 +375,10 @@ export const STUDY_UI_OPTIONS = {
       withTrash: nodeReplayRecordingRefusal('swift-test', false),
       withoutTrash: nodeReplayRecordingRefusal('swift-test', true),
     },
+    'bash-script': {
+      withTrash: nodeReplayRecordingRefusal('bash-script', false),
+      withoutTrash: nodeReplayRecordingRefusal('bash-script', true),
+    },
   },
   // The note under the Saved studies list for a chosen entry that cannot be opened, and for one whose catalog checkpoint can be repaired: each says what is wrong and what the learner can still do in a window with a Trash and in one without.
   studyNotes: {
@@ -379,6 +402,11 @@ export const STUDY_UI_OPTIONS = {
       'No file of this study is left. Press Retry storage / refresh to update the list.',
     copyFailed:
       'Could not copy the paths. Select them in the list above and copy them by hand.',
+  },
+  // The disclosure of the folders deleted replays left on disk: its summary, which the pane ends with their number, and the sentence above the list. True for a folder the Trash refused, one an editor exit left behind and one the learner put back from the Trash.
+  removedReplays: {
+    summary: 'Deleted replays still on disk',
+    note: 'These replays left Saved studies and take no place there, but their folders are still on disk. Codebook does not delete them: remove a folder by hand, then press Retry storage / refresh.',
   },
   // The name that makes the replay transport's section a landmark. The pane gives it only while it shows the transport: the section stays rendered and empty otherwise, and an unnamed section is no landmark.
   replayTransportLabel: 'Recorded playback',
@@ -407,6 +435,10 @@ export const STUDY_UI_OPTIONS = {
   ).join('; '),
   // The same tooltip while the slider shows a Swift test replay: its own name for the context.
   swiftTestReplayTimelineTitle: SWIFT_TEST_REPLAY_TIMELINE_SHORTCUTS.map(
+    (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
+  ).join('; '),
+  // The same tooltip while the slider shows a Bash script replay: its own name for the context.
+  bashScriptReplayTimelineTitle: BASH_SCRIPT_REPLAY_TIMELINE_SHORTCUTS.map(
     (entry) => `${entry.action} — ${entry.keys} (${entry.context})`,
   ).join('; '),
   // The same tooltip while the slider shows an Extension replay: its own name for the context.
@@ -473,18 +505,18 @@ body.moments-only #recording-transport{display:flex;flex-wrap:wrap;align-items:c
 /* The live strip and the replay transport stay in the page while this pane does not show them, so the status regions inside exist before their first text. Each shows nothing and takes no room exactly while its own status is empty: #runtime for the strip, #recording-status for the transport. */
 .live-strip:has(>#runtime:empty),#recording-transport:has(#recording-status:empty){padding:0;border:0}.live-strip:has(>#runtime:empty)>:not(#runtime),#recording-transport:has(#recording-status:empty)>:not(.playback-status-row,[role=status]),#recording-transport:has(#recording-status:empty) #playback-options,#recording-transport:has(#recording-status:empty) #show-learning-summary{display:none}.playback-status-row>#recording-status:empty{margin:0}
 
-#saved-studies select{width:100%}#delete-study-row,#study-unopenable,#study-newer,#study-repairable,#delete-study-reason,#delete-study-status,#study-files{margin:8px 0 0}#delete-study-reason:empty{display:none}#delete-study-status:empty{margin:0}#study-files-list{margin:0 0 8px;padding-left:20px}#study-files-note{margin:0 0 8px}#copy-study-files-status{margin:8px 0 0}#copy-study-files-status:empty{margin:0}
+#saved-studies select{width:100%}#delete-study-row,#study-unopenable,#study-newer,#study-repairable,#delete-study-reason,#delete-study-status,#study-files,#removed-replays{margin:8px 0 0}#delete-study-reason:empty{display:none}#delete-study-status:empty{margin:0}#study-files-list,#removed-replays-list{margin:0 0 8px;padding-left:20px}#study-files-note{margin:0 0 8px}#copy-study-files-status{margin:8px 0 0}#copy-study-files-status:empty{margin:0}
 #learning-summary,.sequence-steps p{white-space:pre-wrap}.sequence-diagram{overflow:auto;max-height:420px;border:1px solid var(--vscode-panel-border,#444);padding:8px}.sequence-diagram svg{display:block;max-width:none;font-size:12px}.sequence-diagram text{fill:var(--vscode-foreground,#ddd)}.sequence-lifeline{stroke:var(--vscode-descriptionForeground,#aaa);stroke-dasharray:4 4}.sequence-arrow{fill:none;stroke:var(--vscode-textLink-foreground,#4daafc);stroke-width:2}.sequence-arrow.source-derived{stroke-dasharray:6 4}.sequence-arrow.unknown{stroke-dasharray:2 5;stroke:var(--vscode-descriptionForeground,#aaa)}.sequence-steps{padding-left:24px}.sequence-steps li{padding:10px 0}.sequence-steps p{margin:6px 0}.sequence-steps [aria-current=true]{font-weight:bold}
 /* Each event card's text wraps inside the reader, and scrolls there if a line still cannot, instead of widening the page (Cycle 0044, 0031-W1 and 0038-W). */
 .node-history-event pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto}
 /* A test replay's transport stays in view while its summary and steps scroll under it (DS16); Previous stop and Next stop lead it (DS12). */
-#node-history-moment p{margin:4px 0}#node-history-explanation:empty,#node-history-not-recorded:empty,#node-history-unverified:empty,#node-history-capture-reason:empty,#node-history-library:empty{display:none}#study-library-line:empty{display:none}.same-moment{color:var(--vscode-descriptionForeground,#aaa);font-size:12px}
+#node-history-moment p{margin:4px 0}#node-history-explanation:empty,#node-history-not-recorded:empty,#node-history-unverified:empty,#node-history-capture-reason:empty,#node-history-timeout-note:empty,#node-history-library:empty{display:none}#study-library-line:empty{display:none}.same-moment{color:var(--vscode-descriptionForeground,#aaa);font-size:12px}
 #node-history-moment>p:empty{margin:0;padding:0;border:0}
 #node-learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#node-learning-title:focus{display:block;overflow:visible}#node-learning-title:focus-visible,#test-output-test:focus-visible,#test-output-request-line:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* A test replay's Learning summary (Cycle 0051, DS-B, DS-E): long texts clamped to three lines with Show more, a capped diagram, the moment's step heading, the drawing's step mark (not color alone) and the summary's focusable headings. */
 .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.clamped-text>p{margin:4px 0}.clamped-text>.show-more{min-height:24px;padding:0;margin:0 0 8px}#node-learning-sequence .sequence-diagram{max-height:${TEST_REPLAY_DIAGRAM_MAX_HEIGHT_PX}px}.sequence-diagram text.current-step{fill:var(--vscode-textLink-foreground,#4daafc);font-weight:600;text-decoration:underline}.sequence-arrow.current-step{stroke-width:3}#node-history-step-heading{font-size:14px;margin:8px 0 4px}#node-history-step-heading:focus-visible,#title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}body[data-replay=true] #node-history-heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-/* A test replay's summary leads with its own content (DS-B): the learning title has no section padding of its own, and the article's pane controls follow the summary instead of standing above it. */
-#node-history-learning{padding:0;border:0}body[data-replay-family=test] #node-history{padding-top:0}#node-learning-title{margin-top:0}body[data-replay-family=test] .learning-header{display:flex;flex-wrap:wrap;align-items:start;gap:0 8px}body[data-replay-family=test] #reader-kind{flex-basis:100%}body[data-replay-family=test] .learning-header h1{flex:1}body[data-replay-family=test] .learning-header [data-shortcut-help]{flex:none}body[data-replay-family=test] #study-content{display:flex;flex-direction:column}body[data-replay-family=test] #study-content>div:has(>#content-tabs){order:1}
+/* A test replay's summary leads with its own content (DS-B): the learning title has no section padding of its own, and the article's sections follow the summary instead of standing above it. In either family's summary the keyboard help is the small ? in the title's row, as in region 2 of the approved image; its accessible name and its tooltip say what it is. */
+#node-history-learning{padding:0;border:0}body[data-replay-family=test] #node-history{padding-top:0}#node-learning-title{margin-top:0}body[data-replay=true] .learning-header{display:flex;flex-wrap:wrap;align-items:start;gap:0 8px}body[data-replay=true] #reader-kind{flex-basis:100%}body[data-replay=true] .learning-header h1{flex:1}body[data-replay=true] .learning-header [data-shortcut-help]{flex:none;min-width:24px;min-height:24px;padding:0 6px}body[data-replay=true] .shortcut-help-label{display:none}body[data-replay-family=test] #study-content{display:flex;flex-direction:column}body[data-replay-family=test] #study-content>div:has(>#content-tabs){order:1}
 /* The shared transport's event group wraps as one: it takes its own line before the slider shrinks below its minimum width (DS-C); the 5A button ends the status row, apart from the move controls. */
 .playback-events{display:inline-flex;gap:6px;flex:none}
 .first-execution-note{margin:2px 8px;font-size:.9em;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}.first-execution-note details{display:inline}.first-execution-note summary{cursor:pointer;display:inline}.moments button.pause-moment{display:flex;flex-wrap:wrap;align-items:baseline;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-align:left}.pause-moment .pause-state,.pause-moment .pause-attribution,.pause-moment .pause-declared,.pause-moment .pause-time{flex:none}.pause-moment .pause-kind{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path{display:flex;flex:0 1000 auto;min-width:6em;max-width:100%;overflow:hidden}.pause-moment .pause-path-head{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-path-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.pause-moment .pause-attribution{font-weight:600}
@@ -496,7 +528,7 @@ body.test-output{height:100vh;padding:0;overflow:hidden}body.test-output main{di
 /* A Learning summary in a narrow side bar keeps a long title to two lines and its sequence in view; the full title stays in its tooltip, and a title the clamp cuts is a tab stop that is shown whole while it has the keyboard focus. A wider summary shows the title whole. */
 #title:focus-visible,#learning-title:focus-visible{outline:2px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px}
 /* Compact replay keeps its empty header spacing; a disclosed layout notice uses the shared gap. */
-@media(max-width:420px){#learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#learning-title:focus,body[data-replay=true] .learning-header h1:focus{display:block;overflow:visible}body[data-replay=true]{padding-top:8px;padding-left:12px;padding-right:12px}body[data-replay=true] .learning-header{margin-bottom:4px}body[data-replay=true] #reader-kind{display:none}body[data-replay=true] .learning-header h1{font-size:16px;margin:0 0 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}body[data-replay=true] #reader-options{margin-bottom:4px}body[data-replay=true] #reader-options:has(+ #presentation-status:not(:empty)){margin-bottom:8px}body[data-replay=true] #reader-options>summary{font-size:13px}body[data-replay=true] #learning-material h2{margin:0 0 4px}body[data-replay=true] #learning-material p{margin:4px 0 8px}body[data-replay=true] #learning-material p.muted{font-size:12px;line-height:1.35}}
+@media(max-width:420px){#learning-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}#learning-title:focus,body[data-replay=true] .learning-header h1:focus{display:block;overflow:visible}body[data-replay=true]{padding-top:8px;padding-left:12px;padding-right:12px}body[data-replay=true] .learning-header{margin-bottom:4px}body[data-replay=true] #reader-kind{display:none}body[data-replay=true] .learning-header h1{font-size:16px;margin:0 0 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}body[data-replay=true] #presentation-status:not(:empty){margin-top:8px}body[data-replay=true] #reader-options>summary{font-size:13px}body[data-replay=true] #learning-material h2{margin:0 0 4px}body[data-replay=true] #learning-material p{margin:4px 0 8px}body[data-replay=true] #learning-material p.muted{font-size:12px;line-height:1.35}}
 `
 
 /**

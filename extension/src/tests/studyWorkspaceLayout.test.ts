@@ -1948,12 +1948,68 @@ test('Restore in Recording is confirmed when Cursor reports another active group
   }
 })
 
-// Value: protects=documenting and verifying default flat side-by-side behavior when a learner chooses another saved study while the bottom panel is maximized: VS Code's `vscode.getEditorLayout` carries no row heights for flat horizontal columns (`editorAreaHidden()` returns `false`), so choosing a saved study renders it immediately without crushing any side-by-side column into a 70 px strip; fails_when=flat horizontal Study throws, loses selection, or distorts column widths when a saved study is chosen with the bottom panel maximized; no_claim=deferring panel un-maximization on flat horizontal layouts (VS Code exposes no editor-area-hidden API for flat horizontal splits)
-test('choosing another saved study in the default flat side-by-side layout while the bottom panel is maximized shows the study cleanly without 70 px strip collapse', async () => {
+for (const [widths, before] of [
+  [
+    'Codebook gave them',
+    { orientation: 0, groups: [{ size: 385 }, { size: 385 }, { size: 330 }] },
+  ],
+  [
+    'the learner gave them',
+    { orientation: 0, groups: [{ size: 550 }, { size: 275 }, { size: 275 }] },
+  ],
+] as const)
+  // protects=the Study's columns stay 220 px, wide and 220 px, and read as confirmed, after the learner chose another saved study under a maximized bottom panel: the editor expands the source's column as it shows it in the hidden editor area, and side by side no column tells that the area is hidden; no_claim=the real editor's expansion (a native trial)
+  test(`choosing another saved study while the bottom panel is maximized leaves the columns the widths ${widths}`, async () => {
+    // Arrange
+    const { harness, second } = await studyLayoutWithSecondSavedStudy()
+    try {
+      await harness.editor.commands.executeCommand(
+        'vscode.setEditorLayout',
+        before,
+      )
+      harness.maximizePanel()
+
+      // Act
+      await readerSeams(harness).receive(
+        {
+          type: 'history',
+          revision: harness.reader.inspect().view!.revision,
+          studyId: second.id,
+        },
+        'moments',
+      )
+
+      // Assert
+      const view = harness.reader.inspect().view!
+      assert.equal(view.model.selection.studyId, second.id)
+      assert.equal(view.loading, false)
+      assert.equal(view.errors.join(' | '), '')
+      assert.deepEqual(harness.editorLayout(), before)
+    } finally {
+      await harness.close()
+    }
+  })
+
+// protects=a sash the learner drags while a source opens jumps back.
+test('a width the learner gives a column while a chosen study opens stays', async () => {
   // Arrange
   const { harness, second } = await studyLayoutWithSecondSavedStudy()
   try {
-    harness.maximizePanel()
+    const setLayout = (sizes: number[]): Promise<unknown> =>
+      Promise.resolve(
+        harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+          orientation: 0,
+          groups: sizes.map((size) => ({ size })),
+        }),
+      )
+    await setLayout([385, 385, 330])
+    const show = harness.editor.window.showTextDocument
+    harness.editor.window.showTextDocument = async (...args) => {
+      const editor = await show.apply(harness.editor.window, args)
+      harness.editor.window.showTextDocument = show
+      await setLayout([300, 470, 330])
+      return editor
+    }
 
     // Act
     await readerSeams(harness).receive(
@@ -1966,11 +2022,15 @@ test('choosing another saved study in the default flat side-by-side layout while
     )
 
     // Assert
-    const view = harness.reader.inspect().view!
-    assert.equal(view.model.selection.studyId, second.id)
-    assert.equal(view.loading, false)
-    assert.equal(view.errors.join(' | '), '')
-    assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
+    assert.equal(
+      harness.reader.inspect().view!.model.selection.studyId,
+      second.id,
+    )
+    assert.equal(harness.editor.window.showTextDocument, show)
+    assert.deepEqual(harness.editorLayout(), {
+      orientation: 0,
+      groups: [{ size: 300 }, { size: 470 }, { size: 330 }],
+    })
   } finally {
     await harness.close()
   }

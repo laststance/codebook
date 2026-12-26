@@ -215,7 +215,7 @@ test('Open replay that presents the recording shows no error notification', asyn
   }
 })
 
-test('Open replay in Cursor beside a foreign preview tab that keeps the main editor from reporting focus names that tab and how to clear it', async () => {
+test('Open replay in Cursor beside a preview tab the editor does not keep, which keeps the main editor from reporting focus, names that tab and how to clear it', async () => {
   // Arrange
   const harness = await recordedReaderHarness()
   try {
@@ -226,6 +226,7 @@ test('Open replay in Cursor beside a foreign preview tab that keeps the main edi
       join(harness.directory, 'login-form.tsx'),
       1,
     )
+    harness.rejectsKeepEditor()
     agentChat.focus()
     // Cursor's main editor never reports focus in group 1 while the preview is open.
     const hasMainEditorFocus = harness.reader['hasMainEditorFocus'].bind(
@@ -291,8 +292,8 @@ test('Open replay beside the source preview the run own debugger opened keeps th
   }
 })
 
-// Value: protects=a dirty preview of a run's own stop file is the learner's edit and stays a preview when the next Study placement pins the run's previews; fails_when=the pin also takes a preview with unsaved changes, so the learner's edit tab is kept open without the learner's choice; why_new=Cycle 0064 pt2 /ship coverage audit; seam=addTextPreview with dirty, the main editor never reporting focus beside a preview (hasMainEditorFocus); no_claim=the real Cursor's answer (native Cursor trial), what the foreign-preview handling then asks
-test('Open replay beside a dirty preview of the run stop file leaves that tab a preview', async () => {
+// protects=an edited file the learner never kept refuses the replay, or loses its unsaved text when Codebook keeps it; fails_when=the tab is shown again from the disk instead of being kept by the editor's own command.
+test('Open replay beside an edited preview of the run stop file keeps that tab and its unsaved text', async () => {
   // Arrange
   const harness = await recordedReaderHarness()
   try {
@@ -321,15 +322,15 @@ test('Open replay beside a dirty preview of the run stop file leaves that tab a 
     await harness.controller.settle()
 
     // Assert
-    assert.equal(dirtyPreview.isPreview, true)
+    assert.equal(dirtyPreview.isPreview, false)
     assert.equal(dirtyPreview.isDirty, true)
   } finally {
     await harness.close()
   }
 })
 
-// Value: protects=a clean preview of a run's stop file standing behind the learner's tab is not pinned, because pinning shows it and would bring it in front of the tab the learner works in; fails_when=the next Study placement shows the background run preview, so it becomes the group's front tab or loses its preview state; why_new=Cycle 0064 pt2 /ship review pass 1; seam=addTextPreview behind focusMutableDraft's front tab, the main editor never reporting focus beside a preview (hasMainEditorFocus); no_claim=the real Cursor's answer (native Cursor trial), what the foreign-preview refusal then asks
-test("Open replay leaves a run's stop-file preview behind the learner's tab a preview and the learner's tab in front", async () => {
+// protects=a preview behind another tab comes in front of the file the learner reads when Codebook keeps it; fails_when=it is kept by showing it.
+test("Open replay keeps a run's stop-file preview behind the learner's tab without bringing it in front", async () => {
   // Arrange
   const harness = await recordedReaderHarness()
   try {
@@ -360,9 +361,13 @@ test("Open replay leaves a run's stop-file preview behind the learner's tab a pr
     await harness.controller.settle()
 
     // Assert
-    assert.equal(backgroundRunPreview.isPreview, true)
-    assert.equal(group.activeTab?.label, 'notes.ts')
+    assert.equal(backgroundRunPreview.isPreview, false)
+    assert.equal(harness.controller.state().reason, undefined)
     assert.notEqual(group.activeTab, backgroundRunPreview)
+    assert.equal(
+      group.tabs.some((tab) => tab.label === 'notes.ts'),
+      true,
+    )
   } finally {
     await harness.close()
   }
@@ -528,6 +533,8 @@ for (const choice of ['Close Tab', 'Keep Tab Open'] as const)
         groupCount === 1 && preview.isPreview
           ? false
           : hasMainEditorFocus(groupCount)
+      // The editor refuses to keep the tab, so the dialog is the learner's way out.
+      harness.rejectsKeepEditor()
       harness.answerWarningDialogs(async () => choice)
       let openAttempts = 0
       const openRecording = harness.reader.openRecording.bind(harness.reader)

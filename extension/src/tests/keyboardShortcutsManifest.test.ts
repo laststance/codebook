@@ -50,8 +50,8 @@ test('the Command Palette offers Codebook: Keyboard shortcuts with the question-
   assert.deepEqual(paletteEntries, [{ command: COMMAND }])
 })
 
-// Value: protects=? typed in Codebook's three native views opening the list while ? still types in text boxes, the Study webviews and other editors; fails_when=the key is not shift+/, the clause names a webview view or any other view, or drops !inputFocus; no_claim=that the host honors the clause (native checks own that)
-test('the ? key opens Keyboard shortcuts only in the three native views and outside inputs', async () => {
+// Value: protects=? typed in Codebook's four native views opening the list while ? still types in text boxes, the Study webviews and other editors; fails_when=the key is not shift+/, the clause names a webview view or any other view, or drops !inputFocus; no_claim=that the host honors the clause (native checks own that)
+test('the ? key opens Keyboard shortcuts only in the four native views and outside inputs', async () => {
   // Arrange
   const manifest = await readManifest()
 
@@ -65,13 +65,13 @@ test('the ? key opens Keyboard shortcuts only in the three native views and outs
     {
       command: COMMAND,
       key: 'shift+/',
-      when: 'focusedView =~ /^codebook\\.(repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus',
+      when: 'focusedView =~ /^codebook\\.(learningLibrary|repositoryWiki|llmWiki|learningOutline)$/ && !inputFocus',
     },
   ])
 })
 
-// Value: protects=the key clause matching exactly the three native views and no look-alike; fails_when=the clause matches a webview view, a longer id or a prefixed id, or misses one of the three; no_claim=that the host honors the clause
-test('the ? key clause matches the three native view ids and no other view id', async () => {
+// Value: protects=the key clause matching exactly the four native views and no look-alike; fails_when=the clause matches a webview view, a longer id or a prefixed id, or misses one of the four; no_claim=that the host honors the clause
+test('the ? key clause matches the four native view ids and no other view id', async () => {
   // Arrange
   const manifest = await readManifest()
   const when = manifest.contributes.keybindings.find(
@@ -85,6 +85,7 @@ test('the ? key clause matches the three native view ids and no other view id', 
   const matches = (id: string): boolean => regex.test(id)
 
   // Assert
+  assert.equal(matches('codebook.learningLibrary'), true)
   assert.equal(matches('codebook.repositoryWiki'), true)
   assert.equal(matches('codebook.llmWiki'), true)
   assert.equal(matches('codebook.learningOutline'), true)
@@ -94,7 +95,7 @@ test('the ? key clause matches the three native view ids and no other view id', 
   assert.equal(matches('xcodebook.llmWiki'), false)
 })
 
-// Value: protects=the visible ? control in the title bar of each of Codebook's three native views, last in the bar; fails_when=a view loses its control, the control moves from the last navigation slot, or it appears on another view; no_claim=how the host draws the control or its tooltip (native checks own that)
+// Value: protects=the visible ? control in the title bar of each of Codebook's four native views, last in the bar; fails_when=a view loses its control, the control moves from the last navigation slot, or it appears on another view; no_claim=how the host draws the control or its tooltip (native checks own that)
 test('each native view has the Keyboard shortcuts control last in its title bar', async () => {
   // Arrange
   const manifest = await readManifest()
@@ -106,6 +107,11 @@ test('each native view has the Keyboard shortcuts control last in its title bar'
 
   // Assert
   assert.deepEqual(titleEntries, [
+    {
+      command: COMMAND,
+      when: 'view == codebook.learningLibrary',
+      group: 'navigation@99',
+    },
     {
       command: COMMAND,
       when: 'view == codebook.repositoryWiki',

@@ -516,6 +516,8 @@ export async function editorHarness(
           }),
     },
   )
+  /** The reasons of the stops whose paused file the editor opens, in order: it opens none for a stop with the protocol's `preserveFocusHint`, which it reads after the trackers had the message. */
+  const openedPauses: string[] = []
   /** The adapter's side: stops and the learner's resume. */
   const adapter = {
     /** The adapter reports a stop of the thread (thread 1 unless named); with a frame, the stack answers it; `allThreadsStopped` is passed through when given. */
@@ -527,16 +529,14 @@ export async function editorHarness(
       allThreadsStopped?: boolean,
     ): void {
       currentFrame = frame
-      tracker?.onDidSendMessage?.({
-        type: 'event',
-        event: 'stopped',
-        body: {
-          threadId,
-          reason,
-          ...(hitBreakpointIds ? { hitBreakpointIds } : {}),
-          ...(allThreadsStopped === undefined ? {} : { allThreadsStopped }),
-        },
-      })
+      const body: DebugProtocol.StoppedEvent['body'] = {
+        threadId,
+        reason,
+        ...(hitBreakpointIds ? { hitBreakpointIds } : {}),
+        ...(allThreadsStopped === undefined ? {} : { allThreadsStopped }),
+      }
+      tracker?.onDidSendMessage?.({ type: 'event', event: 'stopped', body })
+      if (body.preserveFocusHint !== true) openedPauses.push(reason)
     },
     /** The adapter reports that every thread stopped without naming one (a `stopped` event with no `threadId`). */
     stoppedWithoutThread(reason = 'pause'): void {
@@ -656,6 +656,7 @@ export async function editorHarness(
     module,
     editor,
     adapter,
+    openedPauses,
     calls,
     requests,
     started,

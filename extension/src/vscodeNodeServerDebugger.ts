@@ -57,6 +57,7 @@ import {
 } from './utils/bunScriptEntryGate'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
+import { fileWriteStampOf } from './utils/fileWriteStampOf'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
@@ -148,6 +149,29 @@ type PendingBunScriptGate = {
 /** Evaluated on the bound Bun process once its pre-entry hold reports reached, to confirm `process.cwd()` before releasing. */
 const BUN_SCRIPT_WORKING_FOLDER_EXPRESSION = 'process.cwd()'
 
+/**
+ * Says whether a session's first stop is the `--inspect-brk` entry pause rather than a hit or the learner's own Pause.
+ * @param stop - The first stop of a Node session.
+ * @returns `true` for a stop that names no breakpoint and settled no Pause of the learner.
+ * @example isEntryStop(first) // => false for a declared stop hit before any entry pause
+ */
+function isEntryStop(
+  stop: Pick<NativeStop, 'hitBreakpointIds' | 'learnerRequested'>,
+): boolean {
+  return !stop.hitBreakpointIds?.length && !stop.learnerRequested
+}
+
+/**
+ * Tells the editor to open nothing for a pause that Codebook continues by itself.
+ * Why: with a loader of the project (`node --import …`) the entry pause stands in that loader's file, and the learner saw a file nobody asked for before the first stop (seen natively).
+ * The extension host hands an adapter's message to its trackers before it copies it for the editor (VS Code 1.151, Cursor, Devin Desktop and Antigravity alike), so the protocol's own `preserveFocusHint` can be set here. An editor that stops doing so opens the file again; nothing else depends on it.
+ * @param body - The body of the adapter's `stopped` event, changed in place.
+ * @example keepPausedFileClosed(event.body) // the editor lists the pause in Call Stack and opens no file
+ */
+function keepPausedFileClosed(body: DebugProtocol.StoppedEvent['body']): void {
+  body.preserveFocusHint = true
+}
+
 /** A declared stop with the owned breakpoint that arms it. */
 type ArmedStop = {
   target: NodeServerStopTarget
@@ -189,6 +213,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** Whether the window the run meant open belongs to the sign-in request, so a stop that arrives in it is the sign-in's. */
   private requestWindowIsSignIn = false
   private armed: ArmedStop[] = []
+  /** The write stamp of each declared stop's file as the debugger attached, when a held program has loaded none of them yet; a file that could not be read then has none. */
+  private readonly writeStampsAtAttach = new Map<string, string>()
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private handlers?: NodeServerDebuggerHandlers
   private entryReleased = false
@@ -443,6 +469,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.learnerPauseStops.set(stop.token, stop)
     }
     this.sessionStops.push(stop)
+    if (this.isUnreleasedEntryPause(stop)) keepPausedFileClosed(body)
     this.recordBunScriptGateArrival(stop)
     this.input.record('node-server.dap-stopped', {
       sessionId: session.id,
@@ -456,6 +483,21 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       return
     }
     this.enqueueClassification(stop)
+  }
+
+  /**
+   * Says whether a stop that just arrived is the `--inspect-brk` pause which {@link releaseEntry} continues by itself; asked by {@link onStopped} while the adapter's message can still tell the editor to open nothing for it.
+   * @param stop - The stop, already kept in {@link sessionStops}.
+   * @returns `true` for the first stop of a session of Node, before the release, that names no breakpoint, no exception and no Pause of the learner; `false` for every other stop.
+   * @example if (this.isUnreleasedEntryPause(stop)) keepPausedFileClosed(body)
+   */
+  private isUnreleasedEntryPause(stop: NativeStop): boolean {
+    if (this.runtime !== 'node' || this.entryReleased) return false
+    const isFirstOfSession =
+      this.sessionStops.find(
+        ({ sessionId }) => sessionId === stop.sessionId,
+      ) === stop
+    return isFirstOfSession && stop.reason !== 'exception' && isEntryStop(stop)
   }
 
   /** Records the exact first post-release stop on the bound session for `prepareBunScriptGate`, independent of `sessionStops` splicing. */
@@ -1034,6 +1076,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       input.packageRoot,
       workspace,
     )
+    const stampsTaken = this.rememberWriteStamps()
     let started = false
     this.attachInFlight = true
     try {
@@ -1088,6 +1131,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       throw new Error(
         'The debugger attached to another process than the launched server.',
       )
+    // The run lets the program go on after the attach: its files must be stamped by then.
+    await stampsTaken
+  }
+
+  /** Remembers the write stamp of every declared stop's file for {@link savedAgainNotes}; started by {@link attach} and awaited before it ends. */
+  private async rememberWriteStamps(): Promise<void> {
+    for (const { file } of this.input.stops) {
+      const stamp = await fileWriteStampOf(file)
+      if (stamp !== undefined) this.writeStampsAtAttach.set(file, stamp)
+    }
   }
 
   /** Stops any sessions created while `startDebugging` was in flight and disposes deferred trackers if `release()` already ran. */
@@ -1318,7 +1371,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     // Only a first stop that names no hit ids is the `--inspect-brk` entry break; one naming any id (owned, the learner's or both) is a breakpoint hit, reported as a pause and never continued here.
     // A first stop that settled a learner Pause is the learner's pause, kept paused for them even when it is the entry break.
-    const isEntry = !first.hitBreakpointIds?.length && !first.learnerRequested
+    const isEntry = isEntryStop(first)
     this.entryToken = isEntry ? first.token : undefined
     this.entryReleased = true
     // A node run keeps every stop it saw during the arming, so only a stop that is still its thread's newest pause is handed to the run: one the learner already continued is no pause any more.
@@ -2266,6 +2319,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     assertCurrent()
     const sourceBytes = await readFile(target.file)
+    const savedAgain = await this.savedAgainNotes(target)
     assertCurrent()
     this.assertSourceIsCited(target, firstRead, sourceBytes)
     const snapshot = await captureReplayDebugSnapshot({
@@ -2297,6 +2351,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       snapshot.limitations.push(
         `Required fact ${fact} could not be read at this stop.`,
       )
+    snapshot.limitations.push(...savedAgain)
     return {
       path: target.path,
       line: frame.line,
@@ -2307,6 +2362,25 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       unavailable: inspected.unavailable,
       snapshot,
     }
+  }
+
+  /**
+   * Words the one thing the cited bytes cannot tell: that the stop's file was saved again after the attach, so the program may have loaded another text although the file holds the cited one now.
+   * Why a note and no refusal: an editor that saves an unchanged file moves the write time too, and the recorded source is then right. Called by {@link capture}, whose snapshot shows it under Recording limitations.
+   * @param target - The declared stop being captured.
+   * @returns The note, or nothing for a file that was not written since, or whose write time cannot be compared.
+   * @example await this.savedAgainNotes(target) // => [] while nobody saved the file during the run
+   */
+  private async savedAgainNotes(
+    target: NodeServerStopTarget,
+  ): Promise<string[]> {
+    const atAttach = this.writeStampsAtAttach.get(target.file)
+    if (atAttach === undefined) return []
+    const now = await fileWriteStampOf(target.file)
+    if (now === undefined || now === atAttach) return []
+    return [
+      `${target.path} was saved again while this run was under way. It holds the cited text now, but Codebook cannot tell whether the program loaded another text in between.`,
+    ]
   }
 
   /** Both reads of the stop's file must be the cited bytes, and the editor must hold no other text for a cited source. */

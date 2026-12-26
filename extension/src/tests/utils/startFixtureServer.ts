@@ -43,7 +43,7 @@ function accepts(host: string, port: number): Promise<boolean> {
 
 /**
  * Reads the port of the fixture's own `fixture listening on <host>:<port>` line in what it printed so far.
- * Why: the fixture prints that line only once its own bind succeeded (in `fork` mode its child prints it, on the same output), so the port it names is the fixture's and no other process answers there. Called by {@link startFixtureServer} on each chunk of the fixture's output.
+ * Why: the fixture prints that line only once its own bind succeeded (in `fork` mode its child prints it, on the same output), so the port it names is the fixture's and no other process answers there. Called by {@link startFixtureServer} on each chunk of the fixture's output, and by the launcher tests on what the launched fixture printed.
  * @param output - What the fixture printed on stdout so far.
  * @param host - The address the fixture listens on.
  * @returns The announced port, or `undefined` while the complete line has not arrived.
@@ -51,7 +51,10 @@ function accepts(host: string, port: number): Promise<boolean> {
  * announcedPort('fixture listening on 127.0.0.1:53811\n', '127.0.0.1') // => 53811
  * announcedPort('fixture listening on 127.0.0.1:538', '127.0.0.1')     // => undefined
  */
-function announcedPort(output: string, host: string): number | undefined {
+export function announcedPort(
+  output: string,
+  host: string,
+): number | undefined {
   const prefix = `fixture listening on ${host}:`
   const start = output.indexOf(prefix)
   if (start < 0) return undefined

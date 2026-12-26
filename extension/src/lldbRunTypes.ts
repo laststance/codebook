@@ -43,7 +43,9 @@ export type LldbRunCapture = {
   facts: NodeTestFact[]
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailableFacts: string[]
-  /** Why no value of the stop was recorded (the debugger did not answer a read of its variables in time), as one sentence; then {@link LldbRunCapture.facts} is empty and every required inspection is unavailable. Absent when the values were read. */
+  /** Those of {@link LldbRunCapture.unavailableFacts} that were only not set; absent for a debugger that cannot tell (every one but Bash's). */
+  factsNotSet?: string[]
+  /** Why required inspections could not be read, as sentences: no value of the stop was recorded (the debugger did not answer in time; {@link LldbRunCapture.facts} is empty then), or, for a Bash stop, why Codebook cannot read a declared path. Absent when the values were read or were only not set. */
   unavailableReason?: string
   capturedAtMs: number
   /** The stop's stack and its Locals with the verified executed source, built only from what the stop already read ({@link buildRustStopSnapshot}); absent when no history records the run or the source text could not be verified. The run hands it to its history and never keeps it in its view's captures. */

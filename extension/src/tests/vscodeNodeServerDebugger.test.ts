@@ -273,6 +273,48 @@ test('the entry pause is continued once, then a hit of the second stop and a lea
   await debug.release()
 })
 
+// protects=before the first stop the learner sees a file nobody asked for: the project's loader (`node --import …`), or the entry, where the `--inspect-brk` pause stands that Codebook continues by itself (seen natively); fails_when=the editor is let open the entry pause's file, or no longer opens a declared stop's; no_claim=that the editor reads the message after its trackers (native)
+test('the entry pause of a server opens no file in the editor, and the first declared stop opens its own', async () => {
+  // Arrange
+  const editor = await editorHarness()
+  const { debug, heard } = await armedDebugger(editor)
+
+  // Act
+  await debug.releaseEntry(AbortSignal.timeout(5_000))
+  const openedForEntry = [...editor.openedPauses]
+  editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], {
+    file: STOP_FILE,
+    line: 14,
+  })
+  await heard.nextPause()
+
+  // Assert
+  assert.deepEqual(openedForEntry, [])
+  assert.deepEqual(editor.openedPauses, ['breakpoint'])
+  await debug.release()
+})
+
+for (const [stop, reason, hitBreakpointIds] of [
+  ['a declared stop', 'breakpoint', [OWNED_IDS[0]!]],
+  ['an exception', 'exception', undefined],
+] as const)
+  // protects=a server that stops before its entry pause, for a reason the learner has to see, shows no file.
+  test(`${stop} that arrives as the very first stop still opens its file`, async () => {
+    // Arrange
+    const editor = await editorHarness({ noAutomaticStop: true })
+    const { debug } = await armedDebugger(editor)
+
+    // Act
+    editor.adapter.stop(reason, hitBreakpointIds && [...hitBreakpointIds], {
+      file: STOP_FILE,
+      line: 14,
+    })
+
+    // Assert
+    assert.deepEqual(editor.openedPauses, [reason])
+    await debug.release()
+  })
+
 // protects=a declared stop hit before any entry pause is reported as a hit and the first stop is not continued as an entry; fails_when=the hit is swallowed as the entry pause; no_claim=js-debug's entry behavior
 test('a declared stop hit as the very first stop is reported as a pause, not continued as the entry', async () => {
   // Arrange
@@ -653,6 +695,70 @@ test('capturing an owned pause returns its facts and source hash, and resuming c
         'code' in error &&
         error.code === 'SOURCE_CHANGED',
     )
+  } finally {
+    await debug.release()
+    await removeTestFolder(directory)
+  }
+})
+
+// protects=a learner who replays a stop hears that its file was changed and put back during the run, since the program may have loaded the other text; fails_when=the stop is saved as if its source were certain, or the note stands at a stop whose file nobody touched; no_claim=which text the program loaded, and the real adapter
+test('a stop whose source file was changed and put back during the run is saved with that said among its limitations', async () => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-server-debugger-'))
+  const file = join(directory, 'src/routes/users.ts')
+  await mkdir(join(directory, 'src/routes'), { recursive: true })
+  const text = 'export const handler = () => 1\n'
+  await writeFile(file, text)
+  const editor = await editorHarness()
+  const { debug } = editor.createDebugger([{ line: 14, column: 3 }], {
+    file,
+    hash: sha256(text),
+    workspace: directory,
+  })
+  try {
+    await debug.attach({
+      ...ATTACH,
+      packageRoot: directory,
+      signal: AbortSignal.timeout(5_000),
+    })
+    const heard = listen(debug)
+    await debug.armStops(
+      [
+        {
+          declaredStopIndex: 0,
+          path: 'src/routes/users.ts',
+          file,
+          line: 14,
+          column: 3,
+          hash: sha256(text),
+          inspections: [],
+        },
+      ],
+      AbortSignal.timeout(5_000),
+    )
+    await debug.releaseEntry(AbortSignal.timeout(5_000))
+    editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], { file, line: 14 })
+    const untouched = await debug.capture(
+      await heard.nextPause(),
+      AbortSignal.timeout(5_000),
+    )
+    const limitationsBefore = plain(untouched.snapshot.limitations)
+
+    // Act: the file is changed and put back before the next stop.
+    await writeFile(file, 'export const handler = () => 2\n')
+    await writeFile(file, text)
+    editor.adapter.stop('breakpoint', [OWNED_IDS[0]!], { file, line: 14 })
+    const putBack = await debug.capture(
+      await heard.nextPause(),
+      AbortSignal.timeout(5_000),
+    )
+
+    // Assert
+    assert.deepEqual(limitationsBefore, [])
+    assert.equal(putBack.sourceHash, sha256(text))
+    assert.deepEqual(plain(putBack.snapshot.limitations), [
+      'src/routes/users.ts was saved again while this run was under way. It holds the cited text now, but Codebook cannot tell whether the program loaded another text in between.',
+    ])
   } finally {
     await debug.release()
     await removeTestFolder(directory)

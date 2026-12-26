@@ -18,6 +18,7 @@ import {
   NODE_SCRIPT_RUN_TIMEOUT_MS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
   START_OPTIONS_API,
@@ -33,6 +34,7 @@ import {
 } from './nodeScriptArgsConstants'
 import { nodeScriptConfigSchema } from './nodeScriptConfigSchemas'
 import { nodeSampleStart } from './nodeServerHelp'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** The whole seconds a millisecond bound is named with in the help. */
 const secondsOf = (milliseconds: number) =>
@@ -170,8 +172,10 @@ function nodeScriptSaveHelp() {
     route: [
       'codebook_continue until the run reads ended, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay) seals the history; a history that is unavailable or failed saves nothing.',
+      citableEventsHelp('nodeScript.historyUri', 'every stop and the end'),
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite every stop you explained, the end, and optionally the output.',
       'Claim a saved replay only on complete coverage: the run resource reports learningCoverage complete and captureMissing an empty list. A partial run (stops never reached, stopped, limit) saves with its missing stops named. A script that ended before its first stop (for example Cannot find module) is kept too: its output and end are the observed result, and its declared stops are named never reached; only a run that never started leaves no history.',
+      OPEN_SAVED_REPLAY_HELP,
     ],
     example: {
       tool: 'codebook_explain_node_history',
@@ -257,7 +261,7 @@ export function nodeScriptHelp() {
       NODE_SCRIPT_BUN_MINIMUM_API +
       ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command or environment can be declared, and of the options of Node only those of nodeOptions (see nodeOptions). Optional bounded script `args` (since API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
-      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything is spawned.',
+      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything of the repository runs (for loader: "bun", Codebook first asks the installed bun for its version, in an empty folder).',
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
       io: 'input',
     }),

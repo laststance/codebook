@@ -14,7 +14,7 @@ import type {
 } from './lldbRunTypes'
 import type {
   OutputTerminalEditor,
-  OutputTerminalPlacement,
+  PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
@@ -34,6 +34,7 @@ import {
   computeRustEndStops,
   isRustStopFinished,
   isSameRustPause,
+  settlesBeforeOnClock,
   UNREADABLE_RUST_DEBUGGER_STOP,
 } from './utils/rustRunShared'
 import { createRootHider, type CauseRoots } from './utils/sanitizeCause'
@@ -75,9 +76,7 @@ export type SharedLldbRunInput = {
   citedSources: ConfiguredDescriptor['sources']
   debugger: RustTestDebugger
   editor?: OutputTerminalEditor
-  prepareOutputTerminalPlace?: (
-    signal?: AbortSignal,
-  ) => Promise<OutputTerminalPlacement>
+  prepareOutputTerminalPlace?: PrepareOutputTerminalPlace
   privateRoots?: CauseRoots
   record?: (type: string, detail?: unknown) => unknown
   runClock: RunClock
@@ -239,13 +238,17 @@ export abstract class OwnedLldbRunBase<
     }
   }
 
-  /** Transitions a live run to `'stopped'`, stops the running limit, clears active pauses, and flushes output. */
-  protected enterStoppedState(): void {
+  /**
+   * Transitions a live run to `'stopped'`, stops the running limit, clears active pauses, and flushes output.
+   * @param tellEnd - Tells the history who stopped the run, after its last output and before anyone hears of the new state.
+   */
+  protected enterStoppedState(tellEnd?: () => void): void {
     this.runningLimit.stop()
     if (this.isTerminal()) return
     this.pause = undefined
     this.heldPause = undefined
     this.finishOutput('run-interrupted')
+    tellEnd?.()
     this.transition('stopped' as TState)
   }
 
@@ -301,6 +304,45 @@ export abstract class OwnedLldbRunBase<
     return debuggerStop
   }
 
+  /**
+   * Ends a run that was asked to stop: its preparation settles first, so nothing starts after it, then the debugger and the terminal close.
+   * Called by a profile's `stop()`, which marks the run stopped, adds what else it started and settles the stop ({@link OwnedLldbRunBase.settleStop}).
+   * @param deadlineAtMs - The stop's one deadline on the run's clock.
+   * @returns The debugger's answer, and a sentence part for a preparation that did not settle.
+   */
+  protected async endPreparationAndDebugger(deadlineAtMs: number): Promise<{
+    debuggerStop: RustDebuggerStop
+    unsettled: string[]
+  }> {
+    const { runClock } = this.baseDeps
+    const isPreparationSettled = await settlesBeforeOnClock(
+      this.preparation,
+      deadlineAtMs,
+      runClock,
+    )
+    await settlesBeforeOnClock(this.failureRelease, deadlineAtMs, runClock)
+    return {
+      debuggerStop: await this.stopDebuggerAndTerminal(deadlineAtMs),
+      unsettled: isPreparationSettled
+        ? []
+        : ['the preparation of the run did not end within the stop deadline'],
+    }
+  }
+
+  /** Tells the history how the program ended by itself, and ends the run. */
+  protected endWithResult(
+    report: (
+      history: THistory,
+      elapsedMs: number,
+      stops: LldbRunEndStops,
+    ) => void,
+  ): void {
+    this.tellHistory((history) =>
+      report(history, this.elapsedSinceLaunchMs(), this.endStops()),
+    )
+    this.transition('ended' as TState)
+  }
+
   /** Snapshot fields every profile's view shares. */
   protected commonViewFields() {
     return {
@@ -348,7 +390,9 @@ export abstract class OwnedLldbRunBase<
     }
   }
 
-  protected async openOutputTerminal(kind: 'Test' | 'Binary'): Promise<void> {
+  protected async openOutputTerminal(
+    kind: 'Test' | 'Binary' | 'Script',
+  ): Promise<void> {
     await this.terminalSlot.open({
       kind,
       runId: this.id,
@@ -382,6 +426,8 @@ export abstract class OwnedLldbRunBase<
       | 'readableValue'
       | 'isUnreadableValue'
       | 'opensLocalsForReplay'
+      | 'ownDebugger'
+      | 'readStop'
     >
   }): RustLldbLaunchInput {
     return {

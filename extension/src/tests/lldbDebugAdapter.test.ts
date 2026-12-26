@@ -514,6 +514,29 @@ for (const command of ['restart', 'attach'])
     assert.deepEqual(fake.adapters[0]?.requests, [])
   })
 
+// protects=a resume that Codebook asked for shows in the editor, which did not send the request itself: the event lldb-dap sends for it reaches the editor; fails_when=the adapter keeps `continued` to itself, so the editor shows the last pause until the next one; no_claim=that lldb-dap sends it (its version 21 does for every run on)
+test('the editor is told by the event of lldb-dap that a Rust or Swift program runs on', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected } = expectedLaunch()
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+  const told: string[] = []
+  adapter.onDidSendMessage((message) => {
+    if ('event' in message) told.push(String(message.event))
+  })
+  const dap = fake.adapters[0]!
+  dap.event('stopped', { reason: 'breakpoint', threadId: 1 })
+
+  // Act
+  dap.event('continued', { threadId: 1, allThreadsContinued: true })
+
+  // Assert
+  assert.deepEqual(told, ['stopped', 'continued'])
+})
+
 // protects=DAP messages split across stdout chunks, and two joined in one chunk, each reach the owner whole and in order; fails_when=framing assumes one message per chunk; no_claim=the OS's chunk sizes
 test('messages split across chunks or joined in one chunk arrive whole', async () => {
   // Arrange

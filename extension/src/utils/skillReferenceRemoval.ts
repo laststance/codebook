@@ -11,6 +11,7 @@ import {
   buildRemovalReceipts,
   commitRemovalReceipts,
   compactOwnerMetaOf,
+  describeChangedDestination,
   matchesOwnedBoundedFile,
   removeEmptyManagedDirectory,
   restoreDisplacedFileSafely,
@@ -434,6 +435,31 @@ async function finishCompletedRemovalCleanup(
   return { owner: pending.owner, completed: true }
 }
 
+/** Completes a removal that stopped after it took every file away. The way to the skill is checked after the recovery's last read and before its first change: a removal must not answer `removed` for a path that names another profile by then. */
+async function finishRecoveredRemoval(params: {
+  pending: PendingRemovalV2
+  destination: TransactionDestination
+  commandToRunAgain: string
+  /** The references receipt when the receipts still have to say `installed: false`; absent when they do. */
+  receiptsToCommit?: { referencesReceipt: SkillReferencesReceipt | undefined }
+  runtime: SkillTransactionRuntime
+}): Promise<{ owner: PendingRemovalV2['owner']; completed: true }> {
+  const { pending, destination, commandToRunAgain, runtime } = params
+  await runtime.assertRecoveryDestination(commandToRunAgain)
+  if (params.receiptsToCommit)
+    await commitRemovalReceipts(
+      destination,
+      pending,
+      params.receiptsToCommit.referencesReceipt,
+    )
+  return finishCompletedRemovalCleanup(
+    pending,
+    destination,
+    commandToRunAgain,
+    runtime,
+  )
+}
+
 /** Restores displaced removal operations, throwing a detailed refusal if any file could not be restored, otherwise unlinking `removal.json`. */
 async function restoreAndDropRemovalJournal(params: {
   pending: PendingRemovalV2
@@ -492,26 +518,25 @@ async function recoverUncommittedRemovalV2(params: {
     })
     return undefined
   }
-  if (state.allLiveAbsent && state.anyDisplaced) {
-    await commitRemovalReceipts(destination, pending, referencesReceipt)
-    return finishCompletedRemovalCleanup(
+  if (state.allLiveAbsent && state.anyDisplaced)
+    return finishRecoveredRemoval({
       pending,
       destination,
       commandToRunAgain,
+      receiptsToCommit: { referencesReceipt },
       runtime,
-    )
-  }
+    })
   if (state.allLiveAbsent) {
     if (skillReceipt?.installed || referencesReceipt?.installed)
       throw new Error(
         `Removed ${runtime.hostLabel} skill is missing before its receipt was updated; Codebook preserved the recovery record.${startOverBy(destination.removalPath, commandToRunAgain)}`,
       )
-    return finishCompletedRemovalCleanup(
+    return finishRecoveredRemoval({
       pending,
       destination,
       commandToRunAgain,
       runtime,
-    )
+    })
   }
   await restoreAndDropRemovalJournal({
     pending,
@@ -521,6 +546,32 @@ async function recoverUncommittedRemovalV2(params: {
     runtime,
   })
   return { owner: pending.owner, completed: false }
+}
+
+/** Says whether a removal passed its commit before it stopped: one receipt with its transaction id says `installed: false`. */
+function hasCommittedReceipt(
+  pending: PendingRemovalV2,
+  skillReceipt: SkillReceiptRecord | undefined,
+  referencesReceipt: SkillReferencesReceipt | undefined,
+): boolean {
+  return [skillReceipt, referencesReceipt].some(
+    (receipt) =>
+      receipt?.transactionId === pending.transactionId && !receipt.installed,
+  )
+}
+
+/** Says whether a committed removal stopped between its two receipts, so one of them still has to be written. */
+function lacksCommittedReceipt(
+  pending: PendingRemovalV2,
+  skillReceipt: SkillReceiptRecord | undefined,
+  referencesReceipt: SkillReferencesReceipt | undefined,
+): boolean {
+  if (skillReceipt?.transactionId !== pending.transactionId) return true
+  return Boolean(
+    pending.referencesMaxBytes !== undefined &&
+    referencesReceipt?.installed &&
+    referencesReceipt.transactionId !== pending.transactionId,
+  )
 }
 
 /**
@@ -551,25 +602,20 @@ export async function recoverRemovalTransactionV2(
   const skillReceipt = await runtime.readSkillReceipt(commandToRunAgain)
   const referencesReceipt =
     await runtime.readReferencesReceipt(commandToRunAgain)
-  const isCommitted =
-    (skillReceipt?.transactionId === pending.transactionId &&
-      !skillReceipt.installed) ||
-    (referencesReceipt?.transactionId === pending.transactionId &&
-      !referencesReceipt.installed)
-  if (isCommitted) {
-    const needsRefsWrite = Boolean(
-      pending.referencesMaxBytes !== undefined &&
-      referencesReceipt?.installed &&
-      referencesReceipt.transactionId !== pending.transactionId,
-    )
-    if (skillReceipt?.transactionId !== pending.transactionId || needsRefsWrite)
-      await commitRemovalReceipts(destination, pending, referencesReceipt)
-    return finishCompletedRemovalCleanup(
+  if (hasCommittedReceipt(pending, skillReceipt, referencesReceipt)) {
+    return finishRecoveredRemoval({
       pending,
       destination,
       commandToRunAgain,
+      receiptsToCommit: lacksCommittedReceipt(
+        pending,
+        skillReceipt,
+        referencesReceipt,
+      )
+        ? { referencesReceipt }
+        : undefined,
       runtime,
-    )
+    })
   }
   return recoverUncommittedRemovalV2({
     pending,
@@ -787,7 +833,7 @@ export async function executeRemovalTransactionV2(params: {
   if (!(await runtime.isDestinationUnchanged(runtime.removalCommand))) {
     await runtime.fs.unlink(destination.removalPath).catch(() => undefined)
     throw new Error(
-      `${runtime.hostLabel} skill destination changed during removal: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook did not remove it and left it in place. Run ${runtime.removalCommand} again.`,
+      `${runtime.hostLabel} skill destination changed during removal: ${describeChangedDestination(destination)}. Codebook did not remove it and left it in place. Run ${runtime.removalCommand} again.`,
     )
   }
   await displaceRemovalTargets(pending, destination, runtime)

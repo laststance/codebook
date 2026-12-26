@@ -403,7 +403,7 @@ test('a browser study chosen over a selected test replay replaces it only once i
     assert.notEqual(harness.panelColumn('codebook.studyContext'), undefined)
     assert.equal(
       harness.summary.webview.html.includes(
-        'Open saved learning from Codebook to view its summary.',
+        'Open a replay from the Learning Library to view its summary.',
       ),
       true,
     )

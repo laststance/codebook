@@ -377,7 +377,7 @@ test('Return to Live after a failed same-study Reload ends the failed replay', a
       {
         recording: harness.controller.state().studyId,
         summaryPlaceholder: harness.summary.webview.html.includes(
-          'Open saved learning from Codebook to view its summary.',
+          'Open a replay from the Learning Library to view its summary.',
         ),
         selectionRefusal,
       },
@@ -632,7 +632,7 @@ for (const requester of ['learner', 'agent'] as const) {
           testReplay:
             harness.reader.inspect().view?.nodeHistory?.header.studyId,
           summaryPlaceholder: harness.summary.webview.html.includes(
-            'Open saved learning from Codebook to view its summary.',
+            'Open a replay from the Learning Library to view its summary.',
           ),
           controlErrors: readerSeams(harness).errorLines(),
           toldFailures: [...harness.errorMessages],
@@ -704,7 +704,7 @@ async function settleReload(
 
 /** The Learning summary's text while the reader shows no replay. */
 const SUMMARY_PLACEHOLDER =
-  'Open saved learning from Codebook to view its summary.'
+  'Open a replay from the Learning Library to view its summary.'
 
 // Value: protects=Reload pressed again after a same-study Reload's load failed loads the recording again, so the learner is not stuck on the failed replay with a refusal; fails_when=the Reload action refuses with "Select a recording first." because no recording is active after the failed load (Cycle 0052 task 31); why_new=the Reload mark's failed cell had no second Reload; seam=a Reload whose debugger replacement is failed once, then the Reload action again; no_claim=the native pane's pixels
 test('Reload pressed again after a failed same-study Reload loads the recording', async () => {
@@ -2138,7 +2138,7 @@ const DROPPED_CHOICE_SENTENCES = {
     'the Study workspace is closed. To continue, run “Codebook: Open Study Workspace”, then make your choice again.',
   closing:
     'the Study workspace is closing. When it has closed, run “Codebook: Open Study Workspace”, then make your choice again.',
-  left: 'the Learning summary is not showing a replay. Open a replay from Saved studies, then make your choice again.',
+  left: 'the Learning summary is not showing a replay. Open a replay from the Learning Library, then make your choice again.',
 } as const
 
 /** What a dropped-choice message is built from. */

@@ -46,7 +46,7 @@ test('an agent’s replay open while the chat view has the keyboard leaves the k
       harness.informationMessages.map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {
@@ -192,7 +192,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
       action: 'select',
     })
 
-    // Assert: no document was shown with the keyboard, only the moments' view, which the learner's own open had shown already, was focused again (without the keyboard, no container switch), the chat view still has the keyboard, and the two sentences say where the Application group and the replay's controls are.
+    // Assert: no document was shown with the keyboard, the bottom panel that closed with the replay stays closed, the chat view still has the keyboard, and the two sentences say where the Application group and the replay's controls are.
     assert.deepEqual(
       harness
         .textDocumentShows()
@@ -200,9 +200,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
         .filter((shown) => !shown.preserveFocus),
       [],
     )
-    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [
-      { command: 'codebook.observedMoments.focus', preserveFocus: true },
-    ])
+    assert.deepEqual(harness.viewFocusCommands.slice(viewFocusBefore), [])
     assert.equal(harness.keyboardInView(), true)
     assert.deepEqual(
       harness.informationMessages
@@ -210,7 +208,7 @@ test('an agent’s Study selection while a replay stays loaded and the chat view
         .map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {
@@ -234,6 +232,15 @@ for (const host of ['VS Code', 'Cursor'] as const)
         studyId: harness.studyId,
         action: 'open',
         expectedRevision: harness.controller.state().revision,
+      })
+      await harness.controller.settle()
+      // The replay is left before its stop, so no paused frame brings the recorded source in front of the Application pane.
+      harness.service.playback({
+        instanceId: harness.service.instanceId,
+        studyId: harness.studyId,
+        action: 'seek',
+        expectedRevision: harness.controller.state().revision,
+        positionMs: 50,
       })
       await harness.controller.settle()
       await harness.reader.close()
@@ -303,6 +310,15 @@ test('in Cursor beside its chat part, an agent’s Study selection that reopens 
       studyId: harness.studyId,
       action: 'open',
       expectedRevision: harness.controller.state().revision,
+    })
+    await harness.controller.settle()
+    // The replay is left before its stop, so no paused frame brings the recorded source in front of the Application pane.
+    harness.service.playback({
+      instanceId: harness.service.instanceId,
+      studyId: harness.studyId,
+      action: 'seek',
+      expectedRevision: harness.controller.state().revision,
+      positionMs: 50,
     })
     await harness.controller.settle()
     await harness.reader.close()
@@ -1824,7 +1840,7 @@ test('an agent’s replay open in VS Code while the learner types in the bottom 
       harness.informationMessages.map((message) => message.message),
       [
         'Codebook opened its Application pane in a new editor group. If you were typing in a file or another editor tab, that group has the keyboard now: click there to type again. If you were typing in the chat, the terminal or another view, the keyboard is still there.',
-        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, click Learning summary at the top of the secondary side bar (View: Toggle Secondary Side Bar Visibility shows the bar) or the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
+        'Codebook showed the replay an agent asked for without bringing its controls to the front, so a chat or a terminal there keeps its place and your keyboard. To play it, press Show Learning Summary on this notice (on later agent opens, run Codebook: Show Learning Summary), or open the codebook tab of the bottom panel (View: Toggle Panel Visibility shows the panel).',
       ],
     )
   } finally {

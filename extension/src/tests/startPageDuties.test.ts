@@ -119,6 +119,18 @@ const DUTIES: readonly {
     ],
   },
   {
+    reference:
+      'Before `codebook_start`, tell the learner what the script changes with these arguments',
+    pages: ['bash-script'],
+    says: [
+      'Which script runs, in which folder and with which arguments',
+      'what it changes with them',
+      'files, databases and remote services',
+      'The editor will ask them to confirm',
+      'the chat cannot answer that dialog',
+    ],
+  },
+  {
     reference: 'When the repository holds several Manifest V3 extensions',
     pages: ['chrome-extension'],
     says: ['holds several extensions', 'ask which one, once'],

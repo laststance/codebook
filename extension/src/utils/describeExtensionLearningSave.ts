@@ -12,7 +12,13 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** What the words of a structured-history run's Save name: an extension run (pauses, frames, result), a script run (stops, output, end) or a Rust test run (stops, output, result). */
 export type StructuredSaveWords = {
-  noun: 'extension' | 'script' | 'Rust test' | 'Rust binary' | 'Swift test'
+  noun:
+    | 'extension'
+    | 'script'
+    | 'Rust test'
+    | 'Rust binary'
+    | 'Swift test'
+    | 'Bash script'
   label: ReplayLabel
   /** What the replay keeps, for the recording tooltip. */
   recorded: string

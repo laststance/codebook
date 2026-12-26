@@ -2,7 +2,9 @@ import {
   NODE_SERVER_HISTORY_REASON_CODES as CODES,
   NODE_SERVER_MISSING_LIST_LIMIT,
   NODE_SERVER_REQUEST_CAPTURE_LIMIT,
+  OPEN_SAVED_REPLAY_HELP,
 } from './constants'
+import { citableEventsHelp } from './utils/citableEventsHelp'
 
 /** What each partial reason of a server history means for an agent, and what to do about it; keyed by the stable code `captureMissing` lists and the README's troubleshooting table repeats. */
 const NODE_SERVER_SAVE_CODE_HELP: readonly {
@@ -97,9 +99,10 @@ export function nodeServerSaveHelp() {
     route: [
       'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
-      'Read codebook://node-history/<studyId>/events (the study id is runId-bound: nodeServer.historyUri): a lean list of citable events; codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri.',
+      `${citableEventsHelp('nodeServer.historyUri', 'the request, every stop hit, and the response or request failure')} codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri (the study id is runId-bound).`,
       'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite the request, every stop you explained, the response or request failure, and optionally output.',
       'Read the run resource again: claim a saved replay only when nodeServer.learningCoverage is complete and nodeServer.captureMissing is an empty list.',
+      OPEN_SAVED_REPLAY_HELP,
     ],
     references: [
       {
@@ -111,7 +114,7 @@ export function nodeServerSaveHelp() {
       {
         type: 'stop',
         shape:
-          '{ type: "stop", sequence, sourceHash, declaredStopIndex? } (the hash of the executed source the stop entry lists; declaredStopIndex is the 0-based declared stop the events list shows, and when you give it the cited sequence must be a hit of that stop)',
+          '{ type: "stop", sequence, sourceHash, declaredStopIndex? } (the hash of the executed source and the 0-based declaredStopIndex stand with the stop in citableEvents; when you give declaredStopIndex, the cited sequence must be a hit of that stop)',
       },
       {
         type: 'output',
@@ -122,7 +125,7 @@ export function nodeServerSaveHelp() {
     ],
     verdicts: {
       saved:
-        'The history is sealed: it is listed in Saved studies and opens as a Server replay.',
+        'The history is sealed: the Learning Library lists it and opens it as a Server replay.',
       captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
       learningComplete:
         'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure. Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',

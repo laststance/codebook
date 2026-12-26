@@ -72,9 +72,6 @@
     "src/extension.ts": {
       "complexity_moderate": {
         "count": 2
-      },
-      "crap_moderate": {
-        "count": 1
       }
     },
     "src/nativeRepositoryBootstrap.ts": {
@@ -315,14 +312,6 @@
         "count": 2
       }
     },
-    "src/utils/answerDeepWikiQuestion.ts": {
-      "complexity_moderate": {
-        "count": 2
-      },
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "src/utils/assertDevelopmentWorkspace.ts": {
       "complexity_moderate": {
         "count": 1
@@ -484,30 +473,31 @@
   "runtime_coverage_findings": [],
   "target_keys": [
     "src/studyModel.ts:dead code",
-    "src/utils/validateConfiguredStudyEvidence.ts:high impact",
+    "src/utils/validateConfiguredStudyEvidence.ts:complexity",
     "src/utils/assertStudyCheckpoint.ts:high impact",
     "src/utils/hasNewlyKnownSecretInObservation.ts:high impact",
     "src/service.ts:complexity",
     "src/resources.ts:complexity",
     "src/utils/decodeConfiguredStudy.ts:high impact",
-    "src/utils/validateRecordingContext.ts:high impact",
     "src/ui/studyHtml.ts:complexity",
+    "src/utils/validateRecordingContext.ts:high impact",
+    "src/utils/answerDeepWikiQuestion.ts:hidden coupling",
     "src/recordingStore.ts:complexity",
-    "src/utils/projectConfiguredStudy.ts:complexity",
     "src/learningLibrary.ts:hidden coupling",
+    "src/utils/projectConfiguredStudy.ts:complexity",
     "src/recordingSchemas.ts:dead code",
     "src/studyWorkspace.ts:complexity",
-    "src/utils/projectRecording.ts:high impact",
     "skills/codebook/render-wiki.mjs:high impact",
+    "src/utils/configuredDomExpression.ts:high impact",
+    "src/utils/projectRecording.ts:high impact",
     "src/utils/projectLearningSummary.ts:high impact",
     "src/playbackController.ts:complexity",
-    "src/server.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
-    "src/utils/configuredDomExpression.ts:complexity",
-    "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
-    "src/repositoryReader.ts:complexity",
+    "src/server.ts:complexity",
     "src/ownedRepositoryBreakpoint.ts:complexity",
+    "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
     "skills/codebook/publish-wiki.mjs:high impact",
+    "src/repositoryReader.ts:complexity",
     "skills/codebook/render-wiki-diagrams.mjs:complexity",
     "src/utils/validateRepositoryBook.ts:complexity",
     "src/runtimeSupport/hostBrowser.ts:complexity",

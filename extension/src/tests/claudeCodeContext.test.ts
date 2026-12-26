@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -133,4 +133,37 @@ test('a VS Code window without the Claude Code extension sets no key', async (co
   await window.setInstalled(false)
   // Assert
   assert.deepEqual(window.calls, [])
+})
+
+// Value: protects=the Command Palette listing Codebook: Remove Managed Claude Code Setup only while the window's Claude Code key is on; fails_when=the manifest drops the command, drops the `when` (every editor then lists a command that refuses to run there) or names another key than the one the window sets above; no_claim=that the editor hides the entry (a native check opens the palette)
+test('the manifest lists Remove Managed Claude Code Setup in the Command Palette only while codebook.hasClaudeCode is on', async () => {
+  // Arrange
+  const manifest: {
+    contributes: {
+      commands: Array<{ command: string; title: string }>
+      menus: { commandPalette: Array<{ command: string; when?: string }> }
+    }
+  } = JSON.parse(
+    await readFile(resolve(__dirname, '../../package.json'), 'utf8'),
+  )
+  // Act
+  const declared = manifest.contributes.commands.filter(
+    (entry) => entry.command === 'codebook.removeManagedClaudeSetup',
+  )
+  const listed = manifest.contributes.menus.commandPalette.filter(
+    (entry) => entry.command === 'codebook.removeManagedClaudeSetup',
+  )
+  // Assert
+  assert.deepEqual(declared, [
+    {
+      command: 'codebook.removeManagedClaudeSetup',
+      title: 'Codebook: Remove Managed Claude Code Setup',
+    },
+  ])
+  assert.deepEqual(listed, [
+    {
+      command: 'codebook.removeManagedClaudeSetup',
+      when: 'codebook.hasClaudeCode',
+    },
+  ])
 })

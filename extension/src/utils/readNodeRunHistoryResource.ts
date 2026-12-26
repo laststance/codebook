@@ -1,11 +1,14 @@
 import type { z } from 'zod'
 
+import type { BashScriptHistoryEntry } from '../bashScriptHistorySchemas'
+import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   SWIFT_TEST_PROFILE,
+  BASH_SCRIPT_PROFILE,
 } from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
@@ -27,12 +30,14 @@ import type { SwiftTestHistoryEntry } from '../swiftTestHistorySchemas'
 import type { SwiftTestHistorySummary } from '../swiftTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
+import { listCitableEvents } from './listCitableEvents'
 import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
 import { readJsonPage } from './readJsonPage'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
 import { readStopDetail } from './readStopDetail'
+import { rehydrateMaskedEntries } from './rehydrateServerStopSnapshot'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /** Creates a pager bound to `service`'s learner-secret snapshot captured before store I/O, or falls back to unmasked {@link readJsonPage} when called directly without a service. */
@@ -105,7 +110,8 @@ export function leanEndClosedRunEvent(
     | NodeScriptHistoryEntry
     | RustTestHistoryEntry
     | RustBinHistoryEntry
-    | SwiftTestHistoryEntry,
+    | SwiftTestHistoryEntry
+    | BashScriptHistoryEntry,
 ): LeanRunEvent | undefined {
   switch (entry.type) {
     case 'stop':
@@ -167,7 +173,8 @@ export function nodeRunVerdicts(
     | typeof NODE_SCRIPT_PROFILE
     | typeof RUST_TEST_PROFILE
     | typeof RUST_BIN_PROFILE
-    | typeof SWIFT_TEST_PROFILE,
+    | typeof SWIFT_TEST_PROFILE
+    | typeof BASH_SCRIPT_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -183,6 +190,7 @@ export function nodeRunVerdicts(
     | RustTestHistorySummary
     | RustBinHistorySummary
     | SwiftTestHistorySummary
+    | BashScriptHistorySummary
     | undefined,
   sealed: boolean,
 ) {
@@ -317,6 +325,34 @@ export async function readNodeRunHistoryResource<
     history: { ...history, header: profile.maskHeader(history.header) },
     suffix,
     verdicts: (summary) => verdicts(summary, history.seal !== undefined),
+    citations: (eventsUri) =>
+      listCitableEvents(
+        history.entries,
+        store.citableEventsOf(history),
+        eventsUri,
+      ),
     pageJson,
   })
+}
+
+/**
+ * Says how the resources of a run closed by one `end` are read: output masked again, long texts left out of the list, and each stop's source put back for its detail.
+ * Called by {@link readSwiftTestHistoryResource} and {@link readBashScriptHistoryResource}.
+ * @param mask - The masking of saved output for the profile's entries ({@link maskSavedOutputEntries}).
+ * @returns The rules for {@link readNodeRunHistoryResource}.
+ * @example endClosedReading<BashScriptHistoryTypes>(maskSavedOutputEntries)
+ */
+export function endClosedReading<
+  Types extends HistoryTypes & {
+    Entry: SwiftTestHistoryEntry | BashScriptHistoryEntry
+  },
+>(
+  mask: (entries: readonly Types['Entry'][]) => Types['Entry'][],
+): NodeRunResourceProfile<Types> {
+  return {
+    mask,
+    lean: leanEndClosedRunEvent,
+    rehydrate: (entries) => rehydrateMaskedEntries(mask(entries)),
+    maskHeader: (header) => header,
+  }
 }

@@ -25,10 +25,7 @@ import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
 
 import { createHarness } from './helpers'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
-import {
-  REPLAY_READER_REFUSAL,
-  readerShowingReplay,
-} from './utils/readerShowingReplay'
+import { readerShowingReplay } from './utils/readerShowingReplay'
 import { ROOT_MODE_EXECUTION_PLAN } from './utils/rootModeExecutionPlan'
 
 /** The result a passing test's final continuation answers. */
@@ -916,7 +913,7 @@ test('codebook_playback refuses a test replay’s study before the presentation 
     assert.equal(runRefusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
     assert.equal(
       runRefusal.message,
-      `codebook_playback cannot control study ${runStudyId}: it is a node-test replay, which the learner opens from Saved studies or Open replay.`,
+      `codebook_playback cannot control study ${runStudyId}: it is a node-test replay. Only the learner opens the replay: when they ask you to, name the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette).`,
     )
     assert.ok(listedRefusal instanceof StudyError)
     assert.equal(listedRefusal.code, 'PLAYBACK_PROFILE_UNSUPPORTED')
@@ -1156,7 +1153,7 @@ test('a test run stopped before its history began offers no read-history and fre
 
 /** The sentence the node-test profile and its refusal give while the saved studies fill the limit, with the Trash available. */
 const FULL_STORAGE_REMEDY =
-  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
+  'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.'
 
 // Value: protects=codebook_status reading the node-test profile as not ready while the saved studies fill the Saved Study Limit (77 of 64), with a missing sentence naming the count, the limit and the remedy, and the browser profile unaffected; fails_when=the profile reads ready with no missing entry so the agent spends its preparation on a start that is refused, or the sentence names neither the count nor the limit; why_new=status ignored the saved-study capacity for the test profile (F92, D7); seam=the history store's limit and library count are injected; no_claim=the setting's lookup in the editor
 test('codebook_status reads the node-test profile as not ready, naming the count and the limit, while the saved studies fill the limit', async () => {
@@ -1236,6 +1233,60 @@ test('a node-test start refused for full saved-study storage answers a typed PRE
   }
 })
 
+// Value: protects=a chat that ends a test run with codebook_stop is told to save what it explained, with the events of the history a step cites; fails_when=beforeAnswering or explainArguments is missing, counts stops instead of naming events, or stays once everything is explained; why_new=a chat answered well and saved nothing (Devin Local, 2026-12-25); no_claim=the other kinds of runs (beforeAnswering tests)
+test('stopping a Node test run asks the chat to save an explanation of its stops and its result before it answers, until all are explained', async () => {
+  // Arrange
+  const run = await testRunHarness({ stops: 2 })
+  try {
+    const { record } = await run.start()
+    await continueCurrentPause(run.service, record)
+    await continueCurrentPause(run.service, record)
+    const ids = { instanceId: run.service.instanceId, runId: record.id }
+
+    // Act
+    const { state } = await run.service.stopForTool(ids)
+    const steps = state.explainArguments?.content.steps ?? []
+    const history = await run.service.nodeHistoryStore!.read(state.studyId)
+    await run.service.explainNodeHistory({
+      studyId: state.studyId,
+      expectedRevision: 0,
+      content: materialCiting(
+        history.entries.flatMap(
+          (entry): Parameters<typeof materialCiting>[0] =>
+            entry.type === 'stop'
+              ? [
+                  {
+                    type: 'stop' as const,
+                    sequence: entry.sequence,
+                    sourceHash: entry.source.hash,
+                  },
+                ]
+              : entry.type === 'result'
+                ? [{ type: 'result' as const, sequence: entry.sequence }]
+                : [],
+        ),
+      ),
+    })
+    const explained = run.service.state(record)
+
+    // Assert
+    assert.match(
+      state.beforeAnswering ?? '',
+      /^The learner can replay this run, but nothing explains its stops yet\. Save what you told them now with codebook_explain_node_history \(a step for events \d+, \d+ and \d+, /,
+    )
+    assert.deepEqual(
+      steps.map(({ reference }) => [reference.type, reference.sequence]),
+      history.entries
+        .filter(({ type }) => type === 'stop' || type === 'result')
+        .map(({ type, sequence }) => [type, sequence]),
+    )
+    assert.equal(explained.nodeTest?.learningCoverage, 'complete')
+    assert.equal('beforeAnswering' in explained, false)
+  } finally {
+    await run.harness.close()
+  }
+})
+
 // Value: protects=the run resource's nextActions for a test history sealed with no entry (stopped before the first stop): no save-node-learning, because nothing is left to explain or save; fails_when=the action is offered for an empty history, so the agent asks the learner for a Save item that does not show; why_new=nextActions offered save-node-learning for any history whose coverage was not complete (F71); seam=the owned run is a fake whose first stop a stop cancels; no_claim=the Save item's visibility in the status bar (nodeLearningSave tests)
 test('a test history sealed with no entry does not offer save-node-learning', async () => {
   // Arrange
@@ -1262,6 +1313,7 @@ test('a test history sealed with no entry does not offer save-node-learning', as
     // Assert
     assert.equal(record.nodeHistoryEntryCount, 0)
     assert.equal(state.nextActions.includes('save-node-learning'), false)
+    assert.equal('beforeAnswering' in state, false)
   } finally {
     await run.harness.close()
   }
@@ -2348,31 +2400,19 @@ test('a failed release of a test run names no storage path in the stop rejection
   }
 })
 
-// protects=a node-test start while the open reader shows a saved replay is refused before any test process or history exists, and the same start is accepted once the reader follows the run again; fails_when=the run starts and its Application tab keeps drawing the replay's frame while Run and Debug shows the replay's values beside the live stop; no_claim=the reader itself (a stub reports it)
-test('a node-test start while the reader shows a saved replay is refused before the test starts and runs after the return to the current run', async () => {
+// protects=a Node test asks for the Study: the chat had to open its pane before every test, and an open replay cost the learner's next question a refused run (both seen natively); fails_when=a test run needs the reader's position, or starts before a replay is left; no_claim=the reader itself (a stub reports it)
+test('a node-test start while the reader shows a saved replay runs the test once the replay made way, without a reader that follows it', async () => {
   // Arrange
   const run = await testRunHarness()
-  let fileChecks = 0
-  run.service.environment.checkNodeTestFiles = async () => {
-    fileChecks++
-    return ROOT_MODE_EXECUTION_PLAN
-  }
   const reader = readerShowingReplay(run.service)
   try {
     // Act
-    const refused = await run.start('over-replay')
-    await waitUntil(() => refused.record.stopped, 'the refused run released')
-    const checksWhileRefused = fileChecks
-    reader.returnToCurrent()
-    const accepted = await run.start('after-return')
+    const { record } = await run.start('over-replay')
+
     // Assert
-    assert.equal(refused.record.error?.code, 'PRESENTATION_UNAVAILABLE')
-    assert.equal(refused.record.error?.message, REPLAY_READER_REFUSAL)
-    assert.equal(refused.record.nodeHistoryWriter, undefined)
-    assert.equal(refused.record.nodeRun, undefined)
-    assert.equal(checksWhileRefused, 0)
-    assert.equal(accepted.record.error, undefined)
-    assert.equal(accepted.record.nodePhase, 'paused')
+    assert.deepEqual(reader.waysMade, [false])
+    assert.equal(record.error, undefined)
+    assert.equal(record.nodePhase, 'paused')
   } finally {
     await run.harness.close()
   }

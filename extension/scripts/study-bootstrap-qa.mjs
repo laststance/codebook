@@ -3878,7 +3878,8 @@ async function check(page, options, collected) {
       await publish(serverReplayMessage(true, true))
       const serverAfterExplanation = await readServerStudy()
       await page.setViewportSize({ width: 320, height: 720 })
-      const serverTitleLines = await renderedLines(page, '#node-learning-title')
+      // The page's heading names this replay by its learning title, which stands there alone.
+      const serverTitleLines = await renderedLines(page, '#title')
       await page.setViewportSize({ width: 600, height: 800 })
       // Act: the Application document at each response state, in a page of its own.
       const serverDocument = await openApplication(
@@ -5765,7 +5766,7 @@ async function check(page, options, collected) {
         }, id)
       // Act: the long title in the narrow side bar, reached from the control before it with Tab (SD-4, DR-11).
       const clampedSummaryTitle = await titleReading('learning-title')
-      await page.locator('#reader-options > summary').focus()
+      await page.locator('.learning-header [data-shortcut-help]').focus()
       await page.keyboard.press('Tab')
       const focusedSummaryTitle = await titleReading('learning-title')
       await page.locator('#reader-options > summary').focus()
@@ -6461,7 +6462,7 @@ async function check(page, options, collected) {
       await publish({ ...options.message, contentTab: 'live' })
       await publish({ ...options.message, contentTab: 'overview' })
       await publish({ ...withValues, presentation: presentationOf(true) })
-      /** Reads the presentation status and the disclosure it stands under: the region, whether the disclosure is open, the line's height and how far it starts below the disclosure. */
+      /** Reads the presentation status and what stands around it: whether the pane controls are open, the line's height, how far it starts below the title's row, and whether the pane controls stand below it. */
       const presentationLine = () =>
         page.evaluate(() => {
           const line = document
@@ -6471,9 +6472,13 @@ async function check(page, options, collected) {
           return {
             disclosureOpen: disclosure.open,
             height: Math.round(line.height),
-            belowDisclosure: Math.round(
-              line.top - disclosure.getBoundingClientRect().bottom,
+            belowTitle: Math.round(
+              line.top -
+                document
+                  .querySelector('.learning-header')
+                  .getBoundingClientRect().bottom,
             ),
+            controlsBelow: disclosure.getBoundingClientRect().top > line.bottom,
           }
         })
       const statusBeforeNotice = {
@@ -6495,13 +6500,18 @@ async function check(page, options, collected) {
       }
       // Assert
       cases.push({
-        name: 'on the Recording tab, which closes Study view and pane controls, the presentation status is in the page, rendered and empty, and the pane looks as it does without it; a layout that is not confirmed is its first text, shown under the closed disclosure, and a confirmed layout empties it again',
+        name: 'in a replay, which folds Study view and pane controls below the explanation, the presentation status is in the page, rendered and empty, and the pane looks as it does without it; a layout that is not confirmed is its first text, shown under the title, and a confirmed layout empties it again',
         actual: { statusBeforeNotice, statusWithNotice, statusAfterNotice },
         passed:
           JSON.stringify(statusBeforeNotice) ===
             JSON.stringify({
               region: emptyRegion('presentation-status'),
-              line: { disclosureOpen: false, height: 0, belowDisclosure: 8 },
+              line: {
+                disclosureOpen: false,
+                height: 0,
+                belowTitle: 12,
+                controlsBelow: true,
+              },
               looks: { moved: [], samePixels: true },
             }) &&
           JSON.stringify(statusWithNotice) ===
@@ -6510,7 +6520,12 @@ async function check(page, options, collected) {
                 ...emptyRegion('presentation-status'),
                 text: 'Layout not confirmed. Restore it or focus a pane below.',
               },
-              line: { disclosureOpen: false, height: 24, belowDisclosure: 8 },
+              line: {
+                disclosureOpen: false,
+                height: 24,
+                belowTitle: 12,
+                controlsBelow: true,
+              },
             }) &&
           JSON.stringify(statusAfterNotice) ===
             JSON.stringify(statusBeforeNotice),
@@ -6531,7 +6546,7 @@ async function check(page, options, collected) {
       const compactLooksAfter = await looksAsWithout('#presentation-status')
       // Assert: compact replay retains the status gap required in both native hosts.
       cases.push({
-        name: 'a 299 px learning summary places its layout notice eight pixels below closed and expanded pane controls and clears it without an empty band',
+        name: 'a 299 px learning summary places its layout notice eight pixels below the title, above closed and expanded pane controls, and clears it without an empty band',
         actual: {
           compactClosedNotice,
           compactOpenNotice,
@@ -6542,9 +6557,11 @@ async function check(page, options, collected) {
         },
         passed:
           compactClosedNotice.disclosureOpen === false &&
-          compactClosedNotice.belowDisclosure === 8 &&
+          compactClosedNotice.belowTitle === 8 &&
+          compactClosedNotice.controlsBelow &&
           compactOpenNotice.disclosureOpen === true &&
-          compactOpenNotice.belowDisclosure === 8 &&
+          compactOpenNotice.belowTitle === 8 &&
+          compactOpenNotice.controlsBelow &&
           JSON.stringify(compactEmptyBefore) ===
             JSON.stringify(emptyRegion('presentation-status')) &&
           JSON.stringify(compactEmptyAfter) ===
@@ -7967,6 +7984,43 @@ async function check(page, options, collected) {
       focusInReplacedPaneOnReturn === 'overview-tab' &&
       focusInReplacedPaneWithFocus === 'overview-tab',
   })
+
+  // protects=the bottom panel offers Return to current pause, Continue inspected pause and Stop of a script that is over (seen natively in Devin Desktop), or takes Stop from one that goes on.
+  // Arrange: the bottom panel's pane without a Study's replay, open during a script's run.
+  await openPane('moments', { width: 1200, height: 400 })
+  for (const [liveState, status, shown] of [
+    ['preparing', 'Runtime — preparing', 'stop'],
+    ['paused', 'Runtime — paused', 'stop'],
+    ['ended', 'Runtime — ended', ''],
+    ['failed', 'Runtime — failed', ''],
+    ['stopped', '', ''],
+  ]) {
+    // A paused test names the item of its article, and no title of it: the panel read "Live study — paused at undefined" (seen natively in VS Code).
+    const model =
+      liveState === 'paused'
+        ? { ...options.message.model, currentItemId: 'memo-equality' }
+        : options.message.model
+    // Act
+    await publish({
+      ...options.message,
+      model,
+      liveState,
+      liveRunHasNoPage: true,
+    })
+    const strip = await page.evaluate(() => ({
+      status: document.getElementById('runtime').textContent,
+      shown: Array.from(document.querySelectorAll('.live-strip [data-action]'))
+        .filter((control) => control.checkVisibility())
+        .map((control) => control.dataset.action)
+        .join(),
+    }))
+    // Assert
+    cases.push({
+      name: `in the bottom panel, a run without a page that reads ${liveState} ${shown ? 'offers its Stop alone' : 'offers no control'}`,
+      actual: strip,
+      passed: strip.status === status && strip.shown === shown,
+    })
+  }
 
   // Arrange: the bottom panel's pane, which has no content tabs: a focus that loses its control goes to Play while the transport is shown, else to the first control the pane shows.
   await openPane('moments', { width: 1200, height: 400 })
@@ -10446,6 +10500,66 @@ async function check(page, options, collected) {
       ),
   })
 
+  // Arrange: two deleted replays whose folders never reached the Trash, as the host names them after an editor restart.
+  const leftFolders = [
+    '/Users/learner/Library/Application Support/Code/User/globalStorage/laststance.codebook/learning/0123456789abcdef/removed-histories.v1/5f0c1a52-0a54-4c6e-9d43-3f1b2c4d5e6f_0b8f6a11-7c39-4d2e-8a55-9c0d1e2f3a4b.7d9e8f10-1a2b-4c3d-8e4f-5a6b7c8d9e0f',
+    '/Users/learner/Library/Application Support/Code/User/globalStorage/laststance.codebook/learning/0123456789abcdef/removed-histories.v1/5f0c1a52-0a54-4c6e-9d43-3f1b2c4d5e6f_1c9a7b22-8d4a-4e3f-9b66-0d1e2f3a4b5c.8e0f9a21-2b3c-4d4e-9f50-6b7c8d9e0f1a',
+  ]
+  /** Reads the disclosure of the folders deleted replays left on disk, whether the page grew wider than the pane, and where the keyboard focus is. */
+  const removedReplays = () =>
+    page.evaluate(() => {
+      const disclosure = document.getElementById('removed-replays')
+      return {
+        isShown: disclosure.getClientRects().length > 0,
+        isOpen: disclosure.open,
+        summary: disclosure.querySelector('summary').textContent,
+        folders: [...disclosure.querySelectorAll('li')].map(
+          (item) => item.textContent,
+        ),
+        isPageWiderThanPane:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+        focus: document.activeElement?.id ?? '',
+      }
+    })
+  await library([shownStudy], shownStudy.id)
+  const withoutLeftFolders = await removedReplays()
+  // Act: the host names the folders; the learner opens the list by keyboard, and presses Retry storage / refresh after removing them.
+  await library([shownStudy], shownStudy.id, {
+    removedReplayFolders: leftFolders,
+  })
+  const leftFoldersNamed = await removedReplays()
+  await toggleByKeyboard('removed-replays')
+  const leftFoldersOpened = await removedReplays()
+  await page
+    .locator('#saved-studies')
+    .screenshot({ path: `${options.output}/saved-studies-removed-replays.png` })
+  await page.locator('#removed-replays [data-action="retry"]').focus()
+  await page.keyboard.press('Enter')
+  await library([shownStudy], shownStudy.id)
+  const leftFoldersRemoved = await removedReplays()
+  // Assert
+  cases.push({
+    name: 'Saved studies counts the deleted replays still on disk in one closed line, lists their folders inside the pane’s width when opened, and leaves with the last folder, the keyboard focus going to the list of studies',
+    actual: {
+      withoutLeftFolders,
+      leftFoldersNamed,
+      leftFoldersOpened,
+      leftFoldersRemoved,
+    },
+    passed:
+      !withoutLeftFolders.isShown &&
+      leftFoldersNamed.isShown &&
+      !leftFoldersNamed.isOpen &&
+      leftFoldersNamed.summary === 'Deleted replays still on disk (2)' &&
+      leftFoldersOpened.isOpen &&
+      JSON.stringify(leftFoldersOpened.folders) ===
+        JSON.stringify(leftFolders) &&
+      !leftFoldersOpened.isPageWiderThanPane &&
+      !leftFoldersRemoved.isShown &&
+      leftFoldersRemoved.focus === 'studies',
+  })
+
   // Arrange: sealed and unavailable non-browser replays carry their profile and targetKind on delete-study and copy-study-files, never offer browser-only Repair, refuse recording entries via per-profile catalogs without unstoppedStudyId, and preserve exact selection across duplicate studyIds (Cycle 0184 Part 2).
   const readSentProfileMessages = () =>
     page.evaluate(() => ({
@@ -11526,6 +11640,150 @@ async function check(page, options, collected) {
               reading.heading === heading,
           })
         }
+      },
+    )
+    // protects=a replay's summary starts with "Runtime — ended", Return to current pause, Continue inspected pause, Stop and the time limit of a run that is over, where region 2 has the title, the sentence and the diagram (seen natively after every saved run); or a run that goes on beside a replay cannot be stopped or returned to.
+    await regionTwoCase(
+      "a replay's summary shows a run's controls only while that run goes on",
+      async () => {
+        /** Reads what of the live strip is shown, and which of the replay's own parts is the first below the title. */
+        const liveControls = () =>
+          page.evaluate(() => ({
+            height: Math.round(
+              document.querySelector('.live-strip').getBoundingClientRect()
+                .height,
+            ),
+            status: document.getElementById('runtime').textContent,
+            shown: ['return-current', 'continue', 'stop'].filter((action) =>
+              document
+                .querySelector(`.live-strip [data-action="${action}"]`)
+                .checkVisibility(),
+            ),
+          }))
+        const run = {
+          liveTitle: 'scripts/count',
+          liveRunHasNoPage: true,
+          deadlineAt: '2026-12-25T10:00:00.000Z',
+        }
+        // A script has no pause to return to, so Return to current pause stands only where it leaves the replay.
+        for (const [family, replayAt, controlsBeside, words] of [
+          [
+            'test',
+            (extra) => regionTwoAt(2, extra),
+            'return-current,stop',
+            'Return to current pause and Stop',
+          ],
+          ['browser', browserReplayAt, 'stop', 'Stop alone'],
+        ]) {
+          for (const liveState of ['ended', 'failed', 'completed', 'stopped']) {
+            // Act
+            await publish(replayAt({ ...run, liveState }))
+            const controls = await liveControls()
+            // Assert
+            cases.push({
+              name: `a ${family} replay’s summary shows nothing of a run that reads ${liveState}`,
+              actual: controls,
+              passed:
+                JSON.stringify(controls) ===
+                JSON.stringify({ height: 0, status: '', shown: [] }),
+            })
+          }
+          // Act
+          await publish(replayAt({ ...run, liveState: 'paused' }))
+          const beside = await liveControls()
+          // Assert
+          cases.push({
+            name: `a ${family} replay’s summary beside a script that goes on names it and offers ${words}, not Continue`,
+            actual: beside,
+            passed:
+              beside.height > 0 &&
+              beside.status === 'scripts/count — paused' &&
+              beside.shown.join() === controlsBeside,
+          })
+        }
+        await publish(regionTwoAt(2))
+      },
+    )
+    // protects=the first replay after a window reload starts with the open pane controls (App, Source, Summary, Restore, View options) above its explanation, and a wide "Keyboard shortcuts ?" under its title (seen natively); fails_when=the page's first message is a replay's and the controls stand open or above it, or the help takes a row of its own.
+    await regionTwoCase(
+      "a replay's summary starts with its title, the small ? and the explanation",
+      async () => {
+        for (const [family, replayAt] of [
+          // The tab of a script's or a program's replay, which leaves the controls open in a side bar this wide.
+          ['test', () => regionTwoAt(2, { contentTab: 'live' })],
+          ['browser', browserReplayAt],
+        ]) {
+          // Arrange: a page that has shown nothing yet.
+          await freshPane('context', { width: 760, height: 720 })
+          // Act
+          await publish(replayAt({}))
+          const top = await page.evaluate(() => {
+            const box = (selector) =>
+                document.querySelector(selector).getBoundingClientRect(),
+              controls = document.getElementById('reader-options'),
+              help = document.querySelector(
+                '.learning-header [data-shortcut-help]',
+              )
+            return {
+              controlsOpen: controls.open,
+              controlsBelowExplanation:
+                box('#reader-options').top > box('#node-history').bottom - 1,
+              helpText: help.innerText.trim(),
+              helpName: help.getAttribute('aria-label'),
+              helpIsSmall:
+                box('.learning-header [data-shortcut-help]').width <= 40,
+              helpInTitleRow:
+                box('.learning-header [data-shortcut-help]').top <
+                box('#title').bottom,
+            }
+          })
+          // Assert
+          cases.push({
+            name: `the first ${family} replay of a page starts with its title, the small ? beside it and the explanation; the pane controls stand folded below`,
+            actual: top,
+            passed:
+              JSON.stringify(top) ===
+              JSON.stringify({
+                controlsOpen: false,
+                controlsBelowExplanation: true,
+                helpText: '?',
+                helpName: 'Keyboard shortcuts',
+                helpIsSmall: true,
+                helpInTitleRow: true,
+              }),
+          })
+        }
+        await publish(regionTwoAt(2))
+      },
+    )
+    // protects=a script's or a program's replay shows its title twice in a row, as it is named by the title the chat saved.
+    await regionTwoCase(
+      'a learning title that is the replay’s name stands once',
+      async () => {
+        // Arrange
+        const replay = regionTwoAt(2)
+        const title = await page.evaluate(
+          () => document.getElementById('title').textContent,
+        )
+        // Act
+        await publish({
+          ...replay,
+          nodeHistoryLearningSummary: {
+            ...replay.nodeHistoryLearningSummary,
+            content: { ...replay.nodeHistoryLearningSummary.content, title },
+          },
+        })
+        const order = await summaryOrder()
+        await publish(regionTwoAt(2))
+        const usualOrder = await summaryOrder()
+        // Assert
+        cases.push({
+          name: 'a replay named by its learning title shows that title once, and a test’s replay shows its own beside the test’s name',
+          actual: { order, usualOrder },
+          passed:
+            order.slice(0, 2).join() === 'title,node-history-status' &&
+            usualOrder.slice(0, 2).join() === 'title,node-learning-title',
+        })
       },
     )
     // Value: protects=the drawing marks the selected step on its arrow and label with aria-current="step" and a cue that is not color alone (weight 600, underline), with Step details collapsed, and the moment block's heading names it; fails_when=the mark needs the opened Step details, rides on color alone, or names another step; why_new=Cycle 0051 DS-B (AC2): the PNG marks its current arrow, and only the numbered steps were marked; seam=none; no_claim=native pixels

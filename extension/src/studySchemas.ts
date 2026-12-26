@@ -44,6 +44,8 @@ export const learnerDecisionSchema = z.strictObject({
 export interface StudyCatalogEntry {
   id: string
   savedAt: string
+  /** The Learning Library's label of the study, once it is known; only entries whose `outcome` does not start with it have one, and only {@link SavedReplays} adds it. */
+  label?: string
   profile?:
     | 'repository-browser'
     | 'node-test'
@@ -53,6 +55,7 @@ export interface StudyCatalogEntry {
     | 'rust-test'
     | 'rust-bin'
     | 'swift-test'
+    | 'bash-script'
   /**
    * `newer` marks a study a newer Codebook saved in a format this one cannot read: it is listed and counted, never opened, repaired or deleted here, and its `reason` is the sentence that says so.
    * `archive-missing` marks what is left of a study whose archive is gone (a catalog sidecar, a recording), as after its files were removed by hand in part: it is listed so that the rest can be removed, never opened or repaired, and it has no `reason`.

@@ -11,6 +11,7 @@ import { maskSavedFacts } from './maskSavedFacts'
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import type { HistoryJsonPager } from './readLearningMaterialResource'
 import { readStopDetail } from './readStopDetail'
+import { testStopNotesOf } from './testStopNotesOf'
 import { unreadNodeTestFacts } from './unreadNodeTestFacts'
 
 /** One test-history entry an agent may cite, in the lean form the events list returns: never the executed source text or a debugger snapshot. */
@@ -21,7 +22,7 @@ type LeanTestEvent = Record<string, unknown> & {
 }
 
 /**
- * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0.
+ * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash, the attribution of one that counts by its timing ({@link testStopNotesOf}) and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0.
  * Called by {@link readTestEventsPage}; the whole entry (snapshot, frame, output tail) is {@link readTestEntryDetail}'s answer.
  * @param entry - A test journal entry whose output was masked again ({@link maskSavedOutputEntries}).
  * @returns The lean event; `undefined` for the storage-only `stops-unattributed` entry, which no step cites (the history's `nodeTest.captureMissing` names the withdrawal).
@@ -44,6 +45,7 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
         path: entry.source.path,
         line: entry.source.line,
         sourceHash: entry.source.hash,
+        ...testStopNotesOf(entry),
         facts: maskSavedFacts(entry.facts),
       }
     case 'output':
@@ -150,6 +152,7 @@ function maskedTestEntry(
   const withdrawal = stopWithdrawalOf(history)
   const masked = {
     ...stop,
+    ...testStopNotesOf(stop),
     ...(withdrawal !== undefined && { unattributed: { reason: withdrawal } }),
     facts: maskSavedFacts(stored.facts),
     debuggerSnapshot: maskSavedDebugSnapshot(stored.debuggerSnapshot),

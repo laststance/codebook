@@ -20,6 +20,7 @@ import {
   cleanOwnedStageFile,
   commitSetupReceipts,
   compactOwnerMetaOf,
+  describeChangedDestination,
   matchesOwnedBoundedFile,
   operationPathsOf,
   removeEmptyManagedDirectory,
@@ -1438,7 +1439,7 @@ async function assertSetupDestinationStillMatches(
     destination,
     runtime,
     new Error(
-      `${runtime.hostLabel} skill destination changed during setup: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook changed no file. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+      `${runtime.hostLabel} skill destination changed during setup: ${describeChangedDestination(destination)}. Codebook changed no file. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
     ),
   )
 }

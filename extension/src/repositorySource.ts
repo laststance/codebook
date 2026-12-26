@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, open, realpath } from 'node:fs/promises'
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises'
 import { devNull } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import {
   REPOSITORY_GIT_LIMIT_BYTES,
   REPOSITORY_GIT_TIMEOUT_MS,
   REPOSITORY_MAX_TRACKED_FILES,
+  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   REPOSITORY_SOURCE_PAGE_SIZE,
 } from './constants'
@@ -23,9 +24,12 @@ import {
   type RepositorySource,
 } from './repositorySchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { ShellSourceFinder } from './shellSourceFinder'
 import { describeNestedWorkspaceRefusal } from './utils/describeNestedWorkspace'
 import { gitEnvironmentWithoutInherited } from './utils/gitEnvironmentWithoutInherited'
 import { gitExecutablePath } from './utils/gitExecutablePath'
+import { isNamedForSecrets } from './utils/isNamedForSecrets'
+import { shellKindOfPath, sourceLimitBytesOf } from './utils/isShellSource'
 import { sourceExclusion } from './utils/sourceExclusion'
 import { unchangedSource } from './utils/unchangedSource'
 
@@ -42,12 +46,81 @@ type SourceCatalog = {
   trackedCount: number
 }
 
+/** The files a live explanation may cite. */
+const LIVE_SOURCES = { includeComponents: true, includeShell: true } as const
+
+/** Whether only its first line can tell what a tracked file is; `scripts/gui-lock` is named like a lock file and is a script. */
+function mayBeShellWithoutExtension(path: string, exclusion: string): boolean {
+  return (
+    (exclusion === 'unsupported-extension' || exclusion === 'lockfile') &&
+    shellKindOfPath(path) === 'unknown' &&
+    !isNamedForSecrets(path)
+  )
+}
+
+/** Refuses a path no article may cite: no path of a repository, an excluded kind of file, or one Git does not track here. */
+function assertCitablePath(catalog: SourceCatalog, path: string): void {
+  const isValid = repositoryPathSchema.safeParse(path).success
+  // The catalog has judged a listed path; a Bash file without an extension is one by its first line.
+  const isListed = catalog.paths.includes(path)
+  if (isValid && isListed) return
+  const exclusion = isListed ? undefined : sourceExclusion(path, LIVE_SOURCES)
+  throw new StudyError(
+    'SOURCE_UNAVAILABLE',
+    isValid && !exclusion
+      ? `Source is not in this workspace's eligible tracked set: ${path}`
+      : `Source path is unavailable: ${exclusion ?? 'invalid-path'}.`,
+  )
+}
+
+/** Refuses an opened source that is another file than the one inspected before, or a file above its language's bound. */
+function assertReadable(
+  path: string,
+  before: BigIntStats,
+  opened: BigIntStats,
+): void {
+  if (!opened.isFile() || !unchangedSource(before, opened))
+    throw new StudyError(
+      'SOURCE_CHANGED',
+      `Source identity changed before reading: ${path}`,
+    )
+  const limitBytes = sourceLimitBytesOf(path)
+  if (opened.size > BigInt(limitBytes))
+    throw new StudyError(
+      'SOURCE_UNAVAILABLE',
+      `Source exceeds ${limitBytes} bytes: ${path}`,
+    )
+}
+
+/** Decodes a source whose text gives back its exact bytes. */
+function losslessSourceText(path: string, content: Buffer): string {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      content,
+    )
+  } catch {
+    throw new StudyError(
+      'SOURCE_UNAVAILABLE',
+      `Source is not valid UTF-8: ${path}`,
+    )
+  }
+  if (text.includes('\0') || !Buffer.from(text).equals(content))
+    throw new StudyError(
+      'SOURCE_UNAVAILABLE',
+      `Source is not lossless UTF-8 text: ${path}`,
+    )
+  return text
+}
+
 /** Exposes tracked local text to authoring without executing repository code; the extension supplies its trusted root. @example await new RepositorySourceService(root).read('src/main.ts') */
 export class RepositorySourceService {
   constructor(
     readonly workspace: string,
     private readonly now = Date.now,
   ) {}
+
+  private readonly shellSources = new ShellSourceFinder()
 
   /** Latest receipt time handed out, so receipts never run backward when the wall clock does. */
   private lastReceiptMs = Number.NEGATIVE_INFINITY
@@ -113,6 +186,7 @@ export class RepositorySourceService {
         pageSize: REPOSITORY_SOURCE_PAGE_SIZE,
         trackedFiles: REPOSITORY_MAX_TRACKED_FILES,
         sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
+        bashSourceBytes: BASH_SCRIPT_SOURCE_LIMIT_BYTES,
       },
     }
   }
@@ -321,18 +395,7 @@ export class RepositorySourceService {
     control?: AcquisitionControl,
   ) {
     this.assertActive(control)
-    const parsed = repositoryPathSchema.safeParse(path),
-      exclusion = sourceExclusion(path, { includeComponents: true })
-    if (!parsed.success || exclusion)
-      throw new StudyError(
-        'SOURCE_UNAVAILABLE',
-        `Source path is unavailable: ${exclusion ?? 'invalid-path'}.`,
-      )
-    if (!catalog.paths.includes(path))
-      throw new StudyError(
-        'SOURCE_UNAVAILABLE',
-        `Source is not in this workspace's eligible tracked set: ${path}`,
-      )
+    assertCitablePath(catalog, path)
     const fullPath = join(catalog.root, path)
     try {
       const before = await this.verifyPath(catalog.root, path)
@@ -343,34 +406,16 @@ export class RepositorySourceService {
       )
       try {
         const opened = await handle.stat({ bigint: true })
-        if (!opened.isFile() || !unchangedSource(before, opened))
-          throw new StudyError(
-            'SOURCE_CHANGED',
-            `Source identity changed before reading: ${path}`,
-          )
-        if (opened.size > BigInt(REPOSITORY_SOURCE_LIMIT_BYTES))
-          throw new StudyError(
-            'SOURCE_UNAVAILABLE',
-            `Source exceeds ${REPOSITORY_SOURCE_LIMIT_BYTES} bytes: ${path}`,
-          )
-        const bytes = Buffer.alloc(Number(opened.size) + 1)
-        let offset = 0
-        // Partial descriptor reads are legal; one extra byte detects growth without unbounded allocation.
-        while (offset < bytes.length) {
-          this.assertActive(control)
-          const { bytesRead } = await handle.read(
-            bytes,
-            offset,
-            bytes.length - offset,
-            offset,
-          )
-          if (bytesRead === 0) break
-          offset += bytesRead
-        }
+        assertReadable(path, before, opened)
+        const content = await this.readBytes(
+          handle,
+          Number(opened.size),
+          control,
+        )
         const after = await handle.stat({ bigint: true }),
           final = await this.verifyPath(catalog.root, path)
         if (
-          offset !== Number(opened.size) ||
+          content.length !== Number(opened.size) ||
           !unchangedSource(opened, after) ||
           !unchangedSource(after, final)
         )
@@ -378,24 +423,7 @@ export class RepositorySourceService {
             'SOURCE_CHANGED',
             `Source changed while reading: ${path}`,
           )
-        const content = bytes.subarray(0, offset)
-        let text: string
-        try {
-          text = new TextDecoder('utf-8', {
-            fatal: true,
-            ignoreBOM: true,
-          }).decode(content)
-        } catch {
-          throw new StudyError(
-            'SOURCE_UNAVAILABLE',
-            `Source is not valid UTF-8: ${path}`,
-          )
-        }
-        if (text.includes('\0') || !Buffer.from(text).equals(content))
-          throw new StudyError(
-            'SOURCE_UNAVAILABLE',
-            `Source is not lossless UTF-8 text: ${path}`,
-          )
+        const text = losslessSourceText(path, content)
         const hash = sha256(content)
         if (expectedHash !== undefined && expectedHash !== hash)
           throw new StudyError(
@@ -425,6 +453,35 @@ export class RepositorySourceService {
         error instanceof Error ? error.message : String(error),
       )
     }
+  }
+
+  /**
+   * Reads an open source from its start.
+   * @param handle - The open file.
+   * @param size - Its size when it was opened.
+   * @param control - Ends the read when the acquisition is over.
+   * @returns The bytes; one more than `size` for a file that grew meanwhile.
+   */
+  private async readBytes(
+    handle: FileHandle,
+    size: number,
+    control?: AcquisitionControl,
+  ): Promise<Buffer> {
+    const bytes = Buffer.alloc(size + 1)
+    let offset = 0
+    // Partial descriptor reads are legal; one extra byte detects growth without unbounded allocation.
+    while (offset < bytes.length) {
+      this.assertActive(control)
+      const { bytesRead } = await handle.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      )
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    return bytes.subarray(0, offset)
   }
 
   /** Reads only Git index names with fixed arguments and isolated Git overrides; invoked once per explicit list/acquisition. @example await this.catalog() */
@@ -504,14 +561,7 @@ export class RepositorySourceService {
           'LIMIT_EXCEEDED',
           `Repository contains more than ${REPOSITORY_MAX_TRACKED_FILES} tracked entries; no partial source catalog was returned.`,
         )
-      const excluded: Record<string, number> = {},
-        eligible = new Set<string>()
-      // Reject excluded names before filesystem access; duplicate merge-stage entries name one source.
-      for (const path of paths) {
-        const reason = sourceExclusion(path, { includeComponents: true })
-        if (reason) excluded[reason] = (excluded[reason] ?? 0) + 1
-        else eligible.add(path)
-      }
+      const { eligible, excluded } = await this.judgePaths(root, paths)
       const catalog = {
         root,
         rootIdentity,
@@ -533,6 +583,35 @@ export class RepositorySourceService {
         error instanceof Error ? error.message : String(error),
       )
     }
+  }
+
+  /**
+   * Sorts tracked names into those a live explanation may cite and a count of the others by reason; a file without an extension is opened for its first line.
+   * Called by {@link RepositorySourceService.catalog}.
+   * @param root - The repository's root.
+   * @param paths - The tracked names; duplicate merge-stage entries name one source.
+   */
+  private async judgePaths(
+    root: string,
+    paths: readonly string[],
+  ): Promise<{ eligible: Set<string>; excluded: Record<string, number> }> {
+    const excluded: Record<string, number> = {},
+      eligible = new Set<string>()
+    // Reject excluded names before filesystem access; duplicate merge-stage entries name one source.
+    const refused: Array<{ path: string; reason: string }> = []
+    for (const path of paths) {
+      const reason = sourceExclusion(path, LIVE_SOURCES)
+      if (reason) refused.push({ path, reason })
+      else eligible.add(path)
+    }
+    const withoutExtension = refused.flatMap(({ path, reason }) =>
+      mayBeShellWithoutExtension(path, reason) ? [path] : [],
+    )
+    for (const path of await this.shellSources.find(root, withoutExtension))
+      eligible.add(path)
+    for (const { path, reason } of refused)
+      if (!eligible.has(path)) excluded[reason] = (excluded[reason] ?? 0) + 1
+    return { eligible, excluded }
   }
 
   /** Verifies prepared root/index ownership without a Git subprocess while the publication lock is held. @example await this.verifyCatalog(catalog) */

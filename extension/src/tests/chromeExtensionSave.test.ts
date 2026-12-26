@@ -322,9 +322,16 @@ test('over MCP the save answers the revision and every refusal is isError with i
     'HISTORY_STILL_RECORDING',
   )
   assert.notEqual(saved.isError, true)
+  const answer = (
+    saved.structuredContent as {
+      data: { revision: number; openReplay: string }
+    }
+  ).data
+  assert.equal(answer.revision, 1)
+  // The next question is often to open the replay, which no tool does.
   assert.equal(
-    (saved.structuredContent as { data: { revision: number } }).data.revision,
-    1,
+    answer.openReplay,
+    "Only the learner opens the replay: when they ask you to, name the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette).",
   )
   assert.equal(explained.isError, true)
   const failure = (

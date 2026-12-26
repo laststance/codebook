@@ -4,6 +4,8 @@ export type WebviewFocusReceipt = {
   requestId: string
   epoch: string
   focused: boolean
+  /** The document's height in CSS pixels, which tells an editor area that shrank under it, as when the bottom panel opened. */
+  height: number
 }
 
 /** Confirms native focus in owned Application/Context documents without issuing delayed focus effects; HTML generators pass their API. @example installWebviewFocus(api) */
@@ -21,6 +23,7 @@ export function installWebviewFocus(api: {
       requestId,
       epoch,
       focused: document.visibilityState === 'visible' && document.hasFocus(),
+      height: window.innerHeight,
     })
   const observe = (): void => {
     if (!committed || Date.now() >= committed.expiresAt) {

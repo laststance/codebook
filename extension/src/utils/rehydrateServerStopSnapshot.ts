@@ -1,3 +1,4 @@
+import type { BashScriptHistoryEntry } from '../bashScriptHistorySchemas'
 import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
 import type {
   NodeServerHistoryEntry,
@@ -66,7 +67,8 @@ export function rehydrateMaskedEntries<
     | NodeScriptHistoryEntry
     | RustTestHistoryEntry
     | RustBinHistoryEntry
-    | SwiftTestHistoryEntry,
+    | SwiftTestHistoryEntry
+    | BashScriptHistoryEntry,
 >(masked: readonly Entry[]): Entry[] {
   const sources = new Map<string, NodeServerSourceEntry>()
   return masked.map((entry) => {

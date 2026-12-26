@@ -1,8 +1,23 @@
+import { lstat, readdir } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+
+import { z } from 'zod'
+
+import type {
+  BashScriptHistorySummary,
+  BashScriptHistoryTypes,
+} from './bashScriptHistoryTypes'
+import { bashScriptStorageDescriptor } from './bashScriptStorageDescriptor'
 import type {
   ExtensionHistorySummary,
   ExtensionHistoryTypes,
 } from './chromeExtensionHistoryTypes'
 import { chromeExtensionStorageDescriptor } from './chromeExtensionStorageDescriptor'
+import { NODE_HISTORY_REMOVAL_DIRECTORY } from './constants'
+import {
+  HISTORY_HEADER_FILE,
+  HISTORY_HEADER_LIMIT_BYTES,
+} from './nodeHistoryJournalWriter'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import type {
   NodeScriptHistorySummary,
@@ -36,6 +51,18 @@ import type {
 } from './swiftTestHistoryTypes'
 import { swiftTestStorageDescriptor } from './swiftTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
+import { readRegularFileWithinLimit } from './utils/readRegularFileWithinLimit'
+import { systemErrorCode } from './utils/systemErrorCode'
+
+/** The name a removal gives the folder it renames into {@link NODE_HISTORY_REMOVAL_DIRECTORY}: the study id, captured, and a random UUID of its own (version 4). Any other entry there is nobody's removal. */
+const STAGED_REMOVAL_NAME =
+  /^([0-9a-f-]{36}_[0-9a-f-]{36})\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** The two facts by which a stored header of any profile and format, a newer Codebook's included, says whose history its folder holds. */
+const historyOwnerSchema = z.looseObject({
+  studyId: z.string(),
+  workspaceKey: z.string(),
+})
 
 /** Every non-browser history profile managed by {@link NodeHistoryRepository}. */
 export const NODE_HISTORY_PROFILES = [
@@ -46,6 +73,7 @@ export const NODE_HISTORY_PROFILES = [
   'rust-test',
   'rust-bin',
   'swift-test',
+  'bash-script',
 ] as const
 
 /** The profile of every history store the repository keeps. */
@@ -83,6 +111,14 @@ export type ResolvedNodeHistory =
   | { profile: 'rust-test'; store: NodeHistoryStore<RustTestHistoryTypes> }
   | { profile: 'rust-bin'; store: NodeHistoryStore<RustBinHistoryTypes> }
   | { profile: 'swift-test'; store: NodeHistoryStore<SwiftTestHistoryTypes> }
+  | { profile: 'bash-script'; store: NodeHistoryStore<BashScriptHistoryTypes> }
+
+/** The histories of one profile; none when its folder could not be listed. */
+function listedOf<Summary>(
+  listing: PromiseSettledResult<Summary[]>,
+): Summary[] {
+  return listing.status === 'fulfilled' ? listing.value : []
+}
 
 /**
  * Holds the stores of every history profile (test, server, chrome-extension, script and rust-test) under one learning directory and resolves a study id to the store whose folder holds it, so the workspace, resources, MCP and deletion ask one place. It also wires the shared admission: each store counts the other profiles' histories and the saved studies together under the one storage lock, so a test, a server, a script and a browser save race for the same last place and one wins.
@@ -98,6 +134,9 @@ export class NodeHistoryRepository {
   readonly rustTestHistories: NodeHistoryStore<RustTestHistoryTypes>
   readonly rustBinHistories: NodeHistoryStore<RustBinHistoryTypes>
   readonly swiftTestHistories: NodeHistoryStore<SwiftTestHistoryTypes>
+  readonly bashScriptHistories: NodeHistoryStore<BashScriptHistoryTypes>
+  /** The staged folders already proven by their header ({@link isStagedRemoval}); each has a UUID of its own, so a refresh does not read a header of some megabytes again. */
+  private readonly provenRemovals = new Set<string>()
   /** Every store with its profile, in the order histories resolve and count; the one list admission, listing and resolving walk. */
   private readonly stores: readonly ResolvedNodeHistory[]
 
@@ -109,8 +148,8 @@ export class NodeHistoryRepository {
    * @param writerJudge - The clock and the judge of another window's writer; a test names its own.
    */
   constructor(
-    learningDirectory: string,
-    workspaceKey: string,
+    private readonly learningDirectory: string,
+    private readonly workspaceKey: string,
     capacity: () => number,
     savedArtifactCount: () => Promise<number>,
     writerJudge?: NodeHistoryWriterJudge,
@@ -178,6 +217,15 @@ export class NodeHistoryRepository {
       writerJudge,
       (places) => this.countOtherThan(this.swiftTestHistories, places),
     )
+    this.bashScriptHistories = new NodeHistoryStore(
+      bashScriptStorageDescriptor,
+      learningDirectory,
+      workspaceKey,
+      capacity,
+      savedArtifactCount,
+      writerJudge,
+      (places) => this.countOtherThan(this.bashScriptHistories, places),
+    )
     this.stores = [
       { profile: 'node-test', store: this.testHistories },
       { profile: 'node-server', store: this.serverHistories },
@@ -186,6 +234,7 @@ export class NodeHistoryRepository {
       { profile: 'rust-test', store: this.rustTestHistories },
       { profile: 'rust-bin', store: this.rustBinHistories },
       { profile: 'swift-test', store: this.swiftTestHistories },
+      { profile: 'bash-script', store: this.bashScriptHistories },
     ]
   }
 
@@ -224,6 +273,7 @@ export class NodeHistoryRepository {
       rustTests,
       rustBins,
       swiftTests,
+      bashScripts,
     } = await this.listByProfile()
     return [
       ...tests,
@@ -233,6 +283,7 @@ export class NodeHistoryRepository {
       ...rustTests,
       ...rustBins,
       ...swiftTests,
+      ...bashScripts,
     ].sort((left, right) =>
       right.createdAt === left.createdAt
         ? left.studyId.localeCompare(right.studyId)
@@ -254,6 +305,7 @@ export class NodeHistoryRepository {
     rustTests: RustTestHistorySummary[]
     rustBins: RustBinHistorySummary[]
     swiftTests: SwiftTestHistorySummary[]
+    bashScripts: BashScriptHistorySummary[]
     unavailable: Array<{ profile: NodeHistoryProfile; error: unknown }>
   }> {
     const [
@@ -264,6 +316,7 @@ export class NodeHistoryRepository {
       rustTests,
       rustBins,
       swiftTests,
+      bashScripts,
     ] = await Promise.allSettled([
       this.testHistories.list(),
       this.serverHistories.list(),
@@ -272,6 +325,7 @@ export class NodeHistoryRepository {
       this.rustTestHistories.list(),
       this.rustBinHistories.list(),
       this.swiftTestHistories.list(),
+      this.bashScriptHistories.list(),
     ])
     // Only when no profile could be listed does the listing fail, with the first profile's cause.
     const settled = [
@@ -282,6 +336,7 @@ export class NodeHistoryRepository {
       rustTests,
       rustBins,
       swiftTests,
+      bashScripts,
     ]
     if (
       tests.status === 'rejected' &&
@@ -297,15 +352,17 @@ export class NodeHistoryRepository {
         ['rust-test', rustTests],
         ['rust-bin', rustBins],
         ['swift-test', swiftTests],
+        ['bash-script', bashScripts],
       ]
     return {
-      tests: tests.status === 'fulfilled' ? tests.value : [],
-      servers: servers.status === 'fulfilled' ? servers.value : [],
-      extensions: extensions.status === 'fulfilled' ? extensions.value : [],
-      scripts: scripts.status === 'fulfilled' ? scripts.value : [],
-      rustTests: rustTests.status === 'fulfilled' ? rustTests.value : [],
-      rustBins: rustBins.status === 'fulfilled' ? rustBins.value : [],
-      swiftTests: swiftTests.status === 'fulfilled' ? swiftTests.value : [],
+      tests: listedOf(tests),
+      servers: listedOf(servers),
+      extensions: listedOf(extensions),
+      scripts: listedOf(scripts),
+      rustTests: listedOf(rustTests),
+      rustBins: listedOf(rustBins),
+      swiftTests: listedOf(swiftTests),
+      bashScripts: listedOf(bashScripts),
       unavailable: failures.flatMap(([profile, settled]) =>
         settled.status === 'rejected'
           ? [{ profile, error: settled.reason }]
@@ -372,6 +429,65 @@ export class NodeHistoryRepository {
     await Promise.all(
       this.stores.map(({ store }) => store.settleReaderPositionWrites()),
     )
+  }
+
+  /**
+   * Lists the folders of deleted histories that are still in the staging folder: the Trash refused them, the editor ended between the rename and the Trash's answer, or the learner put one back from the Trash.
+   * Why: such a history is in no list and no count, so nothing else names a folder that still holds the learner's data. It only lists; the learner decides what happens to a folder.
+   * Called by the Study workspace with every catalog listing, at its start and at each refresh.
+   * @returns The folders' paths, sorted; a link and any folder that is not proven to be a removal of this workspace ({@link isStagedRemoval}) are left out, and a staging folder that does not exist holds none.
+   * @throws When the staging folder exists and cannot be read.
+   * @example await repository.stagedRemovals() // => ['<learning>/removed-histories.v1/<studyId>.<uuid>']
+   */
+  async stagedRemovals(): Promise<string[]> {
+    const directory = join(
+      this.learningDirectory,
+      NODE_HISTORY_REMOVAL_DIRECTORY,
+    )
+    try {
+      // A link in the staging folder's place names folders of somebody else.
+      if (!(await lstat(directory)).isDirectory()) return []
+      const removals: string[] = []
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const folder = join(directory, entry.name)
+        if (entry.isDirectory() && (await this.isStagedRemoval(folder)))
+          removals.push(folder)
+      }
+      return removals.sort()
+    } catch (error) {
+      // Nothing was ever deleted here, or the folder left while it was read.
+      if (systemErrorCode(error) === 'ENOENT') return []
+      throw error
+    }
+  }
+
+  /**
+   * Proves that a folder in the staging folder is a deleted history of this workspace: its name is one a removal gives, and its header names the same study and this workspace.
+   * Why: Saved studies tells the learner to remove such a folder by hand, so the shape of a name alone must not get a folder there. Called by {@link stagedRemovals}.
+   * @param folder - The folder's path.
+   * @returns `true` once proven; `false` for any other folder, also for one whose header cannot be read.
+   * @example await this.isStagedRemoval('<learning>/removed-histories.v1/my notes') // => false
+   */
+  private async isStagedRemoval(folder: string): Promise<boolean> {
+    if (this.provenRemovals.has(folder)) return true
+    const studyId = STAGED_REMOVAL_NAME.exec(basename(folder))?.[1]
+    if (studyId === undefined) return false
+    try {
+      const bytes = await readRegularFileWithinLimit(
+        join(folder, HISTORY_HEADER_FILE),
+        HISTORY_HEADER_LIMIT_BYTES,
+      )
+      const owner = historyOwnerSchema.parse(
+        JSON.parse(bytes?.toString('utf8') ?? ''),
+      )
+      if (owner.studyId !== studyId || owner.workspaceKey !== this.workspaceKey)
+        return false
+    } catch {
+      // No header, no readable one or no header of a history: nothing is proven.
+      return false
+    }
+    this.provenRemovals.add(folder)
+    return true
   }
 
   /**

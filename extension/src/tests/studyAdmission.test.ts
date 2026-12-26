@@ -18,6 +18,10 @@ import { systemTrashName } from '../utils/systemTrashName'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
+import {
+  REPLAY_READER_REFUSAL,
+  readerShowingReplay,
+} from './utils/readerShowingReplay'
 
 // The product names the system Trash the way the host's operating system does; the expected texts follow it, so the suite also holds on Windows ("Recycle Bin").
 const TRASH = systemTrashName()
@@ -201,7 +205,7 @@ test('a run on a full study library is refused before the application receives a
   assert.equal(started.record.error?.code, 'PREREQUISITE_MISSING')
   assert.equal(
     started.record.error?.message,
-    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study from Saved studies in the Study workspace, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
+    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
   )
   assert.equal(started.record.prepared, false)
   // No runtime was acquired, so nothing was prepared and no click reached the application.
@@ -274,7 +278,7 @@ test('a run whose recording slots alone are used up still prepares and reports i
   assert.equal(recording.status, 'failed')
   assert.equal(
     recording.reason,
-    'Recording unavailable before input: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording from Saved studies in the Study workspace, before starting another session. Existing recordings were kept.',
+    'Recording unavailable before input: Recording library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study that has a recording in the Learning Library, before starting another session. Existing recordings were kept.',
   )
 })
 
@@ -436,7 +440,7 @@ test('a run whose study library cannot be read ends as a missing prerequisite wh
   assert.equal(started.record.error?.code, 'PREREQUISITE_MISSING')
   assert.equal(
     started.record.error?.message,
-    'The study library could not be read, so no run was started: EACCES: permission denied, scandir. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.',
+    'The study library could not be read, so no run was started: EACCES: permission denied, scandir. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.',
   )
   assert.equal(
     started.record.error?.causeDetail,
@@ -630,6 +634,38 @@ test('a repeat of a refused start that is rejected because another run is live k
   assert.equal(started.service.record(accepted).error, undefined)
 })
 
+for (const returns of [true, false])
+  // protects=a browser run is refused beside an open replay although the reader can return to the run; or it starts beside a reader that shows something else and fails at its first capture.
+  test(`a browser run started while the reader shows a saved replay ${returns ? 'starts once the reader returned to the current run' : 'is refused, and saved nowhere, when the reader cannot return to it'}`, async (context) => {
+    // Arrange
+    const started = await startRunWithStorage(context, 5, 'nothing')
+    await started.record.preparation
+    await started.service.stop(started.receipt)
+    const reader = readerShowingReplay(started.service, returns)
+
+    // Act
+    const record = started.service.record(
+      started.service.start({
+        instanceId: started.service.instanceId,
+        profile: 'repository-browser',
+        key: 'over-replay',
+        configuration: started.harness.definition.configuration,
+      }),
+    )
+    await record.preparation
+
+    // Assert
+    assert.deepEqual(reader.waysMade, [true])
+    assert.equal(
+      record.error?.message,
+      returns ? undefined : REPLAY_READER_REFUSAL,
+    )
+    assert.equal(
+      record.historyExcluded,
+      returns ? undefined : 'refused-at-admission',
+    )
+  })
+
 // Value: protects=a repeated start refused while the reader changes its presentation leaves the refused run where it was; fails_when=the refused record is forgotten before the presentation guard; why_new=no start test had a presentation controller that rejects; seam=the service's presentation controller, set as the extension sets it
 test('a repeat of a refused start that is rejected while a presentation change is pending keeps the refused run', async (context) => {
   // Arrange: a run refused under the key "admission"; the reader then reports a pending presentation change.
@@ -646,6 +682,7 @@ test('a repeat of a refused start that is rejected while a presentation change i
     readPresentationState: pending,
     changePresentation: pending,
     returnToCurrent: pending,
+    makeWayForRun: pending,
     assertPresentationIdle: pending,
     nodeHistoryLearningMaterialSaved: pending,
     replayControlAccepted: pending,
@@ -936,7 +973,7 @@ test('in a WSL remote window the first full-library refusal names no removal', a
   )
   assert.equal(
     atMaximum.record.error?.message,
-    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose a study in Saved studies and open Remove by hand to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.',
+    'Study library is full at its maximum of 256 saved studies, and this window has no Trash, so Codebook cannot delete a saved study here. Only the learner can make room: choose Delete Saved Study… on a study’s row in the Learning Library to list its files, then remove them by hand; an editor agent never deletes files. Existing learning was kept.',
   )
 })
 
@@ -1083,7 +1120,7 @@ test('a run whose study library cannot be read names no private path in its refu
   assert.deepEqual(
     [started.record.error?.message, started.record.error?.causeDetail],
     [
-      "The study library could not be read, so no run was started: EACCES: permission denied, scandir '<storage>/library'. Repair or remove the entry it names in the learning library, then start again. Existing learning was kept.",
+      "The study library could not be read, so no run was started: EACCES: permission denied, scandir '<storage>/library'. Repair or remove the entry it names in the Learning Library, then start again. Existing learning was kept.",
       "EACCES: permission denied, scandir '<storage>/library'",
     ],
   )
