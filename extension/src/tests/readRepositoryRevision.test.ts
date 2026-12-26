@@ -17,6 +17,14 @@ import { readRepositoryRevision } from '../utils/readRepositoryRevision'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
+/** Why the tests with a stand-in Git do not run on Windows: the stand-in is a shell script, and Windows starts no file by its `#!` line. */
+const NEEDS_SHELL_SCRIPT = {
+  skip:
+    process.platform === 'win32'
+      ? 'The stand-in Git is a shell script, which Windows does not start.'
+      : false,
+}
+
 /** Writes a stand-in `git` script that logs its arguments and the lock setting, then runs `body`. */
 async function fakeGit(directory: string, body: string): Promise<string> {
   const path = join(directory, 'fake-git.sh')
@@ -36,55 +44,63 @@ async function fakeGit(directory: string, body: string): Promise<string> {
 const LOAD_PROOF_READ_BOUND_MS = 10_000
 
 // protects=a slow Git costs a server history its revision (read as unknown and dirty), never the history's start; fails_when=the read waits for Git past its own bound; no_claim=the 2 s start bound
-test('a revision read that Git answers too slowly returns an unknown dirty revision within its bound', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
-  try {
-    const command = await fakeGit(directory, 'sleep 5')
-    const startedAt = Date.now()
+test(
+  'a revision read that Git answers too slowly returns an unknown dirty revision within its bound',
+  NEEDS_SHELL_SCRIPT,
+  async () => {
+    // Arrange
+    const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
+    try {
+      const command = await fakeGit(directory, 'sleep 5')
+      const startedAt = Date.now()
 
-    // Act
-    const revision = await readRepositoryRevision(directory, {
-      boundMs: 150,
-      command,
-    })
+      // Act
+      const revision = await readRepositoryRevision(directory, {
+        boundMs: 150,
+        command,
+      })
 
-    // Assert
-    assert.deepEqual(revision, { revision: 'unknown', dirty: true })
-    // gstack-timing-ok: the bound is the contract (the fake Git sleeps 5 s; the read must give up at its own 150 ms bound, not wait for Git)
-    assert.ok(Date.now() - startedAt < 3_000)
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
+      // Assert
+      assert.deepEqual(revision, { revision: 'unknown', dirty: true })
+      // gstack-timing-ok: the bound is the contract (the fake Git sleeps 5 s; the read must give up at its own 150 ms bound, not wait for Git)
+      assert.ok(Date.now() - startedAt < 3_000)
+    } finally {
+      await removeTestFolder(directory)
+    }
+  },
+)
 
 // protects=the revision read never takes Git's optional index lock, so a concurrent commit is not broken by the status; fails_when=status runs without --no-optional-locks or GIT_OPTIONAL_LOCKS=0; no_claim=a real Git, or the read's production bound (the first test's subject)
-test('the revision read runs Git without optional locks', async () => {
-  // Arrange
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
-  try {
-    const command = await fakeGit(directory, 'echo abc123')
+test(
+  'the revision read runs Git without optional locks',
+  NEEDS_SHELL_SCRIPT,
+  async () => {
+    // Arrange
+    const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
+    try {
+      const command = await fakeGit(directory, 'echo abc123')
 
-    // Act
-    const revision = await readRepositoryRevision(directory, {
-      boundMs: LOAD_PROOF_READ_BOUND_MS,
-      command,
-    })
-    const calls = (await readFile(join(directory, 'calls.log'), 'utf8'))
-      .trim()
-      .split('\n')
-      .sort()
+      // Act
+      const revision = await readRepositoryRevision(directory, {
+        boundMs: LOAD_PROOF_READ_BOUND_MS,
+        command,
+      })
+      const calls = (await readFile(join(directory, 'calls.log'), 'utf8'))
+        .trim()
+        .split('\n')
+        .sort()
 
-    // Assert
-    assert.deepEqual(revision, { revision: 'abc123', dirty: true })
-    assert.deepEqual(calls, [
-      '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks rev-parse HEAD',
-      '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks status --porcelain --untracked-files=no',
-    ])
-  } finally {
-    await removeTestFolder(directory)
-  }
-})
+      // Assert
+      assert.deepEqual(revision, { revision: 'abc123', dirty: true })
+      assert.deepEqual(calls, [
+        '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks rev-parse HEAD',
+        '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks status --porcelain --untracked-files=no',
+      ])
+    } finally {
+      await removeTestFolder(directory)
+    }
+  },
+)
 
 // protects=a repository's own core.fsmonitor hook never runs when the header's revision is read; fails_when=the status runs without core.fsmonitor=false; no_claim=other Git subcommands elsewhere in the product, or the read's production bound (the first test's subject)
 test('the revision read does not start the repository fsmonitor hook and still returns the commit', async () => {

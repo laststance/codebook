@@ -25,7 +25,7 @@ export function isFrameAtPosition(
 ): frame is DebugProtocol.StackFrame {
   if (!frame?.source?.path || !position) return false
   if (
-    !isSameSourcePath(resolve(frame.source.path), sourcePath) ||
+    !isSameSourcePath(resolve(frame.source.path), resolve(sourcePath)) ||
     frame.line !== position.line
   )
     return false
