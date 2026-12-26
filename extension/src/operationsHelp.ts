@@ -262,7 +262,7 @@ export function operationsHelp() {
           'not-run, sending, paused (a stop of the operation is open), done or failed. It only moves forward; done and failed are final.',
         ack: "pending or yes: the page took the input. It stays pending while a stop inside the control's input or change handler is paused.",
         valueCheck:
-          'pending, passed, failed or n/a (a click has no value): the control holds the value the operation set.',
+          'pending, passed, failed or n/a (a click has no value, and a field typed into key by key could not be read again): the control holds the value the operation set.',
         effect:
           "pending, dispatched or after-verified: after-verified once the operation's own after conditions held. A non-last operation without its own after reads dispatched when done: Codebook sent it and no condition checked its result. For the last operation, the run-level after decides, and observed.afterVerified reads true.",
         failure:
@@ -333,7 +333,7 @@ export function operationsHelp() {
         atAStop:
           'Each stop pauses once: at the first key that reaches it, or at a timer or an answer after a key. No key is sent while a participant is paused; after your continuation the rest comes at the same pace. typedCharacters and typedSoFar of the observation say how much the page had received: say it in the explanation. The clock of the page goes on during a pause, so a timer the app had set can run right after the continuation: for a debounce, put the stop into the callback of the timer, not into the input handler.',
         progress:
-          'operations[i].typedCharacters counts the characters the page received. When the app rewrites the field or leaves it after the last key, valueCheck reads failed, conditionNotes says so and the run goes on. When the field loses the focus before the last key, the typing ends with INPUT_NOT_ACCEPTED and sent "sent".',
+          'operations[i].typedCharacters counts the characters the page received. When the field reads another text after the last key, valueCheck reads failed; when it cannot be read again (covered, disabled, replaced, or its page left), valueCheck reads n/a. conditionNotes says which, and the run goes on: say no more than it does. When the field loses the focus before the last key, the typing ends with INPUT_NOT_ACCEPTED and sent "sent".',
       },
       fieldStates:
         'In a condition\'s selector [value="…"], [checked] and [selected] ask what a form field holds now, not its HTML attribute (API 1.63), and conditionNotes in the run resource names each condition compared so. A field that reads as a secret (type password, or its name, id or autocomplete) is never compared. A condition of kind attribute reads the attribute itself, which typing does not change.',

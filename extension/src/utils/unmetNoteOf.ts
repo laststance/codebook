@@ -3,7 +3,7 @@ import type { ConfiguredStudy } from '../configuredStudySchemas'
 import { configuredStops } from './configuredStops'
 import { canonicalInspectionKey } from './format28Fields'
 import { operationMomentOf } from './operationMomentOf'
-import { typedFieldChangedNote } from './typedTextWords'
+import { typedFieldNoteOf } from './typedTextWords'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** Ends a reason with a period, unless it has one. @example asSentence('condition 1 not-visible') // => 'condition 1 not-visible.' */
@@ -62,10 +62,7 @@ export function unmetNoteOf(
             operationMomentOf(study.operations, record.index) !== 'next',
           ),
         ]),
-    // Only a typed text goes on after its field read something else.
-    ...(record.typedCharacters !== undefined && record.valueCheck === 'failed'
-      ? [typedFieldChangedNote(record.index, record.title)]
-      : []),
+    ...[typedFieldNoteOf(record) ?? []].flat(),
     ...(record.afterNotMet === undefined ? [] : [record.afterNotMet]),
   ])
   const sentences = [

@@ -13,6 +13,8 @@ import {
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
+import { CdpRequestTimeoutError } from '../runtimeSupport/utils/cdpRequestTimeoutError'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { classifySecretControl } from '../utils/classifySecretControl'
 import { operationRefusedOf } from '../utils/operationRefusedOf'
 
@@ -950,4 +952,102 @@ test('the confirmation facts mark a control secret by any one attribute, keep a 
     { index: 6, found: true, secret: false, optionLabel: 'Alice' },
     { index: 7, found: true, secret: false },
   ])
+})
+
+/** A page whose search field meets something once it holds the whole word, right in the handler of the last key. */
+const pageThat = (happens: string): string => `<!doctype html>
+  <input id="search" type="search"><input id="next"><script>
+  const search = document.querySelector('#search')
+  search.addEventListener('input', () => {
+    if (search.value === 'cats') { ${happens} }
+  })
+</script>`
+const TYPE_CATS: RepositoryOperation = {
+  kind: 'text',
+  title: 'Type the term',
+  selector: '#search',
+  text: 'cats',
+  typing: { everyMs: 30 },
+}
+
+// Value: protects=the learner from "the app changed the field" when nobody read another text there: after the last key the field may be covered by its own suggestions, disabled, replaced, or gone with its page; fails_when=one of them is told as a changed text or ends the run, or a field that still reads the text and only lost the focus is told as changed; why_new=only a rewritten field was tried; seam=a real headless Chrome, and one call held until the page has left; no_claim=what the run says of each (typedTextSaved.test.ts)
+test('the check after a typed text says that the field reads another text only when it read one', async (context) => {
+  // Arrange
+  const cases = [
+    { happens: `search.value = 'CATS'`, check: 'value-checked:false' },
+    {
+      happens: `document.querySelector('#next').focus()`,
+      check: 'value-checked:true',
+    },
+    {
+      happens: `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;background:white">suggestions</div>')`,
+      check: 'value-checked:undefined',
+    },
+    { happens: `search.disabled = true`, check: 'value-checked:undefined' },
+    { happens: `search.remove()`, check: 'value-checked:undefined' },
+  ]
+  for (const { happens, check } of cases) {
+    const page = await openRealChromePage(context, pageThat(happens))
+    if (!page) return
+
+    // Act
+    const moments = await send(page, TYPE_CATS)
+
+    // Assert
+    assert.deepEqual(moments, ['before-input', 'acknowledged', check], happens)
+  }
+})
+
+// Value: protects=the same words when the last key opened another page before the check: Chrome answers that the field's document is gone; and a run whose channel to Chrome no longer answers, which must not go on as if the typing had ended well; fails_when=the gone document ends the run, or the missing answer is swallowed; why_new=the check's own request never failed in a test; seam=a real headless Chrome whose page is taken away, and whose answer is withheld, right before the check; no_claim=how long a real request waits
+test('a typed text goes on when its page left before the check, and ends when the browser does not answer the check', async (context) => {
+  // Arrange
+  const beforeCheck = async (
+    page: RealChromePage,
+    happens: () => Promise<void>,
+  ): Promise<string[]> => {
+    const { cdp } = page
+    const recorded = recordingHooks()
+    const watched = new Proxy(cdp, {
+      get: (target, name) =>
+        name === 'request'
+          ? async (...call: Parameters<Cdp['request']>): Promise<unknown> => {
+              if (JSON.stringify(call[1] ?? {}).includes('"phase":"verify"'))
+                await happens()
+              return target.request(...call)
+            }
+          : Reflect.get(target, name),
+    })
+    const prepared = await prepareOperation(
+      { ...portOf(page), pageCdp: async () => watched },
+      { index: 1, total: 1, operation: TYPE_CATS, learnerSecret: undefined },
+    )
+    await prepared.send(recorded.hooks)
+    return recorded.moments
+  }
+  const page = await openRealChromePage(context, pageThat(''))
+  const silent = await openRealChromePage(context, pageThat(''))
+  if (!page || !silent) return
+
+  // Act
+  const left = await beforeCheck(page, async () => {
+    await page.cdp.request('Page.navigate', { url: `${page.origin}/results` })
+    await waitUntil(
+      async () => (await read(page, 'location.pathname')) === '/results',
+      'the next page',
+    )
+  })
+  const unanswered = beforeCheck(silent, () =>
+    Promise.reject(new CdpRequestTimeoutError('Runtime.callFunctionOn')),
+  )
+
+  // Assert
+  assert.deepEqual(left, [
+    'before-input',
+    'acknowledged',
+    'value-checked:undefined',
+  ])
+  await assert.rejects(unanswered, {
+    code: 'INPUT_NOT_ACCEPTED',
+    message: /Runtime\.callFunctionOn timed out/,
+  })
 })

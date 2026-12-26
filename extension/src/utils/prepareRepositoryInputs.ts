@@ -11,6 +11,7 @@ import {
   type pointerAtMiddleOf,
   withPointerAtMiddle,
 } from './pointerAtMiddleOf'
+import { FOCUS_CHANGED_REASON, TextControlRefusal } from './textControlRefusal'
 
 /** The page's answer, with the resolved control's identity from the focus phase so its text can be classified before it is sent. */
 const resultSchema = controlReadinessSchema
@@ -68,7 +69,7 @@ export async function prepareRepositoryInputs(
  * @param label - How a failure names the input (`Input 2`, `Operation 3`).
  * @param progress - Told which input is being written, whether its text is in flight and whether it is secret, and, through `beforeInsert`, offered the last look at the resolved control before any text is sent.
  * @param index - The input's place in its declaration, passed to `progress.classified`.
- * @throws When the control is not unique, not editable or obscured, when the text did not land, and what `beforeInsert` throws; the failure names `label` and the step (`focus` or `verify`).
+ * @throws {@link TextControlRefusal} when the control is not unique, not editable or obscured, and when the text did not land; what `beforeInsert` throws; a plain error for a page without the control. The failure names `label` and the step (`focus` or `verify`).
  * @example await writeTextInput(cdp, { selector: '#email', text: 'a@b.c' }, origins, assertCurrent, 'Input 1')
  */
 export async function writeTextInput(
@@ -110,8 +111,9 @@ export async function writeTextInput(
       const parsed = resultSchema.safeParse(result.result.value)
       noteFocusStep(progress, phase, parsed.data)
       if (result.exceptionDetails || !parsed.success || !parsed.data.ready)
-        throw new Error(
+        throw new TextControlRefusal(
           `${label} ${phase} failed: ${parsed.success ? (parsed.data.reason ?? 'unavailable') : 'invalid response'}`,
+          result.exceptionDetails ? undefined : parsed.data?.reason,
         )
       return parsed.data.control
     }
@@ -147,9 +149,6 @@ export async function writeTextInput(
       await cdp.request('Runtime.releaseObject', { objectId }).catch(() => {})
   }
 }
-
-/** What {@link inspectInput} answers for a control that did not keep the focus it was given. */
-const FOCUS_CHANGED_REASON = 'input-focus-changed'
 
 /**
  * Tells the progress whether the page may have given the control the focus, called by {@link writeTextInput} right before the focus step and again with its answer.
@@ -225,7 +224,11 @@ export function inspectInput(
   if (input.phase === 'verify')
     return {
       ready: element.value === input.text && document.activeElement === element,
-      reason: 'input-result-changed',
+      // This function runs in the page, so it spells {@link TEXT_CHANGED_REASON} and {@link FOCUS_CHANGED_REASON} out.
+      reason:
+        element.value === input.text
+          ? 'input-focus-changed'
+          : 'input-result-changed',
     }
   element.focus()
   element.select()

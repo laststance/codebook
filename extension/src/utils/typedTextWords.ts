@@ -1,4 +1,7 @@
-import type { ConfiguredObservation } from '../configuredStudySchemas'
+import type {
+  ConfiguredObservation,
+  ConfiguredOperationRecord,
+} from '../configuredStudySchemas'
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import { afterOperationOf } from './afterOperationOf'
@@ -7,15 +10,42 @@ import { declaredOperationsOf } from './declaredOperationsOf'
 import { typedCharactersOf } from './typedKeys'
 
 /**
- * Says for the run resource's `conditionNotes` that a field reads something else once its text was typed; it names no value.
- * Called by {@link ConfiguredBrowserRun} for a typed text whose value check failed, which does not end the run.
- * @param index - The operation (1-based).
- * @param title - Its title.
- * @returns The sentence.
- * @example typedFieldChangedNote(1, 'Phone') // => 'Operation 1 (Phone) typed its whole text, but …'
+ * Gives the word an operation's record keeps for the check of its value.
+ * Called by {@link ConfiguredBrowserRun} once the value was checked.
+ * @param passed - Whether the control holds the declared value; `undefined` when it could not be read again.
+ * @returns `n/a` for a value nobody read, as for an operation without one.
+ * @example valueCheckOf(undefined) // => 'n/a'
  */
-export function typedFieldChangedNote(index: number, title: string): string {
-  return `Operation ${index} (${title}) typed its whole text, but its field does not read that text afterwards: the app changed the field or left it while the text was typed.`
+export function valueCheckOf(
+  passed: boolean | undefined,
+): 'passed' | 'failed' | 'n/a' {
+  if (passed === undefined) return 'n/a'
+  return passed ? 'passed' : 'failed'
+}
+
+/**
+ * Says what became of the field of a text that was typed key by key, when the check after its last key did not pass; it names no value, and says that the app changed the field only when another text was read there.
+ * Why it exists: the run goes on after such a check, so the learner must read it. Called by {@link ConfiguredBrowserRun} for the run resource's `conditionNotes` and by {@link unmetNoteOf} for the saved record.
+ * @param record - The operation's record.
+ * @returns The sentence; `undefined` for a field that reads the text, for a check that did not come yet, and for every operation that is not typed key by key.
+ * @example typedFieldNoteOf({ index: 1, title: 'Phone', typedCharacters: 4, valueCheck: 'failed' }) // => 'Operation 1 (Phone) typed its whole text, but …'
+ */
+export function typedFieldNoteOf({
+  index,
+  title,
+  typedCharacters,
+  valueCheck,
+}: Pick<
+  ConfiguredOperationRecord,
+  'index' | 'title' | 'typedCharacters' | 'valueCheck'
+>): string | undefined {
+  if (typedCharacters === undefined) return undefined
+  const typed = `Operation ${index} (${title}) typed its whole text, but its field`
+  if (valueCheck === 'failed')
+    return `${typed} does not read that text afterwards: the app changed the field or left it while the text was typed.`
+  return valueCheck === 'n/a'
+    ? `${typed} could not be read again afterwards, so Codebook does not say what the field holds.`
+    : undefined
 }
 
 /**

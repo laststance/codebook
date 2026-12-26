@@ -1,6 +1,7 @@
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
 
 import { ACTIVE_TIMEOUT_MS, STREAM_TELEMETRY_INTERVAL_MS } from './constants'
+import { CdpErrorAnswer } from './utils/cdpErrorAnswer'
 import { CdpRequestTimeoutError } from './utils/cdpRequestTimeoutError'
 import { openWebSocket } from './utils/openWebSocket'
 
@@ -206,7 +207,7 @@ export class Cdp {
         failed: Boolean(message.error),
       })
     if (message.error)
-      pending.reject(new Error(`${pending.method}: ${message.error.message}`))
+      pending.reject(new CdpErrorAnswer(pending.method, message.error.message))
     else pending.resolve(message.result)
   }
 

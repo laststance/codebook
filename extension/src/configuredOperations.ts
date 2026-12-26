@@ -35,6 +35,7 @@ import {
 import { writeTextInput } from './utils/prepareRepositoryInputs'
 import { parsePressKey, type PressKeyEvent } from './utils/pressKey'
 import { thrownMessage } from './utils/thrownMessage'
+import { typedFieldCheckOf } from './utils/typedFieldCheckOf'
 
 /** The codes an operation can refuse or fail with; each has an `ERROR_RECOVERY` entry naming its audience. */
 type OperationRefusalCode =
@@ -127,8 +128,8 @@ export interface OperationSendHooks {
   typing?(progress: TypingProgress): void
   /** Called once the page acknowledged the input. */
   acknowledged(): void
-  /** Called once the control's value was read after the input (never for a click): `true` when it holds the declared value. */
-  valueChecked(passed: boolean): void
+  /** Called once the control's value was checked after the input (never for a click): `true` when it holds the declared value, `undefined` when a field that was typed into key by key could not be read again. */
+  valueChecked(passed: boolean | undefined): void
 }
 
 /** An operation resolved against the page and ready to send exactly once. */
@@ -1134,6 +1135,25 @@ function textFailureOf(
 }
 
 /**
+ * Reports a value check that did not pass after the page took the whole text, for {@link sendTextLike}, and says whether the operation goes on.
+ * An app may rewrite, cover or leave the field while somebody types (a phone mask, suggestions, a result page): every key arrived, so the run goes on and says what it read, or that it could not.
+ * @param error - What the check threw.
+ * @param isTyped - Whether the text was typed key by key.
+ * @param hooks - The run's moments of the input.
+ * @returns `false` for a text that was put in at once, and for a failure of the check nobody expects: both end the operation.
+ * @example goesOnAfterCheck(new Error('CDP disconnected'), true, hooks) // => false, with the value reported as not read
+ */
+function goesOnAfterCheck(
+  error: unknown,
+  isTyped: boolean,
+  hooks: OperationSendHooks,
+): boolean {
+  const check = isTyped ? typedFieldCheckOf(error) : { passed: false }
+  hooks.valueChecked(check?.passed)
+  return isTyped && check !== undefined
+}
+
+/**
  * Builds the send of a `text` operation into a text-like control: the last look at the control, the browser's text insertion, or the typing key by key when the operation declares `typing`, and the value check.
  * @param port - What the run lets the engine use.
  * @param context - The page channel, the control's description, the operation and its path builder.
@@ -1238,11 +1258,8 @@ async function sendTextLike(
   } catch (error) {
     port.assertCurrent()
     if (error === hookError) throw error
-    if (acknowledged) {
-      hooks.valueChecked(false)
-      // An app may rewrite the field while somebody types (a phone mask, a completed word): every key arrived, so the run goes on and says what it read.
-      if (typing) return
-    }
+    if (acknowledged && goesOnAfterCheck(error, typing !== undefined, hooks))
+      return
     throw textFailureOf(error, context, {
       acknowledged,
       insertStarted,

@@ -674,7 +674,7 @@ import {
 } from './utils/stopTurnRules'
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
-import { typedFieldChangedNote } from './utils/typedTextWords'
+import { typedFieldNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
@@ -14608,16 +14608,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.evidence.record('input.acknowledged', { operationIndex: index })
         this.logOperation(index, 'info', 'acknowledged')
       },
-      valueChecked: (passed: boolean): void => {
-        this.moveForward(record, { valueCheck: passed ? 'passed' : 'failed' })
-        // Only a typed text goes on after a failed check: every key arrived, and the app wrote something else into the field, or moved on.
-        if (!passed && operation.kind === 'text' && operation.typing)
-          this.conditionNotes.add(typedFieldChangedNote(index, operation.title))
-        this.logOperation(
-          index,
-          'info',
-          `value check ${passed ? 'passed' : 'failed'}`,
-        )
+      valueChecked: (passed: boolean | undefined): void => {
+        const valueCheck = valueCheckOf(passed)
+        this.moveForward(record, { valueCheck })
+        // Only a typed text goes on after a check that did not pass: every key arrived, whatever became of the field.
+        const note = typedFieldNoteOf(record)
+        if (note !== undefined) this.conditionNotes.add(note)
+        this.logOperation(index, 'info', `value check ${valueCheck}`)
       },
     }
   }
