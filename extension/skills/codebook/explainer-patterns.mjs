@@ -125,25 +125,27 @@ function textsIn(value, place, isHidden) {
   }
   return texts;
 }
-/** The indexed files a value names, in any field: a newer version may name them otherwise than `path`. Called by {@link hiddenRepeatsIn} and, before the files are read, by {@link explainerPathsOf}. @example filesNamedIn({ from: { file: 'a.ts' } }, path => path === 'a.ts') // => ['a.ts'] */
-const filesNamedIn = (value, isIndexed) => [...new Set(textsIn(value, '', () => false).map(({ text }) => text).filter(isIndexed))];
+/** The indexed file a word names: its path alone, or with a line behind it as a newer version may write it (`a.ts:12`, `a.ts#L12`). Called by {@link filesNamedIn} and {@link hiddenRepeatsIn}. @example fileNamedBy('a.ts:12', path => path === 'a.ts') // => 'a.ts' */
+const fileNamedBy = (word, isIndexed) => [word, word.replace(/[:#]L?\d[\dL:,–-]*$/, ''), word.replace(/[.,:!?…]+$/, '')].find(isIndexed);
+/** The indexed files a value names, in any field and anywhere in its texts: a newer version may name them otherwise than `path`. Called by {@link explainerPathsOf}. @example filesNamedIn({ from: { file: 'a.ts' } }, path => path === 'a.ts') // => ['a.ts'] */
+const filesNamedIn = (value, isIndexed) => [...new Set(textsIn(value, '', () => false).flatMap(({ text }) => [text, ...text.split(/[\s"'`()<>,;]+/)]).map(word => fileNamedBy(word, isIndexed)).filter(path => path !== undefined))];
 /**
- * Refuses every word of a value that repeats what Codebook hides in a file the value names, before anything of it is drawn, kept or repeated by a sentence.
- * Called by {@link renderWikiExplainers} for each record, whatever its version, and names the place alone.
- * @param read - How to read a cited file: `sourceOf(path).repeatsHidden(text)` tells whether a text repeats something hidden there.
- * @param files - The files to check against; those the value names when omitted.
+ * Refuses every word of a value that repeats what Codebook hides in a file the page's figures name, before anything of it is drawn, kept or repeated by a sentence. The words of one figure can repeat a value of the next one's file.
+ * Called by {@link renderWikiExplainers} for each record, whatever its version, and for what else the field holds. A refusal names the place and the source's line, never the value.
+ * @param read - How to read a cited file: `sourceOf(path).hiddenLineOf(text)` answers the line whose hidden part a text repeats.
+ * @param files - The files to check against ({@link explainerPathsOf}).
  * @returns The sentences.
- * @example hiddenRepeatsIn({ point: 'It is low-entropy.', path: 'a.ts' }, 'records[0]', read) // => ['records[0].point repeats a text that Codebook hides in a.ts, because it can be a secret. Say or cite something else.']
+ * @example hiddenRepeatsIn({ point: 'It is low-entropy.' }, 'records[0]', read, ['a.ts']) // => ['records[0].point repeats a text that Codebook hides on line 3 of a.ts, because it can be a secret. Say or cite something else.']
  */
-function hiddenRepeatsIn(value, place, read, files = filesNamedIn(value, text => read.sourceOf(text) !== undefined)) {
+function hiddenRepeatsIn(value, place, read, files) {
   const isIndexed = text => read.sourceOf(text) !== undefined;
   const holderOf = text => files.find(path => read.sourceOf(path).repeatsHidden(text));
   // The number of a line is no value of the source, as long as a named file has such a line.
   const isLine = ({ text, place: at }) => LINE_PLACE.test(at) && files.some(path => Number(text) <= read.sourceOf(path).raw.length);
   return textsIn(value, place, text => holderOf(text) !== undefined)
     // A file's own name is no value of it.
-    .filter(entry => !isIndexed(entry.text) && !isLine(entry) && holderOf(entry.text) !== undefined)
-    .map(({ text, place: at }) => `${at} repeats a text that Codebook hides in ${holderOf(text)}, because it can be a secret. Say or cite something else.`);
+    .filter(entry => fileNamedBy(entry.text, isIndexed) === undefined && !isLine(entry) && holderOf(entry.text) !== undefined)
+    .map(({ text, place: at }) => `${at} repeats a text that Codebook hides on line ${read.sourceOf(holderOf(text)).hiddenLineOf(text)} of ${holderOf(text)}, because it can be a secret. Say or cite something else.`);
 }
 
 // ---- Checks: every citation stands on its line ----
@@ -620,11 +622,11 @@ const countedOf = record => ({
 /**
  * Draws the Explainer Patterns of a page into their slots.
  *
- * Every word is first checked against what Codebook hides of the files it names ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
+ * Every word is first checked against what Codebook hides of the files the page's figures name ({@link hiddenRepeatsIn}), whatever its version, before anything is drawn, kept or said about it. Then every record is checked and every cited line read, and one refusal names every place to correct. A record this version cannot know ({@link isFromNewerCodebook}) keeps its place with a notice and counts for nothing.
  * Called by `render-wiki.mjs` for each page, before its diagrams are drawn.
  *
  * @param page - The page's `contentHtml` with its slots, and its `explainers` field, if any.
- * @param read - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it (`raw`, `shown`, `repeatsHidden`, `flow`), or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line.
+ * @param read - How to read a cited file: `sourceOf(path)` answers a file as `readFigureSource` of the extension reads it (`raw`, `shown`, `repeatsHidden`, `hiddenLineOf`, `flow`), or undefined for a file outside the index; `hrefOf(path, line)` answers the address of a line.
  * @returns
  * - `contentHtml`: the content with its figures
  * - `hasFigures`: whether it has one, so a page without figures gets no style and no script
@@ -636,7 +638,7 @@ const countedOf = record => ({
 export function renderWikiExplainers({ contentHtml, explainers }, read) {
   const { version, records, rest } = recordsOf(explainers);
   const named = explainerPathsOf({ explainers }, path => read.sourceOf(path) !== undefined);
-  requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read)), ...hiddenRepeatsIn(rest, 'explainers', read, named)]);
+  requireNone([...records.flatMap((record, index) => hiddenRepeatsIn(record, `records[${index}]`, read, named)), ...hiddenRepeatsIn(rest, 'explainers', read, named)]);
   const problems = slotProblemsOf(contentHtml, records.map(({ id }) => id)), figures = new Map(), counted = [];
   let elements = 0, newerCharacters = Object.keys(rest).length ? JSON.stringify(rest).length : 0;
   for (const record of records) {

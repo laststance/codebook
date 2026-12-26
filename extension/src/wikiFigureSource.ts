@@ -3,16 +3,19 @@ import {
   maskSecretSourceValues,
   secretRangesOf,
 } from './utils/maskSecretSourceValues'
+import { rangesByLine } from './utils/rangesByLine'
 import { sourceFlowOf, type SourceFlow } from './utils/sourceFlowOf'
 
 /** A source file as a figure of the Wiki reads it. */
 export type FigureSource = {
   /** The lines as the file has them; no figure and no refusal shows them. */
   raw: readonly string[]
-  /** The lines as they may be shown, possible secrets hidden. */
+  /** The lines as they may be shown, possible secrets hidden: each line that hides something carries the mask, also one that is hidden whole. */
   shown: readonly string[]
   /** Whether words written about the file repeat something it hides. */
   repeatsHidden: (written: string) => boolean
+  /** The number of the first line whose hidden part such words repeat. */
+  hiddenLineOf: (written: string) => number | undefined
   /** What the lines do to the function they stand in; read once, when a figure asks. */
   flow: () => SourceFlow
 }
@@ -30,18 +33,23 @@ export type FigureSource = {
  * const source = readFigureSource(["const token = 'low-entropy'"], 'src/a.ts')
  * source.shown                                // => ['const token = [masked]']
  * source.repeatsHidden('It is low-entropy.')  // => true
+ * source.hiddenLineOf('It is low-entropy.')   // => 1
  */
 export function readFigureSource(
   lines: readonly string[],
   path: string,
 ): FigureSource {
-  const ranges = secretRangesOf(lines, path)
-  const shown = maskSecretSourceValues(lines, path, ranges)
+  const text = lines.join('\n')
+  // Line by line, so a value over several lines leaves no line that looks empty.
+  const hidden = rangesByLine(text, secretRangesOf(lines, path))
+  const shown = maskSecretSourceValues(lines, path, hidden)
+  const hiddenLineOf = createHiddenTextCheck(text, path, hidden, shown)
   let flow: SourceFlow | undefined
   return {
     raw: lines,
     shown,
-    repeatsHidden: createHiddenTextCheck(lines.join('\n'), ranges, shown),
+    repeatsHidden: (written) => hiddenLineOf(written) !== undefined,
+    hiddenLineOf,
     flow: () => (flow ??= sourceFlowOf(lines, path)),
   }
 }

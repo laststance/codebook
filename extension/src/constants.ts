@@ -1851,6 +1851,10 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
 export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
 /** The fewest characters of a hidden value of a source that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
 export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
+/** The fewest plain words that make a comment of code or a text in quotes a sentence, whose words a Wiki figure may say: `Token expired`. */
+export const WIKI_SENTENCE_MIN_WORDS = 2
+/** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
+export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
 /** The version of a Wiki page's `explainers` field this Codebook knows, as the publisher's `explainer-patterns.mjs` does, which imports no constant of the extension; the tests of the page guide and of the publisher each read version 1 and take nothing from version 2. */
 export const WIKI_FIGURES_VERSION = 1
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000

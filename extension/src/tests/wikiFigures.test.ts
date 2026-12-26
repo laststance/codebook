@@ -244,7 +244,7 @@ test('a figure hides a secret whose name stands above the shown lines, and a ref
   assert.equal(page.includes('sample-low-entropy'), false)
   assert.equal(
     refusal,
-    'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- records[0].callouts[0].has repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
+    'Wiki page index.html: 1 place in the figures (explainers) must be corrected:\n- records[0].callouts[0].has repeats a text that Codebook hides on line 2 of src/door.ts, because it can be a secret. Say or cite something else.',
   )
 })
 
@@ -475,11 +475,11 @@ test('a record that repeats a hidden value anywhere is refused with the place al
   assert.deepEqual(
     refusals.map((refusal) => refusal.split('\n')[1]),
     [
-      '- records[0].point repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
-      '- the name of a field in records[0] repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
-      '- records[0].id repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
-      '- records[0].callouts[0].has repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
-      '- records[0].values[0].shown[0] repeats a text that Codebook hides in src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].point repeats a text that Codebook hides on line 1 of src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- the name of a field in records[0] repeats a text that Codebook hides on line 1 of src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].id repeats a text that Codebook hides on line 1 of src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].callouts[0].has repeats a text that Codebook hides on line 1 of src/motor.ts, because it can be a secret. Say or cite something else.',
+      '- records[0].values[0].shown[0] repeats a text that Codebook hides on line 1 of src/motor.ts, because it can be a secret. Say or cite something else.',
     ],
   )
 })
@@ -555,7 +555,7 @@ test('a hidden number is refused as the number of a line the file does not have,
   // Assert
   assert.equal(
     hidden.split('\n')[1],
-    '- records[0].from.line repeats a text that Codebook hides in src/pin.ts, because it can be a secret. Say or cite something else.',
+    '- records[0].from.line repeats a text that Codebook hides on line 1 of src/pin.ts, because it can be a secret. Say or cite something else.',
   )
   assert.equal(real instanceof Map, true)
 })

@@ -39,7 +39,9 @@ The page's entry in `codebook-wiki.json` gets `"explainers": { "version": 1, "re
 
 **Text is plain text** in the page's language: no HTML, no Markdown. A field that is not listed here is refused.
 
-**Never repeat a hidden value.** On a line that names a password, a token or credentials, Codebook shows `[masked]` from the first quotation mark or digit on. Cite a piece of the line that stands before it. No text of a record, its id included, may repeat a hidden value of 6 characters or more without a space, such as a password or a key; the refusal names the place, not the value. A message of several words, such as “Invalid credentials”, may be said.
+**Never repeat a hidden value.** On a line that names a password, a token or credentials, Codebook shows `[masked]` from the first quotation mark or digit on. Cite a piece of the line that stands before it.
+
+No text of a record, its id included, may repeat a hidden value of 6 characters or more without a space, from any file the figures of the page name. The refusal names the place in the record and the line of the source, not the value. Read that line: the value can be an ordinary word that stands in quotes there, such as `"search"` in `<Input data-token={id} type="search">`. Say it in another word. The words of a message, a comment or a document, such as “Invalid credentials”, may be said, and so may the address a visitor is sent to (`redirect('/welcome')`).
 
 The examples below are from an invented project. Never copy their paths, lines or words.
 

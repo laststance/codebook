@@ -218,7 +218,7 @@ test('a hidden part of a line is shown by no figure and repeated by no refusal, 
   // Assert
   assert.equal(
     whole.split('\n')[1],
-    '- records[0].conditions[0].has repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
+    '- records[0].conditions[0].has repeats a text that Codebook hides on line 2 of src/door.ts, because it can be a secret. Say or cite something else.',
   )
   assert.equal(
     part.split('\n')[1],
@@ -423,7 +423,7 @@ test('what a newer version writes beside the records repeats no hidden value and
   // Assert
   assert.match(outcomes[0]!, /^<figure class="codebook-explainer"/)
   assert.deepEqual(outcomes.slice(1), [
-    '1 place in the figures (explainers) must be corrected:\n- explainers.legend repeats a text that Codebook hides in src/door.ts, because it can be a secret. Say or cite something else.',
+    '1 place in the figures (explainers) must be corrected:\n- explainers.legend repeats a text that Codebook hides on line 2 of src/door.ts, because it can be a secret. Say or cite something else.',
     '1 place in the figures (explainers) must be corrected:\n- what only a newer Codebook knows of this page’s figures holds 16013 characters; this version keeps at most 16000. Update Codebook before you update this Wiki.',
     'explainers holds only version and records.',
   ])
@@ -865,6 +865,44 @@ test('no word of the author and no bracket in a text lets a tour go on behind a 
       outcome,
       /steps\[2\]\.line: goes on in the function that steps\[1\] left at src\/work\.ts:6\./,
     )
+})
+
+// Value: protects=a password of one file that the words beside another file's figure repeat, on the same page, also where a newer Codebook names the file with its line; fails_when=each figure is checked against its own files only, or `src/door.ts:2` names no file; why_new=review of 0.2.196 (explainer-patterns.mjs:138); seam=the door's file with hidden values
+test('words that repeat a hidden value are refused in every figure of the page, whichever of them names the file', async () => {
+  // Arrange
+  const bell: ExplainerRecord = {
+    id: 'ring-lines',
+    kind: 'numbered-callouts',
+    title: 'What ring does',
+    point: 'It asks with guest-list-7.',
+    code: { path: 'src/bell.ts', line: 3, endLine: 6 },
+    callouts: [
+      { line: 3, has: 'function ring', text: 'Begins.' },
+      { line: 4, has: 'await openDoor', text: 'Waits.' },
+      { line: 5, has: 'greet(name)', text: 'Greets.' },
+    ],
+  }
+  const door = withValueAt(DOOR_CALLOUTS, 'callouts.0.has', 'motor.unlock(')
+  const newer: ExplainerRecord = {
+    id: 'later',
+    kind: 'value-map',
+    point: 'It asks with guest-list-7.',
+    at: 'src/door.ts:2',
+  }
+
+  // Act
+  const beside = await outcomeOf([bell, door], { sources: DOOR_WITH_SECRETS })
+  const alone = await outcomeOf([bell], { sources: DOOR_WITH_SECRETS })
+  const later = await outcomeOf([newer], {
+    sources: DOOR_WITH_SECRETS,
+    version: 2,
+  })
+
+  // Assert
+  const refusal =
+    '1 place in the figures (explainers) must be corrected:\n- records[0].point repeats a text that Codebook hides on line 2 of src/door.ts, because it can be a secret. Say or cite something else.'
+  assert.deepEqual([beside, later], [refusal, refusal])
+  assert.match(alone, /^<figure class="codebook-explainer"/)
 })
 
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
