@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { Protocol } from 'devtools-protocol'
+import { transform } from 'esbuild'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { inlineSourceMapOf } from '../utils/extractDevelopmentModule'
@@ -175,6 +176,75 @@ for (const recorded of [
       whereTheOuterIsMeant: { title: 'Untitled', title2: 'Oat' },
     })
   })
+
+/** Functions whose `title` is declared in a block, a loop, a pattern or another function, beside an outer `title` that a callback uses. */
+const DECLARED_IN_BLOCKS = `
+const title: string = 'the outer title'
+export const outer = () => title
+export function inIf(show: boolean) {
+  if (show) { var title = 'in the if' }
+  console.log('after the if', title)
+}
+export function inFor() {
+  for (var title of ['first', 'last']) console.log(title)
+  console.log('after the for', title)
+}
+export function inTry() {
+  try { throw new Error('no') } catch { var title = 'in the catch' }
+  console.log('after the try', title)
+}
+export function inSwitch(kind: number) {
+  switch (kind) { case 1: var { title } = { title: 'in the case' } }
+  console.log('after the switch', title)
+}
+export function usedByNoCallback(show: boolean) {
+  if (show) { var title = 'used by no callback' }
+  ;[1].forEach(() => { console.log('in the callback') })
+}
+export function ofOthers() {
+  if (outer()) { const title = 'a const'; console.log(title) }
+  { class title {} console.log(title.name) }
+  for (let title = 0; title < 1; title++) console.log(title)
+  function ended() { if (outer()) { var title = 'of an ended function' } return title }
+  ended()
+  ;[1].forEach(() => { console.log('the outer is meant') })
+}
+`
+
+// Value: protects=[P1] of the final Codex check of 0.2.197: a renamed variable that lives longer than the block it is declared in, whose place was dropped with the block, so the outer variable of the same name was shown; fails_when=a `var` of an ended `if`, loop, `catch`, `switch` or pattern is not found, or a `const`, `class`, `let` or a `var` of another function hides the outer one; no_claim=code that no compiler renames
+test('a var is read behind the block that declares it, and what ends with its block or function never hides the outer name', async (context) => {
+  // Arrange
+  const { code, map } = await transform(DECLARED_IN_BLOCKS, {
+    loader: 'ts',
+    sourcemap: 'both',
+    sourcesContent: true,
+  })
+  const { valuesAt } = await pausedInNode(context, {
+    text: code,
+    sourceMap: map,
+    extension: 'mjs',
+  })
+  const titleAt = async (call: string, place: string): Promise<unknown> =>
+    (await valuesAt(call, `console.log("${place}"`, ['title'])).title
+  // Act
+  const read = [
+    await titleAt('ran.inIf(true)', 'after the if'),
+    await titleAt('ran.inFor()', 'after the for'),
+    await titleAt('ran.inTry()', 'after the try'),
+    await titleAt('ran.inSwitch(1)', 'after the switch'),
+    await titleAt('ran.usedByNoCallback(true)', 'in the callback'),
+    await titleAt('ran.ofOthers()', 'the outer is meant'),
+  ]
+  // Assert
+  assert.deepEqual(read, [
+    'in the if',
+    'last',
+    'in the catch',
+    'in the case',
+    UNCERTAIN,
+    'the outer title',
+  ])
+})
 
 // Value: protects=the same fault at a page stop of a run, end to end through its inspection; fails_when=the run reads the outer `nextTheme` or asks nothing of the frame's scopes; no_claim=a real browser
 test('a page stop shows the value of the variable the compiler numbered, not of the outer one with the same name', async (context) => {
