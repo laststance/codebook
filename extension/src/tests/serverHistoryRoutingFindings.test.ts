@@ -113,3 +113,71 @@ test('a cumulative events URI of a test history is answered as an unknown resour
   assert.equal(refusal.code, 'NOT_FOUND')
   assert.equal(refusal.message, 'Unknown resource.')
 })
+
+// protects=a value a later request carried, which the chat read at the stop that made it, does not reach the disk with the explanation or with the words of its figures; fails_when=a saved text, title or label holds it; no_claim=a value no run of this window carried
+test('an explanation and a figure that quote a carried value are saved with the value masked', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  const { header, sequences } = await writeServerHistory(repository, {
+    declaredStops: 1,
+    hits: [
+      [0, 1],
+      [0, 2],
+    ],
+  })
+  harness.service.nodeHistoryStore = repository.testHistories
+  harness.service.nodeHistoryRepository = repository
+  await harness.service.registerLearnerSecrets(['cartValue1234'])
+
+  // Act
+  const material = await harness.service.explainNodeHistory({
+    studyId: header.studyId,
+    expectedRevision: 0,
+    content: {
+      question: 'How does the server open a cart?',
+      title: 'Opening a cart',
+      summary: 'The handler names the cart cartValue1234.',
+      participants: [{ id: 'server', label: 'Handler' }],
+      steps: [
+        {
+          id: 'stop',
+          from: 'server',
+          to: 'server',
+          label: 'Stop',
+          explanation: 'cartId is cartValue1234 here.',
+          evidence: 'observed',
+          reference: {
+            type: 'stop',
+            sequence: sequences.stops[0]!,
+            sourceHash: sha256(HANDLER_SOURCE_TEXT),
+          },
+        },
+      ],
+    },
+    explainers: [
+      {
+        id: 'cart',
+        kind: 'trace-table',
+        title: 'The cart cartValue1234',
+        point: 'It stays cartValue1234 at both stops.',
+        columns: [{ label: 'cartValue1234', fact: 'id' }],
+        rows: sequences.stops.map((stop) => ({ stop, label: 'cartValue1234' })),
+      },
+    ],
+  })
+
+  // Assert
+  assert.equal(JSON.stringify(material).includes('cartValue1234'), false)
+  const saved = await repository.serverHistories.readLearningMaterial(
+    header.studyId,
+  )
+  assert.equal(saved?.content.summary, 'The handler names the cart [masked].')
+  const figures = await repository.serverHistories.readSavedExplainers(
+    header.studyId,
+    1,
+  )
+  assert.equal(figures?.records[0]?.title, 'The cart [masked]')
+  assert.equal(JSON.stringify(figures).includes('cartValue1234'), false)
+})
