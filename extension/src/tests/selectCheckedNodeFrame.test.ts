@@ -29,6 +29,31 @@ test('a breakpoint at the declared source position remains eligible for Node his
   if (result.status === 'matched') assert.equal(result.frame, frame)
 })
 
+// protects=a pause on Windows is recognized as the declared stop; fails_when=the debugger's small drive letter makes it a pause of someone else, so the run waits until its limit
+test('a pause at the declared position is matched on Windows whatever the case of its drive letter', (context) => {
+  // Arrange
+  context.mock.property(process, 'platform', 'win32')
+  const frame: DebugProtocol.StackFrame = {
+    id: 1,
+    name: 'generateYAxis',
+    source: { path: 'c:\\project\\utils.ts' },
+    line: 33,
+    column: 20,
+  }
+
+  // Act
+  const result = selectCheckedNodeFrame(
+    [frame],
+    'C:\\project\\utils.ts',
+    33,
+    20,
+    'breakpoint',
+  )
+
+  // Assert
+  assert.equal(result.status, 'matched')
+})
+
 test('a moved Node breakpoint reports its real source position before the global deadline', () => {
   // Arrange
   const frame: DebugProtocol.StackFrame = {

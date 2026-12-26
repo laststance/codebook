@@ -1,5 +1,7 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import { isSameSourcePath } from './isSameSourcePath'
+
 type CheckedNodeFrame =
   | {
       status: 'matched'
@@ -31,7 +33,10 @@ export function selectCheckedNodeFrame(
   reason: string,
 ): CheckedNodeFrame {
   const pausedFrame = frames[0]
-  const pausedInDeclaredSource = pausedFrame?.source?.path === sourcePath
+  const pausedInDeclaredSource = isSameSourcePath(
+    pausedFrame?.source?.path,
+    sourcePath,
+  )
   if (
     pausedFrame &&
     pausedInDeclaredSource &&
@@ -43,6 +48,8 @@ export function selectCheckedNodeFrame(
     return { status: 'wrong-position', observedFrame: pausedFrame }
   return {
     status: 'unrelated',
-    observedFrame: frames.find((frame) => frame.source?.path === sourcePath),
+    observedFrame: frames.find((frame) =>
+      isSameSourcePath(frame.source?.path, sourcePath),
+    ),
   }
 }

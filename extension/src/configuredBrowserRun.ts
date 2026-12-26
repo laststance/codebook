@@ -428,6 +428,7 @@ import {
   isSameFrameDocument,
 } from './utils/isSameFrameDocument'
 import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
+import { isSameSourcePath } from './utils/isSameSourcePath'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import { isViteServedCopyOfSource } from './utils/isViteServedCopyOfSource'
 import type { TextMasker } from './utils/keptRequestPathOf'
@@ -5567,7 +5568,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // The server adapter may have slid the breakpoint to another line than the browser's: its own verified place decides first.
       const stop = entryStops.find(
         (candidate) =>
-          resolve(candidate.bundle.sourcePath) === framePath &&
+          isSameSourcePath(framePath, resolve(candidate.bundle.sourcePath)) &&
           frame.line ===
             (
               candidate.breakpoint?.verifiedPlace(session) ??
@@ -5964,7 +5965,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         (stop) =>
           stop.participant === 'server' &&
           this.armedStops.has(stop) &&
-          resolve(stop.bundle.sourcePath) === framePath &&
+          isSameSourcePath(framePath, resolve(stop.bundle.sourcePath)) &&
           isFrameAtOwnedPlace(session, stop, frame),
       )
     } catch {

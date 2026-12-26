@@ -188,6 +188,30 @@ test('a registration verified at the requested position of the declared line is 
   assert.equal((await breakpoint.registered(session, signal)).status, 'bound')
 })
 
+// protects=a run on Windows reaches its stop: VS Code writes the drive letter small (`c:`), a real path writes it large; fails_when=the paths are compared as text, so the registration counts as absent and the run times out; no_claim=what VS Code sends on Windows (observed there, Windows 11, VS Code 1.151.1)
+test('a stop on Windows is registered although the editor writes the drive letter in the other case', async (context) => {
+  // Arrange
+  context.mock.property(process, 'platform', 'win32')
+  const { breakpoint, session, request, response, signal } =
+    await breakpointHarness(undefined, 5, undefined, 'C:\\repo\\actions.ts')
+  const fromEditor = request()
+  fromEditor.arguments.source.path = 'c:\\repo\\actions.ts'
+  // Act
+  breakpoint.onRequest(session, fromEditor)
+  breakpoint.onResponse(
+    session,
+    response(1, {
+      id: 8,
+      verified: true,
+      line: 20,
+      column: 5,
+      source: { path: 'c:\\repo\\actions.ts' },
+    }),
+  )
+  // Assert
+  assert.equal((await breakpoint.registered(session, signal)).status, 'bound')
+})
+
 test('a registration the adapter verifies at another column of the declared line keeps its receipt as bound', async () => {
   // Arrange
   const { breakpoint, session, request, response, signal } =

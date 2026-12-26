@@ -62,6 +62,7 @@ import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
+import { isSameSourcePath } from './utils/isSameSourcePath'
 import { maskInspections } from './utils/maskInspections'
 import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
@@ -2097,7 +2098,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     if (!hitIds) return undefined
     // The owned breakpoints the adapter named when the stop arrived, never the registrations now.
     for (const hit of stop.ownedHits ?? [])
-      if (frame.source?.path === hit.file && frame.line === hit.line)
+      if (
+        isSameSourcePath(frame.source?.path, hit.file) &&
+        frame.line === hit.line
+      )
         return hit.declaredStopIndex
     return undefined
   }
@@ -2157,7 +2161,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     // The run's own verified places are the ones copied when the stop arrived, never the bindings now.
     const matches = (stop.ownedPlaces ?? []).filter(
       (place) =>
-        frame.source?.path === place.file &&
+        isSameSourcePath(frame.source?.path, place.file) &&
         frame.line === place.line &&
         // A verified place without a column matches any column of its line.
         (place.column === undefined || frame.column === place.column),

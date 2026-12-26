@@ -27,6 +27,7 @@ import { isAnnouncedScriptOf } from './isAnnouncedScriptOf'
 import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import { isModuleInAnotherLayer } from './isModuleInAnotherLayer'
 import { isPauseInScript } from './isPauseInScript'
+import { isSameSourcePath } from './isSameSourcePath'
 import {
   isNodeApiHit,
   isViteServerHit,
@@ -248,7 +249,7 @@ export function isAcknowledgedInSource(
   if (binding.id !== breakpointId) return false
   const path = binding.source?.path
   // A binding the adapter reports in another file is not the cited source's.
-  return !path || resolve(path) === stop.bundle.sourcePath
+  return !path || isSameSourcePath(resolve(path), stop.bundle.sourcePath)
 }
 
 /**
@@ -592,7 +593,7 @@ export function translateLibraryFrame(
   if (
     !library ||
     !frame.source?.path ||
-    resolve(frame.source.path) !== stop.bundle.sourcePath
+    !isSameSourcePath(resolve(frame.source.path), stop.bundle.sourcePath)
   )
     return undefined
   const place = library.frozen.toSource(

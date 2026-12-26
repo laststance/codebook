@@ -15,6 +15,7 @@ import {
   verifiedLineSchema,
   verifiedPlaceSchema,
 } from './utils/configuredBrowserRunHelpers'
+import { isSameSourcePath } from './utils/isSameSourcePath'
 import { StopNotPlacedError } from './utils/stopNotPlacedError'
 
 export { verifiedLineSchema, verifiedPlaceSchema }
@@ -248,7 +249,7 @@ export class OwnedRepositoryBreakpoint {
     const source = requestSourceSchema.safeParse(request.arguments)
     if (
       source.success &&
-      resolve(source.data.source.path) !== resolve(this.path)
+      !isSameSourcePath(resolve(source.data.source.path), resolve(this.path))
     )
       return
     const parsed = requestSchema.safeParse(request.arguments)
@@ -430,7 +431,7 @@ export class OwnedRepositoryBreakpoint {
           selectedLine: binding?.line ?? null,
           selectedColumn: binding?.column ?? null,
           selectedSourceMatches: binding?.source?.path
-            ? resolve(binding.source.path) === resolve(this.path)
+            ? isSameSourcePath(resolve(binding.source.path), resolve(this.path))
             : null,
         })}`
         registration.refusedAt = this.refusedReplyPlace(binding, isOwnAnswer)
@@ -503,7 +504,7 @@ export class OwnedRepositoryBreakpoint {
   private isInOwnedSource(binding: RegistrationBinding): boolean {
     return !(
       binding.source?.path &&
-      resolve(binding.source.path) !== resolve(this.path)
+      !isSameSourcePath(resolve(binding.source.path), resolve(this.path))
     )
   }
 
