@@ -73,6 +73,24 @@ test('SKILL.md fits 9,000 characters with its publisher path, which Devin Deskto
     assert.ok(bytes <= 46_080, `references/${name} holds ${bytes} bytes`)
 })
 
+// Protects from: a chat whose reading tool cuts a line after 2,000 characters and so misses rules of a run: Devin Local folded a line of 6,725 characters to read it again (2026-12-26).
+test('no line of the skill is longer than 1,000 characters, so every chat reads each paragraph whole', async () => {
+  // Act
+  const longLines = await Promise.all(
+    BUNDLED_SKILL_FILES.map(async (file) => {
+      const text = await readFile(join(SKILL_FOLDER, file), 'utf8')
+      return text
+        .split('\n')
+        .flatMap((line, index) =>
+          line.length > 1_000 ? [`${file}:${index + 1}`] : [],
+        )
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(longLines.flat(), [])
+})
+
 // Value: protects=a chat that follows SKILL.md finds every reference it is sent to, and no reference sits where no chat is sent; fails_when=SKILL.md names a references/<name>.md that the folder lacks, or the folder holds a file SKILL.md never names; no_claim=which request each name routes (the run-kinds and DeepWiki tests below)
 test('the references SKILL.md names are exactly the files of its references folder', async () => {
   // Arrange
