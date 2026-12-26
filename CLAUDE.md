@@ -170,7 +170,7 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - Architecture, concurrency, storage, meaningful code → `/plan-eng-review` after UX/API amendments (its review sections alone, without `/autoplan` chain); `/spec`'s own review (interrogation, Codex quality gate) stays for what it covers.
 - Combined review on owner request → `/autoplan` (CEO → conditional Design → conditional DX → Eng).
 - Unexplained failure → bounded experiment recorded in cycle Issue (question, separating observation, budget).
-- Working browser/webview flow → `/qa` or `/qa-only` (observed behavior, fixes).
+- Working browser/webview flow → test it yourself, no skill: run it, use it as a learner would, report what you saw, fix what fails.
 - Implemented UI → `/design-review` (real visual and interaction evidence).
 - Ready diff → `/review` (revision-bound findings, coverage limits).
 - Releasable PR → `/gstack-ship` (actual commit, PR, checks), then `/coderabbit-resolver` on the opened PR.
