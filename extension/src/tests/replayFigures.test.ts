@@ -228,6 +228,32 @@ test('one refusal names every wrong place of every record and what each stop hol
   )
 })
 
+// Value: protects=a small model that counts stops, or writes one as a text; fails_when=the refusal reads as a count, “has 0; at least 1 are needed”, or does not say where the numbers come from; why_new=0.2.196 review; seam=none
+test('what can be no stop is refused by saying what a stop number is', () => {
+  // Act
+  const answer = answerOf([
+    {
+      ...RETRIES,
+      rows: [{ stop: 0 }, { stop: '5' }, { stop: 7.5 }, { stop: 1e12 }, {}],
+    },
+  ])
+
+  // Assert
+  const sentence =
+    "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
+  assert.equal(
+    answer,
+    [
+      '5 places in the figures (explainers) must be corrected:',
+      `- “retries” rows[0].stop: ${sentence}`,
+      `- “retries” rows[1].stop: ${sentence}`,
+      `- “retries” rows[2].stop: ${sentence}`,
+      `- “retries” rows[3].stop: ${sentence}`,
+      '- “retries” rows[4].stop: is missing.',
+    ].join('\n'),
+  )
+})
+
 // Value: protects=the learner from a figure that hides what is missing, or says that something is missing which was recorded; fails_when=a gap names no column, a whole column is a gap, or a carry figure has nothing that changes; why_new=Cycle 0199; seam=none
 test('a gap that belongs to no column, a column of gaps and a carry figure with one recorded value are refused', () => {
   // Act

@@ -34,8 +34,18 @@ const recordId = z
     /^[A-Za-z][\w-]{0,47}$/,
     'must start with a letter and hold only letters, digits, “-” or “_”, at most 48.',
   )
+/** What a refusal says of a value that can be no stop; the bounds of a number would read as a count of stops. */
+const NO_STOP_NUMBER =
+  "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
 /** The sequence of a recorded stop, as the history's `citableEvents` names it. */
-const stopSequence = z.number().int().min(1).max(HISTORY_SHARED_MAX_SEQUENCE)
+const stopSequence = z
+  .number({
+    // A field that is not there is missing, as every other one ({@link sentenceOfIssue}).
+    error: ({ input }) => (input === undefined ? undefined : NO_STOP_NUMBER),
+  })
+  .int(NO_STOP_NUMBER)
+  .min(1, NO_STOP_NUMBER)
+  .max(HISTORY_SHARED_MAX_SEQUENCE, NO_STOP_NUMBER)
 /** The path of a value at a stop. */
 const factPath = plainText(NODE_TEST_FACT_PATH_LIMIT_CHARS)
 const commonFields = {
@@ -116,17 +126,15 @@ export const explainersInputSchema = z
 /** The words of a type a field must have, for {@link sentenceOfIssue}. */
 const TYPE_WORDS: Readonly<Record<string, string>> = {
   string: 'a text',
-  number: 'a whole number',
-  int: 'a whole number',
   boolean: 'true or false',
   array: 'a list',
   object: 'an object',
 }
 /** Counts what a bounded field holds, in the unit its limit is given in. @example sizeOf([1, 2]) // => '2 items' */
-const sizeOf = (value: unknown): string => {
-  if (typeof value === 'string') return `${value.length} characters`
-  return Array.isArray(value) ? `${value.length} items` : String(value)
-}
+const sizeOf = (value: unknown): string =>
+  Array.isArray(value)
+    ? `${value.length} items`
+    : `${String(value).length} characters`
 /** Shows the start of a text an author wrote, for a refusal. @example excerptOf('a'.repeat(300)).length // => 80 */
 export const excerptOf = (text: string): string => startOfText(text, 80)
 /** Lists the fields an object may have, for the refusal of another one. @example fieldNamesOf(schema) // => 'stop, label, gaps' */
