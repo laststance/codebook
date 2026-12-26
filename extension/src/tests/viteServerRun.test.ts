@@ -20,11 +20,12 @@ import {
   type ViteServerRunHarness,
 } from './utils/viteServerRunHarness'
 
-/** Clicks and continues the page stop, so the page may send its request. */
+/** Clicks and continues the page stop, so the page may send its request; the click is operation 1 unless another one stands before it. */
 async function clickAndLeavePageStop(
   harness: ViteServerRunHarness,
+  click = 1,
 ): Promise<void> {
-  await sendOperation(harness, 1)
+  await sendOperation(harness, click)
   const pause = await waitUntil(
     () => harness.run.view().participants.browser?.snapshot,
     'the page stop paused',
@@ -79,6 +80,46 @@ test('one click pauses in the page and then in the server code it reached, which
     'This server code ran for the page\'s POST /api/notes, sent after operation 1 "Add", which had no answer yet when the code paused here; Codebook read the request inside the Vite dev server. Code that works for several requests at once (a batch) names the one that started it. The paused server code holds the page\'s request; continue to let it answer, or stop it with codebook_stop.',
   )
   assert.deepEqual([...harness.run.view().failures], [])
+})
+
+// Value: protects=the password the learner typed for this run, which the page then puts into the address of the request its server code serves (`/api/users/<password>/notes`): the pause, its sentence, the journal and the resource hold neither the password nor its escaped form; fails_when=the request's path is kept whole or in part at a Vite server pause; why_new=only the API server's pauses were tried with a secret in the path, and with one put into the run's set by hand; seam=the runtime harness's stand-in page and Vite process; no_claim=an address the application changes itself before it sends it
+test('a password the learner typed stands nowhere when the paused server code serves a request whose path holds it escaped', async (context) => {
+  // Arrange
+  const password = 'café #1'
+  const escaped = 'caf%C3%A9%20%231'
+  const harness = await viteServerRunHarness(context, { password: true })
+  harness.run.action('op-1', 'repository-operation', {
+    learnerSecret: password,
+  })
+  await waitUntil(
+    () => harness.run.view().status === 'ready',
+    'the typed password',
+  )
+  await clickAndLeavePageStop(harness, 2)
+  harness.serves(
+    await sendPageRequest(
+      harness,
+      '9',
+      'POST',
+      `/api/users/${escaped}/notes?name=${escaped}`,
+    ),
+  )
+  // Act
+  // Before operation 2 the server stop's breakpoint is set first.
+  await viteServerHit(harness, {
+    hit: { hitBreakpoints: ['owned-breakpoint'] },
+  })
+  const pause = await publishedPause(harness)
+  // Assert
+  assert.equal(pause.apiRequest?.state, 'attributed')
+  assert.equal(pause.apiRequest?.path, '/[masked]')
+  assert.match(
+    pause.apiRequest?.sentence ?? '',
+    /This server code ran for the page's POST \/\[masked\], sent after operation 2/,
+  )
+  const everything = JSON.stringify(harness.run.view())
+  assert.ok(everything.includes('/[masked]'))
+  assert.doesNotMatch(everything, /café|caf%c3%a9|%231/i)
 })
 
 // Protects from: a slow poll that was sent before the click and reaches the line after it, with the method and the address of the click's own request, being told as the click.

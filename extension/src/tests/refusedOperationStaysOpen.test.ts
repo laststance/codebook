@@ -104,6 +104,46 @@ test('the chat sends a refused text again with a corrected selector in the same 
   })
 })
 
+// Value: protects=a chat that repeats a call after a lost answer from being told that its text went to another field than it did; fails_when=the key of a corrected operation is accepted again with another correctedSelector and answers the first receipt, or sends the text a second time; why_new=only the exact repeat was tested; seam=the runtime harness in a real service; no_claim=the wording for a key of another action (service tests)
+test('the key of a corrected operation refuses another corrected selector, and nothing is sent again', async (context) => {
+  // Arrange
+  const { harness, service, receipt, record } = await recordedRunInService(
+    context,
+    () => wrongFieldHarness(context),
+  )
+  const amount = { ...receipt, action: OPERATION_ACTION } as const
+  await service.performAction({ ...amount, key: 'amount' })
+  await waitUntil(
+    () => harness.run.view().operationRefused,
+    'the refused operation',
+  )
+  const corrected = {
+    ...amount,
+    key: 'again',
+    correctedSelector: '#amount-field',
+  }
+  await service.performAction(corrected)
+  await waitUntil(
+    () => harness.run.view().operations?.[0]?.state === 'done',
+    'operation 1',
+  )
+  const inputsSent = harness.inputRequests.length
+
+  // Act
+  const elsewhere = service.performAction({
+    ...corrected,
+    correctedSelector: '#secret-field',
+  })
+  const { correctedSelector: _dropped, ...withoutCorrection } = corrected
+  const uncorrected = service.performAction(withoutCorrection)
+
+  // Assert
+  await assert.rejects(elsewhere, { code: 'IDEMPOTENCY_CONFLICT' })
+  await assert.rejects(uncorrected, { code: 'IDEMPOTENCY_CONFLICT' })
+  assert.equal(harness.inputRequests.length, inputsSent)
+  assert.equal(service.state(record).state, 'ready')
+})
+
 // Protects from: a chat that quietly sends a declared operation somewhere else than the declaration says.
 test('a corrected selector is refused as long as the run refused no operation', async (context) => {
   // Arrange

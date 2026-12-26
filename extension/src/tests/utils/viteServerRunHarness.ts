@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 
 import { REPOSITORY_RUN_TIMEOUT_MS } from '../../constants'
+import type { RepositoryOperation } from '../../repositoryConfigSchemas'
 import type { RuntimeControl } from '../../runtime'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
@@ -14,6 +15,14 @@ import type { ServerHit } from './serverRenderParticipant'
 export const PAGE_FILE = 'src/routes/page.ts'
 /** The file of the server stop, which the Vite dev server runs in its own process. */
 export const SERVER_FILE = 'src/server/notes.ts'
+
+/** The operation that asks the learner for a password before the click. */
+const PASSWORD: RepositoryOperation = {
+  kind: 'text',
+  title: 'Password',
+  selector: '#password',
+  secret: 'ask-learner',
+}
 
 /** The harness of a run with a stop in the Vite dev server's process ({@link viteServerRunHarness}). */
 export type ViteServerRunHarness = Awaited<
@@ -40,13 +49,13 @@ function controlOf(context: TestContext): RuntimeControl {
  * Opens a prepared version 3 `vite-dev` run with one click, a page stop and a server stop after it, whose server side is the Vite dev server's own process.
  * Why it exists: every run-level test of a Vite server stop starts the same way. The stand-in process answers what the real one does (read in Cycle 0203): scripts named by their file's path, one inline map per module, and the launcher's reader for the stamp of the request the paused code serves.
  * @param context - The test.
- * @param options - `serverFile` puts the server stop into another file, such as the page stop's own.
+ * @param options - `serverFile` puts the server stop into another file, such as the page stop's own; `password` puts an operation before the click that asks the learner for a password, and both stops then follow operation 2.
  * @returns The harness, prepared, with `serves` (what the reader answers from now on).
  * @example const harness = await viteServerRunHarness(context)
  */
 export async function viteServerRunHarness(
   context: TestContext,
-  options: { serverFile?: string } = {},
+  options: { serverFile?: string; password?: boolean } = {},
 ) {
   let served: string | undefined
   const harness = await configuredRuntimeHarness(
@@ -70,8 +79,9 @@ export async function viteServerRunHarness(
       additionalStopFile: options.serverFile ?? SERVER_FILE,
       inspectionScope: { __codebookViteRequest: () => served },
       operations: {
-        operations: [ADD],
-        stopOperations: [1, 1],
+        operations: options.password ? [PASSWORD, ADD] : [ADD],
+        stopOperations: options.password ? [2, 2] : [1, 1],
+        controls: { '#password': { tagName: 'input', type: 'password' } },
         stopParticipants: ['browser', 'server'],
       },
     },

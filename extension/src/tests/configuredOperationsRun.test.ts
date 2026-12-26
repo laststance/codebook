@@ -506,6 +506,92 @@ test('a result that never shows ends the run as completed without a verified res
   assert.equal(view.finalOutcome, 'not-demonstrated')
 })
 
+// Value: protects=the learner from a run that says it ended and that its result was not seen, while the page stands paused in the debugger: it cannot have shown the result yet; fails_when=the run completes as not-demonstrated instead of ending with OPERATION_AFTER_NOT_MET, or takes a last picture of a page that stands still; why_new=only the end with nothing open was tested; seam=the stand-in page, which pauses while its result is read; no_claim=which code a real page is paused in
+test('a result that is not seen while the page stands paused still ends the run as failed', async (context) => {
+  // Arrange
+  const { run, failAfterWith, emitCdpPauseAt } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [],
+    { operations: { operations: [submit], stopOperations: [1] } },
+  )
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop',
+  )
+  failAfterWith({ conditionIndex: 0, reason: 'not-visible' }, () =>
+    emitCdpPauseAt({
+      scriptId: 'actual',
+      lineNumber: 0,
+      columnNumber: 0,
+      functionName: 'configured',
+      hitBreakpoints: [],
+    }),
+  )
+  // Act
+  await run.continue('browser', stop.pause)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end',
+  )
+  // Assert
+  const view = run.view()
+  assert.equal(view.status, 'failed')
+  assert.equal(view.operationFailure?.code, 'OPERATION_AFTER_NOT_MET')
+  assert.match(
+    view.failures[0] ?? '',
+    /Operation 1 \(Create Invoice\) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
+  )
+  assert.equal(view.operations?.[0]?.ack, 'yes')
+  assert.equal(view.captures.after, undefined)
+  assert.equal(view.unmetDeclarations, undefined)
+  await run.stop()
+})
+
+// Value: protects=the learner from the same words while the page still works on the last click: whether it took the click is not known; fails_when=the run reads the declared result before the click was answered and completes without it; why_new=the run with an unanswered click (the test of the click that is never answered) has a result that holds; seam=the stand-in page, which never answers the click and never shows the result; no_claim=a real handler that hangs
+test('a result that is not seen before the page answered the last click still ends the run as failed, for the click', async (context) => {
+  // Arrange
+  const { run, advance, afterReads, failAfterWith, holdContinuation } =
+    await configuredRuntimeHarness(context, undefined, [], {
+      operations: { operations: [submit], stopOperations: [1] },
+    })
+  const receipts = holdContinuation()
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop',
+  )
+  failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
+  const continuation = run.continue('browser', stop.pause)
+  await receipts.started
+  // The debugger acknowledges the continuation; the page never answers the click.
+  receipts.dap()
+  receipts.cdp()
+  receipts.response()
+  await continuation
+  await waitUntil(() => run.view().status === 'acting', 'the continued stop')
+  // Act
+  advance(20_000)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end',
+  )
+  // Assert
+  const view = run.view()
+  assert.equal(view.status, 'failed')
+  assert.equal(
+    view.failures[0],
+    'Operation 1 was sent, but its input was not acknowledged within 20 s',
+  )
+  assert.equal(afterReads(), 0)
+  assert.equal(view.operations?.[0]?.afterNotMet, undefined)
+  assert.equal(view.unmetDeclarations, undefined)
+  await run.stop()
+})
+
 // Protects from: the last operation's own proven effect being taken back, or blamed, because the run's result did not show.
 test('a last operation whose own after held keeps that effect when the result of the run does not show', async (context) => {
   // Arrange

@@ -1489,6 +1489,8 @@ export async function configuredRuntimeHarness(
   const operationAfterFailures = new Map<string, BeforeFailure>()
   // What happens in the page when it is first asked for such conditions ({@link failOperationAfterWith}).
   let whenOperationAfterIsRead: (() => void) | undefined
+  // The same for the run's own result conditions ({@link failAfterWith}).
+  let whenAfterIsRead: (() => void) | undefined
   // The version 3 operations the stand-in page received an input for, and the stops it reported.
   let inputsSeen = 0
   const operationsOption = options.operations
@@ -1967,8 +1969,12 @@ export async function configuredRuntimeHarness(
         isResultVisible()
       ) {
         afterReadCount++
-        if (afterFailure)
+        if (afterFailure) {
+          const happens = whenAfterIsRead
+          whenAfterIsRead = undefined
+          happens?.()
           return { result: { value: { ready: false, failure: afterFailure } } }
+        }
         if (afterPageElements) {
           const shown = afterPageElements
           return {
@@ -3996,8 +4002,9 @@ export async function configuredRuntimeHarness(
       beforePageElements = elements
     },
     /** Makes the after conditions answer this failure on every read after the input, as an owned page whose result never appears does. */
-    failAfterWith(failure: BeforeFailure): void {
+    failAfterWith(failure: BeforeFailure, whenRead?: () => void): void {
       afterFailure = failure
+      whenAfterIsRead = whenRead
     },
     /** Makes the own `after` conditions of a version 3 operation answer this failure on every read, as an owned page whose result never appears does; `whenRead` happens once, while the page is first asked for them. @example harness.failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' }) */
     failOperationAfterWith(

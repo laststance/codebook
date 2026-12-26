@@ -3,10 +3,12 @@ import { test, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 
 import type { ConfiguredStudy } from '../configuredStudySchemas'
+import { LearningLibrary } from '../learningLibrary'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { assertStudyCheckpoint } from '../utils/assertStudyCheckpoint'
 import { captureStudy } from '../utils/captureStudy'
+import { typedSoFarOf } from '../utils/typedTextWords'
 import { unmetNoteOf } from '../utils/unmetNoteOf'
 
 import {
@@ -41,7 +43,7 @@ async function savedRun(
   context: TestContext,
   open: () => Promise<ConfiguredRuntimeHarness>,
 ) {
-  const { harness, service, receipt, record, library } =
+  const { harness, service, receipt, record, library, directory } =
     await recordedRunInService(context, open)
   // Every accepted checkpoint, the latest last.
   const saved: ConfiguredStudy[] = []
@@ -88,6 +90,15 @@ async function savedRun(
     lastSentence: () =>
       unmetNoteOf(saved.at(-1)!.observations.at(-1)!, saved.at(-1)!)
         .unmetSentence,
+    /** Reads the saved study again from its files, as a library opened after a restart does. */
+    async reopen(): Promise<ConfiguredStudy> {
+      const study = await new LearningLibrary(
+        directory,
+        library.workspaceKey,
+      ).readStudy(saved.at(-1)!.id)
+      assert.ok(study.profile === 'repository-browser')
+      return study
+    },
     /** Checks the study on every turn of the event loop until the returned function is called, which gives each refusal with the moment it came at, and how many checkpoints were accepted. */
     checkEveryTurn(): () => Promise<{ refusals: string[]; accepted: number }> {
       const refusals = new Set<string>()
@@ -336,6 +347,50 @@ test('a run whose last operation ended on the sign-in page saves what did not ho
   // Assert
   assert.match(harness.run.view().failures[0] ?? '', /^SIGN_IN_REQUIRED/)
   assert.equal(saved, 'format 31, failed, after not met')
+})
+
+// Value: protects=the replay of a flow that types a search text in operation 1 and stops only after operation 2: the study is saved while the run stands at that stop and after its end, and it opens again; fails_when=the pause of operation 2 is given the characters of operation 1, or the study (format 32) wants them there and refuses the save; why_new=every other study test stops within the typing; seam=the stand-in page of the runtime harness; no_claim=what Chrome does with the keys (typeKeyByKey tests)
+test('a text typed key by key before a later operation is saved with its own operation, not with the stop of the later one, and reopens', async (context) => {
+  // Arrange
+  const run = await savedRun(context, () =>
+    configuredRuntimeHarness(context, undefined, [], {
+      operations: {
+        operations: [
+          { ...typeTodo, text: 'milk', typing: { everyMs: 30 } },
+          create,
+        ],
+        stopOperations: [2],
+        // The page takes the keys; no stop pauses it while it does.
+        typing: {},
+      },
+    }),
+  )
+
+  // Act
+  await run.act('type')
+  await run.until('ready')
+  await run.act('create')
+  await run.until('paused-browser')
+  const atTheStop = await run.save(1)
+  await run.continueStop()
+  await run.until('completed')
+  await run.stop()
+  const atTheEnd = await run.save(1)
+  const reopened = await run.reopen()
+
+  // Assert
+  assert.deepEqual(
+    [atTheStop, atTheEnd],
+    ['format 32, done', 'format 32, done'],
+  )
+  assert.equal(reopened.finalOutcome, 'demonstrated')
+  assert.deepEqual(
+    reopened.operations?.map(({ typedCharacters }) => typedCharacters),
+    [4, undefined],
+  )
+  assert.equal(reopened.observations.length, 1)
+  assert.equal(reopened.observations[0]!.typedCharacters, undefined)
+  assert.deepEqual(typedSoFarOf(reopened.observations[0]!, reopened), {})
 })
 
 // Protects from: a new fact of a run, or a new rule of its study, that disagree at a moment nobody thought of: Stop or a failure there would cost the learner the replay.

@@ -222,3 +222,54 @@ test('typing ends before the next key when the focus goes to another field or th
     )
   }
 })
+
+// Value: protects=the page a key leads to (a search field that opens its result page at the second letter): nothing of the text is typed into that page's own field, and no key arrives twice; fails_when=the typing goes on in the next document because a field has the focus there too, sends the key again because its page no longer answers, or counts a whole text as cut short; why_new=no test let a key load another document; seam=a real headless Chrome with a page of its own; no_claim=a page that leaves later than the next key is due: that key still belongs to the old page
+test('typing ends with the document its key made the page leave, and nothing reaches the next page', async (context) => {
+  // Arrange: both addresses serve this document, which notes the keys of every page in one place.
+  const leavingPage = `<!doctype html><input id="q" autofocus><script>
+    const q = document.querySelector('#q')
+    const note = (event) => {
+      if (event.isTrusted)
+        sessionStorage.seen = (sessionStorage.seen ?? '') + event.type + ':' + (event.key ?? event.data) + '@' + location.pathname + ' '
+    }
+    q.addEventListener('keydown', note)
+    q.addEventListener('input', (event) => {
+      note(event)
+      if (q.value === 'he') location.href = '/results'
+    })
+  </script>`
+  const typings = [
+    { text: 'he', ending: undefined },
+    {
+      text: 'hey',
+      ending:
+        'the page received 2 of 3 characters for certain, then the page left the field',
+    },
+  ]
+  for (const { text, ending } of typings) {
+    const field = await openField(context, leavingPage)
+    if (!field) return
+
+    // Act
+    const outcome = await field.type(text, 1_000).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : error),
+    )
+    await waitUntil(
+      async () =>
+        (await field.read(
+          `location.pathname === '/results' && document.readyState === 'complete' && document.activeElement === document.querySelector('#q')`,
+        )) === true,
+      'the next page with its field focused',
+    )
+
+    // Assert
+    assert.equal(outcome, ending)
+    assert.equal(
+      await field.read('sessionStorage.seen'),
+      'keydown:h@/ input:h@/ keydown:e@/ input:e@/ ',
+    )
+    assert.equal(await field.read(`document.querySelector('#q').value`), '')
+    assert.deepEqual(field.progress.at(-1), { received: 2 })
+  }
+})

@@ -16,7 +16,8 @@ export function servedModuleOf(text: string, name: string): string {
     sources: [basename(name)],
     sourcesContent: [text],
     names: [],
-    mappings: 'AAAA',
+    // Two places of line 1: its columns 1 and 7.
+    mappings: 'AAAA,MAAM',
   }
   return `${text}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}`
 }

@@ -54,7 +54,7 @@ const showNames: RepositoryOperation = {
  * Opens a Vite run whose stop lies in `src/theme.ts`, while the page loads that file as `/src/Theme.ts` and executes the module served under that name.
  * The stop is sealed by the real adapter from a dev server that answers each spelling with bytes of its own.
  * @param context - The test.
- * @param options - `pageRunsAs` is the name the page runs the file by; `refusedName` is one the dev server fails for; `stopAfter` is the operation (of two) the stop follows, for a test that loads the file itself after the start; `harness` holds further options of the harness.
+ * @param options - `pageRunsAs` is the name the page runs the file by; `refusedName` is one the dev server fails for; `stopAfter` is the operation (of two) the stop follows, for a test that loads the file itself after the start; `secondStop` declares another stop at column 7 of the same line, after the same operation; `harness` holds further options of the harness.
  */
 async function themeLoadedInCapitals(
   context: TestContext,
@@ -62,6 +62,7 @@ async function themeLoadedInCapitals(
     pageRunsAs?: string
     refusedName?: string
     stopAfter?: 1 | 2
+    secondStop?: boolean
     harness?: Parameters<typeof configuredRuntimeHarness>[3]
   } = {},
 ) {
@@ -72,24 +73,45 @@ async function themeLoadedInCapitals(
     () => folder,
     options.refusedName,
   )
-  const harness = await configuredRuntimeHarness(context, undefined, [], {
-    adapter: 'vite-dev',
-    realSourceRoot: true,
-    pageLoadsFirstFileAs: pageRunsAs,
-    operations: {
-      operations: options.stopAfter ? [showNames, chooseTheme] : [chooseTheme],
-      stopOperations: [options.stopAfter ?? 1],
+  const additionalStops = options.secondStop
+    ? [
+        {
+          line: 1,
+          column: 7,
+          inspections: [
+            { path: 'enabled', mode: 'value' as const, required: true },
+          ],
+        },
+      ]
+    : []
+  const harness = await configuredRuntimeHarness(
+    context,
+    undefined,
+    additionalStops,
+    {
+      adapter: 'vite-dev',
+      realSourceRoot: true,
+      pageLoadsFirstFileAs: pageRunsAs,
+      operations: {
+        operations: options.stopAfter
+          ? [showNames, chooseTheme]
+          : [chooseTheme],
+        stopOperations: [
+          options.stopAfter ?? 1,
+          ...additionalStops.map(() => options.stopAfter ?? 1),
+        ],
+      },
+      ...options.harness,
+      sealBundle: async (request) => {
+        folder = await realpath(request.workspace)
+        return VITE_DEV_ADAPTER.readBundle({
+          ...request,
+          workspace: folder,
+          ownedOrigin: server.origin,
+        })
+      },
     },
-    ...options.harness,
-    sealBundle: async (request) => {
-      folder = await realpath(request.workspace)
-      return VITE_DEV_ADAPTER.readBundle({
-        ...request,
-        workspace: folder,
-        ownedOrigin: server.origin,
-      })
-    },
-  })
+  )
   const text = await readFile(join(harness.directory, 'src/theme.ts'), 'utf8')
   harness.replaceExecutedModule(servedModuleOf(text, `/${pageRunsAs}`))
   return { harness, server }
@@ -138,6 +160,43 @@ test('a page stop pauses in a file the page loaded under another letter case, an
   assert.ok(reopened.profile === 'repository-browser')
   assert.equal(reopened.finalOutcome, 'demonstrated')
   assert.equal(reopened.observations.length, 1)
+})
+
+// Value: protects=a question about two places of one file that the page loaded in other letters: both stops pause in the module the page runs; fails_when=only the first stop is sealed again, or the seal of one undoes the other's, so the second one is given up as not loaded or ends the run as changed after sealing; why_new=every other test here declares one stop; seam=the runtime harness with the real Vite seal over a loopback server, on a file system without letter case; no_claim=js-debug's own binding (measured by hand, native check)
+test('two stops in one file the page loaded under another letter case both pause in it', async (context) => {
+  // Arrange
+  if (!(await leadsOtherLettersToOneFile()))
+    return context.skip(TELLS_LETTER_CASES_APART)
+  const { harness, server } = await themeLoadedInCapitals(context, {
+    secondStop: true,
+  })
+  const { run } = harness
+  await run.prepare()
+  run.action('choose', OPERATION_ACTION)
+  const first = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the first stop',
+  )
+
+  // Act
+  await run.continue('browser', first.pause)
+  await waitUntil(() => run.view().snapshots.length === 2, 'the second stop')
+  await run.continue('browser', run.view().snapshots.at(-1)!.pause)
+  await waitUntil(() => run.view().status === 'completed', 'the result')
+
+  // Assert
+  assert.deepEqual([...run.view().failures], [])
+  assert.equal(run.view().stopsNotReached, undefined)
+  assert.deepEqual(
+    [...run.view().snapshots].map(({ source }) => [
+      source.scriptUrl,
+      source.column,
+    ]),
+    [
+      [`${server.origin}/src/Theme.ts`, 1],
+      [`${server.origin}/src/Theme.ts`, 7],
+    ],
+  )
 })
 
 // Protects from: a run on Linux, or on a Mac volume that tells letter cases apart, that takes another file for the learner's.
