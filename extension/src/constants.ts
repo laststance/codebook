@@ -4558,10 +4558,12 @@ export const MANAGED_PROFILE_ROOT_UNDER_LOCAL_APP_DATA = [
   'Codebook',
   'browser-profiles',
 ]
-/** The configuration every Git command Codebook runs in the opened folder starts with ({@link RepositorySourceService}, {@link inspectDeepWikiFreshness}): a repository's own config can name an fsmonitor hook (`core.fsmonitor`), a program Git starts for `diff` and `ls-files`, which a folder that a clone did not make (an archive, a copy, a share) may carry; it is switched off. */
+/** The configuration every Git command Codebook runs in the opened folder starts with ({@link RepositorySourceService}, {@link inspectDeepWikiFreshness}): a repository's own config can name an fsmonitor hook (`core.fsmonitor`), a program Git starts for `diff` and `ls-files`, which a folder that a clone did not make (an archive, a copy, a share) may carry; it is switched off. `core.longpaths` lets Git for Windows read a file whose path is longer than 260 characters: without it the status passes over such a file and calls a changed checkout clean, and the learner's own setting is not read here ({@link GIT_NO_CONFIGURATION_FILE}). Git on every other system does not know the name and ignores it. */
 export const GIT_CONFIGURATION_IN_OPENED_FOLDER = [
   '-c',
   'core.fsmonitor=false',
+  '-c',
+  'core.longpaths=true',
 ] as const
 /** The empty file Codebook names as Git's global configuration, so the learner's own configuration takes no part. Git for Windows maps this very name to the null device itself and refuses the name Node gives it (`\\.\nul`), so it is the same text on every system. */
 export const GIT_NO_CONFIGURATION_FILE = '/dev/null'

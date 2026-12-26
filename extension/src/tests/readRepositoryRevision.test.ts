@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -71,8 +78,8 @@ test('the revision read runs Git without optional locks', async () => {
     // Assert
     assert.deepEqual(revision, { revision: 'abc123', dirty: true })
     assert.deepEqual(calls, [
-      '0 -c core.fsmonitor=false --no-optional-locks rev-parse HEAD',
-      '0 -c core.fsmonitor=false --no-optional-locks status --porcelain --untracked-files=no',
+      '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks rev-parse HEAD',
+      '0 -c core.fsmonitor=false -c core.longpaths=true --no-optional-locks status --porcelain --untracked-files=no',
     ])
   } finally {
     await removeTestFolder(directory)
@@ -124,6 +131,61 @@ test('the revision read does not start the repository fsmonitor hook and still r
     // Assert
     assert.deepEqual(revision, { revision: commit, dirty: false })
     await assert.rejects(access(marker))
+  } finally {
+    await removeTestFolder(directory)
+  }
+})
+
+// protects=a study of a changed checkout never claims a clean revision because a file lies deep; fails_when=Git for Windows runs without core.longpaths, passes over a file whose path is longer than 260 characters and answers "clean" (seen with Git 2.56.1); no_claim=an opened folder that is itself longer, in which Windows starts no program
+test('a change in a file whose path is longer than 260 characters makes the revision dirty', async () => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-revision-'))
+  try {
+    const folder = join(
+      directory,
+      ...['one', 'two', 'three', 'four', 'five'].map((name) =>
+        name.padEnd(60, '-'),
+      ),
+    )
+    const file = join(folder, 'price.mjs')
+    const run = (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'core.longpaths=true',
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          `core.hooksPath=${join(directory, 'no-hooks')}`,
+          ...args,
+        ],
+        {
+          cwd: directory,
+          encoding: 'utf8',
+          env: gitEnvironmentWithoutInherited(),
+        },
+      ).trim()
+    await mkdir(folder, { recursive: true })
+    await writeFile(file, 'export const tax = 1.1\n')
+    run('init', '-q')
+    run('add', '--all')
+    run('commit', '-q', '-m', 'first')
+    const commit = run('rev-parse', 'HEAD')
+    await writeFile(file, 'export const tax = 1.2\n')
+
+    // Act
+    const revision = await readRepositoryRevision(directory, {
+      boundMs: LOAD_PROOF_READ_BOUND_MS,
+    })
+
+    // Assert
+    assert.ok(file.length > 260)
+    assert.deepEqual(revision, { revision: commit, dirty: true })
   } finally {
     await removeTestFolder(directory)
   }
