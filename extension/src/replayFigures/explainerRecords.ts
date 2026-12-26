@@ -5,6 +5,8 @@ import {
   NODE_TEST_FACT_PATH_LIMIT_CHARS,
 } from '../constants'
 
+import { startOfText } from './startOfText'
+
 /** The version of the records this Codebook draws in a saved replay. A release that adds a kind or a field raises it, so an older Codebook tells a record it cannot know from a mistake ({@link readExplainerRecord}). */
 export const EXPLAINER_RECORDS_VERSION = 1
 /** Bounds of one saved replay: its records, all of them as JSON in bytes, and the values and gaps Codebook draws for them. */
@@ -126,8 +128,7 @@ const sizeOf = (value: unknown): string => {
   return Array.isArray(value) ? `${value.length} items` : String(value)
 }
 /** Shows the start of a text an author wrote, for a refusal. @example excerptOf('a'.repeat(300)).length // => 80 */
-export const excerptOf = (text: string): string =>
-  text.length > 80 ? `${text.slice(0, 79)}…` : text
+export const excerptOf = (text: string): string => startOfText(text, 80)
 /** Lists the fields an object may have, for the refusal of another one. @example fieldNamesOf(schema) // => 'stop, label, gaps' */
 const fieldNamesOf = (schema: unknown): string =>
   schema instanceof z.ZodObject ? Object.keys(schema.shape).join(', ') : ''

@@ -4335,7 +4335,14 @@ export class StudyService {
     )
     return figures.length === 0
       ? material
-      : { ...material, explainers: figures.map(drawnFigureOf) }
+      : {
+          ...material,
+          explainers: figures.map((figure) =>
+            drawnFigureOf(figure, (text) =>
+              this.maskLearnerSecretsInText(text),
+            ),
+          ),
+        }
   }
 
   /** Refuses an active unsavable `chrome-extension` run before reading stores when `explainNodeHistory` targets it (explicitly or with omitted profile). */

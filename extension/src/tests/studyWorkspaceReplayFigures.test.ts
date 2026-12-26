@@ -318,6 +318,36 @@ test('a press on a wrong row of a test replay’s figure can be taken back befor
   }
 })
 
+// Value: protects=a text the learner typed as a secret, which a recorded value repeats; fails_when=the service hands figures their values before its mask ran, so a cut can hide a part of the secret from the later mask of the answer; why_new=0.2.196 review; seam=the answer is read before the MCP boundary masks it once more
+test('the answer to a save has a typed secret masked in its figures before anything of a value is cut', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId } = await saveTwoStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.service.registerLearnerSecrets(['dark'])
+
+    // Act
+    const answer = await harness.service.explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: TEST_CONTENT,
+      explainers: [tableOf('nextTheme', [2, 4])],
+    })
+
+    // Assert
+    assert.deepEqual('explainers' in answer && answer.explainers, [
+      {
+        id: 'values',
+        shows: ['stop 2: nextTheme = [masked]', 'stop 4: nextTheme = [masked]'],
+      },
+    ])
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=the learner of a Chrome extension replay, whose stop is a pause that lasts over frames; fails_when=a row leads to the capture, which is no moment of the replay, or goes out while the pause lasts; why_new=Cycle 0199; seam=the editor's API is the reader harness
 test('a figure of an Extension replay stands at its pauses and stays lit as long as each lasts', async () => {
   // Arrange: a page pause (event 1, capture 2) with a frame inside it, then a worker pause (event 5, capture 6).

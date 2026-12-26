@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { StudyError } from '../errors'
 import { drawnFigureOf } from '../replayFigures/drawnFigureOf'
+import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import { recordedStopsOf } from '../replayFigures/recordedStops'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
 import {
@@ -755,46 +756,98 @@ test('no change is marked between two functions without a name, nor between two 
   ])
 })
 
-// Value: protects=the pane and the learner from a value of thousands of characters; fails_when=a long value is shown whole, or its cut is not told; why_new=Cycle 0199; seam=none
-test('a long value is shown in a table by its first 80 characters, in a carry figure by 200, and says that it is cut', () => {
-  // Arrange
+// Value: protects=the pane and the learner from a value of thousands of characters, and a chat whose client reads strict JSON; fails_when=a long value is shown whole, its cut is not told, or the cut leaves half an emoji, which makes such a client refuse an answer whose save succeeded; why_new=Cycle 0199, 0.2.196 review; seam=none
+test('a long value is shown to the page and the chat by its first 80 characters in a table and 200 in a carry figure, never by half an emoji', () => {
+  // Arrange: the cut falls after 79 and 199 characters, between the two halves of an emoji.
+  const table = `${'x'.repeat(78)}😀${'x'.repeat(900)}`
+  const inCarry = `${'x'.repeat(198)}😀${'x'.repeat(900)}`
   const stops = [
-    recordedStopEntry(3, { values: { body: 'x'.repeat(900) } }),
-    recordedStopEntry(5, { values: { body: 'y' } }),
+    recordedStopEntry(3, { values: { table, inCarry } }),
+    recordedStopEntry(5, { values: { table: 'y', inCarry: 'y' } }),
+  ]
+  const figures = [
+    drawnFrom(
+      {
+        ...RETRIES,
+        columns: [{ label: 'body', fact: 'table' }],
+        rows: [{ stop: 3 }, { stop: 5 }],
+      },
+      stops,
+    ),
+    drawnFrom(
+      {
+        id: 'body',
+        kind: 'carry',
+        title: 'The body',
+        point: 'It shrinks.',
+        steps: [
+          { stop: 3, fact: 'inCarry', label: 'Sent' },
+          { stop: 5, fact: 'inCarry', label: 'Kept' },
+        ],
+      },
+      stops,
+    ),
   ]
 
   // Act
+  const [onPage, carryOnPage] =
+    projectReplayFigures(figures, {
+      events: [],
+      selected: undefined,
+      shownStop: undefined,
+      isPending: false,
+    }).nodeHistoryFigures?.figures ?? []
+  const [toChat, carryToChat] = figures.map((figure) =>
+    drawnFigureOf(figure, (text) => text),
+  )
+
+  // Assert
+  assert.deepEqual(onPage?.kind === 'trace-table' && onPage.rows[0]?.cells, [
+    {
+      text: `${'x'.repeat(78)}…`,
+      hint: 'inspected · cut here; the debugger holds more at this moment',
+    },
+  ])
+  assert.deepEqual(
+    carryOnPage?.kind === 'carry' && carryOnPage.steps[0]?.cell,
+    {
+      text: `${'x'.repeat(198)}…`,
+      hint: 'inspected · cut here; the debugger holds more at this moment',
+    },
+  )
+  assert.equal(toChat?.shows[0], `stop 3: body = ${'x'.repeat(78)}…`)
+  assert.equal(
+    carryToChat?.shows[0],
+    `stop 3 (Sent): inCarry = ${'x'.repeat(198)}…`,
+  )
+})
+
+// Value: protects=the learner's typed secret, of which the chat may read no part; fails_when=a long value is cut before the secret in it is masked, so the part before the cut passes every later mask; why_new=0.2.196 review; seam=the mask stands in for the service's
+test('a typed secret that lies across the cut of a long value reaches the chat masked, not in part', () => {
+  // Arrange: characters 70 to 91 of the value.
+  const body = `${'x'.repeat(69)}dummy-typed-by-learner${'x'.repeat(40)}`
   const figure = drawnFrom(
     {
       ...RETRIES,
       columns: [{ label: 'body', fact: 'body' }],
       rows: [{ stop: 3 }, { stop: 5 }],
     },
-    stops,
+    [
+      recordedStopEntry(3, { values: { body } }),
+      recordedStopEntry(5, { values: { body: 'y' } }),
+    ],
   )
-  const carry = drawnFrom(
-    {
-      id: 'body',
-      kind: 'carry',
-      title: 'The body',
-      point: 'It shrinks.',
-      steps: [
-        { stop: 3, fact: 'body', label: 'Sent' },
-        { stop: 5, fact: 'body', label: 'Kept' },
-      ],
-    },
-    stops,
+
+  // Act
+  const answer = drawnFigureOf(figure, (text) =>
+    text.replaceAll('dummy-typed-by-learner', '[masked]'),
   )
 
   // Assert
-  assert.deepEqual(figure.kind === 'trace-table' && figure.rows[0]?.cells, [
-    { text: `${'x'.repeat(79)}…`, isCut: true, scope: 'inspected' },
+  assert.deepEqual(answer.shows, [
+    `stop 3: body = ${'x'.repeat(69)}[masked]xx…`,
+    'stop 5: body = y',
   ])
-  assert.deepEqual(carry.kind === 'carry' && carry.steps[0]?.cell, {
-    text: `${'x'.repeat(199)}…`,
-    isCut: true,
-    scope: 'inspected',
-  })
 })
 
 // Value: protects=a learner whose replay was saved by a newer Codebook: the other figures and the explanation stay; fails_when=a kind or a field of a newer version is dropped, drawn in part, or takes a known figure with it; why_new=Cycle 0199; seam=none
@@ -968,7 +1021,7 @@ test('the stops of a Chrome extension stand at their pauses and in the order of 
 // Value: protects=the chat that has to see whether its sentence fits the recorded values; fails_when=the answer leaves out a row, a gap or the value it shows; why_new=Cycle 0199; seam=none
 test('the answer to a save tells in words what each figure shows', () => {
   // Act
-  const answer = drawnFigureOf(drawnFrom(RETRIES))
+  const answer = drawnFigureOf(drawnFrom(RETRIES), (text) => text)
 
   // Assert
   assert.deepEqual(answer, {

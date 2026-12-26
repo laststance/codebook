@@ -6,6 +6,7 @@ import {
   type FigureMoment,
   type SavedFigure,
 } from './resolveExplainer'
+import { SHOWN_TYPE_CHARS, SHOWN_VALUE_CHARS, startOfText } from './startOfText'
 
 /** A value in a figure as the page draws it. */
 type FigureCellView = {
@@ -83,16 +84,17 @@ export type FigureTimeline = {
   isPending: boolean
 }
 
-/** Words a cell for the page. @example cellViewOf({ isGap: true }) // => { text: 'Not recorded at this moment', isGap: true } */
-function cellViewOf(cell: FigureCell): FigureCellView {
+/** Words a cell for the page, a long value by its start. Called by {@link figureViewOf}. @param most - The most characters the figure shows of a value ({@link SHOWN_VALUE_CHARS}). @example cellViewOf({ isGap: true }, 80) // => { text: 'Not recorded at this moment', isGap: true } */
+function cellViewOf(cell: FigureCell, most: number): FigureCellView {
   if ('isGap' in cell) return { text: NOT_RECORDED, isGap: true }
-  const { text, scope, isChanged, isCut } = cell
+  const { text, scope, isChanged } = cell
   return {
-    text,
+    text: startOfText(text, most),
     ...(isChanged ? { isChanged } : {}),
-    hint: isCut
-      ? `${scope} · cut here; the debugger holds more at this moment`
-      : scope,
+    hint:
+      text.length > most
+        ? `${scope} · cut here; the debugger holds more at this moment`
+        : scope,
   }
 }
 /** Words the moment of a row or a step, and names its event when the timeline has it. @example momentViewOf(row, positions) // => { sequence: 4, when: '0.42 s · a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
@@ -132,7 +134,9 @@ function figureViewOf(
         ...(row.label === undefined
           ? {}
           : { label: stripTerminalControls(row.label) }),
-        cells: row.cells.map(cellViewOf),
+        cells: row.cells.map((cell) =>
+          cellViewOf(cell, SHOWN_VALUE_CHARS['trace-table']),
+        ),
       })),
     }
   return {
@@ -145,9 +149,11 @@ function figureViewOf(
         : { note: stripTerminalControls(step.note) }),
       fact: [
         stripTerminalControls(step.fact),
-        ...('type' in step.cell && step.cell.type ? [step.cell.type] : []),
+        ...('type' in step.cell && step.cell.type
+          ? [startOfText(step.cell.type, SHOWN_TYPE_CHARS)]
+          : []),
       ].join(' · '),
-      cell: cellViewOf(step.cell),
+      cell: cellViewOf(step.cell, SHOWN_VALUE_CHARS.carry),
     })),
   }
 }

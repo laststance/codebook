@@ -3,23 +3,27 @@ import {
   type FigureCell,
   type SavedFigure,
 } from './resolveExplainer'
-
-/** Writes one value as {@link drawnFigureOf} tells it. @example drawnCellOf('i', { text: '2', scope: 'Locals' }) // => 'i = 2' */
-const drawnCellOf = (name: string, cell: FigureCell): string =>
-  `${name} = ${'isGap' in cell ? NOT_RECORDED : cell.text}`
+import { SHOWN_VALUE_CHARS, startOfText } from './startOfText'
 
 /**
  * Says in plain text what a figure shows, for the answer to the chat that saved it: only there can the author see whether the sentences fit the recorded values.
  * Called by {@link StudyService.explainNodeHistory} for each figure of a save.
- * @param figure - The figure with the values Codebook read.
+ * @param figure - The figure with the whole values Codebook read.
+ * @param maskText - Masks what the learner typed as a secret ({@link StudyService.maskLearnerSecretsInText}). It runs on each whole value before the value is cut: the mask of the finished answer would not find a secret that lies across the cut.
  * @returns Its id and one line for each row or step.
- * @example drawnFigureOf(figure) // => { id: 'card', shows: ['stop 18 (called): text x = 820; card x = Not recorded at this moment'] }
+ * @example drawnFigureOf(figure, maskText) // => { id: 'card', shows: ['stop 18 (called): text x = 820; card x = Not recorded at this moment'] }
  */
-export function drawnFigureOf(figure: SavedFigure): {
+export function drawnFigureOf(
+  figure: SavedFigure,
+  maskText: (text: string) => string,
+): {
   id: string
   shows: string[]
 } {
   if (figure.kind === 'notice') return { id: figure.id, shows: [figure.notice] }
+  const most = SHOWN_VALUE_CHARS[figure.kind]
+  const drawnCellOf = (name: string, cell: FigureCell): string =>
+    `${name} = ${'isGap' in cell ? NOT_RECORDED : startOfText(maskText(cell.text), most)}`
   if (figure.kind === 'carry')
     return {
       id: figure.id,

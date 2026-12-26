@@ -17,12 +17,11 @@ import type { RecordedStop } from './recordedStops'
 
 /** What stands where a stop does not hold a value. */
 export const NOT_RECORDED = 'Not recorded at this moment'
-/** A value as a figure shows it, or a gap: a fact its stop does not hold. */
+/** A value of a figure, or a gap: a fact its stop does not hold. */
 export type FigureCell =
   | {
+      /** The whole recorded text. Its reader's form is cut where it leaves for the page or the chat ({@link startOfText}), after every mask. */
       text: string
-      /** Set when the figure shows only the start of the text. */
-      isCut?: true
       /** Set when the recording proves another value than in the row above ({@link isOtherValue}). */
       isChanged?: true
       type?: string
@@ -63,14 +62,10 @@ export type SavedFigure =
       notice: string
     }
 
-/** The most characters a figure shows of one value, less in the narrow columns of a table; the native debugger holds the whole text at that moment. */
-const SHOWN_VALUE_CHARS = { 'trace-table': 80, carry: 200 }
-/** The most characters a figure shows of a type's name. */
-const SHOWN_TYPE_CHARS = 60
 /** How many stops a refusal names. */
 const NAMED_STOPS = 40
 
-/** A cell as it is read, before it is cut for its figure. */
+/** A cell as it is read, with what a comparison with the cell above needs. */
 type ReadCell =
   | (Extract<FigureCell, { text: string }> & { readings: FactReadings })
   | Extract<FigureCell, { isGap: true }>
@@ -84,9 +79,6 @@ type Report = {
 /** Every stop of the history by the sequence a record cites. */
 type StopsBySequence = ReadonlyMap<number, RecordedStop>
 
-/** Cuts a text for a figure. @example cutTo('abc', 2) // => 'a…' */
-const cutTo = (text: string, most: number): string =>
-  text.length > most ? `${text.slice(0, most - 1)}…` : text
 /** Names where a stop ran. @example momentOf(stop) // => { stop: 3, moment: 3, time: '0.42 s', place: 'casing.ts:31', wholePlace: 'getColumnCasing · src/casing.ts:31' } */
 const momentOf = (stop: RecordedStop): FigureMoment => {
   const place = `${stop.path}:${stop.line}`
@@ -207,31 +199,18 @@ function cellOf(
     report.add(place, problemOf(recorded, fact, stop, report))
     return undefined
   }
-  const { text, type, scope, readings } = recorded
-  return {
-    ...{ text, scope, readings },
-    ...(type === undefined ? {} : { type: cutTo(type, SHOWN_TYPE_CHARS) }),
-  }
+  const { status: _status, ...cell } = recorded
+  return cell
 }
-/** Gives a cell its shown form: the start of a long text, and the mark of a change since the cell above. Called by {@link resolveTraceTable} and {@link resolveCarry}. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, 'trace-table', { text: '1', scope: 'Locals', readings: { variables: '1' } }) // => { text: '2', scope: 'Locals', isChanged: true } */
-function shownCellOf(
-  cell: ReadCell,
-  kind: SavedFigure['kind'] & keyof typeof SHOWN_VALUE_CHARS,
-  above?: ReadCell,
-): FigureCell {
+/** Gives a cell the mark of a change since the cell above. Called by {@link resolveTraceTable} and {@link resolveCarry}. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, { text: '1', scope: 'Locals', readings: { variables: '1' } }) // => { text: '2', scope: 'Locals', isChanged: true } */
+function shownCellOf(cell: ReadCell, above?: ReadCell): FigureCell {
   if ('isGap' in cell) return { isGap: true }
-  const { readings, text, ...rest } = cell
+  const { readings, ...shown } = cell
   const isChanged =
     above !== undefined &&
     !('isGap' in above) &&
     isOtherValue(above.readings, readings)
-  const most = SHOWN_VALUE_CHARS[kind]
-  return {
-    ...rest,
-    text: cutTo(text, most),
-    ...(text.length > most ? { isCut: true } : {}),
-    ...(isChanged ? { isChanged } : {}),
-  }
+  return isChanged ? { ...shown, isChanged } : shown
 }
 
 /** Checks the gaps of a Trace Table's rows against its columns, and that no column is a gap in every row. Called by {@link resolveTraceTable}. @example checkGaps(record, report) // notes “rows[0].gaps[0]: “x” is the fact of no column.” */
@@ -303,7 +282,7 @@ function resolveTraceTable(
               stopAbove && isOneFunction(stopAbove, stop)
                 ? cells[row - 1]?.[column]
                 : undefined
-            return cell ? [shownCellOf(cell, kind, above)] : []
+            return cell ? [shownCellOf(cell, above)] : []
           }),
         },
       ]
@@ -343,7 +322,7 @@ function resolveCarry(
           ...momentOf(stop),
           ...{ label, fact },
           ...(note === undefined ? {} : { note }),
-          cell: shownCellOf(cell, kind),
+          cell: shownCellOf(cell),
         },
       ]
     }),
