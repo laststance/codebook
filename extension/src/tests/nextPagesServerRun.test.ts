@@ -2401,6 +2401,8 @@ test('the saved study of a getServerSideProps pause holds none of the request co
   harness.setDocumentReadyState('complete')
   await service.continue(state().participants.server!.continueArguments!)
   await waitUntil(() => state().state === 'completed', 'the completed run')
+  // The service releases a completed run on its next tick, and a capture that straddles the release is discarded: Stop joins it.
+  await service.stop(receipt)
   const directory = await mkdtemp(join(tmpdir(), 'codebook-pages-cookie-'))
   context.after(() => removeTestFolder(directory))
   // Act

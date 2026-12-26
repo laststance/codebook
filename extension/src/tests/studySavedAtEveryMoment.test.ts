@@ -307,6 +307,8 @@ test('a run whose declared result was not seen can be saved while it takes its l
     }
     await run.until(ending === 'stop' ? 'cancelled' : ending)
     await continued
+    // The service releases a run that ended by itself, on its next tick: a study read while it does is discarded, and the Study pane reads it again once the release is over. Stop joins that release.
+    await run.stop()
     seen.push(await run.save(2))
 
     // Assert
