@@ -13365,6 +13365,136 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who reads a table wider than the summary in a high contrast theme, or with the older Light+ colours: the first column covers the values that scroll under it, also under the pointer, and the small text of the lit row can be read; fails_when=a hovered row takes the theme's translucent hover colour alone, or the lit row's muted text falls below 4.5:1; why_new=review of 0.2.196 (3.86:1 in Light+); seam=the variable sets of three of VS Code's default themes; no_claim=installed themes
+    await regionTwoCase(
+      'a figure’s first column covers the values under it in high contrast, and a lit row’s small text can be read in Light+',
+      async () => {
+        /** Shows the figures at the first stop, whose row is lit, with the given colours of the editor. */
+        const showWith = async (colours) => {
+          await freshPane('context', { width: 320, height: 900 })
+          await page.evaluate((colours) => {
+            for (const [name, colour] of Object.entries(colours))
+              document.documentElement.style.setProperty(
+                `--vscode-${name}`,
+                colour,
+              )
+          }, colours)
+          await publish(
+            regionTwoAt(2, { nodeHistoryFigures: options.replayFigures[2] }),
+          )
+        }
+        /** Reads the pixels painted in a part of the viewport: red, green, blue and alpha of each. */
+        const paintedIn = async (clip) => {
+          const picture = await page.screenshot({ clip })
+          return page.evaluate(async (encoded) => {
+            const bytes = Uint8Array.from(atob(encoded), (character) =>
+              character.charCodeAt(0),
+            )
+            const image = await createImageBitmap(new Blob([bytes]))
+            const canvas = document.createElement('canvas')
+            canvas.width = image.width
+            canvas.height = image.height
+            const context = canvas.getContext('2d')
+            context.drawImage(image, 0, 0)
+            return Array.from(
+              context.getImageData(0, 0, image.width, image.height).data,
+            )
+          }, picture.toString('base64'))
+        }
+        /** Reads the second row's first column under the pointer, inside its borders, with the table scrolled by `left` px. */
+        const hoveredFirstColumn = async (left) => {
+          const head = page.locator('[data-figure=rows-read] tbody th').nth(1)
+          await page.evaluate((left) => {
+            document.querySelector('.figure-scroll').scrollLeft = left
+          }, left)
+          await head.hover()
+          const box = await head.boundingBox()
+          return paintedIn({
+            x: Math.ceil(box.x) + 2,
+            y: Math.ceil(box.y) + 2,
+            width: Math.floor(box.width) - 6,
+            height: Math.floor(box.height) - 6,
+          })
+        }
+        // Act: the default high contrast themes. The largest difference of a colour channel is what shows through; an edge of a letter may be smoothed otherwise after a scroll.
+        const shinesThrough = {}
+        for (const [theme, colours] of Object.entries({
+          highContrastDark: {
+            'editor-background': '#000000',
+            foreground: '#ffffff',
+            descriptionForeground: 'rgba(255,255,255,0.7)',
+            'list-hoverBackground': 'rgba(255,255,255,0.1)',
+          },
+          highContrastLight: {
+            'editor-background': '#ffffff',
+            foreground: '#292929',
+            descriptionForeground: 'rgba(41,41,41,0.7)',
+            'list-hoverBackground': 'rgba(15,74,133,0.1)',
+          },
+        })) {
+          await showWith(colours)
+          const unscrolled = await hoveredFirstColumn(0)
+          const scrolled = await hoveredFirstColumn(150)
+          shinesThrough[theme] = scrolled.reduce(
+            (most, value, index) =>
+              Math.max(most, Math.abs(value - unscrolled[index])),
+            0,
+          )
+        }
+        // Act: Light+, whose focus border colours the lit row.
+        await showWith({
+          'editor-background': '#ffffff',
+          foreground: '#616161',
+          descriptionForeground: '#717171',
+          focusBorder: '#0090f1',
+        })
+        /** Gives the relative luminance of a colour by its red, green and blue. */
+        const luminance = (channels) => {
+          const [red, green, blue] = channels
+            .slice(0, 3)
+            .map((value) => value / 255)
+            .map((value) =>
+              value <= 0.03928
+                ? value / 12.92
+                : ((value + 0.055) / 1.055) ** 2.4,
+            )
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        }
+        /** Gives the contrast of a text to the colour painted in the corner of the cell it stands in. */
+        const contrastOf = async (selector) => {
+          const text = page.locator(selector).first()
+          await text.scrollIntoViewIfNeeded()
+          const { colour, corner } = await text.evaluate((element) => {
+            const cell = element.closest('th,td').getBoundingClientRect()
+            return {
+              colour: getComputedStyle(element)
+                .color.match(/\d+(\.\d+)?/g)
+                .map(Number),
+              corner: { x: cell.right - 5, y: cell.bottom - 5 },
+            }
+          })
+          const ground = await paintedIn({ ...corner, width: 1, height: 1 })
+          const [darker, lighter] = [luminance(colour), luminance(ground)].sort(
+            (one, other) => one - other,
+          )
+          return Math.round(((lighter + 0.05) / (darker + 0.05)) * 100) / 100
+        }
+        const contrast = {
+          time: await contrastOf('tr.figure-lit .figure-press small'),
+          gap: await contrastOf('tr.figure-lit .figure-gap'),
+        }
+        // Assert
+        cases.push({
+          name: 'in high contrast a hovered row’s first column covers the values scrolled under it, and in Light+ the time and the gap of the lit row have a contrast of at least 4.5:1',
+          actual: { shinesThrough, contrast },
+          passed:
+            shinesThrough.highContrastDark <= 8 &&
+            shinesThrough.highContrastLight <= 8 &&
+            contrast.time >= 4.5 &&
+            contrast.gap >= 4.5,
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
