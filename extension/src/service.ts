@@ -4505,8 +4505,11 @@ export class StudyService {
             serverStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              nodeServerLearningMaterialContentSchema.parse(content),
-              explainers,
+              nodeServerLearningMaterialContentSchema.parse(
+                // The chat may have read a carried value at the stop that made it, before the answer said what it is.
+                this.maskLearnerSecretsInData(content),
+              ),
+              this.maskLearnerSecretsInData(explainers),
             ),
         )
         await this.refreshNodeServerSummary(studyId)
