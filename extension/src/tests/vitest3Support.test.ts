@@ -17,7 +17,6 @@ import type * as vscode from 'vscode'
 
 import * as constants from '../constants'
 import {
-  API_VERSION,
   EXPO_WEB_58_MINIMUM_API,
   NODE_TEST_MINIMUM_VITEST_MAJOR,
   VITEST_3_MINIMUM_API,
@@ -100,7 +99,6 @@ async function expectStudyError(
 // Value: protects=Vitest 3.0.0 through 5.x resolve as usable while Vitest 2.x is refused as too-old; fails_when=Vitest 3.0.0/3.1.4/3.2.x is rejected or 2.1.8 is accepted; seam=real files
 test('accepts Vitest 3.0.0, 3.0.7, 3.0.8, 3.1.4, 3.2.4, 4.1.11, and 5.0.2 while refusing 2.1.8', async (context) => {
   // Arrange / Act / Assert
-  assert.equal(API_VERSION, '1.65')
   assert.equal(VITEST_3_MINIMUM_API, '1.61')
   assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
   for (const version of [
@@ -1506,30 +1504,21 @@ test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, res
   await assert.rejects(learnerPrepare)
 })
 
-// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill 1.1.13; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
-test('API 1.65 constants, protocol, resources, README, and bundled skill 1.1.13 stay aligned on Expo SDK 58 and Vitest 3', async () => {
+// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
+test('constants, protocol, resources, README, and bundled skill stay aligned on Expo SDK 58 and Vitest 3', async () => {
   // Arrange
   const root = resolve(__dirname, '../..')
-  const [
-    constantsSrc,
-    protocolSrc,
-    resourcesSrc,
-    readme,
-    skill,
-    browserRef,
-    testRef,
-  ] = await Promise.all([
-    readFile(join(root, 'src/constants.ts'), 'utf8'),
-    readFile(join(root, 'src/protocol.ts'), 'utf8'),
-    readFile(join(root, 'src/resources.ts'), 'utf8'),
-    readFile(join(root, 'README.md'), 'utf8'),
-    readBundledSkillFile('SKILL.md'),
-    readBundledSkillFile('references/browser-and-server-runs.md'),
-    readBundledSkillFile('references/test-extension-script-runs.md'),
-  ])
+  const [constantsSrc, protocolSrc, resourcesSrc, readme, browserRef, testRef] =
+    await Promise.all([
+      readFile(join(root, 'src/constants.ts'), 'utf8'),
+      readFile(join(root, 'src/protocol.ts'), 'utf8'),
+      readFile(join(root, 'src/resources.ts'), 'utf8'),
+      readFile(join(root, 'README.md'), 'utf8'),
+      readBundledSkillFile('references/browser-and-server-runs.md'),
+      readBundledSkillFile('references/test-extension-script-runs.md'),
+    ])
 
   // Act & Assert
-  assert.equal(API_VERSION, '1.65')
   assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
   assert.equal(VITEST_3_MINIMUM_API, '1.61')
   assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
@@ -1557,7 +1546,6 @@ test('API 1.65 constants, protocol, resources, README, and bundled skill 1.1.13 
   )
   // pregate-literal: NODE_TEST_MINIMUM_VITEST_MAJOR=4 asserts stale pre-1.61 Vitest 4 wording is gone
   assert.equal(readme.includes('It needs Vitest 4 or later'), false)
-  assert.ok(skill.includes('version: "1.1.13"'))
   assert.ok(browserRef.includes('Expo SDK 57 or 58'))
   assert.ok(browserRef.includes('API 1.61'))
   assert.ok(

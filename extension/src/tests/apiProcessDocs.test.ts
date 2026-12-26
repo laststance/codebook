@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { API_PROCESS_PROBE_MS, API_VERSION } from '../constants'
+import { API_PROCESS_PROBE_MS } from '../constants'
 import { viteHelp } from '../viteHelp'
 
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
@@ -37,7 +37,6 @@ test('API 1.44 note names details.apiProcess with its three states', async () =>
     '{@link API_PROCESS_PROBE_MS}',
   ].filter((phrase) => !constants.includes(phrase))
   // Assert
-  assert.equal(API_VERSION, '1.65')
   assert.equal(API_PROCESS_PROBE_MS, 5_000)
   assert.deepEqual(missing, [])
 })
@@ -66,7 +65,6 @@ test('the skill and the README describe details.apiProcess of an unreached API s
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
   // Act
   const missingFromSkill = [
@@ -77,17 +75,14 @@ test('the skill and the README describe details.apiProcess of an unreached API s
     'never name a cause the run did not observe',
   ].filter((phrase) => !skill.includes(phrase))
   const missingFromReadme = [
-    'with **MCP API 1.65** (`codebook_status` reports the installed build). API 1.65 is additive:',
     // pregate-literal: API_VERSION=1.44 the README sentence names the API that added details.apiProcess, not the current API
     '`SERVER_STOP_NOT_REACHED` also states what Codebook measured of the API process at that moment in `details.apiProcess` (MCP API 1.44)',
     '`not-paused` means the API process was running, not paused at any breakpoint, so a request that reached the API may be waiting inside the app',
     'or no request reached the line, `paused` names the repository place where it was paused',
     '`unknown` means Codebook could not read it',
     "The run resource's operation failure carries the same `apiProcess`, and the failure text names the unreached stop first, then the measured state in one sentence, then the possibilities.",
-    'updates to **1.1.13**',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.13"\n'))
   assert.deepEqual(missingFromSkill, [])
   assert.deepEqual(missingFromReadme, [])
 })

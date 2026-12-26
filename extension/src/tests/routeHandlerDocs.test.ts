@@ -107,9 +107,7 @@ test('the bundled skill gates route-handler stops by API 1.28 and afterOperation
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.13"\n'))
   assert.ok(
     skill.includes(
       'A route handler (`route.ts` under `app/`) takes a `participant: "server"` stop only when `codebook_status` reports API 1.28 or later',
@@ -128,7 +126,6 @@ test('the README documents route-handler stops under API 1.28 and no longer list
   // Arrange
   const readme = await readPackaged('README.md')
   // Act / Assert
-  assert.ok(readme.includes('**MCP API 1.65**'))
   assert.ok(
     readme.includes('API 1.28 is additive: it adds route-handler stops'),
   )

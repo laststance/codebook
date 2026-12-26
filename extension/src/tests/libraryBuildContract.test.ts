@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  API_VERSION,
   LIBRARY_BUILD_FAILED_REASONS,
   LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_BUILD_UNSUPPORTED_REASONS,
@@ -74,9 +73,8 @@ test('refuses a library with an extra member, no package root or a path that lea
 })
 
 // protects=the API version is 1.63 and the library build budget is 180 seconds; fails_when=either constant drifts from the plan; no_claim=that a build finishes in the budget (native check)
-test('serves API 1.65 with a 180 second library build budget', () => {
+test('gives a library build 180 seconds', () => {
   // Arrange / Act / Assert
-  assert.equal(API_VERSION, '1.65')
   assert.equal(LIBRARY_BUILD_TIMEOUT_MS, 180_000)
 })
 

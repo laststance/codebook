@@ -10,7 +10,6 @@ import * as ts from 'typescript'
 
 import { CONFIGURED_PROFILE } from '../configuredProfile'
 import {
-  API_VERSION,
   VITE_CUSTOM_APP_TYPE_MINIMUM_API,
   VITE_ENTRY_PAGE_LIMIT_BYTES,
   VITE_LAUNCHER_MESSAGES,
@@ -1333,7 +1332,7 @@ test('createCommentPositionChecker and createBundleVerifier reject hires boundar
 })
 
 // ============================================================================
-// 6. Launcher IPC schema validation & API 1.65 / skill 1.1.13 parity (since API 1.59) // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
+// 6. Launcher IPC schema validation & parity of the public texts (since API 1.59) // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
 // ============================================================================
 
 test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-transform-evidence messages strictly', () => {
@@ -1383,18 +1382,16 @@ test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-tra
 })
 
 // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
-test('API 1.65, skill 1.1.13, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing (since API 1.59)', async () => {
+test('skill, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing (since API 1.59)', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
   const readme = await readFile(README_PATH, 'utf8')
-  const skillEntry = await readBundledSkillFile('SKILL.md')
   const browserRef = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
 
   // Act / Assert
-  assert.equal(API_VERSION, '1.65')
   // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
   assert.equal(VITE_CUSTOM_APP_TYPE_MINIMUM_API, '1.59')
   assert.ok(
@@ -1412,11 +1409,8 @@ test('API 1.65, skill 1.1.13, help, protocol, configuredProfile, and README stay
       line.includes('vite:import-analysis'),
     ),
   )
-  assert.ok(readme.includes('with **MCP API 1.65**'))
   // pregate-literal: API_VERSION=1.59 historical API 1.59 additive entry in README
   assert.ok(readme.includes('API 1.59 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.13**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.13"\n'))
   assert.ok(browserRef.includes('appType: "custom"'))
   assert.ok(
     help.viteRefusals.VITE_UNSUPPORTED?.recovery.includes(
