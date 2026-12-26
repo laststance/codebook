@@ -102,7 +102,7 @@ test('the page guide offers the files a page cites only in its figures', () => {
       title: 'Newer',
       sources: [{ path: 'src/list.ts', line: 1 }],
       explainers: {
-        version: 3,
+        version: 99,
         records: [
           {
             id: 'known',

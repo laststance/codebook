@@ -2,10 +2,11 @@
  * Codebook's small models: the figures of the Explainer Patterns that calculate. A chat writes a rule of the source as data; Codebook reads its formulas, calculates and draws, and the learner changes the inputs.
  *
  * A formula is text that {@link readTree} turns into a tree and {@link evaluate} walks. Nothing of a record reaches `eval`, `Function`, a module loader or markup, and one counter ({@link spend}) bounds everything a figure does, so no record can freeze the page.
- * The file imports nothing: the publisher runs these functions, and a page with a small model carries the same ones as its own script ({@link modelScript}). A figure starts nothing by itself: the one timer is the clock of a Simulation, and the learner starts it.
+ * The functions up to {@link PAGE_FUNCTIONS} need nothing of another file: the publisher runs them, and a page with a small model carries the same ones as its own script. A figure starts nothing by itself: the one timer is the clock of a Simulation, and the learner starts it.
  *
- * Loaded by `explainer-patterns.mjs`, which owns the page: its slots, its citations, its search for hidden values and its other kinds.
+ * Listed in `explainer-families.mjs`.
  */
+import { checkCitation, checkFields, CITED_FIELDS, elementWith, listForm, objectOf, optional, pageScriptOf, placeLink, STILL_FIGURE, textOf, variantForm, variantFormOf } from './explainer-kit.mjs';
 
 /** Bounds of a model: the characters of a formula and how deep it nests, the items of a list, the characters of a text, the work of one drawing ({@link spend}) and of all trial runs of a record, and the digits a formula may ask for. */
 const MODEL_LIMITS = { formula: 240, depth: 24, list: 512, text: 2_000, work: 300_000, trials: 3_000_000, digits: 6 };
@@ -875,7 +876,7 @@ function operateModel(body) {
   figure.dataset.live = '';
   return true;
 }
-/** Makes the small models of a page operable; one that fails to start stops no other. The last line of {@link modelScript}. @example startModels(document) */
+/** Makes the small models of a page operable; one that fails to start stops no other. The last line of the script of {@link MODELS}. @example startModels(document) */
 function startModels(root) {
   for (const body of root.querySelectorAll('figure[data-explainer] [data-model]')) {
     try { operateModel(body); } catch { /* The printed first state stands. */ }
@@ -900,20 +901,12 @@ const PAGE_FUNCTIONS = [
   withUnit, holdsInput, isInProse, signCountOf, drawStepper, drawSlider, drawControls, sentenceOf, drawSentence, viewsOf, drawCases, startOf, isAtStart, drawModel,
   builtNode, isLike, patchAttributes, patchElement, patchChildren, rangeOf, isTaken, changedInput, leftInput, steppedInput, stopRun, startRunning, pressedButton, redraw, operateModel, startModels,
 ];
-/**
- * Writes the script a page with a small model carries, beside the one of the other figures and independent of it.
- *
- * The page's policy names it by its hash, and so does the reader's list `WIKI_FIGURE_SCRIPT_HASHES`: a change here needs its new hash there, and older ones stay. Line ends are LF, as a browser reads them before it hashes the script.
- * Called by `explainer-patterns.mjs` for each page with a small model.
- * @returns The script's text.
- * @example modelScript().startsWith("(function () {\n'use strict';") // => true
- */
-export const modelScript = () => [
-  '(function () {', "'use strict';",
+/** The lines of the page script before its functions: the constants and the tables, each written as code. Called by the `script` of {@link MODELS}. @example pageLines()[0] // => 'const MODEL_LIMITS = {…};' */
+const pageLines = () => [
   ...Object.entries(PAGE_CONSTANTS).map(([name, value]) => `const ${name} = ${JSON.stringify(value)};`),
   ...Object.entries(TABLES).map(([name, make]) => `const ${name} = ${make.name}();`), 'const READ_TREES = new Map();',
-  ...Object.values(TABLES).map(String), ...PAGE_FUNCTIONS.map(String), 'startModels(document);', '})();',
-].join('\n').replace(/\r\n?/g, '\n');
+  ...Object.values(TABLES).map(String),
+];
 
 // ---- Checks: the publisher's part ----
 
@@ -954,13 +947,12 @@ const amount = reading('amount', (value, place, report) => { if (!Number.isFinit
 const tone = reading('tone', (value, place, report) => { if (!TONES.includes(value)) formula(value, place, report); });
 
 /**
- * Builds the forms and the kinds of small models with the checks of `explainer-patterns.mjs`, which this file cannot import.
- * Called once by that module.
- * @param checks - Its checks: `checkFields`, `checkCitation`, `textOf`, `optional` and the fields of a cited line, `CITED_FIELDS`.
- * @returns Each kind by its name, as the other kinds of that module: `fields`, `check`, `draw`, `explanationOf`.
- * @example modelKindsOf(checks).get('live-figure').isModel // => true
+ * Builds the forms of the small models and their kinds.
+ * Called once, for {@link MODELS}.
+ * @returns Each kind by its name.
+ * @example modelKinds().get('live-figure').namesAllAtOnce // => true
  */
-export function modelKindsOf({ checkFields, checkCitation, textOf, optional, CITED_FIELDS }) {
+function modelKinds() {
   /** A text with `{formulas}` in it; `most` bounds its own words. */
   const shownText = most => reading('template', (value, place, report) => {
     const before = report.problems.length;
@@ -970,30 +962,16 @@ export function modelKindsOf({ checkFields, checkCitation, textOf, optional, CIT
     if (written > most) report.add(place, `has ${written} characters beside its formulas; at most ${most} fit.`);
     for (const piece of pieces) checkPiece(piece, place, report);
   });
-  /** A list whose items have one form. */
-  const listForm = (least, most, items) => Object.assign((value, place, report) => {
-    if (!Array.isArray(value)) return report.add(place, 'must be a list.');
-    if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${least} to ${most}.`);
-    value.forEach((item, index) => items(item, `${place}[${index}]`, report));
-  }, { items });
-  /** An object with exactly these fields. */
-  const objectForm = fields => Object.assign((value, place, report) => checkFields(value, fields, place, report), { fields });
   /** An object whose names the author chooses. */
   const namedForm = named => Object.assign((value, place, report) => checkNamed(value, named, place, report), { named });
-  /** One of several forms, told apart by `type`. */
-  const variantForm = variants => Object.assign((value, place, report) => {
-    const form = variantFormOf(variants, value);
-    if (form) form(value, place, report);
-    else report.addUnknown(place, `needs a “type”, one of ${Object.keys(variants).join(', ')}.`);
-  }, { variants });
 
-  const laneForm = objectForm({
+  const laneForm = objectOf({
     label: shownText(RECORD_LIMITS.label),
-    marks: optional(objectForm({ rows: formula, at: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
-    spans: optional(objectForm({ rows: formula, from: formula, to: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
+    marks: optional(objectOf({ rows: formula, at: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
+    spans: optional(objectOf({ rows: formula, from: formula, to: formula, text: optional(shownText(RECORD_LIMITS.label)), when: optional(formula), tone: optional(tone) })),
   });
   /** The form of one variant; its `type` has chosen it already. */
-  const part = fields => objectForm({ type: textOf(20), ...fields });
+  const part = fields => objectOf({ type: textOf(20), ...fields });
   const partForm = variantForm({
     timeline: part({ from: amount, to: amount, unit: optional(textOf(RECORD_LIMITS.unit)), lanes: listForm(1, RECORD_LIMITS.lanes, laneForm) }),
     bars: part({ rows: formula, label: shownText(RECORD_LIMITS.label), size: formula, to: optional(amount), text: shownText(RECORD_LIMITS.label), tone: optional(tone) }),
@@ -1001,27 +979,27 @@ export function modelKindsOf({ checkFields, checkCitation, textOf, optional, CIT
   });
   const inputFields = { id: modelName, label: textOf(RECORD_LIMITS.label), min: plainNumber, max: plainNumber, step: plainNumber, start: plainNumber, unit: optional(textOf(RECORD_LIMITS.unit)) };
   const inputForm = variantForm({ number: part(inputFields), clock: part(inputFields) });
-  const casesForm = ([least, most]) => objectForm({ id: modelName, values: listForm(least, most, objectForm({ is: caseValue, label: shownText(RECORD_LIMITS.label) })) });
-  const sayText = shownText(RECORD_LIMITS.sentence), sayLines = listForm(1, 8, objectForm({ when: optional(formula), text: sayText, tone: optional(tone) }));
+  const casesForm = ([least, most]) => objectOf({ id: modelName, values: listForm(least, most, objectOf({ is: caseValue, label: shownText(RECORD_LIMITS.label) })) });
+  const sayText = shownText(RECORD_LIMITS.sentence), sayLines = listForm(1, 8, objectOf({ when: optional(formula), text: sayText, tone: optional(tone) }));
   const sayForm = Object.assign((value, place, report) => (Array.isArray(value) ? sayLines : sayText)(value, place, report), sayLines, sayText);
   const modelFields = ({ inputs, cases }) => ({
-    sources: listForm(1, RECORD_LIMITS.sources, objectForm(CITED_FIELDS)),
+    sources: listForm(1, RECORD_LIMITS.sources, objectOf(CITED_FIELDS)),
     simplifies: textOf(RECORD_LIMITS.simplifies),
     inputs: listForm(1, inputs, inputForm),
     ...(cases && { cases: casesForm(cases) }),
     lists: optional(namedForm(constant)),
-    tables: optional(namedForm(objectForm({ from: optional(formula), rows: optional(listForm(1, MODEL_LIMITS.list, writtenRow)), columns: optional(namedForm(formula)) }))),
+    tables: optional(namedForm(objectOf({ from: optional(formula), rows: optional(listForm(1, MODEL_LIMITS.list, writtenRow)), columns: optional(namedForm(formula)) }))),
     values: optional(namedForm(formula)),
     show: listForm(1, RECORD_LIMITS.parts, partForm),
     say: sayForm,
-    expect: listForm(2, RECORD_LIMITS.results, objectForm({ with: givenInputs, is: formula })),
+    expect: listForm(2, RECORD_LIMITS.results, objectOf({ with: givenInputs, is: formula })),
   });
   const kind = (limits, checkKind = checkNoClock) => {
     const fields = modelFields(limits);
     return {
-      isModel: true, fields,
+      fields, namesAllAtOnce: true,
       check: (record, read, report) => { checkModel(record, fields, report, () => checkKind(record, report), (source, place) => checkCitation(source, place, read, report)); },
-      draw: record => drawModel(record, startOf(record)), explanationOf: ({ simplifies }) => [simplifies],
+      draw: drawModelFigure, explanationOf: ({ simplifies }) => [simplifies], wordsOf: triedWordsOf,
     };
   };
   return new Map([
@@ -1032,8 +1010,6 @@ export function modelKindsOf({ checkFields, checkCitation, textOf, optional, CIT
     ['side-by-side-mechanism', kind({ inputs: 3, cases: [2, 2] })],
   ]);
 }
-/** The form of an object that tells it by its `type`, or undefined. Called by the checks and by {@link formulasIn}. @example variantFormOf({ bars }, { type: 'bars' }) // => bars */
-const variantFormOf = (variants, value) => typeof value?.type === 'string' && Object.hasOwn(variants, value.type) ? variants[value.type] : undefined;
 /** A written number. @example plainNumber('3', 'min', report) // notes "min: must be a number." */
 const plainNumber = (value, place, report) => { if (!Number.isFinite(value)) report.add(place, 'must be a number.'); };
 /** What the name of the cases stands for in one case. @example caseValue([1], 'cases.values[0].is', report) // notes "cases.values[0].is: must be a number or a text." */
@@ -1191,24 +1167,29 @@ function calculatedPiecesOf({ inputs, cases, tables = {}, values = {}, show, say
     { place: 'say', run: ({ view, ui }) => drawSentence(view, say, ui) },
   ];
 }
-/** Draws a model with every setting of {@link settingsOf} and names each mistake once, with the first setting that shows it; sentences that differ only in their numbers are one mistake. Called by {@link checkModel}. @example checkTrials(record, report) // notes "tables.keys: with wait 0: The last row has no next; …" */
+/** Runs one piece of a model and keeps what it says when it cannot be worked out, with every setting that shows it; sentences that differ only in their numbers are one mistake. An error nobody wrote for an author is thrown on. Called by {@link checkTrials}. @example tryPiece(pieces[0], state, { wait: 0 }, failures) // failures holds "The last row has no next." with its place and setting */
+function tryPiece({ place, run }, state, setting, failures) {
+  try { run(state); }
+  catch (error) {
+    if (!error.isSaid) throw error;
+    const mistake = error.message.replace(/-?\d[\d.]*/g, '0');
+    const failure = failures.get(mistake) ?? { place, setting, sentence: error.message, settings: new Set() };
+    failure.settings.add(setting);
+    failures.set(mistake, failure);
+  }
+}
+/** Names a mistake with the first setting that shows it and how many more do. Called by {@link checkTrials}. @example mistakeNameOf({ setting: { wait: 0 }, settings: new Set([1, 2]), sentence: 'The list is empty.' }) // => 'with wait 0 and 1 more: The list is empty.' */
+const mistakeNameOf = ({ setting, settings, sentence }) => `with ${settingNameOf(setting)}${settings.size > 1 ? ` and ${settings.size - 1} more` : ''}: ${sentence}`;
+/** Draws a model with every setting of {@link settingsOf} and names each mistake once. Called by {@link checkModel}. @example checkTrials(record, report) // notes "tables.keys: with wait 0: The last row has no next; …" */
 function checkTrials(record, report) {
   const failures = new Map(), pieces = calculatedPiecesOf(record), whole = startRun(MODEL_LIMITS.trials);
   for (const setting of settingsOf(record.inputs)) {
     const ui = stateOf(record, setting), view = openView(record, ui.inputs), views = viewsOf(record, view);
-    for (const { place, run } of pieces) {
-      try { run({ view, views, ui }); }
-      catch (error) {
-        if (!error.isSaid) throw error;
-        const mistake = error.message.replace(/-?\d[\d.]*/g, '0'), failure = failures.get(mistake) ?? { place, setting, sentence: error.message, settings: new Set() };
-        failure.settings.add(setting);
-        failures.set(mistake, failure);
-      }
-    }
+    for (const piece of pieces) tryPiece(piece, { view, views, ui }, setting, failures);
     whole.work += view.run.work;
   }
   if (whole.work > whole.most) report.add('tables', 'the trial runs of this model need too much work. Make its lists shorter.');
-  for (const { place, setting, sentence, settings } of failures.values()) report.add(place, `with ${settingNameOf(setting)}${settings.size > 1 ? ` and ${settings.size - 1} more` : ''}: ${sentence}`);
+  for (const failure of failures.values()) report.add(failure.place, mistakeNameOf(failure));
 }
 /** Says what the names of a formula stand for, for a result that did not come out. Called by {@link checkExpected}. @example foundValues(view, ['name', 'calls']) // => 'calls is 3' */
 function foundValues(view, tree) {
@@ -1283,19 +1264,36 @@ const isCited = source => typeof source?.path === 'string' && Number.isSafeInteg
 
 // ---- What the printed page needs ----
 
-/** What a page has to hold of a record so that its script can draw it, as JSON: no source, no title and no worked-out result. Called by `explainer-patterns.mjs`. @example pageRecordOf(record) // => '{"inputs":[…],"show":[…],"say":"…"}' */
-export const pageRecordOf = ({ inputs, cases, lists, tables, values, show, say }) => JSON.stringify({ inputs, cases, lists, tables, values, show, say });
-/** Says which values the inputs of a model take, for every reader. Called by `explainer-patterns.mjs`. @example takenBy(record) // => 'Wait, 0 to 600 ms in steps of 10' */
-export const takenBy = ({ inputs }) => inputs.map(input => `${input.label}, ${rangeOf(input)}`).join('; ');
-/** The words a model shows in every state it is tried in, without the label Codebook writes itself, which `explainer-patterns.mjs` compares with what Codebook hides: a formula can put together what no text of the record holds whole. @example triedWordsOf(record) // => 'Wait: 300 msSeven letters…\nWait: 0 msSeven letters…' */
-export const triedWordsOf = record => settingsOf(record.inputs).map(setting => {
+/** What a page has to hold of a record so that its script can draw it, as JSON: no source, no title and no worked-out result. Called by {@link drawModelFigure}. @example pageRecordOf(record) // => '{"inputs":[…],"show":[…],"say":"…"}' */
+const pageRecordOf = ({ inputs, cases, lists, tables, values, show, say }) => JSON.stringify({ inputs, cases, lists, tables, values, show, say });
+/** Says which values the inputs of a model take, for every reader. Called by {@link drawModelFigure}. @example takenBy(record) // => 'Wait, 0 to 600 ms in steps of 10' */
+const takenBy = ({ inputs }) => inputs.map(input => `${input.label}, ${rangeOf(input)}`).join('; ');
+/** The words a model shows in every state it is tried in, without the label Codebook writes itself, which are compared with what Codebook hides: a formula can put together what no text of the record holds whole. @example triedWordsOf(record) // => 'Wait: 300 msSeven letters…\nWait: 0 msSeven letters…' */
+const triedWordsOf = record => settingsOf(record.inputs).map(setting => {
   const [, ...shown] = drawModel(record, stateOf(record, setting)).children;
   return shown.map(wordsOf).join('');
 }).join('\n');
-/** The elements and attributes a model is drawn with, which `explainer-patterns.mjs` adds to its own closed lists. */
-export const MODEL_ELEMENTS = { tags: [...MODEL_TAGS, ...DRAWN_TAGS], attributes: MODEL_ATTRIBUTES };
-/** The style of the small models, beside `EXPLAINER_STYLES` and in the same colours: one accent for what the learner's input decides. Printed only into a page with a small model. No rule needs a style attribute, and nothing moves by itself. */
-export const MODEL_STYLES = `
+/** Draws an element of a figure that holds a small model. */
+const element = elementWith([...MODEL_TAGS, ...DRAWN_TAGS], [...MODEL_ATTRIBUTES, 'data-model']);
+/** Ends a text with a full stop when its author left it out. Called by {@link drawModelFigure}. @example ended('A file of 30 MB') // => 'A file of 30 MB.' */
+const ended = text => /[.!?。！？]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+/** Takes over a drawing of a small model, element by element, through the closed lists of the kit. Called by {@link drawModelFigure}. @example takenOver({ tag: 'p', attributes: {}, children: ['a'] }) */
+const takenOver = node => typeof node === 'string' ? node : element(node.tag, node.attributes, ...node.children.map(takenOver));
+/**
+ * Draws a small model in its first state with what it is built from, what it leaves out and which inputs it takes. The drawing carries the record the page script calculates with.
+ * Called for each record of a small model.
+ * @example drawModelFigure(record, read) // draws "Small model, not real execution" and the first state
+ */
+function drawModelFigure(record, read) {
+  const { tag, attributes, children } = drawModel(record, startOf(record));
+  return [
+    element(tag, { ...attributes, 'data-model': pageRecordOf(record) }, ...children.map(takenOver)),
+    element('p', { class: 'xp-basis' }, 'Built from ', record.sources.flatMap((source, index) => [index ? ', ' : '', placeLink(read, source)]), `. Simplified: ${ended(record.simplifies)} Inputs: ${takenBy(record)}.`),
+    element('p', { class: 'xp-still' }, STILL_FIGURE),
+  ];
+}
+/** The style of the small models, beside that of `explainer-lines.mjs` and in the same colours: one accent for what the learner's input decides. Printed only into a page with a small model. No rule needs a style attribute, and nothing moves by itself. */
+const MODEL_STYLES = `
 .xp-model{--shape:color-mix(in srgb,var(--muted) 14%,var(--panel));padding:.2rem 0 .1rem}
 .wiki-article .codebook-explainer .xp-tag{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:.8rem;min-height:1.9rem;margin:0;background:var(--bg);font-size:.75rem;color:var(--muted)}.xp-tag button{padding:.1rem .5rem;font-size:.75rem;color:var(--text)}.xp-tag button[aria-disabled=true]{color:var(--muted);border-color:transparent;background:none;cursor:default}
 .xp-operate{display:grid;gap:.2rem 1.6rem;align-items:center;margin:.2rem 0 .5rem}.xp-field{display:flex;align-items:center;gap:.7rem}.xp-field label{font-weight:600}.xp-field input[type=range]{flex:1;min-width:7rem;height:1.5rem;margin:0;accent-color:var(--link)}.xp-field output{min-width:4rem;font-weight:600;font-variant-numeric:tabular-nums}.xp-field button{min-width:4.2rem}
@@ -1311,3 +1309,9 @@ export const MODEL_STYLES = `
 .codebook-explainer input:focus-visible{outline:2px solid var(--link);outline-offset:3px;border-radius:3px}
 @container (min-width:40rem){.xp-operate:has(.xp-fields){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}@container (max-width:28rem){.xp-lane{grid-template-columns:minmax(0,1fr);gap:0}.xp-lane .xp-name{line-height:1.5}}
 `.trim();
+
+/** The family as `explainer-families.mjs` lists it. */
+export const MODELS = {
+  module: 'explainer-models.mjs', reference: 'explainer-models.md', since: 2,
+  kinds: modelKinds(), styles: MODEL_STYLES, script: () => pageScriptOf(pageLines(), PAGE_FUNCTIONS, 'startModels(document);'),
+};

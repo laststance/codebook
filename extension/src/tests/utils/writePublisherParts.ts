@@ -1,15 +1,16 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { WIKI_FIGURE_MODULES } from '../../explainerFamilies'
+
 /** The files the Wiki publisher loads, by their path inside an installation; `publisherParts.test.ts` holds the list the setup checks equal to what the publisher imports. */
-export const PUBLISHER_PARTS = [
+export const PUBLISHER_PARTS: readonly string[] = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
-  'skills/codebook/explainer-patterns.mjs',
-  'skills/codebook/explainer-models.mjs',
+  ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',
-] as const
+]
 
 /**
  * Writes the files the Wiki publisher loads into a test installation, one line each.

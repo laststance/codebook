@@ -1875,119 +1875,6 @@ export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 export const WIKI_SENTENCE_MIN_WORDS = 2
 /** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
 export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
-/**
- * What this version knows of one place of a figure's record ({@link WIKI_FIGURE_FIELDS}); a list of items has the form of its items.
- * - a list of names: an object with these fields, each a plain value or something whose names the author chose
- * - `fields`: an object whose fields have forms of their own; `null` stands for a field that is not looked into
- * - `named`: an object whose names the author chose, all of one form
- * - `byType`: an object that names its form in `type`
- */
-export type WikiFigureForm =
-  | readonly string[]
-  | { readonly fields: Readonly<Record<string, WikiFigureForm | null>> }
-  | { readonly named: WikiFigureForm }
-  | { readonly byType: Readonly<Record<string, WikiFigureForm>> }
-/** The fields of an input the reader changes in a small model. */
-const WIKI_MODEL_INPUT_FIELDS = [
-  'type',
-  'id',
-  'label',
-  'min',
-  'max',
-  'step',
-  'start',
-  'unit',
-]
-/** The fields of every small model of a Wiki page ({@link WIKI_FIGURE_FIELDS}). */
-const WIKI_MODEL_FIELDS: Readonly<Record<string, WikiFigureForm | null>> = {
-  sources: ['path', 'line', 'has'],
-  simplifies: null,
-  inputs: {
-    byType: { number: WIKI_MODEL_INPUT_FIELDS, clock: WIKI_MODEL_INPUT_FIELDS },
-  },
-  lists: null,
-  tables: { named: ['from', 'rows', 'columns'] },
-  values: null,
-  show: {
-    byType: {
-      timeline: {
-        fields: {
-          type: null,
-          from: null,
-          to: null,
-          unit: null,
-          lanes: {
-            fields: {
-              label: null,
-              marks: ['rows', 'at', 'text', 'when', 'tone'],
-              spans: ['rows', 'from', 'to', 'text', 'when', 'tone'],
-            },
-          },
-        },
-      },
-      bars: ['type', 'rows', 'label', 'size', 'to', 'text', 'tone'],
-      prose: ['type', 'text'],
-    },
-  },
-  say: ['when', 'text', 'tone'],
-  expect: ['with', 'is'],
-}
-/** The fields of a small model that draws the same figure for several cases. */
-const WIKI_CASES_MODEL_FIELDS: Readonly<Record<string, WikiFigureForm | null>> =
-  {
-    ...WIKI_MODEL_FIELDS,
-    cases: { fields: { id: null, values: ['is', 'label'] } },
-  }
-/** The figures this Codebook draws in a Wiki page: each kind with its fields, and what it knows of each. The publisher's `explainer-patterns.mjs` and `explainer-models.mjs` list the same, which import no constant of the extension; a test draws each kind with every field and compares. */
-export const WIKI_FIGURE_FIELDS = new Map<
-  unknown,
-  Readonly<Record<string, WikiFigureForm | null>>
->([
-  [
-    'decision-table',
-    {
-      conditions: ['id', 'label', 'path', 'line', 'has'],
-      rows: ['when', 'result', 'path', 'line', 'has', 'inferred'],
-    },
-  ],
-  [
-    'code-step-tour',
-    {
-      parts: ['id', 'label', 'path', 'line', 'has'],
-      steps: [
-        'from',
-        'to',
-        'label',
-        'path',
-        'line',
-        'has',
-        'endLine',
-        'text',
-        'otherPath',
-        'inferred',
-      ],
-    },
-  ],
-  [
-    'numbered-callouts',
-    {
-      code: ['path', 'line', 'endLine'],
-      callouts: ['line', 'has', 'text', 'inferred'],
-    },
-  ],
-  ['live-figure', WIKI_MODEL_FIELDS],
-  ['reactive-document', WIKI_MODEL_FIELDS],
-  ['simulation', WIKI_MODEL_FIELDS],
-  ['small-multiples', WIKI_CASES_MODEL_FIELDS],
-  ['side-by-side-mechanism', WIKI_CASES_MODEL_FIELDS],
-])
-/** The fields every figure of a Wiki page has, beside those of its kind ({@link WIKI_FIGURE_FIELDS}). */
-export const WIKI_FIGURE_COMMON_FIELDS: readonly string[] = [
-  'id',
-  'kind',
-  'title',
-  'point',
-]
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
@@ -2009,7 +1896,7 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
 ]
 /**
- * The SHA-256 hashes (base64) of the inline scripts a published page with figures carries after the shell's own: `explainerScript` of `explainer-patterns.mjs` and, on a page with a small model, `modelScript` of `explainer-models.mjs`. The Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}; each of the two works without the other.
+ * The SHA-256 hashes (base64) of the inline scripts a published page with figures carries after the shell's own, one for each family of `explainer-families.mjs` that the page needs. The Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}; each works without the others. A new family adds one line.
  * A changed script adds its hash here and older ones stay, so the figures of Wikis published earlier stay operable. To stop a script found unsafe later, take its hash off this list: the reader then refuses it, its pages show each figure's first state with a sentence that names the newest Codebook, and the next update of the Wiki prints them with the current script.
  */
 export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [

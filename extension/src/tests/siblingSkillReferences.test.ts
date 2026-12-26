@@ -52,20 +52,13 @@ import {
 import { thrownMessage } from '../utils/thrownMessage'
 
 import { loadModule } from './utils/loadModule'
+import { SKILL_REFERENCES } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { writeSkillReferences } from './utils/writeSkillReferences'
 
 const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
 const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.5"\n---\n\nUse codebook_status first. Publish with node ${PUBLISHER_MARKER}.\n`
 const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.6"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
-const REFERENCE_FILES = [
-  'references/browser-and-server-runs.md',
-  'references/test-extension-script-runs.md',
-  'references/deepwiki.md',
-  'references/explainer-patterns.md',
-  'references/explainer-models.md',
-  'references/explainer-recorded.md',
-] as const
 const POSIX_ONLY = { skip: process.platform === 'win32' }
 
 /** Returns the lowercase SHA-256 hex digest of a buffer or UTF-8 string. */
@@ -298,7 +291,7 @@ test('all four managed user-skill hosts deploy byte-exact sibling references wit
       await readFile(join(host.skillDir, 'SKILL.md'), 'utf8'),
       paths.initialCopy,
     )
-    for (const rel of REFERENCE_FILES) {
+    for (const rel of SKILL_REFERENCES) {
       const packaged = await readFile(join(paths.sourceDirectory, rel))
       const deployed = await readFile(join(host.skillDir, rel))
       assert.deepEqual(
@@ -322,7 +315,7 @@ test('all four managed user-skill hosts deploy byte-exact sibling references wit
     assert.equal(refsReceipt.transactionId, receipt.transactionId)
     assert.deepEqual(
       refsReceipt.files.map((entry: { path: string }) => entry.path),
-      [...REFERENCE_FILES],
+      [...SKILL_REFERENCES],
     )
 
     // Act: place an unrelated user note inside references/, then remove managed skill
@@ -335,7 +328,7 @@ test('all four managed user-skill hosts deploy byte-exact sibling references wit
     await assert.rejects(lstat(join(host.skillDir, 'SKILL.md')), {
       code: 'ENOENT',
     })
-    for (const rel of REFERENCE_FILES) {
+    for (const rel of SKILL_REFERENCES) {
       await assert.rejects(lstat(join(host.skillDir, rel)), { code: 'ENOENT' })
     }
     assert.equal(
@@ -366,7 +359,7 @@ test('upgrades a 0.2.187 SKILL.md-only receipt and preserves reference ownership
       device: legacyStat.dev.toString(),
       inode: legacyStat.ino.toString(),
       publisherPath: paths.publisherPath,
-      referencePaths: [...REFERENCE_FILES],
+      referencePaths: [...SKILL_REFERENCES],
       referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
     }),
     'utf8',
@@ -379,7 +372,7 @@ test('upgrades a 0.2.187 SKILL.md-only receipt and preserves reference ownership
     paths.homeRoot,
   )
   assert.equal(upgraded.status, 'updated')
-  for (const rel of REFERENCE_FILES) {
+  for (const rel of SKILL_REFERENCES) {
     assert.deepEqual(
       await readFile(join(paths.cursorSkillDir, rel)),
       await readFile(join(paths.sourceDirectory, rel)),
@@ -441,7 +434,7 @@ test('upgrades a 0.2.187 SKILL.md-only receipt and preserves reference ownership
     await readFile(paths.cursorTargetPath, 'utf8'),
     paths.initialCopy,
   )
-  for (const rel of REFERENCE_FILES) {
+  for (const rel of SKILL_REFERENCES) {
     assert.deepEqual(
       await readFile(join(paths.cursorSkillDir, rel)),
       await readFile(join(paths.sourceDirectory, rel)),
@@ -808,7 +801,7 @@ test('recovers interrupted multi-file removal before and after commit and writes
       await readFile(paths.cursorTargetPath, 'utf8'),
       paths.initialCopy,
     )
-    for (const rel of REFERENCE_FILES) {
+    for (const rel of SKILL_REFERENCES) {
       assert.deepEqual(
         await readFile(join(paths.cursorSkillDir, rel)),
         await readFile(join(paths.sourceDirectory, rel)),
@@ -993,7 +986,7 @@ test('updates only the changed sibling reference on both setup and reconnect whe
 })
 
 // Value: protects=a learner who installs this version over 0.2.194, whose managed skill has three references: the chat finds the three about figures beside the new SKILL.md that sends it there; fails_when=the reconnect of the new window or a setup leaves references/explainer-patterns.md, references/explainer-models.md or references/explainer-recorded.md out, its receipt does not own it, or the removal leaves it behind; why_new=Cycles 0198, 0199 and 0208 add the first references since Cycle 0189; seam=the three-reference state is made from an installation of this version by taking the later three out of the folder and of both receipts
-test('an update from a skill with three references adds the three about figures on reconnect and on setup, owns them, and the removal takes them away', async (context) => {
+test('an update from a skill with three references adds those about figures on reconnect and on setup, owns them, and the removal takes them away', async (context) => {
   for (const update of [verifyManagedCursorSkill, deployCursorSkill]) {
     // Arrange
     const paths = await createFixture(context)
@@ -1002,11 +995,8 @@ test('an update from a skill with three references adds the three about figures 
       paths.storageRoot,
       paths.homeRoot,
     )
-    const added = [
-      'references/explainer-patterns.md',
-      'references/explainer-models.md',
-      'references/explainer-recorded.md',
-    ]
+    // Behind the three of that version stand those about figures.
+    const added: readonly string[] = SKILL_REFERENCES.slice(3)
     const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
     const ownedPath = join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME)
     const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as {
@@ -1053,14 +1043,14 @@ test('an update from a skill with three references adds the three about figures 
 
     // Assert
     assert.equal(updated.status, 'updated', update.name)
-    assert.deepEqual(references, [
-      '# references/explainer-patterns.md\n',
-      '# references/explainer-models.md\n',
-      '# references/explainer-recorded.md\n',
-    ])
+    assert.equal(added[0], 'references/explainer-patterns.md')
+    assert.deepEqual(
+      references,
+      added.map((path) => `# ${path}\n`),
+    )
     assert.deepEqual(
       ownedAfter.files.map(({ path }) => path),
-      [...REFERENCE_FILES],
+      [...SKILL_REFERENCES],
     )
     assert.equal(removed.status, 'removed')
     await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
@@ -1213,7 +1203,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
       skillVersion: '1.1.5',
       extensionVersion: '0.2.188',
       publisherPath: scenario.publisherPath,
-      referencePaths: [...REFERENCE_FILES],
+      referencePaths: [...SKILL_REFERENCES],
       referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
       previousSkill: {
         skillSha256: fakeSha,
@@ -1224,12 +1214,12 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
         inode: fakeId.inode,
         transactionId: '00000000-2222-4333-8444-555555555555',
         publisherPath: scenario.publisherPath,
-        referencePaths: [...REFERENCE_FILES],
+        referencePaths: [...SKILL_REFERENCES],
         referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
       },
       previousReferencesTransactionId: '00000000-2222-4333-8444-555555555555',
       operations: [
-        ...REFERENCE_FILES.map((path, index) => ({
+        ...SKILL_REFERENCES.map((path, index) => ({
           kind: 'replace' as const,
           path,
           stagedName: `.codebook-stage-00000000-0000-4000-8000-00000000000${index}.tmp`,
@@ -1269,11 +1259,11 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
         inode: fakeId.inode,
         transactionId: '11111111-2222-4333-8444-555555555555',
         publisherPath: scenario.publisherPath,
-        referencePaths: [...REFERENCE_FILES],
+        referencePaths: [...SKILL_REFERENCES],
         referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
       },
       referencesMaxBytes: SKILL_REFERENCE_MAX_BYTES,
-      operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+      operations: [SKILL_ENTRY_RELATIVE_PATH, ...SKILL_REFERENCES].map(
         (path, index) => ({
           path,
           displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
@@ -1291,7 +1281,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
         : {}),
       installed: true,
       referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
-      files: REFERENCE_FILES.map((path) => ({ path, ...fakeId })),
+      files: SKILL_REFERENCES.map((path) => ({ path, ...fakeId })),
     }
     assert.ok(
       serializedRecordBytes(setupJournal) <=
@@ -1343,7 +1333,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     inode: '900100200300400501',
     transactionId: '00000000-2222-4333-8444-555555555555',
     publisherPath: paths.publisherPath,
-    referencePaths: [...REFERENCE_FILES],
+    referencePaths: [...SKILL_REFERENCES],
     referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
   }
   const removalProbe: PendingRemovalV2 = {
@@ -1353,7 +1343,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     sameVolume: true,
     owner: probeOwner,
     referencesMaxBytes: SKILL_REFERENCE_MAX_BYTES,
-    operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+    operations: [SKILL_ENTRY_RELATIVE_PATH, ...SKILL_REFERENCES].map(
       (path, index) => ({
         path,
         displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
@@ -1372,12 +1362,12 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     skillVersion: '1.1.6',
     extensionVersion: '0.2.188',
     publisherPath: paths.publisherPath,
-    referencePaths: [...REFERENCE_FILES],
+    referencePaths: [...SKILL_REFERENCES],
     referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
     previousSkill: probeOwner,
     previousReferencesTransactionId: '00000000-2222-4333-8444-555555555555',
     previousReferenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
-    operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+    operations: [SKILL_ENTRY_RELATIVE_PATH, ...SKILL_REFERENCES].map(
       (path, index) => ({
         kind: 'replace' as const,
         path,
@@ -1462,7 +1452,7 @@ test(
       optIn,
     )
     assert.equal(installed.status, 'installed')
-    for (const rel of REFERENCE_FILES) {
+    for (const rel of SKILL_REFERENCES) {
       assert.deepEqual(
         await readFile(join(dotfilesClaude, 'skills', 'codebook', rel)),
         await readFile(join(paths.sourceDirectory, rel)),
@@ -2514,21 +2504,8 @@ test('covers pre-commit displaced verification, pre-mutation setup cleanup, over
       join(newerSkillDir, 'references', 'deepwiki.md'),
       oversizedBytes,
     )
-    await writeFile(
-      join(newerSkillDir, 'references', 'explainer-patterns.md'),
-      '# newer patterns\n',
-      'utf8',
-    )
-    await writeFile(
-      join(newerSkillDir, 'references', 'explainer-models.md'),
-      '# newer small models\n',
-      'utf8',
-    )
-    await writeFile(
-      join(newerSkillDir, 'references', 'explainer-recorded.md'),
-      '# newer figures of a replay\n',
-      'utf8',
-    )
+    for (const path of SKILL_REFERENCES.slice(3))
+      await writeFile(join(newerSkillDir, path), `# newer ${path}\n`, 'utf8')
     await writeFile(deepwikiLivePath, oversizedBytes)
     const oversizedStat = await lstat(deepwikiLivePath, { bigint: true })
     const receiptPath = join(paths.cursorStorageDir, 'receipt.json')

@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { MODEL_STYLES, modelScript } from './explainer-models.mjs';
-import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, renderWikiExplainers } from './explainer-patterns.mjs';
+import { explainerPathsOf, renderWikiExplainers } from './explainer-patterns.mjs';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withInlineCode, withoutAddressEdgeControls, withoutCodeMarks } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
@@ -2992,32 +2991,31 @@ async function loadFigureReader() {
  * @example (await createExplainerReader(page, sources)).sourceOf('src/a.ts').shown // => ['const apiKey = [masked]']
  */
 async function createExplainerReader(page, { indexedSources, linesOf, addressOf }) {
-  const paths = explainerPathsOf(page, path => indexedSources.has(path)), sources = new Map();
+  const indexed = [...indexedSources.keys()], paths = explainerPathsOf(page, indexed), sources = new Map();
   const readFigureSource = paths.length ? await loadFigureReader() : undefined;
   for (const path of paths) {
     const lines = await linesOf(indexedSources.get(path));
     // A file that ends with a line end has no line after it.
     sources.set(path, readFigureSource(lines.at(-1) === '' ? lines.slice(0, -1) : lines, path));
   }
-  return { sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line) };
+  return { paths: indexed, sourceOf: path => sources.get(path), hrefOf: (path, line) => addressOf(indexedSources.get(path), line) };
 }
 /**
- * The shell's fields that let a page run its scripts: the hashes its policy names and, for a page with figures, their style and the script that operates them. A page with a small model gets the style and the script of the models as well; each script works without the other. A page without figures gets empty fields, so it is printed as if there were none.
+ * The shell's fields that let a page run its scripts: the hashes its policy names and, for a page with figures, the style and the script of each family of its figures. Each script works without the others. A page without figures gets empty fields, so it is printed as if there were none.
  * Called by {@link renderWikiPages} for each page.
  * @param shellScriptHash - The hash of the shell's own script ({@link shellScriptHashOf}).
- * @param figures.hasFigures - Whether the page holds a figure of an Explainer Pattern.
- * @param figures.hasModels - Whether one of them is a small model.
+ * @param families - The families of `explainer-families.mjs` the page needs.
  * @returns The values of `SHELL_SCRIPT_HASH`, `FIGURE_STYLE` and `FIGURE_SCRIPT`.
- * @example scriptFieldsOf("'sha256-…'", { hasFigures: false, hasModels: false }) // => { SHELL_SCRIPT_HASH: "'sha256-…'", FIGURE_STYLE: '', FIGURE_SCRIPT: '' }
+ * @example scriptFieldsOf("'sha256-…'", []) // => { SHELL_SCRIPT_HASH: "'sha256-…'", FIGURE_STYLE: '', FIGURE_SCRIPT: '' }
  */
-function scriptFieldsOf(shellScriptHash, { hasFigures, hasModels }) {
-  const scripts = [hasFigures && explainerScript(), hasModels && modelScript()].filter(Boolean), styles = [hasFigures && EXPLAINER_STYLES, hasModels && MODEL_STYLES].filter(Boolean);
+function scriptFieldsOf(shellScriptHash, families) {
+  const scripts = families.map(({ script }) => script());
   return {
     SHELL_SCRIPT_HASH: [shellScriptHash, ...scripts.map(scriptHashOf)].join(' '),
-    FIGURE_STYLE: styles.map(style => `\n<style>\n${style}\n</style>`).join(''), FIGURE_SCRIPT: scripts.map(script => `\n<script>${script}</script>`).join(''),
+    FIGURE_STYLE: families.map(({ styles }) => `\n<style>\n${styles}\n</style>`).join(''), FIGURE_SCRIPT: scripts.map(script => `\n<script>${script}</script>`).join(''),
   };
 }
-/** Draws a page's figures, naming the page in a refusal. Called by {@link renderWikiPages}. @throws What `renderWikiExplainers` refuses. @example explainersOf({ path: 'index.html', contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', hasFigures: false } */
+/** Draws a page's figures, naming the page in a refusal. Called by {@link renderWikiPages}. @throws What `renderWikiExplainers` refuses. @example explainersOf({ path: 'index.html', contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [] } */
 function explainersOf(page, read) {
   try { return renderWikiExplainers(page, read); }
   catch (error) { throw new Error(`Wiki page ${page.path}: ${error.message}`); }
@@ -3071,7 +3069,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
-    const { contentHtml, hasFigures, hasModels, ...figures } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage))) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
+    const { contentHtml, families, ...figures } = explainersOf({ ...page, contentHtml: withInlineCode(withStaticEditorAddresses(withRenamedContentIds(page, renamesByPage))) }, await createExplainerReader(page, { indexedSources, linesOf, addressOf: sourceAddress }));
     figuresByPage.set(page.path, figures);
     const article = await renderWikiDiagrams({ ...page, contentHtml }, sourceLink);
     // The rail opens the page's first cited source through that citation's own address; every page has one, and the links above have checked it.
@@ -3092,7 +3090,7 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
       UPDATE: escapeHtml(`vscode://laststance.codebook/update?${new URLSearchParams({ root: projectRoot })}`),
       SETTINGS: escapeHtml(`vscode://laststance.codebook/settings?${new URLSearchParams({ root: projectRoot })}`),
       OPEN_SOURCE: openSourceEntry(indexedSources.get(firstSource.path), firstSource.line),
-      ...scriptFieldsOf(shellScriptHash, { hasFigures, hasModels }),
+      ...scriptFieldsOf(shellScriptHash, families),
     };
     const pageHtml = template.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) => {
       if (!Object.hasOwn(values, key)) throw new Error(`Unknown reader template field: ${key}`);

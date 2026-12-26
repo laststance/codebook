@@ -1574,6 +1574,19 @@ for (const code of ['EACCES', 'EINVAL'] as const)
     )
   })
 
+/** The scripts a page of the reader may run, by their hashes: a changed or a new one adds its line, and the older ones stay. */
+const SERVED_SCRIPT_HASHES = [
+  // The shell of three times.
+  'yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=',
+  'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
+  'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
+  // One script for each family of figures.
+  'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
+  'cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw=',
+]
+/** The policy every page the reader serves carries, the reader's own script's hashes included. */
+const SERVED_PAGE_POLICY = `default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' ${SERVED_SCRIPT_HASHES.map((hash) => `'sha256-${hash}'`).join(' ')}; object-src 'none'; base-uri 'none'`
+
 // Value: protects=the reader's origin, whose page may ask the editor's model, against script a page's content carries (an event attribute or a `javascript:` address an agent wrote, also in a Wiki published before the publisher refused them), against a script written straight into a page file of the Wiki folder, and against an asset of the Wiki that is an HTML file with a script of its own; fails_when=the reader serves a page without a Content-Security-Policy, or with one that lets inline script run, or lets a script run by a secret its own tag carries, which a tag left open before it takes over; why_new=Cycle 0046 /ship finding F2 (security, verified): pages were served with no Content-Security-Policy; repeat review SC1 (critical): every script of a page file got the nonce; Codex review CX16: the reader's nonce went to a script tag a page file leaves open before the reader's own; finding AF6: the page's javascript: link is served without its link, as every address the publisher refuses today; seam=none (the reader's real responses)
 test('every page the reader serves lets only script files of its own origin and the shell’s script by its known hash run, and the reader’s own tag carries no secret: a script written into a page file or into an asset that is an HTML file runs nowhere', async (context) => {
   // Arrange: an overview page file with content that holds an event attribute and a javascript: link, and a script that is not the shell's, written into the file; and an asset that ends in .html with a script of its own.
@@ -1626,22 +1639,16 @@ test('every page the reader serves lets only script files of its own origin and 
     { overview, asset },
     {
       overview: {
-        policy:
-          "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'",
+        policy: SERVED_PAGE_POLICY,
         page: '<!doctype html><body><article><img src="x.png" onerror="fetch(\'api/ask\')"><a data-codebook-unlinked="javascript:run()">Run</a></article><script>\nthemeButton()\n</script><script src="CLIENT"></script></body>',
       },
       asset: {
-        policy:
-          "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'",
+        policy: SERVED_PAGE_POLICY,
         page: '<!doctype html><body><article></article><script>run()</script><script src="CLIENT"></script></body>',
       },
     },
   )
 })
-
-/** The policy every page the reader serves carries, the reader's own script's hashes included. */
-const SERVED_PAGE_POLICY =
-  "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'"
 
 // Value: protects=the editor's extension host, where every extension of the window stops while the Wiki reader prepares a page on the host's own thread, against a page in the Wiki folder built to make the HTML parser slow (nothing limits a page's size); fails_when=the reader prepares a page in its request handler again, so the host's event loop stands still for seconds to minutes, or it serves a page whose preparation passed the deadline, or its answer then lacks the status, the sentence, the link to this reader's overview or the page policy; why_new=Cycle 0046 second /ship PERF1 residual: pages on which parse5 itself takes time that grows with the square of the page took 13 s to over a minute for 1 MB; P2D2 the link to the overview; Cycle 0047 row 15 (P3D1): the refused page is one other than the overview, whose own refusal page has no link to itself; seam=the reader loaded with loadModule and a constants module whose WIKI_PAGE_SERVE_DEADLINE_MS is 2,000 ms; no_claim=the native editor (the test process's event loop stands for the host's)
 test('a page built to make the HTML parser slow is answered within about the deadline with status 503 and a sentence for the learner under the page policy, while the event loop of the host runs on', async (context) => {
@@ -5632,15 +5639,13 @@ test('a script file of the Wiki folder is served as plain text, a page that poin
       overview: {
         type: 'text/html; charset=utf-8',
         sniffing: 'nosniff',
-        policy:
-          "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'",
+        policy: SERVED_PAGE_POLICY,
         body: '<!doctype html><body><article><script src="assets/planted.js"></script></article><script src="CLIENT"></script></body>',
       },
       openTag: {
         type: 'text/html; charset=utf-8',
         sniffing: 'nosniff',
-        policy:
-          "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'",
+        policy: SERVED_PAGE_POLICY,
         body: '<!doctype html><body><article></article><script src="planted.js" </body><script src="CLIENT"></script>',
       },
       ownScript: {
@@ -5713,8 +5718,7 @@ test('the reader’s policy names the hash of the one script the shell of this b
         ['GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI='],
         ['yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s='],
       ],
-      policy:
-        "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=' 'sha256-IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=' 'sha256-GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=' 'sha256-GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=' 'sha256-cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw='; object-src 'none'; base-uri 'none'",
+      policy: SERVED_PAGE_POLICY,
     },
   )
 })
