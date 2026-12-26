@@ -29,6 +29,8 @@ import {
 } from './figureViews'
 import {
   isOtherValue,
+  isSameValue,
+  recordedFactAt,
   recordedMembersAt,
   type RecordedMember,
 } from './recordedFact'
@@ -80,8 +82,8 @@ type StateWords = {
   members?: StateMember[]
   /** How many members the figure leaves out. */
   more?: number
-  /** Set where members stand without a comparison: without it, a state in which nothing is marked says that the operation added and changed nothing. */
-  isNotCompared?: true
+  /** Set where members stand without a comparison, and names those: without it, a state in which nothing is marked says that the operation added and changed nothing. */
+  notCompared?: string
 }
 /** A 動作イメージ figure with its recorded states. */
 export type OperationStateChainFigure = Pick<
@@ -135,20 +137,87 @@ function isNewMember(
     !earlier || isOtherValue({ variables: earlier.text }, { variables: text })
   )
 }
-/** Gives the members of a state a figure shows, each whole until it leaves for its reader ({@link startOfText}), with a mark on each that the state before does not hold so. Called by {@link resolveOperationStateChain}. @param before - The members of the state before, where the recording proves that both are one variable. @example shownMembersOf([{ name: '1', text: "'/list'", isElement: true }], []) // => { members: [{ text: "'/list'", isNew: true }] } */
+/** What is known of a member beside the state before: that it is not there or not so, that nothing shows a change, or nothing at all. */
+type Comparison = 'new' | 'same' | 'unknown'
+/** The state before as a member is compared with it; it is one variable with the state that is drawn. */
+type StateBefore = {
+  fact: string
+  above: RecordedStop
+  here: RecordedStop
+  /** Its members, when the recording holds all of them. */
+  members: readonly RecordedMember[] | undefined
+}
+/** Writes the path of a member as a chat would. Called by {@link compareMember}. @example memberPathOf('cart', { name: '[0]', text: '1', isElement: true }) // => 'cart[0]' */
+const memberPathOf = (
+  fact: string,
+  { name, isElement }: RecordedMember,
+): string =>
+  isElement ? `${fact}[${name.replace(/^\[|\]$/g, '')}]` : `${fact}.${name}`
+/**
+ * Compares one member with the state before: with all its members where the recording holds them, else with the same member read there by itself, as a run inspects `state.message` of an object that was not recorded whole.
+ * Called by {@link comparedMembersOf}.
+ * @example compareMember({ name: 'message', text: "'Missing'" }, before) // => 'new' when the stop before inspected another state.message
+ */
+function compareMember(
+  member: RecordedMember,
+  { fact, above, here, members }: StateBefore,
+): Comparison {
+  if (members) return isNewMember(member, members) ? 'new' : 'same'
+  const path = memberPathOf(fact, member)
+  const earlier = recordedFactAt(above, path)
+  const now = recordedFactAt(here, path)
+  if (earlier.status !== 'recorded' || now.status !== 'recorded')
+    return 'unknown'
+  if (isOtherValue(earlier.readings, now.readings)) return 'new'
+  return isSameValue(earlier.readings, now.readings) ? 'same' : 'unknown'
+}
+/** How many members without a comparison a state names. */
+const NAMED_MEMBERS = 3
+/** What stands without a comparison when nothing of a state has one. */
+const WHOLE_STATE = 'compared with the state before'
+/** Words what was not compared: the whole state, or the members it names. Called by {@link shownMembersOf}. @example gapOfComparison([errors], 2) // => 'compared with the state before: errors' */
+function gapOfComparison(
+  unknown: readonly RecordedMember[],
+  count: number,
+): string {
+  if (unknown.length === count) return WHOLE_STATE
+  const more = unknown.length - NAMED_MEMBERS
+  return `${WHOLE_STATE}: ${unknown
+    .slice(0, NAMED_MEMBERS)
+    .map(({ name }) => name)
+    .join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+/** Gives the members of a state a figure shows, each whole until it leaves for its reader ({@link startOfText}), with a mark on each that the state before does not hold so. Called by {@link drawnStateOf}. @param compare - Compares a member with the state before; undefined for the first state, which has none. @example shownMembersOf([{ name: '1', text: "'/list'", isElement: true }], () => 'new') // => { members: [{ text: "'/list'", isNew: true }] } */
 function shownMembersOf(
   members: readonly RecordedMember[],
-  before: readonly RecordedMember[] | undefined,
-): Pick<StateWords, 'members' | 'more'> {
+  compare: ((member: RecordedMember) => Comparison) | undefined,
+): Pick<StateWords, 'members' | 'more' | 'notCompared'> {
   const more = members.length - SHOWN_MEMBERS.count
+  const known = members.map((member) => compare?.(member) ?? 'same')
+  const unknown = members.filter((_, index) => known[index] === 'unknown')
   return {
-    members: members.slice(0, SHOWN_MEMBERS.count).map((member) => ({
+    members: members.slice(0, SHOWN_MEMBERS.count).map((member, index) => ({
       ...(member.isElement ? {} : { name: member.name }),
       text: member.text,
-      ...(before && isNewMember(member, before) ? { isNew: true } : {}),
+      ...(known[index] === 'new' ? { isNew: true } : {}),
     })),
     ...(more > 0 ? { more } : {}),
+    ...(unknown.length > 0
+      ? { notCompared: gapOfComparison(unknown, members.length) }
+      : {}),
   }
+}
+/** Gives the members of a state that follows another one, compared with it as far as the recording proves both. Called by {@link drawnStateOf}. @param before - The state before; undefined where nothing proves that both are one variable. @example comparedMembersOf([], undefined) // => { members: [], notCompared: 'compared with the state before' } */
+function comparedMembersOf(
+  members: readonly RecordedMember[],
+  before: StateBefore | undefined,
+): ReturnType<typeof shownMembersOf> {
+  // A thing without members has none to compare, and still must not read as emptied by the call.
+  if (members.length === 0 && !before?.members)
+    return { members: [], notCompared: WHOLE_STATE }
+  return shownMembersOf(members, (member) =>
+    before ? compareMember(member, before) : 'unknown',
+  )
 }
 /** What a stop holds of the thing a chain is about. */
 type HeldThing = {
@@ -161,9 +230,9 @@ type HeldThing = {
  * Called by {@link resolveOperationStateChain}.
  * @param words - The operation before the state, which every state but the first has, and its note.
  * @param held - What its stop holds.
- * @param before - The members of the state before, where the recording proves that both are one variable.
+ * @param before - The state before, where the recording proves that both are one variable.
  * @returns None for a stop that could not be read, which is refused already.
- * @example drawnStateOf({ operation: 'back()' }, held, undefined)[0]?.isNotCompared // => true
+ * @example drawnStateOf({ operation: 'back()' }, held, undefined)[0]?.notCompared // => 'compared with the state before'
  */
 function drawnStateOf(
   {
@@ -171,7 +240,7 @@ function drawnStateOf(
     note,
   }: Pick<OperationStateChainRecord['states'][number], 'operation' | 'note'>,
   { stop, cell, members }: Partial<HeldThing> = {},
-  before: readonly RecordedMember[] | undefined,
+  before: StateBefore | undefined,
 ): OperationStateChainFigure['states'] {
   if (!stop || !cell) return []
   const words = {
@@ -180,14 +249,11 @@ function drawnStateOf(
   }
   const state = { ...momentOf(stop), ...words, cell: shownCellOf(cell, false) }
   if (!members) return [state]
-  const isNotCompared = operation !== undefined && before === undefined
-  return [
-    {
-      ...state,
-      ...shownMembersOf(members, before),
-      ...(isNotCompared ? { isNotCompared } : {}),
-    },
-  ]
+  const shown =
+    operation === undefined
+      ? shownMembersOf(members, undefined)
+      : comparedMembersOf(members, before)
+  return [{ ...state, ...shown }]
 }
 /** Reads the states of a 動作イメージ figure. Called by {@link resolveExplainer}. @example resolveOperationStateChain(record, stops, report).states[1]?.members // => [{ text: "'/'" }, { text: "'/list'", isNew: true }] */
 export function resolveOperationStateChain(
@@ -217,7 +283,10 @@ export function resolveOperationStateChain(
       const above = read[state - 1]
       const before =
         here?.stop && above?.stop && isOneVariable(above.stop, here.stop, fact)
-          ? above.members
+          ? {
+              ...{ fact, above: above.stop, here: here.stop },
+              members: above.members,
+            }
           : undefined
       return drawnStateOf(words, here, before)
     }),
@@ -232,7 +301,7 @@ export const viewOfOperationStateChain = (
   ...{ kind, id },
   ...shownWords({ title, point, fact }),
   states: states.map(
-    ({ operation, note, cell, members, more, isNotCompared, ...moment }) => ({
+    ({ operation, note, cell, members, more, notCompared, ...moment }) => ({
       ...momentViewOf(moment, positions),
       ...shownWords({
         ...(operation === undefined ? {} : { operation }),
@@ -248,7 +317,9 @@ export const viewOfOperationStateChain = (
           }
         : {}),
       ...(more === undefined ? {} : { more }),
-      ...(isNotCompared ? { isNotCompared } : {}),
+      ...(notCompared === undefined
+        ? {}
+        : { notCompared: `Not ${notCompared}.` }),
     }),
   ),
 })
@@ -259,7 +330,7 @@ function tellState(
     cell,
     members,
     more,
-    isNotCompared,
+    notCompared,
   }: OperationStateChainFigure['states'][number],
   maskText: MaskText,
 ): string {
@@ -272,7 +343,7 @@ function tellState(
     ({ name, text, isNew }) =>
       `${name === undefined ? '' : `${name}: `}${startOfText(maskText(text), SHOWN_MEMBERS.chars)}${isNew ? ' (new)' : ''}`,
   )
-  return `${fact} = ${shown.length > 0 ? shown.join(' | ') : 'empty'}${more === undefined ? '' : ` and ${more} more`}${isNotCompared ? '; not compared with the state before' : ''}`
+  return `${fact} = ${shown.length > 0 ? shown.join(' | ') : 'empty'}${more === undefined ? '' : ` and ${more} more`}${notCompared === undefined ? '' : `; not ${notCompared}`}`
 }
 /** Tells a 動作イメージ figure state by state. Called by {@link drawnFigureOf}. @example tellOperationStateChain(figure, maskText)[1] // => "stop 4 after pushState('/list'): history = '/' | '/list' (new)" */
 export const tellOperationStateChain = (

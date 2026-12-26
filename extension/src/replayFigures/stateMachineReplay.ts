@@ -8,6 +8,7 @@ import {
   momentOf,
   NOT_RECORDED,
   shortValueOf,
+  STATE_VALUE,
   stopAt,
   type FigureMoment,
   type Report,
@@ -19,6 +20,7 @@ import {
   shownWords,
   type FigureMomentView,
   type FigurePositions,
+  type MaskText,
 } from './figureViews'
 import { isSameValue } from './recordedFact'
 import type { RecordedStop } from './recordedStops'
@@ -30,6 +32,8 @@ import {
   stopSequence,
   TEXT_LIMITS,
 } from './recordFields'
+import { SHOWN_VALUE_CHARS, startOfText } from './startOfText'
+import { EMPTY_TEXT, stateLabelsOf } from './stateLabels'
 
 /** How many different values one figure draws as states, so that a narrow summary holds them all. */
 const MOST_STATES = 8
@@ -65,7 +69,8 @@ export type StateMachineReplayView = Pick<
   StateMachineReplayRecord,
   'kind' | 'id' | 'title' | 'point' | 'fact'
 > & {
-  states: string[]
+  /** The label of each state, and its whole value where the label shows only a part of it. */
+  states: { label: string; whole?: string }[]
   events: (FigureMomentView & {
     label: string
     state?: number
@@ -143,7 +148,13 @@ export function resolveStateMachineReplay(
     const cell =
       stop && cellOf({ fact, isGap: gap ?? false, stop }, place, report)
     return (
-      cell && shortValueOf(cell, { fact, stop: stop.sequence, place }, report)
+      cell &&
+      shortValueOf(
+        cell,
+        { fact, stop: stop.sequence, place },
+        report,
+        STATE_VALUE,
+      )
     )
   })
   checkOneVariable(
@@ -200,27 +211,42 @@ function movesOf(
   return moves
 }
 /** Gives a State Machine Replay its form for the page. Called by {@link figureViewOf}. @example viewOfStateMachineReplay(figure, positions).events[1]?.change // => '"connecting" → "open"' */
-export const viewOfStateMachineReplay = (
+export function viewOfStateMachineReplay(
   { kind, id, title, point, fact, states, events }: StateMachineReplayFigure,
   positions: FigurePositions,
-): StateMachineReplayView => ({
-  ...{ kind, id, states },
-  ...shownWords({ title, point, fact }),
-  events: events.map(({ label, state, ...moment }, event) => ({
-    ...momentViewOf(moment, positions),
-    ...shownWords({ label }),
-    ...(state === undefined ? {} : { state }),
-    change: changeOf(states, state, events[event - 1]?.state),
-  })),
-  moves: movesOf(events),
-})
-/** Tells a State Machine Replay event by event. Called by {@link drawnFigureOf}. @example tellStateMachineReplay(figure) // => ['stop 2 (dials): status is "connecting"', 'stop 5 (answered): status "connecting" → "open"'] */
-export const tellStateMachineReplay = ({
-  fact,
-  states,
-  events,
-}: StateMachineReplayFigure): string[] =>
-  events.map(
-    ({ stop, label, state }, event) =>
-      `stop ${stop} (${label}): ${fact} ${changeOf(states, state, events[event - 1]?.state)}`,
+): StateMachineReplayView {
+  const labels = stateLabelsOf(states)
+  return {
+    ...{ kind, id },
+    ...shownWords({ title, point, fact }),
+    states: states.map((whole, state) => {
+      const label = labels[state] ?? whole
+      return label.includes('…') && label !== whole
+        ? { label, whole }
+        : { label }
+    }),
+    events: events.map(({ label, state, ...moment }, event) => ({
+      ...momentViewOf(moment, positions),
+      ...shownWords({ label }),
+      ...(state === undefined ? {} : { state }),
+      change: changeOf(labels, state, events[event - 1]?.state),
+    })),
+    moves: movesOf(events),
+  }
+}
+/** Tells a State Machine Replay event by event, each state by its value, a long one by its start. Called by {@link drawnFigureOf}. @example tellStateMachineReplay(figure, maskText) // => ['stop 2 (dials): status is "connecting"', 'stop 5 (answered): status "connecting" → "open"'] */
+export function tellStateMachineReplay(
+  { fact, states, events }: StateMachineReplayFigure,
+  maskText: MaskText,
+): string[] {
+  // Masked whole before it is cut: the mask of the finished line would not find a secret that lies across the cut.
+  const told = states.map((state) =>
+    state === ''
+      ? EMPTY_TEXT
+      : startOfText(maskText(state), SHOWN_VALUE_CHARS['state-machine-replay']),
   )
+  return events.map(
+    ({ stop, label, state }, event) =>
+      `stop ${stop} (${label}): ${fact} ${changeOf(told, state, events[event - 1]?.state)}`,
+  )
+}

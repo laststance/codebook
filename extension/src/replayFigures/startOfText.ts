@@ -6,6 +6,7 @@ export const SHOWN_VALUE_CHARS = {
   carry: 200,
   'scenario-switch': 200,
   'operation-state-chain': 200,
+  'state-machine-replay': 200,
   condition: 80,
 }
 /** The most characters a figure shows of a type's name. */

@@ -20,7 +20,7 @@ function linesOf(
     case 'carry':
       return tellCarry(figure, maskText)
     case 'state-machine-replay':
-      return tellStateMachineReplay(figure)
+      return tellStateMachineReplay(figure, maskText)
     case 'place-your-bets':
       return tellPlaceYourBets(figure, explanationTitle)
     case 'scenario-switch':

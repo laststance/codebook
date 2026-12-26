@@ -13589,7 +13589,25 @@ async function check(page, options, collected) {
         const byState = await nodeRequests()
         await showAt(3)
         const inGap = await readMachine()
+        // A long state stands whole at its own event; a screen reader finds it there at any moment.
+        const readWhole = () =>
+          page.evaluate(() =>
+            Array.from(document.querySelectorAll('.figure-whole'), (whole) => [
+              whole.closest('li').querySelector('.figure-press').textContent,
+              whole.textContent,
+              whole.getBoundingClientRect().height > 1,
+            ]),
+          )
+        await showAt(4)
+        const wholeAtClose = await readWhole()
+        // Tall enough that the transport covers nothing of the figure.
+        await page.setViewportSize({ width: 300, height: 1600 })
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/state-machine-long-300.png`,
+        })
+        await page.setViewportSize({ width: 300, height: 900 })
         await showAt(5)
+        const wholeLater = await readWhole()
         const backAgain = await readMachine()
         const words = await page.evaluate(() => {
           const drawing = document.querySelector('.figure-machine')
@@ -13614,9 +13632,18 @@ async function check(page, options, collected) {
             path: `${options.output}/state-machine-${width}.png`,
           })
         }
-        const actual = { atOpen, byState, inGap, backAgain, words, overflows }
+        const actual = {
+          atOpen,
+          byState,
+          inGap,
+          wholeAtClose,
+          wholeLater,
+          backAgain,
+          words,
+          overflows,
+        }
         cases.push({
-          name: 'a State Machine Replay lights the state of the replay’s moment and the arrow that led there, down and back up, and none in a gap; a press on a state goes to its first stop',
+          name: 'a State Machine Replay lights the state of the replay’s moment and the arrow that led there, down and back up, and none in a gap; a press on a state goes to its first stop, and a long state stands whole at its own event',
           actual,
           passed:
             JSON.stringify(actual) ===
@@ -13637,6 +13664,20 @@ async function check(page, options, collected) {
                 litEvents: [],
                 now: 'Not recorded at this moment · after event 3',
               },
+              wholeAtClose: [
+                [
+                  'server stops 0.40 s · socket.ts:40',
+                  "'closed, because the server went away and the phone lost its network'",
+                  true,
+                ],
+              ],
+              wholeLater: [
+                [
+                  'server stops 0.40 s · socket.ts:40',
+                  "'closed, because the server went away and the phone lost its network'",
+                  false,
+                ],
+              ],
               backAgain: {
                 litStates: [0],
                 statesAhead: [],
@@ -13651,8 +13692,8 @@ async function check(page, options, collected) {
                   "is 'connecting'",
                   "'connecting' → 'open'",
                   'Not recorded at this moment',
-                  "is 'closed, because the server went away'",
-                  "'closed, because the server went away' → 'connecting'",
+                  "is 'closed, because the server went away a…",
+                  "'closed, because the server went away a… → 'connecting'",
                 ],
               },
               overflows: [0, 0],
@@ -14622,7 +14663,11 @@ const stateMachineViews = viewsAtEachEvent({
   title: 'What state the connection is in',
   point: 'A closed connection dials again.',
   fact: 'socket.status',
-  states: ["'connecting'", "'open'", "'closed, because the server went away'"],
+  states: [
+    "'connecting'",
+    "'open'",
+    "'closed, because the server went away and the phone lost its network'",
+  ],
   events: [
     { ...momentAt(1), label: 'dials', state: 0 },
     { ...momentAt(2), label: 'server answers', state: 1 },
@@ -14747,7 +14792,7 @@ const operationStateChainViews = viewsAtEachEvent({
       cell: { text: '(4) [{…}, {…}]', scope: 'Local' },
       members: [{ text: "'/'" }, { text: "'/new'" }],
       more: 2,
-      isNotCompared: true,
+      notCompared: 'compared with the state before',
       note: 'The product page is gone.',
     },
   ],

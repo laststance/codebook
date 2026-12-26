@@ -201,8 +201,12 @@ export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
   return isChanged ? { ...shown, isChanged } : shown
 }
 
-/** The longest value that reads at one look, as a state or an answer does. */
-const SHORT_VALUE_CHARS = 40
+/** How long a value may be that stands for itself, and why no longer, for the refusal. */
+type ValueLimit = { chars: number; why: string }
+/** An answer to choose from, and a count. */
+const SHORT_VALUE: ValueLimit = { chars: 40, why: 'that read at one look' }
+/** A state, which can be a sentence: its box shows a label ({@link stateLabelsOf}), its stop the whole. No recording cuts a text as short as this. */
+export const STATE_VALUE: ValueLimit = { chars: 1000, why: 'a state may have' }
 /** A text in quotation marks, which is a whole value whatever stands in it. */
 const QUOTED = /^(["'`]).*\1$/s
 /** A number or a name with a meaning of its own, which is no text without its quotation marks. */
@@ -227,15 +231,22 @@ function problemOfShort(
   const isTypeName = text === type && !NO_VALUE.test(text)
   if (isTypeName || (!QUOTED.test(text) && PREVIEW.test(text)))
     return 'is an object, a list or a function'
-  return text.length > SHORT_VALUE_CHARS
-    ? `has ${text.length} characters, more than the ${SHORT_VALUE_CHARS} that read at one look,`
-    : undefined
+  return undefined
 }
+/** Says that a value is too long for its figure, or nothing. Called by {@link shortValueOf}. @example problemOfLength('x'.repeat(41), SHORT_VALUE) // => 'has 41 characters, more than the 40 that read at one look,' */
+const problemOfLength = (
+  { length }: string,
+  { chars, why }: ValueLimit,
+): string | undefined =>
+  length > chars
+    ? `has ${length} characters, more than the ${chars} ${why},`
+    : undefined
 /**
  * Gives a value that stands for itself: a number, a name or a short text. A hidden value, a long one and the preview of an object can hide a difference, so no two of them may be called the same, or different.
  * Called for each state of a State Machine Replay and for the answer of a Place Your Bets figure.
  * @param cell - The value as {@link cellOf} read it.
  * @param cited - The path, the stop and the place of both in the record, for the refusal.
+ * @param limit - How long the value may be; as long as it reads at one look, where it is left out.
  * @returns The value; undefined for a gap, and after noting why it cannot stand for itself.
  * @example shortValueOf(cell, { fact: 'status', stop: 4, place: 'events[1]' }, report)?.text // => '"open"'
  */
@@ -243,10 +254,11 @@ export function shortValueOf(
   cell: ReadCell,
   { fact, stop, place }: { fact: string; stop: number; place: string },
   report: Report,
+  limit = SHORT_VALUE,
 ): ShortValue | undefined {
   if ('isGap' in cell) return undefined
   const { text, type, readings } = cell
-  const problem = problemOfShort(text, type)
+  const problem = problemOfShort(text, type) ?? problemOfLength(text, limit)
   if (problem === undefined) return { text, readings }
   report.add(
     place,

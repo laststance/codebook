@@ -44,7 +44,10 @@ test('a State Machine Replay draws each recorded state once and an arrow only be
   assert.equal(figure.kind, 'state-machine-replay')
   if (figure.kind !== 'state-machine-replay') return
   // Each state stands as the recording wrote it first.
-  assert.deepEqual(figure.states, ['"connecting"', "'open'"])
+  assert.deepEqual(figure.states, [
+    { label: '"connecting"' },
+    { label: "'open'" },
+  ])
   assert.deepEqual(
     figure.events.map(({ sequence, label, state, change }) => [
       sequence,
@@ -98,7 +101,7 @@ test('a variable with one value or too many, and a value that hides what it is, 
         shopper: 'Cart {n: 2}',
         items: '(2) [1, 2]',
         words: '(3)',
-        story: `"${'x'.repeat(60)}"`,
+        story: `"${'x'.repeat(1_100)}"`,
       },
       scopes: [['Local', { password: "'hunter2'" }]],
     }),
@@ -144,7 +147,7 @@ test('a variable with one value or too many, and a value that hides what it is, 
   assert.match(answerFor('password', 2), /“password” is hidden at stop 1\./)
   assert.match(
     answerFor('story', 2),
-    /“story” has 62 characters, more than the 40 that read at one look, at stop 1\./,
+    /“story” has 1102 characters, more than the 1000 a state may have, at stop 1\./,
   )
 })
 
@@ -333,6 +336,59 @@ test('a value in a masked place, and an object that reads as its class alone, ar
   assert.equal(
     unopened,
     '1 place in the figures (explainers) must be corrected:\n- “connection” events[1]: “peer” is an object, a list or a function at stop 4. Name a field inside it or another value, or leave this stop out.',
+  )
+})
+
+// Value: protects=the learner whose form keeps a whole sentence in its state, which starts empty: they see each state, can tell two that begin alike, and read the one they stand at whole; fails_when=the sentence is refused, two sentences become one state because their labels are cut alike, an empty text leaves a box without words, or the answer to the chat shows half of a typed secret; why_new=seen natively in Devin Desktop: `state.message` of an invoice form, 43 characters, was refused; seam=none
+test('a state can be a sentence: its box shows a label, its stop the whole, and two that begin alike stay two states', () => {
+  // Arrange
+  const amount =
+    "'Missing Fields. Failed to Create Invoice. Please enter an amount greater than $0.'"
+  const customer =
+    "'Missing Fields. Failed to Create Invoice. Please select a customer.'"
+  const stops = [
+    recordedStopEntry(2, { scopes: [['Local', { message: "''" }]] }),
+    recordedStopEntry(4, { scopes: [['Local', { message: amount }]] }),
+    recordedStopEntry(6, { scopes: [['Local', { message: customer }]] }),
+    recordedStopEntry(8, { scopes: [['Local', { message: amount }]] }),
+  ]
+  const record = {
+    ...CONNECTION,
+    fact: 'message',
+    events: [2, 4, 6, 8].map((stop) => ({ stop, label: 'Create Invoice' })),
+  }
+
+  // Act
+  const { figure } = shownAt(record, stops, 4)
+  const { shows } = drawnFigureOf(figureFrom(record, stops), (text) =>
+    text.replaceAll('greater than $0', '[masked]'),
+  )
+
+  // Assert
+  assert.ok(figure.kind === 'state-machine-replay')
+  assert.deepEqual(figure.states, [
+    { label: "''" },
+    { label: "'Missing Fie…Please enter an amount gre…", whole: amount },
+    { label: "'Missing Fie…Please select a customer.'", whole: customer },
+  ])
+  assert.deepEqual(
+    figure.events.map(({ state, change }) => [state, change]),
+    [
+      [0, "is ''"],
+      [1, "'' → 'Missing Fie…Please enter an amount gre…"],
+      [
+        2,
+        "'Missing Fie…Please enter an amount gre… → 'Missing Fie…Please select a customer.'",
+      ],
+      [
+        1,
+        "'Missing Fie…Please select a customer.' → 'Missing Fie…Please enter an amount gre…",
+      ],
+    ],
+  )
+  assert.equal(
+    shows[1],
+    "stop 4 (Create Invoice): message '' → 'Missing Fields. Failed to Create Invoice. Please enter an amount [masked].'",
   )
 })
 

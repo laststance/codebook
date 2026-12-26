@@ -245,8 +245,66 @@ test('a member is new only where both states are one variable, and a state that 
   )
   assert.deepEqual(
     figure.kind === 'operation-state-chain' &&
-      figure.states.map(({ isNotCompared }) => isNotCompared ?? false),
-    [false, false, true],
+      figure.states.map(({ notCompared }) => notCompared),
+    [undefined, undefined, 'Not compared with the state before.'],
+  )
+})
+
+// Value: protects=the learner whose run inspected the parts of an object that was not recorded whole: what is known of a part is told, and only of that; fails_when=a part both stops read stands without a comparison, a part one stop does not hold reads as unchanged, or two lines of functions without a name are compared; why_new=seen natively in Devin Desktop: `state` of a form, whose `message` both stops had inspected; seam=none
+test('a member both stops read by itself is compared although the object was not recorded whole, and the others are named', () => {
+  // Arrange: a form's state; only the last stop holds all of it.
+  const cut = {
+    value: '{message: "", …}',
+    unavailable: 'Historical variable count limit reached.',
+  }
+  const submitted = (sequence: number, functionName: string) => [
+    recordedStopEntry(sequence, {
+      functionName,
+      values: { 'state.message': '""', 'state.tries': '1' },
+      scopes: [['Local: Form', { state: { ...cut, members: {} } }]],
+    }),
+    recordedStopEntry(sequence + 2, {
+      functionName,
+      line: 12,
+      values: { 'state.message': '"Missing Fields."', 'state.tries': '1' },
+      scopes: [
+        [
+          'Local: Form',
+          {
+            state: {
+              value: '{…}',
+              members: {
+                message: "'Missing Fields.'",
+                tries: '1',
+                errors: '{…}',
+              },
+            },
+          },
+        ],
+      ],
+    }),
+  ]
+  const lastOf = (functionName: string) =>
+    drawnFigureOf(
+      figureFrom(
+        {
+          ...HISTORY,
+          fact: 'state',
+          states: [{ stop: 2 }, { stop: 4, operation: 'createInvoice()' }],
+        },
+        submitted(2, functionName),
+      ),
+      (text) => text,
+    ).shows[1]
+
+  // Act and assert
+  assert.equal(
+    lastOf('Form'),
+    "stop 4 after createInvoice(): state = message: 'Missing Fields.' (new) | tries: 1 | errors: {…}; not compared with the state before: errors",
+  )
+  assert.equal(
+    lastOf('<anonymous>'),
+    "stop 4 after createInvoice(): state = message: 'Missing Fields.' | tries: 1 | errors: {…}; not compared with the state before",
   )
 })
 

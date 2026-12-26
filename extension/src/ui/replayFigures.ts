@@ -20,7 +20,7 @@ export const REPLAY_FIGURE_STYLES = `
 .figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-lit::before{border-color:var(--vscode-button-background,#0e639c);background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);font-weight:700}
 .figure-machine{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;margin:8px 0}.figure-machine svg{display:block;fill:none;stroke:var(--ink);stroke-width:1.5}.figure-machine svg polygon{fill:var(--ink);stroke:none}.figure-machine g:not(.figure-lit).figure-ahead{opacity:.45}.figure-machine g.figure-lit{stroke:var(--mark);stroke-width:3}.figure-machine g.figure-lit polygon{fill:var(--mark)}
 .figure-state{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;margin:0 0 12px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));cursor:pointer}.figure-state:hover{--ground:var(--vscode-list-hoverBackground,var(--page))}.figure-state span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;line-height:16px;text-align:center;overflow-wrap:anywhere}.figure-state.figure-lit{border:2px solid var(--mark);font-weight:700;--ground:color-mix(in srgb,var(--mark) 20%,var(--page))}
-.figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}
+.figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}.replay-figure li .figure-whole{font-size:12px}.replay-figure li:not(.figure-lit) .figure-whole{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
 .figure-choices{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.figure-choices button{min-height:32px;padding:4px 10px;border:2px solid transparent;font-family:var(--vscode-editor-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere}.figure-choices button[data-mark]{border-color:var(--ink)}.figure-choices button[data-mark~=recorded]{border-color:var(--mark)}.figure-choices button[data-mark]{opacity:1}.replay-figure .figure-choices small{color:inherit;font-family:var(--vscode-font-family,system-ui)}.figure-answer .figure-press{padding:4px 6px}
 .replay-figure button[aria-pressed]{border:2px solid transparent}.replay-figure button[aria-pressed=true]{border-color:var(--mark);font-weight:700}.replay-figure li.figure-missing{color:var(--ink)}.replay-figure li.figure-missing::before{border-style:dashed}.figure-missing strong{font-weight:600}
 .replay-figure .figure-chain li{padding:0 0 6px}.replay-figure .figure-chain li::before,.replay-figure .figure-chain li::after{content:none}.figure-chips{display:flex;flex-wrap:wrap;gap:4px}.figure-chips>*{padding:2px 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));font-family:var(--vscode-editor-font-family,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.figure-chips .figure-new{border-color:var(--ink);border-left-width:4px;font-weight:700}.figure-lit .figure-chips>*{border-color:var(--mark)}
@@ -260,6 +260,13 @@ export function installReplayFigures(
     const pitch = 48,
       middle = 18,
       gutter = 52
+    /** Draws the whole value of a state whose label is shortened: seen at the event the replay stands at, and always there for a screen reader. */
+    const drawWhole = (state: number | undefined): HTMLElement[] => {
+      const { whole } = figure.states[state ?? -1] ?? {}
+      return whole === undefined
+        ? []
+        : [draw('div', 'figure-value figure-whole', whole)]
+    }
     const parts = figure.events.map((event) => {
       const press = drawPress(event)
       return {
@@ -272,14 +279,15 @@ export function installReplayFigures(
             `figure-change${event.state === undefined ? ' figure-gap' : ''}`,
             event.change,
           ),
+          ...drawWhole(event.state),
         ),
         press,
       }
     })
-    const boxes = figure.states.map((state, place) => {
+    const boxes = figure.states.map(({ label, whole = label }, place) => {
       const first = figure.events.findIndex((event) => event.state === place)
-      const box = draw('div', 'figure-state', draw('span', '', state))
-      box.title = `${state} · first recorded at ${figure.events[first]?.when ?? ''}`
+      const box = draw('div', 'figure-state', draw('span', '', label))
+      box.title = `${whole} · first recorded at ${figure.events[first]?.when ?? ''}`
       // For the mouse alone: the list below has the same press for the keyboard.
       box.addEventListener('click', () => parts[first]?.press.click())
       return box
@@ -524,7 +532,7 @@ export function installReplayFigures(
     figure: Extract<ReplayFigureView, { kind: 'operation-state-chain' }>,
   ): DrawnBody => {
     const parts = figure.states.map((state) => {
-      const { operation, note, isNotCompared } = state
+      const { operation, note, notCompared } = state
       const press = drawPress({ ...state, label: operation })
       if (operation !== undefined) {
         const arrow = draw('span', '', '↓ ')
@@ -536,9 +544,7 @@ export function installReplayFigures(
         '',
         press,
         draw('div', 'figure-chips', ...drawMembers(state)),
-        ...(isNotCompared
-          ? [draw('small', '', 'Not compared with the state before.')]
-          : []),
+        ...(notCompared === undefined ? [] : [draw('small', '', notCompared)]),
         ...(note === undefined ? [] : [draw('p', '', note)]),
       )
       return { element, press }
