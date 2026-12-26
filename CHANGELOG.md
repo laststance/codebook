@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.2.197.0] - 2026-12-26 (development candidate)
+
+Cycle 0199 ([Issue #503](https://github.com/laststance/codebook/issues/503)), a feature cycle. **A live run goes on where it used to end, reaches the server code of a Vite app, types like a person, and runs Rust code anywhere in a repository. MCP API is `1.69` (additive). Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Server code of a Vite app.** In SvelteKit, SolidStart and other frameworks on Vite, half of a click runs on the server, inside Vite's own dev server. A run of the page now pauses there too, in a server function, a form action, a load function, an API route, or a module they call. Each pause names the page's request it serves, or says that it was matched by time only. Server code that runs outside Vite's own process, such as in Nitro's worker thread, is refused with the reason.
+- **Rust code anywhere in the repository.** A Rust test or binary may stand in a Cargo workspace below the root, be built with Cargo features and be an example; a stop may stand in a path dependency. While a long first build runs, Codebook says how far it is. A binary whose required features are off is refused before you are asked, with the list to declare.
+- **Text typed key by key.** An operation can type up to 40 characters at a pace you see, so a run shows a debounce, an autocomplete or a search that the next key cancels. A stop holds the typing. Secrets are never typed this way.
+
+### Changed
+
+- **A run goes on without what it declared and did not get.** A value that cannot be read, a stop that is not reached, a condition that does not hold after an operation or a missing picture is named, and the run goes on. It ends only when going on would be untrue, unsafe or impossible. The chat, the replay and the Learning Library say what is missing, also when the run failed or was stopped, and a run without a value, a stop or a picture it declared never reads as completely captured. A page stop whose file the page has not loaded, such as a component that only the server renders, is named the same way.
+- **A wrong selector can be corrected.** An operation refused before anything was sent keeps the run open, and the chat sends the right selector for it. A run that uses your saved session still ends there.
+- **A control drawn with `opacity: 0`** is operated where a click at its middle meets it or its label, such as a native select behind a drawing of its own.
+- **Arguments of a program are shown**, in values, output and replay, because what a program does depends on them. Only one whose flag's name or whose own shape says that it is a secret is masked, by one rule everywhere, the confirmation included. The rule also covers an argument that holds a whole command (`run -- --token abc`), one-time codes, PINs and names such as `PGPASSWORD`. The confirmation always shows the names of a program's options, also behind a masked secret in the same argument, with one `[masked]` for each hidden word.
+- **Fewer refused first tries.** The chat may leave out `observations` in an article, and may keep the stop index that a history lists when it cites a stop.
+- **Bundled skill `1.1.14`.** No line of it is longer than 1,000 characters, so a chat whose reading tool cuts long lines reads all of it at once.
+
+### Fixed
+
+- **A stop shows the value of the variable that the source means.** On Vite 6 and 7 the compiler renames a variable that hides an outer one of the same name, and a page's stop could show the outer one's value. Where it is not certain which variable is meant, the value is unavailable and says why.
+- **A stop in a file that the page loaded under other letters is reached**, such as `/src/App.tsx` for `src/app.tsx` on macOS.
+- **A refused step of a learning summary is named**, with what is wrong and what to write instead. The refusal spoke of "the verified after frame" before, and a chat corrected the step that was right.
+- **The output of a run that starts while another app is in front** gets its own column beside the source, in VS Code and Devin Desktop at once, in Cursor as soon as the window has the keyboard again. It stood in the source's column before.
+- **The pane of the replay controls** in a folder that you have not trusted yet says so, and fills as soon as you do. It kept the editor's error page before, until the window was reloaded.
+
+### Verified in the editors
+
+On macOS 26.5.2: a click that runs half on the server of a Vite app (`solidjs/solid`) in VS Code 1.151.1 with Copilot Chat (MAI Code 2 High); typed searches of `nextjs-dashboard` in Cursor 3.36.4 (Grok 4.6 High), one of them on video; an example and a crate test of `oxc-project/oxc` in VS Code with the Claude Code extension (Sonnet 5.6 Low); a form whose request never reached the server in Devin Desktop 3.18.13 (SWE-2 Max); test runs started behind another app in all three editors. **Not verified in an editor:** Windows, Antigravity, a SvelteKit app; Ubuntu with earlier builds only.
+
 ## [0.2.196.0] - 2026-12-26 (development candidate)
 
 Cycle 0198 ([Issue #500](https://github.com/laststance/codebook/issues/500)), a feature cycle. **A Wiki page and a saved replay answer a question about your code with figures you operate: five more of the fifty [Explainer Patterns](https://ryota-murakami.github.io/explainer/). Codebook draws them from your source and from the recording; the chat writes no code and no value into them. MCP API is `1.65` (additive). Every earlier saved study, history and Wiki stays readable.**
