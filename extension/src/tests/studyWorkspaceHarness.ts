@@ -220,6 +220,7 @@ export async function workspaceHarness(
   const trashMoves: { path: string; options: unknown }[] = []
   /** The reader's listeners for a changed editor setting; see `setSavedStudyCapacity`. */
   const workspaceTrust = { isGranted: true }
+  const trustListeners = new Set<() => void>()
   const configurationListeners = new Set<
     (event: { affectsConfiguration(section: string): boolean }) => void
   >()
@@ -6407,6 +6408,10 @@ export async function workspaceHarness(
         get isTrusted() {
           return workspaceTrust.isGranted
         },
+        onDidGrantWorkspaceTrust: (listener: () => void) => {
+          trustListeners.add(listener)
+          return { dispose: () => trustListeners.delete(listener) }
+        },
         getConfiguration: (section: string) => ({
           get: (key: string) => configuredValues()[`${section}.${key}`],
           inspect: (key: string) => inspectedValues(`${section}.${key}`),
@@ -6722,8 +6727,13 @@ export async function workspaceHarness(
         [...playbackPanelListeners].map((listener) => listener(message)),
       )
     },
-    /** Whether the learner trusts the open folder; set it to `false` for a window in Restricted Mode, and back once they do. */
+    /** Whether the learner trusts the open folder; set it to `false` for a window in Restricted Mode, and call `grantWorkspaceTrust` once they do. */
     workspaceTrust,
+    /** Trusts the open folder as the learner does in the editor, which then tells its extensions. */
+    grantWorkspaceTrust(): void {
+      workspaceTrust.isGranted = true
+      for (const listener of trustListeners) listener()
+    },
     async resolveRestoredObservedMoments(): Promise<void> {
       assert.ok(playbackPanelProvider)
       await playbackPanelProvider.resolveWebviewView(playbackPanel)

@@ -72,7 +72,7 @@ test('a pane restored in a folder that is not trusted yet fills with the first r
     // Act
     await harness.resolveRestoredObservedMoments()
     const beforeTrust = harness.playbackPanelMessages.length
-    harness.workspaceTrust.isGranted = true
+    harness.grantWorkspaceTrust()
     await harness.reader.attach(harness.service)
     await harness.reader.open()
     await waitUntil(
@@ -85,6 +85,41 @@ test('a pane restored in a folder that is not trusted yet fills with the first r
     assert.ok(message)
     assert.equal(message.type, 'study')
     assert.equal(message.loading, false)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Protects from: a learner who reads "Loading study…" in a folder in which nothing loads, before they trust it and afterwards (review of 0.2.197).
+test('a pane in a folder that is not trusted says so, and reads that no study is open as soon as the folder is trusted', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    harness.workspaceTrust.isGranted = false
+
+    // Act
+    await harness.resolveRestoredObservedMoments()
+    const beforeTrust = {
+      messages: harness.playbackPanelMessages.length,
+      status: /<p id="bootstrap-status"[^>]*>([^<]*)</.exec(
+        harness.playbackPanel.webview.html,
+      )?.[1],
+    }
+    harness.grantWorkspaceTrust()
+    await waitUntil(
+      () => harness.playbackPanelMessages.length > 0,
+      'a message to the pane',
+    )
+
+    // Assert
+    assert.deepEqual(beforeTrust, {
+      messages: 0,
+      status: 'Codebook shows your studies here once you trust this folder.',
+    })
+    const message = harness.playbackPanelMessages.at(-1)
+    assert.ok(message)
+    assert.equal(message.type, 'study')
+    assert.equal(message.model.noStudySelected, true)
   } finally {
     await harness.close()
   }

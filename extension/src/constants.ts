@@ -2422,6 +2422,10 @@ export const LLM_WIKI_ROW_ACTIONS = {
   },
 } as const
 
+/** What the pane of the replay controls says in a folder the learner has not trusted yet, where nothing can be read ({@link studyHtml}). */
+export const UNTRUSTED_FOLDER_PANE_TEXT =
+  'Codebook shows your studies here once you trust this folder.'
+
 /** What the LLM Wiki view says when the editor's command list lacks (or cannot list) its Manage Workspace Trust command ({@link MANAGE_WORKSPACE_TRUST_COMMAND}, run by {@link registerLlmWikiCommands}). */
 export const LLM_WIKI_MANAGE_TRUST_FALLBACK_NOTICE =
   'Run "Workspaces: Manage Workspace Trust" from the Command Palette to trust this folder.'

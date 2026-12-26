@@ -140,6 +140,7 @@ import {
   UNRETRYABLE_READER_ERROR_KINDS,
   UNSAVED_STUDY_HANDED_OVER_REASON,
   UNSAVED_UNDERSTANDING_WAITS_MESSAGE,
+  UNTRUSTED_FOLDER_PANE_TEXT,
   OPEN_LEARNING_REPLAY_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
 } from './constants'
@@ -10934,6 +10935,30 @@ export class StudyWorkspace {
       leaseId: this.leaseId,
       libraryDirectory: this.library?.directory,
     }
+  }
+
+  /**
+   * Fills the pane of the replay controls that stood in the window before the learner trusted the folder; the editor asks for a pane only once, so nothing else would. Called when the editor tells of the trust.
+   * @returns Once the pane has its first snapshot, or names why the folder cannot be read.
+   * @example await this.fillPaneOfTrustedFolder() // the pane reads "No study is open"
+   */
+  private async fillPaneOfTrustedFolder(): Promise<void> {
+    const pane = this.moments
+    if (!pane) return
+    try {
+      await this.initialize()
+    } catch (error) {
+      if (this.moments === pane)
+        pane.webview.html = studyHtml(
+          'moments',
+          sanitizeCause(error, this.privateRoots()),
+        )
+      return
+    }
+    // The learner closed the pane meanwhile, or the editor asked for another one.
+    if (this.moments !== pane) return
+    this.lastPublished = undefined
+    this.publish()
   }
 
   /** Loads workspace-isolated progress/baselines once; failed stores remain explicit and untouched. @example await this.initialize() */
@@ -25702,6 +25727,9 @@ export class StudyWorkspace {
       ),
     )
     this.disposables.push(
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        void this.fillPaneOfTrustedFolder()
+      }),
       vscode.window.registerWebviewViewProvider(
         'codebook.observedMoments',
         {
@@ -25713,7 +25741,12 @@ export class StudyWorkspace {
               enableScripts: true,
               localResourceRoots: [],
             }
-            view.webview.html = studyHtml('moments')
+            view.webview.html = studyHtml(
+              'moments',
+              vscode.workspace.isTrusted
+                ? undefined
+                : UNTRUSTED_FOLDER_PANE_TEXT,
+            )
             // Disposed or replaced panel documents cannot send actions into a later replay.
             // The listener returns its handling, which the editor ignores, so a test can tell when a message's handling ended (Cycle 0052 task 8).
             view.webview.onDidReceiveMessage((message) =>
@@ -25747,7 +25780,7 @@ export class StudyWorkspace {
             })
             // A restored Activity Bar view can resolve before any command initializes its workspace snapshot.
             await this.initialize().catch((error: unknown) => {
-              // In a folder not trusted yet nothing can be read. A failure here would leave the editor's error in this pane for good; this way the first replay after the learner trusts the folder fills it.
+              // In a folder not trusted yet nothing can be read. A failure here would leave the editor's error in this pane for good; the pane says so instead, and fills once the learner trusts the folder ({@link fillPaneOfTrustedFolder}).
               if (vscode.workspace.isTrusted) throw error
             })
             if (this.moments === view) {
