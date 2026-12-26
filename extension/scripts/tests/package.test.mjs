@@ -1344,20 +1344,20 @@ const DUMMY_SESSION_IDENTITY = 'ABCDEF0123456789'.repeat(4)
 for (const [label, file, plant, archiveName, planted, refusal] of [
   [
     'a session identity in double braces in a reference',
-    'skills/codebook/references/deepwiki.md',
+    'skills/codebook/references/explainer-recorded.md',
     (text) => `${text}\nResume {{${DUMMY_SESSION_IDENTITY}}} later.\n`,
     'planted-identity-in-braces',
     DUMMY_SESSION_IDENTITY,
-    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/deepwiki.md',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/explainer-recorded.md',
   ],
   [
     'a setup placeholder in a reference',
-    'skills/codebook/references/deepwiki.md',
+    'skills/codebook/references/explainer-recorded.md',
     (text) =>
       `${text}\nPublish with {{DUMMY_PLACEHOLDER_FOR_THE_LEAK_TEST}}.\n`,
     'planted-placeholder',
     'DUMMY_PLACEHOLDER_FOR_THE_LEAK_TEST',
-    'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/deepwiki.md',
+    'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/explainer-recorded.md',
   ],
   [
     'a backticked name after references/ in the entry',
