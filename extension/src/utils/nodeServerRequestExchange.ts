@@ -48,6 +48,8 @@ export class RequestExchange {
   isOvertime = false
   /** Whether the run reports the response although it has not ended. */
   isShownOpen = false
+  /** How many characters of its unfinished answer arrived while nothing else was awaited: they were shown then, so a hold for another answer takes none of them back. */
+  shownChars = 0
   /** Whether the declared request itself was opened; not before the answer of the sign-in the attempt may begin with. */
   isDeclaredOpen: boolean
   private readonly requestLimit: RunningTimeLimit

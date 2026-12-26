@@ -428,6 +428,35 @@ test(
   },
 )
 
+// protects=what a stream had sent, in a run that is stopped while another answer is awaited for a cookie; fails_when=the saved body is only a count of bytes, although the chat read the text before; no_claim=a run that signs in, which keeps what was shown before the wait
+test(
+  'a stream is saved with what it sent when the run stops while another request waits for its answer',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, sealAndRead } = await openStream(t, {
+      additionalRequests: [
+        { method: 'GET', path: '/silent' },
+        { method: 'GET', path: '/language', carries: { cookies: true } },
+      ],
+      stops: [{ at: 'message' }],
+    })
+    await untilView(run, (view) => view.state === 'responded')
+    await run.sendRequest('second')
+    await untilView(run, (view) => view.requests?.[1]?.state === 'written')
+
+    // Act
+    const { history } = await sealAndRead()
+
+    // Assert
+    const saved = history.entries.find((entry) => entry.type === 'response')
+    assert.equal(
+      saved?.type === 'response' && saved.body,
+      'data: welcome\n\n (still open)',
+    )
+  },
+)
+
 // protects=a credential that arrives in two parts: the first part never stands alone, live or in the saved history; fails_when=the shown part of an open body ends inside it, also when the run is stopped there; no_claim=a secret without a known shape or value
 test(
   'an open stream that stops in the middle of a credential shows nothing of it, live and saved',

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { applySetCookies, cookieHeaderOf } from '../utils/applySetCookies'
 import { buildSignInBody } from '../utils/buildSignInBody'
+import { CarriedValues } from '../utils/carriedValues'
 import { cookieMaskValues } from '../utils/cookieMaskValues'
 import { signInProblemOf } from '../utils/signInProblemOf'
 
@@ -328,6 +329,34 @@ test('mask values skip pure-digit values and keep letter-and-digit ones', () => 
   const masked = cookieMaskValues(values)
   // Assert
   assert.deepEqual(masked, ['k3J9xQ2mV8aZ'])
+})
+
+// protects=short cookies that look like words: they are masked in their own run, and Codebook's own words and the declared paths stay readable; fails_when=a value under eight characters is taken, a declared word is masked, or one of them reaches the mask of the whole window; no_claim=what a server stores in a cookie
+test('a carried cookie of letters or digits alone is given for the mask of its run, unless the declaration names it', () => {
+  // Arrange
+  const values = new CarriedValues({
+    request: { method: 'GET', path: '/dashboard' },
+    additionalRequests: [
+      { method: 'GET', path: '/cart', carries: { cookies: true } },
+    ],
+  })
+  // Act
+  const learned = values.takeCookies(
+    1,
+    [
+      'last=dashboard; Path=/',
+      'theme=system; Path=/',
+      'guest=quietriver; Path=/',
+      'cart=90417253; Path=/',
+      'sid=k3J9xQ2mV8aZ; Path=/',
+    ],
+    '/dashboard',
+  )
+  // Assert
+  assert.deepEqual(learned, {
+    secrets: ['k3J9xQ2mV8aZ'],
+    words: ['quietriver', '90417253'],
+  })
 })
 
 // protects=a quoted cookie value is masked with and without its quotes and split unquoted; fails_when=only the quoted form is kept or the signature stays unmasked; no_claim=server quoting rules

@@ -924,7 +924,11 @@ test('a request that waits for an earlier answer, and one after a failed sign-in
   run.change({
     state: 'request-in-flight',
     requests: [],
-    nextRequest: { ...nextRequest, waitsForRequest: 1 },
+    nextRequest: {
+      ...nextRequest,
+      carries: { cookies: true },
+      waitsForRequest: 1,
+    },
   })
   const actionsWhileWaiting = service.state(record).nextActions
   const whileWaiting = await refusalOf(send)
@@ -939,6 +943,11 @@ test('a request that waits for an earlier answer, and one after a failed sign-in
   assert.ok(whileWaiting instanceof StudyError)
   assert.equal(whileWaiting.code, 'RUN_NOT_READY')
   assert.match(whileWaiting.message, /waits for request 1/)
+  // A long poll would never answer before this request: the chat reads how to declare that.
+  assert.match(
+    whileWaiting.message,
+    /If request 1 itself waits for this one \(a long poll\), declare carries\.cookies .* as the number of the request whose answer set the cookie/,
+  )
   assert.ok(afterFailedSignIn instanceof StudyError)
   assert.equal(afterFailedSignIn.code, 'NODE_SERVER_SIGN_IN_FAILED')
   assert.deepEqual(run.calls, ['prepare'])

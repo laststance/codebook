@@ -43,6 +43,7 @@ import {
   type AnswerSource,
   type CarriedHeaders,
   type CarriedKind,
+  type LearnedValues,
 } from './utils/carriedValues'
 import {
   declaredRequestRole,
@@ -331,7 +332,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private holds = 0
   private registeringSignInSecret = false
   // The optional sign-in (a run without `signIn` never touches any of these).
-  /** The learner's typed secret and session cookie forms applied immediately to this run's local sinks (stdout/stderr, events, stop captures) before `SecretWriteGate` settles. */
+  /** The learner's typed secret and the forms of the values the answers gave (word-like cookies included, {@link LearnedValues}), applied immediately to this run's local sinks (stdout/stderr, events, stop captures) before `SecretWriteGate` settles. */
   private readonly localSecrets = new Set<string>()
   /** The subset of {@link OwnedNodeServerRun.localSecrets} already registered on {@link SecretWriteGate}, exposed window-wide through {@link learnerSecrets} only once `secretEpoch` has advanced. */
   private readonly publishedSecrets = new Set<string>()
@@ -530,6 +531,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @param exchange - The request.
    */
   private awaitAnswer(exchange: RequestExchange): void {
+    // Reading the open answers now marks what of them arrived before the hold ({@link settledPartOfAnswer}).
+    for (const other of this.exchanges) other.openResponse()
     this.awaitedAnswers.add(exchange)
     this.maskRevision += 1
   }
@@ -549,6 +552,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (output === 'drop') server?.dropHeldOutput?.()
     else if (this.awaitedAnswers.size === 0) server?.releaseHeldOutput?.()
     this.releaseHistoryOnceKnown()
+  }
+
+  /** Ends each hold on the output when the run ends: the answers they waited for come no more. A second call changes nothing. */
+  private endEveryOutputHold(): void {
+    for (const exchange of [...this.awaitedAnswers])
+      this.endOutputHold(exchange, this.outputWithoutAnswer)
   }
 
   /**
@@ -799,6 +808,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     // A request under way ends with the run, so its window closes here and not only when the debug session terminates.
     if (this.inRequestWindow() || this.keepsWindowOpen())
       this.core.debuggerSession?.setRequestWindow(false)
+    // No awaited answer comes any more: a run that shows its held output shows the open answers whole too, before their connections end.
+    if (this.outputWithoutAnswer === 'release') this.endEveryOutputHold()
     for (const exchange of this.exchanges) {
       // What a stream has sent is read before its connection ends.
       this.settleAtStop(exchange)
@@ -813,8 +824,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
     this.readiness.stop()
     // A stop (or the server's exit, which stops the run) during a hold ends the exchange without the answer it waited for.
-    for (const exchange of [...this.awaitedAnswers])
-      this.endOutputHold(exchange, this.outputWithoutAnswer)
+    this.endEveryOutputHold()
     // Nothing more is learned: what waited is saved with the values known by now.
     this.heldHistory?.release()
   }
@@ -1061,17 +1071,32 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         : {
             onHead: (head: ResponseHead): void => this.onHead(exchange, head),
           }),
-      settledPart: (text) =>
-        settledPartOf(text, {
-          privateRoots: this.core.privateRoots(),
-          ...(this.carried.isUsed ? { knownValues: this.knownValues() } : {}),
-        }),
+      settledPart: (text) => this.settledPartOfAnswer(exchange, text),
       settledRevision: () => this.maskRevision,
       // The body is the server's own text: private roots and the run's known secret values are hidden before it is cut, its spacing and lines stay.
       sanitize: (body) =>
         this.maskText(hidePrivateRoots(body, this.core.privateRoots())),
       ...extra,
     }
+  }
+
+  /**
+   * Gives the part of a request's unfinished answer that may be shown now, the known values masked.
+   *
+   * Why it exists: while another answer is awaited, what arrives may already hold the value that answer is about to name, as in the server's output; what arrived before was shown then and stays. An answer that holds a token shows nothing before it is whole. Called through the sender for an open response, also when the run ends.
+   * @param exchange - The request the answer is for.
+   * @param text - Everything that has arrived, from its beginning.
+   * @returns The masked text that may be shown.
+   */
+  private settledPartOfAnswer(exchange: RequestExchange, text: string): string {
+    if (this.carried.awaitsToken(exchange.number)) return ''
+    if (this.awaitedAnswers.size === 0) exchange.shownChars = text.length
+    return settledPartOf(text.slice(0, exchange.shownChars), {
+      privateRoots: this.core.privateRoots(),
+      ...(this.carried.isUsed
+        ? { knownValues: { ...this.knownValues(), holdback: () => 0 } }
+        : {}),
+    })
   }
 
   /**
@@ -1103,7 +1128,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         ...(this.carried.isUsed
           ? {
               onSetCookie: (cookies) =>
-                this.onAnswerCookies(cookies, declared.path, exchange),
+                this.onAnswerCookies(number, cookies, declared.path, exchange),
             }
           : {}),
         ...(this.carried.isTokenSource(number)
@@ -1284,7 +1309,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         exchange,
         {
           onSetCookie: (cookies) =>
-            this.onAnswerCookies(cookies, signIn.path, exchange),
+            this.onAnswerCookies('sign-in', cookies, signIn.path, exchange),
           ...(signIn.token
             ? { onBody: (body) => this.onAnswerBody('sign-in', body, exchange) }
             : {}),
@@ -1331,19 +1356,21 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /**
    * The headers of an answer arrived: the cookies they set, with every form of their values, join the mask set before the body is read, and only then may the held output be published.
    * The sign-in's own headers end no hold, because the answer of the declared request after it may rotate the session.
+   * @param source - The sign-in, or the number of the request.
    * @param cookies - The raw `Set-Cookie` values.
    * @param path - The path of the request they answer.
    * @param exchange - Its exchange.
    * @returns Settles once the values are registered; `undefined` when there is nothing to wait for.
    */
   private onAnswerCookies(
+    source: AnswerSource,
     cookies: readonly string[],
     path: string,
     exchange: RequestExchange,
   ): Promise<void> | undefined {
     if (!this.exchanges.includes(exchange)) return undefined
     return this.afterRegistering(
-      this.carried.takeCookies(cookies, path),
+      this.carried.takeCookies(source, cookies, path),
       () => {
         if (!this.carried.isTokenSource(exchange.number))
           this.endAnsweredHold(exchange)
@@ -1364,17 +1391,19 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     exchange: RequestExchange,
   ): Promise<void> | undefined {
     if (!this.exchanges.includes(exchange)) return undefined
-    return this.afterRegistering(this.carried.takeToken(source, body), () =>
-      this.endAnsweredHold(exchange),
+    return this.afterRegistering(
+      { secrets: this.carried.takeTokens(source, body), words: [] },
+      () => this.endAnsweredHold(exchange),
     )
   }
 
-  /** Registers values to mask, then goes on: at once when there are none to wait for. */
+  /** Registers values to mask, then goes on: at once when there are none to wait for. Word-like ones stay with this run ({@link LearnedValues}). */
   private afterRegistering(
-    values: readonly string[],
+    { secrets, words }: LearnedValues,
     proceed: () => void,
   ): Promise<void> | undefined {
-    const registered = this.registerSecrets(values)
+    this.addLocalSecrets(words)
+    const registered = this.registerSecrets(secrets)
     if (registered) return registered.then(proceed)
     proceed()
     return undefined

@@ -1,16 +1,40 @@
 import { NODE_SERVER_CARRIED_TOKEN_MIN_CHARS } from '../constants'
 
-/** The token an answer holds, or why it holds none that can be sent, in words that never quote the answer. */
-export type AnsweredToken = { token: string } | { problem: string }
+/** The token an answer holds, or why it holds none that can be sent, in words that never quote the answer. `unsendable` holds, for the mask alone, the texts at the named property that no request can carry. */
+export type AnsweredToken =
+  { token: string } | { problem: string; unsendable?: string[] }
 
 /** Printable ASCII without a blank: what a header can carry as one word. */
 const SENDABLE_TOKEN = /^[\x21-\x7e]+$/
+
+/** One text property of JSON as it is written, also in a body that ends in the middle: its name and its value, both with their escapes. */
+const WRITTEN_TEXT_PROPERTY =
+  /"((?:[^"\\]|\\.){1,128})"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)/g
 
 /** Reads one own property of a parsed JSON value. @example ownPropertyOf({ a: 1 }, 'a') // => 1 */
 function ownPropertyOf(value: unknown, name: string): unknown {
   return typeof value === 'object' && value !== null
     ? Object.getOwnPropertyDescriptor(value, name)?.value
     : undefined
+}
+
+/**
+ * Finds the texts a body that is no whole JSON writes under the last name of a property.
+ *
+ * Why it exists: an answer longer than Codebook reads, or one of several JSON lines, still begins with the token the chat named, and its beginning is shown. Called by {@link tokenOfAnswer}.
+ * @param body - The body's text.
+ * @param field - The declared property.
+ * @returns The texts long enough to be masked, as they are written.
+ * @example writtenTextsOf('{"token":"abcdefgh12","items":[', 'data.token') // => ['abcdefgh12']
+ */
+function writtenTextsOf(body: string, field: string): string[] {
+  const name = field.split('.').at(-1)
+  return [...body.matchAll(WRITTEN_TEXT_PROPERTY)].flatMap(
+    ([, written, text = '']) =>
+      written === name && text.length >= NODE_SERVER_CARRIED_TOKEN_MIN_CHARS
+        ? [text]
+        : [],
+  )
 }
 
 /**
@@ -24,11 +48,15 @@ function ownPropertyOf(value: unknown, name: string): unknown {
  * @example tokenOfAnswer(Buffer.from('{"error":"no"}'), 'token') // => { problem: 'its JSON has no property token' }
  */
 export function tokenOfAnswer(body: Buffer, field: string): AnsweredToken {
+  const text = body.toString('utf8')
   let answer: unknown
   try {
-    answer = JSON.parse(body.toString('utf8'))
+    answer = JSON.parse(text)
   } catch {
-    return { problem: 'its body is not JSON' }
+    return {
+      problem: 'its body is not JSON',
+      unsendable: writtenTextsOf(text, field),
+    }
   }
   const value = field.split('.').reduce(ownPropertyOf, answer)
   if (value === undefined || value === null)
@@ -40,5 +68,8 @@ export function tokenOfAnswer(body: Buffer, field: string): AnsweredToken {
     }
   return SENDABLE_TOKEN.test(value)
     ? { token: value }
-    : { problem: `its ${field} holds characters no header can carry` }
+    : {
+        problem: `its ${field} holds characters no header can carry`,
+        unsendable: [value],
+      }
 }

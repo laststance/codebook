@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  NODE_SERVER_CARRIED_TOKEN_MIN_CHARS,
   NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS,
   NODE_SERVER_REQUEST_LIMIT,
   NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS,
@@ -60,14 +61,25 @@ export const answerTokenShape = {
  * What a later request takes from the answers before it: their cookies, or a token one of them answered.
  * Parsed as `carries` of {@link nodeServerRequestSchema}; {@link nodeServerConfigSchema} checks that the request it names comes before.
  * @example carriesSchema.parse({ token: { request: 1, field: 'token' } }) // => same object
+ * @example carriesSchema.parse({ cookies: 1 }) // => same object
  */
 export const carriesSchema = z
   .strictObject({
     cookies: z
-      .literal(true, 'expected true, or no cookies.')
+      .union(
+        [
+          z.literal(true),
+          z
+            .number()
+            .int()
+            .min(1)
+            .max(NODE_SERVER_REQUEST_LIMIT - 1),
+        ],
+        'expected true, the number of an earlier request, or no cookies.',
+      )
       .optional()
       .describe(
-        'true: the request carries the cookies the earlier answers of the run set, as the same browser would.',
+        "true: the request carries the cookies the earlier answers of the run set, as the same browser would, and waits for each earlier answer that may still set one. The number of an earlier request: the same cookies, but it waits for that request's answer alone, for a later one that itself waits for this request (a long poll).",
       ),
     token: z
       .strictObject({
@@ -89,7 +101,7 @@ export const carriesSchema = z
     'expected cookies, token or both; leave carries out when neither is needed.',
   )
   .describe(
-    `Optional (API ${SERVER_REQUESTS_API}), only on additionalRequests: a cookie or a token this request needs from an earlier answer. Codebook takes the value from that answer, keeps it in memory, masks it and never saves it. Without carries the request goes out as another client's would.`,
+    `Optional (API ${SERVER_REQUESTS_API}), only on additionalRequests: a cookie or a token this request needs from an earlier answer. Codebook takes the value from that answer, keeps it in memory and masks it from ${NODE_SERVER_CARRIED_TOKEN_MIN_CHARS} characters on in what the run shows and saves; a shorter cookie value stays readable, a shorter token is not sent. Without carries the request goes out as another client's would, and the cookies of its answer stay that client's.`,
   )
 
 /** What one declared request takes from the answers before it. */

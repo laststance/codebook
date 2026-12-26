@@ -22,10 +22,15 @@ function isHeldByLearner(view: RequestableView | undefined): boolean {
 function notReadyText(view: RequestableView | undefined): string {
   if (view?.state === 'paused')
     return 'The server stands at a declared stop and cannot take the next request. Explain the stop, continue it, then send the request with the same key.'
-  const { waitsForRequest } = view?.nextRequest ?? {}
-  return waitsForRequest === undefined
-    ? 'The server run is not ready for its request. Read the run resource until its state is ready.'
-    : `The next request waits for request ${waitsForRequest}: its first byte has not left, or its answer holds what the next one carries. Read the run resource until its nextActions list http-request, then send it with the same key.`
+  const { waitsForRequest, carries } = view?.nextRequest ?? {}
+  if (waitsForRequest === undefined)
+    return 'The server run is not ready for its request. Read the run resource until its state is ready.'
+  // A request that waits for all cookies would wait for a long poll that itself waits for it.
+  const longPoll =
+    carries?.cookies === true
+      ? ` If request ${waitsForRequest} itself waits for this one (a long poll), declare carries.cookies in a new run as the number of the request whose answer set the cookie.`
+      : ''
+  return `The next request waits for request ${waitsForRequest}: its first byte has not left, or its answer holds what the next one carries. Read the run resource until its nextActions list http-request, then send it with the same key.${longPoll}`
 }
 
 /**

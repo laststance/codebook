@@ -1,7 +1,7 @@
 // Test-only HTTP server for the node-server runs whose later requests need a cookie or a token of an earlier answer (Cycle 0205); it never ships (package.test.mjs checks the VSIX).
 // It makes each value anew and writes it to issued.json in its folder, so a test can look for it where it must not stand.
 // The tests copy its compiled file into a new folder, so it imports only Node.js built-ins.
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import {
   createServer,
@@ -58,6 +58,22 @@ function openCart(response: ServerResponse, redirects = false): void {
     return
   }
   answer(response, 201, { items: 1 }, { 'Set-Cookie': setCookie })
+}
+
+/** Opens a cart whose cookies are short enough to be words: eight digits and ten letters. */
+function openCartWithShortCookies(response: ServerResponse): void {
+  const cart = String(randomInt(10_000_000, 99_999_999))
+  const guest = Array.from({ length: 10 }, () =>
+    String.fromCharCode(97 + randomInt(26)),
+  ).join('')
+  issued.push(cart, guest)
+  writeFileSync('issued.json', JSON.stringify(issued))
+  response.setHeader('Set-Cookie', [
+    `cart=${cart}; Path=/`,
+    `guest=${guest}; Path=/`,
+    'last=who; Path=/',
+  ])
+  answer(response, 201, { cart, guest })
 }
 
 /** Creates an account; its token exists from here on, and only a later sign-in answers it. */
@@ -118,6 +134,13 @@ createServer((request, response) => {
   if (url === '/cart') openCart(response)
   else if (url === '/cart/form') openCart(response, true)
   else if (url === '/cart/late') setTimeout(() => openCart(response), 400)
+  else if (url === '/cart/short') openCartWithShortCookies(response)
+  else if (url === '/tokens')
+    answer(response, 200, {
+      accessToken: issue('access'),
+      csrfToken: issue('csrf'),
+      refreshToken: issue('refresh'),
+    })
   else if (url === '/register') register(response)
   else if (url === '/account')
     answer(response, 200, { data: { accessToken: accountToken } })

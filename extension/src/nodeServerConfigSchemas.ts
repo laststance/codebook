@@ -129,7 +129,7 @@ const signInSchema = z
       .strictObject(answerTokenShape)
       .optional()
       .describe(
-        `Optional (API ${SERVER_REQUESTS_API}): only when the sign-in answers a token in its JSON body instead of a session cookie. Codebook sends it with every declared request, masks it and never saves it.`,
+        `Optional (API ${SERVER_REQUESTS_API}): only when the sign-in answers a token in its JSON body instead of a session cookie. Codebook sends it with every declared request, masks it and never saves it. No declared header may have the same name.`,
       ),
   })
   .superRefine((signIn, context) => {
@@ -168,30 +168,75 @@ const signInSchema = z
     }
   })
 
+/** The requests of a declaration, as its rules read them. */
+type DeclaredRequests<Request> = {
+  request: Request
+  additionalRequests?: readonly Request[]
+}
+
+/** Lists the declared requests in the order they are sent, each with its place in the declaration. Called by the rules that hold for every one. @example placedRequestsOf({ request })[0]?.path // => ['request'] */
+function placedRequestsOf<Request>({
+  request,
+  additionalRequests = [],
+}: DeclaredRequests<Request>): {
+  path: (string | number)[]
+  request: Request
+}[] {
+  return [
+    { path: ['request'], request },
+    ...additionalRequests.map((additional, index) => ({
+      path: ['additionalRequests', index],
+      request: additional,
+    })),
+  ]
+}
+
 /**
  * Refuses a declared request that is itself the sign-in (its path, without the query, equals `signIn.path`): it would sign in a second time.
  * Called by the superRefine of {@link nodeServerConfigSchema}.
  * @param configuration - The parsed declaration, before defaults.
  * @param context - Zod's refinement context.
- * @example addSignInRequestIssue({ request: { method: 'POST', path: '/login' }, signIn: { path: '/login', … } }, context) // adds an issue at request.path
+ * @example addSignInRequestIssues({ request: { method: 'POST', path: '/login' }, signIn: { path: '/login', … } }, context) // adds an issue at request.path
  */
-function addSignInRequestIssue(
-  configuration: {
-    request: { path: string }
+function addSignInRequestIssues(
+  configuration: DeclaredRequests<{ path: string }> & {
     signIn?: { path: string }
   },
   context: z.RefinementCtx,
 ): void {
   if (!configuration.signIn) return
-  const requestPath = configuration.request.path.split('?')[0]
   const signInPath = configuration.signIn.path.split('?')[0]
-  if (requestPath === signInPath)
-    context.addIssue({
-      code: 'custom',
-      path: ['request', 'path'],
-      message:
-        'expected a request other than the signIn route: Codebook sends the sign-in first, then this request.',
-    })
+  for (const { path, request } of placedRequestsOf(configuration))
+    if (request.path.split('?')[0] === signInPath)
+      context.addIssue({
+        code: 'custom',
+        path: [...path, 'path'],
+        message:
+          'expected a request other than the signIn route: Codebook sends the sign-in first, then this request.',
+      })
+}
+
+/**
+ * Refuses a declared header that carries the sign-in's token: the declared text would go out in its place, and the replay would say that the token went along.
+ * Called by the superRefine of {@link nodeServerConfigSchema}.
+ * @param configuration - The parsed declaration.
+ * @param context - The refinement context that receives the issues at `request.headers.<name>` and `additionalRequests[n].headers.<name>`.
+ * @example addSignInHeaderIssues({ request: { headers: { 'x-key': 'a' } }, signIn: { token: { field: 'token', header: 'x-key' } } }, context) // adds an issue at ['request', 'headers', 'x-key']
+ */
+function addSignInHeaderIssues(
+  configuration: CarryingDeclaration,
+  context: z.RefinementCtx,
+): void {
+  const signInHeader = signInTokenHeaderOf(configuration)
+  if (signInHeader === undefined) return
+  for (const { path, request } of placedRequestsOf(configuration))
+    for (const name of Object.keys(request.headers ?? {}))
+      if (name.toLowerCase() === signInHeader)
+        context.addIssue({
+          code: 'custom',
+          path: [...path, 'headers', name],
+          message: `expected another header than ${signInHeader}, which carries the token of the sign-in.`,
+        })
 }
 
 /** Which request of the run a stop belongs to, on the stop itself; only beside `additionalRequests`. */
@@ -244,18 +289,25 @@ type CarryingDeclaration = {
   signIn?: { token?: { header?: string | undefined } | undefined }
 }
 
+/** The header the token of the declared sign-in goes in; `undefined` for a declaration without one. */
+function signInTokenHeaderOf({
+  signIn,
+}: Pick<CarryingDeclaration, 'signIn'>): string | undefined {
+  return signIn?.token && tokenHeaderOf(signIn.token).header
+}
+
 /**
- * Adds an issue for each carried value that no earlier answer can give: `carries` on the first request, or a token of the request itself or a later one; and for a token that goes in the same header as the sign-in's.
+ * Adds an issue for each carried value that no earlier answer can give: `carries` on the first request, or cookies or a token of the request itself or a later one; and for a token that goes in the same header as the sign-in's.
  * Called by the refinement of {@link nodeServerConfigSchema}.
  * @param configuration - The parsed declaration.
- * @param context - The refinement context that receives the issues at `request.carries` and `additionalRequests[n].carries.token`.
+ * @param context - The refinement context that receives the issues at `request.carries` and `additionalRequests[n].carries`.
  * @example addCarriesIssues({ request: { method: 'GET', path: '/', carries: { cookies: true } } }, context) // adds an issue at ['request', 'carries']
  */
 function addCarriesIssues(
   configuration: CarryingDeclaration,
   context: z.RefinementCtx,
 ): void {
-  const { request, additionalRequests, signIn } = configuration
+  const { request, additionalRequests } = configuration
   if (request.carries !== undefined)
     context.addIssue({
       code: 'custom',
@@ -263,10 +315,29 @@ function addCarriesIssues(
       message:
         'expected no carries on the first request: no answer comes before it. For a session declare signIn, whose cookie or token goes with every request.',
     })
-  const signInHeader = signIn?.token && tokenHeaderOf(signIn.token).header
-  for (const [index, { carries }] of (additionalRequests ?? []).entries())
+  const signInHeader = signInTokenHeaderOf(configuration)
+  for (const [index, { carries }] of (additionalRequests ?? []).entries()) {
+    if (typeof carries?.cookies === 'number')
+      addEarlierRequestIssue(carries.cookies, index, ['cookies'], context)
     if (carries?.token)
       addTokenIssues(carries.token, index, signInHeader, context)
+  }
+}
+
+/** Adds an issue for a carried value of a request that does not come before its own. @example addEarlierRequestIssue(2, 0, ['cookies'], context) // adds an issue at ['additionalRequests', 0, 'carries', 'cookies'] */
+function addEarlierRequestIssue(
+  carriedFrom: number,
+  index: number,
+  place: readonly string[],
+  context: z.RefinementCtx,
+): void {
+  // The first of them is request 2, so request 1 to its own index + 1 come before it.
+  if (carriedFrom > index + 1)
+    context.addIssue({
+      code: 'custom',
+      path: ['additionalRequests', index, 'carries', ...place],
+      message: `expected an earlier request, from 1 to ${index + 1}.`,
+    })
 }
 
 /**
@@ -284,18 +355,11 @@ function addTokenIssues(
   signInHeader: string | undefined,
   context: z.RefinementCtx,
 ): void {
-  const path = ['additionalRequests', index, 'carries', 'token']
-  // The first of them is request 2, so request 1 to its own index + 1 come before it.
-  if (carried.request > index + 1)
-    context.addIssue({
-      code: 'custom',
-      path: [...path, 'request'],
-      message: `expected an earlier request, from 1 to ${index + 1}.`,
-    })
+  addEarlierRequestIssue(carried.request, index, ['token', 'request'], context)
   if (tokenHeaderOf(carried).header === signInHeader)
     context.addIssue({
       code: 'custom',
-      path: [...path, 'header'],
+      path: ['additionalRequests', index, 'carries', 'token', 'header'],
       message: `expected another header than ${signInHeader}, which carries the token of the sign-in.`,
     })
 }
@@ -394,7 +458,8 @@ export const nodeServerConfigSchema = z
   })
   .superRefine((configuration, context) => {
     addNodeRunConfigurationIssues(configuration, context)
-    addSignInRequestIssue(configuration, context)
+    addSignInRequestIssues(configuration, context)
+    addSignInHeaderIssues(configuration, context)
     addEnvironmentIssues(
       configuration.env,
       serverEnvProblem(configuration.port),

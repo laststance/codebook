@@ -316,6 +316,8 @@ test('a carried value no earlier answer can give, or that is written out, is ref
       signIn: { ...SIGN_IN, token: { field: 'token' } },
       additionalRequests: [{ method: 'GET', path: '/', carries: { token } }],
     }),
+    cookiesOfTheFirst: answerToCarries({ cookies: 1 }),
+    cookiesOfItself: answerToCarries({ cookies: 2 }),
   }
   // Assert
   assert.match(
@@ -336,4 +338,46 @@ test('a carried value no earlier answer can give, or that is written out, is ref
   assert.match(answers.cookie, /for cookies use carries\.cookies/)
   assert.match(answers.twice, /expected x-tenant once/)
   assert.match(answers.signInToo, /expected another header than authorization/)
+  assert.equal(answers.cookiesOfTheFirst, 'accepted')
+  assert.match(
+    answers.cookiesOfItself,
+    /carries\.cookies: expected an earlier request, from 1 to 1/,
+  )
+})
+
+// protects=the sign-in of a list: it goes out once, and its token in its own header; fails_when=a later request may be the sign-in route, or a declared header takes the place of the token while the replay says that the token went along; no_claim=what the server reads
+test('no request of a list may repeat the sign-in or declare the header of its token', () => {
+  // Arrange
+  const signIn = { ...SIGN_IN, token: { field: 'token', header: 'X-Key' } }
+  const plain = { method: 'GET', path: '/' }
+  const keyed = { ...plain, headers: { 'x-key': 'plain' } }
+  // Act
+  const answers = {
+    repeated: answerTo({
+      signIn: SIGN_IN,
+      request: plain,
+      additionalRequests: [plain, { method: 'POST', path: '/login?again=1' }],
+    }),
+    keyedFirst: answerTo({ signIn, request: keyed }),
+    keyedLater: answerTo({
+      signIn,
+      request: plain,
+      additionalRequests: [keyed],
+    }),
+    otherHeader: answerTo({
+      signIn,
+      request: { ...plain, headers: { 'x-tenant': 'a' } },
+    }),
+  }
+  // Assert
+  assert.match(
+    answers.repeated,
+    /additionalRequests\S*1\S*path: expected a request other than the signIn route/,
+  )
+  for (const answer of [answers.keyedFirst, answers.keyedLater])
+    assert.match(
+      answer,
+      /headers\.x-key: expected another header than x-key, which carries the token of the sign-in/,
+    )
+  assert.equal(answers.otherHeader, 'accepted')
 })

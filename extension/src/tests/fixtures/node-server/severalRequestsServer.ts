@@ -91,6 +91,8 @@ createServer((request, response) => {
     answerStream(response, url === '/stream/split')
   else if (url === '/message') answerMessage(request, response)
   else if (url === '/late') answerLate(response)
+  // A long poll nobody ends.
+  else if (url === '/silent') return
   // Killed from outside: an exit of its own, and process.kill of its own id, wait for the attached debugger to let go.
   else if (url === '/die') execFileSync('kill', ['-KILL', String(process.pid)])
   else response.end(JSON.stringify({ received, limit }))

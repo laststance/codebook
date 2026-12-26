@@ -495,6 +495,100 @@ test(
   },
 )
 
+// protects=an answer that holds several tokens: each one a request names is hidden from the answer on, also one whose request is never sent; fails_when=only the first named one is masked, so the others stand in the answer, an event or the saved replay; no_claim=which header each goes in (nodeServerSeveralRequestsRun.test.ts)
+test(
+  'every token of one answer that a request names is masked, also when that request is never sent',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, events, issued, sealAndRead, savedDirectory } =
+      await carriedRun(t, {
+        request: { method: 'GET', path: '/tokens' },
+        additionalRequests: [
+          {
+            ...WHO,
+            carries: {
+              token: { request: 1, field: 'csrfToken', header: 'x-csrf-token' },
+            },
+          },
+          { ...WHO, carries: { token: { request: 1, field: 'accessToken' } } },
+          {
+            ...WHO,
+            carries: { token: { request: 1, field: 'refreshToken' } },
+          },
+        ],
+        stops: [{ at: 'who' }],
+      })
+
+    // Act
+    await run.sendRequest('first')
+    const answered = await throughStops(run)
+    await run.sendRequest('second')
+    await throughStops(run)
+    await run.sendRequest('third')
+    const third = await throughStops(run)
+    await sealAndRead()
+    const saved = await savedBytesOf(savedDirectory)
+
+    // Assert
+    assert.equal(
+      answered.response?.body,
+      '{"accessToken":"[masked]","csrfToken":"[masked]","refreshToken":"[masked]"}',
+    )
+    assert.deepEqual(bodyOf(third).brought, ['', 'Bearer [masked]', ''])
+    const values = await issued()
+    assert.equal(values.length, 3)
+    assert.deepEqual(
+      values.filter(
+        (value) =>
+          saved.includes(value) || JSON.stringify(events).includes(value),
+      ),
+      [],
+    )
+  },
+)
+
+// protects=a cart or a guest that is named by eight digits or ten letters: the value a request carries is hidden in all the run shows and saves; fails_when=it stands in an answer, an event or the saved replay, or it hides Codebook's own words in another run; no_claim=a value under eight characters, and one that stands in the declaration itself
+test(
+  'a short carried cookie of digits or letters alone is masked in what the run shows and saves',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, events, registered, issued, sealAndRead, savedDirectory } =
+      await carriedRun(t, {
+        request: { method: 'POST', path: '/cart/short' },
+        additionalRequests: [{ ...WHO, carries: { cookies: true } }],
+        stops: [{ at: 'who' }],
+      })
+
+    // Act
+    await run.sendRequest('first')
+    const made = await throughStops(run)
+    await run.sendRequest('second')
+    const second = await throughStops(run)
+    await sealAndRead()
+    const saved = await savedBytesOf(savedDirectory)
+
+    // Assert
+    assert.equal(made.response?.body, '{"cart":"[masked]","guest":"[masked]"}')
+    assert.equal(
+      bodyOf(second).brought[0],
+      'cart=[masked]; guest=[masked]; last=who',
+    )
+    const values = await issued()
+    assert.equal(values.length, 2)
+    assert.deepEqual(
+      values.filter(
+        (value) =>
+          saved.includes(value) || JSON.stringify(events).includes(value),
+      ),
+      [],
+    )
+    // The mask of the whole window holds none of them: it would hide words elsewhere.
+    assert.deepEqual(registered, [])
+  },
+)
+
 // protects=a form that sends the browser on to the cart it just made: the address holds the cookie's own value; fails_when=the run, an event or the saved replay shows it; no_claim=a redirect to another origin, whose address is never shown
 test(
   'a redirect to an address that holds a carried cookie shows and saves it masked',

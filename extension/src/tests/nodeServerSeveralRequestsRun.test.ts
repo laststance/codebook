@@ -591,6 +591,216 @@ test('a request that carries cookies goes out while a later-sent long poll still
   assert.equal(harness.sender.exchanges[2]?.cookie, `cart=${CART}`)
 })
 
+// protects=a sign-in among the declared requests: a request that carries the session waits for the login that sets it, and the chat reads for which one; fails_when=it goes out as soon as any earlier answer is there, and the chat explains a client that was never signed in; no_claim=a login that sets no cookie
+test('a request that carries cookies waits for the login that is still under way', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [
+      { method: 'POST', path: '/login' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  await sendRequest(harness, 'home')
+  harness.sender.exchanges[0]?.onSetCookie?.([])
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  await sendRequest(harness, 'login')
+  // Act
+  const whileSigningIn = harness.run.view().nextRequest
+  const early = await harness.run
+    .sendRequest('me')
+    .catch((error: StudyError) => error.code)
+  harness.sender.exchanges[1]?.onSetCookie?.([`sid=${CART}; Path=/`])
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  const onceSignedIn = harness.run.view().nextRequest
+  await sendRequest(harness, 'me')
+  // Assert
+  assert.equal(whileSigningIn?.waitsForRequest, 2)
+  assert.equal(early, 'RUN_NOT_READY')
+  assert.equal(onceSignedIn?.waitsForRequest, undefined)
+  assert.equal(harness.sender.exchanges[2]?.cookie, `sid=${CART}`)
+})
+
+// protects=a long poll behind a session: the poll and the message that ends it both carry the cookie, and the message names the login as the answer it needs; fails_when=the message waits for the poll, which waits for the message; no_claim=a message that carries every cookie, which waits
+test('a request that names the login goes out beside a long poll that carries the session too', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/poll', carries: { cookies: true } },
+      { method: 'POST', path: '/message', carries: { cookies: 1 } },
+    ],
+  })
+  await sendRequest(harness, 'login')
+  const besideTheLogin = harness.run.view().nextRequest
+  harness.sender.exchanges[0]?.onSetCookie?.([`sid=${CART}; Path=/`])
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  await sendRequest(harness, 'poll')
+  // Act
+  const besideThePoll = harness.run.view().nextRequest
+  await sendRequest(harness, 'message')
+  // Assert
+  assert.equal(besideTheLogin?.waitsForRequest, 1)
+  assert.equal(besideThePoll?.waitsForRequest, undefined)
+  assert.equal(harness.sender.exchanges[2]?.cookie, `sid=${CART}`)
+})
+
+// protects=the session of the run when a request in between goes out as another client: a server gives that one a guest session of its own; fails_when=the later requests carry the guest's session, and the chat explains a sign-in that was lost; no_claim=a server that ends the first session itself
+test('the session another client is given does not take the place of the one the login set', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    request: { method: 'POST', path: '/login' },
+    additionalRequests: [
+      { method: 'GET', path: '/me' },
+      { method: 'GET', path: '/me', carries: { cookies: true } },
+    ],
+  })
+  await sendRequest(harness, 'login')
+  harness.sender.exchanges[0]?.onSetCookie?.(['sid=loginSession77; Path=/'])
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  await sendRequest(harness, 'guest')
+  harness.sender.exchanges[1]?.onSetCookie?.(['sid=guestSession88; Path=/'])
+  harness.sender.response.resolve({
+    ...RESPONSE_200,
+    body: harness.sender.exchanges[1]?.sanitize?.('sid=guestSession88') ?? '',
+  })
+  await until(harness, (view) => view.requests?.[1]?.state === 'ended')
+  const guestAnswer = harness.run.view().response?.body
+  // Act
+  await sendRequest(harness, 'me')
+  // Assert
+  assert.deepEqual(
+    harness.sender.exchanges.map(({ cookie }) => cookie),
+    [undefined, undefined, 'sid=loginSession77'],
+  )
+  assert.equal(guestAnswer, 'sid=[masked]')
+})
+
+// protects=an answer that holds two tokens, such as an access and a CSRF token: each request sends the one it names; fails_when=both send the property the first request named, so one goes out in the wrong header; no_claim=tokens of two answers
+test('two requests that name different properties of one answer each send their own token', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [
+      {
+        method: 'POST',
+        path: '/order',
+        carries: {
+          token: { request: 1, field: 'csrfToken', header: 'x-csrf-token' },
+        },
+      },
+      {
+        method: 'GET',
+        path: '/me',
+        carries: { token: { request: 1, field: 'data.accessToken' } },
+      },
+    ],
+  })
+  await sendRequest(harness, 'login')
+  harness.sender.exchanges[0]?.onBody?.(
+    Buffer.from(
+      '{"csrfToken":"csrf-value-11","data":{"accessToken":"access-value-22"}}',
+    ),
+  )
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.state === 'responded')
+  // Act
+  await sendRequest(harness, 'order')
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.requests?.[1]?.state === 'ended')
+  await sendRequest(harness, 'me')
+  // Assert
+  assert.deepEqual(
+    harness.sender.exchanges.map(({ tokenHeaders }) => tokenHeaders),
+    [
+      undefined,
+      { 'x-csrf-token': 'csrf-value-11' },
+      { authorization: 'Bearer access-value-22' },
+    ],
+  )
+})
+
+// protects=what a stream said before the next request went out, which the chat has read already; fails_when=it vanishes while another answer is awaited, or text that arrives meanwhile is shown before that answer said which value to mask; no_claim=the body the saved replay holds (nodeServerSeveralRequests.test.ts)
+test('an open stream keeps what it showed while another answer is awaited, and holds back what arrives then', async () => {
+  // Arrange
+  const harness = await readyHarness({
+    additionalRequests: [
+      { method: 'POST', path: '/cart' },
+      { method: 'GET', path: '/cart', carries: { cookies: true } },
+    ],
+  })
+  await sendRequest(harness, 'stream')
+  const stream = harness.sender.exchanges[0]
+  assert.ok(stream?.settledPart)
+  stream.onSetCookie?.([])
+  openResponse(harness, 0)
+  const before = stream.settledPart('data: 1\n\n')
+  await sendRequest(harness, 'cart')
+  // Act
+  const meanwhile = stream.settledPart(`data: 1\n\ndata: cart ${CART}\n\n`)
+  harness.sender.exchanges[1]?.onSetCookie?.([`cart=${CART}; Path=/`])
+  const afterwards = stream.settledPart(`data: 1\n\ndata: cart ${CART}\n\n`)
+  // Assert
+  assert.equal(before, 'data: 1\n\n')
+  assert.equal(meanwhile, 'data: 1\n\n')
+  assert.equal(afterwards, 'data: 1\n\ndata: cart [masked]\n\n')
+})
+
+// protects=the order and the times of a saved run whose history waited for an answer: an answer that came while a stop was being read stands behind that stop and before the next one; fails_when=a later stop is saved before the answer, or the answer takes the later stop's time; no_claim=how long the debugger reads a stop
+test('an answer that arrived while a stop was read is saved between that stop and the next one, at its own time', async () => {
+  // Arrange
+  const written: [string, number][] = []
+  const history = new Proxy({} as NodeServerHistorySink, {
+    get:
+      (_target, name) =>
+      (elapsedMs: number): void => {
+        written.push([String(name), elapsedMs])
+      },
+  })
+  const harness = await readyHarness({
+    additionalRequests: [...SECOND_REQUEST, ...CARRIES_COOKIES],
+    history,
+  })
+  let elapsedMs = 10
+  harness.server.elapsedMs = () => elapsedMs
+  await sendRequest(harness, 'first')
+  const read = defer<void>()
+  harness.debug.captureGate = read.promise
+  hitWith(harness, NO_CONTEXT)
+  elapsedMs = 60
+  harness.sender.exchanges[0]?.onHead?.({ status: 200 })
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.requests?.[0]?.state === 'ended')
+  read.resolve()
+  const paused = await until(harness, (view) => view.state === 'paused')
+  await harness.run.continue(paused.pause!)
+  // The server ran on for seconds: everything the first stop started has settled.
+  await new Promise((resolve) => setImmediate(resolve))
+  elapsedMs = 5_000
+  hitWith(harness, {
+    kind: 'read',
+    context: 'run-1/declared',
+    seen: ['run-1/declared'],
+  })
+  await until(harness, (view) => view.pause?.generation === 2)
+  // Act
+  await harness.run.stop()
+  // Assert
+  assert.deepEqual(
+    written.filter(([name]) => name !== 'output'),
+    [
+      ['openRequest', 10],
+      ['markRequestSent', 10],
+      ['stop', 60],
+      ['startResponse', 60],
+      ['response', 60],
+      ['stop', 5_000],
+    ],
+  )
+})
+
 // protects=a second request never overtakes the sign-in: it waits until the first declared one left; fails_when=it goes out while the sign-in is under way, or the first request reads as sent then; no_claim=the password box
 test('no further request goes out while the sign-in is under way', async () => {
   // Arrange
@@ -653,6 +863,8 @@ test('a cookie without a path of its own goes only below the path of the request
   await until(harness, (view) => view.state === 'responded')
   // Act
   await sendRequest(harness, 'second')
+  harness.sender.response.resolve(RESPONSE_200)
+  await until(harness, (view) => view.requests?.[1]?.state === 'ended')
   await sendRequest(harness, 'third')
   // Assert
   assert.deepEqual(
