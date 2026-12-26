@@ -16736,15 +16736,16 @@ export class StudyWorkspace {
    * @param signal - Optional cancellation signal for reservation waits.
    * @param isBesideTabs - Whether the run asks for the place of last resort, a tab beside the ones that are there.
    * @returns An {@link OutputTerminalPlacement} describing the target column, post-open lock/focus handoff, and empty-group release.
-   * @throws When the work window is unfocused or left-group creation fails.
+   * @throws When the place needs the focus the work window does not have ({@link reachesOutputColumnWithoutFocus}), or left-group creation fails.
    * @example const placement = await workspace.prepareOutputTerminalPlace(signal)
    */
   private async prepareOutputTerminalPlace(
     signal?: AbortSignal,
     isBesideTabs = false,
   ): Promise<OutputTerminalPlacement> {
-    // An unfocused window is refused at once, also while another arrangement holds the queue.
-    if (!isBesideTabs) this.assertFocusedForOutputTerminal()
+    // A window whose focus the place needs is refused at once, also while another arrangement holds the queue, and before the earlier run's output goes.
+    if (!isBesideTabs && !vscode.window.state.focused)
+      await this.assertOutputColumnInReach()
     await this.keptOutputs.closeAll()
     if (isBesideTabs) return this.outputPlaceBesideTabs()
     // The earlier window's empty columns go before the new one comes: beside them it would be the third or the fourth.
@@ -16796,12 +16797,78 @@ export class StudyWorkspace {
     }
   }
 
-  /** Refuses a reservation of {@link prepareOutputTerminalPlace} while another window has the focus. @throws The sentence that names the window to focus. @example this.assertFocusedForOutputTerminal() */
-  private assertFocusedForOutputTerminal(): void {
-    if (!vscode.window.state.focused)
+  /**
+   * Refuses a reservation of {@link prepareOutputTerminalPlace} that needs the window's focus, asked only while another window or app has it; the run then asks again once the focus is back.
+   * @returns Once the place can be prepared now.
+   * @throws The sentence that names the window to focus.
+   * @example if (!vscode.window.state.focused) await this.assertOutputColumnInReach()
+   */
+  private async assertOutputColumnInReach(): Promise<void> {
+    if (!(await this.reachesOutputColumnWithoutFocus()))
       throw new Error(
         'Focus this Codebook window before preparing its output terminal group.',
       )
+  }
+
+  /**
+   * Says whether a run's output gets its left column while another window or app has the focus; asked by {@link assertOutputColumnInReach}.
+   * Why: a learner asks the chat and turns to the browser, and the run starts in a window without the focus. Only a focus command needs that focus. `newGroupLeft` and `lockEditorGroup` act on the group the editor names as active, and move the keyboard only where the editor area had it, never from the chat (VS Code 1.151.1, Devin Desktop 3.18.13 and Antigravity 2.10.0, `AbstractCreateEditorGroupAction`).
+   * @returns
+   * - `true` when the first group is the active one of the only editor part, so no focus command runs.
+   * - `false` in Cursor, whose chat part may be the active one unlisted; beside an open Study or an earlier window's leftover, whose arrangement moves the focus; while the learner is known to work in the file in front; and while a chat or another extension's page is in front of the group, which would lose the keyboard.
+   * @example await this.reachesOutputColumnWithoutFocus() // => true in VS Code with one group, after the learner typed in the side bar's chat and went to the browser
+   */
+  private async reachesOutputColumnWithoutFocus(): Promise<boolean> {
+    if (
+      this.isCursorHost() ||
+      this.opened ||
+      this.app ||
+      this.leftoversOfEarlierWindow().length > 0 ||
+      !this.isFirstGroupActiveWithoutKeptOutput() ||
+      this.isKeyboardPlaceInFrontTab()
+    )
+      return false
+    // A floating window of files is another editor part, which the commands could act in.
+    return this.isOnlyEditorPart(
+      editorLayoutGroupCount(await this.readEditorLayout()) ?? 0,
+    )
+  }
+
+  /**
+   * Says whether the tab in front of the active group has the keyboard, as far as the editor tells: a new group would take it, and nothing gives it back in a window without the focus. Asked by {@link reachesOutputColumnWithoutFocus}.
+   * @returns `true` for the file the learner is known to work in, for a chat in an editor tab, and for a page of another extension, which can be a chat.
+   * @example this.isKeyboardPlaceInFrontTab() // => false after the learner typed in the side bar's chat, with their file in front
+   */
+  private isKeyboardPlaceInFrontTab(): boolean {
+    const inFront = vscode.window.tabGroups.activeTabGroup.activeTab?.input
+    return (
+      this.knowsLearnersPlace(undefined) ||
+      isChatEditorTabInput(inFront, Reflect.get(vscode, 'TabInputChat')) ||
+      this.isOtherExtensionsPage(inFront)
+    )
+  }
+
+  /**
+   * Says whether the first group is the active one, or will be once the output of the run before is gone, whose column goes with its terminal; asked by {@link reachesOutputColumnWithoutFocus}.
+   * @returns `false` when another column of the learner's is the active one.
+   * @example this.isFirstGroupActiveWithoutKeptOutput() // => true with an ended run's output at the left and only the source beside it
+   */
+  private isFirstGroupActiveWithoutKeptOutput(): boolean {
+    const staying = vscode.window.tabGroups.all.filter((group) => {
+      const identity = this.editorGroupIdentities.get(group)
+      return !(
+        !this.keptOutputs.isEmpty &&
+        identity &&
+        this.ownedOutputTerminalGroups.has(identity) &&
+        group.tabs.length === 1
+      )
+    })
+    const active = vscode.window.tabGroups.activeTabGroup
+    return (
+      staying.length === 1 ||
+      (staying.includes(active) &&
+        staying.every((group) => group.viewColumn >= active.viewColumn))
+    )
   }
 
   /**
@@ -16812,7 +16879,7 @@ export class StudyWorkspace {
    * @param queued - The turn's reader lifetime, and the check that rejects once a newer navigation owns the layout.
    * @param leftovers - What {@link retireLeftoversBeforeOutput} did to the keyboard: the return it owes, or that the main editor keeps it.
    * @returns The reserved place.
-   * @throws When the work window is unfocused or left-group creation fails.
+   * @throws When the place needs the focus the work window does not have, or left-group creation fails.
    * @example const placement = await this.reserveOutputTerminalPlace(turn, signal, { lifetime, assertCurrent })
    */
   private async reserveOutputTerminalPlace(
@@ -16824,7 +16891,10 @@ export class StudyWorkspace {
     >,
   ): Promise<OutputTerminalPlacement> {
     const { assertCurrent } = queued
-    this.assertFocusedForOutputTerminal()
+    if (!vscode.window.state.focused) {
+      await this.assertOutputColumnInReach()
+      assertCurrent()
+    }
     // The debugger's file would take the place of a preview beside the output.
     await this.keepPreviewsForPanes(signal)
     assertCurrent()
@@ -18050,7 +18120,33 @@ export class StudyWorkspace {
     return { ...created, sourceFocusTookKeyboard }
   }
 
-  /** Focuses main group 1 and inserts an unlocked left column via `workbench.action.newGroupLeft`; retires the empty group on failure so no orphan remains. */
+  /**
+   * Inserts the output's left column while another window or app has the focus: the first group is the active one already, so no focus command runs; the half of {@link allocateOutputTerminalGroup} for {@link reachesOutputColumnWithoutFocus}.
+   * @param originals - The groups as they stood before.
+   * @param assertCurrent - The queue's check that the reservation is still current.
+   * @returns What {@link insertUnlockedLeftGroup} returns; the keyboard is never taken.
+   * @throws What {@link assertOutputColumnInReach} throws, also for a window that lost the focus only after the reservation began: in Cursor the group would come beside the chat. What {@link newApplicationGroup} throws when the editor added no group.
+   * @example const { identity } = await this.insertLeftGroupWithoutFocus(originals, assertCurrent)
+   */
+  private async insertLeftGroupWithoutFocus(
+    originals: Parameters<StudyWorkspace['insertUnlockedLeftGroup']>[1],
+    assertCurrent: () => void,
+  ): ReturnType<StudyWorkspace['insertUnlockedLeftGroup']> {
+    await this.assertOutputColumnInReach()
+    assertCurrent()
+    this.applicationGroupChange = { kind: 'insert' }
+    try {
+      await this.executeEditorCommand('workbench.action.newGroupLeft')
+    } finally {
+      this.applicationGroupChange = undefined
+    }
+    return {
+      ...this.newApplicationGroup(originals),
+      sourceFocusTookKeyboard: false,
+    }
+  }
+
+  /** Inserts an unlocked left column via `workbench.action.newGroupLeft`, after focusing main group 1 in a window that has the focus; retires the empty group on failure so no orphan remains. */
   private async allocateOutputTerminalGroup(
     mainGroupCount: number,
     originals: readonly {
@@ -18069,16 +18165,19 @@ export class StudyWorkspace {
     const endPlacing = this.beginPlacing()
     try {
       const { identity, hasClosedFirstOriginal, sourceFocusTookKeyboard } =
-        await this.insertUnlockedLeftGroup(
-          mainGroupCount,
-          originals,
-          assertCurrent,
-        )
+        vscode.window.state.focused
+          ? await this.insertUnlockedLeftGroup(
+              mainGroupCount,
+              originals,
+              assertCurrent,
+            )
+          : await this.insertLeftGroupWithoutFocus(originals, assertCurrent)
       allocated = identity
       this.ownedOutputTerminalGroups.set(identity, undefined)
       assertCurrent()
       this.assertOriginalGroupsSurvived(originals, hasClosedFirstOriginal)
-      if (!vscode.window.state.focused)
+      // A focus command that ran as the window lost the focus proves nothing.
+      if (sourceFocusTookKeyboard && !vscode.window.state.focused)
         throw new Error(
           'Native focus changed before the output terminal group could be reserved.',
         )
@@ -18298,11 +18397,24 @@ export class StudyWorkspace {
       'workbench.action.lockEditorGroup',
       true,
     )
-    if (lockReport.reported && lockReport.identity === state.identity) {
+    // The second pass focuses the column, which a window without the focus never does.
+    const locksWithoutFocus =
+      state.onlyEditorPart && !vscode.window.state.focused
+    if (
+      (lockReport.reported && lockReport.identity === state.identity) ||
+      // The editor locked the terminal's new column itself as it opened, so the command changed nothing.
+      (locksWithoutFocus &&
+        !lockReport.reported &&
+        this.isAutoLockedNewOutputTerminalGroup(state))
+    ) {
       state.locked = true
       this.unlockedReusedApplicationGroups.delete(state.identity)
       assertCurrent()
       return focused.tookKeyboard
+    }
+    if (locksWithoutFocus) {
+      await this.unlockTrackedForeignLock(lockReport.identity)
+      throw this.outputTerminalLockRefusal()
     }
     return this.retryMisdirectedOutputTerminalLock(
       state,
@@ -18518,6 +18630,7 @@ export class StudyWorkspace {
   private async resolveVerifiedTerminalLabel(
     state: {
       readonly identity: symbol
+      readonly onlyEditorPart: boolean
       readonly reused: boolean
       readonly priorTerminalCounts: ReadonlyMap<string, number>
       released: boolean
@@ -18545,6 +18658,7 @@ export class StudyWorkspace {
   private async verifyTerminalOpenedInGroup(
     state: {
       readonly identity: symbol
+      readonly onlyEditorPart: boolean
       readonly reused: boolean
       readonly priorTerminalCounts: ReadonlyMap<string, number>
       openedWithMultipleGroups?: boolean
@@ -18588,16 +18702,36 @@ export class StudyWorkspace {
       )
   }
 
+  /**
+   * Refuses to complete the output's column while another window or app has the focus, unless the lock needs no focus command: the column is the active group of the only editor part, and no open Study's source column has to be focused after it. Asked before and after the wait for the terminal's tab.
+   * @param state - The reservation.
+   * @throws The {@link OutputTerminalFocusLostError} of {@link outputTerminalLockRefusal}.
+   * @example this.assertOutputLockInReach(state)
+   */
+  private assertOutputLockInReach(state: {
+    readonly identity: symbol
+    readonly onlyEditorPart: boolean
+  }): void {
+    if (vscode.window.state.focused) return
+    if (
+      !state.onlyEditorPart ||
+      !this.isTabGroupIdentityActive(state.identity) ||
+      this.openStudySourceGroup()
+    )
+      throw this.outputTerminalLockRefusal()
+  }
+
   /** Re-validates release, terminal survival, window focus, and group/Application ownership immediately after an async terminal-publication wait. */
   private recheckFinalizationGuardsAfterWait(state: {
     readonly identity: symbol
+    readonly onlyEditorPart: boolean
     readonly reused: boolean
     readonly terminalClosed?: boolean
     released: boolean
   }): boolean {
     if (state.released) return false
     this.assertTerminalNotDismissed(state)
-    if (!vscode.window.state.focused) throw this.outputTerminalLockRefusal()
+    this.assertOutputLockInReach(state)
     this.resolveLockableOutputTerminalGroup(state)
     return true
   }
@@ -18623,6 +18757,7 @@ export class StudyWorkspace {
   private async canFinalizeOutputTerminalGroup(
     state: {
       readonly identity: symbol
+      readonly onlyEditorPart: boolean
       readonly reused: boolean
       readonly priorTerminalCounts: ReadonlyMap<string, number>
       readonly terminalClosed?: boolean
@@ -18638,7 +18773,7 @@ export class StudyWorkspace {
     if (expectedName !== undefined) state.expectedTerminalLabel = expectedName
     if (state.released) return false
     this.assertTerminalNotDismissed(state)
-    if (!vscode.window.state.focused) throw this.outputTerminalLockRefusal()
+    this.assertOutputLockInReach(state)
     const group = this.resolveLockableOutputTerminalGroup(state)
     return this.verifyTerminalOpenedInGroup(
       state,
@@ -21580,6 +21715,22 @@ export class StudyWorkspace {
   }
 
   /**
+   * Finds the groups an earlier window left at the columns it recorded; asked by {@link retireLeftoverApplicationGroup} and {@link reachesOutputColumnWithoutFocus}.
+   * @returns The groups, from the last column to the first; empty without a record.
+   * @example this.leftoversOfEarlierWindow().length // => 1 after a restart with a run's output at the left
+   */
+  private leftoversOfEarlierWindow(): RecordedLeftoverGroup[] {
+    const record = this.earlierWindowsRecord()
+    return record
+      ? recordedLeftoverGroups(
+          record.columns,
+          vscode.window.tabGroups.all,
+          new Set(this.leftoverTabs()),
+        )
+      : []
+  }
+
+  /**
    * Closes the recorded groups that are empty, from the first column to the last, and keeps the record for those that are not; the body of {@link retireLeftoversAtStart}.
    * The first column goes first because the Application's has the lock: where every group is a leftover, the one the editor must keep is then the source's, which has none. A leftover that is the window's only group loses its lock instead: with it, VS Code opens the learner's next file in a column beside the empty one.
    * @param record - The earlier window's record.
@@ -21744,11 +21895,7 @@ export class StudyWorkspace {
     const record = this.earlierWindowsRecord()
     if (!record) return undefined
     this.noteLoneColumnOfRecord()
-    const leftovers = recordedLeftoverGroups(
-      record.columns,
-      vscode.window.tabGroups.all,
-      new Set(this.leftoverTabs()),
-    )
+    const leftovers = this.leftoversOfEarlierWindow()
     // No leftover group at a recorded column, or one the editor cannot focus: no native effect is issued.
     if (!leftovers.length) return undefined
     // Read before a proof moves the keyboard, as each caller reads its own give-back.

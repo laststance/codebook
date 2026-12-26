@@ -109,6 +109,7 @@ import { maskTestInspections } from './utils/maskTestInspections'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
 import {
   openNodeTestOutputTerminal,
+  type NodeTestOutputSurface,
   type OutputTerminalCloseBound,
 } from './utils/openRunOutputTerminal'
 import {
@@ -649,7 +650,7 @@ export class OwnedNodeTestRun {
   private readonly termination: vscode.Disposable
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
-  private outputTerminal?: NodeTestOutputTerminal
+  private outputTerminal?: NodeTestOutputSurface
   private releaseOutputTerminalPlace?: (
     bound?: OutputTerminalCloseBound,
   ) => Promise<void>
@@ -1131,7 +1132,15 @@ export class OwnedNodeTestRun {
       AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
     ])
     signal.throwIfAborted()
+    const onClosedByLearner = (): void => {
+      this.record('node-test.output-surface-closed')
+      this.abort.abort(
+        new Error('Owned Node test output surface closed during capture.'),
+      )
+    }
     const openedTerminal = await openNodeTestOutputTerminal({
+      runId: this.id,
+      editor: vscode,
       signal,
       createTerminal: (location, onPlacementTerminalClosed) =>
         new NodeTestOutputTerminal(
@@ -1139,17 +1148,12 @@ export class OwnedNodeTestRun {
           vscode,
           () => {
             onPlacementTerminalClosed?.()
-            this.record('node-test.output-surface-closed')
-            this.abort.abort(
-              new Error(
-                'Owned Node test output surface closed during capture.',
-              ),
-            )
+            onClosedByLearner()
           },
           location,
         ),
       preparePlace: this.prepareOutputTerminalPlace,
-      fallbackViewColumn: vscode.ViewColumn?.One,
+      onClosedByLearner,
       releaseBound: () => ({
         timeoutMs: this.remainingTerminalReleaseMs(performance.now()),
       }),
@@ -1162,9 +1166,10 @@ export class OwnedNodeTestRun {
     this.outputTerminal = openedTerminal.terminal
     this.releaseOutputTerminalPlace = openedTerminal.release
     this.leaveOutputToWindow = openedTerminal.leaveToWindow
-    this.record('node-test.output-surface-ready', {
-      terminal: this.outputTerminal.terminal.name,
-    })
+    if (openedTerminal.terminalName !== undefined)
+      this.record('node-test.output-surface-ready', {
+        terminal: openedTerminal.terminalName,
+      })
     await this.verifyLaunchBeforeSpawn(launch, signal)
     // Read last, with nothing awaited from here to the spawn: a Stop, a closed output or the attach budget's end during the checks above starts no test process, its bunfig.toml preloads and test file included.
     signal.throwIfAborted()

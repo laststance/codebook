@@ -124,6 +124,7 @@ async function nodeRunHarness({
   isForeignInspector = false,
   answerEarly = async () => ({}),
   keepsOutput,
+  refusesOutputColumn = false,
 }: {
   declaredStops?: number
   testProgram?: string
@@ -210,6 +211,8 @@ async function nodeRunHarness({
   isForeignInspector?: boolean
   /** Answers whether the window keeps the output of the test once it is over; without it the run opens its terminal without a window that could. */
   keepsOutput?: () => boolean
+  /** Whether the window refuses the output its column, as it does while a browser has the focus in Cursor. */
+  refusesOutputColumn?: boolean
   /** The adapter never answers the `nth` request of this command (1 is the first), as an adapter that hangs; a `continue` held this way also never resumes the test. */
   unansweredRequest?: {
     command: 'continue' | 'stackTrace' | 'scopes'
@@ -1033,18 +1036,23 @@ async function nodeRunHarness({
     [{ path: 'theme.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
     ROOT_MODE_EXECUTION_PLAN,
     privateRoots,
-    keepsOutput
-      ? async () => ({
-          viewColumn: 1,
-          finalizeAfterOpen: async () => undefined,
-          release: async () => undefined,
-          keepAfterRun: () => keepsOutput(),
-        })
+    keepsOutput || refusesOutputColumn
+      ? async () => {
+          if (refusesOutputColumn) throw new Error('Focus this window first.')
+          return {
+            viewColumn: 1,
+            finalizeAfterOpen: async () => undefined,
+            release: async () => undefined,
+            keepAfterRun: () => Boolean(keepsOutput?.()),
+          }
+        }
       : undefined,
   )
   return {
     run,
     calls,
+    /** How many output terminals the run opened by itself. */
+    openedOutputs: (): number => outputSurfaces.length,
     /** Whether the run's output terminal was closed by its run. */
     isOutputDisposed: (): boolean => outputSurfaces.at(-1)!.isDisposed(),
     verified,
@@ -1158,6 +1166,29 @@ for (const [keeps, isDisposed, outcome] of [
       await harness.cleanup()
     }
   })
+
+// protects=a test asked for before the learner went to the browser does not start, or opens its output over the source it stops in.
+test('a Node test whose output gets no column yet starts and stops without a terminal over the source', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({ refusesOutputColumn: true })
+  try {
+    // Act
+    const stop = await harness.run.prepare()
+
+    // Assert
+    assert.equal(stop.source.path, 'theme.ts')
+    assert.equal(harness.openedOutputs(), 0)
+    assert.deepEqual(
+      harness.events
+        .map(({ type }) => type)
+        .filter((type) => type.startsWith('node-test.output-surface')),
+      ['node-test.output-surface-placement-fallback'],
+    )
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
 
 // Value: protects=a package-mode run checking its Vitest worker's identity against the Vitest root the worker was started in, while the native debugger's attach stays bound to the opened checkout; fails_when=the binding checks the worker against the opened checkout, so every test that runs in its package refuses its own worker as "a different repository" and never reaches its first stop, or the attach moves away from the checkout the citations resolve against; why_new=red-team review of Cycle 0053 (the launch moved to the Vitest root, the worker check did not); seam=the editor, the launch and the binding are stand-ins that record their arguments; no_claim=the worker's real cwd (launchNodeTest tests)
 test('a test that runs in its package binds its worker in that package while the debugger attaches in the opened checkout', async () => {
