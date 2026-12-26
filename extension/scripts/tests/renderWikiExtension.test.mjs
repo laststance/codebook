@@ -66,7 +66,7 @@ async function wikiOf(root, files, pages) {
       section: 'Guide',
       contentHtml: `<p id="flow">This page explains ${path} in its own words.</p>`,
       sources: sources.map((source) => ({ path: source, line: 1 })),
-      outline: [{ id: 'flow', label: 'Flow' }],
+      outline: [{ id: 'flow', label: path }],
     })),
   }
 }

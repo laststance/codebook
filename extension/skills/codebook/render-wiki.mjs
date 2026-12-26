@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { MODEL_STYLES, modelScript } from './explainer-models.mjs';
 import { EXPLAINER_STYLES, explainerPathsOf, explainerScript, renderWikiExplainers } from './explainer-patterns.mjs';
@@ -127,21 +127,17 @@ function requireGeneratedTime(manifest) {
   throw new Error(`The Wiki manifest needs generated.at, the date and time of this generation in ISO 8601 (for example 2026-11-22T05:00:00Z), which every page's header shows as its Indexed date; ${generatedRecordClause(manifest.generated)}.`);
 }
 
+/** Reads the manifest of the Wiki that stands in the output folder. Called by {@link renderWikiPages}. @returns The manifest as parsed, unchecked, or undefined where no readable one stands. @example await publishedManifestIn('/repo/.codebook/wiki') // => { schemaVersion: 1, pages: […], … } */
+const publishedManifestIn = outputDirectory => readFile(join(outputDirectory, 'codebook-wiki.json'), 'utf8').then(JSON.parse).catch(() => undefined);
 /**
  * Refuses an update whose `generated.at` is not later than the published Wiki's: `prepareWikiStage` copies the published manifest into the candidate, so a candidate whose agent kept that time would publish its new pages under the previous Indexed date (Cycle 0141 /ship review).
  * Called by {@link renderWikiPages} after {@link requireGeneratedTime}, so `--render-only` and publication refuse before any page is written. A published manifest that is missing, unreadable or holds no valid time (a first generation, or a Wiki an older skill wrote with another key) asks nothing, and so does a candidate whose manifest equals the published one (an unchanged republish).
  * @param manifest - The candidate's `codebook-wiki.json`, whose `generated.at` {@link requireGeneratedTime} has accepted.
- * @param outputDirectory - The published Wiki's folder.
+ * @param publishedManifest - What {@link publishedManifestIn} answered.
  * @throws A sentence naming the published Wiki's time, which a valid ISO date makes safe to show.
- * @example await requireLaterThanPublished({ generated: { at: '2026-11-22T05:00:00Z' } }, '/repo/.codebook/wiki') // => undefined when the published Wiki was generated earlier
+ * @example requireLaterThanPublished({ generated: { at: '2026-11-22T05:00:00Z' } }, published) // => undefined when the published Wiki was generated earlier
  */
-async function requireLaterThanPublished(manifest, outputDirectory) {
-  let publishedManifest;
-  try {
-    publishedManifest = JSON.parse(await readFile(join(outputDirectory, 'codebook-wiki.json'), 'utf8'));
-  } catch {
-    return;
-  }
+function requireLaterThanPublished(manifest, publishedManifest) {
   const published = publishedManifest?.generated?.at;
   // An unchanged republish (the prepared copy published again as it is) shows the time its pages were generated, which is still true.
   if (!isGeneratedTime(published) || JSON.stringify(publishedManifest) === JSON.stringify(manifest)) return;
@@ -545,7 +541,7 @@ function textShortfallsOf(measured, explainedCount) {
   const neededText = Math.min(DEPTH_TEXT_PER_FILE * explainedCount, DEPTH_MAX_REQUIRED_TEXT);
   const stubs = measured.filter(page => page.length < DEPTH_MIN_PAGE_TEXT);
   const shortfalls = [];
-  if (total < neededText) shortfalls.push(`The Wiki has ${total} characters of explanation (CJK characters counted twice${uncounted}) but needs at least ${neededText} for ${explainedCount} explained code files: write longer explanations, starting with the thinnest pages: ${thinnestPagesOf(measured)}.`);
+  if (total < neededText) shortfalls.push(`The Wiki has ${total} characters of explanation (CJK characters counted twice${uncounted}) but needs at least ${neededText} for ${explainedCount} explained code files: answer more of a newcomer's questions there (a branch, a limit, a failure the page leaves out), not one more general section on every page, starting with the thinnest pages: ${thinnestPagesOf(measured)}.`);
   if (stubs.length) shortfalls.push(`${stubs.length} page${stubs.length === 1 ? ' has' : 's have'} fewer than ${DEPTH_MIN_PAGE_TEXT} characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen ${thinnestPagesOf(stubs)}.`);
   return shortfalls;
 }
@@ -563,13 +559,95 @@ async function explainedLinesOf(paths, textOf) {
 }
 /** Measures a Wiki against the depth rules for the code it covers: from {@link DEPTH_MIN_EXPLAINED_FILES} explained code files (included code files no `coverageExceptions` entry covers), or fewer files that hold {@link DEPTH_MIN_EXPLAINED_LINES} lines in total, it needs a chapter tree, enough pages, a figure on every page ({@link hasFigure}), enough counted explanation in total (CJK counted twice; {@link countedTextOf}) and no stub page. Called by {@link requireWikiDepthAndWorkspace}, which {@link renderWikiPages} calls right after {@link requireCodeCoverage}, so a refusal comes before anything is written.
  * @param pageTexts - `citedTextsOf` answers a page's cited sources as quotable text, for the copied-text rule; `figureTextsOf` the texts of its drawn figures.
- * @param textOf - Reads an included source's text by path, to count the lines of a repository below the file threshold.
- * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, textOf) // => [] */
-async function wikiDepthShortfallsOf(manifest, indexedSources, pageTexts, textOf) {
+ * @param readers - `textOf` reads an included source's text by path, to count the lines of a repository below the file threshold; `automationShortfalls` answers the sentences about automation no page cites ({@link automationShortfallsOf}), asked only of a repository these rules hold for.
+ * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, { textOf, automationShortfalls: async () => [] }) // => [] */
+async function wikiDepthShortfallsOf(manifest, indexedSources, pageTexts, { textOf, automationShortfalls }) {
   const explained = explainedCodeFilesOf(manifest, indexedSources);
   // A repository below both the file and the line threshold is exempt from the depth rules.
   if (explained.length < DEPTH_MIN_EXPLAINED_FILES && await explainedLinesOf(explained, textOf) < DEPTH_MIN_EXPLAINED_LINES) return [];
-  return depthShortfallsOf(manifest.pages, explained.length, pageTexts);
+  return [...depthShortfallsOf(manifest.pages, explained.length, pageTexts), ...await automationShortfalls()];
+}
+/** Where the hosts that build and test repositories keep what they run on their own: GitHub, Gitea and Forgejo Actions, CircleCI, Buildkite, Azure Pipelines, Woodpecker, Semaphore, and in the root GitLab, Travis, Drone, Cirrus, AppVeyor, Bitbucket, Google and AWS builds and Jenkins. Read by {@link automationFilesIn}. */
+const AUTOMATION_PLACES = [
+  ...['.github/workflows', '.gitea/workflows', '.forgejo/workflows', '.circleci', '.buildkite', '.azure-pipelines', '.woodpecker', '.semaphore'].map(folder => ({ folder, name: /\.ya?ml$/ })),
+  { folder: '', name: /^(?:(?:\.gitlab-ci|\.travis|\.drone|\.woodpecker|\.cirrus|\.?appveyor|azure-pipelines|bitbucket-pipelines|cloudbuild|buildspec)\.ya?ml|Jenkinsfile)$/ },
+];
+/** How many automation files the refusal of {@link automationShortfallsOf} names. */
+const MAX_NAMED_AUTOMATION = 10;
+/** The files of a repository that say what a host runs on its own, by their places ({@link AUTOMATION_PLACES}). Only names are read. Called by {@link automationShortfallsOf}. @example await automationFilesIn('/repo') // => ['.github/workflows/test.yml'] */
+async function automationFilesIn(projectRoot) {
+  const found = await Promise.all(AUTOMATION_PLACES.map(async ({ folder, name }) => {
+    const names = await readdir(join(projectRoot, folder)).catch(() => []);
+    return names.filter(file => name.test(file)).map(file => posix.join(folder, file));
+  }));
+  return found.flat().sort();
+}
+/**
+ * Answers the failure sentence about a repository whose automation no page cites: what is linted, tested, built and published without anybody asking is a part of the repository, and it stands in configuration, which the coverage of code never asks for.
+ * One cited file is enough: how much to say of the others is for the agent. An update is not asked for what the published Wiki never had, so it stays about the changed source.
+ * Called by {@link requireWikiDepthAndWorkspace} for a repository the depth rules hold for.
+ * @param readers - `citedPathsOf` answers the paths a page cites, `projectRoot` the repository root, `published` the published manifest, unchecked, or undefined.
+ * @returns One sentence, or none. @example await automationShortfallsOf(manifest, { citedPathsOf, projectRoot: '/repo', published: undefined }) // => []
+ */
+async function automationShortfallsOf(manifest, { citedPathsOf, projectRoot, published }) {
+  const files = (await automationFilesIn(projectRoot)).filter(path => !isExcludedPath(path, manifest.excludedPaths)), cited = new Set(manifest.pages.flatMap(page => [...citedPathsOf(page)]));
+  if (!files.length || files.some(path => cited.has(path))) return [];
+  const before = JSON.stringify(published?.pages ?? '');
+  if (published && !files.some(path => before.includes(path) || before.includes(encodeURIComponent(path)))) return [];
+  const more = files.length > MAX_NAMED_AUTOMATION ? ` and ${files.length - MAX_NAMED_AUTOMATION} more` : '';
+  return [`The Wiki does not say what runs on its own in this repository: no page cites ${files.slice(0, MAX_NAMED_AUTOMATION).join(', ')}${more}. Index these files and say in one page or section what starts each of them, what it does, and when it is skipped, with the lines that decide it.`];
+}
+/** On how many pages a heading is a frame instead of a fact, and how many such headings, and pages of each, the refusal names. Read by {@link headingShortfallsOf}. */
+const FRAME_MIN_PAGES = 3, FRAME_MAX_NAMED_HEADINGS = 10, FRAME_MAX_NAMED_PAGES = 3;
+/** A heading of the two levels a reader sees as the parts of a page, with its text. Read by {@link sectionsOf}. */
+const SECTION_HEADING = /<h([23])(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/h\1\s*>/gi;
+/** A link with its text. Read by {@link isLinkList}. */
+const LINK_WITH_TEXT = /<a(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/a\s*>/gi;
+/** The sections of an article: each heading's text and the HTML from it to the next heading. Called by {@link framableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', body: '<p>Text</p>' }] */
+const sectionsOf = contentHtml => {
+  const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(SECTION_HEADING)];
+  return starts.map((start, index) => ({ heading: articleTextOf(start[2]), body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
+};
+/** Whether a section only leads elsewhere: links make up at least half of its text and it holds no figure. Its heading names a list, as “Related chapters” does in any language, and states no fact. Called by {@link framableHeadingsOf}. @example isLinkList('<p>See also <a href="b.html">How the cache forgets</a>.</p>') // => true */
+const isLinkList = body => {
+  const linked = [...body.matchAll(LINK_WITH_TEXT)].reduce((sum, [, text]) => sum + textWeightOf(articleTextOf(text)), 0);
+  return linked > 0 && linked * 2 >= textWeightOf(articleTextOf(body)) && !/<figure[\s>]/i.test(body);
+};
+/** What a script leaves of a heading when it fills a frame: the words without case, numbers and the title of their page. Called by {@link framableHeadingsOf}. @returns The form; empty for a heading that holds nothing else. @example headingFormOf('What Page 2 is about', 'Page 2') // => 'what is about' */
+const headingFormOf = (heading, title) => {
+  const plain = text => withoutCodeMarks(text).toLowerCase().replace(/\s+/g, ' ').trim();
+  const ownTitle = plain(title).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return plain(heading).replace(new RegExp(`(?<!\\w)${ownTitle}(?!\\w)`, 'g'), ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.:·–—-]+|[\s.:·–—-]+$/g, '');
+};
+/** The headings a reader chooses from on a page, in its article and in its outline, by their form ({@link headingFormOf}), except those above a list of links ({@link isLinkList}). Called by {@link headingShortfallsOf}. @returns A map from form to the heading as written. */
+function framableHeadingsOf(page) {
+  const formOf = heading => headingFormOf(heading, page.title), sections = sectionsOf(page.contentHtml);
+  const lists = new Set(sections.filter(({ body }) => isLinkList(body)).map(({ heading }) => formOf(heading)));
+  const headings = [...sections.map(({ heading }) => heading), ...page.outline.map(({ label }) => label)];
+  return new Map(headings.map(heading => [formOf(heading), heading]).filter(([form]) => form && !lists.has(form)).reverse());
+}
+/**
+ * The pages a candidate writes itself: all of a first Wiki, and in an update those whose text the published Wiki does not hold, under whatever file name.
+ * Why: the text of a page a reader sees says who wrote it; an update writes the new hashes of changed sources into the links of pages it does not touch.
+ * Called by {@link headingShortfallsOf}. @param published - The published manifest, unchecked, or undefined.
+ */
+const writtenPagesOf = (pages, published) => {
+  const texts = new Set((Array.isArray(published?.pages) ? published.pages : []).filter(page => typeof page?.contentHtml === 'string').map(page => articleTextOf(page.contentHtml)));
+  return pages.filter(page => !texts.has(articleTextOf(page.contentHtml)));
+};
+/**
+ * Answers the failure sentence about headings that stand on {@link FRAME_MIN_PAGES} or more of the pages a candidate writes ({@link writtenPagesOf}): a script that fills one frame gives every page the same ones, and a reader who chooses by headings has nothing to choose from.
+ * A small repository is not exempt: its pages are chosen the same way.
+ * Called by {@link requireWikiDepthAndWorkspace}. @param published - The published manifest, or undefined. @returns One sentence, or none. @example headingShortfallsOf(manifest.pages, undefined) // => []
+ */
+function headingShortfallsOf(pages, published) {
+  const headings = writtenPagesOf(pages, published).flatMap(page => [...framableHeadingsOf(page)].map(([form, heading]) => ({ form, heading, path: page.path })));
+  const frames = [...Map.groupBy(headings, ({ form }) => form).values()].filter(uses => uses.length >= FRAME_MIN_PAGES).sort((first, second) => second.length - first.length);
+  if (!frames.length) return [];
+  const pathsOf = uses => uses.slice(0, FRAME_MAX_NAMED_PAGES).map(({ path }) => path).join(', ') + (uses.length > FRAME_MAX_NAMED_PAGES ? ' …' : '');
+  const named = frames.slice(0, FRAME_MAX_NAMED_HEADINGS).map(uses => `“${uses[0].heading}” (${uses.length} pages: ${pathsOf(uses)})`).join(', ') + (frames.length > FRAME_MAX_NAMED_HEADINGS ? ` and ${frames.length - FRAME_MAX_NAMED_HEADINGS} more` : '');
+  const [subject, reason] = frames.length === 1 ? ['1 heading stands', 'it says nothing about its page'] : [`${frames.length} headings stand`, 'they say nothing about their pages'];
+  return [`${subject} on ${FRAME_MIN_PAGES} or more of the pages this candidate writes or changes, so ${reason}: ${named}. A reader chooses a page and a section by its heading, without the text below it: let each heading state the fact its section holds, such as “An entry expires after its limit”, in the article and in the outline. Only a heading above a list of links may repeat.`];
 }
 /** How many imported names, and how many of a package's pages, one sentence of {@link workspaceShortfallOf} names. */
 const WORKSPACE_MAX_NAMED = 3;
@@ -2770,14 +2848,15 @@ async function extensionShortfallsOf(manifest, indexedSources, textOf, projectRo
   return shortfalls;
 }
 /**
- * Refuses a Wiki that fails the depth rules ({@link wikiDepthShortfallsOf}) the workspace rule ({@link workspaceShortfallsOf}) or the browser-extension rule ({@link extensionShortfallsOf}), with one refusal that names everything the Wiki still lacks, so the editor AI fixes all of them in one pass.
+ * Refuses a Wiki that fails the depth rules ({@link wikiDepthShortfallsOf}), the heading rule ({@link headingShortfallsOf}), the workspace rule ({@link workspaceShortfallsOf}) or the browser-extension rule ({@link extensionShortfallsOf}), with one refusal that names everything the Wiki still lacks, so the editor AI fixes all of them in one pass.
  * Called by {@link renderWikiPages} once every citation has resolved and the code coverage holds, so a refusal comes before anything is written.
- * @param readers - `citedTextsOf` answers a page's cited sources as quotable text, `figureTextsOf` the texts of its drawn figures, `citedPathsOf` the paths a page cites, `textOf` an included source's text by path, `projectRoot` the repository root.
- * @throws With the depth sentences first, then the workspace sentences, then the extension sentences.
- * @example await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot })
+ * @param readers - `citedTextsOf` answers a page's cited sources as quotable text, `figureTextsOf` the texts of its drawn figures, `citedPathsOf` the paths a page cites, `textOf` an included source's text by path, `projectRoot` the repository root, `published` the manifest of the Wiki that stands in the output folder, if any.
+ * @throws With the depth sentences first, then the heading sentence, then the workspace sentences, then the extension sentences.
+ * @example await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot, published })
  */
-async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot }) {
-  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, textOf), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
+async function requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf, textOf, projectRoot, published }) {
+  const automationShortfalls = () => automationShortfallsOf(manifest, { citedPathsOf, projectRoot, published });
+  const shortfalls = [...await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf, figureTextsOf }, { textOf, automationShortfalls }), ...headingShortfallsOf(manifest.pages, published), ...await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf), ...await extensionShortfallsOf(manifest, indexedSources, textOf, projectRoot)];
   if (shortfalls.length) throw new Error(shortfalls.join(' '));
 }
 /**
@@ -2949,7 +3028,8 @@ const titleText = text => escapeHtml(withoutCodeMarks(text));
 export async function renderWikiPages(manifest, { projectRoot, outputDirectory }) {
   validatePages(manifest);
   requireGeneratedTime(manifest);
-  await requireLaterThanPublished(manifest, outputDirectory);
+  const published = await publishedManifestIn(outputDirectory);
+  requireLaterThanPublished(manifest, published);
   if (!Array.isArray(manifest.includedSources)) throw new Error('The Wiki needs an included-source index.');
   const indexedSources = new Map();
   for (const source of manifest.includedSources) {
@@ -3035,6 +3115,6 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
   const citedPathsOfPage = page => new Set([...figuresByPage.get(page.path).citedPaths, ...[...page.sources, ...(page.diagrams ?? []).flatMap(diagram => [...diagram.nodes, ...diagram.edges].flatMap(element => element.sources))].map(reference => reference.path), ...inlinePathsOf(page)]);
   const citedTextsOf = page => [...citedPathsOfPage(page)].map(quotableTextOf), figureTextsOf = page => figuresByPage.get(page.path).sentences;
   const textOf = async path => (await linesOf(indexedSources.get(path))).join('\n');
-  await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf: citedPathsOfPage, textOf, projectRoot });
+  await requireWikiDepthAndWorkspace(manifest, indexedSources, { citedTextsOf, figureTextsOf, citedPathsOf: citedPathsOfPage, textOf, projectRoot, published });
   return pages;
 }

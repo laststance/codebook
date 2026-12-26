@@ -78,7 +78,7 @@ export async function inSmallProject(body) {
     pages: pages.map((page) => ({
       section: 'Guide',
       sources: [{ path: SOURCE.path, line: 1 }],
-      outline: [{ id: 'top', label: 'Limit' }],
+      outline: [{ id: 'top', label: page.title }],
       ...page,
     })),
   })
