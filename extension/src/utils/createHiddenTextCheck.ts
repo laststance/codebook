@@ -145,15 +145,16 @@ export function createHiddenTextCheck(
     }
     return false
   }
-  return (written) => {
-    for (const [shortest, places] of starts) {
-      const found = written.includes(shortest)
-        ? places.find((place) => isRepeatedFrom(written, place))
-        : undefined
-      if (found) return found.line
-    }
-    for (const [value, line] of wholeValues)
-      if (isRepeated(written, value)) return line
-    return undefined
-  }
+  const startEntries = [...starts]
+  const wholeEntries = [...wholeValues]
+  /** Finds a value the text repeats by the place it begins at. */
+  const repeatedStartIn = (written: string): ValueStart | undefined =>
+    startEntries
+      .filter(([shortest]) => written.includes(shortest))
+      .flatMap(([, places]) => places)
+      .find((place) => isRepeatedFrom(written, place))
+  /** Finds a whole value the text repeats, with its line. */
+  const repeatedWholeIn = (written: string): number | undefined =>
+    wholeEntries.find(([value]) => isRepeated(written, value))?.[1]
+  return (written) => repeatedStartIn(written)?.line ?? repeatedWholeIn(written)
 }
