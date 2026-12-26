@@ -175,12 +175,11 @@ test('the answer to a save tells what a reader sees before the guess and after i
 // Value: protects=the learner whose guess is spoiled by words that stand there before it: the title in the Learning Library, the figure's title and its question; fails_when=the chat is not told which of its words hold the recorded value, or is told so for a number that only contains it; why_new=Cycle 0213, seen natively: a title and a question with the value in them; seam=none
 test('the answer to a save names the words that hold the recorded value before the guess', () => {
   // Arrange
-  const tell = (record: object, title?: string) =>
-    drawnFigureOf(
-      figureFrom({ ...ROWS, ...record }, STOPS),
-      (text) => text,
+  const tell = (record: object, title = 'Rows', question = 'What returns?') =>
+    drawnFigureOf(figureFrom({ ...ROWS, ...record }, STOPS), (text) => text, {
       title,
-    ).shows.slice(2)
+      question,
+    }).shows.slice(2)
 
   // Act and assert
   assert.deepEqual(tell({}, 'Reading 16 rows of page 60, 6.5 ms each'), [])
@@ -201,4 +200,32 @@ test('the answer to a save names the words that hold the recorded value before t
       'the title holds the recorded value: the reader sees it before the guess. Write another one.',
     ],
   )
+  assert.deepEqual(tell({}, 'Rows', 'Why do only 6 rows come back?'), [
+    'the question of the explanation holds the recorded value: it stands in the Learning Library and above the guess. Write it without the value.',
+  ])
+})
+
+// Value: protects=the learner whose guess is spoiled by the look of the answers: one text in quotation marks among numbers is the recorded one; fails_when=the chat is not told that the recorded value is the only one of its look, or is told so although a guess looks the same; why_new=review of 0.2.198: '120', 12, 1200; seam=none
+test('the answer to a save says when the recorded value stands out from the guesses by its look', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(5, {
+      scopes: [['Local', { amount: "'120'", state: 'undefined' }]],
+    }),
+  ]
+  const tell = (fact: string, guesses: string[]) =>
+    drawnFigureOf(
+      figureFrom({ ...ROWS, fact, guesses }, stops),
+      (text) => text,
+    ).shows.slice(2)
+
+  // Act and assert
+  assert.deepEqual(tell('amount', ['12', '1200']), [
+    'the recorded value is the only answer that is a text in quotation marks, so the reader can tell it by its look. Write guesses of its kind.',
+  ])
+  assert.deepEqual(tell('amount', ['"12"', '1200']), [])
+  assert.deepEqual(tell('state', ["'open'"]), [
+    'the recorded value is the only answer that is a word without quotation marks, so the reader can tell it by its look. Write guesses of its kind.',
+  ])
+  assert.deepEqual(tell('state', ["'open'", 'null']), [])
 })

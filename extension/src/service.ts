@@ -4352,7 +4352,7 @@ export class StudyService {
     const secrets = this.learnerSecretsOfRuns()
     const offered = maskLearnerSecretData(input.explainers, secrets)
     const figures = figuresOfSummary(offered, {
-      title: input.learningSummary?.title,
+      summary: input.learningSummary,
       earlier: [...record.explanationKeys.values()].findLast(
         (accepted) => accepted.explanation?.learningSummary,
       )?.explanation?.explainers,
@@ -4584,7 +4584,7 @@ export class StudyService {
             drawnFigureOf(
               figure,
               (text) => this.maskLearnerSecretsInText(text),
-              material.content.title,
+              material.content,
             ),
           ),
         }

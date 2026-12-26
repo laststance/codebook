@@ -3,6 +3,7 @@ import {
   frameVariablesOf,
   membersOf,
   variablesAt,
+  waysTo,
   type SnapshotVariable,
   type Way,
 } from '../utils/snapshotPaths'
@@ -169,6 +170,34 @@ export function recordedMembersAt(
   if (!only || others.length > 0) return undefined
   const inside = insideOf({ variable: only.variable, snapshot: stop.snapshot })
   return inside?.isWhole ? inside.members : undefined
+}
+
+/** What a stop can show of a value under its own name: every value that stands at the path, and the texts of those the path goes into and the recording did not open. */
+type ShownValues = { readings: FactReadings[]; previews: string[] }
+/**
+ * Lists what the debugger can show at a path, also where {@link recordedFactAt} finds no one value: a name that stands for several, and a preview that holds the value although nothing was recorded inside it.
+ * Called by {@link resolvePlaceYourBets}, whose replay must not open where the answer shows.
+ * @example valuesShownAt(stop, 'cart.total').previews // => ['{total: 120}'] for a cart that was not opened
+ */
+export function valuesShownAt(stop: RecordedStop, path: string): ShownValues {
+  const { snapshot } = stop
+  const reached = variablesAt(snapshot, path)
+  const unopened = waysTo(snapshot, path).filter(
+    ({ isWhole, variable }) =>
+      !isWhole &&
+      (variable.children.length === 0 || variable.unavailable !== undefined),
+  )
+  return {
+    readings: [
+      ...inspectedValuesAt(stop, path).map((inspected) => ({ inspected })),
+      ...reached
+        .filter(({ variable }) => !isReplayValueStandIn(variable))
+        .map(({ variable }) => readingsOf({ variable, snapshot })),
+    ],
+    previews: unopened.map(({ variable }) =>
+      stripTerminalControls(variable.value),
+    ),
+  }
 }
 
 /** Finds the deepest variable a path does go through, for the names inside it. Called by {@link namesHeldBy}. @example holderOf(stop, 'card.orign.x')?.name // => 'card' */

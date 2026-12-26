@@ -58,6 +58,78 @@ test('a replay with a bet opens at the last event before the debugger first show
   )
 })
 
+// Value: protects=the learner who opens a replay with a question about a part of an object: no earlier stop shows it; fails_when=the replay opens at a stop whose object was not opened and names the answer in its preview, or where the name stands for several values and one is the answer; or gives up its usual opening for a stop that shows another value; why_new=review of 0.2.198; seam=none
+test('a replay with a bet opens before a stop that shows the answer in a preview or among several values of the name', () => {
+  // Arrange
+  const cart = (total: string) => ({
+    value: `{total: ${total}}`,
+    members: { total },
+  })
+  const answerStop = recordedStopEntry(8, {
+    scopes: [['Local', { cart: cart('120') }]],
+  })
+  const openedAt = (earlier: Parameters<typeof recordedStopEntry>[1]) => {
+    const figure = figureFrom(
+      {
+        id: 'total',
+        kind: 'place-your-bets',
+        title: 'What the cart costs',
+        point: 'The second tea is free.',
+        question: 'What does the cart cost?',
+        stop: 8,
+        fact: 'cart.total',
+        guesses: ['60', '240'],
+      },
+      [recordedStopEntry(5, earlier), answerStop],
+    )
+    return momentBeforeBets([figure], EVENTS, 5)
+  }
+
+  // Act and assert
+  assert.equal(
+    openedAt({
+      scopes: [
+        [
+          'Local',
+          {
+            cart: {
+              value: '{total: 120}',
+              unavailable: 'Historical variable depth limit reached.',
+            },
+          },
+        ],
+      ],
+    }),
+    4,
+  )
+  assert.equal(
+    openedAt({
+      scopes: [
+        ['Block', { cart: cart('0') }],
+        ['Local', { cart: cart('120') }],
+      ],
+    }),
+    4,
+  )
+  assert.equal(openedAt({ scopes: [['Local', { cart: cart('60') }]] }), 5)
+  assert.equal(
+    openedAt({
+      scopes: [
+        [
+          'Local',
+          {
+            cart: {
+              value: '{total: 1200}',
+              unavailable: 'Historical variable depth limit reached.',
+            },
+          },
+        ],
+      ],
+    }),
+    5,
+  )
+})
+
 // Value: protects=a replay whose first event is the stop that is asked for, and every replay without a bet; fails_when=the replay opens at that stop after all, or a replay without a bet no longer opens where it always did; why_new=Cycle 0213; seam=none
 test('nothing is selected when no event stands before the answer, and a replay without a bet opens as always', () => {
   // Act and assert

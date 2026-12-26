@@ -115,7 +115,7 @@ test('the reference tells a chat to keep the answer of a question out of its wor
   // Assert
   assert.match(
     text,
-    /Ask in words that do not hold the answer: the title of the explanation, `title` and `question` stand there before the guess\./,
+    /Ask in words that do not hold the answer: the title and the question of the explanation, `title` and `question` stand there before the guess\./,
   )
   assert.match(
     text,

@@ -113,8 +113,8 @@ One question the reader answers before the recorded value shows. Use it where ma
 
 - `question`: at most 200 characters; one recorded value answers it.
 - `stop` and `fact`: where that value stands: a number, a name or a text of at most 40 characters, not an object.
-- `guesses`: 1 to 4 other answers, each at most 40 characters. Write what a reader may really think, and a text in quotation marks. Never write the recorded value; a guess that equals it is refused.
-- Ask in words that do not hold the answer: the title of the explanation, `title` and `question` stand there before the guess. Give answers of one kind, as four numbers. The run's own result (exit code, verdict, status) is no question, because lists show it. `point` comes after the guess: say why.
+- `guesses`: 1 to 4 other answers, each at most 40 characters. Write what a reader may really think, and a text in quotation marks. When the recorded value is a text, give texts; a text among numbers gives itself away, and the answer to the save says so. Never write the recorded value; a guess that equals it is refused.
+- Ask in words that do not hold the answer: the title and the question of the explanation, `title` and `question` stand there before the guess. Give answers of one kind, as four numbers. The run's own result (exit code, verdict, status) is no question, because lists show it. `point` comes after the guess: say why.
 - The rest of the explanation waits until the reader has guessed or asks for it, and the replay opens before the answer. So do not write the answer in your message before they have guessed; ask the question there and name the replay.
 - The reader's answer is never saved and says nothing about their understanding.
 
