@@ -297,10 +297,11 @@ function isCalledBy(step, { name, path }, read) {
 }
 /** Whether a line lies in a range of lines. Called by {@link isElsewhereIn} and {@link reachAfter}. @example isWithin(3, { firstLine: 3, lastLine: 5 }) // => true */
 const isWithin = (line, { firstLine, lastLine }) => line >= firstLine && line <= lastLine;
-/** Whether a cited line is another line of the function that was left. Until the function goes on, a line inside the returned expression still belongs to the statement that left it. Called by {@link reachAfter}. @example isElsewhereIn({ path: 'a.ts', line: 9 }, left, left.exit.handlers, read) // => true */
-function isElsewhereIn({ path, line }, { path: leftPath, firstLine, exit }, reach, read) {
-  if (path !== leftPath || read.sourceOf(path).flow().functionAt(line)?.firstLine !== firstLine) return false;
-  return reach !== exit.handlers || !isWithin(line, { firstLine: exit.line, lastLine: exit.lastLine });
+/** Whether a cited line is another line of the function that was left. Until the function goes on, a line inside the returned expression still belongs to the statement that left it; an arrow function without braces (`(text) => send(text)`) runs later, as every inner function does. Called by {@link reachAfter}. @example isElsewhereIn({ path: 'a.ts', line: 9, has: 'close()' }, left, left.exit.handlers, read) // => true */
+function isElsewhereIn(step, { path: leftPath, firstLine, exit }, reach, read) {
+  const flow = read.sourceOf(step.path).flow();
+  if (step.path !== leftPath || flow.functionAt(step.line)?.firstLine !== firstLine || flow.isInPlainArrow(step)) return false;
+  return reach !== exit.handlers || !isWithin(step.line, { firstLine: exit.line, lastLine: exit.lastLine });
 }
 /**
  * Tells where a function that an earlier step has ended can go on once a later step ran.

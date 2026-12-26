@@ -1,3 +1,4 @@
+import { bindsItsNameInFile } from './bindsItsNameInFile'
 import { escapeRegExp } from './escapeRegExp'
 import {
   functionBodiesOf,
@@ -38,6 +39,8 @@ export type SourceFlow = {
   isOwnCallIn: (cited: CitedLines, name: string) => boolean
   /** Whether a call by a bare name can mean only a function of this very file, never one of another. */
   isOnlyItsOwn: (name: string) => boolean
+  /** Whether the cited piece holds or stands in an arrow function without braces, which runs when it is called and not where it is written. */
+  isInPlainArrow: (cited: CitedLines) => boolean
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
 }
@@ -48,7 +51,11 @@ const INDENTED_PATH = /\.(?:py|rb)$/i
 const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** Languages that write the condition of a statement behind it. */
 const TRAILING_CONDITION_PATH = /\.rb$/i
-const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw', 'raise'])
+/** Languages whose texts run over lines in ways {@link textRegionsOf} does not read: `<<<JS` and plain quotes of PHP, `@"…"` of C#, `R"(…)"` of C++. */
+const OPEN_TEXT_PATH = /\.(?:php|cs|cc|cpp|h|hpp)$/i
+/** Languages that call a function without brackets. */
+const BARE_CALL_PATH = /(?:\.(?:sh|rb)|(?:^|\/)[^./]+)$/i
+const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw'])
 /** Languages in which `->` says what a name belongs to; in every other one it is the arrow of a function, a type or a case. */
 const ARROW_HOLDER_PATH = /\.(?:php|[ch]|cc|cpp|hpp)$/i
 /** Languages in which a dot joins two texts. */
@@ -86,6 +93,8 @@ function indentedFunctionAt(
     // Only a line further left can hold the one asked for.
     if (!text.trim() || indentOf(text) >= indent) continue
     indent = indentOf(text)
+    // The head of this function runs over several lines, and its name stands on another one.
+    if (/^\s*\)/.test(text)) return undefined
     const name = INDENTED_FUNCTION.exec(text)?.[1]
     if (name) return { firstLine: at, name }
   }
@@ -130,6 +139,22 @@ export function sourceFlowOf(
   const wordAt = (index: number): string => tokenTextOf(text, tokens, index)
   const lineOf = (index: number): number => lineOfToken(source, index)
 
+  /** The lines for a reader by indentation, without those that begin inside a text or a comment. */
+  const indentedLines = lines.map((line, index) => {
+    const start = source.lineStarts[index]!
+    const before = tokenFrom(tokens.starts, start) - 1
+    return (tokens.ends[before] ?? 0) > start ? '' : line
+  })
+  /** Where a text begins that nobody here can read to its end. */
+  const openTexts = OPEN_TEXT_PATH.test(path)
+    ? tokens.starts.flatMap((start, index) =>
+        /^(?:["'`]|<<<)/.test(text.slice(start, start + 3)) &&
+        tokens.ends[index] === start + 1
+          ? [index]
+          : [],
+      )
+    : []
+
   /** The next token that is no comment in a direction, or `undefined`. */
   const besideOf = (index: number, step: 1 | -1): number | undefined => {
     let at = index + step
@@ -148,15 +173,17 @@ export function sourceFlowOf(
       (_unused, offset) => from + offset,
     ).filter((index) => tokens.kinds[index] !== 'comment')
   }
-  /** Whether a brace is one nobody can read. */
+  /** Whether a brace is one nobody can read, also for a text in it that has no end here. */
   const isUnread = (holder: number): boolean =>
     unread.has(holder) ||
-    (wordAt(holder) === '{' && tokens.pairs[holder] === -1)
+    (wordAt(holder) === '{' && tokens.pairs[holder] === -1) ||
+    openTexts.some((at) => at > holder && at < tokens.pairs[holder]!)
   /** The brace that opens the function a token runs in, `-1` outside every function, and `undefined` where a brace around it cannot be read. */
   const bodyOf = (token: number | undefined): number | undefined => {
     let holder = token === undefined ? -1 : tokens.parents[token]!
-    while (holder !== -1 && !bodies.has(holder)) {
+    while (holder !== -1) {
       if (isUnread(holder)) return undefined
+      if (bodies.has(holder)) break
       holder = tokens.parents[holder]!
     }
     return holder
@@ -171,7 +198,7 @@ export function sourceFlowOf(
     return holder
   }
   const functionAt = (line: number): SourceFunction | undefined => {
-    if (INDENTED_PATH.test(path)) return indentedFunctionAt(lines, line)
+    if (INDENTED_PATH.test(path)) return indentedFunctionAt(indentedLines, line)
     const body = bodyOf(tokensOn(line)[0])
     return body === undefined ? undefined : bodies.get(body)
   }
@@ -179,7 +206,12 @@ export function sourceFlowOf(
   /** Whether a token is a statement that ends its function. */
   const isExit = (index: number): boolean => {
     const word = wordAt(index)
-    if (!EXIT_WORDS.has(word) && !(word === 'exit' && SHELL_PATH.test(path)))
+    const isExitWord =
+      EXIT_WORDS.has(word) ||
+      (word === 'exit' && SHELL_PATH.test(path)) ||
+      (word === 'raise' && INDENTED_PATH.test(path))
+    // Round and square brackets hold no statement, but words of a page.
+    if (!isExitWord || /^[([]/.test(wordAt(tokens.parents[index]!)))
       return false
     const before = besideOf(index, -1)
     const after = besideOf(index, 1)
@@ -212,10 +244,10 @@ export function sourceFlowOf(
     }
     return lineOf(last)
   }
-  /** Whether a token stands right behind `&&` or `||`. */
+  /** Whether a token stands right behind `&&` or `||`, or behind `?:` of Kotlin and PHP. */
   const isBehindEither = (token: number): boolean => {
     const before = besideOf(token, -1) ?? -1
-    return /^(?:&&|\|\|)$/.test(
+    return /^(?:&&|\|\||\?:)$/.test(
       wordAt(besideOf(before, -1) ?? -1) + wordAt(before),
     )
   }
@@ -265,7 +297,7 @@ export function sourceFlowOf(
   const handlersOf = (exit: number): SourceHandler[] => {
     const isThrow = wordAt(exit) === 'throw' || wordAt(exit) === 'raise'
     return INDENTED_PATH.test(path)
-      ? handlersByIndentation(lines, lineOf(exit), isThrow)
+      ? handlersByIndentation(indentedLines, lineOf(exit), { path, isThrow })
       : handlersInBraces(source, exit, {
           path,
           isThrow,
@@ -286,16 +318,60 @@ export function sourceFlowOf(
         }
   }
 
+  /** Whether a token is the arrow of a function without braces. */
+  const isPlainArrow = (index: number): boolean =>
+    wordAt(index) === '=>' && wordAt(besideOf(index, 1) ?? -1) !== '{'
+  /** Whether a statement, or an item between commas, begins with a token. */
+  const isFirstOfPart = (index: number): boolean => {
+    const before = tokenBefore(source, index)
+    const parent = tokens.parents[index]!
+    const canLineEnd = parent === -1 || bodies.has(parent) || blocks.has(parent)
+    return (
+      before === parent ||
+      tokens.kinds[before] === 'comma' ||
+      tokens.kinds[before] === 'semicolon' ||
+      (canLineEnd && lineOf(before) < lineOf(index) && !goesOn(before, index))
+    )
+  }
+  /** Whether a token stands in the expression of an arrow function without braces, looked for from its own part outwards up to the body it runs in. */
+  const isBehindPlainArrow = (token: number): boolean => {
+    let at = token
+    while (at !== -1) {
+      if (isPlainArrow(at)) return true
+      if (isFirstOfPart(at)) {
+        at = tokens.parents[at]!
+        if (bodies.has(at)) return false
+      } else {
+        const before = tokenBefore(source, at)
+        const opener = tokens.pairs[before]!
+        // Brackets that closed before are passed whole.
+        at = tokens.kinds[before] === 'close' && opener !== -1 ? opener : before
+      }
+    }
+    return false
+  }
+  const isInPlainArrow = (cited: CitedLines): boolean => {
+    if (!JAVASCRIPT_PATH.test(path)) return false
+    const onLine = tokensOn(cited.line)
+    const pieceEnd = pieceEndOf(cited)
+    return (
+      onLine.some(
+        (index) => tokens.starts[index]! < pieceEnd && isPlainArrow(index),
+      ) || isBehindPlainArrow(onLine[0] ?? -1)
+    )
+  }
+
   /** Whether a token calls a function of a name. */
   const isCallOf = (index: number, name: string): boolean => {
     // Where a function is declared, the brackets behind its name hold its parameters.
     if (wordAt(index) !== name || nameTokens.has(index)) return false
+    if (BARE_CALL_PATH.test(path)) return true
     const before = besideOf(index, -1)
     const after = besideOf(index, 1)
     CALL_WITH_TYPES.lastIndex = tokens.ends[index]!
-    // A component is called by its element.
+    // A component is called by its element, and a block can stand for the brackets: `work { … }`.
     return (
-      (after !== undefined && wordAt(after) === '(') ||
+      (after !== undefined && /^[({]$/.test(wordAt(after))) ||
       CALL_WITH_TYPES.test(text) ||
       (before !== undefined && wordAt(before) === '<')
     )
@@ -331,16 +407,14 @@ export function sourceFlowOf(
   const isOnlyItsOwn = (name: string): boolean => {
     // Elsewhere files share names without an import, or give one name to several functions.
     if (!JAVASCRIPT_PATH.test(path)) return false
-    const declared = Array.from(bodies).filter(
-      ([, found]) => found.name === name,
-    )
     const places = tokens.kinds.flatMap((_kind, index) =>
       wordAt(index) === name ? [index] : [],
     )
     return (
-      declared.length > 0 &&
-      // Outside every bracket, so neither a method nor a function inside another.
-      declared.every(([brace]) => tokens.parents[brace] === -1) &&
+      places.some(
+        (index) =>
+          nameTokens.has(index) && bindsItsNameInFile(source, index, path),
+      ) &&
       // An import, a parameter or a variable of that name can hold a function of another file.
       places.every(
         (index) =>
@@ -377,6 +451,7 @@ export function sourceFlowOf(
     isCallIn,
     isOwnCallIn,
     isOnlyItsOwn,
+    isInPlainArrow,
     truthNeededBy,
   }
 }

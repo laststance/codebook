@@ -58,6 +58,8 @@ const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 const DECLARATION_MAX_CHARS = 200
 /** A word that can name a function. */
 const NAME = /^[\w$\u0080-\uffff]+$/
+/** Languages that declare every function with a word: without one, `work(1) { … }` is a call that hands over a block. */
+const WORD_DECLARES_PATH = /\.(?:swift|kts?|scala|rs|go|py|rb|php)$/i
 /** The name an arrow function is given to on its own line. */
 const DECLARED_NAME = /\b(?:const|let|var|val)\s+([\w$]+)/
 
@@ -288,6 +290,17 @@ function meaningOfStatement(
   return isValue ? 'members' : 'unread'
 }
 
+/** Finds the name that a function without one is given where it stands: `finish: (row) => {`, `store.finish = function () {`, `private finish = () => {`. Called by {@link functionOfHead}. @example givenNameIn(['finish', ':', '(', '=>']) // => 'finish' */
+function givenNameIn(words: readonly string[]): string | undefined {
+  // Of several on one line the last is the function: `const size = 1, finish = () => {`.
+  const last = words.slice(words.lastIndexOf(',') + 1)
+  const sign = last.findIndex((word) => word === ':' || word === '=')
+  const isPlain = last
+    .slice(0, sign)
+    .every((word) => NAME.test(word) || word === '.')
+  return sign > 0 && isPlain ? last[sign - 1] : undefined
+}
+
 /** Finds the function whose body a brace opens from the tokens before it. Called by {@link meaningOf}. @returns The function, or `undefined` for a brace that opens another thing. */
 function functionOfHead(
   { text, tokens, lineStarts }: TokenizedSource,
@@ -305,17 +318,29 @@ function functionOfHead(
       Math.max(lineStarts[firstLine - 1]!, end - DECLARATION_MAX_CHARS),
       end,
     )
-    const name = DECLARED_NAME.exec(`${line}${words.join(' ')}`)?.[1]
-    // Where the arrow stands in a call (`const send = useCallback(() => {`), its head holds no name.
-    return { firstLine, name, nameToken: head[words.indexOf(name ?? '')] }
+    const name =
+      givenNameIn(words) ?? DECLARED_NAME.exec(`${line}${words.join(' ')}`)?.[1]
+    // Where the arrow stands in a call (`const send = useCallback(() => {`), its head declares no name.
+    const place = words.findIndex(
+      (word, index) =>
+        word === name && /^(?:const|let|var|val)$/.test(words[index - 1] ?? ''),
+    )
+    return { firstLine, name, nameToken: head[place] }
   }
   if (isValueSign(words.at(-1)!)) return undefined
   const place = declaredPlaceIn(words, path, around)
   if (place === undefined) return undefined
   // A method can have no name of its own: `[Symbol.iterator]() { … }`.
-  return NAME.test(words[place] ?? '')
-    ? { firstLine, name: words[place], nameToken: head[place] }
-    : { firstLine, name: undefined, nameToken: undefined }
+  if (!NAME.test(words[place] ?? ''))
+    return { firstLine, name: givenNameIn(words), nameToken: undefined }
+  const isDeclared =
+    !WORD_DECLARES_PATH.test(path) ||
+    words.some((word) => FUNCTION_WORDS.has(word))
+  return {
+    firstLine,
+    name: words[place],
+    nameToken: isDeclared ? head[place] : undefined,
+  }
 }
 
 /** Whether a word of {@link FUNCTION_WORDS} declares a function by what follows it: `fn(x)` and `func.call(x)` are calls, only `function` is no name anywhere. Called by {@link declaresFunction}. @example isDeclaring('fn', '(') // => false */

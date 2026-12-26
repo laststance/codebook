@@ -15,12 +15,13 @@ export type SourceHandler = {
   /** Whether the `try` can begin again, in a loop, so that every line can follow. */
   repeats: boolean
 }
-/** A clause behind a `try`, with the lines it covers, whether it starts the `try` again and whether it ends the function on every path. */
+/** A clause behind a `try`, with the lines it covers, whether it starts the `try` again, whether a word in it can lead out of it, and whether it ends the function on every path. */
 type Clause = {
   kind: 'catch' | 'finally' | 'else'
   firstLine: number
   lastLine: number
   repeats: boolean
+  jumps: boolean
   leaves: boolean
 }
 /** One block around a statement, from the inside out: the clauses behind it, whether it is one of them or a loop itself, and whether the function can go on behind it after an error that leaves it. */
@@ -48,9 +49,8 @@ const LOOP_LINE =
   /^(?:async\s+)?(?:for|while|until|loop)\b|\bdo(?:\s*\|[^|]*\|)?\s*$/
 /** The statement with which a `rescue` of Ruby begins its block again. */
 const RETRY_LINE = /^\s*retry(?:\s+(?:if|unless)\b|\s*$)/
-/** A statement of Python or Ruby that ends its function, with nothing behind it that can keep it from running. */
-const LEAVING_LINE =
-  /^\s*(?:return|raise)\b(?!.*\b(?:if|unless|while|until|rescue)\b)/
+/** A statement of Python that ends its function. */
+const LEAVING_LINE = /^\s*(?:return|raise)\b/
 /** The words of Python and Ruby that lead out of a clause and not out of its function. */
 const JUMP_LINE = /\b(?:break|continue|next|redo|retry)\b/
 /** The same words where blocks have braces. The end of a block without them (`endif`) and a branch (`case`) hide what stands under a condition. */
@@ -62,7 +62,7 @@ const LINE_ENDS_STATEMENT_PATH =
 /** The words that put the statement on the next line under a condition, by themselves (`else`) or with brackets (`if (…)`). */
 const HEAD_WORD = /^(?:if|for|while|with|await|else|do)$/
 
-/** Turns the clauses behind one `try` into what a statement in it can reach. Called by {@link handlersOf}. @param options.isInCatch - Whether the statement stands in one of the clauses that catch, whose errors only a `finally` sees. @param options.isAlone - Whether nothing around the `try` can catch an error of its clauses. @example reachedOf([{ kind: 'catch', firstLine: 4, lastLine: 5, repeats: false, leaves: false }], options) // the lines 4 to 5, behind which it goes on there and from line 6 on */
+/** Turns the clauses behind one `try` into what a statement in it can reach. Called by {@link handlersOf}. @param options.isInCatch - Whether the statement stands in one of the clauses that catch, whose errors only a `finally` sees. @param options.isAlone - Whether nothing around the `try` can catch an error of its clauses. @example reachedOf([{ kind: 'catch', firstLine: 4, lastLine: 5, repeats: false, jumps: false, leaves: false }], options) // the lines 4 to 5, behind which it goes on there and from line 6 on */
 function reachedOf(
   clauses: readonly Clause[],
   {
@@ -95,25 +95,30 @@ function reachedOf(
     goesOn: [],
     repeats: isInLoop,
   }
+  // A `break` in a `finally` takes the place of the `return` or the error that led there.
+  const isOverridden = clauses.some(
+    ({ kind, jumps }) => kind === 'finally' && jumps,
+  )
   // A clause that ends the function goes on nowhere, unless another `try` can take up what it throws.
   const behindOf = ({ leaves }: Clause): SourceHandler[] =>
-    leaves && isAlone ? [] : [behind]
+    leaves && isAlone && !isOverridden ? [] : [behind]
   // An error that is caught lets the function go on, also when nobody cites its `catch`.
   const isCaught = isThrow && catching.length > 0
   // One clause that goes on is enough: which of them catches is not known.
   const behindCaught = isCaught ? catching.flatMap(behindOf).slice(0, 1) : []
+  const behindExit = isOverridden ? [behind] : behindCaught
   return [
     // Behind the `finally` of a `return` or of an error nobody catches no loop goes on either.
     ...closing.map((lines) =>
-      isCaught
-        ? { ...lines, goesOn: [...closing, ...behindCaught] }
+      isCaught || isOverridden
+        ? { ...lines, goesOn: [...closing, ...behindExit] }
         : { ...lines, repeats: false },
     ),
     ...catching.map((clause) => ({
       ...linesOf(clause),
       goesOn: [linesOf(clause), ...closing, ...behindOf(clause)],
     })),
-    ...behindCaught.map((lines) => ({ ...lines, goesOn: [lines] })),
+    ...behindExit.map((lines) => ({ ...lines, goesOn: [lines] })),
   ]
 }
 
@@ -151,7 +156,7 @@ function blockBehind(
   return at
 }
 
-/** Whether a `return` or `throw` in a block runs whenever the block does: nothing on its line or the one before puts it under a condition. Called by {@link leavesInBraces}. @example standsByItself(sourceOf('if (isFatal)\n  return 1'), 4, 'src/a.ts') // => false */
+/** Whether a `return` or `throw` in a block runs whenever the block does: nothing on its line or the one before puts it under a condition. Called by {@link endOfBlock}. @example standsByItself(sourceOf('if (isFatal)\n  return 1'), 4, 'src/a.ts') // => false */
 function standsByItself(
   source: TokenizedSource,
   exit: number,
@@ -173,27 +178,31 @@ function standsByItself(
   return canEndStatement && !HEAD_WORD.test(tokenTextOf(text, tokens, head))
 }
 
-/** Whether the block of a clause ends its function on every path. Where a word can lead out of the block, or what holds a `return` is not plain, the answer is no. Called by {@link clausesBehind}. @param open - The token of the block's brace. @example leavesInBraces(sourceOf('{ report(); return 1 }'), 0, 'src/a.ts') // => true */
-function leavesInBraces(
+/** Tells of the block of a clause whether a word in it can lead out of it, and whether it ends its function on every path. Where what holds a `return` is not plain, it does not. Called by {@link clausesBehind}. @param open - The token of the block's brace. @example endOfBlock(sourceOf('{ report(); return 1 }'), 0, 'src/a.ts') // => { jumps: false, leaves: true } */
+function endOfBlock(
   source: TokenizedSource,
   open: number,
   path: string,
-): boolean {
+): Pick<Clause, 'jumps' | 'leaves'> {
   const { text, tokens } = source
   const inside = Array.from(
     { length: tokens.pairs[open]! - open - 1 },
     (_unused, offset) => open + 1 + offset,
   )
   const wordOf = (index: number): string => tokenTextOf(text, tokens, index)
-  return (
-    !inside.some((index) => JUMP_WORD.test(wordOf(index))) &&
-    inside.some(
-      (index) =>
-        tokens.parents[index] === open &&
-        /^(?:return|throw)$/.test(wordOf(index)) &&
-        standsByItself(source, index, path),
-    )
+  const jumps = inside.some((index) => JUMP_WORD.test(wordOf(index)))
+  // Behind the end of an element (`</p>`) words of a page can look like code.
+  const holdsWords = inside.some(
+    (index) =>
+      tokens.parents[index] === open &&
+      wordOf(index) === '<' &&
+      wordOf(index + 1) === '/',
   )
+  const isExit = (index: number): boolean =>
+    tokens.parents[index] === open &&
+    /^(?:return|throw)$/.test(wordOf(index)) &&
+    standsByItself(source, index, path)
+  return { jumps, leaves: !jumps && !holdsWords && inside.some(isExit) }
 }
 
 /** Lists the clauses that follow a closing brace (`} catch (error) { … } finally { … }`). Called by {@link handlersInBraces}. */
@@ -218,7 +227,7 @@ function clausesBehind(
       firstLine: lineOfToken(source, at),
       lastLine: lineOfToken(source, end),
       repeats: false,
-      leaves: leavesInBraces(source, block, path),
+      ...endOfBlock(source, block, path),
     })
     at = end + 1
   }
@@ -269,26 +278,35 @@ export function handlersInBraces(
 /** The number of blanks a line begins with. Called by {@link handlersByIndentation} and {@link clausesAt}. @example indentOf('  a') // => 2 */
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
-/** Whether a clause of Python or Ruby ends its function on every path, as {@link leavesInBraces} tells it elsewhere. Called by {@link clausesAt}. @example leavesByIndentation(['except Stop:', '    return 1'], { firstLine: 1, lastLine: 2 }) // => true */
-function leavesByIndentation(
+/** Tells the same of a clause that is read by its indentation, as {@link endOfBlock} does elsewhere. Called by {@link clausesAt}. @example endOfLines(['except Stop:', '    return 1'], { firstLine: 1, lastLine: 2 }, 'src/a.py') // => { jumps: false, leaves: true } */
+function endOfLines(
   lines: readonly string[],
   { firstLine, lastLine }: Pick<Clause, 'firstLine' | 'lastLine'>,
-): boolean {
+  path: string,
+): Pick<Clause, 'jumps' | 'leaves'> {
   const inside = lines
     .slice(firstLine, lastLine)
     .filter((line) => !/^\s*(?:#|$)/.test(line))
   const indent = indentOf(inside[0] ?? '')
-  return (
-    !inside.some((line) => JUMP_LINE.test(line)) &&
-    inside.some((line) => indentOf(line) === indent && LEAVING_LINE.test(line))
-  )
+  const jumps = inside.some((line) => JUMP_LINE.test(line))
+  // Ruby has texts, conditions behind a statement and blocks that no indentation tells.
+  const isPlain =
+    /\.py$/i.test(path) && !inside.some((line) => line.endsWith('\\'))
+  return {
+    jumps,
+    leaves:
+      isPlain &&
+      !jumps &&
+      inside.some(
+        (line) => indentOf(line) === indent && LEAVING_LINE.test(line),
+      ),
+  }
 }
 
-/** Lists the clauses that follow a line of Python or Ruby with its own indentation, up to the next statement there. Called by {@link handlersByIndentation}. @param from - The line the search begins behind. */
+/** Lists the clauses that follow a line of Python or Ruby with its own indentation, up to the next statement there. Called by {@link handlersByIndentation}. @param options.from - The line the search begins behind. */
 function clausesAt(
   lines: readonly string[],
-  from: number,
-  indent: number,
+  { from, indent, path }: { from: number; indent: number; path: string },
 ): Clause[] {
   const clauses: Clause[] = []
   for (let line = from + 1; line <= lines.length; line++) {
@@ -310,28 +328,30 @@ function clausesAt(
       firstLine: line,
       lastLine: line,
       repeats: false,
+      jumps: false,
       leaves: false,
     })
   }
   return clauses.map((clause) => ({
     ...clause,
-    leaves: leavesByIndentation(lines, clause),
+    ...endOfLines(lines, clause, path),
   }))
 }
 
 /**
  * Lists the same lines as {@link handlersInBraces} for Python and Ruby, whose blocks are told by indentation.
  * Called by the reader of a source's flow ({@link sourceFlowOf}) for a cited `return` or `raise`.
- * @param lines - The source's lines.
+ * @param lines - The source's lines, empty where one begins inside a text.
  * @param exitLine - The statement's line, counted from 1.
- * @param isThrow - Whether it raises an error.
+ * @param options.path - The source's path.
+ * @param options.isThrow - Whether it raises an error.
  * @returns The lines, those of the innermost `try` first.
- * @example handlersByIndentation(['try:', '    raise stop', 'except Stop:', '    pass'], 2, true).map(({ firstLine }) => firstLine) // => [3, 5]
+ * @example handlersByIndentation(['try:', '    raise stop', 'except Stop:', '    pass'], 2, { path: 'src/a.py', isThrow: true }).map(({ firstLine }) => firstLine) // => [3, 5]
  */
 export function handlersByIndentation(
   lines: readonly string[],
   exitLine: number,
-  isThrow: boolean,
+  { path, isThrow }: { path: string; isThrow: boolean },
 ): SourceHandler[] {
   const blocks: BlockAround[] = []
   // The statement can stand on the line of its `try:`.
@@ -342,7 +362,7 @@ export function handlersByIndentation(
     if (!text.trim() || indentOf(text) >= indent) continue
     indent = indentOf(text)
     const head = text.trimStart()
-    const following = clausesAt(lines, exitLine, indent)
+    const following = clausesAt(lines, { from: exitLine, indent, path })
     // The branches of an `if` or a loop follow each other the same way.
     const clauses = following.every(({ kind }) => kind === 'else')
       ? []

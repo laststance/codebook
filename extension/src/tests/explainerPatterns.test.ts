@@ -1135,6 +1135,18 @@ test('a tour goes on behind a try whose catch returns only on some paths', async
       before: ['  try {'],
       behind: ['  } catch {', '    report()', '  }'],
     }),
+    // What a `finally` jumps to takes the place of the return.
+    await tourBehindCatch(['    return 2', '  } finally {', '    break'], {
+      before: ['  for (const row of rows) {'],
+      behind: ['  }'],
+    }),
+    // A text can speak of a return.
+    await tourBehindCatch([
+      '    const hint = <p>Please',
+      '      return home</p>',
+    ]),
+    await inPython('if isOpen', 'print("""', 'return help', '""")'),
+    await inPython('if isOpen', "print('usage \\", "return help')"),
     await inPython('with suppress(Stop)', 'raise'),
     await inPython('for row in rows', 'if isSmall: break', 'return 1'),
     await inPython('if isOpen', 'if isFatal:', '    return 1'),
@@ -1143,6 +1155,52 @@ test('a tour goes on behind a try whose catch returns only on some paths', async
   // Assert
   for (const outcome of drawn)
     assert.match(outcome, /^<figure class="codebook-explainer"/)
+})
+
+// Value: protects=the author of a tour through a component that returns, then runs what the reader pressed; fails_when=an arrow function without braces counts as lines of the function it is written in, so the press after the return is refused, or every line beside one passes; why_new=found by a comparison with the TypeScript compiler after the Codex check of 0.2.196 (explainer-patterns.mjs:301); seam=the lines of an invented function
+test('a tour may go from a return to an arrow function without braces that the function wrote before', async () => {
+  // Arrange
+  const body = [
+    '  const send = (text) => post(text)',
+    '  const stop = useCallback(',
+    '    () =>',
+    '      halt(),',
+    '    [rows],',
+    '  )',
+    '  const size = measure(',
+    '    stop,',
+    '  )',
+    '  const halt = () => {',
+    '    post(size)',
+    '  }',
+    '  return 1',
+  ]
+  const returned = { line: 18, has: 'return 1' }
+
+  // Act
+  const drawn = [
+    await tourOf(body, [returned, { line: 6, has: 'post(text)' }]),
+    await tourOf(body, [returned, { line: 9, has: 'halt()' }]),
+    await tourOf(body, [returned, { line: 16, has: 'post(size)' }]),
+  ]
+  const refused = [
+    await tourOf(body, [returned, { line: 6, has: 'const send' }]),
+    await tourOf(body, [returned, { line: 12, has: 'measure(' }]),
+    await tourOf(body, [returned, { line: 13, has: 'stop,' }]),
+    await tourOf(body, [returned, { line: 10, has: '[rows]' }]),
+    await tourOf(body, [returned, { line: 15, has: 'halt = () => {' }]),
+  ]
+
+  // Assert
+  for (const outcome of drawn)
+    assert.match(outcome, /^<figure class="codebook-explainer"/)
+  assert.deepEqual(refused.map(refusedPlaceOf), [
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+    'steps[2] after steps[1]',
+  ])
 })
 
 // Value: protects=the reader of a tour through two files that each have a function of one name; fails_when=the call of the other file's own function counts as a call of the one that was left, so a line behind its return is drawn; why_new=hosted review of 0.2.196 (explainer-patterns.mjs:293); seam=the lines of two invented files
@@ -1211,6 +1269,47 @@ test('a call by name enters a function again wherever the other file can mean it
         ...close,
       ],
       'finish(row)',
+    ),
+    // Only the function itself knows the name of an expression.
+    await tourThroughNamesake(
+      'src/close.ts',
+      ['const local = function finish(row) { return row }', ...close],
+      'finish(row)',
+    ),
+    await tourThroughNamesake(
+      'src/close.ts',
+      [
+        'const local =',
+        '  function finish(row) {',
+        '    return row',
+        '  }',
+        ...close,
+      ],
+      'finish(row)',
+    ),
+    await tourThroughNamesake(
+      'src/close.ts',
+      [
+        'function rows() {',
+        '  log(1)',
+        '  { log(2) }',
+        '  function finish() {}',
+        '}',
+        ...close,
+      ],
+      'finish(row)',
+    ),
+    // The constant can hold what another file gives.
+    await tourThroughNamesake(
+      'src/close.ts',
+      ['const finish = isOld ? jobs.first : (row) => {', '}', ...close],
+      'finish(row)',
+    ),
+    // Without an import or export the functions of all scripts of a page share their names.
+    await tourThroughNamesake(
+      'page/close.js',
+      ['function finish(row) {', '}', 'finish(1)'],
+      'finish(1)',
     ),
     // Two functions of one package can carry one name with other parameters.
     await tourThroughNamesake(

@@ -670,3 +670,212 @@ test('a method whose brace stands on the next line is no part of the function ar
   // Assert
   assert.deepEqual(functions, ['-', '-', '-', '-'])
 })
+
+// Value: protects=the author of a true tour through a `return` whose `finally` jumps out of a loop; fails_when=the line behind the loop counts as one no path reaches; why_new=Codex check of the fixes for the hosted review of 0.2.196 (tryHandlersOf.ts:98); seam=none (the real tokens)
+test('a finally that jumps lets the function go on behind a return, and one that only cleans up does not', () => {
+  // Arrange
+  const handlersWith = (closing: string) =>
+    sourceFlowOf(
+      [
+        'function work(rows) {',
+        '  for (const row of rows) {',
+        '    try {',
+        '      return row',
+        '    } catch {',
+        '      return 2',
+        '    } finally {',
+        `      ${closing}`,
+        '    }',
+        '  }',
+        '  log(rows)',
+        '}',
+      ],
+      'src/work.ts',
+    ).exitIn({ line: 4, has: 'return row' })?.handlers ?? []
+  const isBehind = ({ lastLine }: { lastLine: number }) => lastLine === Infinity
+
+  // Act
+  const [jumping, closing] = ['break', 'close()'].map((statement) => {
+    const handlers = handlersWith(statement)
+    const goesOnBehind = (firstLine: number) =>
+      handlers
+        .find((handler) => handler.firstLine === firstLine)
+        ?.goesOn.some(isBehind)
+    // From the return itself, from its `catch` and from its `finally`.
+    return [handlers.some(isBehind), goesOnBehind(5), goesOnBehind(7)]
+  })
+
+  // Assert
+  assert.deepEqual(jumping, [true, true, true])
+  assert.deepEqual(closing, [false, false, false])
+})
+
+// Value: protects=the author of a true tour behind a `rescue` of Ruby, whose texts, conditions and blocks no indentation tells; fails_when=a line of a text that begins with `return` counts as the end of the method; why_new=Codex check of the fixes for the hosted review of 0.2.196 (tryHandlersOf.ts:277); seam=none (the real lines)
+test('a rescue of Ruby is never read as leaving its method', () => {
+  // Arrange
+  const flow = sourceFlowOf(
+    [
+      'def save',
+      '  begin',
+      '    raise stop',
+      '  rescue Stop',
+      '    puts <<~HELP',
+      '    return help to the shelf',
+      '    HELP',
+      '  end',
+      '  log',
+      'end',
+    ],
+    'lib/save.rb',
+  )
+
+  // Act
+  const handlers = flow.exitIn({ line: 3, has: 'raise stop' })?.handlers
+
+  // Assert
+  assert.equal(
+    handlers?.some(({ lastLine }) => lastLine === Infinity),
+    true,
+  )
+})
+
+// Value: protects=the author of a true tour past a line that only speaks of a return, or returns under a condition; fails_when=words of a page, a text of PHP over several lines, a function named `raise`, or the branch behind `?:` of Kotlin counts as the end of the function; why_new=found by a comparison with the parsers of TypeScript and PHP after the Codex check of 0.2.196 (sourceFlowOf.ts:170); seam=none (the real tokens)
+test('a text, a name or an alternative that looks like a return ends no function', () => {
+  // Arrange
+  const page = sourceFlowOf(
+    [
+      'function Help() {',
+      '  return (',
+      '    <p>',
+      '      Press it to',
+      '      return home',
+      '    </p>',
+      '  )',
+      '}',
+    ],
+    'src/Help.tsx',
+  )
+  const php = [
+    'function script(): string',
+    '{',
+    '    $code = <<<JS',
+    '    return false;',
+    '    JS;',
+    '    return $code;',
+    '}',
+    'function query(): string',
+    '{',
+    '    $code = "one;',
+    '    return false;";',
+    '    return $code;',
+    '}',
+    'function plain(): int',
+    '{',
+    '    return 1;',
+    '}',
+  ]
+  const kotlin = sourceFlowOf(
+    ['fun load(): Row? {', '  val row = find(1) ?: return null', '}'],
+    'src/Load.kt',
+  )
+  const raising = sourceFlowOf(
+    ['function lift(field) {', '  raise(field)', '  log(field)', '}'],
+    'src/lift.ts',
+  )
+
+  // Act
+  const ends = [
+    page.exitIn({ line: 5, has: 'return home' }),
+    kotlin.exitIn({ line: 2, has: 'val row = find(1)' }),
+    kotlin.exitIn({ line: 2, has: 'return null' }),
+    raising.exitIn({ line: 2, has: 'raise(field)' }),
+  ].map((exit) => exit?.line)
+  const functions = functionsOf(php, 'src/script.php')
+  const inCsharp = functionsOf(
+    ['void Open() {', '  Log(@"Stop;', 'return home");', '  Log(1);', '}'],
+    'src/Door.cs',
+  )[3]
+
+  // Assert
+  assert.deepEqual(ends, [undefined, undefined, 2, undefined])
+  assert.deepEqual(
+    [4, 6, 11, 12, 16].map((line) => functions[line - 1]),
+    ['-', '-', '-', '-', '14 plain'],
+  )
+  assert.equal(inCsharp, '-')
+})
+
+// Value: protects=the author of a tour that enters a function again by a call this language writes in its own way; fails_when=a call with a block, or one without brackets, counts as a declaration or as no call, so the lines behind it are refused; why_new=found while looking for more cases of the Codex check of 0.2.196 (functionBodiesOf.ts:292); seam=none (the real tokens)
+test('a call that hands over a block or needs no brackets is a call', () => {
+  // Arrange
+  const isCall = (path: string, line: string) =>
+    sourceFlowOf([line], path).isCallIn({ line: 1, has: 'work' }, 'work')
+
+  // Act
+  const calls = [
+    isCall('src/Work.swift', 'work(1) { print($0) }'),
+    isCall('src/Work.kt', 'work { log(it) }'),
+    isCall('src/work.rb', 'total = work(1) { |row| row }'),
+    isCall('src/work.rb', 'work 1'),
+    isCall('bin/work.sh', 'work "$next"'),
+    isCall('src/work.ts', 'const work = limit(work(1), (row) => { log(row) })'),
+  ]
+  const declarations = [
+    isCall('src/Work.swift', 'func work(n: Int) {}'),
+    isCall('src/Work.java', 'int work(int n) {}'),
+    isCall('bin/work.sh', 'work() { :; }'),
+  ]
+
+  // Assert
+  assert.deepEqual(calls, [true, true, true, true, true, true])
+  assert.deepEqual(declarations, [false, false, false])
+})
+
+// Value: protects=the author of a tour that leaves a handler of an object and calls it again; fails_when=the function has no name or that of the object, so its call is not recognised and the right tour is refused; why_new=found while looking for more cases of the Codex check of 0.2.196 (functionBodiesOf.ts:292); seam=none (the real tokens)
+test('a function that a property or an assignment holds carries that name', () => {
+  // Act
+  const functions = functionsOf(
+    [
+      'export const store = {',
+      '  finish: async (row) => {',
+      '    log(row)',
+      '  },',
+      '  close: function (row) {',
+      '    log(row)',
+      '  },',
+      '}',
+      'exports.open = (row) => {',
+      '  log(row)',
+      '}',
+      'const one = { size: 1, stop: (row) => {',
+      '  log(row)',
+      '} }',
+    ],
+    'src/store.js',
+  )
+
+  // Assert
+  assert.deepEqual(
+    [3, 6, 10, 13].map((line) => functions[line - 1]),
+    ['2 finish', '5 close', '9 open', '12 stop'],
+  )
+})
+
+// Value: protects=the author of a tour that leaves a decorator of Python and then runs what it returned; fails_when=the lines of an inner function whose parameters stand on lines of their own count as lines of the outer one; why_new=found by a comparison with the parser of Python after the Codex check of 0.2.196 (sourceFlowOf.ts:77); seam=none (the real lines)
+test('an inner function of Python with its parameters over several lines is no part of the outer one', () => {
+  // Act
+  const functions = functionsOf(
+    [
+      'def outer(run):',
+      '    def inner(',
+      '        *rows,',
+      '    ):',
+      '        log(rows)',
+      '    return inner',
+    ],
+    'src/outer.py',
+  )
+
+  // Assert
+  assert.deepEqual([functions[4], functions[5]], ['-', '1 outer'])
+})
