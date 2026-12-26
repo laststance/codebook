@@ -1330,7 +1330,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads and parses a history's learning material with the hash of its file, by which its figures name it; the read behind {@link readLearningMaterialFile}, {@link readSavedExplainers} and {@link readFigures}.
+   * Reads and parses a history's learning material with the hash of its file, by which its figures name it; the read behind {@link readLearningMaterialFile} and {@link readSavedExplainers}.
    * @param studyId - The history's study id.
    * @returns The saved material and the SHA-256 of its bytes, or `undefined` before the first save.
    * @throws What {@link readLearningMaterialFile} throws.
@@ -1360,20 +1360,31 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
-   * Reads the records of the figures saved with a history's current explanation, as the chat wrote them; called for the learning-material resource, from which a chat revises an explanation.
+   * Reads the records of the figures saved with one revision of a history's explanation, as the chat wrote them; called for the learning-material resource, from which a chat revises an explanation, and by {@link readFigures}.
    * @param studyId - The history's study id.
-   * @returns The records with their version, or `undefined` when the explanation has no figures.
+   * @param revision - The revision of the explanation the caller read: a save can land after that read, and figures of another one never stand beside it.
+   * @returns
+   * - the records with their version, none for an explanation without figures
+   * - `undefined` when another revision stands there by now, so the caller reads the explanation again
    * @throws When the material or the figures cannot be read.
-   * @example await store.readSavedExplainers(studyId) // => { version: 1, records: [{ id: 'card', kind: 'trace-table', … }] }
+   * @example await store.readSavedExplainers(studyId, 2) // => { version: 1, records: [{ id: 'card', kind: 'trace-table', … }] }
    */
   async readSavedExplainers(
     studyId: string,
+    revision: number,
   ): Promise<SavedExplainers | undefined> {
     const stored = await this.readHashedLearningMaterial(studyId)
-    return stored && this.readExplainersOf(studyId, stored)
+    if (stored?.material.revision !== revision) return undefined
+    const saved = await this.readExplainersOf(studyId, stored)
+    if (saved) return saved
+    // A save that landed since took the file away with the revision it replaced, so no file proves no lack of figures by itself.
+    const current = await this.readHashedLearningMaterial(studyId)
+    return current?.materialHash === stored.materialHash
+      ? { version: EXPLAINER_RECORDS_VERSION, records: [] }
+      : undefined
   }
 
-  /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers}, {@link readFigures} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
+  /** Reads the figures' file of a learning material just read; called by {@link readSavedExplainers} and {@link decideFigures}. @example await this.readExplainersOf(studyId, { material, materialHash }) // => { version: 1, records: […] } */
   private readExplainersOf(
     studyId: string,
     {
@@ -1403,17 +1414,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     studyId: string,
     revision: number,
   ): Promise<SavedFigure[] | undefined> {
-    const stored = await this.readHashedLearningMaterial(studyId)
-    if (stored?.material.revision !== revision) return undefined
-    const saved = await this.readExplainersOf(studyId, stored)
-    // A save that landed since took the file away with the revision it replaced, so no file proves no lack of figures by itself.
-    if (
-      !saved &&
-      (await this.readHashedLearningMaterial(studyId))?.materialHash !==
-        stored.materialHash
-    )
-      return undefined
-    if (!saved || saved.records.length === 0) return []
+    const saved = await this.readSavedExplainers(studyId, revision)
+    if (!saved) return undefined
+    if (saved.records.length === 0) return []
     const history = await this.read(studyId)
     const stops = recordedStopsOf(
       history.entries,

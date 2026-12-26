@@ -23,6 +23,7 @@ import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import * as explainersFileModule from '../replayFigures/explainersFile'
 import type { SavedRecord } from '../replayFigures/savedExplainers'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { readLearningMaterialResource } from '../utils/readLearningMaterialResource'
 
 import { realProcessStart } from './utils/realProcessStart'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -296,6 +297,66 @@ test('figures are given for the revision they are shown with only, also when a s
   )
 })
 
+// Value: protects=a chat that revises an explanation from what it read: the figures it sends back belong to the text it read; fails_when=a save that lands between the two reads puts the new revision's figures beside the old text, or takes the old figures away without a word; why_new=0.2.196 hosted review; seam=the save lands right after the store has read the text
+test('the learning material and its figures are answered from one revision, also when a save lands between the reads', async (context) => {
+  // Arrange
+  const { store, otherStore, studyId } = await savedHistory(context)
+  await store.saveLearningMaterial(studyId, 0, CONTENT, [THEMES])
+  let savesToCome = 0
+  const { readLearningMaterial } = store
+  context.mock.method(
+    store,
+    'readLearningMaterial',
+    async (...asked: Parameters<typeof readLearningMaterial>) => {
+      const material = await readLearningMaterial.apply(store, asked)
+      const revision = material?.revision ?? 0
+      if (savesToCome > 0) {
+        savesToCome -= 1
+        await otherStore().saveLearningMaterial(studyId, revision, CONTENT, [
+          { ...THEMES, id: `of-revision-${revision + 1}` },
+        ])
+      }
+      return material
+    },
+  )
+  const answered = async () => {
+    const resource = await readLearningMaterialResource(
+      store,
+      studyId,
+      'learning-material',
+    )
+    assert.ok('text' in resource)
+    const { revision, explainers, explainersUnreadable } = JSON.parse(
+      JSON.parse(resource.text).content,
+    )
+    return {
+      revision,
+      figures: explainers?.map(({ id }: { id: string }) => id),
+      explainersUnreadable,
+    }
+  }
+
+  // Act
+  savesToCome = 1
+  const afterOneSave = await answered()
+  savesToCome = 2
+  const afterTwoSaves = await answered()
+
+  // Assert
+  assert.deepEqual(afterOneSave, {
+    revision: 2,
+    figures: ['of-revision-2'],
+    explainersUnreadable: undefined,
+  })
+  // The text was read at revision 2 and then at 3, and each time another save came.
+  assert.deepEqual(afterTwoSaves, {
+    revision: 3,
+    figures: undefined,
+    explainersUnreadable:
+      'The figures saved with this explanation cannot be read. Send explainers with the next save: a list of figures takes their place, and [] takes them away.',
+  })
+})
+
 // Value: protects=the figures a newer Codebook saved, when this one saves the explanation again; fails_when=the file of a newer version is refused, or a save that leaves figures out drops or lowers it; why_new=Cycle 0199; seam=the newer file is written by hand
 test('figures of a newer version are kept through a save of this one and say that they need a newer Codebook', async (context) => {
   // Arrange
@@ -316,7 +377,7 @@ test('figures of a newer version are kept through a save of this one and say tha
   // Act
   await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
   const figures = await currentFigures(store, studyId)
-  const saved = await store.readSavedExplainers(studyId)
+  const saved = await store.readSavedExplainers(studyId, 2)
 
   // Assert
   assert.deepEqual(
@@ -351,7 +412,7 @@ test('a newer version’s file with more figures and more text than this version
 
   // Act
   await store.saveLearningMaterial(studyId, 1, { ...CONTENT, title: 'Themes' })
-  const saved = await store.readSavedExplainers(studyId)
+  const saved = await store.readSavedExplainers(studyId, 2)
 
   // Assert
   assert.deepEqual(saved, { version: 2, records })

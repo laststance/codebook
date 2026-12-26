@@ -41,17 +41,17 @@ export async function readLearningMaterialResource(
     NodeTestHistoryStore,
     'holdsHistoryFolder' | 'readSavedExplainers'
   > & {
-    readLearningMaterial(studyId: string): Promise<object | undefined>
+    readLearningMaterial(
+      studyId: string,
+    ): Promise<{ revision: number } | undefined>
   },
   studyId: string,
   suffix: string,
   pageJson: HistoryJsonPager = readJsonPage,
 ): Promise<ResourceContent> {
-  const material = await withKnownNodeHistory(store, studyId, async () =>
-    withFigureRecords(
-      store,
-      studyId,
-      await store.readLearningMaterial(studyId),
+  const material = await withKnownNodeHistory(store, studyId, () =>
+    withFigureRecords(store, studyId, () =>
+      store.readLearningMaterial(studyId),
     ),
   )
   return pageJson(

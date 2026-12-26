@@ -459,11 +459,9 @@ export async function readResource(
       nodeHistoryMatch[2]?.startsWith('learning-material/pages/')
     ) {
       // A step whose cited stop the seal withdrew after it was saved is named in withdrawnCitations, not refused: the agent needs this revision as the next save's expectedRevision (F3).
-      const material = await withKnownNodeHistory(store, studyId, async () =>
-        withFigureRecords(
-          store,
-          studyId,
-          await store.readLearningMaterialWithWithdrawals(studyId),
+      const material = await withKnownNodeHistory(store, studyId, () =>
+        withFigureRecords(store, studyId, () =>
+          store.readLearningMaterialWithWithdrawals(studyId),
         ),
       )
       const data = material ?? {

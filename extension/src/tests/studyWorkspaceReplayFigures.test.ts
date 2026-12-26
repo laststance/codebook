@@ -566,6 +566,52 @@ test('the learning material says that its figures cannot be read, and what a sav
   }
 })
 
+// Value: protects=a chat that revises the explanation of a test replay from what it read; fails_when=a save that lands while the resource is read puts the new revision's figures beside the old text; why_new=0.2.196 hosted review; seam=the save lands right after the store has read the text
+test('the learning material of a test replay never answers with the figures of another revision', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const store = harness.service.nodeHistoryStore!
+    const { studyId } = await saveTwoStopNodeHistory(store)
+    await explainAs(harness, studyId, 0, 'first')
+    const { readLearningMaterialWithWithdrawals } = store
+    const reading = context.mock.method(
+      store,
+      'readLearningMaterialWithWithdrawals',
+      async (asked: string) => {
+        reading.mock.restore()
+        const material = await readLearningMaterialWithWithdrawals.call(
+          store,
+          asked,
+        )
+        await explainAs(harness, studyId, 1, 'second')
+        return material
+      },
+    )
+
+    // Act
+    const resource = await readResource(
+      harness.service,
+      `codebook://node-history/${studyId}/learning-material`,
+    )
+
+    // Assert
+    assert.ok('text' in resource)
+    const material = JSON.parse(JSON.parse(resource.text).content)
+    assert.deepEqual(
+      {
+        revision: material.revision,
+        figures: material.explainers.map(
+          ({ title }: { title: string }) => title,
+        ),
+      },
+      { revision: 2, figures: ['second'] },
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=a small model that corrects its record from the refusal; fails_when=the refusal is worded as a wrong citation of a step, asks for one more read of the history, or repeats itself as its own cause; why_new=Cycle 0199; seam=none
 test('a refused figure answers with its own recovery: correct each place and send the whole save again', async () => {
   // Arrange
