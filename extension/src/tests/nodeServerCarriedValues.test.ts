@@ -190,6 +190,58 @@ test(
   },
 )
 
+// protects=the password a chat makes up for an account that the run registers, in a run that carries nothing; fails_when=it can be read in the declaration, a variable, the server's output, the answer or a saved file because it stands there under a name that says nothing; no_claim=a password under 8 characters
+test(
+  'the password of an account that the run registers is masked by its value, also where the server repeats it',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const madeUp = ['orchard', 'Lane', '4471'].join('')
+    const { run, events, sealAndRead, savedDirectory, registered } =
+      await carriedRun(t, {
+        request: {
+          method: 'POST',
+          path: '/enroll',
+          contentType: 'application/json',
+          body: JSON.stringify({
+            email: 'learner@example.test',
+            password: madeUp,
+            password_confirmation: madeUp,
+          }),
+        },
+        stops: [{ at: 'enroll' }],
+      })
+
+    // Act
+    await run.sendRequest('first')
+    const answered = await throughStops(run)
+    const { history, summary } = await sealAndRead()
+
+    // Assert
+    assert.equal(answered.response?.body, '{"welcome":"[masked]"}')
+    assert.deepEqual(registered, [madeUp])
+    assert.equal(JSON.stringify(events).includes(madeUp), false)
+    assert.equal((await savedBytesOf(savedDirectory)).includes(madeUp), false)
+    assert.equal(
+      history.header.configuration.request.body,
+      '{"email":"learner@example.test","password":"[masked]","password_confirmation":"[masked]"}',
+    )
+    const { model } = presentServerHistory(history, summary)
+    const stop = model.events.find((event) => event.type === 'stop')
+    assert.equal(stop?.facts['value:repeated'], '[masked]')
+    assert.match(
+      model.events
+        .flatMap((event) =>
+          event.type === 'output' && event.channel === 'stdout'
+            ? [event.text]
+            : [],
+        )
+        .join(''),
+      /^enrolling with \[masked\]\n$/,
+    )
+  },
+)
+
 // protects=an API that signs a client in with a token in its answer: the next request arrives with it, and its value is masked in the very answer that gives it; fails_when=the header is missing or misses its scheme, the answer shows the token, or a file holds it; no_claim=a token in another format than JSON
 test(
   'a request carries the token an earlier answer holds, and that answer shows it masked',

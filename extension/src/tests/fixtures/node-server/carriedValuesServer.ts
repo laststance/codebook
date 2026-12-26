@@ -83,6 +83,18 @@ function register(response: ServerResponse): void {
   answer(response, 201, { created: true })
 }
 
+/** Registers a person with the password they typed twice, and repeats it in the log and in the answer, as a careless server does. */
+async function enroll(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const { password_confirmation: repeated } = JSON.parse(
+    await bodyOf(request),
+  ) as { password_confirmation: string }
+  console.log(`enrolling with ${repeated}`) // stop: enroll
+  answer(response, 201, { welcome: repeated })
+}
+
 /** Signs a client in: with a session cookie, or with a token in the body. */
 async function signIn(
   request: IncomingMessage,
@@ -142,6 +154,7 @@ createServer((request, response) => {
       refreshToken: issue('refresh'),
     })
   else if (url === '/register') register(response)
+  else if (url === '/enroll') void enroll(request, response)
   else if (url === '/account')
     answer(response, 200, { data: { accessToken: accountToken } })
   else if (url === '/login') void signIn(request, response, false)

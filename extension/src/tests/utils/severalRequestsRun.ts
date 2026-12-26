@@ -36,6 +36,7 @@ const STOP_VALUES = {
   late: 'note',
   cart: 'cartId',
   register: 'made',
+  enroll: 'repeated',
   renew: 'made',
   token: 'made',
   who: 'brought',

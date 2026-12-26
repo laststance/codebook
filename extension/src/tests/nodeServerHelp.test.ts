@@ -503,7 +503,7 @@ test('the skill, README and constants state the node-server signIn contract', as
   // Seen natively: a chat took the rule for a learner's account for one about every password, and offered three detours instead of one run.
   assert.ok(
     skill.includes(
-      'When the run itself registers a new account, make its password up and send it in both bodies, without `signIn`.',
+      'When the run itself registers a new account, make its password up and send it in both bodies, without `signIn`, and carry the cookies from the sign-in on.',
     ),
   )
   for (const phrase of [

@@ -701,9 +701,11 @@ export function writtenBy(manifest, published) {
     const own = sentencesOf(page), old = [...sentencesOf(byPath.get(page.path) ?? { contentHtml: '' })];
     return old.filter(sentence => own.has(sentence)).length * 2 <= old.length;
   };
+  // A second page with the words of a published one that still stands is new; one that only moved is not.
+  const kept = new Set(manifest.pages.map(({ path }) => path)), isCopy = page => !byPath.has(page.path) && kept.has(byWords.get(wordsOf(page))?.path);
   const anew = new Set(pages.filter(isAnew)), hashes = new Set(listIn(published, 'includedSources').map(source => `${source?.path} ${source?.sha256}`));
   return {
-    pages, isAnew: page => anew.has(page), isUpdate: anew.size * 2 <= manifest.pages.length, isUnchanged: ({ path, sha256 }) => hashes.has(`${path} ${sha256}`), reasonsBefore: listIn(published, 'leftOut'),
+    pages, isAnew: page => anew.has(page) || isCopy(page), isUpdate: anew.size * 2 <= manifest.pages.length, isUnchanged: ({ path, sha256 }) => hashes.has(`${path} ${sha256}`), reasonsBefore: listIn(published, 'leftOut'),
     citedBefore: published && new Set(before.flatMap(({ sources, diagrams, explainers, contentHtml }) => [...pathsNamedIn({ sources, diagrams, explainers }), ...inlineSourceLinksOf(contentHtml).map(({ path }) => path)])),
     ownOf: (page, textsOf) => {
       if (anew.has(page)) return textsOf(page);

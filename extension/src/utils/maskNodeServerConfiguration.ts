@@ -8,7 +8,9 @@ import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
 import { cutTextToLength } from './cutTextToLength'
 import { cutTextToUtf8Bytes } from './cutTextToUtf8Bytes'
+import { declaredBodySecretsOf } from './declaredBodySecretsOf'
 import { bodyFamilyOf, effectiveContentTypeOf } from './effectiveContentTypeOf'
+import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskNodeServerRequestBody } from './maskNodeServerRequestBody'
 import { maskSecretQueryValues } from './maskSecretQueryValues'
 
@@ -69,15 +71,23 @@ export function maskNodeServerConfiguration(
   configuration: NodeServerConfiguration,
 ): NodeServerConfiguration {
   const { request, signIn, additionalRequests } = configuration
+  const { secrets, words } = declaredBodySecretsOf(configuration)
+  // The value of a secret field is hidden in every field of every request: a confirmation repeats it under a name that says nothing.
+  const values = new Set([...secrets, ...words])
   return {
     ...configuration,
     // The sign-in route may carry a query too (`/api/login?token=…`); it is masked and cut like the request path.
     ...(signIn === undefined
       ? {}
       : { signIn: { ...signIn, path: maskedPath(signIn.path) } }),
-    request: maskRequest(request),
+    request: maskLearnerSecretData(maskRequest(request), values),
     ...(additionalRequests === undefined
       ? {}
-      : { additionalRequests: additionalRequests.map(maskRequest) }),
+      : {
+          additionalRequests: maskLearnerSecretData(
+            additionalRequests.map(maskRequest),
+            values,
+          ),
+        }),
   }
 }

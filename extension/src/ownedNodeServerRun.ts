@@ -49,6 +49,7 @@ import {
   declaredRequestRole,
   type CodebookRequestRole,
 } from './utils/codebookRequestHeaderValue'
+import { declaredBodySecretsOf } from './utils/declaredBodySecretsOf'
 import {
   describeDeclaredRequest,
   summarizeDeclaredRequest,
@@ -343,6 +344,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   // What a request takes from an earlier answer (a run that declares nothing of the kind never touches it).
   /** The cookies and tokens the answers gave so far. */
   private readonly carried: CarriedValues
+  /** The secrets the declared bodies hold themselves, such as the password a chat made up for an account that the run registers. */
+  private readonly declaredSecrets: LearnedValues
+  /** Whether the run holds values to mask: those of a declared body, or what an answer gives. */
+  private readonly holdsValues: boolean
   /** The requests whose answer may still teach the run a value to mask: a new session value may be printed before the headers that set it, a token before the body that answers it. The server's output is held meanwhile. */
   private readonly awaitedAnswers = new Set<RequestExchange>()
   /** Counts the changes of what may be shown: a new value to mask, the begin and the end of a hold. */
@@ -371,11 +376,17 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       ...(configuration.additionalRequests ?? []),
     ]
     this.carried = new CarriedValues(configuration)
-    if (input.history && this.carried.isUsed)
+    this.declaredSecrets = declaredBodySecretsOf(configuration)
+    const { secrets, words } = this.declaredSecrets
+    this.holdsValues = this.carried.isUsed || secrets.length + words.length > 0
+    this.addLocalSecrets([...secrets, ...words])
+    if (input.history && this.holdsValues)
       this.heldHistory = new HeldServerHistory(input.history, {
         text: (text) => this.maskText(text),
         data: (value) => maskLearnerSecretData(value, this.localSecrets),
       })
+    // No answer can teach the run another value, so nothing has to wait.
+    if (!this.carried.isUsed) this.heldHistory?.release()
     this.history = this.heldHistory ?? input.history
     this.core = new NodeProcessRun({
       workspace: input.workspace,
@@ -388,8 +399,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       notify: () => this.notify(),
       // The request's window is the HTTP exchange: a stop is judged by the window as it stood when it arrived.
       options: { stopsJudgedByArrivalWindow: true },
-      // Only a run that signs in or carries a value of an answer holds secret values to mask in its output and stop captures.
-      ...(this.carried.isUsed
+      // Only a run that signs in, carries a value of an answer or declares a password holds secret values to mask in its output and stop captures.
+      ...(this.holdsValues
         ? {
             knownValues: this.knownValues(),
             maskKnownText: (text: string) => this.maskText(text),
@@ -450,7 +461,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   get learnerSecrets(): ReadonlySet<string> | undefined {
-    return this.carried.isUsed ? this.publishedSecrets : undefined
+    return this.holdsValues ? this.publishedSecrets : undefined
   }
 
   /**
@@ -756,6 +767,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   async prepare(): Promise<void> {
     const { workspace, configuration } = this.input
     try {
+      await this.registerSecrets(this.declaredSecrets.secrets)
       await this.core.prepare({
         resolveStops: () =>
           this.dependencies.resolveStops(workspace, configuration),
@@ -1093,7 +1105,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (this.awaitedAnswers.size === 0) exchange.shownChars = text.length
     return settledPartOf(text.slice(0, exchange.shownChars), {
       privateRoots: this.core.privateRoots(),
-      ...(this.carried.isUsed
+      ...(this.holdsValues
         ? { knownValues: { ...this.knownValues(), holdback: () => 0 } }
         : {}),
     })

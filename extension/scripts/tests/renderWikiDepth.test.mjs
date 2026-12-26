@@ -270,10 +270,20 @@ test('an update is not asked for figures or text on the pages it leaves, and is 
     const outcomes = {
       touched: await outcomeOf(update([index, longer, ...left]), root),
       added: await outcomeOf(update([index, touched, ...left, added]), root),
+      copied: await outcomeOf(
+        update([index, touched, ...left, { ...touched, path: 'copy.html' }]),
+        root,
+      ),
+      moved: await outcomeOf(
+        update([index, { ...touched, path: 'moved.html' }, ...left]),
+        root,
+      ),
     }
 
     // Assert
     assert.equal(outcomes.touched, 'rendered')
+    assert.equal(outcomes.moved, 'rendered')
+    assert.match(outcomes.copied, /^1 page has no figure .*, on copy\.html\.$/)
     assert.match(
       outcomes.added,
       /^1 page has no figure but every page needs at least one: .*, on added\.html\.$/,
