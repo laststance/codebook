@@ -1802,6 +1802,12 @@ export const WIKI_PAGE_GUIDE_LINK_QUERY_CHARS = 2_048
 /** The sources each page offers in a Wiki route request at first; the number doubles while every page still fits {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES}. */
 export const WIKI_PAGE_ROUTE_FIRST_SOURCES = 4
 export const WIKI_CONTEXT_LINE_LIMIT = 80
+/** The most UTF-8 bytes of the lines a Wiki question brings of its chosen files once each has its first {@link WIKI_CONTEXT_LINE_LIMIT} lines: six files of some hundred lines are then read whole. */
+export const WIKI_WIDER_EXCERPTS_LIMIT_BYTES = 65_536
+/** The same once the model asked to read more, below {@link WIKI_EXCERPTS_LIMIT_BYTES} with room for definitions. */
+export const WIKI_WANTED_EXCERPTS_LIMIT_BYTES = 98_304
+/** The most lines a Wiki question brings of a file that does not fit whole. */
+export const WIKI_CONTEXT_WIDER_LINE_LIMIT = 320
 /** The most lines one code unit (a declaration with its brace block, and the comment above it when that fits) may bring into a Wiki question's excerpt of a long file: half of {@link WIKI_CONTEXT_LINE_LIMIT}, so one unit never fills an excerpt. Cycle 0122 (F3): a matching doc comment reached the model without the function it documents, and the answer called that function's behavior unknown. */
 export const WIKI_CONTEXT_UNIT_LINE_LIMIT = 40
 /** The fewest lines of a function too long for a whole unit that a Wiki question's excerpt takes as its head (the declaration line and the lines after it, up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT}); a head that cannot get this many lines in the budget left is not taken, and the anchor line stays alone. Cycle 0123 (F3, Issue #316): P06's 44-line `pasteItem` fell back to scattered lines, and the answer called what a paste creates undeterminable. */
@@ -1829,6 +1835,28 @@ export const WIKI_DEFINITION_FILE_LIMIT = 3
 /** The most names one sentence under a Wiki answer lists before it counts the rest. */
 export const WIKI_READING_NOTE_NAME_LIMIT = 5
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
+/** The most files, places and names a Wiki question's model may ask to read before it answers; it may ask once. */
+export const WIKI_WANTED_READING_LIMIT = 4
+/** The most lines of one place a Wiki question's model asks to read: four of them fit beside what it read before. */
+export const WIKI_WANTED_PLACE_LINE_LIMIT = 200
+/** The most files a word brings that a Wiki question's model asks to read and no file declares. */
+export const WIKI_WANTED_WORD_FILE_LIMIT = 2
+/** How often in one question a model may ask to read more: a second look is for what the first one showed to be elsewhere. */
+export const WIKI_WANTED_READING_ROUNDS = 2
+/** The most words of a Wiki question that are listed with the files holding them, the files listed for each, and the shortest word. */
+export const WIKI_RARE_WORD_LIMIT = 8
+export const WIKI_RARE_WORD_FILE_LIMIT = 4
+export const WIKI_RARE_WORD_MIN_CHARS = 3
+/** The largest share of the code files that may hold a word which still says where to look. */
+export const WIKI_RARE_WORD_SHARE = 0.06
+/** How long a Wiki question may have run when its model is still offered to read more: a slow model (Cursor's took 148 s for one request) would else pass {@link WIKI_TURN_LIMIT_MS}. */
+export const WIKI_READING_OFFER_LIMIT_MS = 120_000
+/** The smallest request, in UTF-8 bytes, in which a Wiki question's model may ask to read more; a model that takes less has no room for it. */
+export const WIKI_READING_PROMPT_MIN_BYTES = 32_768
+/** The most UTF-8 bytes of the list of files a Wiki question's model may ask to read. */
+export const WIKI_READABLE_PATHS_LIMIT_BYTES = 8_192
+/** The words a Wiki answer aims for; a reader leaves a longer one unread. */
+export const WIKI_ANSWER_TARGET_WORDS = 120
 /** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
 /**
@@ -1960,7 +1988,8 @@ export const WIKI_CONVERSATION_STYLE = [
   '.wiki-conversation-bar button{font-size:.75rem;border:0;background:none;color:var(--muted,#625f59);padding:.2rem .3rem;border-radius:4px;cursor:pointer}.wiki-conversation-bar button:hover{color:var(--text,CanvasText);text-decoration:underline}',
   '.wiki-conversation-fold::before{content:"▶";font-size:.7em;margin-right:.4em}.wiki-conversation-fold[aria-expanded=true]::before{content:"▼"}',
   '.wiki-turns{overflow:auto;min-height:0;padding:5px;margin:0 -5px;scroll-padding:6px;overflow-wrap:anywhere;border-radius:4px}.wiki-turns:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:-2px}',
-  '@media(max-width:700px){.wiki-turns{max-height:60vh}}',
+  // In one column the page scrolls as a whole: the field stays at the lower edge, so a reader far up in a long article can ask at once. What the keyboard focuses in the article comes to stand above it; a padding of the page itself would move the page while the learner types.
+  '@media(max-width:700px){.wiki-article :is(a,button,input,summary,[tabindex]){scroll-margin-bottom:7rem}.composer{position:sticky;bottom:0;z-index:2}.wiki-turns{max-height:45vh}}',
   '.wiki-turn{padding:.5rem 0}.wiki-turn+.wiki-turn{border-top:1px solid var(--border,#d8d5cf)}',
   '.wiki-question{font-weight:650;margin:0;white-space:pre-wrap}',
   '.wiki-turn-state{margin:.25rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-turn-state:empty{margin:0}.wiki-turn[data-state=failed] .wiki-turn-state{color:var(--changed,#8a3a1c)}',
@@ -1969,7 +1998,8 @@ export const WIKI_CONVERSATION_STYLE = [
   '.wiki-answer code{font-size:.9em;background:var(--panel-2,#efeeec);border-radius:3px;padding:.05em .25em}.wiki-answer pre{overflow:auto;padding:.5rem .7rem;background:var(--panel-2,#efeeec);border-radius:6px;white-space:pre}.wiki-answer pre code{background:none;padding:0}',
   '.wiki-answer table{border-collapse:collapse;font-size:.95em;display:block;overflow:auto}.wiki-answer th,.wiki-answer td{border-bottom:1px solid var(--border,#d8d5cf);padding:.25rem .8rem .25rem 0;text-align:left;vertical-align:top}',
   '.wiki-chip{font-size:.8em;white-space:nowrap;text-decoration:none;border:1px solid var(--border,#d8d5cf);border-radius:4px;padding:0 .3em;background:var(--panel,#fff)}.wiki-chip:hover{border-color:var(--link,LinkText)}',
-  '.wiki-sources,.wiki-notes{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty{margin:0}.wiki-notes{color:var(--muted,#625f59)}',
+  '.wiki-sources,.wiki-notes,.wiki-gaps{list-style:none;margin:.4rem 0 0;padding:0;font-size:.8rem}.wiki-sources:empty,.wiki-notes:empty,.wiki-gaps:empty{margin:0}.wiki-notes,.wiki-gaps{color:var(--muted,#625f59)}',
+  '.wiki-basis{margin:.4rem 0 0;font-size:.8rem;color:var(--muted,#625f59)}.wiki-basis>summary{width:fit-content;border-radius:4px}.wiki-basis>summary:hover{color:var(--text,CanvasText)}.wiki-basis>summary:focus-visible{outline:2px solid var(--link,LinkText);outline-offset:2px}',
 ].join('')
 /** How many quotes and lists of an answer may stand in one another; deeper ones are read as paragraphs. */
 export const WIKI_MARKDOWN_DEPTH_LIMIT = 4

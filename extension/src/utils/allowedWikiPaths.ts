@@ -1,6 +1,6 @@
 import type { WikiIncludedSource } from './answerDeepWikiQuestion'
+import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
 import { wikiSourceAt } from './wikiSourceAt'
-import { wikiSourceKindOf } from './wikiSourceKindOf'
 import { withoutExcludedSources } from './withoutExcludedSources'
 
 /**
@@ -29,7 +29,8 @@ export async function allowedWikiPaths(
   const included = new Set(sources.map(({ path }) => path))
   const named = [...new Set(paths)]
     .filter(
-      (path) => included.has(path) && wikiSourceKindOf(path) !== 'excluded',
+      (path) =>
+        included.has(path) && indexedWikiSourceKindOf(path) !== 'excluded',
     )
     .map((path) => ({ path }))
   const allowed = new Set<string>()
@@ -39,7 +40,11 @@ export async function allowedWikiPaths(
     excludedPaths,
   )) {
     // A path that does not resolve is a deleted file, which leads nowhere else.
-    const place = await wikiSourceAt(projectRoot, path).catch(() => 'deleted')
+    const place = await wikiSourceAt(
+      projectRoot,
+      path,
+      indexedWikiSourceKindOf,
+    ).catch(() => 'deleted')
     const isAllowed =
       place === 'deleted' ||
       (typeof place === 'object' && place.kind !== 'excluded')

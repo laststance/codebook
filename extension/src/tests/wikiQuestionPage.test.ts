@@ -719,6 +719,67 @@ test('a reader that goes before it shows the question it took is reported, and t
 })
 
 // Bug: a tab left open showed an answer from a file the Wiki leaves out by now until it was used again.
+// Bug: a list of files that the links in the answer name already, and the files read in part, took as many words under each answer as a third of the answer.
+test('under an answer stands one line for its sources and for what was not read, which opens both, while a warning stands there without a press', async (context) => {
+  // Arrange
+  const wiki = await serveAskedWiki(context)
+  wiki.answerAtOnce({
+    ...ORDER_ANSWER,
+    readSources: [
+      {
+        path: 'src/order.ts',
+        sha256: 'a'.repeat(64),
+        shown: 320,
+        total: 900,
+      },
+    ],
+    notSeen: {
+      names: ['LIMIT'],
+      withheldNames: [],
+      changedPaths: ['src/store.ts'],
+      droppedMarks: 0,
+    },
+  })
+  const page = await openPage(wiki.url)
+
+  // Act
+  await page.ask('Where is the order created?')
+  await page.until(() => texts(page, '.wiki-sources').length > 0)
+
+  // Assert
+  const line = page.find('.wiki-basis')?.querySelector('summary') ?? undefined
+  assert.equal(line?.textContent, '1 source · what was not read')
+  assert.equal(page.isShown(line), true)
+  assert.equal(page.isShown(page.find('.wiki-sources')), false)
+  assert.equal(page.isShown(page.find('.wiki-gaps')), false)
+  assert.deepEqual(texts(page, '.wiki-notes'), [
+    'Not read, because it changed after this Wiki was made: src/store.ts. Update LLM Wiki before you rely on this answer.',
+  ])
+  assert.deepEqual(texts(page, '.wiki-gaps'), [
+    'Read in part: order.ts, 320 of 900 lines.No definition read for: LIMIT.',
+  ])
+})
+
+test('an answer from whole files names its sources alone, and one without an answer shows no line for them', async (context) => {
+  // Arrange
+  const wiki = await serveAskedWiki(context)
+  const page = await openPage(wiki.url)
+
+  // Act
+  await page.ask('Where is the order created?')
+  await page.until(() => button(page) === 'Stop')
+  const whileRunning = page.isShown(page.find('.wiki-basis'))
+  wiki.answer(ORDER_ANSWER)
+  await page.until(() => button(page) === 'Ask Codebook')
+
+  // Assert
+  assert.equal(whileRunning, false)
+  assert.equal(
+    page.find('.wiki-basis')?.querySelector('summary')?.textContent,
+    '1 source',
+  )
+})
+
 test('an open tab takes an answer away within fifteen seconds after the Wiki leaves its file out', async (context) => {
   // Arrange
   const wiki = await serveAskedWiki(context)

@@ -43,8 +43,13 @@ type ShownTurn = {
   article: HTMLElement
   state: HTMLElement
   answer: HTMLElement
-  sources: HTMLElement
+  /** What the learner has to know before they rely on the answer. */
   notes: HTMLElement
+  /** The disclosure of the cited files and of what was not read, and its line. */
+  basis: HTMLElement
+  basisLine: HTMLElement
+  sources: HTMLElement
+  gaps: HTMLElement
 }
 
 /**
@@ -315,16 +320,20 @@ export function installWikiConversation(
   const showTurn = (view: WikiTurnView): void => {
     const known = shown.get(view.id)
     const turn = known ?? makeTurn(view)
-    const before = known ? known.view : { blocks: [], sources: [], notes: [] }
+    const before = known
+      ? known.view
+      : { blocks: [], sources: [], notes: [], gaps: [] }
+    const noteItem = (note: string): HTMLElement => make('li', '', note)
     const wasRunning = known !== undefined && known.view.state === 'running'
     turn.view = view
     turn.article.setAttribute('data-state', view.state)
     turn.state.textContent = stateSentence(turn)
     showBlocks(turn.answer, before.blocks, view.blocks)
+    showList(turn.notes, before.notes, view.notes, noteItem)
     showList(turn.sources, before.sources, view.sources, sourceItem)
-    showList(turn.notes, before.notes, view.notes, (note) =>
-      make('li', '', note),
-    )
+    showList(turn.gaps, before.gaps, view.gaps, noteItem)
+    turn.basisLine.textContent = view.basis
+    turn.basis.hidden = view.basis === ''
     // Text is coming, so the editor asks for nothing any more; the sentence about it leaves the learner's sight.
     if (view.blocks.length) status.setAttribute('data-codebook-quiet', '')
     tellEndOnce(view, wasRunning)
@@ -347,11 +356,17 @@ export function installWikiConversation(
       article,
       state: make('p', 'wiki-turn-state'),
       answer: make('div', 'wiki-answer'),
-      sources: make('ul', 'wiki-sources'),
       notes: make('ul', 'wiki-notes'),
+      basis: make('details', 'wiki-basis'),
+      basisLine: make('summary', ''),
+      sources: make('ul', 'wiki-sources'),
+      gaps: make('ul', 'wiki-gaps'),
     }
     turn.sources.setAttribute('aria-label', 'Cited source lines')
-    article.append(question, turn.state, turn.answer, turn.sources, turn.notes)
+    turn.gaps.setAttribute('aria-label', 'What was not read')
+    // The answer links each line it rests on, so the list of files waits for a press.
+    turn.basis.append(turn.basisLine, turn.sources, turn.gaps)
+    article.append(question, turn.state, turn.answer, turn.notes, turn.basis)
     turnList.append(article)
     shown.set(view.id, turn)
     return turn

@@ -14,7 +14,7 @@ const codeExtensions: ReadonlySet<string> = new Set(WIKI_CODE_EXTENSIONS)
  * Tells what a repository path is to the Wiki: every kind of code its renderer explains, beside the page, style, data and Markdown files a live explanation may cite.
  *
  * Why: {@link sourceExclusion} serves live explanations too, which run TypeScript, JavaScript and Rust alone; a Wiki explains a Swift or shell part of the same repository, and its question box and freshness check must know the same files.
- * Called by the question path ({@link readWikiQuestionSource}), by the freshness check and by the reader's file watch ({@link isWikiSourceCandidate}).
+ * Called by the question path ({@link indexedWikiSourceKindOf}, which adds the settings a Wiki indexes), by the freshness check and by the reader's file watch ({@link isWikiSourceCandidate}).
  *
  * @param path - Project-relative path with `/` separators.
  * @returns

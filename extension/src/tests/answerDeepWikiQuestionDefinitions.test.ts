@@ -7,7 +7,10 @@ import {
   type WikiQuestionOptions,
 } from '../utils/answerDeepWikiQuestion'
 import { definitionsOfQuotedNames } from '../utils/definitionsOfQuotedNames'
-import { describeWikiReading } from '../utils/describeWikiReading'
+import {
+  describeChangedSources,
+  describeWikiReading,
+} from '../utils/describeWikiReading'
 
 import { writeWikiSources } from './utils/writeWikiSources'
 
@@ -116,15 +119,8 @@ test('a question about a value brings the line that sets the constant its code u
     prompts.at(-1)!,
     /The code decides\. A comment, a document or the name of a test can be out of date\./,
   )
-  // The page says which files the model saw in part.
-  assert.deepEqual(
-    describeWikiReading(answer.readSources, answer.notSeen).map((sentence) =>
-      sentence.replace(/\d+ of/g, 'N of'),
-    ),
-    [
-      'Read in part: BashResult.tsx, N of 131 lines; blocks.tsx, N of 147 lines.',
-    ],
-  )
+  // Both files fit whole, so the page has nothing to say about what was not read.
+  assert.deepEqual(describeWikiReading(answer.readSources, answer.notSeen), [])
 })
 
 // Bug: a constant that lives in another file was missing from the excerpt, so the model guessed its value.
@@ -278,8 +274,28 @@ test('the constant of a source that is excluded or changed since the Wiki was ma
   })
   assert.deepEqual(describeWikiReading(answer.readSources, answer.notSeen), [
     'No definition read for: ROWS_LIMIT, ROWS_STEP.',
+  ])
+  assert.deepEqual(describeChangedSources(answer.notSeen), [
     'Not read, because it changed after this Wiki was made: src/limits.ts. Update LLM Wiki before you rely on this answer.',
   ])
+})
+
+// Bug: each answer about a component listed `useMemo` and `useRef` as names without a definition, because one file of the project hands React on.
+test('a name of a package that a file of the project only hands on is not reported as unread, and one the file should declare is', async (context) => {
+  // Act
+  const { answer } = await ask(
+    context,
+    {
+      'src/utils/react.ts':
+        "import * as React from 'react'\nexport { React }\n",
+      'src/rows.tsx':
+        "import { React } from './utils/react'\nimport { countRows } from './utils/react'\nexport const useRows = (rows) => React.useMemo(() => countRows(rows), [rows])\n",
+    },
+    'When are the rows counted in src/rows.tsx?',
+  )
+
+  // Assert
+  assert.deepEqual(answer.notSeen.names, ['countRows'])
 })
 
 // Bug: one of two constants of the same name was taken for the one the code uses.
@@ -337,7 +353,7 @@ test('an answer names the first five files that changed since the Wiki was made 
 
   // Assert
   assert.deepEqual(answer.notSeen.changedPaths.length, 5)
-  assert.deepEqual(describeWikiReading(answer.readSources, answer.notSeen), [
+  assert.deepEqual(describeChangedSources(answer.notSeen), [
     'Not read, because it changed after this Wiki was made: src/a.ts, src/b.ts, src/c.ts, src/d.ts, src/e.ts and 2 more. Update LLM Wiki before you rely on this answer.',
   ])
 })
@@ -493,7 +509,7 @@ test('a definition that does not fit into the request of a small model is report
       '{"paths":["src/table.ts"],"terms":["rows"]}',
       { promptLimitBytes },
     )
-  const whole = await askWithin(100_000)
+  const whole = await askWithin(20_000)
   const wholeBytes = Buffer.byteLength(whole.prompts.at(-1)!)
 
   // Act: the model takes one byte less.
@@ -527,7 +543,7 @@ test('a request that takes exactly what the model takes is sent whole and names 
       undefined,
       { promptLimitBytes },
     )
-  const whole = await askWithin(100_000)
+  const whole = await askWithin(20_000)
 
   // Act
   const exact = await askWithin(Buffer.byteLength(whole.prompts[0]!))
@@ -551,7 +567,7 @@ test('a constant counts as read when its line is sent without the comment above 
       undefined,
       { promptLimitBytes },
     )
-  const whole = await askWithin(100_000)
+  const whole = await askWithin(20_000)
 
   // Act: one byte less, so half of the lines go.
   const cut = await askWithin(Buffer.byteLength(whole.prompts[0]!) - 1)

@@ -251,21 +251,39 @@ function placeInImports<Source extends QuotedSource>(
     .find(Boolean)
 }
 
+/** Finds the package a module of the repository takes a name from that it hands on: `import * as React from 'react'` with `export { React }`. Called by {@link unfollowedBinding}. @returns `undefined` for a name the module declares or takes from the repository. */
+function packageBindingOf<Source extends QuotedSource>(
+  search: Search<Source>,
+  source: Source,
+  binding: ModuleBinding,
+): ModuleBinding | undefined {
+  const [module] = search.importsOf(source, binding.specifier)
+  return (
+    module &&
+    bindingsIn(search, module).find(
+      (handedOn) =>
+        handedOn.local === binding.original && !isLocalSpecifier(handedOn),
+    )
+  )
+}
+
 /**
- * Decides what a name is that its source binds to a module, when that module does not show its definition: `unseen` for one of this repository, `foreign` for a function or a type of a package.
+ * Decides what a name is that its source binds to a module, when that module does not show its definition: `unseen` for one of this repository, `foreign` for a function or a type of a package, also one that a module of the repository hands on.
  * Why no other file is looked at: another declaration of the same name is another thing, and a wrong definition is worse than none.
  * Called by {@link outsidePlacesOf} and {@link typeMemberPlacesOf}.
  */
 function unfollowedBinding<Source extends QuotedSource>(
   search: Search<Source>,
+  source: Source,
   name: string,
   binding: ModuleBinding,
 ): 'unseen' | 'foreign' {
+  const origin = packageBindingOf(search, source, binding) ?? binding
   const isOfRepository =
-    isLocalSpecifier(binding) ||
+    isLocalSpecifier(origin) ||
     // A package of this workspace: a source declares the name, and nothing says that it is this one.
     onlyPlaceIn(search, (module) =>
-      outerPlaceOf(search, module, originalNameOf(binding) ?? name),
+      outerPlaceOf(search, module, originalNameOf(origin) ?? name),
     ) !== 'none'
   return isOfRepository || isConstantName(name) ? 'unseen' : 'foreign'
 }
@@ -289,7 +307,7 @@ function typeMemberPlacesOf<Source extends QuotedSource>(
     memberIn(source) ??
     (binding && throughBinding(search, source, binding, memberIn))
   if (near) return [near]
-  if (binding) return unfollowedBinding(search, owner, binding)
+  if (binding) return unfollowedBinding(search, source, owner, binding)
   const isElsewhere = elsewhereTestOf(search, source, owner)
   const only = onlyPlaceIn(search, (module) =>
     isElsewhere(module) ? undefined : memberIn(module),
@@ -401,7 +419,7 @@ function outsidePlacesOf<Source extends QuotedSource>(
     return 'foreign'
   const imported = importedPlaceOf(search, quoted, binding)
   if (imported) return [imported]
-  if (binding) return unfollowedBinding(search, name, binding)
+  if (binding) return unfollowedBinding(search, source, name, binding)
   const isElsewhere = elsewhereTestOf(search, source, name)
   const only = onlyPlaceIn(search, (module) =>
     isElsewhere(module) ? undefined : outerPlaceOf(search, module, name),

@@ -1251,6 +1251,8 @@ async function check(page, options, collected) {
     )
     await page.fill('#qa-input', options.question)
     await page.click('#qa-form button[type=submit]')
+    // The cited files open on demand.
+    await page.click('.wiki-basis > summary')
     await page.waitForSelector('.wiki-sources a')
     await page.mouse.move(0, 0)
     const ringsWithAnAnswer = await ringsOf(
@@ -1258,6 +1260,7 @@ async function check(page, options, collected) {
         ['foldConversation', '.wiki-conversation-fold'],
         ['clearConversation', '.wiki-conversation-clear'],
         ['conversation', '.wiki-turns'],
+        ['sourcesOnDemand', '.wiki-basis > summary'],
         ['answerCitation', '.wiki-sources a'],
         ['answerCitationScrolledToTheBottom', '.wiki-sources a', 'bottom'],
         ['askCodebookWithAnAnswer', '#qa-form button[type=submit]'],
@@ -1377,6 +1380,73 @@ async function check(page, options, collected) {
       'in the Wiki reader at 720 px the keyboard focus ring of every control of the article and the composer is whole, also of one the keyboard scrolled back from the edge: Relevant source files, a link of the article, the question field, Ask Codebook, the conversation with its buttons and a citation, and the connection line',
       measured.rings,
       ringChecks(measured.rings),
+    )
+  }
+  /** Reads whether the question field and its button are in view, and how much of the window the composer takes. @example (await composerInView()).isFieldInView // => true */
+  const composerInView = () =>
+    page.evaluate(() => {
+      const isInView = (selector) => {
+        const box = document.querySelector(selector).getBoundingClientRect()
+        const middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2]
+        return (
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          document.elementFromPoint(...middle)?.closest(selector) !== null
+        )
+      }
+      const composer = document
+        .querySelector('.composer')
+        .getBoundingClientRect()
+      return {
+        isFieldInView: isInView('#qa-input'),
+        isButtonInView: isInView('#qa-form button[type=submit]'),
+        composerShare: composer.height / innerHeight,
+        pageHeights: document.documentElement.scrollHeight / innerHeight,
+        scrollY: Math.round(scrollY),
+      }
+    })
+  const measureQuestionFieldInOneColumn = async () => {
+    // Arrange: the overview at 590 px, the width of the reader in an editor column, where the page scrolls as a whole.
+    await openWiki(590, 700)
+    await clearConversation()
+    // Act
+    const atTheTop = await composerInView()
+    await page.evaluate(() => {
+      document.querySelector('#part-9').scrollIntoView({ block: 'start' })
+    })
+    const inTheMiddle = await composerInView()
+    await page.screenshot({
+      path: `${options.output}/wiki-question-field-590.png`,
+    })
+    // Typed and sent with the keyboard, as a learner does who reads on in the middle of the article.
+    await page.click('#qa-input')
+    await page.keyboard.type(options.question)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('.wiki-basis > summary')
+    const withAnAnswer = await composerInView()
+    await page.screenshot({
+      path: `${options.output}/wiki-question-answer-590.png`,
+    })
+    await clearConversation()
+    // Assert
+    record(
+      'in the Wiki reader at 590 px a reader far up in a long article sees the question field and its button without scrolling, also below an answer, keeps the place in the article while typing and asking, and the article keeps the larger part of the window until a question is asked',
+      { atTheTop, inTheMiddle, withAnAnswer },
+      {
+        isArticleLongerThanTheWindow: atTheTop.pageHeights > 3,
+        isInViewAtTheTop: atTheTop.isFieldInView && atTheTop.isButtonInView,
+        isInViewInTheMiddle:
+          inTheMiddle.scrollY > 700 &&
+          inTheMiddle.isFieldInView &&
+          inTheMiddle.isButtonInView,
+        isInViewBelowAnAnswer:
+          withAnAnswer.isFieldInView && withAnAnswer.isButtonInView,
+        doesThePlaceInTheArticleStay:
+          withAnAnswer.scrollY === inTheMiddle.scrollY,
+        doesTheArticleKeepTheLargerPart: inTheMiddle.composerShare < 0.25,
+        doesAnAnswerLeaveTheArticleInSight: withAnAnswer.composerShare < 0.75,
+      },
     )
   }
   const measureEntryInColumn = async () => {
@@ -3738,6 +3808,7 @@ async function check(page, options, collected) {
     measureEntryInRow,
     measureNarrowestRow,
     measureReadingColumnInRow,
+    measureQuestionFieldInOneColumn,
     measureEntryInColumn,
     measureEntryStates,
     measureRingsInColumns,

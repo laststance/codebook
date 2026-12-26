@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import type * as AnswerDeepWikiQuestionModule from '../utils/answerDeepWikiQuestion'
 
 import { loadModule } from './utils/loadModule'
+import { quotedSourcesOf } from './utils/quotedSourcesOf'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 test('Wiki question cites only lines from unchanged repository source', async () => {
@@ -1010,15 +1011,16 @@ test('the identifiers a route reply names choose the answering lines of a long r
       }
     }),
   )
+  // Longer than what a question brings of one file, so the lines that are chosen decide.
   const queryLines = Array.from(
-    { length: 200 },
-    (_, index) => `// step ${index + 1}`,
+    { length: 900 },
+    (_, index) => `// step ${index + 1} ${'-'.repeat(90)}`,
   )
   queryLines[1] = '// x marks an early line'
-  queryLines[149] = '  const cancelRefetch = options.cancelRefetch ?? true'
+  queryLines[449] = '  const cancelRefetch = options.cancelRefetch ?? true'
   const longIdentifier = `identifier${'x'.repeat(55)}`
   queryLines[100] = `  ${longIdentifier}()`
-  queryLines[190] = '  ninthidentifier()'
+  queryLines[890] = '  ninthidentifier()'
   const query = `${queryLines.join('\n')}\n`
   await writeFile(join(root, 'query.ts'), query)
   sources.push({
@@ -1058,7 +1060,7 @@ test('the identifiers a route reply names choose the answering lines of a long r
             }
           : {
               answer: 'A new fetch cancels the running one by default.',
-              citations: [{ id: 'S1', line: 150 }],
+              citations: [{ id: 'S1', line: 450 }],
             }
       return {
         text: (async function* () {
@@ -1078,13 +1080,13 @@ test('the identifiers a route reply names choose the answering lines of a long r
     )
 
     // Assert
-    assert.match(prompts[1]!, /150:   const cancelRefetch/)
-    assert.doesNotMatch(prompts[1]!, /"1: \/\/ step 1\\n/)
+    assert.match(prompts[1]!, /450:   const cancelRefetch/)
+    assert.doesNotMatch(prompts[1]!, /"1: \/\/ step 1 /)
     assert.doesNotMatch(prompts[1]!, /2: \/\/ x marks an early line/)
     assert.doesNotMatch(prompts[1]!, /ninthidentifier/)
     assert.doesNotMatch(prompts[1]!, /identifierxxxx/)
     assert.equal(answer.citations[0]?.path, 'query.ts')
-    assert.equal(answer.citations[0]?.line, 150)
+    assert.equal(answer.citations[0]?.line, 450)
   } finally {
     await removeTestFolder(directory)
   }
@@ -1610,7 +1612,10 @@ test('a route request offers the file that best matches the question when no Wik
     const matchingLine = prompt.slice(matchingStart, pagesStart)
     const pageList = prompt.slice(pagesStart + 8)
     const listedPages: { sources: string[] }[] = JSON.parse(pageList)
-    assert.equal(matchingLine, '\nOther matching files: ["src/retryer.ts"]')
+    assert.equal(
+      matchingLine,
+      '\nOther matching files: ["src/retryer.ts"]\nFiles that hold a rare word of the question: {"retryer":["src/retryer.ts"]}',
+    )
     assert.match(prompt, /or the other files that match the question's words/)
     assert.ok(
       Buffer.byteLength(matchingLine, 'utf8') +
@@ -2096,7 +2101,7 @@ test('Wiki question naming a Rust file preserves matched lines past line 80 in i
   // Act
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (prompt) => {
-      answerPrompt = prompt
+      answerPrompt = quotedSourcesOf(prompt)
       return JSON.stringify({
         answer:
           'crates/core/src/lib.rs calls parse_tokens in crates/core/src/parser.rs.',
@@ -2204,7 +2209,7 @@ test('Wiki question naming a Rust file keeps the named file with 6+ imports and 
       question,
       'vscode',
     )
-    return prompts[prompts.length - 1] ?? ''
+    return quotedSourcesOf(prompts[prompts.length - 1] ?? '')
   }
 
   // Act
@@ -2280,7 +2285,7 @@ test('Wiki question naming a Rust file matches case-insensitively on path bounda
     let lastPrompt = ''
     await boundary.answerDeepWikiQuestionWithPrompt(
       async (received) => {
-        lastPrompt = received
+        lastPrompt = quotedSourcesOf(received)
         return JSON.stringify({
           answer: 'Explained from the cited Rust files.',
           citations: [{ id: 'S1', line: 1 }],
@@ -2374,7 +2379,7 @@ test('Wiki question naming a multi-file Rust src/bin/<name>/main.rs resolves cra
   // Act
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      prompt = received
+      prompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer: 'Explained from the cited Rust binary files.',
         citations: [{ id: 'S1', line: 1 }],
@@ -2490,7 +2495,7 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
   let sveltePrompt = ''
   const svelteAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      sveltePrompt = received
+      sveltePrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer:
           'submitOrder in src/components/Order.svelte calls displayPrice.',
@@ -2505,7 +2510,7 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
   let vuePrompt = ''
   const vueAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      vuePrompt = received
+      vuePrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer: 'renderCard in src/components/Card.vue formats cents.',
         citations: [{ id: 'S1', line: 3 }],
@@ -2519,7 +2524,7 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
   let astroPrompt = ''
   const astroAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      astroPrompt = received
+      astroPrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer:
           'hydrateGuide in src/pages/Guide.astro initializes client state.',
@@ -2649,7 +2654,7 @@ test('Wiki Q&A local import scanning handles comments, strings, dynamic imports,
   let prompt = ''
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      prompt = received
+      prompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer:
           'runWidget in src/components/Widget.svelte uses barrel and Modal.',
@@ -2788,7 +2793,7 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   let mainPrompt = ''
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      mainPrompt = received
+      mainPrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer: 'src/main.ts delegates startup to bootstrap in src/init.ts.',
         citations: [{ id: 'S1', line: 8 }],
@@ -2802,7 +2807,7 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   let vuePrompt = ''
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      vuePrompt = received
+      vuePrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer: 'src/Main.vue calls login from src/account/index.ts.',
         citations: [{ id: 'S1', line: 2 }],
@@ -2816,7 +2821,7 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   let jsxPrompt = ''
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      jsxPrompt = received
+      jsxPrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer:
           'src/JsxSelfClose.tsx dynamically imports init, afterTmpl, and modal.',
@@ -2831,7 +2836,7 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   let promotePrompt = ''
   await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
-      promotePrompt = received
+      promotePrompt = quotedSourcesOf(received)
       return JSON.stringify({
         answer: 'src/Promote.astro imports bootstrap from src/init.ts.',
         citations: [{ id: 'S1', line: 10 }],
@@ -2957,11 +2962,11 @@ test('Wiki question excludes in-repo symlinks to excluded files, resolves line-c
     },
   )
 
-  let capturedPrompt = ''
+  let excerpts = ''
   // Act
   const answer = await boundary.answerDeepWikiQuestionWithPrompt(
     async (prompt) => {
-      capturedPrompt = prompt
+      excerpts = quotedSourcesOf(prompt)
       return JSON.stringify({
         answer: 'runEntry uses help and other.',
         citations: [{ id: 'S1', line: 5 }],
@@ -2974,29 +2979,26 @@ test('Wiki question excludes in-repo symlinks to excluded files, resolves line-c
   )
 
   // Assert
-  const excerptsSection = capturedPrompt.slice(
-    capturedPrompt.indexOf('Source excerpts: '),
-  )
   assert.equal(
-    excerptsSection.includes('DEMO_FLAG=from-env-file'),
+    excerpts.includes('DEMO_FLAG=from-env-file'),
     false,
     'symlink from non-hidden .astro path to in-repo .env must never enter Q&A excerpts',
   )
   assert.equal(
-    excerptsSection.includes('src/Linked.astro'),
+    excerpts.includes('src/Linked.astro'),
     false,
     'symlink to in-repo .env must not appear in Q&A excerpts',
   )
   assert.ok(
-    excerptsSection.includes('src/helper.vue'),
+    excerpts.includes('src/helper.vue'),
     'LF line-continued specifier resolves src/helper.vue',
   )
   assert.ok(
-    excerptsSection.includes('src/other.ts'),
+    excerpts.includes('src/other.ts'),
     'CRLF line-continued specifier resolves src/other.ts',
   )
   assert.equal(
-    excerptsSection.includes('src/zdecoy.ts'),
+    excerpts.includes('src/zdecoy.ts'),
     false,
     'whitespace-separated member call loader . import(...) must not resolve src/zdecoy.ts',
   )

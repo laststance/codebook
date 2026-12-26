@@ -173,6 +173,8 @@ test('generated Wiki reader serves published pages and answers an explicit same-
         },
       ],
       notes: [],
+      gaps: [],
+      basis: '1 source',
     })
     assert.deepEqual(received, ['Where is it?'])
     assert.equal(crossOrigin.status, 403)
@@ -511,6 +513,8 @@ test('a question whose editor model fails ends as a failed turn that keeps the q
       blocks: [],
       sources: [],
       notes: [],
+      gaps: [],
+      basis: '',
       note: 'The editor model is unavailable.',
     })
   } finally {

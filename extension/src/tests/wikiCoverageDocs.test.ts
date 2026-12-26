@@ -8,8 +8,15 @@ import {
   WIKI_CONTEXT_LINE_LIMIT,
   WIKI_CONTEXT_NAMED_HEAD_IDENTIFIER_COUNT,
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
+  WIKI_CONTEXT_WIDER_LINE_LIMIT,
   WIKI_CONTEXT_WINDOW_LEAD_LINES,
   WIKI_CONTEXT_WINDOW_TRAIL_LINES,
+  WIKI_READING_OFFER_LIMIT_MS,
+  WIKI_READING_PROMPT_MIN_BYTES,
+  WIKI_WANTED_PLACE_LINE_LIMIT,
+  WIKI_WANTED_READING_LIMIT,
+  WIKI_WANTED_READING_ROUNDS,
+  WIKI_WIDER_EXCERPTS_LIMIT_BYTES,
 } from '../constants'
 
 import {
@@ -344,7 +351,7 @@ test('the README says that an answer names files by path, links each sentence to
   )
   assert.ok(
     readme.includes(
-      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer the list of all cited lines and what the model did not see. A citation of a line the model was not sent, also inside a range of lines, is left out and counted there, and the rest of the answer stays; an answer that names no source line says so.',
+      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer one line such as `2 sources · what was not read` opens the list of all cited lines and what the model did not see. A file that changed after the Wiki was made, and an answer that names no source line, are named under the answer without a press. A citation of a line the model was not sent, also inside a range of lines, is left out and counted among what was not read, and the rest of the answer stays.',
     ),
   )
 })
@@ -357,7 +364,7 @@ test('the README says that the values of names of secrets do not leave for the m
   // Assert
   assert.ok(
     readme.includes(
-      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too. A value on another line than its name can still be sent.',
+      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too, in a YAML file also the lines below such a name and the `value:` beside it. A value on another line than its name can still be sent in other files.',
     ),
   )
   assert.ok(
@@ -375,9 +382,34 @@ test('the README says how a question on a large Wiki is routed through its pages
   // Assert
   assert.ok(
     readme.includes(
-      "On a Wiki that cites more than six unchanged source files, a question that names none of them by path is answered in two requests: the editor model first picks up to six source files from the Wiki's own pages (each page's title, the start of its first paragraph and the files it cites in its source list, its diagrams or the source links of its text) and from up to six files that no page cites but whose names or lines match the question's words (a Wiki without such pages offers the files with their first lines instead), and names the code identifiers that mark the answering lines, so a question worded in another language than the code can still reach the code that answers it; then it answers from those lines, and in a long file the lines that hold those identifiers are chosen before lines that only match the question's words. When a large Wiki's pages and files do not all fit in that first request, each page lists fewer of its files, those whose names or lines best match the question's words first (among files that match equally, its code before its examples, tests and documentation), down to one file and then its title with that one file alone, so every page stays offered; only when even that does not fit are pages left out, the pages that cite the best matches kept first and otherwise the first pages in the Wiki's order. In Cursor each of the two `cursor-agent` requests may run for up to 5 minutes before the page reports `Cursor Agent timed out answering the Wiki question. Retry or use editor chat.`",
+      "On a Wiki that cites more than six unchanged source files, a question that names none of them by path is answered in two requests: the editor model first picks up to six source files from the Wiki's own pages (each page's title, the start of its first paragraph and the files it cites in its source list, its diagrams or the source links of its text) and from up to six files that no page cites but whose names or lines match the question's words (a Wiki without such pages offers the files with their first lines instead), and names the code identifiers that mark the answering lines, so a question worded in another language than the code can still reach the code that answers it; then it answers from those lines, and in a long file the lines that hold those identifiers are chosen before lines that only match the question's words. When a large Wiki's pages and files do not all fit in that first request, each page lists fewer of its files, those whose names or lines best match the question's words first (among files that match equally, its code before its examples, tests and documentation), down to one file and then its title with that one file alone, so every page stays offered; only when even that does not fit are pages left out, the pages that cite the best matches kept first and otherwise the first pages in the Wiki's order. In Cursor each `cursor-agent` request may run for up to 5 minutes before the page reports `Cursor Agent timed out answering the Wiki question. Retry or use editor chat.`",
     ),
   )
+})
+
+// Bug: the answer said that omitted lines kept it from the point, and nothing told the learner how much of a file a question reads.
+test('the README says how much of a file a question reads and when the model may ask for more, with the numbers of the product', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'Each chosen file goes to the model whole as long as the files together take at most 64 KB; of a file that does not fit it gets up to 320 lines, those chosen as described above and the ones around them.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'it asks for up to four files, places such as `src/a.ts:120-200` (200 lines at most), functions or words, and Codebook sends them before the answer is written: at most twice for a question, not once the question has run for two minutes, and not to a model that takes less than 32 KB.',
+    ),
+  )
+  assert.equal(WIKI_WIDER_EXCERPTS_LIMIT_BYTES, 65_536)
+  assert.equal(WIKI_CONTEXT_WIDER_LINE_LIMIT, 320)
+  assert.equal(WIKI_WANTED_READING_LIMIT, 4)
+  assert.equal(WIKI_WANTED_PLACE_LINE_LIMIT, 200)
+  assert.equal(WIKI_WANTED_READING_ROUNDS, 2)
+  assert.equal(WIKI_READING_OFFER_LIMIT_MS, 120_000)
+  assert.equal(WIKI_READING_PROMPT_MIN_BYTES, 32_768)
 })
 
 // Value: protects=the learner's README telling that a Wiki answer reads a long file's matching comments together with the code they describe: a matching line brings the whole function, method, class or object it documents or declares, with its body and the comment above it, within the 40-line unit cap, without pushing out the three best matches or a line of a route identifier, and the README's two numbers are the product's constants; fails_when=the README is silent on the rule, names another excerpt size or unit cap, or the constants move away from the 80 and 40 lines, the two-anchor minimum, the two lead and four trail lines and the one identifier a named head counts that the README states; why_new=Cycle 0122 F3 (hypothesis A, criterion 5) and its review round (hard-coded expectation; the identifier reservation); Cycle 0124 F3 (Issue #318) moved the sentence's end to the long-function windows, the whole-name match and their two-anchor minimum, and its /ship pass to the windows' four trail lines, the named functions' order and the half count; seam=none; no_claim=that the excerpt rule finds every declaration in every formatting style

@@ -338,15 +338,15 @@ test('one long file and a long conversation are cut until the whole request fits
     )
 
   // Act
-  const requests = await Promise.all([6_000, 3_000, 2_300].map(askWithin))
+  const requests = await Promise.all([7_000, 4_000, 3_100].map(askWithin))
 
   // Assert: the newest turns stay as long as the file has its lines.
   const sizes = requests.map(([request]) => Buffer.byteLength(request!))
-  assert.ok(sizes[0]! <= 6_000 && sizes[1]! <= 3_000 && sizes[2]! <= 2_300)
+  assert.ok(sizes[0]! <= 7_000 && sizes[1]! <= 4_000 && sizes[2]! <= 3_100)
   for (const [request] of requests)
     assert.match(request!, /"path":"src\/one\.ts","shown":\d+,"total":200/)
   await assert.rejects(
-    askWithin(1_000),
+    askWithin(2_000),
     /The editor model takes too little text for this question/,
   )
 })
@@ -405,7 +405,7 @@ test('when room is short, a question that only points back keeps the file the an
 test('when room is short, every file the last answer cites stays before an older question does', async (context) => {
   // Arrange: an answer that cites four files, after a question about another one.
   const names = ['one', 'two', 'three', 'four']
-  const askWithin = (promptLimitBytes?: number): Promise<string[]> =>
+  const askWithin = (promptLimitBytes: number): Promise<string[]> =>
     requestsOf(
       context,
       'And why?',
@@ -439,7 +439,7 @@ test('when room is short, every file the last answer cites stays before an older
       undefined,
       { promptLimitBytes },
     )
-  const [whole] = await askWithin()
+  const [whole] = await askWithin(20_000)
 
   // Act: the model takes one byte less.
   const [cut] = await askWithin(Buffer.byteLength(whole!) - 1)
