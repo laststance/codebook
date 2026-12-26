@@ -2,12 +2,32 @@ import type { ConfiguredStudy } from '../configuredStudySchemas'
 
 import { configuredStops } from './configuredStops'
 import { canonicalInspectionKey } from './format28Fields'
+import { operationMomentOf } from './operationMomentOf'
 import { typedFieldChangedNote } from './typedTextWords'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** Ends a reason with a period, unless it has one. @example asSentence('condition 1 not-visible') // => 'condition 1 not-visible.' */
 function asSentence(reason: string): string {
   return reason.endsWith('.') ? reason : `${reason}.`
+}
+
+/**
+ * Says where an operation went, or was to go, in place of its declared target, for {@link unmetNoteOf}.
+ * @param record - The operation's record.
+ * @param selector - The selector the chat corrected it to.
+ * @param isSent - Whether its input went out; a run can be stopped, or refuse the corrected target too, before that.
+ * @returns The sentence, without its period.
+ * @example correctedTargetSentence({ index: 2, title: 'Amount' }, '#amount-field', true) // => 'Operation 2 (Amount) was sent to #amount-field, because …'
+ */
+function correctedTargetSentence(
+  { index, title }: { index: number; title: string },
+  selector: string,
+  isSent: boolean,
+): string {
+  const operation = `Operation ${index} (${title})`
+  return isSent
+    ? `${operation} was sent to ${selector}, because Codebook had refused its declared target before anything was sent`
+    : `${operation} was to go to ${selector}, because Codebook had refused its declared target; nothing of it was sent`
 }
 
 /**
@@ -36,7 +56,11 @@ export function unmetNoteOf(
     ...(record.correctedSelector === undefined
       ? []
       : [
-          `Operation ${record.index} (${record.title}) was sent to ${record.correctedSelector}, because Codebook had refused its declared target before anything was sent`,
+          correctedTargetSentence(
+            record,
+            record.correctedSelector,
+            operationMomentOf(study.operations, record.index) !== 'next',
+          ),
         ]),
     // Only a typed text goes on after its field read something else.
     ...(record.typedCharacters !== undefined && record.valueCheck === 'failed'

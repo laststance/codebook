@@ -9,15 +9,13 @@ const STATE_RANK = {
 } as const
 const EFFECT_RANK = { pending: 0, dispatched: 1, 'after-verified': 2 } as const
 
-/** Says whether a finished operation's unmet `after` was taken back or added later. @example isUnmetAfterChanged({ ...done, afterNotMet: '…' }, done) // => true */
+/** Says whether what an operation's `after` did not show was taken back, or added to an operation that had ended without it. @example isUnmetAfterChanged({ ...paused, afterNotMet: '…' }, done) // => true */
 function isUnmetAfterChanged(
   before: ConfiguredOperationRecord,
   after: ConfiguredOperationRecord,
 ): boolean {
-  return (
-    before.state === 'done' &&
-    (after.afterNotMet === undefined) !== (before.afterNotMet === undefined)
-  )
+  if (before.afterNotMet !== undefined) return after.afterNotMet === undefined
+  return before.state === 'done' && after.afterNotMet !== undefined
 }
 
 /**

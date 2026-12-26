@@ -968,7 +968,7 @@ export function projectCapturedStudy(
     raw.canonicalConfiguration,
     observations,
     holdsFormat28,
-    // Kept once taken: a later summary may no longer cite what moved the study to it.
+    // Kept once taken: a later summary may no longer cite what moved the study to it, and a corrected selector that was refused too is taken back.
     priorArchive?.version === UNMET_DECLARATION_STUDY_VERSION ||
       holdsUnmetDeclarations({
         configuration: raw.canonicalConfiguration,

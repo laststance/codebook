@@ -1,13 +1,11 @@
 import type { ConfiguredStudy } from '../configuredStudySchemas'
-import {
-  OPERATIONS_CONFIG_VERSION,
-  UNMET_DECLARATION_STUDY_VERSION,
-} from '../constants'
+import { OPERATIONS_CONFIG_VERSION } from '../constants'
 
 import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
+import { operationMomentOf } from './operationMomentOf'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** What the format 31 rules read of a study. */
@@ -126,24 +124,24 @@ function assertReportedByProxy(
 }
 
 /**
- * Says whether a stop is declared after an operation that began: the run gives a stop up only while its operation is under way, or right before its input.
+ * Says whether the run can have given a stop up: it does so while the stop's operation is under way, or before its input, when the debugger cannot place the stop ({@link operationMomentOf}).
  * @param stop - The declared stop, if the index names one.
  * @param operations - The study's operation records.
- * @returns `false` for an unknown stop, one of the entry load and one whose operation was not run.
- * @example followsBegunOperation({ afterOperation: 2 }, records) // => true once operation 2 was sent
+ * @returns `false` for an unknown stop, one of the entry load and one whose operation's turn never came.
+ * @example hasHadItsTurn({ afterOperation: 2 }, records) // => true once operation 1 is done
  */
-function followsBegunOperation(
+function hasHadItsTurn(
   stop: Parameters<typeof afterOperationOf>[0] | undefined,
   operations: UnmetSubject['operations'],
 ): boolean {
   const operation = stop && afterOperationOf(stop)
-  if (!operation) return false
-  const record = operations?.[operation - 1]
-  return record !== undefined && record.state !== 'not-run'
+  return operation
+    ? operationMomentOf(operations, operation) !== 'ahead'
+    : false
 }
 
 /**
- * Checks the stops a study says were not reached: each is declared after an operation that began, is named once, and has no observation.
+ * Checks the stops a study says were not reached: each is declared after an operation whose turn came, is named once, and has no observation.
  * @param study - The saved study.
  * @throws When an entry contradicts the configuration, the operations or the observations.
  * @example assertStopsNotReached(study) // throws 'Configured stop is both observed and not reached.'
@@ -155,9 +153,9 @@ function assertStopsNotReached(study: UnmetSubject): void {
   )
   const seen = new Set<number>()
   for (const { declaredIndex } of study.stopsNotReached ?? []) {
-    if (!followsBegunOperation(stops[declaredIndex], study.operations))
+    if (!hasHadItsTurn(stops[declaredIndex], study.operations))
       throw new Error(
-        'Configured stop that was not reached follows no operation that began.',
+        'Configured stop that was not reached follows an operation whose turn never came.',
       )
     if (observed.has(declaredIndex) || seen.has(declaredIndex))
       throw new Error('Configured stop is both observed and not reached.')
@@ -166,23 +164,22 @@ function assertStopsNotReached(study: UnmetSubject): void {
 }
 
 /**
- * Says whether an operation record may keep an unmet `after`: an operation before the last that finished without its declared `after` verified, or the last one of a run whose result was not verified.
+ * Says whether an operation record may keep an unmet `after`: once the browser acknowledged the input ({@link operationMomentOf}), an operation before the last whose declared `after` was not verified, or the last one of a run whose result was not verified.
  * @param record - The saved record.
  * @param operations - The declared operations.
  * @param isResultVerified - Whether the run's result conditions held.
- * @returns `true` for a record the run can have gone on from, or ended with.
- * @example mayLackAfter({ ...record, index: 1, state: 'done', effect: 'dispatched' }, operations, true) // => true
+ * @returns `true` for a record the run can have gone on from, or ended with, be it completed, stopped or failed.
+ * @example mayLackAfter({ ...record, index: 1, ack: 'yes', effect: 'dispatched' }, operations, true) // => true
  */
 function mayLackAfter(
   record: NonNullable<UnmetSubject['operations']>[number],
   operations: ReturnType<typeof declaredOperationsOf>,
   isResultVerified: boolean,
 ): boolean {
-  if (record.state !== 'done') return false
   // The last operation takes the run's result conditions as its own; its own after may have held before them.
   if (record.index === operations.length) return !isResultVerified
   return (
-    record.effect === 'dispatched' &&
+    record.effect !== 'after-verified' &&
     Boolean(operations[record.index - 1]?.after)
   )
 }
@@ -202,10 +199,10 @@ function assertAftersNotMet(
       : []
   const isResultVerified = Boolean(study.operation?.afterVerified)
   for (const record of study.operations ?? []) {
-    if (
-      record.afterNotMet !== undefined &&
-      !mayLackAfter(record, operations, isResultVerified)
-    )
+    if (record.afterNotMet === undefined) continue
+    const isAcknowledged =
+      operationMomentOf(study.operations, record.index) === 'acknowledged'
+    if (!isAcknowledged || !mayLackAfter(record, operations, isResultVerified))
       throw new Error(
         `Operation ${record.index} keeps an unmet after it cannot have.`,
       )
@@ -213,11 +210,12 @@ function assertAftersNotMet(
 }
 
 /**
- * Pairs formats 31 and 32 with the facts only they keep, and checks them: a study of another format holds none of their fields, a format 31 study holds at least one of them (a format 32 study may hold none), each carries `declaredIndex` on every observation, and never claims a complete outcome while something declared is missing.
+ * Pairs formats 31 and 32 with the facts only they keep, and checks them: a study of another format holds none of their fields, one of these two carries `declaredIndex` on every observation and never claims a complete outcome while something declared is missing.
+ * It may hold none of the facts: a study takes format 31 with the first of them and keeps the format, also when that one is taken back (a corrected selector that was refused too, a summary that no longer cites the result).
  * An older study that ended at a stop whose required value was unavailable keeps its own format: that run did not go on.
  * Called by {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, without its images.
- * @throws When a field sits in another format, a format 31 study holds none, a fact contradicts the run, or the outcome claims more than the study holds.
+ * @throws When a field sits in another format, a fact contradicts the run, or the outcome claims more than the study holds.
  * @example assertUnmetDeclarations({ ...study, version: 26, stopsNotReached: [{ declaredIndex: 1, reason: '…' }] }) // throws 'Only a study of format 31 keeps what a run did not get.'
  */
 export function assertUnmetDeclarations(
@@ -238,15 +236,6 @@ export function assertUnmetDeclarations(
       throw new Error('Only a study of format 31 keeps what a run did not get.')
     return
   }
-  // A later summary may stop citing the result of a partial run; the study keeps the format it has.
-  const isPartialWithSummary =
-    study.finalOutcome === 'partial' && study.learningSummary !== undefined
-  if (
-    study.version === UNMET_DECLARATION_STUDY_VERSION &&
-    !holdsUnmetDeclarations(study) &&
-    !isPartialWithSummary
-  )
-    throw new Error('A study of format 31 holds something a run did not get.')
   if (
     study.observations.some(({ declaredIndex }) => declaredIndex === undefined)
   )

@@ -16,6 +16,7 @@ import { removeTestFolder } from './utils/removeTestFolder'
 import {
   NOT_REACHED_REASON,
   UNREAD_REASON,
+  withoutDeclaredResult,
   withoutLastStop,
   withUnreadValue,
 } from './utils/unmetStudies'
@@ -74,10 +75,6 @@ test('a study that claims more than a run without a declared part observed is re
       'Only a study of format 31 keeps what a run did not get.',
     ],
     [
-      { ...complete, version: 31, finalOutcome: 'partial' },
-      'A study of format 31 holds something a run did not get.',
-    ],
-    [
       {
         ...unreached,
         stopsNotReached: [
@@ -86,6 +83,26 @@ test('a study that claims more than a run without a declared part observed is re
         ],
       },
       'Configured stop is both observed and not reached.',
+    ],
+    // The second operation is not done, so nobody knows anything of a stop after the fourth.
+    [
+      {
+        ...unreached,
+        finalOutcome: 'not-demonstrated',
+        operation: { ...unreached.operation!, afterVerified: false },
+        operations: complete.operations!.map((record) => {
+          if (record.index < 2) return record
+          const { atMs: _atMs, ...unsent } = record
+          return {
+            ...unsent,
+            state: 'not-run',
+            ack: 'pending',
+            valueCheck: record.valueCheck === 'n/a' ? 'n/a' : 'pending',
+            effect: 'pending',
+          }
+        }),
+      },
+      'Configured stop that was not reached follows an operation whose turn never came.',
     ],
     // The first operation declares no after, so none can have been missed.
     [
@@ -97,6 +114,18 @@ test('a study that claims more than a run without a declared part observed is re
         ],
       },
       'Operation 1 keeps an unmet after it cannot have.',
+    ],
+    // The browser never answered the input, so nothing can be said of what it should have shown.
+    [
+      {
+        ...withoutDeclaredResult(complete),
+        operations: withoutDeclaredResult(complete).operations!.map((record) =>
+          record.index === complete.operations!.length
+            ? { ...record, state: 'failed', ack: 'pending' }
+            : record,
+        ),
+      },
+      `Operation ${complete.operations!.length} keeps an unmet after it cannot have.`,
     ],
     // The result was verified, so the last operation cannot have missed it.
     [
@@ -128,6 +157,48 @@ test('a study that claims more than a run without a declared part observed is re
     // Assert
     assert.throws(decode, { message })
   }
+})
+
+// Protects from: a study that cannot be saved or opened any more once the one thing that moved it to format 31 was taken back, such as a corrected selector that was refused too.
+test('a study keeps format 31 also when nothing that needs it is left', () => {
+  // Arrange
+  const complete = createOperationsStudy()
+
+  // Act
+  const decoded = decodeConfiguredStudy(
+    { ...complete, version: 31, finalOutcome: 'partial' },
+    complete.workspaceKey,
+  )
+
+  // Assert
+  assert.equal(decoded.version, 31)
+  assert.equal(decoded.finalOutcome, 'partial')
+})
+
+// Protects from: a checkpoint that drops what an operation's after did not show, or adds it to an operation that had ended without it.
+test('a later checkpoint never takes back what an operation did not show', () => {
+  // Arrange
+  const told = withoutDeclaredResult(createOperationsStudy())
+  const [last] = told.operations!.slice(-1)
+  const { afterNotMet: _afterNotMet, ...silent } = last!
+  const withLast = (record: typeof silent): ConfiguredStudy => ({
+    ...told,
+    terminal: false,
+    operations: [...told.operations!.slice(0, -1), record],
+  })
+  const paused = { ...last!, state: 'paused' as const }
+
+  // Act
+  const end = (): void =>
+    assertStudyCheckpoint(withLast(paused), withLast(last!))
+  const takeBack = (): void =>
+    assertStudyCheckpoint(withLast(paused), withLast(silent))
+
+  // Assert
+  assert.doesNotThrow(end)
+  assert.throws(takeBack, {
+    message: 'Operation 4 moved backwards or changed after it was accepted.',
+  })
 })
 
 // Protects from: an unread value, which only the run's own chat could go on from, still being refused in the format that keeps it, or an earlier format letting it through.
