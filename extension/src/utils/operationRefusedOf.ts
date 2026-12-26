@@ -2,11 +2,14 @@ import { OperationRefusal } from '../configuredOperations'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { OperationRefused } from '../runtime'
 
-/** The refusals another selector can settle: the control was not there, not usable or of another kind. A secret's own refusals are not among them. */
+/** The refusals another selector can settle: the control was not there, not usable or of another kind. A secret's own refusals are not among them, nor is a key's ({@link SECRET_KEY_REASON}). */
 const SELECTOR_REFUSAL_CODES: ReadonlySet<string> = new Set([
   'INPUT_NOT_ACCEPTED',
   'CONTROL_KIND_NOT_SUPPORTED',
 ])
+
+/** The reason of a key that would have gone to a secret control. */
+const SECRET_KEY_REASON = 'press-secret-control'
 
 /**
  * Says whether a run can go on after it refused an operation, and gives what the run resource then shows; called by {@link ConfiguredBrowserRun} for whatever ended an operation's dispatch.
@@ -27,9 +30,11 @@ export function operationRefusedOf(
   const target = `operations[${operationIndex - 1}]`
   const isUntouched =
     refusal.sent === 'not-sent' && refusal.sideEffects === 'none'
+  // At the operation itself only a key names a reason, the element it would have gone to; without one the page is the problem: it left the application's origin.
   const isAboutTarget =
     SELECTOR_REFUSAL_CODES.has(code) &&
-    (path === target || path === `${target}.selector`)
+    reason !== SECRET_KEY_REASON &&
+    (path === `${target}.selector` || (path === target && reason !== undefined))
   const holdsLearnerSecret = operation.kind === 'text' && operation.secret
   if (!isUntouched || !isAboutTarget || holdsLearnerSecret || !path)
     return undefined

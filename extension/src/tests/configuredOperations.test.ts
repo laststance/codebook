@@ -14,6 +14,7 @@ import { REPOSITORY_RUN_TIMEOUT_MS } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { classifySecretControl } from '../utils/classifySecretControl'
+import { operationRefusedOf } from '../utils/operationRefusedOf'
 
 import { NEVER_HELD } from './utils/neverHeld'
 import {
@@ -792,6 +793,61 @@ test('a page that moves the focus away right after the focus step receives no te
   assert.equal(refusal.sent, 'not-sent')
   assert.equal(await read(page, 'document.getElementById("stealer").value'), '')
   assert.equal(await read(page, 'document.getElementById("landing").value'), '')
+})
+
+// Protects from: a run that says nothing happened and takes the text again elsewhere, although the app opened a dialog when the refused field took the focus.
+test('a text refused after its field took the focus reports unknown side effects, so the run does not go on', async (context) => {
+  for (const { page: html, change, effect } of [
+    {
+      page: `<input id="field"><dialog><input id="inner"></dialog><script>
+        field.addEventListener('focus', () => { document.querySelector('dialog').showModal(); inner.focus() })</script>`,
+      change: '0',
+      effect: 'document.querySelector("dialog").open',
+    },
+    {
+      page: `<input id="field"><p id="note"></p><script>
+        field.addEventListener('focus', () => { note.textContent = 'opened'; field.name = 'accessToken' })</script>`,
+      change: '0',
+      effect: 'note.textContent === "opened"',
+    },
+    {
+      page: `<input id="field"><script>
+        field.addEventListener('focus', () => { window.focused = true })</script>`,
+      change: 'field.disabled = true',
+      effect: 'window.focused === undefined',
+    },
+  ]) {
+    // Arrange
+    const page = await openRealChromePage(context, `<!doctype html>${html}`)
+    if (!page) return
+    const operation: RepositoryOperation = {
+      kind: 'text',
+      title: 'Search',
+      selector: '#field',
+      text: 'cats',
+    }
+    const prepared = await prepareOperation(portOf(page), {
+      index: 1,
+      total: 1,
+      operation,
+    })
+    await read(page, change)
+    // Act
+    const refusal = await prepared.send(recordingHooks().hooks).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    // Assert: only the field that was disabled before the focus step left the app untouched.
+    const isUntouched = change !== '0'
+    assert.ok(refusal instanceof OperationRefusal)
+    assert.equal(refusal.sent, 'not-sent')
+    assert.equal(await read(page, effect), true)
+    assert.equal(refusal.sideEffects, isUntouched ? 'none' : 'unknown')
+    assert.equal(
+      operationRefusedOf(refusal, operation) !== undefined,
+      isUntouched,
+    )
+  }
 })
 
 // protects=ENG-8 page facts for the saved-session confirmation: an enabled option is named by its label, a disabled option, a secret select, a password control and a missing control are not, and the read sends no input event; fails_when=a value or disabled label is read, a secret select's label leaves the page, or the read sends an Input request; no_claim=the dialog's wording; real headless Chrome

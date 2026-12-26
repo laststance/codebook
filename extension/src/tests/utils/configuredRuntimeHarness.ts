@@ -1445,6 +1445,8 @@ export async function configuredRuntimeHarness(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRFEAAAAASUVORK5CYII='
   // The read expression of an operation's own after conditions, by expression, with the failure the page answers while a test keeps them from holding.
   const operationAfterFailures = new Map<string, BeforeFailure>()
+  // What happens in the page when it is first asked for such conditions ({@link failOperationAfterWith}).
+  let whenOperationAfterIsRead: (() => void) | undefined
   // The version 3 operations the stand-in page received an input for, and the stops it reported.
   let inputsSeen = 0
   const operationsOption = options.operations
@@ -1674,8 +1676,12 @@ export async function configuredRuntimeHarness(
     if (pressAnswer) return pressAnswer
     // An operation's own after conditions that a test chose never to hold.
     const operationAfterAnswer = operationAfterFailures.get(expression ?? '')
-    if (operationAfterAnswer)
+    if (operationAfterAnswer) {
+      const happens = whenOperationAfterIsRead
+      whenOperationAfterIsRead = undefined
+      happens?.()
       return { ready: false, failure: operationAfterAnswer }
+    }
     if (
       isAfterExpression(expression) &&
       !isResultVisible() &&
@@ -3914,14 +3920,16 @@ export async function configuredRuntimeHarness(
     failAfterWith(failure: BeforeFailure): void {
       afterFailure = failure
     },
-    /** Makes the own `after` conditions of a version 3 operation answer this failure on every read, as an owned page whose result never appears does. @example harness.failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' }) */
+    /** Makes the own `after` conditions of a version 3 operation answer this failure on every read, as an owned page whose result never appears does; `whenRead` happens once, while the page is first asked for them. @example harness.failOperationAfterWith(1, { conditionIndex: 1, reason: 'not-visible' }) */
     failOperationAfterWith(
       operationIndex: number,
       failure: BeforeFailure,
+      whenRead?: () => void,
     ): void {
       const conditions = operationsOption?.operations[operationIndex - 1]?.after
       if (!conditions) throw new Error('The operation declares no after')
       operationAfterFailures.set(configuredDomExpression(conditions), failure)
+      whenOperationAfterIsRead = whenRead
     },
     /** How many times the run read the after conditions after the input. */
     afterReads(): number {

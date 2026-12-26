@@ -178,7 +178,7 @@ const PRESS_REFUSAL_ROWS: Record<
   'press-focus-changed': {
     when: 'Focus moved between the check and the send, so nothing was sent.',
     path: 'operations[i], or operations[i].selector when the press declares a selector',
-    fix: 'Start one new run, and ask the learner first when earlier operations ran.',
+    fix: 'Name the element the key is meant for with operations[i].selector; Codebook then focuses it right before the key.',
   },
   'press-focus-in-frame': {
     when: 'The focus or the declared target is a frame (iframe, frame, object or embed) whose content Codebook cannot read.',
@@ -278,14 +278,14 @@ export function operationsHelp() {
         requiredValue:
           "A required value that cannot be read (a getter, a reactive store's proxy, a name the stop does not hold): the stop stays paused with its other values, and unavailableValues of its inspection says why. Explain the stop with what it has and continue. reportedByProxy lists, by index, the declared values a proxy reported for its own property; Codebook did not run its get trap.",
         after:
-          'The own after of an operation before the last did not hold in 20 s: operations[i] is done with afterNotMet, and the run is ready. The operation is not sent again and its effect is not proven. Go on only when the next operation does not need that effect; otherwise stop the run. A key may then have been ignored: read the handler of the app.',
+          'The own after of an operation before the last did not hold in 20 s: operations[i] is done with afterNotMet, and the run is ready. The operation is not sent again and its effect is not proven. Go on only when the next operation does not need that effect; otherwise stop the run. While the page or the server still stands paused, the run ends instead. A key may then have been ignored: read the handler of the app.',
         stop: 'A stop its operation did not reach in 20 s, while nothing was paused: stopsNotReached names it with the reason, the run checks the after of the operation and, after the last one, records the final screen. That the line did not run is often the answer. Say only that it did not run in this time, never that it cannot run.',
         result:
           'The declared result (the run-level after, or the own after of the last operation) was not seen in 20 s: the run takes its last picture and reads completed with finalOutcome not-demonstrated and operationStatus Completed · declared result not seen, a continuation answers next result-not-seen, and afterNotMet of the last operation says what did not hold. The app may have refused the change, or the condition was a wrong guess. Look at the last picture (captures, phase after), tell the learner what the page shows instead, and save the summary as saveLearningSummary says. Never claim the result, and do not start again unasked. OPERATION_AFTER_NOT_MET stays for a run without operations and for one where something was still paused.',
         picture:
           'A picture the page or the Application pane delivered too late (a busy computer): captures[].error says which moment has none, and the run goes on. Without the picture of the result there is no terminalReference; saveLearningSummary then says how to write the last step.',
         refusedOperation:
-          'An operation refused for its selector before anything was sent (no unique usable control, a covered one, or a key that would go to a text field): the run stays ready and operationRefused says why. Do not start a new run: call codebook_action repository-operation with a new key and correctedSelector, the selector of the control the operation is meant for; its kind, title, text, option and key stay as declared. A wrong option, a condition that already holds, a secret and a run with the saved session still end the run.',
+          'An operation refused for its selector before anything was sent (no unique usable control, a covered one, or a key that would go to a text field): the run stays ready and operationRefused says why. Do not start a new run: call codebook_action repository-operation with a new key and correctedSelector, the selector of the control the operation is meant for; its kind, title, text, option and key stay as declared. A wrong option, a condition that already holds, a secret and a run with the saved session still end the run, and so does a text refused after its field was given the focus: the focus handlers of the app ran, so sideEffects reads unknown.',
       },
       drawnControls: {
         minimumApi: UNMET_DECLARATION_MINIMUM_API,

@@ -129,6 +129,46 @@ test('an operation whose own after does not hold leaves the run ready before the
   assert.equal(run.view().finalOutcome, 'partial')
 })
 
+// Protects from: a run that offers the next operation while the page stands paused at a stop the debugger never announced: the page could not show what the after asks for, and the next click would be lost in the paused page.
+test('an operation whose after does not hold while the page is still paused ends the run before the next operation', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [
+        { ...typeTodo, after: [{ kind: 'visible', selector: '#typed' }] },
+        showCompleted,
+      ],
+      stopOperations: [2],
+    },
+  })
+  const { run } = harness
+  await run.prepare()
+  // While its after is read, the page pauses in a script of its own, and no debugger stop follows.
+  harness.failOperationAfterWith(
+    1,
+    { conditionIndex: 0, reason: 'not-visible' },
+    () =>
+      harness.emitCdpPauseAt({
+        scriptId: 'other',
+        lineNumber: 5,
+        columnNumber: 0,
+        functionName: 'timer',
+        hitBreakpoints: [],
+      }),
+  )
+
+  // Act
+  run.action('type', OPERATION_ACTION)
+  await waitUntil(() => run.view().status !== 'acting', 'the end of the wait')
+
+  // Assert
+  const view = run.view()
+  assert.equal(view.status, 'failed')
+  assert.match(view.failures[0] ?? '', /^OPERATION_AFTER_NOT_MET: Operation 1 /)
+  assert.equal(view.operations?.[0]?.afterNotMet, undefined)
+  assert.equal(harness.inputsSeen(), 1)
+})
+
 // Value: protects=the answer to "how is the list rebuilt?" when the framework reuses its rows (Solid's todos, 2026-12-25): a last stop that is not reached is a finding, and the final screen and the after conditions are still observed; fails_when=the run ends as failed or stopped, the after is not checked, no after image is taken, the stop is missing from stopsNotReached, or the text says the line cannot run; no_claim=a real page that reuses its rows: the harness page answers the click without a pause
 test('a declared stop the last operation does not reach is listed as not reached, and the run still observes its result', async (context) => {
   // Arrange

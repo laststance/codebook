@@ -83,7 +83,7 @@ export function describePressRefusal(
     ],
     'press-focus-changed': [
       `focus moved from ${describePressElement(input.focusBefore ?? input.element)} to ${describePressElement(input.focusAfter ?? input.element)} between the check and the send`,
-      'Nothing was sent; start one new run (ask the learner first when earlier operations ran).',
+      `Nothing was sent. Name the element the key is meant for with ${fieldBase}.selector; Codebook then focuses it right before the key.`,
     ],
     'press-focus-in-frame': [
       `focus is inside ${element}, a frame whose content Codebook cannot read`,

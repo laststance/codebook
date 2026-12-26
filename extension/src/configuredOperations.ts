@@ -1114,12 +1114,32 @@ function textRefusalOf(
 }
 
 /**
+ * Gives what {@link sendTextLike} throws: the engine's own refusal as it is, and any other failure as {@link textRefusalOf} words it. Once the field was given the focus, both say that side effects are unknown: the app's own focus handlers ran, whatever became of the text.
+ * @param error - What the write threw.
+ * @param context - The operation and its path builder.
+ * @param state - How far the write got.
+ * @returns The refusal to throw.
+ * @example throw textFailureOf(error, context, { acknowledged: false, insertStarted: false, mayHaveFocused: true }) // sent "not-sent", side effects "unknown"
+ */
+function textFailureOf(
+  error: unknown,
+  context: Parameters<typeof textRefusalOf>[1],
+  state: Parameters<typeof textRefusalOf>[2] & { mayHaveFocused: boolean },
+): unknown {
+  const refusal =
+    error instanceof OperationRefusal
+      ? error
+      : textRefusalOf(error, context, state)
+  return state.mayHaveFocused ? withUnknownSideEffects(refusal) : refusal
+}
+
+/**
  * Builds the send of a `text` operation into a text-like control: the last look at the control, the browser's text insertion, or the typing key by key when the operation declares `typing`, and the value check.
  * @param port - What the run lets the engine use.
  * @param context - The page channel, the control's description, the operation and its path builder.
  * @param text - The text to type: the declared text, or the learner's secret.
  * @param hooks - The run's moments of the input.
- * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or did not read the text afterwards.
+ * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or did not read the text afterwards; once the control was given the focus every refusal reports `sideEffects: 'unknown'`, because the app's focus handlers ran.
  * @example await sendTextLike(port, context, 'a@b.c', hooks)
  */
 async function sendTextLike(
@@ -1142,6 +1162,7 @@ async function sendTextLike(
   const typing = operation.kind === 'text' ? operation.typing : undefined
   let insertStarted = false
   let acknowledged = false
+  let mayHaveFocused = false
   let hookError: unknown
   try {
     await writeTextInput(
@@ -1152,6 +1173,9 @@ async function sendTextLike(
       label,
       {
         started: () => {},
+        focusing: (mayHaveRun) => {
+          mayHaveFocused = mayHaveRun
+        },
         // A learning stop in the control's handler holds the insert until it is continued, so it waits as long as the run allows a pause, as the number and select paths do.
         insertTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
         ...(typing && {
@@ -1213,13 +1237,17 @@ async function sendTextLike(
     )
   } catch (error) {
     port.assertCurrent()
-    if (error instanceof OperationRefusal || error === hookError) throw error
+    if (error === hookError) throw error
     if (acknowledged) {
       hooks.valueChecked(false)
       // An app may rewrite the field while somebody types (a phone mask, a completed word): every key arrived, so the run goes on and says what it read.
       if (typing) return
     }
-    throw textRefusalOf(error, context, { acknowledged, insertStarted })
+    throw textFailureOf(error, context, {
+      acknowledged,
+      insertStarted,
+      mayHaveFocused,
+    })
   }
   hooks.valueChecked(true)
 }
@@ -1485,7 +1513,7 @@ function pausedPressRefusalOf(context: PressContext): OperationRefusal {
 
 /**
  * Says that a refusal or failure after the send-time focus step leaves effects unknown: the app's focus handlers ran, though no key was sent.
- * Called by {@link sendPress} for a declared selector whose target took the focus step.
+ * Called by {@link sendPress} for a declared selector whose target took the focus step, and by {@link sendTextLike} for a field that was given the focus.
  * @param error - What the rest of the send threw.
  * @returns The same refusal with `sideEffects: 'unknown'` (every other field kept), or any other error as it is.
  * @example throw withUnknownSideEffects(refusal) // refusal.sideEffects === 'unknown', refusal.sent === 'not-sent'

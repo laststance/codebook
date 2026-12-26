@@ -114,6 +114,46 @@ test('the stops of a render not reached after its operation are named with the r
   )
 })
 
+// Protects from: a learner told that a stop was never registered, and to declare another line, when the server reached that very line in the moment the run gave it up.
+test('a server stop reached in the moment the run gives it up ends the run with that reason', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(
+    context,
+    controlOf(context),
+    [],
+    {
+      participant: 'server',
+      serverSeal: 'rsc',
+      serverRuntime: { route: '/dashboard/invoices' },
+      entryPath: '/dashboard/invoices',
+      operations: {
+        operations: [submit],
+        stopOperations: [1],
+        stopParticipants: ['server'],
+      },
+    },
+  )
+  await harness.run.prepare()
+  harness.run.action('op-1', 'repository-operation')
+  await waitUntil(
+    () => harness.run.view().operations?.[0]?.ack === 'yes',
+    'the acknowledged click',
+  )
+  // Act: the wait ends, and the hit comes before the debugger confirmed the removal.
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  harness.server!.hit({})
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the end of the run',
+  )
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    'Error: Declared stop src/theme.ts:1 was reached in the moment the run gave it up after its wait: its breakpoint was already being removed, so Codebook cannot show this pause. Start a new run only when the learner asks.',
+  )
+  assert.equal(harness.run.view().stopsNotReached, undefined)
+})
+
 // Value: protects=AC 6 and D15: a pause held longer than 20 s fails nothing, and the next stop of the set is measured from the continue (20 s); the not-reached failure then names the stop that paused and the one that did not; fails_when=the held pause consumes the bound of the next stop, or the bound is measured from the arming; no_claim=real time (the harness clock stands for it)
 test('the next stop of a set is measured from the continue, not from the arming', async (context) => {
   // Arrange

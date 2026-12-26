@@ -21,6 +21,8 @@ type RepositoryInputProgress = {
   started(selector: string): void
   /** `true` once its text was sent to the page, `false` once the page answered; a deadline between the two cannot tell whether it was written. */
   inserting(inFlight: boolean): void
+  /** `true` right before the page gives the control the focus, which runs the app's own focus handlers; `false` once the page answered that it refused the control before that. A step whose answer never came may have run. */
+  focusing?(mayHaveRun: boolean): void
   /** The last look at the resolved control, after it took the focus and before any text is sent; throwing here sends nothing. Receives the control's remote object id. */
   beforeInsert?(objectId: string): Promise<void> | void
   /** Told, after the control is resolved and before its text is sent, whether the text is secret and whether the page described the control as an input of type password (the browser draws its text as dots); `index` is the input's place in the declaration. Awaited, so a caller can arm a gate (or refuse by throwing) before anything is sent. */
@@ -97,6 +99,7 @@ export async function writeTextInput(
       phase: 'focus' | 'verify',
     ): Promise<ControlIdentity | undefined> => {
       assertCurrent()
+      noteFocusStep(progress, phase)
       const result = await cdp.request('Runtime.callFunctionOn', {
         objectId,
         functionDeclaration: withPointerAtMiddle(inspectInput),
@@ -105,6 +108,7 @@ export async function writeTextInput(
       })
       assertCurrent()
       const parsed = resultSchema.safeParse(result.result.value)
+      noteFocusStep(progress, phase, parsed.data)
       if (result.exceptionDetails || !parsed.success || !parsed.data.ready)
         throw new Error(
           `${label} ${phase} failed: ${parsed.success ? (parsed.data.reason ?? 'unavailable') : 'invalid response'}`,
@@ -142,6 +146,27 @@ export async function writeTextInput(
     if (objectId)
       await cdp.request('Runtime.releaseObject', { objectId }).catch(() => {})
   }
+}
+
+/** What {@link inspectInput} answers for a control that did not keep the focus it was given. */
+const FOCUS_CHANGED_REASON = 'input-focus-changed'
+
+/**
+ * Tells the progress whether the page may have given the control the focus, called by {@link writeTextInput} right before the focus step and again with its answer.
+ * @param progress - Who follows the write, if anybody does.
+ * @param phase - The step; only `focus` gives the focus.
+ * @param answer - What the page answered; `undefined` before it did, and for an answer nobody can read.
+ * @example noteFocusStep(progress, 'focus', { ready: false, reason: 'input-obscured' }) // progress.focusing(false): refused before the focus, no focus handler ran
+ */
+function noteFocusStep(
+  progress: RepositoryInputProgress | undefined,
+  phase: 'focus' | 'verify',
+  answer?: { ready: boolean; reason?: string },
+): void {
+  if (phase !== 'focus') return
+  const isRefusedBefore =
+    answer?.ready === false && answer.reason !== FOCUS_CHANGED_REASON
+  progress?.focusing?.(!isRefusedBefore)
 }
 
 /** Resolves one node without modifying the target page or copying its current input value. @example selectInput('#email', origins) */

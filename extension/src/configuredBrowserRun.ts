@@ -9571,7 +9571,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Words a refused or lost registration for {@link registeredStop} and for the synchronous receipt check before input in {@link dispatchInput}, so each place the run reads the receipt names the declared stop.
    * @param stop - The declared server stop whose registration failed.
    * @param error - What the tracker threw.
-   * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
+   * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help, and one the run itself is removing ({@link releaseUnreachedStops}) says so. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
    * @example
    * ```ts
    * throw this.registrationFailure(stop, error) // 'Declared stop app/lib/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
@@ -9583,6 +9583,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return this.bindingFailure(
         stop,
         this.refusedBindingText(stop, error.place),
+      )
+    if (error instanceof OwnedBreakpointRemovedError && this.stopRelease)
+      return new Error(
+        `Declared stop ${this.declaredAt(stop)} was reached in the moment the run gave it up after its wait: its breakpoint was already being removed, so Codebook cannot show this pause. Start a new run only when the learner asks.`,
       )
     const reason = thrownMessage(error),
       message = `Declared stop ${this.declaredAt(stop)} was not registered: ${reason}`
@@ -14824,7 +14828,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param index - The operation (1-based).
    * @param operation - Its declaration, which has an `after`.
    * @returns `true` once the conditions held; `false` when they did not and the run goes on.
-   * @throws Every other failure of the read.
+   * @throws The wait's timeout while the page or the server still stands paused, which could not show anything then, and every other failure of the read.
    * @example await this.holdsOperationAfter(1, operation) // false when the chat's condition named the wrong element
    */
   private async holdsOperationAfter(
@@ -14838,6 +14842,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     } catch (error) {
       if (!(error instanceof OperationAfterTimeoutError)) throw error
       this.alive()
+      // Nothing goes on while something is paused: the after says nothing, and the next input would be lost.
+      if (!this.isNothingPaused()) throw error
       // A key has no value to read back: the page can have ignored it.
       const isIgnoredPossible = operation.kind === 'press'
       const reason = `Operation ${index} (${operation.title}) was sent and ${isIgnoredPossible ? 'acknowledged by the browser' : 'confirmed'}, but its own after did not hold${isIgnoredPossible ? ', so the page may have ignored the key' : ''}: ${thrownMessage(error)}`
@@ -19987,7 +19993,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
-   * A stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
+   * A browser stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link registrationFailure}). When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
    * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
