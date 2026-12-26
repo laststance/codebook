@@ -25746,7 +25746,10 @@ export class StudyWorkspace {
               }
             })
             // A restored Activity Bar view can resolve before any command initializes its workspace snapshot.
-            await this.initialize()
+            await this.initialize().catch((error: unknown) => {
+              // In a folder not trusted yet nothing can be read. A failure here would leave the editor's error in this pane for good; this way the first replay after the learner trusts the folder fills it.
+              if (vscode.workspace.isTrusted) throw error
+            })
             if (this.moments === view) {
               this.lastPublished = undefined
               this.publish()
