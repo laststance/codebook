@@ -31,8 +31,10 @@ export type SourceFlow = {
   functionAt: (line: number) => SourceFunction | undefined
   /** Where the cited lines end their function; `undefined` when a path can go on behind them. */
   exitIn: (cited: CitedLines) => SourceExit | undefined
-  /** Whether the cited lines call a function by its name. */
+  /** Whether the cited lines call a function by its name, on whatever it belongs to. */
   isCallIn: (cited: CitedLines, name: string) => boolean
+  /** Whether the cited lines, which stand in a function of that name, call this very function: `work()` or `this.work()`, not `queue.work()`. */
+  isOwnCallIn: (cited: CitedLines, name: string) => boolean
   /** Whether a piece of the source has to be true, or false, for the cited line to return; `undefined` when the line does not tell. */
   truthNeededBy: (cited: CitedLines, piece: string) => boolean | undefined
 }
@@ -44,6 +46,12 @@ const SHELL_PATH = /(?:\.sh|(?:^|\/)[^./]+)$/i
 /** Languages that write the condition of a statement behind it. */
 const TRAILING_CONDITION_PATH = /\.rb$/i
 const EXIT_WORDS: ReadonlySet<string> = new Set(['return', 'throw', 'raise'])
+/** What a name belongs to, where a sign for that stands right before it; the three dots of a list and the two of a range are none. */
+const HOLDER_BEFORE = /([\w$]*)[?!]?(?:(?<!\.)\.|::|->)$/
+/** The words for the object or the class a method runs on. */
+const OWN_HOLDER = /^(?:\$?this|self|Self|cls|static)$/
+/** The most characters read before a name for what it belongs to. */
+const HOLDER_MAX_CHARS = 100
 /** The brackets of a call behind the name, with the types it is given: `<User>(`, in Rust `::<User>(`. */
 const CALL_WITH_TYPES = /(?:::)?<[^;]{0,200}?>\(/y
 /** What a statement can begin behind on its line. */
@@ -289,6 +297,18 @@ export function sourceFlowOf(
   }
   const isCallIn = (cited: CitedLines, name: string): boolean =>
     tokensOn(cited.line, cited.endLine).some((index) => isCallOf(index, name))
+  /** Whether a name stands by itself or on the object its method runs on. */
+  const isOwnName = (index: number): boolean => {
+    const start = tokens.starts[index]!
+    const holder = HOLDER_BEFORE.exec(
+      text.slice(Math.max(0, start - HOLDER_MAX_CHARS), start),
+    )?.[1]
+    return holder === undefined || OWN_HOLDER.test(holder)
+  }
+  const isOwnCallIn = (cited: CitedLines, name: string): boolean =>
+    tokensOn(cited.line, cited.endLine).some(
+      (index) => isCallOf(index, name) && isOwnName(index),
+    )
 
   const truthNeededBy = (
     cited: CitedLines,
@@ -308,5 +328,5 @@ export function sourceFlowOf(
       .replace(/(?:\belse\b)?\s*[{:]?\s*$/, '')
     return truthOfPiece(piece, condition, wordAt(word) === 'if')
   }
-  return { functionAt, exitIn, isCallIn, truthNeededBy }
+  return { functionAt, exitIn, isCallIn, isOwnCallIn, truthNeededBy }
 }

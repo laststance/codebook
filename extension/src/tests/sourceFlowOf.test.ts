@@ -376,3 +376,58 @@ test('a group behind || ends its function only where the cited piece reaches it,
   assert.deepEqual(ends, [undefined, 2])
   assert.deepEqual(isCall, [true, true, false])
 })
+
+// Value: protects=the reader of a tour through a failure in Python and Ruby: which lines can follow is told by the indentation; fails_when=the `else` of a `try`, which runs without an error, follows one, or a `retry` or a loop does not lead back into the block; why_new=review of 0.2.196 (explainer-patterns.mjs:308); seam=none (the real lines)
+test('behind a caught error a function goes on after the try, and in its block only where a loop or a retry begins it again', () => {
+  // Arrange
+  const python = [
+    'def save(note):',
+    '    try:',
+    '        raise stop',
+    '    except Stop:',
+    '        report()',
+    '    else:',
+    '        send()',
+    '    finally:',
+    '        close()',
+    '    log()',
+  ]
+  const looped = [
+    'def save(notes):',
+    '    for note in notes:',
+    ...python.slice(1, 5).map((line) => `    ${line}`),
+  ]
+  const ruby = [
+    'def save(note)',
+    '  begin',
+    '    raise stop',
+    '  rescue Stop',
+    '    wait',
+    '    retry if again',
+    '  end',
+    'end',
+  ]
+  const handlersAt = (lines: string[], path: string, line: number) =>
+    sourceFlowOf(lines, path).exitIn({ line, has: 'raise stop' })?.handlers
+
+  // Act
+  const caught = handlersAt(python, 'src/save.py', 3)?.find(
+    ({ firstLine }) => firstLine === 4,
+  )
+  const repeats = [
+    handlersAt(python, 'src/save.py', 3),
+    handlersAt(looped, 'src/save.py', 4),
+    handlersAt(ruby, 'lib/save.rb', 3),
+  ].map((handlers) => handlers?.some((handler) => handler.repeats))
+
+  // Assert
+  assert.deepEqual(
+    caught?.goesOn.map(({ firstLine, lastLine }) => [firstLine, lastLine]),
+    [
+      [4, 5],
+      [8, 9],
+      [10, Infinity],
+    ],
+  )
+  assert.deepEqual(repeats, [false, true, true])
+})

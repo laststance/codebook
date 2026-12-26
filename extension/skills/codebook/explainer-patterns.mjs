@@ -289,37 +289,42 @@ function checkNumberedCallouts({ code, callouts }, read, report) {
 
 // ---- Code Step Tour ----
 
-/** Whether the cited lines of a step call a function, so it is entered again. Called by {@link stepBehindExit} and {@link meaningAfterExit}. @example isCalledBy({ path: 'a.ts', line: 3, has: 'load(' }, { name: 'load' }, read) // => true */
+/** Whether the cited lines of a step call a function, so it is entered again. Called by {@link reachAfter}. @example isCalledBy({ path: 'a.ts', line: 3, has: 'load(' }, { name: 'load' }, read) // => true */
 const isCalledBy = (step, { name }, read) => name !== undefined && read.sourceOf(step.path).flow().isCallIn(step, name);
-/** Whether a line lies in a range of lines. Called by {@link meaningAfterExit}. @example isWithin(3, 3, 5) // => true */
-const isWithin = (line, first, last) => line >= first && line <= last;
-/** Whether a cited line is another statement of the function that was left; a line inside the returned expression still belongs to that statement. Called by {@link meaningAfterExit}. @example isElsewhereIn({ path: 'a.ts', line: 9 }, left, read) // => true */
-const isElsewhereIn = ({ path, line }, { path: leftPath, firstLine, exit }, read) =>
-  path === leftPath && !isWithin(line, exit.line, exit.lastLine) && read.sourceOf(path).flow().functionAt(line)?.firstLine === firstLine;
-/**
- * Tells what a later step means for a function that an earlier one has ended.
- * Called by {@link stepBehindExit}.
- * @param left - The function, and the file and the statement it was left in (`path`, `exit`).
- * @returns `behind` for a line of the function that no path reaches from there, `again` when the function goes on: a `catch` around the statement holds the line, or the line calls the function; else undefined, also for a `finally`, behind which it stays left.
- * @example meaningAfterExit({ path: 'a.ts', line: 9, has: 'close()' }, left, read) // => 'behind'
- */
-function meaningAfterExit(later, left, read) {
-  if (!isElsewhereIn(later, left, read)) return isCalledBy(later, left, read) ? 'again' : undefined;
-  const handler = left.exit.handlers.find(({ firstLine, lastLine }) => isWithin(later.line, firstLine, lastLine));
-  if (!handler) return 'behind';
-  return handler.goesOn || isCalledBy(later, left, read) ? 'again' : undefined;
+/** Whether a line lies in a range of lines. Called by {@link isElsewhereIn} and {@link reachAfter}. @example isWithin(3, { firstLine: 3, lastLine: 5 }) // => true */
+const isWithin = (line, { firstLine, lastLine }) => line >= firstLine && line <= lastLine;
+/** Whether a cited line is another line of the function that was left. Until the function goes on, a line inside the returned expression still belongs to the statement that left it. Called by {@link reachAfter}. @example isElsewhereIn({ path: 'a.ts', line: 9 }, left, left.exit.handlers, read) // => true */
+function isElsewhereIn({ path, line }, { path: leftPath, firstLine, exit }, reach, read) {
+  if (path !== leftPath || read.sourceOf(path).flow().functionAt(line)?.firstLine !== firstLine) return false;
+  return reach !== exit.handlers || !isWithin(line, { firstLine: exit.line, lastLine: exit.lastLine });
 }
 /**
- * Finds the later step that goes on in a function which a step has ended. Another path, or a call of the function, also in the returned expression, begins anew.
+ * Tells where a function that an earlier step has ended can go on once a later step ran.
+ * Called by {@link stepBehindExit}.
+ * @param reach - The lines that could follow so far: at first the `catch` and `finally` around the statement (`exit.handlers`).
+ * @param left - The function, and the file and the statement it was left in (`path`, `exit`).
+ * @returns The lines that can follow now; `behind` for a line no path reaches from there, `anywhere` when the later step calls the function or stands in a `try` that a loop begins again.
+ * @example reachAfter({ path: 'a.ts', line: 9, has: 'close()' }, left.exit.handlers, left, read) // => 'behind'
+ */
+function reachAfter(later, reach, left, read) {
+  const held = isElsewhereIn(later, left, reach, read) ? reach.find(lines => isWithin(later.line, lines)) ?? 'behind' : undefined;
+  if (held === 'behind') return held;
+  if (held?.repeats || isCalledBy(later, left, read)) return 'anywhere';
+  // Behind a `catch` the function goes on, though never in the block the error left.
+  return held?.goesOn.length ? held.goesOn : reach;
+}
+/**
+ * Finds the later step that goes on in a function which a step has ended. Another path, or a call of the function, also by itself in the returned expression, begins anew.
  * Called by {@link checkOnePath} for each step that ends one.
  * @returns The place of the later step, or -1.
  * @example stepBehindExit(steps, 1, left, read) // => 2
  */
 function stepBehindExit(steps, index, left, read) {
-  if (isCalledBy(steps[index], left, read)) return -1;
+  if (left.name !== undefined && read.sourceOf(left.path).flow().isOwnCallIn(steps[index], left.name)) return -1;
+  let reach = left.exit.handlers;
   for (let at = index + 1; at < steps.length && steps[at].otherPath === undefined; at += 1) {
-    const meaning = meaningAfterExit(steps[at], left, read);
-    if (meaning) return meaning === 'behind' ? at : -1;
+    reach = reachAfter(steps[at], reach, left, read);
+    if (typeof reach === 'string') return reach === 'behind' ? at : -1;
   }
   return -1;
 }
