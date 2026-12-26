@@ -24,6 +24,7 @@ import {
 import { startServer } from '../server'
 
 import { createHarness } from './helpers'
+import { startBridgeClient } from './utils/bridgeClient'
 import {
   createFolders,
   writeDescriptor,
@@ -803,33 +804,42 @@ test(
   },
 )
 
-// Value: protects=a Devin window without a matching AI chat setup being told so at once; fails_when=a descriptor of this workspace and pid without devinChat true is connected to, or the bridge waits out its deadline, or writes another line; why_new=B6 the descriptor's devinChat field; seam=a loopback listener that counts requests
-test('the bridge refuses with the setup line when the descriptor lacks devinChat', async (context) => {
-  // Arrange
-  const { agentDir, workspace } = await createFolders(context)
-  let requests = 0
-  const { port } = await listen(context, (_request, response) => {
-    requests += 1
-    response.end()
-  })
-  await writeDescriptor(agentDir, 0, workspace, process.pid, {
-    url: `http://127.0.0.1:${port}/mcp`,
-    devinChat: undefined,
-  })
-  // Act
-  const { lines, exitCode } = await runCapturingStderr(
-    agentDir,
-    workspace,
-    { WINDSURF_EXT_HOST_PID: String(process.pid) },
-    { timeoutMs: 5_000, intervalMs: 20 },
-  )
-  // Assert
-  assert.equal(exitCode, 1)
-  assert.deepEqual(lines, [
-    `Codebook is running in this Devin Desktop window, but AI chat is not set up for ${workspace}. Run Codebook: Set Up AI Chat here, then reload the window.\n`,
-  ])
-  assert.equal(requests, 0)
-})
+// Value: protects=a server whose window has no AI chat setup being left alone while the chat is told so at once; fails_when=a descriptor of this workspace and pid without devinChat true is connected to, or the chat waits out the deadline; why_new=B6 the descriptor's devinChat field; seam=a loopback listener that counts requests
+// Not run on Windows: Devin Desktop setup is not supported there.
+test(
+  'the bridge sends nothing to the server of a window without the setup, and answers the chat itself',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const { agentDir, workspace } = await createFolders(context)
+    let requests = 0
+    const { port } = await listen(context, (_request, response) => {
+      requests += 1
+      response.end()
+    })
+    await writeDescriptor(agentDir, 0, workspace, process.pid, {
+      url: `http://127.0.0.1:${port}/mcp`,
+      devinChat: undefined,
+    })
+    const devin = startBridgeClient(
+      context,
+      [join(__dirname, '../devinMcpBridgeEntry.js'), agentDir],
+      { cwd: workspace, env: { WINDSURF_EXT_HOST_PID: String(process.pid) } },
+    )
+    await devin.initialize()
+    // Act
+    const { result } = await devin.ask('tools/call', {
+      name: 'codebook_status',
+      arguments: {},
+    })
+    // Assert
+    assert.match(
+      JSON.stringify(result),
+      /Codebook is running in this Devin Desktop window, but AI chat is not set up for workspace\./,
+    )
+    assert.equal(requests, 0)
+  },
+)
 
 // Value: protects=a Devin window whose first matching descriptor fails with a server error still reaching its fresh instance within the startup wait; fails_when=the entry exits at the first failed connection instead of dropping that descriptor and polling on; why_new=a stale descriptor that passes the liveness check; seam=a spawned bridge entry, a loopback listener answering 500 whose first request publishes the fresh descriptor, and a real Codebook endpoint
 // Not run on Windows: this test is built on POSIX file modes and signals, and the private-file mode check does not apply there.

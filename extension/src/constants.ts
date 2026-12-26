@@ -998,6 +998,10 @@ export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
 // Where the agent server keeps each instance's connection descriptor and each run's raw evidence, below the extension's global storage.
 export const AGENT_STORAGE_DIRECTORY = 'agent'
 export const CONNECTION_DESCRIPTOR_SUFFIX = '.connection.json'
+/** The end of the name of the file with which a window says that it runs no Codebook server because AI chat is not set up for its folder ({@link setIdleMark}); the window's process id stands before it. */
+export const IDLE_WINDOW_MARK_SUFFIX = '.idle.json'
+/** How often a bridge that answers for a window without a server looks whether there is one now ({@link serveIdleWindow}): often enough that the chat's next question after the setup finds it, seldom enough for a session that never sets Codebook up. */
+export const IDLE_WINDOW_LOOK_INTERVAL_MS = 1_000
 /** The setting that bounds the saved studies and recordings, as the editor's configuration events name it. */
 export const SAVED_STUDY_LIMIT_SETTING = 'codebook.savedStudyLimit'
 export const INVALID_SAVED_STUDY_LIMIT_MESSAGE = `Set Codebook: Saved Study Limit (codebook.savedStudyLimit) to an integer from 1 to ${MAX_SAVED_STUDIES}. Existing learning was kept.`

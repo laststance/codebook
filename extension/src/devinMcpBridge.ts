@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import {
@@ -17,6 +17,7 @@ import {
   DEVIN_BRIDGE_SCAN_WAIT_MS,
   DEVIN_CONNECT_FLOOR_MS,
   DEVIN_DESCRIPTOR_LIMIT_BYTES,
+  IDLE_WINDOW_LOOK_INTERVAL_MS,
 } from './constants'
 import { runCursorMcpBridge } from './cursorMcpBridge'
 import {
@@ -27,6 +28,7 @@ import {
 import { connectionSchema } from './utils/connectionSchema'
 import { currentStorageOwner } from './utils/currentStorageOwner'
 import { isDescriptorOwnerGone } from './utils/evidenceInUseElsewhere'
+import { isMarkedIdle } from './utils/idleWindowMark'
 import { isFileDescriptorExhaustion } from './utils/isFileDescriptorExhaustion'
 import { isLoopbackMcpUrl } from './utils/isLoopbackMcpUrl'
 import { isSameStorageMachine } from './utils/isSameStorageMachine'
@@ -48,6 +50,11 @@ import {
   runWithinSlotLimit,
   type SlotLimit,
 } from './utils/runWithinSlotLimit'
+import {
+  announceServer,
+  idleWindowSentence,
+  serveIdleWindow,
+} from './utils/serveIdleWindow'
 
 /** Selected Codebook instance of one Devin Desktop window; carries no credential. */
 export interface DevinDescriptorSelection {
@@ -75,6 +82,20 @@ export interface DevinSelectOptions {
   resolveWorkspace?: (path: string) => Promise<string>
   /** The lookups still running from earlier selections of one bridge ({@link createDevinSelectState}); a new one when absent. */
   state?: DevinSelectState
+  /** Says whether a descriptor of the window is the one waited for; every one is unless the caller waits for a mark the window writes later. One that is not is passed over before its owner is asked for, which starts a program at every look (`ps`, on macOS). */
+  accepts?: DescriptorFilter
+  /** Ends the wait early, without a match. */
+  signal?: AbortSignal
+}
+
+/** Chooses among the descriptors of the window by what they say of its setup. */
+type DescriptorFilter = (
+  descriptor: Pick<DevinDescriptorSelection, 'devinChat'>,
+) => boolean
+
+/** A live match of one bridge's window, with the working-folder value it was matched with. */
+export type MatchedSelection = DevinDescriptorSelection & {
+  matchedCwd: string
 }
 
 /** Polling defaults: Codebook may still be activating when Devin starts the bridge. */
@@ -246,6 +267,8 @@ export interface DevinSelectState {
   readSlots: SlotLimit
   /** The folder listing, shared by the polls: one in flight, and the answer of one that settled between scans. */
   listing: FolderListing
+  /** The read of the window's own mark ({@link isMarkedIdle}), one at a time. */
+  idleMarks: InFlightLookups<boolean>
   workspaces: InFlightLookups<WorkspaceResolution>
   /** Scans now waiting for each workspace's lookup; a resolved answer that settles while none waits is kept in `lateWorkspaceAnswers`. */
   waitingScans: Map<string, number>
@@ -265,6 +288,7 @@ export function createDevinSelectState(): DevinSelectState {
     reads: new Map(),
     readSlots: createSlotLimit(),
     listing: { running: undefined, settled: undefined },
+    idleMarks: new Map(),
     workspaces: new Map(),
     waitingScans: new Map(),
     lateWorkspaceAnswers: new Map(),
@@ -329,6 +353,7 @@ interface ScanContext {
   extHostPid: number
   identity: StorageOwnerIdentity
   excludedPaths: ReadonlySet<string>
+  accepts: DescriptorFilter
   /** Rejects when the path does not resolve; the scan then judges the path as written, once. */
   resolveWorkspace: (path: string) => Promise<string>
   /** No new lookup starts after this instant. */
@@ -453,6 +478,7 @@ async function evaluateCandidate(
     if (
       candidate.pid !== scan.extHostPid ||
       scan.excludedPaths.has(descriptorPath) ||
+      !scan.accepts(candidate) ||
       (await isDescriptorOwnerGone(descriptorPath, scan.identity))
     )
       return undefined
@@ -789,41 +815,133 @@ export async function selectDevinDescriptor(
   cwd: string,
   extHostPid: number,
   options: DevinSelectOptions = {},
-): Promise<(DevinDescriptorSelection & { matchedCwd: string }) | undefined> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS,
-    deadline = Date.now() + timeoutMs,
-    resolveWorkspace = options.resolveWorkspace ?? realOrSame,
-    identity = options.identity ?? (await currentStorageOwner()),
-    state = options.state ?? createDevinSelectState()
-  for (;;) {
+): Promise<MatchedSelection | undefined> {
+  const found = await pollWindow(agentDir, cwd, extHostPid, options, false)
+  return found === 'idle' ? undefined : found
+}
+
+/**
+ * Picks the window's Codebook instance as {@link selectDevinDescriptor} does, and answers at once for a window that marked itself as one without a setup.
+ *
+ * Called by {@link runDevinMcpBridge} and {@link runClaudeMcpBridge} when the editor starts the bridge. A descriptor always comes before the mark, and a window that has neither is waited for: it may only be slow to start.
+ * @param agentDir - Folder holding the descriptors and the marks.
+ * @param cwd - Working folder of the bridge.
+ * @param extHostPid - Extension host process id of the window.
+ * @param options - As for {@link selectDevinDescriptor}.
+ * @returns The match, `idle` for a marked window without one, or `undefined` when neither appears in time.
+ * @example await lookForWindow('/storage/agent', '/repo', 4242) // => 'idle' in a project where Set Up AI Chat never ran
+ */
+export async function lookForWindow(
+  agentDir: string,
+  cwd: string,
+  extHostPid: number,
+  options: DevinSelectOptions = {},
+): Promise<MatchedSelection | 'idle' | undefined> {
+  return pollWindow(agentDir, cwd, extHostPid, options, true)
+}
+
+/**
+ * Fills in what a caller of {@link pollWindow} leaves out.
+ * @param options - The caller's options.
+ * @returns The polling limits, the exclusions, the memory of lookups and what counts as the match. `resolveScanned` rejects for a path that does not resolve, so a scan tells a failed lookup from an answer.
+ * @example pollSettingsOf({}).intervalMs // => 250
+ */
+function pollSettingsOf(options: DevinSelectOptions) {
+  return {
+    deadline: Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    intervalMs: options.intervalMs ?? DEFAULT_INTERVAL_MS,
+    resolveFolder: options.resolveWorkspace ?? realOrSame,
+    resolveScanned: options.resolveWorkspace ?? resolveRealPath,
+    state: options.state ?? createDevinSelectState(),
+    excludedPaths: options.excludedPaths ?? new Set<string>(),
+    accepts: options.accepts ?? ((): boolean => true),
+  }
+}
+
+/**
+ * Says whether the window marked itself as one without a setup, waiting for a slow storage no longer than a scan does; called by {@link pollWindow} after a scan that found no descriptor.
+ * @param agentDir - Folder holding the marks.
+ * @param extHostPid - Extension host process id of the window.
+ * @param realCwd - The working-folder value of this poll.
+ * @param identity - The machine and the boot of this process.
+ * @param state - The bridge's lookups still running: a read that never answers is not started again.
+ * @returns `true` for a mark of this window and this folder; `false` for none and for a read that did not answer.
+ * @example await isWindowIdle('/storage/agent', 4242, '/repo', identity, state) // => false
+ */
+async function isWindowIdle(
+  agentDir: string,
+  extHostPid: number,
+  realCwd: string,
+  identity: StorageOwnerIdentity,
+  state: DevinSelectState,
+): Promise<boolean> {
+  const mark = sharedLookup(state.idleMarks, realCwd, true, () =>
+    isMarkedIdle(agentDir, extHostPid, realCwd, identity),
+  )
+  return Boolean(mark && (await answerWithin(mark, DEVIN_BRIDGE_SCAN_WAIT_MS)))
+}
+
+/**
+ * Scans the agent folder until one scan yields what the caller looks for; the loop of {@link selectDevinDescriptor} and {@link lookForWindow}.
+ * @param agentDir - Folder holding the descriptors and the marks.
+ * @param cwd - Working folder of the bridge.
+ * @param extHostPid - Extension host process id of the window.
+ * @param options - Polling limits, identity, exclusions, and what counts as the match.
+ * @param seesMark - Whether the window's mark ends the wait.
+ * @returns The match, `idle` for a mark, or `undefined` once the time or the signal ended the wait.
+ * @example await pollWindow('/storage/agent', '/repo', 4242, { timeoutMs: 0 }, false) // => undefined after one scan
+ */
+async function pollWindow(
+  agentDir: string,
+  cwd: string,
+  extHostPid: number,
+  options: DevinSelectOptions,
+  seesMark: boolean,
+): Promise<MatchedSelection | 'idle' | undefined> {
+  const { deadline, state, excludedPaths, ...settings } =
+      pollSettingsOf(options),
+    { signal } = options
+  while (!signal?.aborted) {
+    // Read at every look: a wait for a setup can outlast a change of the network, which gives the machine another host name (macOS).
+    const identity = options.identity ?? (await currentStorageOwner())
     // The newest answer for the working folder, else its spelling as written; a lookup that timed out is asked again at a later poll.
     const matchedCwd = await lookUpWorkingFolder(
       state.workingFolder,
       cwd,
-      resolveWorkspace,
+      settings.resolveFolder,
       deadline,
     )
     // The scan returns the newest live match, so several live ones resolve to the newest without waiting.
-    const scanned = await scanDescriptors(
+    const { selection, shouldRescan } = await scanDescriptors(
       agentDir,
       {
         realCwd: matchedCwd,
         extHostPid,
         identity,
-        excludedPaths: options.excludedPaths ?? new Set(),
-        // A rejecting resolver lets a scan tell a failed lookup from an answer.
-        resolveWorkspace: options.resolveWorkspace ?? resolveRealPath,
+        excludedPaths,
+        accepts: settings.accepts,
+        resolveWorkspace: settings.resolveScanned,
         state,
       },
       deadline,
     )
     // The working folder answered during the scan: scan again with its value, at once.
-    if (scanned.shouldRescan) continue
-    if (scanned.selection) return { ...scanned.selection, matchedCwd }
+    if (shouldRescan) continue
+    if (selection) return { ...selection, matchedCwd }
+    // Read only where the scan found no descriptor of this window and the bridge has given none up, so a mark never stands against one.
+    if (
+      seesMark &&
+      excludedPaths.size === 0 &&
+      (await isWindowIdle(agentDir, extHostPid, matchedCwd, identity, state))
+    )
+      return 'idle'
     if (Date.now() >= deadline) return undefined
-    await sleep(intervalMs)
+    // The signal ends the pause too; the loop then ends the wait.
+    await sleep(settings.intervalMs, undefined, { signal }).catch(
+      () => undefined,
+    )
   }
+  return undefined
 }
 
 /**
@@ -1006,18 +1124,18 @@ function setupCheckBeforeReconnect(
  * A failure is not reported: the error may hold credential fragments.
  * The attempt gets at least {@link DEVIN_CONNECT_FLOOR_MS}, also when the deadline has nearly passed, so the bridge's total time can exceed the startup window by that floor.
  * @param selection - The descriptor chosen by {@link selectDevinDescriptor}.
- * @param deadline - When the startup wait ends (epoch milliseconds).
+ * @param startup - The bridge's startup: when its wait ends, and whether the client holds the tool list of a window without a server.
  * @param expected - What the selection validated ({@link devinDescriptorExpectation}).
  * @param onClosed - Called once the bridge's cleanup has completed after its stdio closed.
  * @param cwd - The bridge's working folder, named by the refusal a later reconnection ends with.
  * Before any request it requires the setup receipts of the descriptor's installation ({@link checkDevinBridgeReceipts}), a check bounded by the remaining startup time (at least {@link WORKSPACE_RESOLVE_FLOOR_MS}).
  * @returns `connected` once the transport is up; `stopped` when Devin ended the bridge during the first handshake, or its input stayed at the startup input limit for {@link BRIDGE_STARTUP_INPUT_FULL_WAIT_MS} counted from the first attempt that reached it, unless this attempt's own time limit ended first (cut, its session released, `onClosed` called); `not-set-up` after a pause when the descriptor names no installation or the receipts check observed the setup removed; `unverified` after a pause when the receipts check did not answer in time or answered `no-answer`; `replaced` after a pause when the receipts check answered `replaced`; otherwise {@link outcomeOfConnectFailure}'s outcome for a connection that failed, after a pause unless it is `dropped`.
  * @example
- * await connectOnce(selection, Date.now() + 15_000, expected) // => 'connected'
+ * await connectOnce(selection, startup, expected, onClosed, '/repo') // => 'connected'
  */
 async function connectOnce(
   selection: DevinDescriptorSelection,
-  deadline: number,
+  { deadline, answeredForWindow }: Readonly<BridgeStartup>,
   expected: DescriptorExpectation,
   onClosed: (() => void) | undefined,
   cwd: string,
@@ -1061,6 +1179,7 @@ async function connectOnce(
     process.stderr.write(
       `Codebook bridge: instance ${selection.instanceId}, workspace ${selection.workspace}\n`,
     )
+    if (answeredForWindow) announceServer()
     return 'connected'
   } catch (error) {
     const outcome = outcomeOfConnectFailure(error, deadline - Date.now())
@@ -1151,22 +1270,84 @@ function notRunningLine(cwd: string): string {
   return `Codebook is not running for ${cwd} in this Devin Desktop window. Open Codebook here, run Codebook: Set Up AI Chat, then reload the window.`
 }
 
+/** How far one bridge's startup is; made by {@link runDevinMcpBridge}, begun again by {@link findSetUpWindow}. */
+interface BridgeStartup {
+  /** When the startup wait ends (epoch milliseconds). */
+  deadline: number
+  /** Whether the one attempt allowed after the deadline was taken. */
+  isLateAttemptSpent: boolean
+  /** Whether the client was answered here before the window's server was there, so it holds a tool list that is out of date. */
+  answeredForWindow: boolean
+}
+
+/** Gives the moment a startup wait that begins now ends. @example startupDeadlineOf({ timeoutMs: 5_000 }) // => Date.now() + 5_000 */
+function startupDeadlineOf({ timeoutMs }: DevinSelectOptions): number {
+  return Date.now() + (timeoutMs ?? DEFAULT_TIMEOUT_MS)
+}
+
 /**
  * Says whether a connection attempt may start now, so the time after the startup deadline is bounded by one attempt however many descriptors match; called by {@link runDevinMcpBridge} before each attempt.
- * @param deadline - When the startup wait ends (epoch milliseconds).
- * @param lateAttempt - Whether the one attempt allowed after the deadline was already taken; set here when it is taken now.
+ * @param startup - The bridge's startup; the one attempt allowed after its deadline is marked as taken when it is taken now.
  * @returns `true` before the deadline, and once after it; `false` for any later attempt.
  * @example
- * mayStartAttempt(Date.now() - 1, { isSpent: false }) // => true, and the state is now spent
+ * mayStartAttempt({ deadline: Date.now() - 1, isLateAttemptSpent: false, answeredForWindow: false }) // => true, and the attempt is now spent
  */
-function mayStartAttempt(
-  deadline: number,
-  lateAttempt: { isSpent: boolean },
-): boolean {
-  if (Date.now() < deadline) return true
-  if (lateAttempt.isSpent) return false
-  lateAttempt.isSpent = true
+function mayStartAttempt(startup: BridgeStartup): boolean {
+  if (Date.now() < startup.deadline) return true
+  if (startup.isLateAttemptSpent) return false
+  startup.isLateAttemptSpent = true
   return true
+}
+
+/**
+ * Looks for the window's instance for the next connection attempt; while AI chat is not set up for the folder, whether the window runs Codebook or not, it answers Devin itself ({@link serveIdleWindow}) and looks again once the setup stands. Called by {@link runDevinMcpBridge}.
+ * @param agentDir - Folder holding the descriptors and the marks.
+ * @param cwd - Working folder of the bridge.
+ * @param pid - Extension host process id of the window.
+ * @param options - The bridge's options, with its exclusions and its memory of lookups; `onClosed` runs when Devin closed the bridge while it was answered here.
+ * @param startup - The bridge's startup, whose time counts anew from the setup on.
+ * @param pinned - The identities later selections must keep; a descriptor that lost its own is returned whatever its mark says.
+ * @returns The newest live match, taken at once, so that a fresh instance replaces a restarting one; `undefined` when none appeared in time; `closed` when Devin closed the bridge.
+ * @example await findSetUpWindow('/storage/agent', '/repo', 4242, options, startup, new Map())
+ */
+async function findSetUpWindow(
+  agentDir: string,
+  cwd: string,
+  pid: number,
+  options: DevinSelectOptions,
+  startup: BridgeStartup,
+  pinned: ReadonlyMap<string, PinnedIdentity>,
+): Promise<MatchedSelection | 'closed' | undefined> {
+  for (;;) {
+    const found = await lookForWindow(agentDir, cwd, pid, {
+      ...options,
+      timeoutMs: Math.max(0, startup.deadline - Date.now()),
+    })
+    // A set-up instance, nothing in time, or an instance the caller gives up: only the caller decides on these.
+    if (
+      found !== 'idle' &&
+      (!found || found.devinChat || hasPinnedIdentityChanged(pinned, found))
+    )
+      return found
+    const sentence = idleWindowSentence(notSetUpState(cwd, found !== 'idle'))
+    const setUp = await serveIdleWindow(sentence, (signal) =>
+      selectDevinDescriptor(agentDir, cwd, pid, {
+        ...options,
+        timeoutMs: Infinity,
+        intervalMs: options.intervalMs ?? IDLE_WINDOW_LOOK_INTERVAL_MS,
+        accepts: ({ devinChat }) => devinChat,
+        signal,
+      }),
+    )
+    if (!setUp) {
+      options.onClosed?.()
+      return 'closed'
+    }
+    // The setup stands: the bridge goes on as if Devin had started it now.
+    startup.deadline = startupDeadlineOf(options)
+    startup.isLateAttemptSpent = false
+    startup.answeredForWindow = true
+  }
 }
 
 /**
@@ -1175,9 +1356,9 @@ function mayStartAttempt(
  * Started by the bridge entry file from the `mcp_config.json` entry Set Up AI Chat writes.
  *
  * Without a usable `WINDSURF_EXT_HOST_PID` the bridge cannot tell its window from another window of the same folder, so it selects nothing and returns one refusal line.
- * A descriptor of this window that lacks `devinChat: true` means AI chat is not set up here: one refusal line, at once.
+ * A window that marked itself as one without a setup, and a descriptor of this window that lacks `devinChat: true`, mean that AI chat is not set up here: the bridge answers Devin itself at once, with one tool that says so, and connects once the setup stands ({@link serveIdleWindow}).
  * The function never writes the line and never ends the process: an imported function must not end its caller, and a lookup that never answers would keep the process alive anyway. The bridge entry file writes the line and exits 1 from the write's callback.
- * Each connection attempt (the descriptor read and the whole handshake) is bounded by the remaining startup deadline, but never by less than {@link DEVIN_CONNECT_FLOOR_MS}: the bridge's total time can exceed the 15 s startup window by that floor, and after the deadline at most one more attempt starts in total, however many descriptors remain. The connection reads the descriptor again and refuses it when it is no longer the one selected (see {@link devinDescriptorExpectation}). A chosen descriptor whose server fails is dropped and the deadline keeps running for a fresh one; a busy or restarting server (HTTP 429, ECONNREFUSED, ECONNRESET, or a file shortage while connecting) is asked again after a short pause until the deadline, at the endpoint the descriptor names by then. A descriptor whose setup mark or receipts the bridge waits for, that was marked again, or whose read met a file shortage (EMFILE, ENFILE) is asked again only with the endpoint and instance it was first selected with. Nothing reaches stdout (the MCP channel) before the transport is up, and no message holds the token.
+ * Each connection attempt (the descriptor read and the whole handshake) is bounded by the remaining startup deadline, but never by less than {@link DEVIN_CONNECT_FLOOR_MS}: the bridge's total time can exceed the 15 s startup window by that floor, and after the deadline at most one more attempt starts in total, however many descriptors remain. The connection reads the descriptor again and refuses it when it is no longer the one selected (see {@link devinDescriptorExpectation}). A chosen descriptor whose server fails is dropped and the deadline keeps running for a fresh one; a busy or restarting server (HTTP 429, ECONNREFUSED, ECONNRESET, or a file shortage while connecting) is asked again after a short pause until the deadline, at the endpoint the descriptor names by then. A descriptor whose setup mark or receipts the bridge waits for, that was marked again, or whose read met a file shortage (EMFILE, ENFILE) is asked again only with the endpoint and instance it was first selected with. Nothing but such answers reaches stdout (the MCP channel) before the transport is up, and no message holds the token.
  * Once its input reached {@link BRIDGE_STARTUP_INPUT_LIMIT_BYTES} the bridge no longer sees Devin close it, so it ends as stopped once {@link BRIDGE_STARTUP_INPUT_FULL_WAIT_MS} passed since its first attempt reached that limit, across its retries and also while Devin is still connected; when that wait ends while it waits between two attempts, where no timer runs, it ends as stopped at its next attempt, or, when no attempt follows, with its refusal line (exit code 1) once its startup window ends; an attempt's own time limit or the end of the selection that comes first keeps its outcome, and the one attempt allowed after the deadline can still connect, stop at that wait's end, or fail (Cycle 0147 task 8; Cycle 0147 review round).
  *
  * @param agentDir - Folder holding the window instances' connection descriptors.
@@ -1185,7 +1366,7 @@ function mayStartAttempt(
  * @param env - Environment; `WINDSURF_EXT_HOST_PID` names the extension host.
  * @param options - Polling limits of {@link selectDevinDescriptor}; tests shorten them.
  * @returns
- * - `undefined` once the transport is connected, or once Devin ended the bridge during its first handshake or its input stayed at the startup input limit for the whole wait (its `onClosed` has run then)
+ * - `undefined` once the transport is connected, or once Devin ended the bridge while it answered for a window without a setup, during its first handshake, or its input stayed at the startup input limit for the whole wait (its `onClosed` has run then)
  * - the one refusal line (no line break, no descriptor contents) when the bridge refuses; the caller writes it and exits 1
  */
 export async function runDevinMcpBridge(
@@ -1198,11 +1379,14 @@ export async function runDevinMcpBridge(
   // No window identity: refuse rather than guess among windows of one folder.
   if (pid === undefined)
     return 'Codebook cannot tell which Devin Desktop window started this bridge: WINDSURF_EXT_HOST_PID is not set. Reload the window; if this stays, Devin Desktop changed how it starts MCP servers.'
-  const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    excludedPaths = new Set<string>(),
+  const excludedPaths = new Set<string>(),
     // One memory for every selection of this bridge: lookups that never answered are not started again beyond two.
     state = createDevinSelectState()
-  const lateAttempt = { isSpent: false },
+  const startup: BridgeStartup = {
+      deadline: startupDeadlineOf(options),
+      isLateAttemptSpent: false,
+      answeredForWindow: false,
+    },
     // What the last attempt found, and at which descriptor: a removed setup makes the refusal at the end of the wait name the missing setup, not a missing Codebook.
     wait: BridgeWait = {
       isSetupMissing: false,
@@ -1212,13 +1396,16 @@ export async function runDevinMcpBridge(
     // The endpoint and instance of each descriptor path an attempt waited on for its setup, its receipts, its mark or a file shortage: a later selection of that path must name the same ones, so a port rewritten during the wait is never accepted for this window.
     pinned = new Map<string, PinnedIdentity>()
   for (;;) {
-    // The newest live descriptor is taken at once, so a fresh instance replaces a restarting one.
-    const selection = await selectDevinDescriptor(agentDir, cwd, pid, {
-      ...options,
-      excludedPaths,
-      state,
-      timeoutMs: Math.max(0, deadline - Date.now()),
-    })
+    const selection = await findSetUpWindow(
+      agentDir,
+      cwd,
+      pid,
+      { ...options, excludedPaths, state },
+      startup,
+      pinned,
+    )
+    // Devin closed the bridge while it was answered for the window.
+    if (selection === 'closed') return undefined
     // No match in time: one fixed recovery line, no descriptor contents.
     if (!selection) return endOfWaitLine(cwd, wait)
     // A pinned descriptor that now names another endpoint or instance is not this window's selection any more, whatever its mark says: another descriptor may still connect.
@@ -1226,13 +1413,11 @@ export async function runDevinMcpBridge(
       excludeChangedPin(selection, excludedPaths, wait)
       continue
     }
-    // This window runs Codebook but its AI chat setup is for another folder or missing: nothing to wait for.
-    if (!selection.devinChat) return notSetUpLine(cwd)
     // Once the deadline has passed only one more attempt may start in total, however many descriptors remain.
-    if (!mayStartAttempt(deadline, lateAttempt)) return endOfWaitLine(cwd, wait)
+    if (!mayStartAttempt(startup)) return endOfWaitLine(cwd, wait)
     const outcome = await connectOnce(
       selection,
-      deadline,
+      startup,
       // The connection check compares with the working-folder value the selection matched with, never a second lookup of its own.
       devinDescriptorExpectation(selection, pid, selection.matchedCwd),
       options.onClosed,
@@ -1337,6 +1522,20 @@ function noteConnectOutcome(
   wait.isSetupMissing = outcome === 'not-set-up'
   wait.isSetupUnverified = outcome === 'unverified'
   wait.attemptPath = selection.descriptorPath
+}
+
+/**
+ * Says for a chat what its window lacks while AI chat is not set up for the folder; {@link findSetUpWindow} answers with it until the setup stands.
+ * @param cwd - The bridge's working folder; only its last segment is named, because the sentence stays in the chat.
+ * @param isRunning - Whether the window runs Codebook without the setup.
+ * @returns One sentence.
+ * @example notSetUpState('/Users/me/app', false) // => 'Codebook is not connected in this Devin Desktop window: AI chat is not set up for app.'
+ */
+function notSetUpState(cwd: string, isRunning: boolean): string {
+  const folder = basename(cwd) || cwd
+  return isRunning
+    ? `Codebook is running in this Devin Desktop window, but AI chat is not set up for ${folder}.`
+    : `Codebook is not connected in this Devin Desktop window: AI chat is not set up for ${folder}.`
 }
 
 /**
