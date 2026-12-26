@@ -246,7 +246,7 @@ test('oversized redacted args preview is refused as args-preview-too-long before
   const run = createOwnedNodeScriptRun({
     workspace: WORKSPACE,
     configuration: scriptConfig({
-      args: ['a'.repeat(600), 'b'.repeat(600)],
+      args: ['x'.repeat(600), 'y'.repeat(600)],
     }),
     record: () => undefined,
     citedSources: [],
@@ -2571,9 +2571,9 @@ test('symlink-aliased path CLI arg straddling 4096-char truncation boundary leak
   }
 })
 
-test('formatCliArgsForModal and formatRustBinArgsForModal mask inline secret-flag assignments after -- while keeping positional semantics for standalone flags', () => {
+test('formatCliArgsForModal and formatRustBinArgsForModal mask a secret after -- behind its flag and in one argument with it', () => {
   // Arrange
-  const args = ['--', '--token=opaque-73912', '--token', 'positional-keep']
+  const args = ['--', '--token=opaque-73912', '--token', 'opaque-90125']
 
   // Act
   const scriptPreview = formatCliArgsForModal(args, (text) => text, {
@@ -2584,7 +2584,7 @@ test('formatCliArgsForModal and formatRustBinArgsForModal mask inline secret-fla
 
   // Assert
   const expected =
-    ', 4 arguments ["--", "--token=[masked]", "--token", "positional-keep"]'
+    ', 4 arguments ["--", "--token=[masked]", "--token", [masked]]'
   assert.equal(scriptPreview, expected)
   assert.equal(rustPreview, expected)
   assert.equal(scriptPreview.includes('opaque-73912'), false)

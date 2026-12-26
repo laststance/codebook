@@ -1,7 +1,7 @@
 import type { KnownValueMask } from './captureProcessOutput'
 import { expandLearnerSecretForms } from './expandLearnerSecretForms'
 import { hasSecretShape } from './hasSecretShape'
-import { isSecretName } from './isSecretName'
+import { isSecretArgumentName } from './isSecretArgumentName'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskRunSecrets } from './maskRunSecrets'
 import { redactSecretText } from './redactSecretText'
@@ -9,39 +9,38 @@ import { redactSecretText } from './redactSecretText'
 /** The name of a flag or of a value: `token`, `api-key`, `db.password`. One grammar for every form below, so a flag that is known with `=` is known without it too. */
 const NAME = '[A-Za-z0-9_][\\w.-]*'
 
-/** Matches a long CLI flag with an inline value (`--api-key=secret` or `--token:secret`), using `/s` so Unicode line separators (U+2028/U+2029) stay matched. */
-export const RUST_BIN_LONG_FLAG_ASSIGNMENT = new RegExp(
-  `^(--${NAME})([=:])(.*)$`,
-  's',
+/** Matches a name with the sign that gives it a value, anywhere in an argument: `--token=abc`, `--env=API_KEY=abc`, `X-Api-Key: abc`, `{"token":"abc"}`, `password[]=abc`. The two colons of a Rust path (`session::restores`) give none. In front, it keeps the one dash of a flag with an attached value (`-Dpassword=abc`), or the sign before a parameter of an address. */
+const NAMED_VALUE = new RegExp(
+  `(^-(?!-)|[?&])?(${NAME})[^\\w\\s=:]{0,4}[ \\t]*(?:=|:(?!:))[ \\t]*`,
+  'g',
 )
 
-/** Matches a standalone long CLI flag (`--api-key`, `--db.password`). */
-export const RUST_BIN_STANDALONE_LONG_FLAG = new RegExp(`^--(${NAME})$`)
+/** Matches a flag and the blank before its value inside one argument, which holds a whole command: `run -- --token abc`. */
+const FLAG_BEFORE_VALUE = new RegExp(
+  `(?<![\\w.-])--?(?!no-)(${NAME})\\s+(?=\\S)`,
+  'g',
+)
 
-/** Matches a name with the sign that gives it a value, anywhere in an argument: `--token=abc`, `--env=API_KEY=abc`, `X-Api-Key: abc`, `{"token":"abc"}`. The two colons of a Rust path (`session::restores`) give none. */
-const NAMED_VALUE = new RegExp(`(${NAME})["']?[ \\t]*(?:=|:(?!:))[ \\t]*`, 'g')
-
-/** Matches a flag that can take the next argument as its value: `--token`, `-password`. */
-const STANDALONE_FLAG = new RegExp(`^--?(${NAME})$`)
+/** Matches a flag that can take the next argument as its value: `--token`, `-password`. One that begins with `no-` switches something off and takes none. */
+const STANDALONE_FLAG = new RegExp(`^--?(?!no-)(${NAME})$`)
 
 /** Matches a one-letter flag with its value attached: `-kVALUE`. */
 const ATTACHED_VALUE = /^-[A-Za-z](.+)$/s
+
+/** Matches the value of an address's parameter, which its next parameter or its fragment ends. */
+const PARAMETER_VALUE = /^[^&#\s]*/
+
+/** Matches a value in quotes, whose end is certain. */
+const QUOTED_VALUE = /^(["'])(.*?)\1/s
+
+/** Matches the first word of a command's rest, without quotes. */
+const FIRST_WORD = /^["']*([^\s"']+)/
 
 /** What stands between the signs that divide names from values in an argument: `Bearer` and `abc` in `Bearer abc`, the password an address holds before its `@`. */
 const PIECE = /[^\s=:,;&?"'`{}()[\]<>@]+/g
 
 /** A shorter piece says too little to be masked by itself, and would blank ordinary words all over the output. */
 const SECRET_PIECE_MIN_CHARS = 4
-
-/**
- * Checks whether a long flag name (without leading `--`) names a secret field via {@link isSecretName}.
- *
- * @param flagName - Flag name with leading `--` removed.
- * @returns `true` when values associated with this flag must always be masked.
- */
-export function isRustBinSecretFlagName(flagName: string): boolean {
-  return isSecretName(flagName)
-}
 
 /** Lists the pieces of a text that are long enough to be masked alone. @example piecesOf('Bearer abcd') // => ['Bearer', 'abcd'] */
 function piecesOf(text: string): string[] {
@@ -50,12 +49,54 @@ function piecesOf(text: string): string[] {
   )
 }
 
-/** Gives what follows the first secret name in an argument, up to its end: where the value ends depends on the program. @example textAfterSecretName('--env=API_KEY=abc') // => 'abc' */
-function textAfterSecretName(arg: string): string {
-  for (const match of arg.matchAll(NAMED_VALUE))
-    if (isSecretName(match[1] ?? ''))
-      return arg.slice(match.index + match[0].length)
-  return ''
+/** Says whether a name counts secrets instead of holding one: its last word stands in the plural, and its value is a whole number. @example countsSecrets('max-tokens', '4096') // => true */
+function countsSecrets(name: string, value: string): boolean {
+  return (
+    /^\d+$/.test(value) &&
+    /s$/i.test(name) &&
+    isSecretArgumentName(name.slice(0, -1))
+  )
+}
+
+/** Says whether the name before a sign announces a secret, also behind the letter of a flag it is attached to (`-Dpassword`). */
+function isSecretBeforeSign(name: string, sign: string): boolean {
+  return (
+    isSecretArgumentName(name) ||
+    (sign === '-' && isSecretArgumentName(name.slice(1)))
+  )
+}
+
+/** Gives the value after a name's sign. Where it ends depends on the program, so it goes on to the argument's end; only an address says where its parameter ends. */
+function valueAfterSign(rest: string, sign: string): string {
+  const isParameter = sign === '?' || sign === '&'
+  return isParameter ? (PARAMETER_VALUE.exec(rest)?.[0] ?? '') : rest
+}
+
+/** Gives what stands in the quotes a value begins with; empty without them. @example textInQuotes('"abc"}') // => 'abc' */
+function textInQuotes(value: string): string {
+  return QUOTED_VALUE.exec(value)?.[2] ?? ''
+}
+
+/** Lists what follows each secret name in an argument. @example textsAfterNames('--env=API_KEY=abcd') // => ['abcd', '', 'abcd'] */
+function textsAfterNames(arg: string): string[] {
+  return [...arg.matchAll(NAMED_VALUE)].flatMap((match) => {
+    const [matched, sign = '', name = ''] = match
+    const value = valueAfterSign(arg.slice(match.index + matched.length), sign)
+    if (!isSecretBeforeSign(name, sign) || countsSecrets(name, value)) return []
+    return [value, textInQuotes(value), ...piecesOf(value)]
+  })
+}
+
+/** Lists what follows each secret flag of a command that is one argument: the next word, and all of the rest where quotes or backslashes leave the word's end open. @example textsAfterFlags('run --token abcd --fast') // => ['abcd'] */
+function textsAfterFlags(arg: string): string[] {
+  return [...arg.matchAll(FLAG_BEFORE_VALUE)].flatMap((match) => {
+    const [matched, name = ''] = match
+    const rest = arg.slice(match.index + matched.length)
+    const word = FIRST_WORD.exec(rest)?.[1] ?? ''
+    if (!isSecretArgumentName(name) || countsSecrets(name, word)) return []
+    if (!/["'\\]/.test(rest)) return [word]
+    return [word, textInQuotes(rest), rest, ...piecesOf(rest)]
+  })
 }
 
 /** Lists the pieces of an argument that look like a credential, or that {@link redactSecretText} takes out of it, with the value attached to a one-letter flag. @example shapedPieces(`https://ada:${word}@host`) // => ['plain-word'] */
@@ -71,31 +112,35 @@ function shapedPieces(arg: string): string[] {
 }
 
 /**
- * Lists every text of one argument that must not be shown: the argument itself when a secret flag stands before it or its shape says secret, and each secret in it by itself, because a program takes it out of the argument (`--env=API_KEY=abc`, `Authorization: Bearer abc`).
+ * Lists every text of one argument that must not be shown: the argument itself when a secret flag stands before it, and each secret in it by itself, because a program takes it out of the argument (`--env=API_KEY=abc`, `Authorization: Bearer abc`). What stands around a secret stays readable, such as the host of a database address: the learner agrees to it.
  * Called by {@link secretArgumentValues}.
  * @param arg - The argument.
- * @param isSecretWhole - Whether the argument before it is a secret flag.
- * @example secretTextsOf('Authorization: Bearer abcd', false) // => ['Bearer abcd', 'Bearer', 'abcd']
+ * @param secretFlag - The name of the secret flag before it; empty without one.
+ * @example secretTextsOf('Authorization: Bearer abcd', '') // => ['Bearer abcd', '', 'Bearer', 'abcd']
  */
-function secretTextsOf(arg: string, isSecretWhole: boolean): string[] {
-  const named = textAfterSecretName(arg)
-  const texts = [named, ...piecesOf(named)]
-  if (hasSecretShape(arg)) texts.push(arg, ...shapedPieces(arg))
+function secretTextsOf(arg: string, secretFlag: string): string[] {
+  const texts = [...textsAfterNames(arg), ...textsAfterFlags(arg)]
+  if (hasSecretShape(arg)) {
+    const pieces = shapedPieces(arg)
+    // Whole only when no piece says by itself where the secret is.
+    texts.push(...(pieces.length > 0 ? pieces : [arg]))
+  }
   // After `--token`, even `--key=abc` is a value: the program may take it whole, or what follows its sign.
-  if (isSecretWhole)
+  if (secretFlag && !countsSecrets(secretFlag, arg))
     texts.push(arg, arg.slice(arg.search(/[=:]/) + 1), ...piecesOf(arg))
   return texts
 }
 
-/** Says whether an argument is a flag whose value, the next argument, is a secret. @example announcesSecret('--token') // => true */
-function announcesSecret(arg: string): boolean {
-  return isSecretName(STANDALONE_FLAG.exec(arg)?.[1] ?? '')
+/** Gives the name of a flag whose value, the next argument, is a secret; empty for every other argument. @example secretFlagOf('--token') // => 'token' */
+function secretFlagOf(arg: string): string {
+  const name = STANDALONE_FLAG.exec(arg)?.[1] ?? ''
+  return isSecretArgumentName(name) ? name : ''
 }
 
 /**
- * Picks the values among a program's arguments that are secrets by the name of their flag (`--token abc`, `--password=abc`, `API_KEY=abc`), also inside an argument (`--env=API_KEY=abc`), or by their shape ({@link hasSecretShape}).
+ * Picks the values among a program's arguments that are secrets by the name of their flag (`--token abc`, `--password=abc`, `API_KEY=abc`), also inside an argument (`--env=API_KEY=abc`, `run -- --token abc`), or by their shape ({@link hasSecretShape}).
  *
- * Why only these: what a program does depends on its arguments, and an argument is often what the learner asks about (`nub run gret`), so every other one stays readable in values, output and replay. A value that is only an ordinary word, given in an ordinary place, cannot be told from a secret; the learner sees it in the confirmation.
+ * Why only these: what a program does depends on its arguments, and an argument is often what the learner asks about (`nub run gret`), so every other one stays readable in the confirmation, in values, output and replay. A value that is only an ordinary word, given in an ordinary place, cannot be told from a secret; the learner sees it in the confirmation.
  * Called by {@link expandCliArgMaskValues} for the runs of `rust-bin`, `node-script` and `bash-script`.
  *
  * @param args - The declared arguments.
@@ -107,12 +152,12 @@ function announcesSecret(arg: string): boolean {
  */
 function secretArgumentValues(args: readonly string[]): ReadonlySet<string> {
   const values = new Set<string>()
-  let isSecretNext = false
+  let secretFlag = ''
   for (const arg of args) {
     // Whether `--` ends the wait of a secret flag depends on the program's parser: the argument after it is masked in either case.
     if (arg === '--') continue
-    for (const text of secretTextsOf(arg, isSecretNext)) values.add(text)
-    isSecretNext = announcesSecret(arg)
+    for (const text of secretTextsOf(arg, secretFlag)) values.add(text)
+    secretFlag = secretFlagOf(arg)
   }
   values.delete('')
   return values
@@ -210,8 +255,8 @@ export function createCliArgKnownValueMask(
 /**
  * Creates a text sanitizer that hides private roots and masks every secret CLI argument value ({@link secretArgumentValues}) — including both raw and root-hidden forms, plus JSON-, URL-, and HTML-escaped forms via {@link maskLearnerSecretText}.
  *
- * Why it exists: shared by the history sinks and run sanitizers of `rust-bin`, `bash-script` and `node-script`, so one rule about arguments governs every profile.
- * Called by {@link createRustBinArgSanitizer}, {@link OwnedBashScriptRun}, and the history of `bash-script` and `node-script`.
+ * Why it exists: shared by the history sinks, the run sanitizers and the confirmation of `rust-bin`, `bash-script` and `node-script`, so one rule about arguments governs every profile and every surface.
+ * Called by {@link createRustBinArgSanitizer}, {@link formatCliArgsForModal}, {@link OwnedBashScriptRun}, and the history of `bash-script` and `node-script`.
  *
  * @param hideRoots - Existing private-root sanitizer for the run.
  * @param args - Confirmed CLI arguments.

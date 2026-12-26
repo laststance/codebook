@@ -160,7 +160,7 @@ test('formatRustBinArgsForModal renders every argument in full within the modal 
   const identity = (text: string) => text
   const manyArgs = Array.from({ length: 20 }, (_, i) => `argument-number-${i}`)
   const longSecretWithTrailingFlag = ['--token', 's'.repeat(900), '--dry-run']
-  const oversizedArgs = ['a'.repeat(600), 'b'.repeat(600), '--delete-all']
+  const oversizedArgs = ['x'.repeat(600), 'y'.repeat(600), '--delete-all']
 
   // Act
   const empty = formatRustBinArgsForModal([], identity)
@@ -330,14 +330,14 @@ test('createRustBinArgSanitizer masks a secret that stands inside an argument, a
   )
 })
 
-test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after -- and createRustBinArgSanitizer masks root-hidden secret values', () => {
+test('formatRustBinArgsForModal hides the value of a secret flag after -- as every other surface does, and createRustBinArgSanitizer masks root-hidden secret values', () => {
   // Arrange
   const hideRoots = (text: string) =>
     text
       .replaceAll('/Users/dev/repo', '<workspace>')
       .replaceAll('/Users/dev', '~')
 
-  // Act — modal preview after `--` shows positional args verbatim (no fake `[masked]` hiding `--delete-all`)
+  // Act — whether `--token` after `--` is a flag depends on the program that gets it
   const modalAfterDashDash = formatRustBinArgsForModal(
     ['--', '--token', '--delete-all', '/Users/dev/repo/file.txt'],
     hideRoots,
@@ -353,7 +353,7 @@ test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after 
   // Assert
   assert.equal(
     modalAfterDashDash,
-    ', 4 arguments ["--", "--token", "--delete-all", "<workspace>/file.txt"]',
+    ', 4 arguments ["--", "--token", [masked], "<workspace>/file.txt"]',
   )
   assert.equal(
     sanitizeRootHidden(
