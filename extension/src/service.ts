@@ -59,7 +59,6 @@ import {
   NODE_SERVER_ACTION,
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
-  NODE_SERVER_STATE_CHANGING_METHODS,
   NODE_TEST_MINIMUM_EXTENSION_VERSION,
   NODE_TEST_PROFILE,
   NODE_TEST_READINESS_NOTE,
@@ -128,7 +127,6 @@ import {
 import type { NodeServerHistoryRecorder } from './nodeServerHistoryRecorder'
 import { nodeServerLearningMaterialContentSchema } from './nodeServerLearningSchemas'
 import { describeNodeServerProfile } from './nodeServerProfile'
-import type { NodeServerRequestDeclaration } from './nodeServerRequestSchemas'
 import {
   nodeTestConfigSchema,
   type NodeTestConfiguration,
@@ -279,6 +277,7 @@ import {
   describeSignInRequiredDetails,
   type SignInRunFacts,
 } from './utils/describeSignInRequiredDetails'
+import { describeUnconfirmedRequests } from './utils/describeUnconfirmedRequests'
 import { effectiveContentTypeOf } from './utils/effectiveContentTypeOf'
 import { boundedText, integerField } from './utils/eventFieldReaders'
 import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
@@ -317,7 +316,6 @@ import type { LldbRunFailureCode } from './utils/lldbRunWords'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
-import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
 import { namesLineNumber } from './utils/namesLineNumber'
 import { nextBashScriptState } from './utils/nextBashScriptState'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
@@ -325,6 +323,7 @@ import { nextNodeServerState } from './utils/nextNodeServerState'
 import { nextRustBinState } from './utils/nextRustBinState'
 import { nextRustTestState } from './utils/nextRustTestState'
 import { nextSwiftTestState } from './utils/nextSwiftTestState'
+import { nodeServerQuestionsOf } from './utils/nodeServerQuestionsOf'
 import { nodeServerRequestRefusalOf } from './utils/nodeServerRequestRefusalOf'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
@@ -518,11 +517,12 @@ interface ExplanationReceipt {
   /** What each figure of the saved learning summary now shows, so that the chat checks its words against the recorded values. */
   explainers?: ReturnType<typeof drawnFigureOf>[]
 }
-/** One declared request of a node-server run with its place among the declared ones, from 1. */
-type DeclaredNodeServerRequest = {
-  request: NodeServerRequestDeclaration
+/** The run and the declared request its next `http-request` sends. */
+type NextNodeServerRequest = {
+  run: NodeServerRuntime
+  configuration: NodeServerConfiguration
+  /** The request's place in the declaration, from 1. */
   number: number
-  count: number
 }
 /** What the service keeps of a node-server run beside the fields every run has. */
 interface NodeServerRecordState {
@@ -543,6 +543,8 @@ interface NodeServerRecordState {
   }
   /** Whether the editor asks the learner to confirm the request, or for the sign-in password. */
   isAsking?: boolean
+  /** Whether the learner confirmed the whole list of a run with several requests, so no later one asks again. */
+  hasConfirmedList?: boolean
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The failures already written to the Output channel (by code), so one failure is written once. */
@@ -9378,38 +9380,20 @@ export class StudyService {
     input: ActionInput,
     signature: string,
   ) {
-    const { run, declared, signIn } = this.nextNodeServerRequest(record)
-    // With signIn the sign-in POST creates a session, so the modal asks also for a GET.
-    if (
-      signIn ||
-      NODE_SERVER_STATE_CHANGING_METHODS.includes(declared.request.method)
-    ) {
-      let secret: string | undefined
-      // The view reads awaiting-learner while the editor asks.
-      if (signIn) run.setSignInAwaiting?.(true)
-      record.nodeServer.isAsking = true
-      try {
-        await this.confirmNodeServerRequest(record, declared, signIn?.path)
-        // The run can have stopped, failed or been paused while the learner read the modal.
-        this.assertNodeServerRequestable(record, input.action)
-        if (signIn) {
-          secret = await this.askNodeServerSignInSecret(record, signIn.path)
-          this.assertNodeServerRequestable(record, input.action)
-        }
-      } finally {
-        record.nodeServer.isAsking = false
-        if (signIn) run.setSignInAwaiting?.(false)
-      }
-      if (signIn) await run.sendRequest(input.key, { secret })
-      else await run.sendRequest(input.key)
-    } else await run.sendRequest(input.key)
+    const next = this.nextNodeServerRequest(record)
+    const { run, configuration, number } = next
+    const secret = await this.askBeforeNodeServerRequest(record, input, next)
+    await run.sendRequest(
+      input.key,
+      ...(secret === undefined ? [] : [{ secret }]),
+    )
     record.nodeServer.sentKey = input.key
     const receipt = {
       operationId: randomUUID(),
       key: input.key,
       runUri: this.uri(record.id),
       // A run with several requests says which one this key sent.
-      ...(declared.count === 1 ? {} : { requestNumber: declared.number }),
+      ...(configuration.additionalRequests ? { requestNumber: number } : {}),
     }
     record.action = { signature, receipt }
     record.actions.set(input.key, record.action)
@@ -9417,53 +9401,88 @@ export class StudyService {
   }
 
   /**
-   * Finds the declared request the next `http-request` sends, with the run that sends it.
+   * Finds the run and the number of the declared request its next `http-request` sends.
    * Called by {@link StudyService.sendNodeServerRequest}.
    * @param record - The node-server run.
-   * @returns The run, the request with its number and how many the run declares, and the run's sign-in.
+   * @returns The run, its declaration and the request's number.
    * @throws `RUN_NOT_READY` before the run exists.
-   * @example this.nextNodeServerRequest(record).declared.number // => 2 after the first request was sent
+   * @example this.nextNodeServerRequest(record).number // => 2 after the first request was sent
    */
-  private nextNodeServerRequest(record: NodeServerStudyRecord): {
-    run: NodeServerRuntime
-    declared: DeclaredNodeServerRequest
-    signIn: NodeServerConfiguration['signIn']
-  } {
+  private nextNodeServerRequest(
+    record: NodeServerStudyRecord,
+  ): NextNodeServerRequest {
     const { run, prepared } = record.nodeServer
-    const configuration = prepared?.configuration
-    const requests = configuration
-      ? [configuration.request, ...(configuration.additionalRequests ?? [])]
-      : []
-    const number = run?.view().nextRequest?.number ?? 1
-    const request = requests[number - 1]
-    if (!run || !request)
+    if (!run || !prepared)
       throw new StudyError(
         'RUN_NOT_READY',
         'The server run does not exist yet.',
       )
     return {
       run,
-      declared: { request, number, count: requests.length },
-      signIn: configuration?.signIn,
+      configuration: prepared.configuration,
+      number: run.view().nextRequest?.number ?? 1,
     }
   }
 
   /**
-   * Asks the learner, in the editor's native modal, whether to send a state-changing request; the chat AI cannot answer it (TD-6, D6).
+   * Asks the learner what the next request of a run needs ({@link nodeServerQuestionsOf}): the confirmation of the request, or of the whole list before the first one, then the password of the sign-in.
+   * Called by {@link StudyService.sendNodeServerRequest}; the run resource says meanwhile that the editor asks.
+   * @param record - The node-server run.
+   * @param input - The action as the tool received it.
+   * @param next - The run and the request that goes out next.
+   * @returns The typed password; `undefined` for a run without sign-in, and for a later request of one with it.
+   * @throws The refusals of {@link StudyService.confirmNodeServerRequest} and {@link StudyService.askNodeServerSignInSecret}, and those of a run that changed while the learner read.
+   * @example await this.askBeforeNodeServerRequest(record, input, this.nextNodeServerRequest(record)) // => undefined for a GET
+   */
+  private async askBeforeNodeServerRequest(
+    record: NodeServerStudyRecord,
+    input: ActionInput,
+    next: NextNodeServerRequest,
+  ): Promise<string | undefined> {
+    const { run, configuration, number } = next
+    const state = record.nodeServer
+    const questions = nodeServerQuestionsOf(
+      configuration,
+      number,
+      state.hasConfirmedList === true,
+    )
+    if (!questions.confirm && !questions.password) return undefined
+    // The view reads awaiting-learner while the editor asks.
+    if (questions.password) run.setSignInAwaiting?.(true)
+    state.isAsking = true
+    try {
+      if (questions.confirm) {
+        await this.confirmNodeServerRequest(record, configuration)
+        // The run can have stopped, failed or been paused while the learner read the modal.
+        this.assertNodeServerRequestable(record, input.action)
+        state.hasConfirmedList = configuration.additionalRequests !== undefined
+      }
+      if (!questions.password || !configuration.signIn) return undefined
+      const secret = await this.askNodeServerSignInSecret(
+        record,
+        configuration.signIn.path,
+      )
+      this.assertNodeServerRequestable(record, input.action)
+      return secret
+    } finally {
+      state.isAsking = false
+      if (questions.password) run.setSignInAwaiting?.(false)
+    }
+  }
+
+  /**
+   * Asks the learner, in the editor's native modal, whether to send a state-changing request, or the whole list of a run with several; the chat AI cannot answer it (TD-6, D6).
    * @param record - The node-server run, whose cancellation closes the question and whose id keeps a modal another run left open from answering it.
-   * @param declared - The declared request with its place among the run's; the modal names its method, path and headers, and the whole declaration identifies the question.
+   * @param configuration - The run's declaration; the modal names each request's method, path and headers, and all of them identify the question.
    * @throws `PREREQUISITE_MISSING` when the editor has no such modal; `REQUEST_NOT_CONFIRMED` when the learner cancelled, dismissed it, or did not answer within {@link StudyService.confirmationTimeoutMs} (the run stays `ready`; asking again needs the same or a new key).
-   * @example await this.confirmNodeServerRequest(record, { request: { method: 'POST', path: '/api/items' }, number: 1, count: 1 })
+   * @example await this.confirmNodeServerRequest(record, { ...configuration, request: { method: 'POST', path: '/api/items' } })
    */
   private async confirmNodeServerRequest(
     record: StudyRecord,
-    declared: DeclaredNodeServerRequest,
-    signInPath?: string,
+    configuration: NodeServerConfiguration,
   ): Promise<void> {
-    const { request: declaration, number, count } = declared
-    const contentType = effectiveContentTypeOf(declaration)
-    const path = maskSecretQueryValues(declaration.path)
-    const env = record.nodeServer?.prepared?.configuration.env
+    const { request, additionalRequests, env, signIn } = configuration
+    const contentType = effectiveContentTypeOf(request)
     const confirm = this.environment.confirmStateChangingRequest
     if (!confirm)
       throw new StudyError(
@@ -9479,11 +9498,13 @@ export class StudyService {
         this.environment,
         {
           runId: record.id,
-          ...declaration,
+          ...request,
           ...(contentType === undefined ? {} : { contentType }),
-          ...(count === 1 ? {} : { place: { number, count } }),
+          ...(additionalRequests
+            ? { requests: [request, ...additionalRequests] }
+            : {}),
           ...(env === undefined ? {} : { env }),
-          ...(signInPath === undefined ? {} : { signInPath }),
+          ...(signIn === undefined ? {} : { signInPath: signIn.path }),
         },
         signal,
       )
@@ -9491,13 +9512,11 @@ export class StudyService {
     if (!sent)
       throw new StudyError(
         'REQUEST_NOT_CONFIRMED',
-        signInPath === undefined
-          ? `The learner did not confirm the ${declaration.method} ${path} request, so nothing was sent. The run stays ready.`
-          : `The learner did not confirm the sign-in with POST ${signInPath} and the ${declaration.method} ${path} request, so nothing was sent. The run stays ready.`,
+        `The learner did not confirm ${describeUnconfirmedRequests(configuration)}, so nothing was sent. The run stays ready.`,
         undefined,
         undefined,
         undefined,
-        signInPath === undefined ? undefined : { question: 'request' },
+        signIn === undefined ? undefined : { question: 'request' },
       )
   }
 

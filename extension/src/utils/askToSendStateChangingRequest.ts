@@ -2,8 +2,11 @@ import {
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
   NODE_SERVER_MODAL_RUN_ID_CHARS,
 } from '../constants'
+import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
 import { describeHeaders } from './describeDeclaredRequest'
+import { describeRequestList } from './describeRequestList'
+import { maskSecretQueryValues } from './maskSecretQueryValues'
 
 /** The label of the modal's one button; the editor adds Cancel itself. */
 const SEND_LABEL = 'Send'
@@ -26,8 +29,8 @@ export type StateChangingRequestQuestion = {
   headers?: Record<string, string>
   /** The declared environment variables the server was started with, which hold no secret. */
   env?: Record<string, string>
-  /** Which of the run's requests this is, in a run that declares several. */
-  place?: { number: number; count: number }
+  /** Every request of a run that declares several, in the order they are sent: the modal then asks once about the whole list, before the first of them goes out. */
+  requests?: readonly NodeServerRequestDeclaration[]
   /** The run's sign-in route, when it declares `signIn`: the modal then names the sign-in `POST <path>` first (never its body or size: the size would tell the password's length), and the path is part of the question's identity. */
   signInPath?: string
 }
@@ -51,32 +54,76 @@ function describeRequestBody(request: StateChangingRequestQuestion): string {
 }
 
 /**
- * Words what a request carries beside its method and path: which of several it is, its declared headers and its body's size.
- * Called by the asker for the modal's detail.
+ * Words what a request carries beside its method and path: its declared headers and its body's size.
+ * Called by {@link describeQuestion} for a run with one request.
  * @param request - The request the modal asks about.
- * @returns The sentences; for one request without headers the body's alone, as in every version before.
+ * @returns The sentences; for a request without headers the body's alone, as in every version before.
  * @example describeWhatGoesOut({ runId: 'r', method: 'POST', path: '/x', headers: { origin: 'https://a.example' } }) // => 'It carries these headers: origin: https://a.example. The request has no body.'
  */
 function describeWhatGoesOut(request: StateChangingRequestQuestion): string {
-  const { headers, place, env } = request
+  const { headers } = request
   return [
-    ...(place
-      ? [
-          `It is request ${place.number} of the ${place.count} this run declares.`,
-        ]
-      : []),
     ...(headers
       ? [`It carries these headers: ${describeHeaders(headers)}.`]
       : []),
     describeRequestBody(request),
-    ...(env
-      ? [
-          `The server was started with ${Object.entries(env)
-            .map(([name, value]) => `${name}=${value}`)
-            .join(' ')}.`,
-        ]
-      : []),
   ].join(' ')
+}
+
+/** Words the variables the server was started with. @example describeEnvironment({ LIMIT: '1' }) // => ' The server was started with LIMIT=1.' */
+function describeEnvironment(env: StateChangingRequestQuestion['env']): string {
+  if (!env) return ''
+  const variables = Object.entries(env).map(
+    ([name, value]) => `${name}=${value}`,
+  )
+  return ` The server was started with ${variables.join(' ')}.`
+}
+
+/** What every question ends with: which data may change, and what to do with a modal nobody waits for any more. */
+function describeConsequence(changing: string): string {
+  return `The server uses the repository's own configured database, so ${changing} may change its data. Use a local or test database. If this question stays after Codebook gave up waiting, Cancel it: a new request asks again.`
+}
+
+/**
+ * Words the modal: its question and its detail, for one request or for the whole list of a run that declares several.
+ * Called by the asker.
+ * @param request - What the modal asks about.
+ * @returns The two texts; no body, no password and no secret query value stands in them.
+ * @example describeQuestion({ runId: 'r', method: 'POST', path: '/items' }).message // => "Send POST /items to the repository's server?"
+ */
+function describeQuestion(request: StateChangingRequestQuestion): {
+  message: string
+  detail: string
+} {
+  const { method, requests } = request
+  const path = maskSecretQueryValues(request.path)
+  const signInPath =
+    request.signInPath === undefined
+      ? undefined
+      : maskSecretQueryValues(request.signInPath)
+  const run = `the server it started for run ${request.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)}`
+  const environment = describeEnvironment(request.env)
+  if (requests) {
+    const signIn = signInPath === undefined ? undefined : `POST ${signInPath}`
+    return {
+      message: `${signIn ? `Sign in with ${signIn}, then send` : 'Send'} ${requests.length} requests to the repository's server?`,
+      detail: `Codebook will send ${signIn ? `${signIn} once to sign in, with the password you type next, then ` : ''}each of these requests once${signIn ? ' with the session it gets' : ''}, in this order, to ${run}, and nothing else. The chat starts each one, and the server's output terminal names it before it goes out.
+
+${describeRequestList(requests)}
+
+${environment.trim()}${environment ? ' ' : ''}${describeConsequence(signIn ? 'signing in and these requests' : 'these requests')}`,
+    }
+  }
+  const whatGoesOut = `${describeWhatGoesOut(request)}${environment}`
+  return signInPath === undefined
+    ? {
+        message: `Send ${method} ${path} to the repository's server?`,
+        detail: `Codebook will send this ${method} request once, to ${run}, and nothing else. ${whatGoesOut} ${describeConsequence('the request')}`,
+      }
+    : {
+        message: `Sign in with POST ${signInPath}, then send ${method} ${path} to the repository's server?`,
+        detail: `Codebook will send POST ${signInPath} once to sign in, with the password you type next, then this ${method} request once with the session it gets, to ${run}, and nothing else. ${whatGoesOut} ${describeConsequence('signing in and the request')}`,
+      }
 }
 
 /**
@@ -87,7 +134,7 @@ function describeWhatGoesOut(request: StateChangingRequestQuestion): string {
  * @example questionKeyOf(first) === questionKeyOf({ ...first, headers: { origin: 'https://a.example' } }) // => false
  */
 function questionKeyOf(request: StateChangingRequestQuestion): string {
-  const { runId, method, path, contentType, body, signInPath, headers, place } =
+  const { runId, method, path, contentType, body, signInPath, headers } =
     request
   // An absent field and a null one name the same question.
   return JSON.stringify(
@@ -99,13 +146,13 @@ function questionKeyOf(request: StateChangingRequestQuestion): string {
       body,
       signInPath,
       headers,
-      place?.number,
+      request.requests,
     ].map((part) => part ?? null),
   )
 }
 
 /**
- * Makes the question the environment asks before a state-changing request of a node-server run is sent: a native modal that names the method, path, declared headers, content type and body size (never the body), and which of several requests it is, and says the server uses the repository's own configured database. The chat AI cannot answer it (TD-6).
+ * Makes the question the environment asks before a state-changing request of a node-server run is sent: a native modal that names the method, path, declared headers, content type and body size (never the body), for a run with several requests every one of them, and says the server uses the repository's own configured database. The chat AI cannot answer it (TD-6).
  * The editor offers no way to close a modal, so one whose caller gave up (no answer within the bound, a cancelled run) stays on screen. A retry of the same run's same declared request therefore joins that modal instead of opening a second one, also after another run asked, and the learner's single answer belongs to the retry; another run, or another method, path, content type or body, asks in its own modal, which names its run; a click on Send with no retry waiting changes nothing.
  * Called once by the environment; the service awaits the result before it sends the request (D6).
  * @param show - The editor's modal question ({@link ShowModalQuestion}).
@@ -125,17 +172,8 @@ export function createStateChangingRequestAsker(show: ShowModalQuestion) {
     const key = questionKeyOf(request)
     let choice = open.get(key)
     if (!choice) {
-      const shown = Promise.resolve(
-        show(
-          request.signInPath === undefined
-            ? `Send ${request.method} ${request.path} to the repository's server?`
-            : `Sign in with POST ${request.signInPath}, then send ${request.method} ${request.path} to the repository's server?`,
-          request.signInPath === undefined
-            ? `Codebook will send this ${request.method} request once, to the server it started for run ${request.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)}, and nothing else. ${describeWhatGoesOut(request)} The server uses the repository's own configured database, so the request may change its data. Use a local or test database. If this question stays after Codebook gave up waiting, Cancel it: a new request asks again.`
-            : `Codebook will send POST ${request.signInPath} once to sign in, with the password you type next, then this ${request.method} request once with the session it gets, to the server it started for run ${request.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)}, and nothing else. ${describeWhatGoesOut(request)} The server uses the repository's own configured database, so signing in and the request may change its data. Use a local or test database. If this question stays after Codebook gave up waiting, Cancel it: a new request asks again.`,
-          SEND_LABEL,
-        ),
-      )
+      const { message, detail } = describeQuestion(request)
+      const shown = Promise.resolve(show(message, detail, SEND_LABEL))
       choice = shown
       open.set(key, shown)
       void shown.finally(() => {

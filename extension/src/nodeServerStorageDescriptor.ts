@@ -36,13 +36,13 @@ import {
   acceptNodeServerEntry,
   newNodeServerJournalProgress,
 } from './utils/nodeServerJournalRules'
-import type { CitableEvent } from './utils/recordingJournalScan'
 import {
   attemptStateAt,
   latestAttemptOf,
   readRequestAttempts,
   type RecordedAttempt,
 } from './utils/readRequestAttempts'
+import type { CitableEvent } from './utils/recordingJournalScan'
 
 /**
  * Reduces a server entry to what a learning step may cite: the sign-in, the request, a stop (by its source hash), an output (by its channel), the response or the request failure; the storage-only entries (`source`, `end`, the send marks) are never citable.

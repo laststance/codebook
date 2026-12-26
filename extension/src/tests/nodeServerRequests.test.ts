@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 import { REPOSITORY_BROWSER_ACTION } from '../constants'
 import { StudyError } from '../errors'
@@ -726,52 +726,98 @@ test('the second declared request goes out with its own key once the server runs
   ])
 })
 
-// protects=the learner is asked about the request that goes out, not the first one; fails_when=the confirmation of the second request names the first, or a GET before it asks; no_claim=the modal's words (its own test)
-test('the confirmation of a second request asks about that request', async (context) => {
-  // Arrange
+/** The request a list of two adds: it may change data. */
+const POST_MESSAGE = {
+  method: 'POST',
+  path: '/message',
+  headers: { 'x-tenant': 'b' },
+  contentType: 'application/json',
+  body: '{}',
+} as const
+
+/** Starts a run that declares a GET, then a POST, and records what the learner is asked. */
+async function startListRun(context: TestContext, answer: () => boolean) {
   const harness = await createHarness()
   context.after(() => harness.close())
   const asked: StateChangingRequestQuestion[] = []
-  const { service, record, run } = await startFakeNodeServerRun(harness, {
+  const started = await startFakeNodeServerRun(harness, {
     extras: {
       env: { STREAM_LIMIT: '1' },
-      additionalRequests: [
-        {
-          method: 'POST',
-          path: '/message',
-          headers: {
-            'content-type': 'application/merge-patch+json',
-            'x-tenant': 'b',
-          },
-          body: '{}',
-        },
-      ],
+      additionalRequests: [POST_MESSAGE],
     },
     confirm: async (question) => {
       asked.push(question)
-      return true
+      return answer()
     },
   })
-  run.change({
-    state: 'responded',
-    nextRequest: {
-      number: 2,
-      of: 2,
-      method: 'POST',
-      path: '/message',
-      bodyBytes: 2,
-    },
+  const { service, record, run } = started
+  const next = (number: number): void =>
+    run.change({
+      nextRequest: {
+        number,
+        of: 2,
+        method: 'GET',
+        path: '/',
+        bodyBytes: 0,
+      },
+    })
+  next(1)
+  const send = (key: string) =>
+    service.performAction({
+      ...identityOf(service, record),
+      key,
+      action: 'http-request',
+    })
+  return { ...started, asked, next, send }
+}
+
+// protects=nothing goes out on a list the learner has not agreed to: the GET before a POST waits for the answer, and one answer covers the list; fails_when=the first request is sent before the question, a later one asks again, or a request of the list is not in the question; no_claim=the modal's words (its own test)
+test('a list with a later POST is confirmed once, before its first GET goes out', async (context) => {
+  // Arrange
+  const callsWhenAsked: string[][] = []
+  const { run, asked, next, send } = await startListRun(context, () => {
+    callsWhenAsked.push([...run.calls])
+    return true
   })
   // Act
-  await service.performAction({
-    ...identityOf(service, record),
-    key: 'send-2',
-    action: 'http-request',
-  })
+  await send('send-1')
+  run.change({ state: 'responded' })
+  next(2)
+  await send('send-2')
   // Assert
+  assert.deepEqual(callsWhenAsked, [['prepare']])
   assert.equal(asked.length, 1)
-  assert.equal(asked[0]?.path, '/message')
-  assert.equal(asked[0]?.contentType, 'application/merge-patch+json')
-  assert.deepEqual(asked[0]?.place, { number: 2, count: 2 })
+  assert.deepEqual(
+    asked[0]?.requests?.map(({ method, path }) => `${method} ${path}`),
+    ['GET /api/healthz', 'POST /message'],
+  )
   assert.deepEqual(asked[0]?.env, { STREAM_LIMIT: '1' })
+  assert.deepEqual(run.calls.slice(-2), [
+    'sendRequest:send-1',
+    'sendRequest:send-2',
+  ])
+})
+
+// protects=a list the learner declines sends nothing, and the chat reads that; fails_when=the GET goes out all the same, the key is spent, or a later call no longer asks; no_claim=why the learner declined
+test('a declined list sends none of its requests, and the next call asks again', async (context) => {
+  // Arrange
+  let isWilling = false
+  const { run, asked, send } = await startListRun(context, () => isWilling)
+  // Act
+  const refusal = await refusalOf(() => send('send-1'))
+  const sentAfterRefusal = run.calls.filter((call) =>
+    call.startsWith('sendRequest'),
+  )
+  isWilling = true
+  await send('send-1')
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'REQUEST_NOT_CONFIRMED')
+  assert.match(
+    refusal.message,
+    /did not confirm the 2 requests of this run, so nothing was sent/,
+  )
+  assert.deepEqual(sentAfterRefusal, [])
+  assert.equal(asked.length, 2)
+  assert.equal(run.calls.at(-1), 'sendRequest:send-1')
 })
