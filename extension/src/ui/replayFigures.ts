@@ -492,16 +492,19 @@ export function installReplayFigures(
     const hasOther = figure.scenarios.some(({ passes }) =>
       passes.some(({ cell }) => cell?.isChanged),
     )
-    let stoodAt: number | undefined
+    let stoodAt: { part: number; selected: number | undefined } | undefined
     return {
       body: draw('div', '', bar, ...panels.map(({ panel }) => panel)),
       parts: panels.flatMap(({ parts }) => parts),
       note: `${hasOther ? 'Bold: another value than in another scenario. ' : ''}Every scenario ran in this recording.`,
-      follow: ({ current: [part] }): void => {
-        // Only a move of the replay turns the figure: the reader may look at another scenario while it stands.
-        if (part !== undefined && part !== stoodAt)
-          turnTo(scenarioOf[part] ?? 0)
-        stoodAt = part
+      follow: ({ current: [part], selected }): void => {
+        // Only a move of the replay turns the figure: the reader may look at another scenario while it stands, also when the same moment is shown again, as after a hidden pane.
+        if (part === undefined) {
+          if (selected !== stoodAt?.selected) stoodAt = undefined
+          return
+        }
+        if (part !== stoodAt?.part) turnTo(scenarioOf[part] ?? 0)
+        stoodAt = { part, selected }
       },
     }
   }

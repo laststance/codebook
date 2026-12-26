@@ -772,9 +772,12 @@ function studyClient(
     Boolean(
       control.dataset.nodeHistorySequence || control.dataset.recordedMs,
     ) && control.getAttribute('aria-disabled') === 'true'
-  /** Moves a browser replay that is ready to the recorded time a figure's press carries; called by {@link seekToMarkedMoment}. @example seekToRecordedMs(1250.5) */
+  /** Moves a browser replay to the recorded time a figure's press carries, also while it is still on its way to an earlier press, so that a second Next goes one further and a wrong press can be taken back; called by {@link seekToMarkedMoment}. A recording that was not read yet has no range to move in. @example seekToRecordedMs(1250.5) */
   const seekToRecordedMs = (recordedMs: number): void => {
-    if (current?.recording?.readiness === 'ready') playback('seek', recordedMs)
+    const recording = current?.recording
+    const canMove =
+      recording?.readiness === 'ready' || recording?.readiness === 'loading'
+    if (canMove && recording?.range) playback('seek', recordedMs)
   }
   /**
    * Moves the replay to the moment a clicked mark stands for: an operation mark, or a summary step linked to an operation, to that operation's moment, any other summary step to its recorded position, and a press in a figure to the recorded time it carries; called by the page's click handler.

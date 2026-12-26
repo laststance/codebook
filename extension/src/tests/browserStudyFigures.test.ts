@@ -292,6 +292,36 @@ test('a browser recording that asks opens before its answer, and at the place th
   assert.equal(returned.explanationHeld, true)
 })
 
+// Value: protects=the learner who lets a browser recording play and reads its figure: inside one recorded pause the figure stands still, as the debugger does; fails_when=each tick of Play tells “Loading…” and puts out the lit step, which also turns a Scenario Switch back from what the learner chose; why_new=review of 0.2.198; seam=the fake editor and runtime of recordedReaderHarness, whose stop is paused from 100 to 900 ms; no_claim=drawing (Reader DOM)
+test('the lit step of a figure stays lit while a browser recording plays inside one pause', async (context) => {
+  // Arrange
+  const { harness, openInNewWindow } = await explainedRecording(context)
+  await openInNewWindow()
+  const controller = harness.service.playbackController!
+  const messagesBefore = harness.postedMessages().length
+
+  // Act
+  controller.command({
+    action: 'play',
+    studyId: harness.studyId,
+    expectedRevision: controller.state().revision,
+  })
+  await waitUntil(
+    () => (controller.state().presentedMs ?? 0) > 300,
+    'Play moves inside the pause',
+    READER_RESULT_BOUND_MS,
+  )
+  const whilePlaying = harness.postedMessages().slice(messagesBefore)
+  await controller.dispose()
+
+  // Assert
+  const told = whilePlaying.map(
+    ({ replayFigures }) => replayFigures?.states[0]?.now,
+  )
+  assert.ok(told.length > 2)
+  assert.deepEqual([...new Set(told)], ['At steps 1 and 2 of 2'])
+})
+
 // Value: protects=the learner whose file of figures was changed or damaged outside Codebook: the replay still opens with its explanation and says what is missing; fails_when=the damaged file stops the open, hides the summary, or the figures go without a word; why_new=Cycle 0209; seam=the fake editor and runtime of recordedReaderHarness
 test('a browser replay whose figures cannot be read opens with its explanation and says so', async (context) => {
   // Arrange
@@ -667,7 +697,10 @@ test('a row of a browser recording is lit inside its recorded pause and out afte
           ...projection,
         } as PlaybackBundle['projection'],
       },
-      { presentedMs: positionMs, requestedMs, readiness },
+      {
+        ...{ presentedMs: positionMs, requestedMs, readiness },
+        cleared: readiness === 'loading',
+      },
     ).replayFigures?.states[0]
 
   // Act

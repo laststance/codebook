@@ -8,8 +8,19 @@ import {
 /** What the shared playhead of a browser recording says about itself ({@link PlaybackController.state}). */
 type BrowserPlayhead = Pick<
   ReturnType<PlaybackController['state']>,
-  'presentedMs' | 'requestedMs' | 'readiness'
+  'presentedMs' | 'requestedMs' | 'readiness' | 'cleared'
 >
+
+/**
+ * Says whether the replay left the shown moment for another one. Play asks for the next moment many times a second, also inside one recorded pause, where everything shown stays: the figure stays there too.
+ * Called by {@link projectBrowserReplayFigures}.
+ * @example isOnItsWay({ readiness: 'loading', cleared: false }) // => false for a tick of Play inside a pause
+ */
+const isOnItsWay = ({
+  readiness,
+  cleared,
+}: Pick<BrowserPlayhead, 'readiness' | 'cleared'>): boolean =>
+  readiness === 'loading' ? cleared : readiness !== 'ready'
 
 /**
  * Finds the stop whose recorded state the replay shows at its position: inside the stop's own recorded pause, or at the very moment of a stop whose pause has no recorded end. The source stays on screen for longer than that, and a figure must not say that its values do.
@@ -50,11 +61,11 @@ export function projectBrowserReplayFigures(
   playhead: BrowserPlayhead | undefined,
 ): ReturnType<typeof projectReplayFigures> {
   if (!isShown || !bundle || !playhead) return {}
-  const { presentedMs, requestedMs = presentedMs, readiness } = playhead
+  const { presentedMs, requestedMs = presentedMs } = playhead
   const stopsMs = (bundle.context?.study.observations ?? []).map(
     ({ elapsedMs }) => elapsedMs,
   )
-  const isPending = readiness !== 'ready'
+  const isPending = isOnItsWay(playhead)
   // The figures stand at the time the replay is going to, as those of every other replay, so a second press of Next is not lost.
   const standsAt = isPending ? requestedMs : presentedMs
   const requestedStop = stopsMs.find((elapsedMs) => elapsedMs === requestedMs)

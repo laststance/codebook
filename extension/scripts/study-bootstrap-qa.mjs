@@ -5390,16 +5390,40 @@ async function check(page, options, collected) {
           })),
         )
       }
+      // The replay is on its way to 4.00 s: a second press still counts, but not before the recording was read.
+      const underWay = []
+      for (const range of [learning.recording.range, undefined]) {
+        await publish({
+          ...learning,
+          recording: {
+            ...learning.recording,
+            ...{ range, readiness: 'loading', cleared: true },
+            ...{ presentedMs: 2000, requestedMs: 4000 },
+          },
+          replayFigures: options.browserFigures.underWay,
+        })
+        await page.evaluate(() => {
+          window.sent = []
+        })
+        await page.locator('#learning-figures .figure-press').first().click()
+        underWay.push(
+          await page.evaluate(() =>
+            window.sent
+              .filter((entry) => entry.type === 'playback')
+              .map((entry) => [entry.action, entry.positionMs]),
+          ),
+        )
+      }
       await publish(learning)
       const afterFigures = await page
         .locator('#learning-figures .replay-figure')
         .count()
-      // Value: protects=the learner of a browser recording, whose playhead is a time: a press in a figure seeks the recording there, and the step the replay stands at sends nothing; fails_when=the figure stands in the place of another replay's, its press sends an event of a history, or a summary without figures keeps the last ones; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=how the host answers a seek (browserStudyFigures.test.ts)
+      // Value: protects=the learner of a browser recording, whose playhead is a time: a press in a figure seeks the recording there, and the step the replay stands at sends nothing; fails_when=the figure stands in the place of another replay's, its press sends an event of a history, a press made while the replay is still on its way is dropped without a word, or a summary without figures keeps the last ones; why_new=Cycle 0209, and the second press of the review of 0.2.198; seam=the views come from the product's projection of written values; no_claim=how the host answers a seek (browserStudyFigures.test.ts)
       cases.push({
         name: 'a step of a browser recording’s figure seeks the recording to its recorded time, and is lit there',
-        actual: { browserFigures, afterFigures },
+        actual: { browserFigures, underWay, afterFigures },
         passed:
-          JSON.stringify({ browserFigures, afterFigures }) ===
+          JSON.stringify({ browserFigures, underWay, afterFigures }) ===
           JSON.stringify({
             browserFigures: [
               {
@@ -5410,6 +5434,7 @@ async function check(page, options, collected) {
               },
               { now: 'At step 2 of 2', lit: 1, sent: [], inHistoryPlace: 0 },
             ],
+            underWay: [[['seek', 1000]], []],
             afterFigures: 0,
           }),
       })
@@ -14106,10 +14131,10 @@ async function check(page, options, collected) {
       async () => {
         await freshPane('context')
         await page.setViewportSize({ width: 300, height: 900 })
-        const showAt = (sequence) =>
+        const showAt = (sequence, view = sequence) =>
           publish(
             regionTwoAt(sequence, {
-              replayFigures: options.scenarioSwitch[sequence],
+              replayFigures: options.scenarioSwitch[view],
             }),
           )
         const readFigure = () =>
@@ -14143,6 +14168,9 @@ async function check(page, options, collected) {
           .getByRole('button', { name: 'nobody has this name' })
           .press('Enter')
         const byButton = await nodeRequests()
+        await showAt(2)
+        // The same moment is shown again, as after a hidden pane: the reader's choice stays.
+        await showAt(2, 'again')
         await showAt(2)
         const turned = await readFigure()
         // The keyboard stands on a line of the scenario the replay then leaves.
@@ -14407,6 +14435,8 @@ function wikiShellPage(shell) {
     OUTPUT_LABEL: '.codebook/wiki',
     NAVIGATION:
       '<ul><li><a href="index.html" aria-current="page">Overview</a></li></ul>',
+    // The headings the search of a Wiki lists; wiki-reader-dom-qa.mjs checks it.
+    HEADINGS: '',
     SOURCES: '<li>src/a.ts</li>',
     ARTICLE: '<h2 id="rendering">Rendering</h2><p>How a page is rendered.</p>',
     UPDATE: '#update',
@@ -14729,7 +14759,7 @@ const askingViews = viewsAtEachEvent(
   },
 )
 /** Two sign-ins of one run: the first at the events 1 and 2, the second at 4 alone; the fifth event is a stop of neither. */
-const scenarioSwitchViews = viewsAtEachEvent({
+const signInFigure = {
   kind: 'scenario-switch',
   id: 'sign-in',
   title: 'Signing in',
@@ -14759,7 +14789,16 @@ const scenarioSwitchViews = viewsAtEachEvent({
       ],
     },
   ],
-})
+}
+const scenarioSwitchViews = {
+  ...viewsAtEachEvent(signInFigure),
+  again: projectReplayFigures([signInFigure], {
+    events: [1, 2, 3, 4, 5].map((sequence) => ({ sequence })),
+    selected: 2,
+    shownStop: 2,
+    isPending: true,
+  }).replayFigures,
+}
 /** The entries of a browser history after each call; the third event holds none. */
 const operationStateChainViews = viewsAtEachEvent({
   kind: 'operation-state-chain',
@@ -14824,28 +14863,27 @@ const flowDotsViews = viewsAtEachEvent({
     },
   ].map((way) => ({ ...momentAt(4), ...way })),
 })
-/** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
+/** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s. */
+const browserFigure = {
+  ...replayFigures[1],
+  steps: replayFigures[1].steps.map((step, index) => ({
+    ...step,
+    stop: index + 1,
+    moment: [1000, 4000][index],
+  })),
+}
+/** That figure at a position between its stops, at the second one, and on the way there. */
 const browserFigureViews = Object.fromEntries(
-  [2000, 4000].map((positionMs) => [
-    positionMs,
-    projectReplayFigures(
-      [
-        {
-          ...replayFigures[1],
-          steps: replayFigures[1].steps.map((step, index) => ({
-            ...step,
-            stop: index + 1,
-            moment: [1000, 4000][index],
-          })),
-        },
-      ],
-      {
-        events: [1000, 2000, 4000].map((sequence) => ({ sequence })),
-        selected: positionMs,
-        shownStop: positionMs === 4000 ? 4000 : undefined,
-        isPending: false,
-      },
-    ).replayFigures,
+  [
+    [2000, { selected: 2000, isPending: false }],
+    [4000, { selected: 4000, shownStop: 4000, isPending: false }],
+    ['underWay', { selected: 4000, shownStop: 4000, isPending: true }],
+  ].map(([name, playhead]) => [
+    name,
+    projectReplayFigures([browserFigure], {
+      events: [1000, 2000, 4000].map((sequence) => ({ sequence })),
+      ...playhead,
+    }).replayFigures,
   ]),
 )
 
