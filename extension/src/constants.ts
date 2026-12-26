@@ -2751,6 +2751,10 @@ export const BASH_NO_CONTACT_EXIT_CODE = 97
 export const BASH_SOURCED_COPY_MIN_CHARS = 200
 /** The longest value of a variable Codebook shows; of a longer one it says the length alone, since a part could hold half a secret. */
 export const BASH_VALUE_MAX_CHARS = 4_096
+/** How the text begins that stands for a longer value; a value of the script stands in quotes. {@link isReplayValueStandIn} knows it by this start. */
+export const BASH_VALUE_NOT_SHOWN_START = '[not shown: '
+/** The name of the row that says in the Variables view that some variables are not listed; no variable of Bash has a space in its name. */
+export const BASH_NOT_LISTED_NAME = 'not listed'
 /** How many variables of a paused script one scope lists; each is a question to the shell, and the view reads them all when it opens. */
 export const BASH_LISTED_VARIABLES_LIMIT = 256
 /** The longest version text of a Bash, and the longest first line of a script, a history keeps. */
@@ -2808,6 +2812,9 @@ export const BASH_REPLAY_MAX_VARIABLES = 256
 export const BASH_REPLAY_MAX_ELEMENTS = 16
 /** The most characters all values of one recorded stop may have together, so eight stops fit the journal beside a large script. */
 export const BASH_REPLAY_MAX_VALUE_CHARS = 131_072
+/** What a variable of a recorded Bash stop reads when its value found no room within {@link BASH_REPLAY_MAX_VALUE_CHARS}. */
+export const BASH_REPLAY_VALUES_TOO_LONG =
+  '[not recorded: the values of this stop are too long together]'
 /** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
@@ -4295,6 +4302,8 @@ export const REPLAY_DEBUG_FUNCTION_TYPES = [
   'AsyncGeneratorFunction',
 ] as const
 export const REPLAY_DEBUG_TEXT_LIMIT_CHARS = 4_096
+/** What a recorded Rust or Swift value reads when its display is longer than a snapshot text may be: none of it, since a part could hold half a secret. */
+export const REPLAY_DEBUG_VALUE_NOT_SHOWN = `[value not shown: longer than ${REPLAY_DEBUG_TEXT_LIMIT_CHARS.toLocaleString('en-US')} characters]`
 /** What the debugger capture appends to a text it cut at {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}. */
 export const REPLAY_DEBUG_TRUNCATION_MARKER = '… [truncated]'
 export const REPLAY_DEBUG_CAPTURE_TIMEOUT_MS = 5_000

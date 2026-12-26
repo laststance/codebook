@@ -1,5 +1,6 @@
 import { REDACTION_MASK } from '../constants'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
+import { isReplayValueStandIn } from '../utils/isReplayValueStandIn'
 import { maskFactString } from '../utils/maskFactString'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
@@ -27,7 +28,8 @@ export type RecordedFact =
     }
   /** Several values stand at the path; `names` tells them apart, where they can be. */
   | { status: 'ambiguous'; names: string[] }
-  | { status: 'missing' }
+  /** No value stands at the path; `isNamed` when the stop names it and says that its value was not recorded ({@link isReplayValueStandIn}). */
+  | { status: 'missing'; isNamed?: true }
 
 /** The name LLDB gives a variable whose name stands twice in a function: with its line, `reading (line 361)`, or with its file, `next @ ActingRules.swift:154`. */
 const SHADOWED_NAME = /^(.+?)(?: \(line \d+\)| @ .+:\d+)$/
@@ -133,14 +135,18 @@ const inspectedAt = (
 /** The scope {@link recordedFactAt} names for a path the run inspected in the stopped frame. */
 const INSPECTED_SCOPE = 'inspected'
 
+/** Lists the values the run inspected at a path, without what only stands for one. @example inspectedValuesAt(stop, 'v') // => ['1'] */
+const inspectedValuesAt = (stop: RecordedStop, path: string): string[] =>
+  inspectedAt(stop, path, 'value').flatMap(({ display, type }) =>
+    isReplayValueStandIn({ value: display, type }) ? [] : [display],
+  )
+
 /** Reads the value of a path the run inspected. Called by {@link recordedFactAt}. @returns The value; two different ones are ambiguous; undefined when the run inspected no such path. @example inspectedFactAt(stop, 'v') // => { status: 'recorded', text: '1', scope: 'inspected', readings: { inspected: '1' } } */
 function inspectedFactAt(
   stop: RecordedStop,
   path: string,
 ): RecordedFact | undefined {
-  const texts = new Set(
-    inspectedAt(stop, path, 'value').map(({ display }) => display),
-  )
+  const texts = new Set(inspectedValuesAt(stop, path))
   const [text] = texts
   if (text === undefined) return undefined
   if (texts.size > 1) return { status: 'ambiguous', names: [] }
@@ -162,7 +168,7 @@ function inspectedFactAt(
  * @returns
  * - `recorded` with the text, its type where one is recorded, and its scope
  * - `ambiguous` when several variables stand at the path
- * - `missing` when the stop holds none
+ * - `missing` when the stop holds none, or only a text that stands for one
  * @example recordedFactAt(stop, 'card.origin.x') // => { status: 'recorded', text: '900', type: 'Double', scope: 'Locals', readings: { variables: '900' } }
  */
 export function recordedFactAt(stop: RecordedStop, path: string): RecordedFact {
@@ -171,7 +177,10 @@ export function recordedFactAt(stop: RecordedStop, path: string): RecordedFact {
   const [first] = reached
   if (inspected?.status === 'recorded') return withVariable(inspected, reached)
   if (inspected) return inspected
-  if (!first) return { status: 'missing' }
+  if (!first || reached.every(({ variable }) => isReplayValueStandIn(variable)))
+    return first || inspectedAt(stop, path, 'value').length > 0
+      ? { status: 'missing', isNamed: true }
+      : { status: 'missing' }
   if (reached.length > 1)
     return {
       status: 'ambiguous',
@@ -206,7 +215,7 @@ function withVariable(
       readings: { inspected: REDACTION_MASK },
     }
   const [only] = reached
-  return reached.length === 1 && only
+  return reached.length === 1 && only && !isReplayValueStandIn(only.variable)
     ? {
         ...inspected,
         readings: {
@@ -252,7 +261,7 @@ function holderOf(stop: RecordedStop, path: string): Variable | undefined {
 const NAMED_FACTS = 40
 
 /**
- * Names what a stop holds where a path was looked for, so an author corrects the path from one refusal: the members of the last variable the path does reach, else everything of the stopped frame. Names only, never a value.
+ * Names what a stop holds where a path was looked for, so an author corrects the path from one refusal: the members of the last variable the path does reach, else everything of the stopped frame. Names only, never a value, and none whose value was not recorded.
  * Called by {@link resolveExplainer} for a value a stop does not hold.
  * @param path - The path that leads nowhere.
  * @returns A sentence.
@@ -261,15 +270,21 @@ const NAMED_FACTS = 40
 export function namesHeldBy(stop: RecordedStop, path: string): string {
   const holder = holderOf(stop, path)
   if (holder) {
-    const members = membersOf(holder, stop.snapshot).map(
-      ({ variable }) => variable.name,
+    const members = membersOf(holder, stop.snapshot).flatMap(({ variable }) =>
+      isReplayValueStandIn(variable) ? [] : [variable.name],
     )
     if (members.length > 0) return `“${holder.name}” holds ${listed(members)}.`
     return `What is inside “${holder.name}” is not recorded at stop ${stop.sequence}${holder.unavailable === undefined ? '' : ` (${holder.unavailable.replace(/\.$/, '')})`}.`
   }
   const names = [
-    ...stop.facts.flatMap((fact) => (fact.mode === 'value' ? fact.path : [])),
-    ...frameVariablesOf(stop).map(({ ownName }) => ownName),
+    ...stop.facts.flatMap(({ mode, path: named, display, type }) =>
+      mode === 'value' && !isReplayValueStandIn({ value: display, type })
+        ? [named]
+        : [],
+    ),
+    ...frameVariablesOf(stop).flatMap(({ ownName, variable }) =>
+      isReplayValueStandIn(variable) ? [] : [ownName],
+    ),
   ]
   return names.length > 0
     ? `Stop ${stop.sequence} holds ${listed(names)}.`

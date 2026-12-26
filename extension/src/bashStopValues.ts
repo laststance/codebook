@@ -1,6 +1,8 @@
 import {
   BASH_LISTED_VARIABLES_LIMIT,
+  BASH_NOT_LISTED_NAME,
   BASH_VALUE_MAX_CHARS,
+  BASH_VALUE_NOT_SHOWN_START,
   REDACTION_MASK,
 } from './constants'
 import type { BashText, PausedBashShell } from './pausedBashShell'
@@ -62,7 +64,7 @@ const MASKED: Omit<ShownBashVariable, 'name'> = {
 
 /** What stands under Locals when they cannot be told from the other variables. */
 const LOCALS_NOT_LISTED: ShownBashVariable = {
-  name: 'not listed',
+  name: BASH_NOT_LISTED_NAME,
   value:
     "Bash cannot list them here without a secret's value, or they are too long together. Globals and Callers holds them.",
   type: 'text',
@@ -230,7 +232,7 @@ export class BashStopValues {
       ? [
           ...listed,
           {
-            name: 'not listed',
+            name: BASH_NOT_LISTED_NAME,
             value: `${left} more variables. The article can ask for one by its name.`,
             type: 'text',
             children: [],
@@ -383,6 +385,6 @@ export class BashStopValues {
     const shown = isWhole ? JSON.stringify(this.sanitize(text)) : ''
     return isWhole && shown.length <= BASH_VALUE_MAX_CHARS
       ? shown
-      : `[not shown: ${length.toLocaleString('en-US')} characters]`
+      : `${BASH_VALUE_NOT_SHOWN_START}${length.toLocaleString('en-US')} characters]`
   }
 }

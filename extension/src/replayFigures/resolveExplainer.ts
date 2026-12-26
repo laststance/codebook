@@ -160,6 +160,8 @@ function problemOf(
   stop: RecordedStop,
   report: Report,
 ): string {
+  if (fact.status === 'missing' && fact.isNamed)
+    return `the value of “${excerptOf(path)}” was not recorded at stop ${stop.sequence}. Mark it as a gap.`
   if (fact.status === 'missing')
     return `stop ${stop.sequence} does not hold “${excerptOf(path)}”. ${report.once(namesHeldBy(stop, path))}`.trimEnd()
   return fact.names.length > 1

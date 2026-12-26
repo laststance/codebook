@@ -11,12 +11,14 @@ import {
   type SavedExplainers,
   type SavedRecord,
 } from '../replayFigures/savedExplainers'
+import { buildBashStopSnapshot } from '../utils/buildBashStopSnapshot'
 
 import {
   citableEventsOf,
   debuggerStateOf,
   recordedStopEntry,
   type RecordedStopEntry,
+  type WrittenVariable,
 } from './utils/recordedStopEntry'
 
 const NO_FIGURES: SavedExplainers = { version: 1, records: [] }
@@ -543,6 +545,158 @@ test('an array that changes its elements and keeps its size is marked as changed
     '([0]="1" [1]="3" [2]="2")*',
     '([0]="1" [1]="3" [2]="2")',
   ])
+})
+
+// Value: protects=the learner of a replay whose value found no room, was too long or could not be read, in any language; fails_when=what a snapshot writes in place of such a value is drawn as the program's, in bold as a change, or its gap is refused; why_new=0.2.196 review, Codebook's own stand-ins; seam=the Bash state is built by the recorder, the other languages' texts are the ones their recorders write
+test('a value that was not recorded reads Not recorded at this moment in every language, and is no change', () => {
+  // Arrange: the second stop's other values take every character a Bash stop records together.
+  const bashStop = (sequence: number, others: string[]) => {
+    const message = { name: 'message', value: '"seven"', type: 'text' as const }
+    const debuggerSnapshot = buildBashStopSnapshot({
+      frames: [{ id: 1, name: 'poll', line: 9, column: 1 }],
+      moreFrames: false,
+      scopes: [
+        {
+          name: 'Script variables',
+          variables: [
+            ...others.map((value, index) => ({
+              name: `blob_${index}`,
+              value,
+              type: 'text' as const,
+              children: [],
+            })),
+            { ...message, children: [] },
+          ],
+        },
+      ],
+      declared: [],
+      source: { path: 'run', hash: 'a'.repeat(64), text: 'echo\n' },
+      missing: [],
+      workspaceRoot: '/repo',
+      hideRoots: (text) => text,
+      hidePathRoots: (text) => text,
+    })
+    assert.ok(debuggerSnapshot)
+    return { ...recordedStopEntry(sequence, {}), debuggerSnapshot }
+  }
+  const unrecorded: Record<string, WrittenVariable> = {
+    bash: { value: '[not shown: 9,000 characters]', type: 'text' },
+    rust: '[value not shown: longer than 4,096 characters]',
+    swift: '<error: variable not available>',
+    javaScript: { value: 'string', type: 'string' },
+  }
+  const recorded: Record<string, WrittenVariable> = {
+    bash: { value: '"[not shown: 9,000 characters]"', type: 'text' },
+    rust: '"[value not shown: longer than 4,096 characters]"',
+    swift: '"<error: variable not available>"',
+    javaScript: { value: "'string'", type: 'string' },
+  }
+  const stops = [
+    bashStop(2, []),
+    bashStop(
+      3,
+      Array.from({ length: 32 }, () => 'x'.repeat(4_096)),
+    ),
+    recordedStopEntry(5, { scopes: [['Locals', recorded]] }),
+    recordedStopEntry(8, { scopes: [['Locals', unrecorded]] }),
+    recordedStopEntry(9, {
+      values: { bash: '[not shown: 9,000 characters]' },
+      scopes: [['Locals', recorded]],
+    }),
+  ]
+  const languages = Object.keys(recorded)
+  const tableOver = (
+    facts: readonly string[],
+    [first, second]: readonly [number, number],
+    gaps?: readonly string[],
+  ): SavedRecord => ({
+    ...RETRIES,
+    columns: facts.map((fact) => ({ label: fact, fact })),
+    rows: [{ stop: first }, { stop: second, ...(gaps ? { gaps } : {}) }],
+  })
+
+  // Act
+  const bashFigure = drawnFrom(
+    tableOver(['message'], [2, 3], ['message']),
+    stops,
+  )
+  const bashRefusal = answerOf([tableOver(['message'], [2, 3])], stops)
+  const marked = drawnFrom(tableOver(languages, [5, 8], languages), stops)
+  const unmarked = answerOf([tableOver(languages, [5, 8])], stops)
+  const asVariable = drawnFrom(tableOver(['bash'], [5, 9]), stops)
+
+  // Assert
+  assert.deepEqual(textsOf(bashFigure), [['"seven"'], ['·']])
+  assert.equal(
+    bashRefusal,
+    '1 place in the figures (explainers) must be corrected:\n- “retries” rows[1]: the value of “message” was not recorded at stop 3. Mark it as a gap.',
+  )
+  assert.deepEqual(textsOf(marked), [
+    [
+      '"[not shown: 9,000 characters]"',
+      '"[value not shown: longer than 4,096 characters]"',
+      '"<error: variable not available>"',
+      "'string'",
+    ],
+    ['·', '·', '·', '·'],
+  ])
+  assert.equal(
+    unmarked,
+    [
+      '4 places in the figures (explainers) must be corrected:',
+      ...languages.map(
+        (name) =>
+          `- “retries” rows[1]: the value of “${name}” was not recorded at stop 8. Mark it as a gap.`,
+      ),
+    ].join('\n'),
+  )
+  assert.deepEqual(textsOf(asVariable), [
+    ['"[not shown: 9,000 characters]"'],
+    ['"[not shown: 9,000 characters]"'],
+  ])
+})
+
+// Value: protects=a chat that looks for a variable of a long Bash script: it is offered names that lead to a value; fails_when=the row that counts the unlisted variables, or a variable without a recorded value, stands among the names a refusal gives, or can be cited; why_new=0.2.196 review, the placeholder “not listed”; seam=none
+test('a refusal offers no name that stands for a missing value', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(3, {
+      scopes: [
+        [
+          'Script variables',
+          {
+            tries: { value: '"2"', type: 'text' },
+            body: { value: '[not shown: 9,000 characters]', type: 'text' },
+            'not listed': {
+              value:
+                '37 more variables. The article can ask for one by its name.',
+              type: 'text',
+            },
+          },
+        ],
+      ],
+    }),
+  ]
+  const citing = (...facts: string[]): SavedRecord => ({
+    id: 'names',
+    kind: 'carry',
+    title: 'Names',
+    point: 'Names.',
+    steps: facts.map((fact) => ({ stop: 3, fact, label: 'here' })),
+  })
+
+  // Act
+  const answer = answerOf([citing('retry', 'not listed')], stops)
+
+  // Assert
+  assert.equal(
+    answer,
+    [
+      '2 places in the figures (explainers) must be corrected:',
+      '- “names” steps[0]: stop 3 does not hold “retry”. Stop 3 holds tries.',
+      '- “names” steps[1]: the value of “not listed” was not recorded at stop 3. Mark it as a gap.',
+    ].join('\n'),
+  )
 })
 
 // Value: protects=the pane and the learner from a value of thousands of characters; fails_when=a long value is shown whole, or its cut is not told; why_new=Cycle 0199; seam=none
