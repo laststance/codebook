@@ -1583,7 +1583,7 @@ const SERVED_SCRIPT_HASHES = [
   'nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94=',
   // One script for each family of figures.
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
-  'cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw=',
+  'oJijQPSrEpzbSwClkd+pY2iZng3/vBKeNi2HVkzGYlQ=',
 ]
 /** The policy every page the reader serves carries, the reader's own script's hashes included. */
 const SERVED_PAGE_POLICY = `default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' ${SERVED_SCRIPT_HASHES.map((hash) => `'sha256-${hash}'`).join(' ')}; object-src 'none'; base-uri 'none'`

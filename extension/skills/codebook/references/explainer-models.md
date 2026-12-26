@@ -48,15 +48,15 @@ The page's field needs `"version": 2`: `"explainers": { "version": 2, "records":
 A formula is one line of text, at most 240 characters. It has no loops, no assignments and no other functions than these. Signs bind as in TypeScript, but nothing is converted: a condition is `true` or `false`, never a number or a text.
 
 - Values: `12`, `0.5`, `'text'`, `true`, `false`, `[1, 2]`, a name.
-- Signs: `+ - * / %`, `== != < <= > >=`, `and`, `or`, `not`, `condition ? one : other`, `( )`. `+` joins texts. `not a == b` turns the whole comparison round.
+- Signs: `+ - * / %`, `== != < <= > >=`, `and`, `or`, `not`, `condition ? one : other`, `( )`. `+` joins texts as TypeScript does: `'at ' + 0.1234` is `at 0.1234`, and `true` stays `true`. `not a == b` turns the whole comparison round.
 - `list[0]` is the first item, `waits[1].ms` a column of the second row, `waits.ms` that column of all rows as a list.
 - In a column, `it` is the item of the row, `row` its place from 0, `last` the last place. `prev.to` reads a column of the row before (ask `row == 0 ? … : prev.to`), `next.at` a written field of the row after, `next.it` its item (`row == last ? … : next.it`).
 - Numbers: `min(a, b)`, `max(a, b)`, `abs(x)`, `floor(x)`, `ceil(x)`, `round(x, digits)`, `fixed(x, digits)`, `pow(base, exponent)`; `min`, `max` and `sum` also take one list. Digits go up to 6. Decimals calculate as in TypeScript, so compare `round(x, 2) == 0.3`.
 - Lists: `range(1, 4)` is 1, 2, 3, 4; `len(list)`; `count(list)` counts the `true` ones; `slice(list, from, to)` without the item at `to`; `join(list, ', ')`.
 - For each item, read as `it`: `each(list, it * 2)`, `pick(list, it > 3)`, `sortBy(list, -it)`, `all(list, it > 0)`. Over a table the columns are read by their names: `pick(waits, ms > 100)`.
-- Texts: `len(text)`, `text[0]`, `slice(text, 0, 3)`, `text(12)`.
+- Texts: `len(text)`, `text[0]`, `slice(text, 0, 3)`, `text(12)`. They count whole signs: an emoji is one here and two in TypeScript's `length`; say so in `simplifies` where that matters.
 
-In every shown text, `{formula}` puts a result in: `"{calls} calls"`. `{{` shows a brace. Numbers show three decimals at most.
+In every shown text, `{formula}` puts a result in: `"{calls} calls"`. `{{` shows a brace. A number stands whole up to three decimals or six digits (`0.0004`, `1.25`); a longer one is rounded behind a sign that says so (`≈0.333`), so write `{round(x, 2)}` for fewer digits. `true` and `false` read as yes and no.
 
 ## Parts of `show`
 

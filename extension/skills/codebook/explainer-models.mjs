@@ -199,13 +199,34 @@ function sized(value, run) {
   spend(run, value.length);
   return value.length > most ? refuse(`A ${what}.`) : value;
 }
-/** Writes a value as a reader sees it: a number with at most three decimals, yes or no, a list with commas. Every item counts as work, because a list can hold itself many times over. @throws For a whole row, which has no text. @example shownValue([1.23456, true], run) // => '1.235, yes' */
-function shownValue(value, run) {
-  spend(run);
-  if (typeof value === 'number') return String(Number(value.toFixed(3)));
+/** Writes a number as a reader sees it: whole while it has at most three decimals or six digits, else rounded behind a sign that says so, so it never passes for another number. What a sum of decimals leaves behind its 14th digit is no digit of the result. @example shownNumber(1 / 3) // => '≈0.333' */
+function shownNumber(value) {
+  if (Number.isInteger(value)) return String(value);
+  const exact = Number(value.toPrecision(14)), [digits, power] = Math.abs(exact).toExponential().split('e');
+  const count = digits.replace('.', '').length, decimals = Math.max(0, count - 1 - Number(power));
+  // `toFixed` writes at most a hundred digits behind the point.
+  if (decimals > 100) return String(exact);
+  if (decimals <= 3 || count <= 6) return exact.toFixed(decimals);
+  return `≈${exact.toFixed(Math.max(3, 2 - Number(power))).replace(/\.?0+$/, '')}`;
+}
+/** Writes a plain value as a reader sees it. Called by {@link shownValue} for each item. @example shownPlain(true) // => 'yes' */
+function shownPlain(value) {
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
-  if (Array.isArray(value)) return sized(value.map(item => shownValue(item, run)).join(', '), run);
-  return typeof value === 'string' ? value : refuse('A whole row cannot be shown; name one of its columns.');
+  return typeof value === 'number' ? shownNumber(value) : value;
+}
+/** Writes a value and, for a list, its items with a sign between them. Every item counts as work, because a list can hold itself many times over. Called by {@link shownValue} and {@link textOfValue}. @param write - Writes a plain value. @throws For a whole row, which has no text. @example writtenValue([1, true], run, { write: String, between: ',' }) // => '1,true' */
+function writtenValue(value, run, { write, between }) {
+  spend(run);
+  if (Array.isArray(value)) return sized(value.map(item => writtenValue(item, run, { write, between })).join(between), run);
+  return typeof value === 'object' ? refuse('A whole row cannot be shown; name one of its columns.') : write(value);
+}
+/** Writes a value into a shown text. @example shownValue([1.5, true], run) // => '1.5, yes' */
+function shownValue(value, run) {
+  return writtenValue(value, run, { write: shownPlain, between: ', ' });
+}
+/** Turns a value into a text of a formula, as TypeScript does. Called for `+`, `join` and `text`. @example textOfValue([1.23456, true], run) // => '1.23456,true' */
+function textOfValue(value, run) {
+  return writtenValue(value, run, { write: String, between: ',' });
 }
 /** Compares two numbers or two texts; anything else cannot be put in order. Called by the comparisons and by `sortBy`. @returns A number below, at or above 0. @example orderOf('a', 'b') // => -1 */
 function orderOf(one, other) {
@@ -221,7 +242,7 @@ function isSame(one, other) {
 /** Adds two numbers, or joins two values as text when one is a text. Called for `+`. @example added('a', 1, run) // => 'a1' */
 function added(one, other, run) {
   if (typeof one !== 'string' && typeof other !== 'string') return numberIn(one, '+') + numberIn(other, '+');
-  return shownValue(one, run) + shownValue(other, run);
+  return textOfValue(one, run) + textOfValue(other, run);
 }
 /** Gives the second number when one may divide by it. @example divisorIn(2) // => 2 */
 function divisorIn(value) {
@@ -280,8 +301,8 @@ function functionTable() {
     pow: [2, 2, ([base, exponent]) => numberIn(base, 'pow') ** numberIn(exponent, 'pow')],
     range: [2, 2, ([from, to]) => countedUp(from, to)],
     slice: [2, 3, ([value, ...ends]) => slicedPart(value, ends.map(end => numberIn(end, 'slice')))],
-    join: [2, 2, ([list, between], run) => listIn(list, 'join').map(value => shownValue(value, run)).join(textIn(between, 'join'))],
-    text: [1, 1, ([value], run) => shownValue(value, run)],
+    join: [2, 2, ([list, between], run) => listIn(list, 'join').map(value => textOfValue(value, run)).join(textIn(between, 'join'))],
+    text: [1, 1, ([value], run) => textOfValue(value, run)],
   };
 }
 /** The functions that get a formula instead of a second value: it runs once for each item, which it reads as `it`, with its place as `row`. */
@@ -649,7 +670,7 @@ function drawnFor(part, views, ui) {
 
 /** An input's value with its unit. @example withUnit({ unit: 'ms' }, 300) // => '300 ms' */
 function withUnit({ unit }, value) {
-  return unit ? `${value} ${unit}` : String(value);
+  return unit ? `${shownNumber(value)} ${unit}` : shownNumber(value);
 }
 /** Whether a part of a figure is a sentence that holds one of these inputs, so the reader changes it there. Called by {@link drawModel} and {@link isInProse}. @example holdsInput({ type: 'prose', text: 'Wait {wait} ms.' }, ['wait']) // => true */
 function holdsInput({ type, text }, ids) {
@@ -667,13 +688,13 @@ function signCountOf({ min, max, step }) {
 /** Draws an input inside a sentence: a field with a button on each side, or its value while no script runs. The arrow keys in the field do what the buttons do, so the Tab key passes them. Called by {@link drawProse}. @example drawStepper(input, ui) */
 function drawStepper(input, ui) {
   const value = ui.inputs[input.id];
-  if (!ui.isLive) return drawn('b', {}, value);
+  if (!ui.isLive) return drawn('b', {}, shownNumber(value));
   const press = (by, sign, word) => drawn('button', { type: 'button', tabindex: -1, 'aria-label': `${input.label}, ${word}`, 'data-by': by, 'data-input': input.id }, sign);
   return drawn('span', { class: 'xp-stepper' }, press(-1, '−', 'less'), drawn('input', { type: 'number', class: `xp-wide-${signCountOf(input)}`, 'aria-label': input.unit ? `${input.label}, ${input.unit}` : input.label, min: input.min, max: input.max, step: input.step, value, 'data-input': input.id }), press(1, '+', 'more'));
 }
 /** Draws a slider with its name before it and its value behind it; the clock of a Simulation has the button that starts it. The slider says its value itself, so the shown one is not said again. Called by {@link drawControls}. @example drawSlider(input, ui) */
 function drawSlider(input, ui) {
-  const value = ui.inputs[input.id], id = `${ui.prefix}-${input.id}`;
+  const value = ui.inputs[input.id], id = `${ui.prefix}-input-${input.id}`;
   return drawn('div', { class: 'xp-field' }, drawn('label', { for: id }, input.label), drawn('input', { type: 'range', id, min: input.min, max: input.max, step: input.step, value, 'aria-valuetext': withUnit(input, value), 'data-input': input.id }), drawn('output', { for: id, 'aria-live': 'off' }, withUnit(input, value)),
     input.type === 'clock' ? drawn('button', { type: 'button', 'data-run': '' }, ui.isRunning ? 'Pause' : 'Run') : undefined);
 }
@@ -774,7 +795,7 @@ function patchChildren(parent, children) {
 }
 /** Says which numbers an input takes. Called by {@link leftInput} and, for the reader without the script, by {@link takenBy}. @example rangeOf({ min: 0, max: 600, step: 10, unit: 'ms' }) // => '0 to 600 ms in steps of 10' */
 function rangeOf({ min, max, step, unit }) {
-  return `${min} to ${withUnit({ unit }, max)}${step === 1 ? '' : ` in steps of ${step}`}`;
+  return `${shownNumber(min)} to ${withUnit({ unit }, max)}${step === 1 ? '' : ` in steps of ${shownNumber(step)}`}`;
 }
 /** Whether a value is a number an input takes: inside its ends and on one of its steps. @example isTaken({ min: 0, max: 10, step: 5 }, 7) // => false */
 function isTaken({ min, max, step }, value) {
@@ -895,7 +916,7 @@ const PAGE_CONSTANTS = { MODEL_LIMITS, TONES, SIGN_LEVELS, SIGN_WORDS, MODEL_TAG
 /** Every function of the page script, each written so that it needs only the others of this list, the constants and the tables. */
 const PAGE_FUNCTIONS = [
   refuse, spend, startRun, tokenOf, tokensOf, takeSign, needSign, readItems, readNamed, readFirst, readPath, readSigned, readLevel, plainSignOf, deeper, readChoice, readTree,
-  inspected, numberIn, textIn, listIn, answerIn, sized, shownValue, orderOf, isSame, added, divisorIn, numbersIn, digitsIn, countedUp, slicedPart, fieldOf, itemAt, itemScope, calledFunction, evaluate,
+  inspected, numberIn, textIn, listIn, answerIn, sized, shownNumber, shownPlain, writtenValue, shownValue, textOfValue, orderOf, isSame, added, divisorIn, numbersIn, digitsIn, countedUp, slicedPart, fieldOf, itemAt, itemScope, calledFunction, evaluate,
   writtenCells, columnScope, tableOf, valueNamed, calculatedNamed, openView, askOf, rowsOf, piecesOf, filledPieces, filled,
   joinedTexts, drawn, wordsOf, toneClassOf, percent, isDrawn, widthOf, cutTo, amountOf, tickStepOf, timelineScaleOf, axisOf, lineOf, stacked, standingOf, placedMark, drawMark, drawMarks, drawSpan, drawSpans, drawLane, drawTimeline, sizesOf, barsScaleOf, drawBars, drawProse, drawnFor,
   withUnit, holdsInput, isInProse, signCountOf, drawStepper, drawSlider, drawControls, sentenceOf, drawSentence, viewsOf, drawCases, startOf, isAtStart, drawModel,

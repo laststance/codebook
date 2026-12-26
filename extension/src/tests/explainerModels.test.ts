@@ -120,6 +120,11 @@ test('a formula calculates as the same line of TypeScript does', async () => {
     ['word[1] + slice(word, 1)', 'bbc'],
     ["len('日本')", '2'],
     ['list', '3, 1, 2'],
+    // A text is joined with the whole number and with true or false, as TypeScript joins it.
+    ["'k-' + 0.123456789", 'k-0.123456789'],
+    ["'on: ' + (n > 5)", 'on: false'],
+    ["'all: ' + list", 'all: 3,1,2'],
+    ["'k-' + 0.12345 == 'k-0.12345'", 'yes'],
   ]
 
   // Act
@@ -145,6 +150,10 @@ test('the functions of a formula give what the reference file says', async () =>
     ['range(2, 4)', '2, 3, 4'],
     ['len(range(3, 1))', '0'],
     ["join(slice(list, 0, 2), '-')", '3-1'],
+    ["join(each(list, it > 1), '-')", 'true-false-true'],
+    ['text(1 / 8 / 1000)', '0.000125'],
+    // A sign outside the first plane is one sign for len, a place and slice, and two for TypeScript's length, as the reference file says.
+    ["len('👍👍')", '2'],
     ['sortBy(list, -it)', '3, 2, 1'],
     ['pick(list, it > 1)', '3, 2'],
     ['all(list, it > 0)', 'yes'],
@@ -163,6 +172,80 @@ test('the functions of a formula give what the reference file says', async () =>
 
   // Assert
   assert.deepEqual(results, cases)
+})
+
+// Value: protects=the reader who takes the number in a sentence for the result: beside a slider at 0.0004 stood “At a rate of 0”; fails_when=a result is shown as another number without a sign that says so, or a whole one, or one with the dust of a sum of decimals, gets that sign; why_new=review of 0.2.198: every number was cut to three decimals; seam=an invented model of one formula; no_claim=how many digits an author should show
+test('a result is shown whole up to three decimals or six digits, and a longer one is rounded behind a sign that says so', async () => {
+  // Arrange
+  const cases: [string, string][] = [
+    ['0.0004', '0.0004'],
+    ['0.0000025 * n', '0.0000075'],
+    ['0.12345', '0.12345'],
+    ['1234.5', '1234.5'],
+    ['1234567.125', '1234567.125'],
+    ['123456789012345', '123456789012345'],
+    ['-0.0015', '-0.0015'],
+    ['0.1 * 3 - 0.3', '≈0.0000000000000000555'],
+    ['0.7 + 0.1 + 0.2', '1'],
+    ['1 / n', '≈0.333'],
+    ['2 / 3000', '≈0.000667'],
+    ['1 - 1 / 30000', '≈1'],
+    ['1000 + 1 / n', '≈1000.333'],
+    ['[0.5, 1 / n, n > 1]', '0.5, ≈0.333, yes'],
+  ]
+
+  // Act
+  const results = []
+  for (const [formula] of cases)
+    results.push([formula, await resultOf(formula)])
+
+  // Assert
+  assert.deepEqual(results, cases)
+})
+
+// Value: protects=the reader of a model with small numbers, whose axis said 0, 0.001, 0.001, 0.002, 0.002; fails_when=two marks of an axis have one label, or a mark, an input or its range is shown as another number; why_new=review of 0.2.198; seam=an invented model of a sampling rate
+test('the axis, the sentence and the control of a model with small numbers show the same number', async () => {
+  // Arrange
+  const rate = {
+    ...calculating('1000000 * n'),
+    inputs: [
+      {
+        type: 'number',
+        id: 'n',
+        label: 'Rate',
+        min: 0.0001,
+        max: 0.001,
+        step: 0.0001,
+        start: 0.0004,
+      },
+    ],
+    show: [
+      {
+        type: 'timeline',
+        from: 0,
+        to: 'n * 5',
+        lanes: [{ label: 'Rate', marks: { rows: '[n]', at: 'it' } }],
+      },
+    ],
+    say: 'At a rate of {n}, {result} of a million are sent.',
+    expect: [0.0001, 0.001].map((n) => ({ with: { n }, is: 'used > 0' })),
+  }
+
+  // Act
+  const html = await drawn(rate)
+  const marks = [...html.matchAll(/<text class="xp-scale"[^>]*>([^<]*)</g)]
+
+  // Assert
+  assert.equal(
+    wordsIn(html, 'xp-say'),
+    'At a rate of 0.0004, 400 of a million are sent.',
+  )
+  assert.equal(wordsIn(html, 'xp-given'), 'Rate: 0.0004')
+  assert.deepEqual(
+    marks.map(([, label]) => label),
+    ['0', '0.0005', '0.001', '0.0015', '0.002'],
+  )
+  assert.match(html, /: at 0\.0004\. </)
 })
 
 // Value: protects=the reader who would read a number that means nothing, and the browser of a page with an endless formula; fails_when=a division by zero, an overflow, a text taken for a number, a place outside a list or too much work gives a result instead of a refusal; why_new=Cycle 0208; seam=an invented model of one formula
@@ -402,6 +485,54 @@ test('a small model is printed in its first state, says that it is not real exec
   )
   assert.doesNotMatch(html, /<(?:input|button|output|label)/)
   assert.doesNotMatch(html, /<[^>]*\s(?:style|on[a-z]+)=/)
+})
+
+// Value: protects=the reader who listens to the controls of a model whose input is called `title`; fails_when=the id of a control is one the figure has already, so its label belongs to the headline; why_new=review of 0.2.198; seam=the script in an invented page (its drawing alone); no_claim=ids of an article, which the publisher compares
+test('the control of an input has an id that nothing else of its figure has', async () => {
+  // Arrange
+  const { script } = await loadExplainerFamily('explainer-models.mjs')
+  const record = {
+    ...calculating('9 - title'),
+    inputs: [
+      {
+        type: 'number',
+        id: 'title',
+        label: 'Title length',
+        min: 1,
+        max: 9,
+        step: 1,
+        start: 3,
+      },
+    ],
+    show: [
+      {
+        type: 'bars',
+        rows: '[result]',
+        label: 'Left',
+        size: 'it',
+        text: '{it}',
+      },
+    ],
+    tables: { rows: { rows: [{ name: 'a' }] } },
+    values: { used: 'title', result: '9 - title' },
+    expect: [1, 9].map((title) => ({ with: { title }, is: 'used > 0' })),
+  }
+  const html = await drawn(record)
+  const ids = [...html.matchAll(/ id="([^"]*)"/g)].map(([, id]) => id)
+
+  // Act: the slider as the page's script draws it, under the figure's id.
+  const slider = runInNewContext(
+    script().replace(
+      'startModels(document);',
+      'result = JSON.stringify(drawSlider({ id: "title", label: "Title length", min: 1, max: 9, step: 1, start: 3 }, { inputs: { title: 3 }, prefix: "codebook-explainer-7-formula", isRunning: false }));',
+    ) + '\nresult',
+    { result: '' },
+  ) as string
+
+  // Assert
+  assert.ok(ids.includes('codebook-explainer-7-formula-title'))
+  assert.match(slider, /"for":"codebook-explainer-7-formula-input-title"/)
+  assert.match(slider, /"id":"codebook-explainer-7-formula-input-title"/)
 })
 
 // Value: protects=the reader who listens to a timeline instead of seeing it; fails_when=a mark or a span of a lane is drawn and not said, or said with another time; why_new=Cycle 0208; seam=an invented model

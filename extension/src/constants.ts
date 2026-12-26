@@ -1905,7 +1905,7 @@ export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   // Decision Table, Code Step Tour and Numbered Callouts (Cycle 0198).
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
-  'cxbNgD9/ewYwkvGHGc8quesQIvsJy/aYFVyVQCB8mEw=',
+  'oJijQPSrEpzbSwClkd+pY2iZng3/vBKeNi2HVkzGYlQ=',
 ]
 /** The last code point of Unicode. A browser reads a numeric character reference past it as the replacement character; the Wiki reader reads it as this one. Neither is a letter or a colon of a scheme. */
 export const UNICODE_LAST_CODE_POINT = 0x10ffff
