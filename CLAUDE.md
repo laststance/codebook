@@ -89,6 +89,11 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 - One bounded cycle at a time toward complete product; after each merge `/spec` (+ plan reviews scope needs) writes next cycle's Issue.
 - Work on `codex/` branch; keep existing edits; reuse fitting checkout.
 - Per cycle: one **review round** (4 `open-code-review-delegate` (OCR) reviews, all parallel) → its fixes → `/gstack-ship` as PR (native checks: [Native QA](#native-qa)) → `/coderabbit-resolver` on the PR → required CI → separate exact-HEAD gate → merge as own step with `--match-head-commit`.
+- Prefer one cycle per PR. Join cycles in one PR only when their branches already build on each other.
+- PR above 300 files: hosted CodeRabbit reads none of them, and its approval is no review.
+  - Round = 4 OCR reviews split by area, started together on joined tree, before first exact-HEAD gate (their findings else cost another gate); they replace `/coderabbit-resolver`.
+  - PR says that CodeRabbit read nothing, and names areas and files read.
+- Tree joined from several parts, any size: every reviewer's brief says "earlier reviews went through each part alone; look at what stands between parts", and asks for probes instead of opinions.
 - One round only: after fixes go straight to `/gstack-ship`; no second round to recheck (`/gstack-ship` review catches what they break).
 - Parallel reviews: start every review reading no other review's result at once, never sequentially; review waits only for result or tree it reads (`/autoplan` phases stay in order, each reviewing previous phase's amendments; fix-check waits for its fix).
   - Examples: round's 4 OCR delegates (split by review lens when few files qualify); `/gstack-ship` pass 1's reviews (Codex structured review, red team, specialists); plan-review phase's native and outside voices (outside one in background shell, then native agent).
@@ -195,7 +200,7 @@ Driving agent owns state, cycle selection, completion claims; GStack supplies wo
 **CodeRabbit and OCR.**
 
 - [.coderabbit.yaml](.coderabbit.yaml) = policy + exclusions: keep guidelines current (CodeRabbit reads PR branch's file).
-- Required: OCR (picks files and rules, host reviews; each eligible file reviewed or skipped with reason; default exclusions reported apart; no independent external review), `/coderabbit-resolver` on the PR opened by `/gstack-ship`, findings triage, CI.
+- Required: OCR (picks files and rules, host reviews; each eligible file reviewed or skipped with reason; default exclusions reported apart; no independent external review), `/coderabbit-resolver` on the PR opened by `/gstack-ship` (above 300 files: OCR round by area instead, see [Chain](#delivery)), findings triage, CI.
 - Review against implementation base; record completion, source cut, covered files, findings.
 - Missing/private provider context = coverage limit.
 - Every user-visible behavior CHANGELOG entry names needs sentence in packaged README (`extension/README.md`), as `.coderabbit.yaml`'s `CHANGELOG.md` instruction checks; fix changing user-visible behavior changes that README in same commit; fixers' briefs say so; fixer's report lists README clause it changed (or "none"), and integrator checks that list before commit lands.
