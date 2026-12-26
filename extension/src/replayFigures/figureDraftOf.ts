@@ -2,9 +2,9 @@ import type { HistoryEntryBase } from '../historyStorageDescriptor'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 
 import { createVariableCheck, type VariableCheck } from './createVariableCheck'
-import type { TraceTableRecord } from './explainerRecords'
 import { isOtherValue, recordedFactAt, type RecordedFact } from './recordedFact'
 import { recordedStopsOf, type RecordedStop } from './recordedStops'
+import type { TraceTableRecord } from './traceTable'
 
 /** How many columns and rows a draft has at most: what still reads at a glance beside an explanation. The chat may take others. */
 const DRAFT_LIMITS = { columns: 4, rows: 32 }

@@ -1,102 +1,17 @@
 import { z } from 'zod'
 
-import {
-  HISTORY_SHARED_MAX_SEQUENCE,
-  NODE_TEST_FACT_PATH_LIMIT_CHARS,
-} from '../constants'
-
-import { startOfText } from './startOfText'
+import { carrySchema } from './carry'
+import { commonFields, excerptOf } from './recordFields'
+import { traceTableSchema } from './traceTable'
 
 /** The version of the records this Codebook draws in a saved replay. A release that adds a kind or a field raises it, so an older Codebook tells a record it cannot know from a mistake ({@link readExplainerRecord}). */
 export const EXPLAINER_RECORDS_VERSION = 1
 /** Bounds of one saved replay: its records, all of them as JSON in bytes, and the values and gaps Codebook draws for them. */
 export const REPLAY_FIGURE_LIMITS = { records: 24, bytes: 131_072, cells: 600 }
-/** Bounds of a record's texts in characters, the same as the Wiki's figures have where both have the field. */
-const TEXT_LIMITS = { title: 80, point: 200, label: 40, note: 200 }
-
-/** A character a reader sees: neither white space nor an invisible format character. */
-const VISIBLE_CHARACTER = /[^\s\p{Cf}]/u
-const CONTROL_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
-
-/** Builds the check of a plain text of at most `most` characters that a reader sees. @example plainText(80).safeParse(' ').success // => false */
-const plainText = (most: number) =>
-  z
-    .string()
-    .max(most)
-    .refine((text) => VISIBLE_CHARACTER.test(text), 'is empty.')
-    .refine(
-      (text) => !CONTROL_CHARACTER.test(text),
-      'holds a control character; write plain text.',
-    )
-const recordId = z
-  .string()
-  .regex(
-    /^[A-Za-z][\w-]{0,47}$/,
-    'must start with a letter and hold only letters, digits, “-” or “_”, at most 48.',
-  )
-/** What a refusal says of a value that can be no stop; the bounds of a number would read as a count of stops. */
-const NO_STOP_NUMBER =
-  "is no stop number; write the sequence of a recorded stop, as the history's citableEvents list it."
-/** The sequence of a recorded stop, as the history's `citableEvents` names it. */
-const stopSequence = z
-  .number({
-    // A field that is not there is missing, as every other one ({@link sentenceOfIssue}).
-    error: ({ input }) => (input === undefined ? undefined : NO_STOP_NUMBER),
-  })
-  .int(NO_STOP_NUMBER)
-  .min(1, NO_STOP_NUMBER)
-  .max(HISTORY_SHARED_MAX_SEQUENCE, NO_STOP_NUMBER)
-/** The path of a value at a stop. */
-const factPath = plainText(NODE_TEST_FACT_PATH_LIMIT_CHARS)
-const commonFields = {
-  id: recordId,
-  title: plainText(TEXT_LIMITS.title),
-  point: plainText(TEXT_LIMITS.point),
-}
-
-/** Trace Table: one row for each stop, one column for each fact. */
-const traceTableSchema = z.strictObject({
-  ...commonFields,
-  kind: z.literal('trace-table'),
-  columns: z
-    .array(
-      z.strictObject({ label: plainText(TEXT_LIMITS.label), fact: factPath }),
-    )
-    .min(1)
-    .max(8),
-  rows: z
-    .array(
-      z.strictObject({
-        stop: stopSequence,
-        label: plainText(TEXT_LIMITS.label).optional(),
-        gaps: z.array(factPath).max(8).optional(),
-      }),
-    )
-    .min(2)
-    .max(32),
-})
-/** 運搬型: one value on its way through several steps, and its form at each. */
-const carrySchema = z.strictObject({
-  ...commonFields,
-  kind: z.literal('carry'),
-  steps: z
-    .array(
-      z.strictObject({
-        stop: stopSequence,
-        fact: factPath,
-        label: plainText(TEXT_LIMITS.label),
-        note: plainText(TEXT_LIMITS.note).optional(),
-        gap: z.boolean().optional(),
-      }),
-    )
-    .min(2)
-    .max(12),
-})
-
-export type TraceTableRecord = z.infer<typeof traceTableSchema>
-export type CarryRecord = z.infer<typeof carrySchema>
+/** The form of a record of each kind this Codebook draws in a saved replay. */
+type RecordSchema = typeof carrySchema | typeof traceTableSchema
 /** A record this Codebook draws in a saved replay. */
-export type ExplainerRecord = TraceTableRecord | CarryRecord
+export type ExplainerRecord = z.infer<RecordSchema>
 
 /** Every kind this version draws in a saved replay, by its name on the Explainer Pattern page. */
 const RECORD_SCHEMAS = new Map<string, z.ZodType<ExplainerRecord>>([
@@ -135,8 +50,6 @@ const sizeOf = (value: unknown): string =>
   Array.isArray(value)
     ? `${value.length} items`
     : `${String(value).length} characters`
-/** Shows the start of a text an author wrote, for a refusal. @example excerptOf('a'.repeat(300)).length // => 80 */
-export const excerptOf = (text: string): string => startOfText(text, 80)
 /** Lists the fields an object may have, for the refusal of another one. @example fieldNamesOf(schema) // => 'stop, label, gaps' */
 const fieldNamesOf = (schema: unknown): string =>
   schema instanceof z.ZodObject ? Object.keys(schema.shape).join(', ') : ''

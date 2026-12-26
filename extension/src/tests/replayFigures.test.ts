@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { StudyError } from '../errors'
 import { drawnFigureOf } from '../replayFigures/drawnFigureOf'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import { recordedStopsOf } from '../replayFigures/recordedStops'
@@ -13,7 +12,6 @@ import {
   type SavedRecord,
 } from '../replayFigures/savedExplainers'
 import { buildBashStopSnapshot } from '../utils/buildBashStopSnapshot'
-import { maskStopInspections } from '../utils/maskStopInspections'
 
 import {
   citableEventsOf,
@@ -22,8 +20,12 @@ import {
   type RecordedStopEntry,
   type WrittenVariable,
 } from './utils/recordedStopEntry'
-
-const NO_FIGURES: SavedExplainers = { version: 1, records: [] }
+import {
+  figureFrom,
+  NO_FIGURES,
+  refusalOf,
+  stopsOf,
+} from './utils/replayFigureOf'
 
 /** Three stops of one function: the first knows no `delay` yet, the third inspected `tries` and holds `delay` as a variable. */
 const POLL_STOPS = [
@@ -51,29 +53,18 @@ const RETRIES: SavedRecord = {
   ],
 }
 
-/** Reads the stops of a history as the store does, which masks what they inspected when it reads the journal. */
-const stopsOf = (stops: readonly RecordedStopEntry[]) =>
-  recordedStopsOf(stops.map(maskStopInspections), citableEventsOf(stops))
 /** Draws one record from the given stops, as an opened replay does. */
 const drawnFrom = (
   record: SavedRecord,
   stops: readonly RecordedStopEntry[] = POLL_STOPS,
   version = 1,
-): SavedFigure => figureOfSavedRecord(record, version, stopsOf(stops))
+): SavedFigure => figureFrom(record, stops, version)
 /** Gives the refusal of a save with the given records, or 'saved'. */
-function answerOf(
+const answerOf = (
   records: readonly SavedRecord[],
   stops: readonly RecordedStopEntry[] = POLL_STOPS,
   kept = NO_FIGURES,
-): string {
-  try {
-    checkedExplainers(records, stopsOf(stops), kept)
-    return 'saved'
-  } catch (error) {
-    assert.ok(error instanceof StudyError)
-    return error.message
-  }
-}
+): string => refusalOf(records, stops, kept)
 /** Lists the shown texts of a Trace Table, row by row, with `·` for a gap and `*` behind a changed value. */
 const textsOf = (figure: SavedFigure): string[][] =>
   figure.kind === 'trace-table'
