@@ -9449,17 +9449,12 @@ export class StudyService {
       number,
       state.hasConfirmedList === true,
     )
-    if (!questions.confirm && !questions.password) return undefined
     // The view reads awaiting-learner while the editor asks.
     if (questions.password) run.setSignInAwaiting?.(true)
-    state.isAsking = true
+    state.isAsking = questions.confirm || questions.password
     try {
-      if (questions.confirm) {
-        await this.confirmNodeServerRequest(record, configuration)
-        // The run can have stopped, failed or been paused while the learner read the modal.
-        this.assertNodeServerRequestable(record, input.action)
-        state.hasConfirmedList = configuration.additionalRequests !== undefined
-      }
+      if (questions.confirm)
+        await this.confirmNodeServerList(record, input, configuration)
       if (!questions.password || !configuration.signIn) return undefined
       const secret = await this.askNodeServerSignInSecret(
         record,
@@ -9471,6 +9466,19 @@ export class StudyService {
       state.isAsking = false
       if (questions.password) run.setSignInAwaiting?.(false)
     }
+  }
+
+  /** Asks for the confirmation, checks that the run still takes a request, and remembers that a list of several was confirmed, so its later requests ask no more. */
+  private async confirmNodeServerList(
+    record: NodeServerStudyRecord,
+    input: ActionInput,
+    configuration: NodeServerConfiguration,
+  ): Promise<void> {
+    await this.confirmNodeServerRequest(record, configuration)
+    // The run can have stopped, failed or been paused while the learner read the modal.
+    this.assertNodeServerRequestable(record, input.action)
+    record.nodeServer.hasConfirmedList =
+      configuration.additionalRequests !== undefined
   }
 
   /**

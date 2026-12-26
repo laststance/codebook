@@ -19,6 +19,18 @@ function listed(text: string): string {
   )
 }
 
+/** Words what a request takes from the answers before it, one part for each kind. @example describeCarries({ token: { request: 1 } }) // => ['with the token request 1 answers'] */
+function describeCarries(
+  carries: NodeServerRequestDeclaration['carries'],
+): string[] {
+  return [
+    ...(carries?.cookies ? ['with the cookies of earlier answers'] : []),
+    ...(carries?.token
+      ? [`with the token request ${carries.token.request} answers`]
+      : []),
+  ]
+}
+
 /**
  * Words one line of the list: the method and path, then whether the request may change data, before anything that can be long.
  * Called by {@link describeRequestList}.
@@ -43,10 +55,7 @@ function describeListedRequest(
           `body of ${bodyBytes} ${bodyBytes === 1 ? 'byte' : 'bytes'} (${(contentType ?? 'unspecified content type').slice(0, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS)})`,
         ]
       : []),
-    ...(carries?.cookies ? ['with the cookies of earlier answers'] : []),
-    ...(carries?.token
-      ? [`with the token request ${carries.token.request} answers`]
-      : []),
+    ...describeCarries(carries),
     ...(headers ? [listed(describeHeaders(headers))] : []),
   ].join(' · ')
 }

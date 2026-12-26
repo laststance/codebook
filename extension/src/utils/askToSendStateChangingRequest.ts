@@ -103,17 +103,8 @@ function describeQuestion(request: StateChangingRequestQuestion): {
       : maskSecretQueryValues(request.signInPath)
   const run = `the server it started for run ${request.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)}`
   const environment = describeEnvironment(request.env)
-  if (requests) {
-    const signIn = signInPath === undefined ? undefined : `POST ${signInPath}`
-    return {
-      message: `${signIn ? `Sign in with ${signIn}, then send` : 'Send'} ${requests.length} requests to the repository's server?`,
-      detail: `Codebook will send ${signIn ? `${signIn} once to sign in, with the password you type next, then ` : ''}each of these requests once${signIn ? ' with the session it gets' : ''}, in this order, to ${run}, and nothing else. The chat starts each one, and the server's output terminal names it before it goes out.
-
-${describeRequestList(requests)}
-
-${environment.trim()}${environment ? ' ' : ''}${describeConsequence(signIn ? 'signing in and these requests' : 'these requests')}`,
-    }
-  }
+  if (requests)
+    return describeListQuestion(requests, signInPath, run, environment)
   const whatGoesOut = `${describeWhatGoesOut(request)}${environment}`
   return signInPath === undefined
     ? {
@@ -124,6 +115,42 @@ ${environment.trim()}${environment ? ' ' : ''}${describeConsequence(signIn ? 'si
         message: `Sign in with POST ${signInPath}, then send ${method} ${path} to the repository's server?`,
         detail: `Codebook will send POST ${signInPath} once to sign in, with the password you type next, then this ${method} request once with the session it gets, to ${run}, and nothing else. ${whatGoesOut} ${describeConsequence('signing in and the request')}`,
       }
+}
+
+/**
+ * Words the modal of a run with several requests: every one of them stands in it, because the learner agrees once.
+ * Called by {@link describeQuestion}.
+ * @param requests - The declared requests in the order they are sent.
+ * @param signInPath - The route of the sign-in that goes before them, when the run has one.
+ * @param run - The words that name the server.
+ * @param environment - The words that name its variables; empty without any.
+ * @returns The two texts.
+ * @example describeListQuestion([create, list], undefined, 'the server', '').message // => "Send 2 requests to the repository's server?"
+ */
+function describeListQuestion(
+  requests: readonly NodeServerRequestDeclaration[],
+  signInPath: string | undefined,
+  run: string,
+  environment: string,
+): { message: string; detail: string } {
+  const words =
+    signInPath === undefined
+      ? { ask: 'Send', before: '', session: '', changing: 'these requests' }
+      : {
+          ask: `Sign in with POST ${signInPath}, then send`,
+          before: `POST ${signInPath} once to sign in, with the password you type next, then `,
+          session: ' with the session it gets',
+          changing: 'signing in and these requests',
+        }
+  const closing = `${environment} ${describeConsequence(words.changing)}`.trim()
+  return {
+    message: `${words.ask} ${requests.length} requests to the repository's server?`,
+    detail: `Codebook will send ${words.before}each of these requests once${words.session}, in this order, to ${run}, and nothing else. The chat starts each one, and the server's output terminal names it before it goes out.
+
+${describeRequestList(requests)}
+
+${closing}`,
+  }
 }
 
 /**

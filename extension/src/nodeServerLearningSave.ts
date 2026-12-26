@@ -126,13 +126,11 @@ export class NodeServerLearningSave extends ProfileLearningSave<
   /** Words and asks the response-aware question. */
   protected askQuestion(record: StudyRecord): Promise<string | undefined> {
     const view = record.nodeServer?.run?.view()
+    const unsent = view?.requests?.filter(({ state }) => state === 'not-sent')
     const asked = describeNodeServerLearningSave({
       kind: 'question',
-      reached: new Set(view?.stopsReached ?? []).size,
-      declared: view?.stops.length ?? 0,
-      responseRecorded: view?.response !== undefined,
-      requestsLeft: view?.requests?.filter(({ state }) => state === 'not-sent')
-        .length,
+      ...this.recordedSoFar(record),
+      requestsLeft: unsent?.length,
     })
     return this.host.ask(asked.text, asked.actions ?? [])
   }
@@ -223,11 +221,19 @@ export class NodeServerLearningSave extends ProfileLearningSave<
     )
   }
 
-  /** The live words of a run that records: the distinct stops reached, the declared ones and whether a response is recorded. */
+  /** The live words of a run that records. */
   private recordingOf(record: StudyRecord): NodeServerLearningStatus {
+    return { kind: 'recording', ...this.recordedSoFar(record) }
+  }
+
+  /** Reads what a live run recorded: the distinct stops reached, the declared ones and whether a response is there. The status bar and the question of a save both say it. */
+  private recordedSoFar(record: StudyRecord): {
+    reached: number
+    declared: number
+    responseRecorded: boolean
+  } {
     const view = record.nodeServer?.run?.view()
     return {
-      kind: 'recording',
       reached: new Set(view?.stopsReached ?? []).size,
       declared: view?.stops.length ?? 0,
       responseRecorded: view?.response !== undefined,

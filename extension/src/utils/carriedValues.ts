@@ -204,19 +204,12 @@ export class CarriedValues {
   headersFor(requestNumber: number): CarriedHeaders {
     const request = this.requests[requestNumber - 1]
     const cookie = this.cookieOf(request)
-    const tokenHeaders: Record<string, string> = {}
-    for (const declared of this.tokensOf(request)) {
-      const answered = this.tokens.get(declared.source)
-      if (!answered || 'problem' in answered)
-        return {
-          carried: [],
-          problem: `Request ${requestNumber} was not sent: it carries the token of request ${declared.source}, and ${answered?.problem ?? 'that request was not answered to the end'}.`,
-        }
-      const { header, scheme } = tokenHeaderOf(declared)
-      tokenHeaders[header] = scheme
-        ? `${scheme} ${answered.token}`
-        : answered.token
-    }
+    const { tokenHeaders, problem } = this.tokenHeadersOf(request)
+    if (problem !== undefined)
+      return {
+        carried: [],
+        problem: `Request ${requestNumber} was not sent: it carries ${problem}.`,
+      }
     const carried: CarriedKind[] = []
     if (cookie !== undefined) carried.push('cookies')
     if (Object.keys(tokenHeaders).length > 0) carried.push('token')
@@ -225,6 +218,27 @@ export class CarriedValues {
       tokenHeaders,
       carried,
     }
+  }
+
+  /** Builds the header of each token a request carries; `problem` names the first one that no answer gave. */
+  private tokenHeadersOf(request: NodeServerRequestDeclaration | undefined): {
+    tokenHeaders: Record<string, string>
+    problem?: string
+  } {
+    const tokenHeaders: Record<string, string> = {}
+    for (const declared of this.tokensOf(request)) {
+      const answered = this.tokens.get(declared.source)
+      if (!answered || 'problem' in answered)
+        return {
+          tokenHeaders: {},
+          problem: `the token of request ${declared.source}, and ${answered?.problem ?? 'that request was not answered to the end'}`,
+        }
+      const { header, scheme } = tokenHeaderOf(declared)
+      tokenHeaders[header] = scheme
+        ? `${scheme} ${answered.token}`
+        : answered.token
+    }
+    return { tokenHeaders }
   }
 
   /**
@@ -241,12 +255,22 @@ export class CarriedValues {
     answers: readonly AnswerProgress[],
   ): number | undefined {
     const carries = this.requests[requestNumber - 1]?.carries
-    const source = carries?.token?.request
-    if (source !== undefined && !this.tokens.has(source))
-      if (answers[source - 1]?.isOut) return source
-    if (!carries?.cookies || answers.some(({ hasHeaders }) => hasHeaders))
-      return undefined
-    const firstOut = answers.findIndex(({ isOut }) => isOut)
-    return firstOut < 0 ? undefined : firstOut + 1
+    if (!carries) return undefined
+    const source = carries.token?.request
+    const waitsForToken =
+      source !== undefined &&
+      !this.tokens.has(source) &&
+      answers[source - 1]?.isOut === true
+    if (waitsForToken) return source
+    return carries.cookies ? firstAnswerStillOut(answers) : undefined
   }
+}
+
+/** Names the first request whose answer is still out, as long as none has its headers. @example firstAnswerStillOut([{ hasHeaders: false, isOut: true }]) // => 1 */
+function firstAnswerStillOut(
+  answers: readonly AnswerProgress[],
+): number | undefined {
+  if (answers.some(({ hasHeaders }) => hasHeaders)) return undefined
+  const firstOut = answers.findIndex(({ isOut }) => isOut)
+  return firstOut < 0 ? undefined : firstOut + 1
 }

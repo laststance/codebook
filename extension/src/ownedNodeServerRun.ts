@@ -701,17 +701,28 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     const exchange = this.exchanges[index]
     // While the sign-in of the first request is out, the request itself has not been sent.
     const opened = exchange?.isDeclaredOpen ? exchange : undefined
-    const response = opened && exchange?.answer()
     return {
       number: index + 1,
       method: request.method,
       path: maskSecretQueryValues(request.path),
       state: opened?.state ?? 'not-sent',
-      ...(opened ? { sentAtMs: opened.sent.sentAtMs } : {}),
-      ...(opened?.sent.carried ? { carried: opened.sent.carried } : {}),
-      // The answer of the request sent last stands in the view itself, so a body is never there twice.
-      ...(response && exchange !== this.exchanges.at(-1) ? { response } : {}),
+      ...(opened ? this.sentRequestView(opened) : {}),
       ...(exchange?.failure ? { failure: { ...exchange.failure } } : {}),
+    }
+  }
+
+  /** What a request that went out adds to its view: when, what it carried, and its answer. */
+  private sentRequestView(
+    exchange: RequestExchange,
+  ): Pick<NodeServerRequestView, 'sentAtMs' | 'carried' | 'response'> {
+    const { sentAtMs, carried } = exchange.sent
+    // The answer of the request sent last stands in the view itself, so a body is never there twice.
+    const response =
+      exchange === this.exchanges.at(-1) ? undefined : exchange.answer()
+    return {
+      sentAtMs,
+      ...(carried ? { carried } : {}),
+      ...(response ? { response } : {}),
     }
   }
 
@@ -1166,7 +1177,34 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    */
   private assertReadyForRequest(): ReadyForRequest {
     this.core.assertNoLearnerPause()
-    const previous = this.exchanges.at(-1)
+    this.assertRequestLeft()
+    this.core.assertNoDeclaredPause()
+    const waitsFor = this.requestToWaitFor()
+    if (waitsFor !== undefined)
+      throw new StudyError(
+        'RUN_NOT_READY',
+        `The next request waits for request ${waitsFor}. Nothing was sent; read the run until its nextActions list http-request.`,
+      )
+    const server = this.core.launched
+    const state = this.currentState(this.core.snapshot())
+    if (
+      !isSendableAfter(this.exchanges.at(-1), state) ||
+      !this.address ||
+      !server
+    )
+      throw new StudyError(
+        'RUN_NOT_READY',
+        'The server is not ready for its request yet.',
+      )
+    return { host: this.address.host, port: this.address.port, server }
+  }
+
+  /**
+   * Refuses a request once none is left to send: every declared one was sent, or the sign-in failed.
+   * Called by {@link OwnedNodeServerRun.assertReadyForRequest}.
+   * @throws `REQUEST_ALREADY_SENT`, or `NODE_SERVER_SIGN_IN_FAILED` for a later request after a sign-in that failed.
+   */
+  private assertRequestLeft(): void {
     if (
       this.exchanges.length === this.declaredRequests.length ||
       this.registeringSignInSecret
@@ -1177,26 +1215,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           ? 'This run already sent its request; read the run for its outcome.'
           : 'This run already sent every request it declares; read the run for their outcomes.',
       )
-    if (previous && !this.nextDeclaredRequest())
+    if (this.exchanges.length > 0 && !this.nextDeclaredRequest())
       throw new StudyError(
         'NODE_SERVER_SIGN_IN_FAILED',
         'The sign-in of this run failed, so none of its requests goes out. Nothing was sent; stop the run.',
       )
-    this.core.assertNoDeclaredPause()
-    const waitsFor = this.requestToWaitFor()
-    if (waitsFor !== undefined)
-      throw new StudyError(
-        'RUN_NOT_READY',
-        `The next request waits for request ${waitsFor}. Nothing was sent; read the run until its nextActions list http-request.`,
-      )
-    const server = this.core.launched
-    const state = this.currentState(this.core.snapshot())
-    if (!isSendableAfter(previous, state) || !this.address || !server)
-      throw new StudyError(
-        'RUN_NOT_READY',
-        'The server is not ready for its request yet.',
-      )
-    return { host: this.address.host, port: this.address.port, server }
   }
 
   /**
@@ -1483,23 +1506,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     ready: ReadyForRequest,
     opens: readonly CarriedKind[] | 'sign-in',
   ): { declared: NodeServerRequestDeclaration; exchange: RequestExchange } {
-    const { host, port } = ready
     const number = this.exchanges.length + 1
     const declared = this.declaredRequests[number - 1]
     if (!declared) throw new Error('No declared request is left.')
-    const sent: NodeServerSentRequest = {
-      key,
-      method: declared.method,
-      // The run resource and the journal read this one, so a token in the query is masked here once.
-      path: maskSecretQueryValues(declared.path),
-      bodyBytes: Buffer.byteLength(declared.body ?? ''),
-      ...(declared.headers ? { headers: declared.headers } : {}),
-      address: host === '::1' ? `[::1]:${port}` : `${host}:${port}`,
-      sentAtMs: this.core.launched?.elapsedMs() ?? 0,
-    }
     const exchange: RequestExchange = new RequestExchange(
       number,
-      sent,
+      this.sentRequestOf(key, ready, declared),
       this.clock,
       {
         onTimeOut: (limit) => this.timeOutRequest(exchange, limit),
@@ -1516,6 +1528,23 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     else this.openDeclaredRequest(exchange, declared, opens)
     this.notify()
     return { declared, exchange }
+  }
+
+  /** Describes a declared request as the run resource and the journal show it once it goes out, so a token in its query is masked here once. */
+  private sentRequestOf(
+    key: string,
+    { host, port }: ReadyForRequest,
+    declared: NodeServerRequestDeclaration,
+  ): NodeServerSentRequest {
+    return {
+      key,
+      method: declared.method,
+      path: maskSecretQueryValues(declared.path),
+      bodyBytes: Buffer.byteLength(declared.body ?? ''),
+      ...(declared.headers ? { headers: declared.headers } : {}),
+      address: host === '::1' ? `[::1]:${port}` : `${host}:${port}`,
+      sentAtMs: this.core.launched?.elapsedMs() ?? 0,
+    }
   }
 
   /**
@@ -1734,12 +1763,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     if (this.core.launched?.exited()) exchange.become('broken')
     const response = exchange.openResponse()
     if (response) this.recordResponse(exchange, response)
-    if (
-      exchange.state !== 'broken' ||
-      exchange.status === undefined ||
-      !(exchange.isShownOpen || this.showsWhatGoesOut())
-    )
-      return
+    const isBrokenAfterItsStatus =
+      exchange.state === 'broken' && exchange.status !== undefined
+    if (!isBrokenAfterItsStatus || !this.showsBrokenResponse(exchange)) return
     const message = brokenResponseSentence(exchange)
     exchange.failure = { code: 'REQUEST_FAILED', message }
     this.history?.failRequest(
@@ -1749,6 +1775,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       this.core.whenArrivedStopsAreRecorded(),
       exchange.number,
     )
+  }
+
+  /** Whether a response that broke when the run ended is shown as a failure: one the learner saw open, or any in a run that shows each request. */
+  private showsBrokenResponse(exchange: RequestExchange): boolean {
+    return exchange.isShownOpen || this.showsWhatGoesOut()
   }
 
   /** The request failed: a reset is `REQUEST_FAILED` unless the server exited meanwhile, which is the run's failure. */

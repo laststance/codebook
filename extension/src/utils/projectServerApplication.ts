@@ -228,32 +228,56 @@ function oneResponseRegion(
   requestNumber: number,
 ): NonNullable<NodeServerApplicationView['response']> {
   const terminal = terminalOfRequest(model, requestNumber)
-  // A history with no terminal entry reaches its end at its last event.
-  const reached = terminal
-    ? selected.sequence >= terminal.sequence
-    : selected.sequence === model.events.at(-1)?.sequence
+  const reached = isAtEndOfRequest(model, terminal, selected)
   if (terminal?.type === 'response' && reached)
     return recordedResponseRegion(terminal)
+  const head = arrivingHeadAt(model, selected, requestNumber)
+  if (head) return arrivingResponseRegion(head, terminal?.type === 'response')
+  const failureCode =
+    terminal?.type === 'request-failed' ? terminal.code : undefined
+  // In a history of several requests the reason may be another one's; the Study section lists every one with its request.
+  const reason = hasSeveralRequests(model) ? undefined : noResponseReason
+  return { state: describeMissingResponse(reached, failureCode, reason) }
+}
+
+/** Whether the selected moment is at or after the end of a request; a history with no terminal entry reaches its end at its last event. Called by {@link oneResponseRegion}. */
+function isAtEndOfRequest(
+  model: ServerReplayModel,
+  terminal: ServerReplayEvent | undefined,
+  selected: ServerReplayEvent,
+): boolean {
+  return terminal
+    ? selected.sequence >= terminal.sequence
+    : selected.sequence === model.events.at(-1)?.sequence
+}
+
+/** Reads the status and headers of an answer that is arriving at the selected moment: they are known long before the event that holds the body of a stream. Called by {@link oneResponseRegion}. */
+function arrivingHeadAt(
+  model: ServerReplayModel,
+  selected: ServerReplayEvent,
+  requestNumber: number,
+): RecordedAttempt['head'] {
   const attempt = latestAttemptOf(
     model.attempts,
     requestNumber,
     selected.sequence,
   )
-  // The status is known from the headers on, long before the event that holds the body of a stream.
-  if (attempt?.head && attemptStateAt(attempt, selected.sequence) === 'headers')
-    return arrivingResponseRegion(attempt.head, terminal?.type === 'response')
-  return {
-    state: describeServerResponseState({
-      reached,
-      ...(terminal?.type === 'request-failed'
-        ? { failureCode: terminal.code }
-        : {}),
-      // In a history of several requests the reason may be another one's; the Study section lists every one with its request.
-      ...(noResponseReason && !hasSeveralRequests(model)
-        ? { noResponseReason }
-        : {}),
-    }),
-  }
+  return attempt && attemptStateAt(attempt, selected.sequence) === 'headers'
+    ? attempt.head
+    : undefined
+}
+
+/** Words why a request shows no answer: it is still out, it failed, or the history ended without one. @example describeMissingResponse(true, 'REQUEST_FAILED', undefined) */
+function describeMissingResponse(
+  reached: boolean,
+  failureCode: string | undefined,
+  noResponseReason: string | undefined,
+): string {
+  return describeServerResponseState({
+    reached,
+    ...(failureCode ? { failureCode } : {}),
+    ...(noResponseReason ? { noResponseReason } : {}),
+  })
 }
 
 /** Names the program a Rust binary replay's header declares; an example says so, because it can have a binary's name. @example describeDeclaredProgram({ declaredExample: 'show', … }) // => 'example show' */
