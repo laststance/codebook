@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { LearningLibrary } from '../learningLibrary'
+import { RecordingStore } from '../recordingStore'
 import { RepositoryBookStore } from '../repositoryBook'
 import type * as RepositoryBookModule from '../repositoryBook'
 import {
@@ -15,9 +16,11 @@ import {
 import { RepositorySourceService } from '../repositorySource'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { atomicPrivateWrite } from '../utils/atomicPrivateWrite'
+import { buildRecordingContext } from '../utils/buildRecordingContext'
 
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { loadModule } from './utils/loadModule'
+import { debuggerStateOf } from './utils/recordedStopEntry'
 import { repositoryHarness } from './utils/repositoryHarness'
 
 const workspaceKey = '1'.repeat(64),
@@ -860,6 +863,96 @@ test('a configured observation links back to its source-only article without reb
   assert.equal(
     repositoryBookSchema.safeParse({ ...stored, version: 1 }).success,
     false,
+  )
+})
+
+// Value: protects=the way back from an article to its recording, for a recording from before inspections were masked by their place; fails_when=the article's pinned observation is compared with the masked reading that the replay shows, so the recording reads as another one's; why_new=0.2.196, a value behind a masked place; seam=the study is saved as an older Codebook captured it
+test('an article still opens the recording of an observation whose inspected value is shown masked', async (context) => {
+  // Arrange
+  const { books, library, track } = await bookHarness(context)
+  const study = createConfiguredStudy()
+  study.workspaceKey = workspaceKey
+  for (const source of study.descriptor!.sources)
+    await track(source.path, source.text)
+  const observation = study.observations[0]!
+  const state = debuggerStateOf('applyTheme', [
+    ['Local: applyTheme', { nextTheme: '[masked]' }],
+  ])
+  observation.debugger = {
+    ...state,
+    frames: state.frames.map((frame) => ({
+      ...frame,
+      line: observation.source.line,
+      source: {
+        name: study.configuration.source.path,
+        text: observation.source.text,
+        hash: observation.source.hash,
+        line: observation.source.line,
+      },
+    })),
+  }
+  await library.saveStudy(study)
+  const recordings = new RecordingStore(library.directory, workspaceKey)
+  const writer = await recordings.start(
+    {
+      workspaceKey,
+      studyId: study.id,
+      instanceId: study.instanceId,
+      runId: study.runId,
+      runtimeId: '99999999-9999-4999-8999-999999999999',
+      profile: 'repository-browser',
+      sourceBuild: {
+        revision: 'unit-fixture',
+        dirty: false,
+        sourceHash: sha256('build'),
+      },
+    },
+    0,
+  )
+  await writer.finish(5_000)
+  await recordings.saveContext(
+    buildRecordingContext(study, [], 1, (text) => text),
+  )
+
+  // Act
+  await books.publish({
+    bookId: 'interface',
+    key: 'observed',
+    expectedRevision: 0,
+    document: {
+      title: 'Interface',
+      summary: 'Theme behavior.',
+      nodes: [
+        {
+          id: 'theme',
+          title: 'Theme',
+          sections: [
+            { title: 'Selection', text: 'A source-grounded article.' },
+          ],
+          anchors: study.descriptor!.anchors,
+          observations: [
+            {
+              studyId: study.id,
+              observationId: observation.id,
+              sourceHash: observation.source.hash,
+            },
+          ],
+        },
+      ],
+      edges: [],
+    },
+  })
+  const [link] = (await books.read('interface', 1)).links
+  const shown = await recordings.readContext(study.id)
+
+  // Assert
+  assert.deepEqual(link?.recording, {
+    status: 'available',
+    outcome: 'partial',
+  })
+  assert.equal(
+    shown.context.study.observations[0]?.values['value:nextTheme'],
+    '[masked]',
   )
 })
 

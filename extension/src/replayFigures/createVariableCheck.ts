@@ -7,11 +7,11 @@ import {
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import type { TokenizedSource } from '../utils/functionBodiesOf'
 import { lineStartsOf } from '../utils/maskedSource'
+import { rootsOf, type FrameVariable } from '../utils/snapshotPaths'
 import { sourceTokensOf } from '../utils/sourceTokens'
 import { textRegionsOf } from '../utils/textRegionsOf'
 
 import { isBoundAroundBoth } from './isBoundAroundBoth'
-import { rootsOf, type FrameVariable } from './recordedFact'
 import type { RecordedStop } from './recordedStops'
 
 /** Where the variable a path begins with is bound at a stop. */
@@ -106,7 +106,7 @@ function javaScriptHomeOf(
  * @example homeOf(stop, 'i') // => { kind: 'block', scope: '3 Block: poll' }
  */
 function homeOf(stop: RecordedStop, path: string): Home | undefined {
-  const roots = rootsOf(stop, path)
+  const roots = rootsOf(stop.snapshot, path)
   const [root] = roots
   if (LLDB_SOURCE.test(stop.path))
     return (
@@ -185,7 +185,8 @@ export function createVariableCheck(): VariableCheck {
     const text = here.sourceText
     if (text === undefined || above.sourceText !== text) return false
     const name =
-      rootsOf(here, path)[0]?.variable.name ?? path.replace(/[.[].*$/s, '')
+      rootsOf(here.snapshot, path)[0]?.variable.name ??
+      path.replace(/[.[].*$/s, '')
     return isBoundAroundBoth(
       sourceOf(text, here.path),
       [above, here],

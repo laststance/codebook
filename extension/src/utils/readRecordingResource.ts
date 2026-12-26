@@ -14,8 +14,6 @@ import { explanationPlace, type ExplanationPlace } from './explanationPlace'
 import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
 import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
-import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
-import { maskSavedFacts } from './maskSavedFacts'
 import {
   assertSafeUnpagedResourceUri,
   maskAllStringsInValue,
@@ -30,33 +28,6 @@ type SavedStudy = RecordingContext['study']
 
 /** One observation of a saved study. */
 type SavedObservation = SavedStudy['observations'][number]
-
-/**
- * Masks what each observation of a recording context holds beside its recorded source text, so a study saved before the shape rules serves no cookie, credential or secret URL query value: the debugger snapshot ({@link maskSavedDebugSnapshot}), the captured values and the facts each explanation cites ({@link maskSavedFacts}). The context's hash was verified when it was read, and its source text stays as recorded.
- * Called by {@link readRecordingResource} before it serves a whole context or the learning resource built from it.
- * @param context - The verified recording context.
- * @returns The context with each observation masked.
- * @example maskSavedContext(context).study.observations[0]?.values // => { 'value:cookieHeader': '[masked]' }
- */
-function maskSavedContext(context: RecordingContext): RecordingContext {
-  return {
-    ...context,
-    study: {
-      ...context.study,
-      observations: context.study.observations.map((observation) => ({
-        ...observation,
-        values: maskSavedFacts(observation.values),
-        interpretations: observation.interpretations.map((interpretation) => ({
-          ...interpretation,
-          facts: maskSavedFacts(interpretation.facts),
-        })),
-        ...(observation.debugger && {
-          debugger: maskSavedDebugSnapshot(observation.debugger),
-        }),
-      })),
-    },
-  }
-}
 
 /**
  * Puts a saved observation's declared, requested and bound places together; called by {@link savedObservationResource}.
@@ -477,7 +448,7 @@ export async function readRecordingResource(
       const saved = await store.readContext(studyId, contextHash)
       // Sample learner secrets after disk I/O completes so secrets registered mid-read are never missed.
       const secretSnapshot = service.snapshotLearnerSecrets()
-      const context = maskSavedContext(saved.context)
+      const { context } = saved
       if (!selection) {
         assertSafeUnpagedResourceUri(uri, secretSnapshot.secrets)
         return {

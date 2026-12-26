@@ -106,7 +106,7 @@ export class RepositoryBookStore {
       string,
       Promise<{
         index: Awaited<ReturnType<RecordingStore['read']>>
-        context: Awaited<ReturnType<RecordingStore['readContext']>>
+        context: Awaited<ReturnType<RecordingStore['readContextAsRecorded']>>
       }>
     >()
     // Failed history is an unavailable destination, not an invented observation or a lost article.
@@ -123,7 +123,8 @@ export class RepositoryBookStore {
           if (!pending) {
             pending = Promise.all([
               recordings.read(binding.studyId),
-              recordings.readContext(binding.studyId),
+              // Compared with the observation hash the article pinned; no value of it leaves here.
+              recordings.readContextAsRecorded(binding.studyId),
             ]).then(([index, context]) => ({ index, context }))
             recorded.set(binding.studyId, pending)
           }

@@ -13,6 +13,7 @@ import {
   type SavedRecord,
 } from '../replayFigures/savedExplainers'
 import { buildBashStopSnapshot } from '../utils/buildBashStopSnapshot'
+import { maskStopInspections } from '../utils/maskStopInspections'
 
 import {
   citableEventsOf,
@@ -50,9 +51,9 @@ const RETRIES: SavedRecord = {
   ],
 }
 
-/** Reads the stops of a history as the store does. */
+/** Reads the stops of a history as the store does, which masks what they inspected when it reads the journal. */
 const stopsOf = (stops: readonly RecordedStopEntry[]) =>
-  recordedStopsOf(stops, citableEventsOf(stops))
+  recordedStopsOf(stops.map(maskStopInspections), citableEventsOf(stops))
 /** Draws one record from the given stops, as an opened replay does. */
 const drawnFrom = (
   record: SavedRecord,

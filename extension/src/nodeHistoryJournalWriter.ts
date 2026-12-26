@@ -20,6 +20,7 @@ import { currentStorageOwner } from './utils/currentStorageOwner'
 import { cutHistoryReason } from './utils/cutHistoryReason'
 import { holdsLearnerFiles } from './utils/holdsLearnerFiles'
 import { isSameStorageMachine } from './utils/isSameStorageMachine'
+import { maskStopInspections } from './utils/maskStopInspections'
 import { placeStorageLock } from './utils/placeStorageLock'
 import {
   readRecordedOwner,
@@ -567,10 +568,10 @@ export class HistoryJournalWriter<Types extends HistoryTypes> {
     if (this.failure) throw this.afterFailure(this.failure)
     if (this.closed)
       throw new Error('Node history is already sealing or sealed.')
-    const entry = this.rules.parseEntry({
-      ...input,
-      sequence: this.sequence + 1,
-    })
+    // The one door of every entry to a journal: what a stop inspected is masked by the debugger state saved with it, whichever run took it.
+    const entry = this.rules.parseEntry(
+      maskStopInspections({ ...input, sequence: this.sequence + 1 }),
+    )
     // The room a profile keeps free for its closing entries is off limits to the entries it names.
     const reserve = this.rules.reserveFor?.(entry)
     if (this.entries >= this.rules.maxEntries - (reserve?.entries ?? 0)) {

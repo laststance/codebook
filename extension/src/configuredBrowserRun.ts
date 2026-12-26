@@ -424,6 +424,7 @@ import {
   libraryMapOverridesFor,
 } from './utils/libraryMapOverrides'
 import { liveConditionNote } from './utils/liveConditionNote'
+import { maskInspections } from './utils/maskInspections'
 import { maskEnvValues } from './utils/maskKnownValues'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { maskNextServerOutput } from './utils/maskNextServerOutput'
@@ -17643,6 +17644,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         binding: recorded.binding,
       },
       ...facts,
+      // The snapshot knows the neighbours of an inspected value, which can name it a secret; the live run, its chat, its files and the study all read it from here.
+      values: maskInspections(facts.values, debuggerSnapshot),
     }
     this.snapshotCaptures[snapshot.id] = { ...this.captures[phase] }
     // The typescript resource of a library snapshot is the library source its hash names; the generated code and map stay the executed module's.

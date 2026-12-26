@@ -92,6 +92,7 @@ import {
 } from './utils/judgeNodeTestWriter'
 import { type NodeLearningNeeds } from './utils/listMissingNodeExplanations'
 import { mapWithConcurrencyLimit } from './utils/mapWithConcurrencyLimit'
+import { maskStopInspections } from './utils/maskStopInspections'
 import {
   advanceHistoryScan,
   type CitableEvent,
@@ -987,7 +988,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return header
   }
 
-  /** Verifies a sealed journal or returns only its valid crash-recovery prefix. @example await store.read(studyId) */
+  /** Verifies a sealed journal or returns only its valid crash-recovery prefix. Every reader of a history passes here (the replay, the native debugger, the event list, the figures and the chat's resources), so the inspections of its stops are masked here by their places ({@link maskStopInspections}), once the journal is verified; the file stays as it was recorded. @example await store.read(studyId) */
   async read(studyId: string): Promise<HistoryIndexOf<Types>> {
     const directory = this.path(studyId)
     const directoryStat = await lstat(directory)
@@ -1056,7 +1057,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       await this.descriptor.discardInterruptedLeftovers?.(this.path(studyId))
     return this.descriptor.parseIndex({
       header,
-      entries,
+      entries: entries.map(maskStopInspections),
       seal,
       status,
       reason:

@@ -755,9 +755,14 @@ test('failed evidence navigation preserves the previous exact article return pos
       undefined,
       origin,
     )
-    context.mock.method(RecordingStore.prototype, 'readContext', async () => {
-      throw new Error('Injected missing recording context')
-    })
+    // The one read of the file, for the comparison with the article as for the playback.
+    context.mock.method(
+      RecordingStore.prototype,
+      'readContextAsRecorded',
+      async () => {
+        throw new Error('Injected missing recording context')
+      },
+    )
     // Act
     await assert.rejects(
       harness.reader.openRepositoryEvidence(binding, true, undefined, {

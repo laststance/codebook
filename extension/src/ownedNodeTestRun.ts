@@ -105,6 +105,7 @@ import {
   listVitestTestFiles,
   type RetryVitestListingRelease,
 } from './utils/listVitestTestFiles'
+import { maskTestInspections } from './utils/maskTestInspections'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
 import {
   openNodeTestOutputTerminal,
@@ -2747,8 +2748,8 @@ export class OwnedNodeTestRun {
       worker: bound.identity,
       source: selected.source,
       frame: target.frame,
-      variables: result.variables,
-      facts: result.facts,
+      // The snapshot knows the neighbours of an inspected value, which can name it a secret; the live run, its chat and the history all read it from here.
+      ...maskTestInspections(result, debuggerSnapshot),
       debuggerSnapshot,
       ...(withdrawal === undefined ? {} : { unattributed: withdrawal }),
       ...this.notedFactsOf(target),

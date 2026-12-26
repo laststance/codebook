@@ -1,8 +1,13 @@
 import { recordedStopsOf } from '../../replayFigures/recordedStops'
 import type { SavedFigure } from '../../replayFigures/resolveExplainer'
 import { figureOfSavedRecord } from '../../replayFigures/savedExplainers'
+import { maskStopInspections } from '../../utils/maskStopInspections'
 
 import { citableEventsOf, type RecordedStopEntry } from './recordedStopEntry'
+
+/** Reads the stops of a journal as an opened replay gets them: the store masks their inspections when it reads the file. */
+const readStops = (stops: readonly RecordedStopEntry[]) =>
+  recordedStopsOf(stops.map(maskStopInspections), citableEventsOf(stops))
 
 /** Lists what a figure shows of its values: the text, `·` for a gap, and `*` behind a changed one. */
 function shownValuesOf(figure: SavedFigure): string[] {
@@ -33,13 +38,7 @@ export function columnOver(
     columns: [{ label: fact, fact }],
     rows: stops.map(({ sequence }) => ({ stop: sequence })),
   }
-  return shownValuesOf(
-    figureOfSavedRecord(
-      record,
-      1,
-      recordedStopsOf(stops, citableEventsOf(stops)),
-    ),
-  )
+  return shownValuesOf(figureOfSavedRecord(record, 1, readStops(stops)))
 }
 
 /**
@@ -58,11 +57,5 @@ export function carriedAt(
     point: 'What the stop holds.',
     steps: facts.map((fact) => ({ stop: stop.sequence, fact, label: 'here' })),
   }
-  return shownValuesOf(
-    figureOfSavedRecord(
-      record,
-      1,
-      recordedStopsOf([stop], citableEventsOf([stop])),
-    ),
-  )
+  return shownValuesOf(figureOfSavedRecord(record, 1, readStops([stop])))
 }

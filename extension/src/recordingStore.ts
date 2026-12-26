@@ -104,6 +104,7 @@ import {
   isRecordingWriterLive,
   type ProcessStartsOfList,
 } from './utils/isRecordingWriterLive'
+import { maskSavedContext } from './utils/maskSavedContext'
 import { rememberOwnRecordingSession } from './utils/ownRecordingSessions'
 import { readBoundedFile } from './utils/readBoundedFile'
 import { readPngDimensions } from './utils/readPngDimensions'
@@ -969,11 +970,31 @@ export class RecordingStore {
   }
 
   /**
-   * Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it.
-   * Resolves active `<studyId>.commit.json` pointers consistently and searches canonical archive, `verified-archive.json`, and retained older-format archives to match `saved.context.studyHash`.
+   * Reads the latest context for whoever shows or serves it: the playback with the native debugger, and the chat's resources. What each observation holds is masked ({@link maskSavedContext}), its inspected values by their places too, so no surface has to remember it; the files stay as they were recorded.
+   * @param studyId - The recorded study.
+   * @param expectedHash - The content hash an address pins; another one fails.
+   * @returns The masked context with the hash of the recorded one, which its addresses name.
+   * @throws What {@link readContextAsRecorded} throws.
    * @example await store.readContext(studyId, expectedHash)
    */
   async readContext(
+    studyId: string,
+    expectedHash?: string,
+  ): Promise<{ hash: string; context: RecordingContext }> {
+    const { hash, context } = await this.readContextAsRecorded(
+      studyId,
+      expectedHash,
+    )
+    return { hash, context: maskSavedContext(context) }
+  }
+
+  /**
+   * Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it.
+   * Resolves active `<studyId>.commit.json` pointers consistently and searches canonical archive, `verified-archive.json`, and retained older-format archives to match `saved.context.studyHash`.
+   * Called by {@link readContext}, and by whoever compares an observation with the hash an article pinned it by ({@link bookObservationHash}): nothing of what it returns may be shown or served.
+   * @example await store.readContextAsRecorded(studyId, expectedHash)
+   */
+  async readContextAsRecorded(
     studyId: string,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {

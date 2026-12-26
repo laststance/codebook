@@ -6698,7 +6698,10 @@ export class StudyWorkspace {
             selectionRevision: this.readerSelectionRevision,
           }
       if (recording) {
-        const saved = await this.recordings!.readContext(binding.studyId)
+        // Compared with the observation hash the article pinned; the replay reads its own.
+        const saved = await this.recordings!.readContextAsRecorded(
+          binding.studyId,
+        )
         assertCurrent()
         const recorded = saved.context.study.observations.find(
           (value) => value.id === binding.observationId,

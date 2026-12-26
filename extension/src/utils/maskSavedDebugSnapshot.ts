@@ -1,12 +1,15 @@
+import { BASH_SHELL_SCOPE_NAME, REDACTION_MASK } from '../constants'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
 import { boundedClassNameOf } from './boundedClassNameOf'
+import { checkedMembersText, hidingVariablesOf } from './checkedMembersText'
 import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import {
   previewShowsCredentialShape,
   redactValuePreview,
 } from './redactValuePreview'
 import { findSecretSiblingIndexes } from './secretShapes'
+import { GETTER_VALUE } from './snapshotPaths'
 import {
   isEnvironmentAliasName,
   withheldVariableValue,
@@ -89,11 +92,64 @@ function maskedPreviewOf(variable: SavedVariable): SavedVariable {
 }
 
 /**
- * Decides the saved form of every variable: a withheld variable keeps no children and a value that is the mask or its class name ({@link withheldFormOf}); every other variable keeps a masked preview ({@link maskedPreviewOf}).
+ * Gives the row of a variable that holds a hidden one, however deep: the debugger wrote its preview from the program's values, so the text can spell what is hidden below, also where nothing in it looks like a secret (a preview that is cut off before the `key` that names one).
+ * Called by {@link decideVariables} once every member has its saved form.
+ * @param saved - The variable as it was saved.
+ * @param masked - The same with its masked preview ({@link maskedPreviewOf}).
+ * @param decided - Every variable in its saved form.
+ * @returns The variable with a row that shows no more than its members do: the name of its class where the preview showed a credential, else a text made of the members, each masked by itself ({@link checkedMembersText}).
+ * @example rowOfHidingVariable(entry, entry, decided).value // => "{value: [masked], key: 'session'}"
+ */
+function rowOfHidingVariable(
+  saved: SavedVariable,
+  masked: SavedVariable,
+  decided: readonly SavedVariable[],
+): SavedVariable {
+  // A getter that was not opened and the size of a Bash array show nothing of a member.
+  if (saved.value === GETTER_VALUE || saved.type === 'array') return masked
+  // A row that an earlier pass wrote stays as it is.
+  if (saved.value === checkedMembersText(saved, decided, saved.value))
+    return saved
+  return masked.value === boundedClassNameOf(masked)
+    ? masked
+    : {
+        ...masked,
+        value: checkedMembersText(saved, decided, masked.value),
+      }
+}
+
+/** The folder a shell works in; in every other place `pwd` ends the name of a password. */
+const WORKING_FOLDER_NAME = 'PWD'
+/**
+ * Finds the working folder among the variables of a paused Bash script, which its shell scope lists.
+ *
+ * Why it exists: Codebook reads `PWD` from the shell's own report and shows it live as any value, but by its name alone the saved state read `[masked]`, and so would an inspection of it.
+ * Called by {@link decideVariables} and {@link maskedStateOf}.
+ * @returns The variables' indices; none for a snapshot of another language.
+ * @example workingFoldersOf(bashSnapshot).size // => 1
+ */
+function workingFoldersOf(snapshot: ReplayDebugSnapshot): ReadonlySet<number> {
+  return new Set(
+    snapshot.frames
+      .flatMap(({ scopes }) => scopes)
+      .filter(({ name }) => name === BASH_SHELL_SCOPE_NAME)
+      .flatMap(({ variables }) => variables)
+      .filter(
+        (index) => snapshot.variables[index]?.name === WORKING_FOLDER_NAME,
+      ),
+  )
+}
+
+/**
+ * Decides the saved form of every variable: a withheld variable keeps no children and a value that is the mask or its class name ({@link withheldFormOf}); one that holds a withheld variable reads by its members ({@link rowOfHidingVariable}); every other variable keeps a masked preview ({@link maskedPreviewOf}).
  * @param snapshot - A validated snapshot.
+ * @param workingFolders - The variables that no name hides ({@link workingFoldersOf}).
  * @returns The decided variable for each index (the original object when nothing about it changes), whether anything changed, and the variables that are withheld.
  */
-function decideVariables(snapshot: ReplayDebugSnapshot): {
+function decideVariables(
+  snapshot: ReplayDebugSnapshot,
+  workingFolders: ReadonlySet<number>,
+): {
   decided: SavedVariable[]
   didChange: boolean
   withheld: Set<number>
@@ -101,6 +157,7 @@ function decideVariables(snapshot: ReplayDebugSnapshot): {
   const { maskedSiblings, parentNames } = readSiblingContext(snapshot)
   const withheld = new Set<number>()
   const decided = snapshot.variables.map((variable, index): SavedVariable => {
+    if (workingFolders.has(index)) return maskedPreviewOf(variable)
     const withheldValue = withheldVariableValue(
       variable,
       parentNames.get(index),
@@ -116,6 +173,13 @@ function decideVariables(snapshot: ReplayDebugSnapshot): {
     withheld.add(index)
     return withheldFormOf(variable, withheldValue)
   })
+  for (const index of hidingVariablesOf(decided))
+    if (!withheld.has(index))
+      decided[index] = rowOfHidingVariable(
+        snapshot.variables[index]!,
+        decided[index]!,
+        decided,
+      )
   const didChange = decided.some(
     (variable, index) => variable !== snapshot.variables[index],
   )
@@ -148,25 +212,51 @@ function droppedBelow(
  * Applies the redaction contract again to a debugger snapshot a history saved, so a study saved before the shape rules (0.2.73.1 and earlier) no longer serves a cookie, session or credential value.
  * Why: the capture masks what it saves, but a history on disk keeps what its version saved; the replay debug session, the chat's detail resources and the rehydration all call this after the history's integrity check and before they serialise, page or show it. The recorded source text (`frame.source.text`, checked by its SHA-256) is never touched.
  *
- * Per variable: a secret-named variable, the `value` beside a secret `name` or `key`, and the element after a secret header name in a flat header array read {@link REDACTION_MASK} with no children; an instance of a cookie or header store, a socket or a response, `process.env` and `previewData` keep only their class name; every other preview is masked by {@link redactValuePreview}, and a parent keeps a preview that shows a credential shape only as its class name. The variables an older snapshot saved below a withheld variable are removed and the indices renumbered.
+ * Per variable: a secret-named variable, the `value` beside a secret `name` or `key`, and the element after a secret header name in a flat header array read {@link REDACTION_MASK} with no children; an instance of a cookie or header store, a socket or a response, `process.env` and `previewData` keep only their class name; every other preview is masked by {@link redactValuePreview}, and a parent keeps a preview that shows a credential shape only as its class name, and none that a hidden member stands below: that one reads by its masked members. The variables an older snapshot saved below a withheld variable are removed and the indices renumbered.
  * @param snapshot - A validated debugger snapshot.
  * @returns The same object when nothing needs masking; otherwise a copy that passes the snapshot schema.
  * @example
  * maskSavedDebugSnapshot(snapshotWithCookieRecord).variables[1]?.value // => '[masked]'
  */
-export function maskSavedDebugSnapshot(
+export const maskSavedDebugSnapshot = (
   snapshot: ReplayDebugSnapshot,
-): ReplayDebugSnapshot {
-  const { decided, didChange, withheld } = decideVariables(snapshot)
+): ReplayDebugSnapshot => maskedStateOf(snapshot).snapshot
+/**
+ * Masks a debugger snapshot and says which of its variables are masked for where they stand: by their name, by a neighbour, or by their class; a variable that a recording holds masked already counts too. One that is masked for the shape of its own text does not, since an inspection of it is judged by its shape as well.
+ * Called by {@link maskSavedDebugSnapshot}, and by {@link maskInspections}, which holds an inspected value to the same places.
+ * @param snapshot - A validated debugger snapshot.
+ * @returns The masked snapshot (the same object when nothing changes) and the indices of those variables in it.
+ * @example maskedStateOf(snapshotWithCookieRecord).hiddenPlaces // => Set { 1 }
+ */
+export function maskedStateOf(snapshot: ReplayDebugSnapshot): {
+  snapshot: ReplayDebugSnapshot
+  hiddenPlaces: ReadonlySet<number>
+} {
+  const workingFolders = workingFoldersOf(snapshot)
+  const { decided, didChange, withheld } = decideVariables(
+    snapshot,
+    workingFolders,
+  )
   const dropped = droppedBelow(snapshot, withheld)
-  if (!didChange && dropped.size === 0) return snapshot
   // The kept variables keep their order, so every child still comes after its parent.
   const renumbered = new Map<number, number>()
   for (const index of decided.keys())
     if (!dropped.has(index)) renumbered.set(index, renumbered.size)
   const renumber = (indices: readonly number[]): number[] =>
     indices.flatMap((index) => renumbered.get(index) ?? [])
-  return {
+  const hiddenPlaces = new Set(
+    renumber(
+      [...snapshot.variables.keys()].filter(
+        (index) =>
+          withheld.has(index) ||
+          // A recording from before the mask knew the working folder holds it masked, though no password stood there.
+          (snapshot.variables[index]?.value === REDACTION_MASK &&
+            !workingFolders.has(index)),
+      ),
+    ),
+  )
+  if (!didChange && dropped.size === 0) return { snapshot, hiddenPlaces }
+  const masked = {
     ...snapshot,
     frames: snapshot.frames.map((frame) => ({
       ...frame,
@@ -181,4 +271,5 @@ export function maskSavedDebugSnapshot(
         : { ...variable, children: renumber(variable.children) },
     ),
   }
+  return { snapshot: masked, hiddenPlaces }
 }

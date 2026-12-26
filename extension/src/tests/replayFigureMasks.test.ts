@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { figureDraftOf } from '../replayFigures/figureDraftOf'
+import { maskStopInspections } from '../utils/maskStopInspections'
 
 import { carriedAt } from './utils/drawnValues'
 import { citableEventsOf, recordedStopEntry } from './utils/recordedStopEntry'
@@ -259,7 +260,11 @@ test('an inspected object shows no more than the debugger shows of it', () => {
   const shown = carriedAt(stop, ['entry', 'env', 'list'])
 
   // Assert
-  assert.deepEqual(shown, ['{…}', 'Object', '([token]=[masked] [page]="2")'])
+  assert.deepEqual(shown, [
+    "{kind: 'session', held: [masked]}",
+    'Object',
+    '([token]=[masked] [page]="2")',
+  ])
 })
 
 // Value: protects=the chat's page of a history, which proposes a figure of the values that changed; fails_when=a value below a masked place is told to have changed, which says something about a secret; why_new=0.2.196 hosted review; seam=none
@@ -286,7 +291,10 @@ test('a value below a masked place that differs from stop to stop is drafted as 
   ]
 
   // Act
-  const draft = figureDraftOf(stops, citableEventsOf(stops))
+  const draft = figureDraftOf(
+    stops.map(maskStopInspections),
+    citableEventsOf(stops),
+  )
 
   // Assert
   assert.deepEqual(draft, {})
