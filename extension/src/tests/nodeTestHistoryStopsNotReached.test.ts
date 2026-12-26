@@ -158,6 +158,28 @@ test('a test replay without two of its four stops opens after a window reload, c
   )
 })
 
+// Protects from: a window that closed in the middle of the run leaving a replay that counts "Stop 2 of 2" and says nothing of the stop between them.
+test('a test replay whose window ended before the seal names the stop its run went on without', async (context) => {
+  // Arrange
+  const { directory, header, writer, stopAt } =
+    await openFourStopHistory(context)
+  await writer.appendStop(stopAt(0))
+  await writer.appendStop({ ...stopAt(2), stopsNotReached: [leftOut(1)] })
+  await writer.abandon()
+
+  // Act
+  const reopened = new NodeTestHistoryStore(directory, WORKSPACE_KEY)
+  const history = await reopened.read(header.studyId)
+  const [listed] = await reopened.list()
+
+  // Assert
+  const reason =
+    'The run has no pause at src/theme.ts:1. Node test history has no verified final seal.'
+  assert.equal(history.status, 'interrupted')
+  assert.equal(history.reason, reason)
+  assert.equal(listed?.reason, reason)
+})
+
 // Protects from: a history that lost a stop without a word being taken for one that went on without it, or being sealed as complete.
 test('a test history refuses a gap in its stops that names no reason, and a complete seal without every stop', async (context) => {
   // Arrange

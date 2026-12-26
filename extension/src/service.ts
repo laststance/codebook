@@ -274,6 +274,10 @@ import {
   describeSignInRequiredDetails,
   type SignInRunFacts,
 } from './utils/describeSignInRequiredDetails'
+import {
+  describeTestRunGaps,
+  reasonAfterGaps,
+} from './utils/describeTestRunGaps'
 import { boundedText, integerField } from './utils/eventFieldReaders'
 import { explainBeforeAnswering } from './utils/explainBeforeAnswering'
 import {
@@ -8194,7 +8198,7 @@ export class StudyService {
    * @param writer - Its history writer, still recording.
    * @returns
    * - `{ complete: true }` for a history that holds every observation the question asked for
-   * - `{ complete: false, reason }` otherwise, sanitized: the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}); for a passing test, the declared stops the run went on without, else the required facts the debugger could not read (task 72), else the sentence the Bun run attributes its stops to no test with
+   * - `{ complete: false, reason }` otherwise, sanitized: the declared stops the run went on without and the required facts the debugger could not read (task 72; {@link describeTestRunGaps}), however the test ended, with the run's error, failed result or interruption ({@link StudyService.partialHistoryReason}) of one that did not pass; for a passing test without such gaps, the sentence the Bun run attributes its stops to no test with
    * @example this.nodeHistorySealOutcome(record, writer) // => { complete: false, reason: 'The test passed, but the debugger could not read the required fact value:nextTheme at src/theme.ts:1.' }
    */
   private nodeHistorySealOutcome(
@@ -8212,28 +8216,32 @@ export class StudyService {
       record.nodePhase === 'completed' &&
       passed &&
       (record.nodeStops?.length ?? 0) + notReached.length === expectedStops
+    // A stop the run went on without and a required fact nobody read are evidence the question asked for, however the test ended.
+    const gaps = describeTestRunGaps({
+      stops: notReached.map(({ stop }) => stop),
+      facts: (record.nodeStops ?? []).flatMap((stop) =>
+        this.unreadRequiredFacts(record, stop).map(
+          (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
+        ),
+      ),
+    })
     // A run that did not pass, or did not get past every declared stop, ends partial for its own cause.
     if (!passedAll)
-      return { complete: false, reason: this.partialHistoryReason(record) }
-    // A run that went on without a stop holds no pause there, however the test ended.
-    if (notReached.length > 0)
       return {
         complete: false,
-        reason: this.sanitizedCause(
-          `The test passed, but the run has no pause at ${notReached.map(({ stop }) => stop).join(', ')}. ${notReached.map(({ reason }) => reason).join(' ')}`,
+        reason: reasonAfterGaps(
+          gaps && this.sanitizedCause(gaps),
+          this.partialHistoryReason(record),
         ),
       }
-    const unread = (record.nodeStops ?? []).flatMap((stop) =>
-      this.unreadRequiredFacts(record, stop).map(
-        (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
-      ),
-    )
-    // A history whose stops lack a required fact lacks evidence the question asked for, however the test ended.
-    if (unread.length > 0)
+    if (gaps)
       return {
         complete: false,
         reason: this.sanitizedCause(
-          `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
+          [
+            `The test passed, but ${gaps}.`,
+            ...notReached.map(({ reason }) => reason),
+          ].join(' '),
         ),
       }
     // So does one whose stops a Bun or Node-native run attributed to no test.

@@ -34,6 +34,7 @@ import { listMissingNodeLearning } from './utils/listMissingNodeLearning'
 import { nodeTestHistoryHeaderVersionOf } from './utils/nodeTestHistoryHeaderVersion'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { NODE_TEST_SCAN_RULES } from './utils/recordingJournalScan'
+import { withUnsealedGaps } from './utils/withUnsealedGaps'
 
 /**
  * Starts a test history's summary from its header, with nothing counted yet; the store fills in what the verified journal says, and an unavailable history keeps these values.
@@ -142,7 +143,8 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
     }),
     parseHeader: (value) => nodeTestHistoryHeaderSchema.parse(value),
     parseSeal: (value) => nodeTestHistorySealSchema.parse(value),
-    parseIndex: (value) => nodeTestHistoryIndexSchema.parse(value),
+    parseIndex: (value) =>
+      withUnsealedGaps(nodeTestHistoryIndexSchema.parse(value)),
     scanRules: NODE_TEST_SCAN_RULES,
     // A Bun run's journaled withdrawal reaches the citations of a history without a seal by the summary's own rule.
     unsealedStopWithdrawal: journaledStopWithdrawal,
