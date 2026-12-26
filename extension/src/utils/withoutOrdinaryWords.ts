@@ -65,7 +65,7 @@ function sentenceIn(
  * Blanks the words of a source that only say something: those of a comment, of a message in quotes and of a document, and the public addresses of an app. What is left of a hidden line can be a secret.
  *
  * Why: the words written about a figure's source must repeat nothing hidden, and a line that names a token is hidden with its error message and its comment, whose words every explanation needs.
- * What it takes for a sentence is several plain words in a row of such a part; a word with a digit or another sign, and a word given as a value (`password: …`), stays. So a password of plain letters written into a sentence is not told from its other words.
+ * Such a part is a sentence when it holds several plain words; a word with a digit or another sign, and a word given as a value (`password: …`), stays. So a password of plain letters written into a sentence is not told from its other words.
  * Called by {@link createHiddenTextCheck} once for a source that hides something.
  *
  * @param text - The source's lines joined by line feeds.

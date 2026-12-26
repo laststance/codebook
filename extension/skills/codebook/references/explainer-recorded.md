@@ -19,6 +19,10 @@ A figure in a saved explanation answers one question with recorded values: how v
 
 These are all patterns this version draws in a saved replay. Studies of the profile `repository-browser` have none of them yet.
 
+## Start from the draft
+
+The history's own page (`codebook://node-history/<studyId>`, where you read `citableEvents`) holds `figureDraft` when values changed from stop to stop: a `trace-table` without its words. When the answer is about how they change, add `title`, `point` and a `label` for each column, drop what the answer does not need, and send it. When it is about something else, leave it.
+
 ## Send a figure
 
 Add `"explainers": [ … ]`, a list of records, to the call of `codebook_explain_node_history`, beside `content`. The explanation and its figures are saved together or not at all.

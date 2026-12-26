@@ -73,6 +73,7 @@ import {
   pageRequestsHelp,
 } from './pageRequestsHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
+import { citationsOfHistory } from './replayFigures/citationsOfHistory'
 import { withFigureRecords } from './replayFigures/withFigureRecords'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import type { RepositorySource } from './repositorySchemas'
@@ -92,7 +93,6 @@ import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
 import { hasUnmaskedLearnerSecret } from './utils/hasNewlyKnownSecretInObservation'
 import { SHELL_SOURCE_EXTENSIONS } from './utils/isShellSource'
-import { listCitableEvents } from './utils/listCitableEvents'
 import { maskJournalDetail } from './utils/maskJournalDetail'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -499,7 +499,7 @@ export async function readResource(
       seal: history.seal,
       entryCount: history.entries.length,
       ...learning,
-      ...listCitableEvents(
+      ...citationsOfHistory(
         history.entries,
         store.citableEventsOf(history),
         `${baseUri}/events`,
