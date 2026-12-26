@@ -1,6 +1,7 @@
 import { tellCarry } from './carry'
 import type { MaskText } from './figureViews'
 import type { SavedFigure } from './resolveExplainer'
+import { tellStateMachineReplay } from './stateMachineReplay'
 import { tellTraceTable } from './traceTable'
 
 /** Tells a figure in plain lines, by its kind. Called by {@link drawnFigureOf}. @example linesOf(figure, maskText) // => ['stop 18 (called): text x = 820'] */
@@ -12,6 +13,8 @@ function linesOf(figure: SavedFigure, maskText: MaskText): string[] {
       return tellTraceTable(figure, maskText)
     case 'carry':
       return tellCarry(figure, maskText)
+    case 'state-machine-replay':
+      return tellStateMachineReplay(figure)
   }
 }
 /**
@@ -27,5 +30,6 @@ export const drawnFigureOf = (
   maskText: MaskText,
 ): { id: string; shows: string[] } => ({
   id: figure.id,
-  shows: linesOf(figure, maskText),
+  // A value that is never cut, such as a state, is masked in its finished line.
+  shows: linesOf(figure, maskText).map(maskText),
 })

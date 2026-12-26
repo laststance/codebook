@@ -131,7 +131,7 @@ test('figures are saved in a private file of their own that names study, revisio
   )
   assert.deepEqual(await figureFiles(), ['explainers.r1.json'])
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
-    version: 1,
+    version: 2,
     studyId,
     revision: 1,
     materialHash: sha256(materialBytes),
@@ -368,7 +368,7 @@ test('figures of a newer version are kept through a save of this one and say tha
     file,
     JSON.stringify({
       ...JSON.parse(await readFile(file, 'utf8')),
-      version: 2,
+      version: 3,
       palette: 'warm',
       records: [newer, THEMES],
     }),
@@ -386,7 +386,7 @@ test('figures of a newer version are kept through a save of this one and say tha
     ),
     ['Flame Graph: this figure needs a newer Codebook.', 'themes'],
   )
-  assert.deepEqual(saved, { version: 2, records: [newer, THEMES] })
+  assert.deepEqual(saved, { version: 3, records: [newer, THEMES] })
 })
 
 // Value: protects=the figures a newer Codebook saved within its own, larger limits; fails_when=this version's limits make its file unreadable here, so its figures vanish from the replay and from the next save; why_new=0.2.196 review; seam=the newer file is written by hand
@@ -405,7 +405,7 @@ test('a newer version’s file with more figures and more text than this version
     file,
     JSON.stringify({
       ...JSON.parse(await readFile(file, 'utf8')),
-      version: 2,
+      version: 3,
       records,
     }),
   )
@@ -415,7 +415,7 @@ test('a newer version’s file with more figures and more text than this version
   const saved = await store.readSavedExplainers(studyId, 2)
 
   // Assert
-  assert.deepEqual(saved, { version: 2, records })
+  assert.deepEqual(saved, { version: 3, records })
 })
 
 for (const { state, spoil } of [

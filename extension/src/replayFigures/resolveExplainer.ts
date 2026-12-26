@@ -2,14 +2,20 @@ import { resolveCarry, type CarryFigure } from './carry'
 import type { ExplainerRecord } from './explainerRecords'
 import type { Report, StopsBySequence } from './figureParts'
 import type { RecordedStop } from './recordedStops'
+import {
+  resolveStateMachineReplay,
+  type StateMachineReplayFigure,
+} from './stateMachineReplay'
 import { resolveTraceTable, type TraceTableFigure } from './traceTable'
 
 /** A figure of a saved replay with the values Codebook read for it from the history; the words are the author's, the values, their order and their moments never are. */
-export type DrawnFigure = CarryFigure | TraceTableFigure
+export type DrawnFigure =
+  CarryFigure | StateMachineReplayFigure | TraceTableFigure
 /** What one part of a figure is called in its sentences. */
 export const PART_NAMES = {
   'trace-table': 'row',
   carry: 'step',
+  'state-machine-replay': 'event',
 } as const satisfies Record<DrawnFigure['kind'], string>
 /** A figure of a saved replay, or what stands in its place. */
 export type SavedFigure =
@@ -33,6 +39,8 @@ function figureOf(
       return resolveTraceTable(record, stops, report)
     case 'carry':
       return resolveCarry(record, stops, report)
+    case 'state-machine-replay':
+      return resolveStateMachineReplay(record, stops, report)
   }
 }
 /**
@@ -71,6 +79,8 @@ export function momentsOf(figure: SavedFigure): number[] {
       return figure.rows.map(({ moment }) => moment)
     case 'carry':
       return figure.steps.map(({ moment }) => moment)
+    case 'state-machine-replay':
+      return figure.events.map(({ moment }) => moment)
   }
 }
 /** Counts the values and gaps of a figure, for the bound of a replay. @example cellCountOf(figure) // => 6 */

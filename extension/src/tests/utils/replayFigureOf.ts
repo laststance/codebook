@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 
 import { StudyError } from '../../errors'
+import {
+  projectReplayFigures,
+  type ReplayFigureState,
+  type ReplayFigureView,
+} from '../../replayFigures/projectReplayFigures'
 import { recordedStopsOf } from '../../replayFigures/recordedStops'
 import type { SavedFigure } from '../../replayFigures/resolveExplainer'
 import {
@@ -42,4 +47,28 @@ export function refusalOf(
     assert.ok(error instanceof StudyError)
     return error.message
   }
+}
+
+/**
+ * Shows a record as the page gets it, with the playhead at an event of a replay whose events are 1 to 12; used by the tests of what a figure draws.
+ * @param selected - The selected event: at one of the stops the debugger shows its values, at another event nothing is recorded.
+ * @example shownAt(record, stops, 3).state.now // => 'At step 1 of 2'
+ */
+export function shownAt(
+  record: SavedRecord,
+  stops: readonly RecordedStopEntry[],
+  selected: number,
+): { figure: ReplayFigureView; state: ReplayFigureState } {
+  const { replayFigures } = projectReplayFigures([figureFrom(record, stops)], {
+    events: Array.from({ length: 12 }, (_, index) => ({ sequence: index + 1 })),
+    selected,
+    shownStop: stops.some(({ sequence }) => sequence === selected)
+      ? selected
+      : undefined,
+    isPending: false,
+  })
+  const [figure] = replayFigures?.figures ?? [],
+    [state] = replayFigures?.states ?? []
+  assert.ok(figure && state)
+  return { figure, state }
 }

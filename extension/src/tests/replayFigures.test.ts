@@ -214,7 +214,7 @@ test('one refusal names every wrong place of every record and what each stop hol
       '- “retries” title: is empty.',
       '- “retries” point: is missing.',
       '- “retries” steps: has 0 items; at least 2 are needed.',
-      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry.',
+      '- explainers[2] kind: “quiz” is no figure of a saved replay; it draws trace-table, carry, state-machine-replay.',
       '- explainers[1].id: “retries” is the id of two figures.',
     ].join('\n'),
   )
@@ -874,10 +874,10 @@ test('a record only a newer Codebook draws says so in its place, and a known one
   const kind = drawnFrom(
     { id: 'hot', kind: 'flame-graph', title: 'Hot code', point: 7 },
     POLL_STOPS,
-    2,
+    3,
   )
-  const field = drawnFrom({ ...RETRIES, unit: 'ms' }, POLL_STOPS, 2)
-  const known = drawnFrom(RETRIES, POLL_STOPS, 2)
+  const field = drawnFrom({ ...RETRIES, unit: 'ms' }, POLL_STOPS, 3)
+  const known = drawnFrom(RETRIES, POLL_STOPS, 3)
 
   // Assert
   assert.deepEqual(kind, {
@@ -938,7 +938,7 @@ test('a saved record that no longer fits its recording shows a notice and no val
 test('a newer Codebook’s record may come back unchanged and keeps its version, and nothing else unknown passes', () => {
   // Arrange
   const newer = { id: 'hot', kind: 'flame-graph', title: 'Hot code' }
-  const kept: SavedExplainers = { version: 2, records: [newer, RETRIES] }
+  const kept: SavedExplainers = { version: 3, records: [newer, RETRIES] }
 
   // Act
   const saved = checkedExplainers(
@@ -954,9 +954,9 @@ test('a newer Codebook’s record may come back unchanged and keeps its version,
   const withoutIt = checkedExplainers([RETRIES], stopsOf(POLL_STOPS), kept)
 
   // Assert
-  assert.deepEqual(saved, { version: 2, records: [newer, RETRIES] })
+  assert.deepEqual(saved, { version: 3, records: [newer, RETRIES] })
   assert.match(changed, /“hot” kind: “flame-graph” is no figure of a saved/)
-  assert.equal(withoutIt.version, 1)
+  assert.equal(withoutIt.version, 2)
 })
 
 // Value: protects=the editor's window from a replay with thousands of drawn values; fails_when=the bounds of one record are the only ones; why_new=Cycle 0199, conditions of the outside review; seam=none

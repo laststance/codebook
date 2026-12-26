@@ -1,3 +1,4 @@
+import { REDACTION_MASK } from '../constants'
 import { formatEventSeconds } from '../utils/formatEventSeconds'
 
 import {
@@ -44,6 +45,8 @@ const NAMED_STOPS = 40
 type ReadCell =
   | (Extract<FigureCell, { text: string }> & { readings: FactReadings })
   | Extract<FigureCell, { isGap: true }>
+/** A value that stands for itself, as {@link shortValueOf} gives it. */
+export type ShortValue = { text: string; readings: FactReadings }
 /** Collects what is wrong with a record. */
 export type Report = {
   /** Notes a problem at a place. @example report.add('rows[0].stop', 'is no stop.') */
@@ -120,7 +123,7 @@ export function checkOrder(
   })
 }
 
-/** Refuses a stop that stands twice in a list where each stop has one place. Called by {@link resolveTraceTable}. @example checkOneEach([{ stop: 2 }, { stop: 2 }], 'rows', report) // notes “rows[1].stop: stop 2 has rows[0] already; a stop has one row.” */
+/** Refuses a stop that stands twice in a list where each stop has one place. Called for the rows of a Trace Table and the events of a State Machine Replay. @example checkOneEach([{ stop: 2 }, { stop: 2 }], 'rows', report) // notes “rows[1].stop: stop 2 has rows[0] already; a stop has one row.” */
 export function checkOneEach(
   parts: readonly { stop: number }[],
   list: string,
@@ -194,4 +197,50 @@ export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
   if ('isGap' in cell) return { isGap: true }
   const { readings: _readings, ...shown } = cell
   return isChanged ? { ...shown, isChanged } : shown
+}
+
+/** The longest value that reads at one look, as a state does. */
+const SHORT_VALUE_CHARS = 40
+/** A text in quotation marks, which is a whole value whatever stands in it. */
+const QUOTED = /^(["'`]).*\1$/s
+/** How a debugger or an inspection writes an object, a list, a function or an address: `{a: 1}`, `Cart {…}`, `Map(2) {…}`, `(2) [1, 2]`, `(3)`, `([0]="a")`, `Array(3)`, `2 values`, `size=2`, `ƒ open()`, `0x00006000`. Two of them can read alike and differ. */
+const PREVIEW =
+  /^\{|^[\w.$:<>]+(?:\(\d+\))? ?\{|^(?:\(\d+\) ?)?\[|^\((?:\d+\)$|\[)|^\w*(?:Array|List|Map|Set)\(\d+\)|^\d+ (?:values?|elements?|key\/value pairs?)$|^size=\d+|^(?:ƒ|function|class)\b|^0x[\da-f]+/i
+/** What a debugger writes for no value at all, with a type of the same name. */
+const NO_VALUE = /^(?:undefined|null|nil|None)$/
+/** Says why a value cannot stand for itself, or nothing; a text that is only the name of its type stands for an object whose content the recording keeps back. Called by {@link shortValueOf}. @example problemOfShort('{a: 1}', undefined) // => 'is an object, a list or a function' */
+function problemOfShort(
+  text: string,
+  type: string | undefined,
+): string | undefined {
+  if (text.includes(REDACTION_MASK)) return 'is hidden'
+  const isTypeName = text === type && !NO_VALUE.test(text)
+  if (isTypeName || (!QUOTED.test(text) && PREVIEW.test(text)))
+    return 'is an object, a list or a function'
+  return text.length > SHORT_VALUE_CHARS
+    ? `has ${text.length} characters, more than the ${SHORT_VALUE_CHARS} that read at one look,`
+    : undefined
+}
+/**
+ * Gives a value that stands for itself: a number, a name or a short text. A hidden value, a long one and the preview of an object can hide a difference, so no two of them may be called the same, or different.
+ * Called for each state of a State Machine Replay.
+ * @param cell - The value as {@link cellOf} read it.
+ * @param cited - The path, the stop and the place of both in the record, for the refusal.
+ * @returns The value; undefined for a gap, and after noting why it cannot stand for itself.
+ * @example shortValueOf(cell, { fact: 'status', stop: 4, place: 'events[1]' }, report)?.text // => '"open"'
+ */
+export function shortValueOf(
+  cell: ReadCell,
+  { fact, stop, place }: { fact: string; stop: number; place: string },
+  report: Report,
+): ShortValue | undefined {
+  if ('isGap' in cell) return undefined
+  const { text, type, readings } = cell
+  const problem = problemOfShort(text, type)
+  if (problem === undefined) return { text, readings }
+  report.add(
+    place,
+    `“${excerptOf(fact)}” ${problem} at stop ${stop}. Name a field inside it or another value, or leave this stop out.`,
+  )
+  return undefined
 }
