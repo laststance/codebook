@@ -249,14 +249,15 @@ export function describeOperationControl(
         'control-readonly',
       ],
     ].find(([isBlocking]) => isBlocking)?.[1]
+  const attribute = (name: string): string => this.getAttribute(name) ?? ''
   return {
     ready: blocker === undefined,
     reason: blocker,
     tagName: this.tagName.toLowerCase(),
     type: this instanceof HTMLInputElement ? this.type : '',
-    name: this.getAttribute('name') ?? '',
+    name: attribute('name'),
     id: this.id,
-    autocomplete: this.getAttribute('autocomplete') ?? '',
+    autocomplete: attribute('autocomplete'),
     multiple: this instanceof HTMLSelectElement && this.multiple,
     isContentEditable: this instanceof HTMLElement && this.isContentEditable,
     isFocused: focused === this,
