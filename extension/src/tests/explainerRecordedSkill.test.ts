@@ -3,7 +3,10 @@ import { test } from 'node:test'
 
 import { z } from 'zod'
 
-import { readExplainerRecord } from '../replayFigures/explainerRecords'
+import {
+  readExplainerRecord,
+  REPLAY_FIGURE_LIMITS,
+} from '../replayFigures/explainerRecords'
 import { explainNodeHistorySchema } from '../schemas'
 
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
@@ -38,6 +41,21 @@ test('every kind this version draws in a replay stands in the reference with an 
       'kind: “none” is no figure of a saved replay; it draws trace-table, carry.',
     ],
   })
+})
+
+// Value: protects=a chat that plans the figures of a long run; fails_when=the reference leaves out how many figures and values a replay takes, or names others than a save checks, so the chat learns them from a refusal; why_new=0.2.196 review; seam=none
+test('the reference names how many figures and values a replay takes', async () => {
+  // Act
+  const text = await readBundledSkillFile('references/explainer-recorded.md')
+
+  // Assert
+  assert.ok(
+    text.includes(
+      'A replay takes at most 24 figures, with at most 600 values and gaps together.',
+    ),
+  )
+  assert.equal(REPLAY_FIGURE_LIMITS.records, 24)
+  assert.equal(REPLAY_FIGURE_LIMITS.cells, 600)
 })
 
 // Value: protects=every chat's tool list from the formats of figures, which stand in the reference; fails_when=the save tool's schema grows a field of a kind; why_new=Cycle 0199, "The tool's schema stays small"; seam=none

@@ -23,7 +23,7 @@ These are all patterns this version draws in a saved replay. Studies of the prof
 
 Add `"explainers": [ … ]`, a list of records, to the call of `codebook_explain_node_history`, beside `content`. The explanation and its figures are saved together or not at all.
 
-- Leave `explainers` out to keep the figures the replay has; send `[]` to take them away. A list replaces all of them, so send every figure you want to keep. The history's `learning-material` resource gives the saved records. When it says `explainersUnreadable`, a save without `explainers` is refused.
+- Leave `explainers` out to keep the figures the replay has; send `[]` to take them away. A list replaces all of them, so send every figure you want to keep. A replay takes at most 24 figures, with at most 600 values and gaps together. The history's `learning-material` resource gives the saved records. When it says `explainersUnreadable`, a save without `explainers` is refused.
 - A refusal names every place to correct and what the stop does hold. Correct all of them, then send the whole call again.
 - The answer lists under `explainers` what each figure now shows. Read it: does each row prove what `point`, `label` and `note` say? If not, save again with better words.
 
