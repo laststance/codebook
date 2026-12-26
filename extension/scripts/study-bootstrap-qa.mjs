@@ -12859,8 +12859,9 @@ async function check(page, options, collected) {
           actual: hostileRegionTwo,
           passed:
             hostileRegionTwo.elements === 0 &&
-            // The label fits one line of the pane; three participants and three steps make its six text elements, none of them the injected one.
-            hostileRegionTwo.drawnLabel === `2. ${hostileLabel}` &&
+            // Where the label wraps depends on the machine's fonts, and a line of the drawing keeps no blank at its end. Three participants and three steps make its six text elements, none of them the injected one.
+            hostileRegionTwo.drawnLabel.replaceAll(/\s/g, '') ===
+              `2. ${hostileLabel}`.replaceAll(/\s/g, '') &&
             hostileRegionTwo.svgTexts === 6 &&
             hostileRegionTwo.heading === `Step 2 · ${hostileLabel}` &&
             hostileRegionTwo.eventListHoldsText,
