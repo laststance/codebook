@@ -17,6 +17,7 @@ A figure in a saved explanation answers one question with recorded values: how v
 | What happens to one value on its way through the code? | `carry` |
 | Which states does a thing go through, and what moves it on? | `state-machine-replay` |
 | What do most people expect here, and what did the run do instead? | `place-your-bets` |
+| The same code ran under two conditions: where do the ways part? | `scenario-switch` |
 | Who asks whom, in which order? | none: the saved `participants` and `steps` draw it already |
 
 These are all patterns this version draws in a saved replay.
@@ -118,4 +119,25 @@ One question the reader answers before the recorded value shows. Use it where ma
   "point": "Two repeats are allowed, and the first try comes on top of them.",
   "question": "How many tries had the upload made when it gave up?",
   "stop": 9, "fact": "tries", "guesses": ["1", "2"] }
+```
+
+## scenario-switch
+
+The same lines of code under two to four conditions, such as the good way and a failure. The reader switches the condition; the lines stay, and Codebook shows which of them the scenario stopped at and with which values. Every scenario must have run in this recording, one after the other.
+
+- `scenarios`: 2 to 4 in the order of the recording, each `label` (the condition, at most 40 characters) and `given`: the `stop` and `fact` of the recorded value that is this condition. The stop is one of the scenario's own. Scenarios with the same `fact` must hold different values of one variable, best read at one line of one function: a page that was loaded again, or a worker, has variables of its own.
+- `lines`: 2 to 12, each `label` (what happens there, at most 40 characters) and `stops`: one entry for each scenario, in their order. All stops of a line stand at one line of one file. Optional `fact` is the value to compare there, and `gaps` lists the stops that do not hold it.
+- **`null`** says that the scenario has no stop at this line. When the recording does have one, the refusal names it. The figure reads “No stop was recorded here”: say why in `point`, not that the line can never run.
+- At least one line is passed by every scenario, and at least one line or value differs.
+
+```json
+{ "id": "sign-in", "kind": "scenario-switch", "title": "Signing in",
+  "point": "Without a user the function returns before it creates a session.",
+  "scenarios": [
+    { "label": "user exists", "given": { "stop": 3, "fact": "user" } },
+    { "label": "nobody has this name", "given": { "stop": 8, "fact": "user" } }],
+  "lines": [
+    { "label": "asks for the user", "stops": [2, 7], "fact": "name" },
+    { "label": "looks at the answer", "stops": [3, 8], "fact": "user" },
+    { "label": "creates a session", "stops": [5, null] }] }
 ```

@@ -5,9 +5,11 @@ import { viewOfPlaceYourBets, type PlaceYourBetsView } from './placeYourBets'
 import {
   momentsOf,
   PART_NAMES,
+  partNameOf,
   type DrawnFigure,
   type SavedFigure,
 } from './resolveExplainer'
+import { viewOfScenarioSwitch, type ScenarioSwitchView } from './scenarioSwitch'
 import {
   viewOfStateMachineReplay,
   type StateMachineReplayView,
@@ -16,7 +18,11 @@ import { viewOfTraceTable, type TraceTableView } from './traceTable'
 
 /** A drawn figure of any kind as the page draws it. */
 type DrawnView =
-  CarryView | PlaceYourBetsView | StateMachineReplayView | TraceTableView
+  | CarryView
+  | PlaceYourBetsView
+  | ScenarioSwitchView
+  | StateMachineReplayView
+  | TraceTableView
 /** A figure as the page draws it once; what follows the playhead is its {@link ReplayFigureState}. */
 export type ReplayFigureView =
   | (DrawnView & {
@@ -68,6 +74,8 @@ function drawnViewOf(
       return viewOfStateMachineReplay(figure, positions)
     case 'place-your-bets':
       return viewOfPlaceYourBets(figure, positions)
+    case 'scenario-switch':
+      return viewOfScenarioSwitch(figure, positions)
   }
 }
 /** Gives a figure, or what stands in its place, its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).title // => 'How long each try waits' */
@@ -87,26 +95,26 @@ function figureViewOf(
   }
 }
 
-/** Says in words where the playhead stands in a figure. Called by {@link stateOf}. @example nowOf({ part: 'row', count: 5, current: [], reached: 2 }, timeline) // => 'Not recorded at this moment · after row 2' */
+/** Says in words where the playhead stands in a figure. Called by {@link stateOf}. @example nowOf(figure, { count: 5, current: [], reached: 2 }, timeline) // => 'Not recorded at this moment · after row 2' */
 function nowOf(
+  figure: DrawnFigure,
   {
-    part,
     count,
     current,
     reached,
-  }: Pick<ReplayFigureState, 'current' | 'reached'> & {
-    part: string
-    count: number
-  },
+  }: Pick<ReplayFigureState, 'current' | 'reached'> & { count: number },
   { isPending, selected, shownStop }: FigureTimeline,
 ): string {
   if (selected === undefined) return ''
   if (isPending) return 'Loading…'
+  const part = PART_NAMES[figure.kind]
+  if (current.length > 0 && figure.kind === 'scenario-switch')
+    return `At ${current.map((index) => partNameOf(figure, index)).join(' and ')}`
   if (current.length > 0)
     return `At ${part}${current.length > 1 ? 's' : ''} ${current.map((index) => index + 1).join(' and ')} of ${count}`
   const what =
     shownStop === undefined ? NOT_RECORDED : `This stop has no ${part} here`
-  return `${what} · ${reached === 0 ? `before ${part} 1` : `after ${part} ${reached}`}`
+  return `${what} · ${reached === 0 ? `before ${partNameOf(figure, 0)}` : `after ${partNameOf(figure, reached - 1)}`}`
 }
 /** Reads where the shared playhead stands in a figure. Called by {@link projectReplayFigures} at every Study message. @example stateOf(figure, timeline, positions).current // => [1] */
 function stateOf(
@@ -140,15 +148,10 @@ function stateOf(
   return {
     current,
     reached,
-    now: nowOf(
-      {
-        part: figure.kind === 'notice' ? '' : PART_NAMES[figure.kind],
-        count: moments.length,
-        current,
-        reached,
-      },
-      timeline,
-    ),
+    now:
+      figure.kind === 'notice'
+        ? ''
+        : nowOf(figure, { count: moments.length, current, reached }, timeline),
     ...(previous === undefined ? {} : { previous }),
     ...(next === undefined ? {} : { next }),
     ...(selected === undefined ? {} : { selected }),

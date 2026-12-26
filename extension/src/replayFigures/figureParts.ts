@@ -42,7 +42,7 @@ export type FigureMoment = {
 const NAMED_STOPS = 40
 
 /** A cell as it is read, with what a comparison with the cell above needs. */
-type ReadCell =
+export type ReadCell =
   | (Extract<FigureCell, { text: string }> & { readings: FactReadings })
   | Extract<FigureCell, { isGap: true }>
 /** A value that stands for itself, as {@link shortValueOf} gives it. */
