@@ -45,6 +45,12 @@ export function createReactWrapperTest(
 ): (callee: number) => boolean {
   const { text, tokens } = source
   const textOf = (index: number): string => tokenTextOf(text, tokens, index)
+  /** The token before another one; a comment between them says nothing about either. */
+  const before = (index: number): number => {
+    let previous = index - 1
+    while (tokens.kinds[previous] === 'comment') previous -= 1
+    return previous
+  }
   let imports: readonly TextRange[] | undefined
   const importedAs = new Map<string, string>()
   const areUses = new Map<string, boolean>()
@@ -67,7 +73,7 @@ export function createReactWrapperTest(
         start <= tokens.starts[index]! && tokens.starts[index]! < end,
     ) ||
     (follower.test(textOf(index + 1)) &&
-      !DECLARING_WORDS.has(textOf(index - 1)))
+      !DECLARING_WORDS.has(textOf(before(index))))
   /** Whether a name stands only where it is used. */
   const isOnlyUsed = (name: string, follower: RegExp): boolean => {
     const known = areUses.get(name)
@@ -82,11 +88,13 @@ export function createReactWrapperTest(
   return (callee) => {
     const name = textOf(callee)
     if (!WRAPPER_NAME.test(name)) return false
-    const isMember = textOf(callee - 1) === '.'
-    const holder = textOf(callee - 2)
+    const dot = before(callee)
+    const isMember = textOf(dot) === '.'
+    const holderAt = before(dot)
+    const holder = textOf(holderAt)
     const isImported = isMember
       ? /^(?:default|\*)$/.test(importOf(holder) ?? '') &&
-        textOf(callee - 3) !== '.' &&
+        textOf(before(holderAt)) !== '.' &&
         isOnlyUsed(holder, /^\.$/)
       : importOf(name) === name
     return isImported && isOnlyUsed(name, /^[(<]$/)

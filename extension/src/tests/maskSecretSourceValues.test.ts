@@ -307,6 +307,21 @@ test('what any other call around a function answers stays hidden, also when it i
       'const ApiToken = React.memo(() => {',
       ...secret,
     ],
+    // A comment between two words changes nothing: a local declaration, and the call of another object.
+    [
+      react,
+      'function run() {',
+      '  function /* local */ memo(make) { return make() }',
+      'const ApiToken = memo(() => {',
+      ...secret,
+      '}',
+    ],
+    [
+      react,
+      'const Row = memo(() => null)',
+      'const ApiToken = tools. /* own */ memo(() => {',
+      ...secret,
+    ],
     // Other calls, and a value beside the function.
     [
       "import { useMemo } from 'react'",

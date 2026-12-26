@@ -147,14 +147,21 @@ export function createHiddenTextCheck(
   }
   const startEntries = [...starts]
   const wholeEntries = [...wholeValues]
-  /** Finds a value the text repeats by the place it begins at. */
-  const repeatedStartIn = (written: string): ValueStart | undefined =>
+  /** Finds the lines of the values the text repeats by the place they begin at. */
+  const linesOfStartsIn = (written: string): number[] =>
     startEntries
       .filter(([shortest]) => written.includes(shortest))
       .flatMap(([, places]) => places)
-      .find((place) => isRepeatedFrom(written, place))
-  /** Finds a whole value the text repeats, with its line. */
-  const repeatedWholeIn = (written: string): number | undefined =>
-    wholeEntries.find(([value]) => isRepeated(written, value))?.[1]
-  return (written) => repeatedStartIn(written)?.line ?? repeatedWholeIn(written)
+      .filter((place) => isRepeatedFrom(written, place))
+      .map(({ line }) => line)
+  /** Finds the lines of the whole values the text repeats. */
+  const linesOfWholesIn = (written: string): number[] =>
+    wholeEntries
+      .filter(([value]) => isRepeated(written, value))
+      .map(([, line]) => line)
+  // The first line of them all is the one the refusal names.
+  return (written) =>
+    [...linesOfStartsIn(written), ...linesOfWholesIn(written)].toSorted(
+      (one, other) => one - other,
+    )[0]
 }

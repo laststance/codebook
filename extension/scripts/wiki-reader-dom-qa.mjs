@@ -3074,6 +3074,7 @@ async function check(page, options, collected) {
       {
         ...figureChecks(byEnter),
         doesSpaceDoTheSame:
+          Object.values(figureChecks(bySpace)).every(Boolean) &&
           JSON.stringify(bySpace.rows) === JSON.stringify(byEnter.rows) &&
           JSON.stringify(bySpace.steps) === JSON.stringify(byEnter.steps) &&
           JSON.stringify(bySpace.files) === JSON.stringify(byEnter.files) &&

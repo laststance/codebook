@@ -13250,7 +13250,7 @@ async function check(page, options, collected) {
               (layout) =>
                 layout.pageOverflowPx <= 0 &&
                 layout.isTableCut === layout.isTabStop &&
-                layout.firstColumnShift <= 1 &&
+                Math.abs(layout.firstColumnShift) <= 1 &&
                 layout.lowestPressPx >= 24,
             ) && layouts[0].isTableCut,
         })

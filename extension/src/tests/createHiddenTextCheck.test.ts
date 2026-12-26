@@ -238,3 +238,22 @@ test('a harmless word excuses itself and not the value it is a part of', () => {
     written.map(() => [1, undefined]),
   )
 })
+
+// Value: protects=the chat that corrects a refused figure at the line the message names; fails_when=a sentence that repeats two hidden values is answered with the later line, because the first one is found only as a whole; why_new=hosted review of 0.2.196 (createHiddenTextCheck.ts:159); seam=none (the real search)
+test('of two repeated hidden values the first line is named, whichever way each is found', () => {
+  // Arrange
+  const source = readFigureSource(
+    ["const token = '(ab-1)'", "const password = 'low-entropy-sample'"],
+    'src/a.ts',
+  )
+
+  // Act
+  const lines = [
+    'Both (ab-1) and low-entropy-sample.',
+    'Only (ab-1).',
+    'Only low-entropy-sample.',
+  ].map((words) => source.hiddenLineOf(words))
+
+  // Assert
+  assert.deepEqual(lines, [1, 1, 2])
+})

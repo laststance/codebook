@@ -2226,7 +2226,7 @@ async function readVerifiedSkillReferences(
  * Names the files of an installation that the skill's entry sends its chat to, for setup's checks ({@link assertFilesTheEntryNames}) and for the publisher path the skill copy and the receipt name ({@link packageSkill}).
  * @param extensionPath - Installed VSIX root.
  * @returns The absolute paths of the Wiki publisher and of each reference file ({@link SKILL_REFERENCE_RELATIVE_PATHS}), in list order.
- * @example installationFilesOf('/ext') // => { publisherPath: '/ext/skills/codebook/publish-wiki.mjs', referencePaths: ['/ext/skills/codebook/references/browser-and-server-runs.md', '/ext/skills/codebook/references/test-extension-script-runs.md', '/ext/skills/codebook/references/deepwiki.md', '/ext/skills/codebook/references/explainer-patterns.md'] }
+ * @example installationFilesOf('/ext') // => { publisherPath: '/ext/skills/codebook/publish-wiki.mjs', referencePaths: ['/ext/skills/codebook/references/browser-and-server-runs.md', '/ext/skills/codebook/references/test-extension-script-runs.md', '/ext/skills/codebook/references/deepwiki.md', '/ext/skills/codebook/references/explainer-patterns.md', '/ext/skills/codebook/references/explainer-recorded.md'] }
  */
 function installationFilesOf(extensionPath: string): {
   publisherPath: string

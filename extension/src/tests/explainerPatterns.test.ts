@@ -1222,14 +1222,31 @@ test('a figure is known to the page guide exactly when the publisher draws it', 
   ]
 
   // Act
-  const isDrawn: boolean[] = []
+  const shown: string[] = []
   for (const record of [...records, ...newer]) {
     const outcome = await outcomeOf([record], { version: 2 })
-    isDrawn.push(!outcome.includes('this figure needs a newer Codebook'))
+    // A refusal is a sentence and no figure at all.
+    if (!outcome.startsWith('<')) shown.push(`refused: ${outcome}`)
+    else
+      shown.push(
+        outcome.includes('this figure needs a newer Codebook')
+          ? 'notice'
+          : 'figure',
+      )
   }
 
   // Assert
-  assert.deepEqual(isDrawn, [
+  assert.deepEqual(shown, [
+    'figure',
+    'figure',
+    'figure',
+    'notice',
+    'notice',
+    'notice',
+    'notice',
+    'notice',
+  ])
+  assert.deepEqual([...records, ...newer].map(isKnownFigure), [
     true,
     true,
     true,
@@ -1239,7 +1256,6 @@ test('a figure is known to the page guide exactly when the publisher draws it', 
     false,
     false,
   ])
-  assert.deepEqual([...records, ...newer].map(isKnownFigure), isDrawn)
 })
 
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
