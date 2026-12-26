@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { nodeServerConfigSchema } from '../nodeServerConfigSchemas'
@@ -462,4 +464,40 @@ test('a history of one plain request refuses the fields that name a request', as
     refusal,
     'Node server history names a request without a format 8 header.',
   )
+})
+
+// protects=a learner who opens a replay that a later Codebook saved, in a second editor with this one; fails_when=the learner gets schema issues instead of what to do, or the files change; no_claim=versions before this one, which do not list such a replay
+test('a server replay of a newer Codebook is refused with one sentence, and its files stay as they are', async (t) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(t)
+  const header = nodeServerHistoryHeader(SERVER_WORKSPACE_KEY)
+  const writer = await repository.serverHistories.start(header)
+  await writer.appendRequest({
+    elapsedMs: 10,
+    attempt: 1,
+    method: 'POST',
+    path: '/api/items',
+    bodyBytes: 14,
+  })
+  await writer.appendRequestSent({ elapsedMs: 11, attempt: 1 })
+  await writer.seal({ elapsedMs: 100, reason: 'stopped' })
+  const file = join(
+    learningDirectory,
+    'node-servers.v1',
+    header.studyId,
+    'header.json',
+  )
+  const newer = JSON.stringify({
+    ...JSON.parse(await readFile(file, 'utf8')),
+    formatVersion: 10,
+  })
+  await writeFile(file, newer)
+  const reopened = await openServerRepository(t, { learningDirectory })
+  // Act
+  const read = reopened.repository.serverHistories.read(header.studyId)
+  // Assert
+  await assert.rejects(read, {
+    message: 'Recorded by a newer Codebook; update Codebook to open it.',
+  })
+  assert.equal(await readFile(file, 'utf8'), newer)
 })
