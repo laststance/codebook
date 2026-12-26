@@ -13660,6 +13660,121 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who guesses first: neither the recorded value nor its reason is shown before they chose, both come at once after it, and the guess stays in the page alone; fails_when=the answer stands in the page before the guess, the guess is sent to the host or lost when the replay moves on, the reader loses the keyboard's place, or the recorded moment cannot be reached; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=what a screen reader says
+    await regionTwoCase(
+      'a Place Your Bets figure asks before it shows the recorded value',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        const showAt = (sequence) =>
+          publish(
+            regionTwoAt(sequence, {
+              replayFigures: options.placeYourBets[sequence],
+            }),
+          )
+        const readFigure = () =>
+          page.evaluate(() => {
+            const figure = document.querySelector('.replay-figure')
+            return {
+              text: figure.innerText
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean),
+              marks: Array.from(
+                figure.querySelectorAll('.figure-choices button'),
+                (choice) => choice.dataset.mark ?? '',
+              ),
+              focused: document.activeElement?.firstChild?.textContent,
+              isLit: figure.querySelector('.figure-lit') !== null,
+            }
+          })
+        await showAt(1)
+        await clearSent()
+        const { focused: _, ...before } = await readFigure()
+        const choice = page.locator('.figure-choices button')
+        await choice.nth(2).press('Enter')
+        await showAt(2)
+        const wrong = await readFigure()
+        const sentByGuess = await page.evaluate(
+          () =>
+            window.sent.filter((message) => message.type !== 'rendered').length,
+        )
+        await clearSent()
+        await page
+          .getByRole('button', { name: /See it in the replay/ })
+          .press('Enter')
+        const byAnswer = await nodeRequests()
+        await showAt(4)
+        const isLitThere = (await readFigure()).isLit
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/place-your-bets-300.png`,
+        })
+        await page.getByRole('button', { name: 'Guess again' }).press('Enter')
+        const again = await readFigure()
+        await choice.nth(1).click()
+        const right = await page.locator('.replay-figure [role=status]')
+        const actual = {
+          before,
+          wrong,
+          sentByGuess,
+          byAnswer,
+          isLitThere,
+          again: { marks: again.marks, focused: again.focused },
+          right: await right.textContent(),
+          overflowPx: await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        }
+        cases.push({
+          name: 'a Place Your Bets figure shows neither its answer nor its reason before the guess, both after it, sends no guess, and leads to the recorded moment',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              before: {
+                text: [
+                  'How many rows come back',
+                  'How many rows does the query return?',
+                  '0',
+                  '6',
+                  '12',
+                  'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
+                ],
+                marks: ['', '', ''],
+                isLit: false,
+              },
+              wrong: {
+                text: [
+                  'How many rows come back',
+                  'How many rows does the query return?',
+                  '0',
+                  '6',
+                  'recorded',
+                  '12',
+                  'your guess',
+                  'Not this time. The recording holds 6. The query asks for six rows, not for all.',
+                  'See it in the replay',
+                  '0.40 s · socket.ts:40',
+                  '6',
+                  'rows.length',
+                  'Guess again',
+                  'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
+                ],
+                marks: ['', 'recorded', 'your guess'],
+                focused: '12',
+                isLit: false,
+              },
+              sentByGuess: 0,
+              byAnswer: [{ type: 'node-history-event', sequence: 4 }],
+              isLitThere: true,
+              again: { marks: ['', '', ''], focused: '0' },
+              right:
+                'Right. The recording holds 6. The query asks for six rows, not for all.',
+              overflowPx: 0,
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -13952,6 +14067,18 @@ const stateMachineViews = viewsAtEachEvent({
     { ...momentAt(5), label: 'timer ends', state: 0 },
   ],
 })
+/** A question about the row count that the fourth event recorded. */
+const placeYourBetsViews = viewsAtEachEvent({
+  kind: 'place-your-bets',
+  id: 'rows',
+  title: 'How many rows come back',
+  point: 'The query asks for six rows, not for all.',
+  question: 'How many rows does the query return?',
+  fact: 'rows.length',
+  choices: ['0', '6', '12'],
+  recorded: 1,
+  answer: momentAt(4),
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
 const browserFigureViews = Object.fromEntries(
   [2000, 4000].map((positionMs) => [
@@ -14024,6 +14151,7 @@ try {
       replayFigures: replayFigureViews,
       browserFigures: browserFigureViews,
       stateMachine: stateMachineViews,
+      placeYourBets: placeYourBetsViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (

@@ -17,10 +17,11 @@ export const REPLAY_FIGURE_STYLES = `
 .replay-figure .figure-changed{font-weight:700}.replay-figure .figure-gap{font:italic 12px/1.35 var(--vscode-font-family,system-ui);color:var(--ink)}.replay-figure .figure-lit :is(small,.figure-gap){color:inherit}
 .replay-figure ol{list-style:none;margin:0;padding:0;counter-reset:step}.replay-figure li{position:relative;padding:0 0 10px 32px;counter-increment:step}.replay-figure li::before{content:counter(step);position:absolute;left:0;top:4px;width:22px;height:22px;border:1px solid var(--ink);border-radius:50%;font-size:12px;line-height:20px;text-align:center}.replay-figure li:not(:last-child)::after{content:"";position:absolute;left:11px;top:30px;bottom:0;border-left:1px solid var(--ink)}
 .replay-figure li .figure-press{padding:4px 6px;border-radius:4px}.replay-figure li>:not(.figure-press){margin:4px 6px}.figure-value{padding:6px 10px;border:1px solid var(--line);border-left-width:4px;border-radius:4px;background:var(--ground,var(--page));font-family:var(--vscode-editor-font-family,monospace);font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}.replay-figure .figure-value.figure-gap{border-style:dashed}
-li.figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-lit::before{border-color:var(--vscode-button-background,#0e639c);background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);font-weight:700}
+.figure-lit .figure-value{border-color:var(--mark)}.replay-figure li.figure-lit::before{border-color:var(--vscode-button-background,#0e639c);background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);font-weight:700}
 .figure-machine{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;margin:8px 0}.figure-machine svg{display:block;fill:none;stroke:var(--ink);stroke-width:1.5}.figure-machine svg polygon{fill:var(--ink);stroke:none}.figure-machine g:not(.figure-lit).figure-ahead{opacity:.45}.figure-machine g.figure-lit{stroke:var(--mark);stroke-width:3}.figure-machine g.figure-lit polygon{fill:var(--mark)}
 .figure-state{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;margin:0 0 12px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));cursor:pointer}.figure-state:hover{--ground:var(--vscode-list-hoverBackground,var(--page))}.figure-state span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-family:var(--vscode-editor-font-family,monospace);font-size:12px;line-height:16px;text-align:center;overflow-wrap:anywhere}.figure-state.figure-lit{border:2px solid var(--mark);font-weight:700;--ground:color-mix(in srgb,var(--mark) 20%,var(--page))}
 .figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}
+.figure-choices{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.figure-choices button{min-height:32px;padding:4px 10px;border:2px solid transparent;font-family:var(--vscode-editor-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere}.figure-choices button[data-mark]{border-color:var(--ink)}.figure-choices button[data-mark~=recorded]{border-color:var(--mark)}.figure-choices button[data-mark]{opacity:1}.replay-figure .figure-choices small{color:inherit;font-family:var(--vscode-font-family,system-ui)}.figure-answer .figure-press{padding:4px 6px}
 @media(forced-colors:active){.figure-lit{outline:2px solid Highlight;outline-offset:-2px}}
 `.trim()
 
@@ -57,6 +58,8 @@ export function installReplayFigures(
     scroller?: HTMLElement
     /** What the line under the figure says besides how to move the replay. */
     note?: string
+    /** Set for a figure that shows its recorded moment later than itself: it has no Back, no Next and no line about the playhead, which would lead there first. */
+    isGuess?: true
     /** Marks what else of the figure stands at the playhead than its parts. */
     follow?: (state: ReplayFigureState) => void
   }
@@ -333,6 +336,74 @@ export function installReplayFigures(
       },
     }
   }
+  /** Asks first and shows the recorded value once the reader chose: what they chose stays in this page alone, is sent nowhere and is gone with the page. */
+  const drawBets = (
+    figure: Extract<ReplayFigureView, { kind: 'place-your-bets' }>,
+  ): DrawnBody => {
+    const press = drawPress({
+      ...figure.answer,
+      label: 'See it in the replay',
+    })
+    const answer = draw(
+      'div',
+      'figure-answer',
+      press,
+      draw('div', 'figure-value', figure.choices[figure.recorded] ?? ''),
+      draw('small', '', ...wrappable(figure.fact)),
+    )
+    const again = drawButton('', 'Guess again')
+    const hidden = draw('div', '', answer, again)
+    const verdict = draw('p')
+    verdict.setAttribute('role', 'status')
+    const buttons = figure.choices.map((choice) =>
+      drawButton('', choice === '' ? '(empty text)' : choice),
+    )
+    /** Shows what follows from a choice, or the question again without one. */
+    const show = (chosen: number | undefined): void => {
+      buttons.forEach((button, index) => {
+        const words = [
+          ...(chosen === index ? ['your guess'] : []),
+          ...(chosen !== undefined && index === figure.recorded
+            ? ['recorded']
+            : []),
+        ]
+        button.querySelector('small')?.remove()
+        delete button.dataset.mark
+        if (words.length > 0) {
+          button.dataset.mark = words.join(' ')
+          button.append(' ', draw('small', '', words.join(', ')))
+        }
+        button.setAttribute('aria-disabled', String(chosen !== undefined))
+      })
+      const isRight = chosen === figure.recorded
+      verdict.textContent =
+        chosen === undefined
+          ? ''
+          : `${isRight ? 'Right.' : 'Not this time.'} The recording holds ${figure.choices[figure.recorded] ?? ''}. ${figure.reason}`
+      hidden.hidden = chosen === undefined
+    }
+    buttons.forEach((button, index) =>
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-disabled') !== 'true') show(index)
+      }),
+    )
+    again.addEventListener('click', () => {
+      show(undefined)
+      buttons[0]?.focus()
+    })
+    show(undefined)
+    const question = draw('p', '', draw('strong', '', figure.question))
+    const choices = draw('div', 'figure-choices', ...buttons)
+    question.id = `${container.id}-${figure.id}-question`
+    choices.setAttribute('role', 'group')
+    choices.setAttribute('aria-labelledby', question.id)
+    return {
+      body: draw('div', '', question, choices, verdict, hidden),
+      parts: [{ element: answer, press }],
+      isGuess: true,
+      note: 'Choose an answer first; the recorded one comes after it. Your answer is not saved.',
+    }
+  }
   const drawBody = (
     figure: Exclude<ReplayFigureView, { kind: 'notice' }>,
     titleId: string,
@@ -344,6 +415,8 @@ export function installReplayFigures(
         return drawCarry(figure)
       case 'state-machine-replay':
         return drawStateMachine(figure)
+      case 'place-your-bets':
+        return drawBets(figure)
     }
   }
   // Counts the drawings, so a title that is drawn again beside figures that stay has an id of its own.
@@ -364,11 +437,16 @@ export function installReplayFigures(
     const {
       body,
       parts,
+      isGuess,
       note,
       scroller,
       follow: followBody,
     } = drawBody(figure, title.id)
     for (const part of parts) part.element.dataset.figurePart = ''
+    if (isGuess) {
+      element.append(body, draw('small', '', note ?? ''))
+      return { key, element, parts, follow: followBody }
+    }
     const back = drawButton('', 'Back'),
       next = drawButton('', 'Next'),
       now = draw('span', 'figure-now')

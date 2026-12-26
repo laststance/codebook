@@ -71,6 +71,7 @@ export const momentOf = (stop: RecordedStop): FigureMoment => {
 
 /**
  * Finds the stop a row or a step cites. Called for every kind of figure.
+ * @param place - The part of the record the stop stands in; empty for a stop of the record itself.
  * @returns The stop, or undefined after noting why it cannot be cited.
  * @example stopAt(7, 'rows[0]', stops, report) // notes “rows[0].stop: 7 is no stop of this recording. Its stops are 2 (src/a.ts:3), 5 (src/a.ts:9).”
  */
@@ -80,6 +81,7 @@ export function stopAt(
   stops: StopsBySequence,
   report: Report,
 ): RecordedStop | undefined {
+  const stopPlace = place === '' ? 'stop' : `${place}.stop`
   const stop = stops.get(sequence)
   if (!stop) {
     const named = [...stops.values()]
@@ -91,14 +93,14 @@ export function stopAt(
         ? `Its stops are ${named.join(', ')}.`
         : 'It has none a figure may cite.'
     report.add(
-      `${place}.stop`,
+      stopPlace,
       `${sequence} is no stop of this recording. ${report.once(known)}`.trimEnd(),
     )
     return undefined
   }
   if (stop.withdrawal === undefined) return stop
   report.add(
-    `${place}.stop`,
+    stopPlace,
     `stop ${sequence} ${stop.withdrawal}, so no figure may cite it.`,
   )
   return undefined
@@ -199,7 +201,7 @@ export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
   return isChanged ? { ...shown, isChanged } : shown
 }
 
-/** The longest value that reads at one look, as a state does. */
+/** The longest value that reads at one look, as a state or an answer does. */
 const SHORT_VALUE_CHARS = 40
 /** A text in quotation marks, which is a whole value whatever stands in it. */
 const QUOTED = /^(["'`]).*\1$/s
@@ -223,7 +225,7 @@ function problemOfShort(
 }
 /**
  * Gives a value that stands for itself: a number, a name or a short text. A hidden value, a long one and the preview of an object can hide a difference, so no two of them may be called the same, or different.
- * Called for each state of a State Machine Replay.
+ * Called for each state of a State Machine Replay and for the answer of a Place Your Bets figure.
  * @param cell - The value as {@link cellOf} read it.
  * @param cited - The path, the stop and the place of both in the record, for the refusal.
  * @returns The value; undefined for a gap, and after noting why it cannot stand for itself.
