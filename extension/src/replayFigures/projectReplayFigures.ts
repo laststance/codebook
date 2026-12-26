@@ -1,6 +1,10 @@
 import { viewOfCarry, type CarryView } from './carry'
 import { NOT_RECORDED } from './figureParts'
 import { shownWords, type FigurePositions } from './figureViews'
+import {
+  viewOfOperationStateChain,
+  type OperationStateChainView,
+} from './operationStateChain'
 import { viewOfPlaceYourBets, type PlaceYourBetsView } from './placeYourBets'
 import {
   momentsOf,
@@ -19,6 +23,7 @@ import { viewOfTraceTable, type TraceTableView } from './traceTable'
 /** A drawn figure of any kind as the page draws it. */
 type DrawnView =
   | CarryView
+  | OperationStateChainView
   | PlaceYourBetsView
   | ScenarioSwitchView
   | StateMachineReplayView
@@ -76,6 +81,8 @@ function drawnViewOf(
       return viewOfPlaceYourBets(figure, positions)
     case 'scenario-switch':
       return viewOfScenarioSwitch(figure, positions)
+    case 'operation-state-chain':
+      return viewOfOperationStateChain(figure, positions)
   }
 }
 /** Gives a figure, or what stands in its place, its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).title // => 'How long each try waits' */

@@ -4,6 +4,7 @@ import { stripTerminalControls } from '../utils/stripTerminalControls'
 
 import {
   cellOf,
+  isLiteral,
   momentOf,
   shortValueOf,
   stopAt,
@@ -54,9 +55,6 @@ export type PlaceYourBetsView = Pick<
 
 /** A text in quotation marks, with its mark and what stands between. */
 const QUOTED_TEXT = /^(["'`])(.*)\1$/s
-/** A number or a name with a meaning of its own, which is no text without its quotation marks. */
-const LITERAL =
-  /^(?:-?[\d._]+(?:e[+-]?\d+)?n?|-?Infinity|NaN|true|false|null|undefined|nil|None)$/i
 /**
  * Writes a guess the way the recording writes its value, so that the quotation marks of one answer do not give it away: an inspection writes a text without them, a debugger with its own.
  * Called by {@link choicesOf} for each guess.
@@ -65,11 +63,11 @@ const LITERAL =
  */
 function inFormOf(guess: string, recorded: string): string {
   const inner =
-    QUOTED_TEXT.exec(guess)?.[2] ?? (LITERAL.test(guess) ? undefined : guess)
+    QUOTED_TEXT.exec(guess)?.[2] ?? (isLiteral(guess) ? undefined : guess)
   if (inner === undefined) return guess
   const mark = QUOTED_TEXT.exec(recorded)?.[1]
   if (mark !== undefined) return `${mark}${inner}${mark}`
-  return LITERAL.test(recorded) ? `"${inner}"` : inner
+  return isLiteral(recorded) ? `"${inner}"` : inner
 }
 /** Puts the answers in an order that says nothing about them: numbers by size, else by their letters. Called by {@link choicesOf}. @example inPlainOrder(['12', '6']) // => ['6', '12'] */
 const inPlainOrder = (choices: readonly string[]): string[] =>

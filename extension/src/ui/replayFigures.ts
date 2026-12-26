@@ -23,6 +23,7 @@ export const REPLAY_FIGURE_STYLES = `
 .figure-change{font-family:var(--vscode-editor-font-family,monospace);font-size:12px;overflow-wrap:anywhere}
 .figure-choices{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.figure-choices button{min-height:32px;padding:4px 10px;border:2px solid transparent;font-family:var(--vscode-editor-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere}.figure-choices button[data-mark]{border-color:var(--ink)}.figure-choices button[data-mark~=recorded]{border-color:var(--mark)}.figure-choices button[data-mark]{opacity:1}.replay-figure .figure-choices small{color:inherit;font-family:var(--vscode-font-family,system-ui)}.figure-answer .figure-press{padding:4px 6px}
 .figure-scenarios button{border:2px solid transparent}.figure-scenarios button[aria-pressed=true]{border-color:var(--mark);font-weight:700}.replay-figure li.figure-missing{color:var(--ink)}.replay-figure li.figure-missing::before{border-style:dashed}.figure-missing strong{font-weight:600}
+.replay-figure .figure-chain li{padding:0 0 6px}.replay-figure .figure-chain li::before,.replay-figure .figure-chain li::after{content:none}.figure-chips{display:flex;flex-wrap:wrap;gap:4px}.figure-chips>*{padding:2px 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground,var(--page));font-family:var(--vscode-editor-font-family,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.figure-chips .figure-new{border-color:var(--ink);border-left-width:4px;font-weight:700}.figure-lit .figure-chips>*{border-color:var(--mark)}
 @media(forced-colors:active){.figure-scenarios button[aria-pressed=true]{outline:2px solid Highlight}.figure-lit{outline:2px solid Highlight;outline-offset:-2px}}
 `.trim()
 
@@ -484,6 +485,52 @@ export function installReplayFigures(
       },
     }
   }
+  /** Draws one thing after each operation: the operation beside its arrow, what the thing holds then as one chip for each member. */
+  const drawChain = (
+    figure: Extract<ReplayFigureView, { kind: 'operation-state-chain' }>,
+  ): DrawnBody => {
+    const parts = figure.states.map((state) => {
+      const { operation, members, more, note, cell, isNotCompared } = state
+      const press = drawPress({ ...state, label: operation })
+      if (operation !== undefined) {
+        const arrow = draw('span', '', '↓ ')
+        arrow.setAttribute('aria-hidden', 'true')
+        press.prepend(arrow)
+      }
+      const chips = (members ?? []).map(({ name, text, isNew }) =>
+        draw(
+          'span',
+          isNew ? 'figure-new' : '',
+          `${name === undefined ? '' : `${name}: `}${text}`,
+          ...(isNew ? [draw('span', 'visually-hidden', ' (new)')] : []),
+        ),
+      )
+      if (more !== undefined)
+        chips.push(draw('span', 'figure-gap', `and ${more} more`))
+      if (members && chips.length === 0)
+        chips.push(draw('span', 'figure-gap', 'empty'))
+      if (!members) chips.push(drawValue(draw('span'), cell))
+      const element = draw(
+        'li',
+        '',
+        press,
+        draw('div', 'figure-chips', ...chips),
+        ...(isNotCompared
+          ? [draw('small', '', 'Not compared with the state before.')]
+          : []),
+        ...(note === undefined ? [] : [draw('p', '', note)]),
+      )
+      return { element, press }
+    })
+    const hasNew = figure.states.some(({ members }) =>
+      members?.some(({ isNew }) => isNew),
+    )
+    return {
+      body: draw('ol', 'figure-chain', ...parts.map(({ element }) => element)),
+      parts,
+      note: `Each state is the recorded value of ${figure.fact}.${hasNew ? ' Bold: not so in the state before.' : ''}`,
+    }
+  }
   const drawBody = (
     figure: Exclude<ReplayFigureView, { kind: 'notice' }>,
     titleId: string,
@@ -499,6 +546,8 @@ export function installReplayFigures(
         return drawBets(figure)
       case 'scenario-switch':
         return drawScenarios(figure)
+      case 'operation-state-chain':
+        return drawChain(figure)
     }
   }
   // Counts the drawings, so a title that is drawn again beside figures that stay has an id of its own.

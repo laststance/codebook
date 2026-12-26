@@ -1,6 +1,10 @@
 import { resolveCarry, type CarryFigure } from './carry'
 import type { ExplainerRecord } from './explainerRecords'
 import type { Report, StopsBySequence } from './figureParts'
+import {
+  resolveOperationStateChain,
+  type OperationStateChainFigure,
+} from './operationStateChain'
 import { resolvePlaceYourBets, type PlaceYourBetsFigure } from './placeYourBets'
 import type { RecordedStop } from './recordedStops'
 import {
@@ -18,6 +22,7 @@ import { resolveTraceTable, type TraceTableFigure } from './traceTable'
 /** A figure of a saved replay with the values Codebook read for it from the history; the words are the author's, the values, their order and their moments never are. */
 export type DrawnFigure =
   | CarryFigure
+  | OperationStateChainFigure
   | PlaceYourBetsFigure
   | ScenarioSwitchFigure
   | StateMachineReplayFigure
@@ -29,6 +34,7 @@ export const PART_NAMES = {
   'state-machine-replay': 'event',
   'place-your-bets': 'answer',
   'scenario-switch': 'line',
+  'operation-state-chain': 'state',
 } as const satisfies Record<DrawnFigure['kind'], string>
 /** A figure of a saved replay, or what stands in its place. */
 export type SavedFigure =
@@ -58,6 +64,8 @@ function figureOf(
       return resolvePlaceYourBets(record, stops, report)
     case 'scenario-switch':
       return resolveScenarioSwitch(record, stops, report)
+    case 'operation-state-chain':
+      return resolveOperationStateChain(record, stops, report)
   }
 }
 /**
@@ -102,6 +110,8 @@ export function momentsOf(figure: SavedFigure): number[] {
       return [figure.answer.moment]
     case 'scenario-switch':
       return passesOf(figure).map(({ moment }) => moment)
+    case 'operation-state-chain':
+      return figure.states.map(({ moment }) => moment)
   }
 }
 /** Names one part of a figure for the sentence about the playhead. Called by {@link projectReplayFigures}. @example partNameOf(figure, 0) // => 'row 1' */
@@ -110,7 +120,13 @@ export const partNameOf = (figure: DrawnFigure, index: number): string =>
     ? nameOfPass(figure, index)
     : `${PART_NAMES[figure.kind]} ${index + 1}`
 /** Counts the values and gaps of a figure, for the bound of a replay. @example cellCountOf(figure) // => 6 */
-export const cellCountOf = (figure: SavedFigure): number =>
-  figure.kind === 'trace-table'
-    ? figure.rows.length * figure.columns.length
-    : momentsOf(figure).length
+export function cellCountOf(figure: SavedFigure): number {
+  if (figure.kind === 'trace-table')
+    return figure.rows.length * figure.columns.length
+  if (figure.kind === 'operation-state-chain')
+    return figure.states.reduce(
+      (sum, { members }) => sum + Math.max(1, members?.length ?? 0),
+      0,
+    )
+  return momentsOf(figure).length
+}

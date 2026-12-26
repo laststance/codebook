@@ -13883,6 +13883,75 @@ async function check(page, options, collected) {
         })
       },
     )
+    // Value: protects=the learner who reads what calls do to one thing: the operations and the states stand in one column, the state of the replay's moment is lit, and a press on it moves the replay; fails_when=a new member is told by its weight alone, a state behind a gap looks as if its call had changed nothing, a state without a record looks empty, or long members widen a narrow summary; why_new=Cycle 0209; seam=the views come from the product's projection of written values; no_claim=native themes
+    await regionTwoCase(
+      'a 動作イメージ figure stands at the replay’s moment and leads to each state',
+      async () => {
+        await freshPane('context')
+        await page.setViewportSize({ width: 300, height: 900 })
+        await publish(
+          regionTwoAt(4, { replayFigures: options.operationStateChain[4] }),
+        )
+        const drawn = await page.evaluate(() => {
+          const figure = document.querySelector('.replay-figure')
+          return {
+            now: figure.querySelector('.figure-now').textContent,
+            lit: Array.from(figure.querySelectorAll('li')).map((item) =>
+              item.classList.contains('figure-lit'),
+            ),
+            states: Array.from(
+              figure.querySelectorAll('.figure-chips'),
+              (chips) => Array.from(chips.children, (chip) => chip.textContent),
+            ),
+            operations: Array.from(
+              figure.querySelectorAll('.figure-press'),
+              (press) => press.textContent,
+            ),
+            notCompared: Array.from(
+              figure.querySelectorAll('li > small'),
+              (sentence) => sentence.textContent,
+            ),
+            overflowPx:
+              document.documentElement.scrollWidth - window.innerWidth,
+          }
+        })
+        await clearSent()
+        await page
+          .locator('.figure-chips')
+          .nth(1)
+          .click({ position: { x: 4, y: 4 } })
+        const byState = await nodeRequests()
+        await page.locator('#node-learning-figures').screenshot({
+          path: `${options.output}/operation-state-chain-300.png`,
+        })
+        const actual = { ...drawn, byState }
+        cases.push({
+          name: 'a 動作イメージ figure lights the state of the replay’s moment, says which members are new and which state is not recorded, and a press on a state moves the replay there',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              now: 'At state 4 of 4',
+              lit: [false, false, false, true],
+              states: [
+                ["'/'"],
+                ["'/'", "'/products/a-very-long-address-that-has… (new)"],
+                ['Not recorded at this moment'],
+                ["'/'", "'/new'", 'and 2 more'],
+              ],
+              operations: [
+                '0.10 s · socket.ts:10',
+                "↓ push('/products/…') 0.20 s · socket.ts:20",
+                '↓ back() 0.30 s · socket.ts:30',
+                "↓ push('/new') 0.40 s · socket.ts:40",
+              ],
+              notCompared: ['Not compared with the state before.'],
+              overflowPx: 0,
+              byState: [{ type: 'node-history-event', sequence: 2 }],
+            }),
+        })
+      },
+    )
     await page.setViewportSize({ width: 420, height: 720 })
   }
 }
@@ -14219,6 +14288,43 @@ const scenarioSwitchViews = viewsAtEachEvent({
     },
   ],
 })
+/** The entries of a browser history after each call; the third event holds none. */
+const operationStateChainViews = viewsAtEachEvent({
+  kind: 'operation-state-chain',
+  id: 'history',
+  title: 'What push does after back',
+  point: 'The entry ahead is gone.',
+  fact: 'router.entries',
+  states: [
+    {
+      ...momentAt(1),
+      cell: { text: "(1) ['/']", scope: 'Local' },
+      members: [{ text: "'/'" }],
+    },
+    {
+      ...momentAt(2),
+      operation: "push('/products/…')",
+      cell: { text: '(2) [{…}, {…}]', scope: 'Local' },
+      members: [
+        { text: "'/'" },
+        {
+          text: "'/products/a-very-long-address-that-has-to-wrap'",
+          isNew: true,
+        },
+      ],
+    },
+    { ...momentAt(3), operation: 'back()', cell: { isGap: true } },
+    {
+      ...momentAt(4),
+      operation: "push('/new')",
+      cell: { text: '(4) [{…}, {…}]', scope: 'Local' },
+      members: [{ text: "'/'" }, { text: "'/new'" }],
+      more: 2,
+      isNotCompared: true,
+      note: 'The product page is gone.',
+    },
+  ],
+})
 /** The carry figure in a browser recording, whose stops stand at 1.00 s and 4.00 s, at a position between them and at the second one. */
 const browserFigureViews = Object.fromEntries(
   [2000, 4000].map((positionMs) => [
@@ -14293,6 +14399,7 @@ try {
       stateMachine: stateMachineViews,
       placeYourBets: placeYourBetsViews,
       scenarioSwitch: scenarioSwitchViews,
+      operationStateChain: operationStateChainViews,
       // With LF line endings, as the publisher writes a page and a browser hashes its script, also from a checkout that holds the shell with CRLF.
       wikiShell: wikiShellPage(
         (
