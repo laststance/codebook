@@ -21,6 +21,11 @@ Cycle 0198 ([Issue #500](https://github.com/laststance/codebook/issues/500)), a 
 - **Bundled skill `1.1.13`** has two more reference files, one for the figures of a Wiki and one for those of a replay.
 - **Maintainers use Fallow 4.0.1.** A pull request above 300 files gets four reviews by area before its first gate.
 
+### Fixed
+
+- **A value you asked about is masked wherever the debugger's variables mask it.** Beside `key: 'session'` the variables of a stop hid the whole `value`, while **Recorded inspections**, the chat and the saved file showed a member of it that somebody had asked about. New recordings are saved masked; earlier ones read masked, and their files stay as they are. An object that holds a masked member is written from its recorded members, each masked by itself.
+- **`PWD` of a Bash script**, its working folder, is no longer masked in a replay.
+
 ### Verified in the editors
 
 On macOS 26.5.2, on clones of `nextjs-dashboard`: Wikis with figures written and updated by VS Code 1.151.1 (Copilot Chat with MAI Code 2 High; Claude Code extension with Sonnet 5.6 Low), Cursor 3.36.4 (Grok 4.6 High) and Devin Desktop 3.18.13 (SWE-2 Max), operated in Chrome, with links into the editor that serves the Wiki; test runs saved with figures and replayed in the same editors. **Not verified in an editor:** Windows, Ubuntu, Antigravity.
