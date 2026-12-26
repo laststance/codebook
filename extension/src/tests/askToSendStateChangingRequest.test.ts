@@ -467,6 +467,32 @@ test('a long path or header of a listed request is cut in the confirmation, afte
   assert.ok((line ?? '').length < 400)
 })
 
+// protects=one answer covers every header of every listed request, so the learner reads each name; fails_when=long values push a later header out of the dialog, such as one that turns the request into a DELETE; no_claim=the whole text of a long value
+test('the confirmation of a list names every header, however long the ones before it are', async () => {
+  // Arrange
+  const { show, shown } = modalAnswering('Send')
+  const request = {
+    method: 'POST',
+    path: '/users/7',
+    headers: {
+      accept: 'a'.repeat(500),
+      'accept-language': 'b'.repeat(500),
+      referer: 'c'.repeat(500),
+      'x-http-method-override': 'DELETE',
+    },
+  } as const
+  // Act
+  await createStateChangingRequestAsker(show)(
+    { runId: 'run-1', ...request, requests: [request, LISTED_REQUESTS[0]] },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.match(
+    shown[0]?.detail ?? '',
+    /accept: a+… \[cut\]; accept-language: b+… \[cut\]; referer: c+… \[cut\]; x-http-method-override: DELETE/,
+  )
+})
+
 // protects=the learner reads that a list begins with a sign-in, and that the password is typed next; fails_when=the sign-in is not named; no_claim=the password box
 test('the confirmation of a list behind a sign-in names the sign-in first', async () => {
   // Arrange

@@ -3120,8 +3120,10 @@ export const NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE =
 export const NODE_SERVER_FAILED_STOPS_NAMING_PID = 2
 /** How many characters of the run id a state-changing request's confirmation modal shows, enough to tell two modals left on screen apart. */
 export const NODE_SERVER_MODAL_RUN_ID_CHARS = 8
-/** The longest path, and the longest header text, one request shows in the confirmation that lists several (UTF-16 units, the cut's mark included): eight requests have to fit one dialog. */
-export const NODE_SERVER_LISTED_TEXT_LIMIT_CHARS = 160
+/** The longest path one request shows in the confirmation that lists several (UTF-16 units, the cut's mark included): eight requests have to fit one dialog. */
+export const NODE_SERVER_LISTED_PATH_LIMIT_CHARS = 160
+/** The longest value one header shows there; every header is named, however many there are. */
+export const NODE_SERVER_LISTED_HEADER_VALUE_LIMIT_CHARS = 60
 /** The lowest port a node-server declaration may name: a lower one needs privileges a development server does not run with, and Codebook never raises them. */
 export const NODE_SERVER_PORT_MIN = 1_024
 /** The highest TCP port. */
@@ -3487,7 +3489,7 @@ export const NODE_SERVER_EVENT_BODY_LIMIT_BYTES = 4_096
 export const NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS = 256
 /** The longest repository path or redirect location a node-server event keeps. */
 export const NODE_SERVER_EVENT_PATH_LIMIT_CHARS = 512
-/** The methods of a declared request that change the repository's data; each needs the learner's confirmation before it is sent (D6). */
+/** The methods of a declared request that change the repository's data; each needs the learner's confirmation before it is sent (D6), also as the value of a method-override header ({@link mayChangeData}). */
 export const NODE_SERVER_STATE_CHANGING_METHODS = [
   'POST',
   'PUT',

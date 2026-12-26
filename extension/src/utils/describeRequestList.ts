@@ -1,7 +1,7 @@
 import {
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
-  NODE_SERVER_LISTED_TEXT_LIMIT_CHARS,
-  NODE_SERVER_STATE_CHANGING_METHODS,
+  NODE_SERVER_LISTED_HEADER_VALUE_LIMIT_CHARS,
+  NODE_SERVER_LISTED_PATH_LIMIT_CHARS,
 } from '../constants'
 import type { NodeServerRequestDeclaration } from '../nodeServerRequestSchemas'
 
@@ -10,12 +10,22 @@ import {
   describeHeaders,
   summarizeDeclaredRequest,
 } from './describeDeclaredRequest'
+import { mayChangeData } from './mayChangeData'
 
-/** Bounds one part of a line, so eight requests stay readable in one dialog; a cut says so. */
-function listed(text: string): string {
-  return cutTextToFit(
-    text,
-    (candidate) => candidate.length <= NODE_SERVER_LISTED_TEXT_LIMIT_CHARS,
+/** Bounds a path or a header's value, so eight requests stay readable in one dialog; a cut says so. */
+function listed(text: string, limitChars: number): string {
+  return cutTextToFit(text, (candidate) => candidate.length <= limitChars)
+}
+
+/** Words every declared header by its name, each value cut alone: the learner agrees to all of them, so none may fall off the end of a line. @example listHeaders({ accept: 'text/html' }) // => 'accept: text/html' */
+function listHeaders(headers: Readonly<Record<string, string>>): string {
+  return describeHeaders(
+    Object.fromEntries(
+      Object.entries(headers).map(([name, value]) => [
+        name,
+        listed(value, NODE_SERVER_LISTED_HEADER_VALUE_LIMIT_CHARS),
+      ]),
+    ),
   )
 }
 
@@ -46,17 +56,15 @@ function describeListedRequest(
   const { method, path, headers, contentType, bodyBytes, carries } =
     summarizeDeclaredRequest(request)
   return [
-    `${number}. ${method} ${listed(path)}`,
-    ...(NODE_SERVER_STATE_CHANGING_METHODS.includes(method)
-      ? ['may change data']
-      : []),
+    `${number}. ${method} ${listed(path, NODE_SERVER_LISTED_PATH_LIMIT_CHARS)}`,
+    ...(mayChangeData(request) ? ['may change data'] : []),
     ...(bodyBytes > 0
       ? [
           `body of ${bodyBytes} ${bodyBytes === 1 ? 'byte' : 'bytes'} (${(contentType ?? 'unspecified content type').slice(0, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS)})`,
         ]
       : []),
     ...describeCarries(carries),
-    ...(headers ? [listed(describeHeaders(headers))] : []),
+    ...(headers ? [listHeaders(headers)] : []),
   ].join(' · ')
 }
 

@@ -865,6 +865,40 @@ test('a list behind a sign-in asks for its confirmation and the password once', 
   ])
 })
 
+// protects=a GET whose header asks the server to run it as a DELETE: the learner agrees to it first; fails_when=it is sent like any other GET, or a header without a method asks for a dialog; no_claim=a server that ignores the header
+test('a GET that names a data-changing method in a header is sent only after the learner confirms it', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const asked: { method: string; headers?: Record<string, string> }[] = []
+  const { service, record, run } = await startFakeNodeServerRun(harness, {
+    request: {
+      method: 'GET',
+      path: '/users/7',
+      headers: { 'X-HTTP-Method-Override': 'delete' },
+    },
+    confirm: async ({ method, headers }) => {
+      asked.push({ method, ...(headers ? { headers } : {}) })
+      return false
+    },
+  })
+  // Act
+  const refusal = await refusalOf(() =>
+    service.performAction({
+      ...identityOf(service, record),
+      key: 'send',
+      action: 'http-request',
+    }),
+  )
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'REQUEST_NOT_CONFIRMED')
+  assert.deepEqual(asked, [
+    { method: 'GET', headers: { 'X-HTTP-Method-Override': 'delete' } },
+  ])
+  assert.deepEqual(run.calls, ['prepare'])
+})
+
 // protects=a chat that asks too early, or after a sign-in that failed, reads what to do and spends no key; fails_when=http-request is offered while the request waits, or the refusal names another reason; no_claim=how long an answer takes
 test('a request that waits for an earlier answer, and one after a failed sign-in, are refused with their reason', async (context) => {
   // Arrange

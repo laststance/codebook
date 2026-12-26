@@ -1,5 +1,6 @@
-import { NODE_SERVER_STATE_CHANGING_METHODS } from '../constants'
 import type { NodeServerConfiguration } from '../nodeServerConfigSchemas'
+
+import { mayChangeData } from './mayChangeData'
 
 /** What the editor asks the learner before one `http-request` of a node-server run. */
 type NodeServerQuestions = {
@@ -29,12 +30,12 @@ export function nodeServerQuestionsOf(
   hasConfirmedList: boolean,
 ): NodeServerQuestions {
   const { request, additionalRequests, signIn } = configuration
-  const mayChangeData = [request, ...(additionalRequests ?? [])].some(
-    ({ method }) => NODE_SERVER_STATE_CHANGING_METHODS.includes(method),
+  const changesData = [request, ...(additionalRequests ?? [])].some(
+    mayChangeData,
   )
   return {
     // The sign-in POST creates a session, so the learner confirms it also before a GET.
-    confirm: (signIn !== undefined || mayChangeData) && !hasConfirmedList,
+    confirm: (signIn !== undefined || changesData) && !hasConfirmedList,
     password: signIn !== undefined && requestNumber === 1,
   }
 }
