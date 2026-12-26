@@ -3,7 +3,6 @@ import {
   RECORDING_FRAME_PAGE_SIZE,
 } from '../constants'
 import { StudyError } from '../errors'
-import { LearningLibrary } from '../learningLibrary'
 import type { RecordingContext } from '../recordingSchemas'
 import type { ResourceContent } from '../resources'
 import type { StudyService } from '../service'
@@ -21,6 +20,7 @@ import {
   projectResourceObservationFields,
   projectSavedCitedFactsForResource,
 } from './projectResourceSecrets'
+import { readLibraryPage } from './readLibraryPage'
 import { readMaskedJsonPage } from './readMaskedJsonPage'
 
 /** A saved study as a recording context retains it. */
@@ -388,40 +388,11 @@ export async function readRecordingResource(
   })
   const recordingUri = (studyId: string) =>
     `codebook://${service.instanceId}/studies/${studyId}/recording`
-  if (url.pathname === '/library') {
-    const [studies, recordings] = await Promise.all([
-      new LearningLibrary(store.learningDirectory, store.workspaceKey).list(),
-      store.list(),
-    ])
-    const entries = new Map(
-      studies.map((study) => [
-        study.id,
-        {
-          studyId: study.id,
-          study,
-          recording: recordings.find((value) => value.studyId === study.id),
-          recordingUri: recordingUri(study.id),
-        },
-      ]),
+  const libraryPage = /^\/library(?:\/([^/]+))?$/.exec(url.pathname)
+  if (libraryPage)
+    return json(
+      await readLibraryPage(store, service.instanceId, libraryPage[1]),
     )
-    return json({
-      instanceId: service.instanceId,
-      workspaceKey: store.workspaceKey,
-      verification:
-        'Catalog metadata only; read a recording to verify its journal and frame hashes.',
-      entries: [
-        ...entries.values(),
-        ...recordings
-          .filter((recording) => !entries.has(recording.studyId))
-          .map((recording) => ({
-            studyId: recording.studyId,
-            recording,
-            recordingUri: recordingUri(recording.studyId),
-          })),
-      ],
-      playbackUri: `codebook://${service.instanceId}/playback`,
-    })
-  }
   if (url.pathname === '/playback')
     return json({
       instanceId: service.instanceId,

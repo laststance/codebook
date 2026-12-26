@@ -8,7 +8,6 @@ import { z } from 'zod'
 
 import { StudyClient } from '../client'
 import { API_VERSION } from '../constants'
-import { PlaybackController } from '../playbackController'
 import { RecordingStore } from '../recordingStore'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -16,6 +15,7 @@ import { startServer } from '../server'
 import { StudyService } from '../service'
 
 import { createHarness } from './helpers'
+import { installPlayback } from './utils/installPlayback'
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRFEAAAAASUVORK5CYII=',
@@ -27,30 +27,6 @@ const stateSchema = z.object({
   presentedMs: z.number().optional(),
   mode: z.string().optional(),
 })
-
-/** Binds actual saved files and protocol controls to a synthetic renderer; native host presentation is tested separately. @example installPlayback(service, store) */
-function installPlayback(service: StudyService, store: RecordingStore) {
-  service.recordings = store
-  const controller = new PlaybackController({
-    load: async (studyId) => ({ index: await store.read(studyId) }),
-    frame: (studyId, hash) => store.readFrame(studyId, hash),
-    present: async (_bundle, signal) => {
-      signal.throwIfAborted()
-    },
-    invalidate() {},
-    changed() {},
-    save: (bundle) =>
-      store.savePreference({
-        version: 1,
-        workspaceKey: store.workspaceKey,
-        studyId: bundle.studyId,
-        positionMs: bundle.projection.positionMs,
-      }),
-    manualTicks: true,
-  })
-  service.playbackController = controller
-  return controller
-}
 
 // Value: protects=a stored recording being discovered and replayed through new server credentials with no live run or original service; fails_when=a recording needs its original service or live run to be listed or replayed; why_new=credentials are new at every server start; seam=a real server over a stored recording; no_claim=the Study pane's replay
 test('new server credentials discover and replay a stored recording with no live run or original service', async () => {
@@ -212,13 +188,19 @@ test('agents discover playback arguments and invalid seek shapes dispatch no con
     assert.ok(playbackTool)
     assert.deepEqual(
       Object.keys(playbackTool.inputSchema.properties ?? {}).sort(),
-      ['action', 'expectedRevision', 'instanceId', 'positionMs', 'studyId'],
+      [
+        'action',
+        'expectedRevision',
+        'instanceId',
+        'positionMs',
+        'runId',
+        'studyId',
+      ],
     )
+    // An open needs no more than these two and the run or the study it names.
     assert.deepEqual(playbackTool.inputSchema.required?.slice().sort(), [
       'action',
-      'expectedRevision',
       'instanceId',
-      'studyId',
     ])
     assert.match(
       JSON.stringify(playbackTool.inputSchema.properties?.positionMs),

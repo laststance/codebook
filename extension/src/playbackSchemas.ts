@@ -4,22 +4,59 @@ import { PLAYBACK_SEEK_STOP_SNAP_MS, RECORDING_VERSION } from './constants'
 import { studyIdSchema } from './legacyStudySchemas'
 import { recordingHashSchema } from './recordingSchemas'
 
+/** What the playback controller runs: every control names its study and the revision it was decided on. */
+export type PlaybackCommand = { studyId: string; expectedRevision: number } & (
+  { action: 'open' | 'play' | 'pause' } | { action: 'seek'; positionMs: number }
+)
+
+const expectedRevision = z.number().int().nonnegative()
 const identity = {
   instanceId: z.uuid(),
   studyId: studyIdSchema,
-  expectedRevision: z.number().int().nonnegative(),
+  expectedRevision,
 }
 const positionMs = z.number().finite().nonnegative()
-export const playbackCommandSchema = z.discriminatedUnion('action', [
-  z.strictObject({ ...identity, action: z.enum(['open', 'play', 'pause']) }),
+/**
+ * What an agent sends to `codebook_playback`. An open moves nothing the agent has to have read first, so it may leave out the revision, and may name the run in place of the study: Codebook looks both up ({@link StudyService.playback}).
+ */
+export const playbackRequestSchema = z.discriminatedUnion('action', [
+  z
+    .strictObject({
+      instanceId: z.uuid(),
+      studyId: studyIdSchema.optional(),
+      runId: z.uuid().optional(),
+      expectedRevision: expectedRevision.optional(),
+      action: z.literal('open'),
+    })
+    .refine(
+      ({ studyId, runId }) => (studyId === undefined) !== (runId === undefined),
+      'open names one replay: the runId of a run of this window, or the studyId of a saved recording.',
+    ),
+  z.strictObject({ ...identity, action: z.enum(['play', 'pause']) }),
   z.strictObject({ ...identity, action: z.literal('seek'), positionMs }),
 ])
-export type PlaybackCommand = z.infer<typeof playbackCommandSchema>
-// SDK 1.x publishes only object schemas; retain {@link playbackCommandSchema}'s conditional validation at this discoverable boundary.
+export type PlaybackRequest = z.infer<typeof playbackRequestSchema>
+// SDK 1.x publishes only object schemas; retain {@link playbackRequestSchema}'s conditional validation at this discoverable boundary.
 export const playbackToolSchema = z
   .strictObject({
-    ...identity,
+    instanceId: z.uuid(),
     action: z.enum(['open', 'play', 'pause', 'seek']),
+    runId: z
+      .uuid()
+      .optional()
+      .describe(
+        'Only for open: the run of this window whose replay opens. Send it in place of studyId.',
+      ),
+    studyId: studyIdSchema
+      .optional()
+      .describe(
+        'Required for play, pause and seek. For open: a recording of an earlier window, copied from codebook://<instanceId>/library.',
+      ),
+    expectedRevision: expectedRevision
+      .optional()
+      .describe(
+        'Required for play, pause and seek: the revision of the last playback answer. Leave it out for open.',
+      ),
     positionMs: positionMs
       .optional()
       .describe(
@@ -27,7 +64,7 @@ export const playbackToolSchema = z
       ),
   })
   .superRefine((input, context) => {
-    const parsed = playbackCommandSchema.safeParse(input)
+    const parsed = playbackRequestSchema.safeParse(input)
     if (!parsed.success)
       for (const issue of parsed.error.issues) context.addIssue({ ...issue })
   })

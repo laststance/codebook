@@ -135,11 +135,7 @@ export class PlaybackController {
   }
 
   /** Validates revision before all effects; lost-response retries read state instead of restarting execution or playback. @example controller.command({ studyId, action:'pause', expectedRevision:3 }) */
-  command(
-    input:
-      | Omit<Extract<PlaybackCommand, { action: 'seek' }>, 'instanceId'>
-      | Omit<Exclude<PlaybackCommand, { action: 'seek' }>, 'instanceId'>,
-  ) {
+  command(input: PlaybackCommand) {
     if (this.disposed) throw new Error('Playback controller is closed.')
     if (input.expectedRevision !== this.controlRevision)
       throw new Error(

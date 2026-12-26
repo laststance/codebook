@@ -33,7 +33,7 @@ import {
   VITE_APP_SELECTION_RULE,
 } from './constants'
 import { StudyError } from './errors'
-import { playbackCommandSchema, playbackToolSchema } from './playbackSchemas'
+import { playbackRequestSchema, playbackToolSchema } from './playbackSchemas'
 import {
   presentationCommandSchema,
   returnCurrentCommandSchema,
@@ -62,6 +62,7 @@ import {
 import type { StudyService } from './service'
 import { leanStatusOf } from './utils/leanStatusOf'
 import { numberSourceLines } from './utils/numberSourceLines'
+import { openReplayForChat } from './utils/openReplayForChat'
 import { sourceRangeOf } from './utils/sourceRangeOf'
 import { waitForRunNews } from './utils/waitForRunNews'
 
@@ -677,14 +678,17 @@ export function createProtocol(service: StudyService): McpServer {
   server.registerTool(
     'codebook_playback',
     {
-      description: `Open/play/pause/seek a saved browser recording (the repository-browser profile) without executing its application; the study id of any other replay (a test, script, server, program or extension run) is refused with PLAYBACK_PROFILE_UNSUPPORTED. ${OPEN_SAVED_REPLAY_HELP} Copy studyId and expectedRevision from current-instance discovery/playback. Seek requires positionMs and pauses; stale concurrent controls are rejected. Responses distinguish requested and confirmed positions. Same-study Open preserves position/clock unless retrying an interrupted or failed load. Read state after response loss.`,
+      description: `Open/play/pause/seek a saved browser recording (the repository-browser profile) without executing its application. To open the replay of a run of this window send instanceId, its runId and action open, and nothing else: one call, after codebook_stop, with nothing to read first; it waits for a recording that is still being written, and the answer comes once the replay is on the screen (readiness ready). A recording of an earlier window opens by its studyId from codebook://<instanceId>/library. Any other replay (a test, script, server, program or extension run) is refused with PLAYBACK_PROFILE_UNSUPPORTED. ${OPEN_SAVED_REPLAY_HELP} Play, pause and seek take studyId and the expectedRevision of the last playback answer. Seek requires positionMs and pauses; stale concurrent controls are rejected. Responses distinguish requested and confirmed positions. Same-study Open preserves position/clock unless retrying an interrupted or failed load. Read state after response loss.`,
       inputSchema: playbackToolSchema,
       annotations: mutation,
     },
-    (input) =>
-      toolResult(service, () =>
-        service.playback(playbackCommandSchema.parse(input)),
-      ),
+    (input, extra) =>
+      toolResult(service, () => {
+        const request = playbackRequestSchema.parse(input)
+        return request.action === 'open'
+          ? openReplayForChat(service, request, extra.signal)
+          : service.playback(request)
+      }),
   )
   const read = async (uri: URL) => {
     try {
@@ -974,7 +978,12 @@ export function createProtocol(service: StudyService): McpServer {
     [
       'library',
       'codebook://{instance}/library',
-      'Saved studies and interrupted recordings in this workspace; discover new current-instance references after restart.',
+      'Saved browser recordings of this workspace, the newest first, a few at a time: title, time, result and the studyId codebook_playback opens. nextUri leads to the older ones.',
+    ],
+    [
+      'library-page',
+      'codebook://{instance}/library/{after}',
+      'Older saved browser recordings, as nextUri of the library names them.',
     ],
     [
       'playback',
