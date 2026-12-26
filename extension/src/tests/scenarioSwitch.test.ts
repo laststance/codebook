@@ -177,6 +177,92 @@ test('lines at two places, a stop left out, a wrong order and a condition that d
   )
 })
 
+// Value: protects=the learner from “No stop was recorded here” over a stop the recording holds; fails_when=a null in front of a scenario's first cited stop is accepted although the scenario passed that line right before, or the line of an earlier pass that nobody cites refuses a true record; why_new=review of 0.2.198; seam=none
+test('a null in front of a scenario’s first stop is refused where the recording holds a stop, and not for an earlier pass', () => {
+  // Arrange: stops 2 and 3 are one sign-in, 5 and 6 the second, 8 a third that enters at the later line.
+  const stops = [
+    at(2, 10, { user: 'ada' }),
+    at(3, 14, { user: 'ada' }),
+    at(5, 10, { user: 'bob' }),
+    at(6, 14, { user: 'bob' }),
+    at(8, 14, { user: 'eve' }),
+  ]
+  const answerFor = (asks: (number | null)[], looks: number[]) =>
+    refusalOf(
+      [
+        {
+          ...SIGN_IN,
+          scenarios: [
+            { label: 'first', given: { stop: looks[0], fact: 'user' } },
+            { label: 'later', given: { stop: looks[1], fact: 'user' } },
+          ],
+          lines: [
+            { label: 'asks', stops: asks },
+            { label: 'looks', stops: looks },
+          ],
+        },
+      ],
+      stops,
+    )
+
+  // Act and assert
+  assert.equal(
+    answerFor([2, null], [3, 6]),
+    '1 place in the figures (explainers) must be corrected:\n- “sign-in” lines[0].stops[1]: stop 5 was recorded at this line right before stop 6 of this scenario. Write it instead of null.',
+  )
+  assert.match(
+    answerFor([null, 5], [3, 6]),
+    /lines\[0\]\.stops\[0\]: stop 2 was recorded at this line right before stop 3 of this scenario\./,
+  )
+  // The sign-in between them is a pass of its own: it reached the later line too.
+  assert.equal(answerFor([2, null], [3, 8]), 'saved')
+})
+
+// Value: protects=the learner who compares two ways by an object; fails_when=a difference inside it is not seen because both read `{…}`, or two objects nobody opened are told to differ; why_new=review of 0.2.198, one rule for what two recorded values prove; seam=none
+test('a condition can differ inside an object that reads alike', () => {
+  // Arrange
+  const signIn = (sequence: number, line: number, id?: string) =>
+    recordedStopEntry(sequence, {
+      line,
+      scopes: [
+        [
+          'Local',
+          {
+            visitor:
+              id === undefined
+                ? {
+                    value: '{…}',
+                    unavailable: 'Historical variable depth limit reached.',
+                  }
+                : { value: '{…}', members: { id } },
+          },
+        ],
+      ],
+    })
+  const answerFor = (first?: string, second?: string) =>
+    refusalOf(
+      [
+        {
+          ...SIGN_IN,
+          scenarios: [
+            { label: 'one', given: { stop: 2, fact: 'visitor' } },
+            { label: 'two', given: { stop: 4, fact: 'visitor' } },
+          ],
+          lines: [
+            { label: 'asks', stops: [2, 4] },
+            { label: 'looks', stops: [3, null] },
+          ],
+        },
+      ],
+      [signIn(2, 10, first), signIn(3, 14, first), signIn(4, 10, second)],
+    )
+
+  // Act and assert
+  assert.equal(answerFor('1', '2'), 'saved')
+  assert.match(answerFor('1', '1'), /“visitor” is not shown to differ from/)
+  assert.match(answerFor(), /“visitor” is not shown to differ from/)
+})
+
 // Value: protects=the learner from a switch that shows twice the same; fails_when=scenarios without any difference, without a shared line or with an empty line are drawn; why_new=Cycle 0209; seam=none
 test('scenarios that part nowhere, or share no line, are refused', () => {
   // Arrange

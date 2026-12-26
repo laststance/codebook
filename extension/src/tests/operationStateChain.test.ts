@@ -138,7 +138,7 @@ test('an object shows its fields by name, a hidden one masked; a list that is no
   // Act and assert
   assert.deepEqual(showsFor('cart'), [
     'stop 2: cart = items: 1 | password: [masked]',
-    'stop 4 after changes(): cart = items: 2 (new) | password: [masked]',
+    'stop 4 after changes(): cart = items: 2 (new) | password: [masked]; not compared with the state before: password',
   ])
   assert.deepEqual(showsFor('long'), [
     'stop 2: long = (900) [1, 2, …]',
@@ -346,12 +346,191 @@ test('a masked member stays masked and is never told to have changed, and a mask
   // Act and assert
   assert.deepEqual(showsFor('entry'), [
     "stop 2: entry = key: 'session' | value: [masked] | tries: 2",
-    "stop 4 after signIn(): entry = key: 'session' | value: [masked] | tries: 4 (new)",
+    "stop 4 after signIn(): entry = key: 'session' | value: [masked] | tries: 4 (new); not compared with the state before: value",
   ])
   assert.deepEqual(showsFor('entry.value'), [
     'stop 2: entry.value = [masked]',
     'stop 4 after signIn(): entry.value = [masked]',
   ])
+})
+
+// Value: protects=the learner who asks what a call does to a Map or a Set: they see its entries, and the one that changed; fails_when=only the size stands there, an entry with another value reads as unchanged, or a Set names its elements by their place; why_new=review of 0.2.198: `size: 1` before and after set('tea', 2); seam=none
+test('a Map shows its entries by their keys and a Set its elements, and what a call put there is marked', () => {
+  // Arrange: what a JavaScript debugger lists inside a Map and a Set.
+  const collectionOf = (
+    value: string,
+    ...entries: Record<string, WrittenVariable>[]
+  ): WrittenVariable => ({
+    value,
+    members: {
+      size: String(entries.length),
+      '[[Entries]]': {
+        value: `Array(${entries.length})`,
+        members: Object.fromEntries(
+          entries.map((members, place) => [
+            String(place),
+            { value: '{…}', members },
+          ]),
+        ),
+      },
+      '[[Prototype]]': {
+        value: 'Map',
+        unavailable: 'Engine internals are not recorded.',
+      },
+    },
+  })
+  const stops = [
+    after(2, {
+      cart: collectionOf("Map(1) {'tea' => 1}", { key: "'tea'", value: '1' }),
+      seen: collectionOf(
+        "Set(2) {'a', 'b'}",
+        { value: "'a'" },
+        { value: "'b'" },
+      ),
+    }),
+    after(4, {
+      cart: collectionOf(
+        "Map(2) {'tea' => 2, 'milk' => 1}",
+        { key: "'tea'", value: '2' },
+        { key: "'milk'", value: '1' },
+      ),
+      seen: collectionOf(
+        "Set(2) {'b', 'c'}",
+        { value: "'b'" },
+        { value: "'c'" },
+      ),
+    }),
+    after(6, {
+      cart: collectionOf(
+        "Map(2) {'tea' => 2, 'milk' => 1}",
+        { key: "'tea'", value: '2' },
+        { key: "'milk'", value: '1' },
+      ),
+      seen: collectionOf('Set(0) {size: 0}'),
+    }),
+  ]
+  const showsFor = (fact: string) =>
+    drawnFigureOf(
+      figureFrom(
+        {
+          ...HISTORY,
+          fact,
+          states: [
+            { stop: 2 },
+            { stop: 4, operation: 'changes()' },
+            { stop: 6, operation: 'reads()' },
+          ],
+        },
+        stops,
+      ),
+      (text) => text,
+    ).shows
+
+  // Act and assert
+  assert.deepEqual(showsFor('cart'), [
+    "stop 2: cart = 'tea': 1",
+    "stop 4 after changes(): cart = 'tea': 2 (new) | 'milk': 1 (new)",
+    "stop 6 after reads(): cart = 'tea': 2 | 'milk': 1",
+  ])
+  assert.deepEqual(showsFor('seen'), [
+    "stop 2: seen = 'a' | 'b'",
+    "stop 4 after changes(): seen = 'b' | 'c' (new)",
+    'stop 6 after reads(): seen = empty',
+  ])
+})
+
+// Value: protects=the learner from “this call changed nothing” where a preview hides the change, or nobody can tell; fails_when=an amount that changed two levels down stands unmarked, a function or an object that was not opened reads as unchanged without a word, or one whose recorded members are all the same is called not compared; why_new=review of 0.2.198: `items: (1) [{…}]` before and after the amount changed; seam=none
+test('a member that reads alike is compared by what is inside it, and one the recording cannot tell is named', () => {
+  // Arrange
+  const cartOf = (amount: string, note: string): WrittenVariable => ({
+    value: '{items: Array(1), owner: {…}, …}',
+    members: {
+      items: {
+        value: '(1) [{…}]',
+        members: {
+          0: { value: '{…}', members: { name: "'tea'", amount } },
+          length: '1',
+        },
+      },
+      owner: { value: '{…}', members: { name: "'ada'", address: '{}' } },
+      note: {
+        value: '{…}',
+        unavailable: `Historical variable depth limit reached.${note}`,
+      },
+      add: {
+        value: 'ƒ add()',
+        type: 'Function',
+        unavailable: 'Engine internals are not recorded.',
+      },
+    },
+  })
+  const stops = [
+    after(2, { cart: cartOf('1', '') }),
+    after(4, { cart: cartOf('2', '') }),
+  ]
+
+  // Act
+  const { shows } = drawnFigureOf(
+    figureFrom(
+      {
+        ...HISTORY,
+        fact: 'cart',
+        states: [{ stop: 2 }, { stop: 4, operation: "add('tea')" }],
+      },
+      stops,
+    ),
+    (text) => text,
+  )
+
+  // Assert
+  assert.equal(
+    shows[1],
+    "stop 4 after add('tea'): cart = items: (1) [{…}] (new) | owner: {…} | note: {…} | add: ƒ add(); not compared with the state before: note, add",
+  )
+})
+
+// Value: protects=the learner who reads a stock by its article numbers; fails_when=an object whose names are numbers stands as a list without them, or a name of a thousand characters fills the pane; why_new=review of 0.2.198: `{42: 5, 7: 1}` read `1 | 5`; seam=none
+test('an object with numbers as names keeps them, and a long name stands by its start', () => {
+  // Arrange
+  const stops = [
+    after(2, {
+      stock: { value: '{7: 1, 42: 5}', members: { 7: '1', 42: '5' } },
+      index: {
+        value: '{…}',
+        members: { [`page-${'x'.repeat(1_000)}`]: '1' },
+      },
+    }),
+    after(4, {
+      stock: { value: '{7: 1, 42: 4}', members: { 7: '1', 42: '4' } },
+      index: {
+        value: '{…}',
+        members: { [`page-${'x'.repeat(1_000)}`]: '1' },
+      },
+    }),
+  ]
+  const record = (fact: string) => ({
+    ...HISTORY,
+    fact,
+    states: [{ stop: 2 }, { stop: 4, operation: 'sell(42)' }],
+  })
+
+  // Act
+  const { shows } = drawnFigureOf(
+    figureFrom(record('stock'), stops),
+    (text) => text,
+  )
+  const { figure } = shownAt(record('index'), stops, 4)
+
+  // Assert
+  assert.deepEqual(shows, [
+    'stop 2: stock = 7: 1 | 42: 5',
+    'stop 4 after sell(42): stock = 7: 1 | 42: 4 (new)',
+  ])
+  assert.equal(
+    figure.kind === 'operation-state-chain' &&
+      figure.states[0]?.members?.[0]?.name,
+    `page-${'x'.repeat(34)}…`,
+  )
 })
 
 // Value: protects=the learner from a chain that skips what happened; fails_when=a state without an operation before it, an operation before the first state, states out of order or a chain of gaps is accepted; why_new=Cycle 0209; seam=none

@@ -86,9 +86,11 @@ function countsOf(
     if (!value) return []
     const count = Number(value.text)
     // An inspection can write a text without its quotation marks; the variable beside it still has them.
+    const { inspected, variables } = value.readings
     const isCount =
-      Object.values(value.readings).every((text) => /^\d+$/.test(text)) &&
-      Number.isSafeInteger(count)
+      [inspected, variables].every(
+        (text) => text === undefined || /^\d+$/.test(text),
+      ) && Number.isSafeInteger(count)
     if (isCount) return [count]
     report.add(
       place,

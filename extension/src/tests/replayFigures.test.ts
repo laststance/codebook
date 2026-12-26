@@ -575,6 +575,37 @@ test('an array that changes its elements and keeps its size is marked as changed
   ])
 })
 
+// Value: protects=the learner who follows an object from stop to stop; fails_when=a row whose object reads `{…}` as the one above is not in bold although an amount inside it changed, or is in bold where nothing proves a change; why_new=review of 0.2.198, one rule for what two recorded values prove; seam=none
+test('a row is marked as changed for a change inside an object that reads alike', () => {
+  // Arrange
+  const orderOf = (amount: string) => ({
+    value: '{item: {…}}',
+    members: { item: { value: '{…}', members: { amount } } },
+  })
+  const stops = ['1', '1', '2'].map((amount, index) =>
+    recordedStopEntry(index + 3, {
+      scopes: [['Local', { order: orderOf(amount) }]],
+    }),
+  )
+
+  // Act
+  const figure = drawnFrom(
+    {
+      ...RETRIES,
+      columns: [{ label: 'order', fact: 'order' }],
+      rows: [{ stop: 3 }, { stop: 4 }, { stop: 5 }],
+    },
+    stops,
+  )
+
+  // Assert
+  assert.deepEqual(textsOf(figure).flat(), [
+    '{item: {…}}',
+    '{item: {…}}',
+    '{item: {…}}*',
+  ])
+})
+
 // Value: protects=the learner of a replay whose value found no room, was too long or could not be read, in any language; fails_when=what a snapshot writes in place of such a value is drawn as the program's, in bold as a change, or its gap is refused; why_new=0.2.196 review, Codebook's own stand-ins; seam=the Bash state is built by the recorder, the other languages' texts are the ones their recorders write
 test('a value that was not recorded reads Not recorded at this moment in every language, and is no change', () => {
   // Arrange: the second stop's other values take every character a Bash stop records together.

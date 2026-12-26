@@ -198,8 +198,26 @@ function endOf(
     )
   return Math.min(next?.moment ?? Infinity, again?.moment ?? Infinity)
 }
+/** Finds from when on a stop can belong to a scenario although its first cited stop comes later: after the scenario before it, and after the code reached the line of that first stop for the last time before. Called by {@link checkMissing}. @example beginningOf(1, cited, uncited) // => 5 */
+function beginningOf(
+  scenario: number,
+  cited: CitedStops,
+  uncited: readonly RecordedStop[],
+): number {
+  const first = cited[scenario]?.find((stop) => stop !== undefined)
+  const before = cited
+    .slice(0, scenario)
+    .flat()
+    .findLast((stop) => stop !== undefined)
+  const earlier =
+    first &&
+    uncited.findLast(
+      (stop) => stop.moment < first.moment && isSamePlace(stop, first),
+    )
+  return Math.max(before?.moment ?? -Infinity, earlier?.moment ?? -Infinity)
+}
 /**
- * Refuses a null where the recording does hold a stop of that scenario at the line, so that no way looks shorter than it was. Called by {@link resolveScenarioSwitch}.
+ * Refuses a null where the recording does hold a stop of that scenario at the line, so that no way looks shorter than it was: at its end, between its stops, and in front of the first one the record cites. Called by {@link resolveScenarioSwitch}.
  * @example checkMissing(record, cited, stops, report) // notes “lines[2].stops[1]: stop 9 was recorded at this line in this scenario. Write it instead of null.”
  */
 function checkMissing(
@@ -213,21 +231,27 @@ function checkMissing(
     (stop) => !known.has(stop) && stop.withdrawal === undefined,
   )
   cited.forEach((passed, scenario) => {
-    const start = passed.find((stop) => stop !== undefined)?.moment ?? Infinity
+    const firstLine = passed.findIndex((stop) => stop !== undefined)
+    const start = passed[firstLine]
+    if (!start) return
+    const beginning = beginningOf(scenario, cited, uncited)
     const end = endOf(scenario, cited, uncited)
-    const during = uncited.filter(
-      ({ moment }) => moment > start && moment < end,
+    const own = uncited.filter(
+      ({ moment }) => moment > beginning && moment < end,
     )
     lines.forEach((line, index) => {
       const place = cited.flatMap((other) => other[index] ?? [])[0]
-      const missed =
-        line.stops[scenario] === null && place
-          ? during.find((stop) => isSamePlace(stop, place))
-          : undefined
+      if (line.stops[scenario] !== null || !place) return
+      const missed = own.find(
+        (stop) =>
+          isSamePlace(stop, place) &&
+          // Only a line above the first cited one can have been passed before it.
+          (index < firstLine || stop.moment > start.moment),
+      )
       if (missed)
         report.add(
           `lines[${index}].stops[${scenario}]`,
-          `stop ${missed.sequence} was recorded at this line in this scenario. Write it instead of null.`,
+          `stop ${missed.sequence} was recorded at this line ${missed.moment < start.moment ? `right before stop ${start.sequence} of this scenario` : 'in this scenario'}. Write it instead of null.`,
         )
     })
   })

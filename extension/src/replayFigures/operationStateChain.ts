@@ -1,13 +1,16 @@
 import { z } from 'zod'
 
-import { REDACTION_MASK } from '../constants'
-
+import {
+  compareMember,
+  compareReadings,
+  type Comparison,
+  type RecordedMember,
+} from './compareValues'
 import { createVariableCheck } from './createVariableCheck'
 import {
   cellOf,
   checkOneEach,
   checkOrder,
-  isPlainValue,
   momentOf,
   shownCellOf,
   stopAt,
@@ -27,13 +30,7 @@ import {
   type FigurePositions,
   type MaskText,
 } from './figureViews'
-import {
-  isOtherValue,
-  isSameValue,
-  recordedFactAt,
-  recordedMembersAt,
-  type RecordedMember,
-} from './recordedFact'
+import { recordedFactAt, recordedMembersAt } from './recordedFact'
 import type { RecordedStop } from './recordedStops'
 import {
   commonFields,
@@ -43,10 +40,11 @@ import {
   TEXT_LIMITS,
 } from './recordFields'
 import { SHOWN_VALUE_CHARS, startOfText } from './startOfText'
+import { isPlainValue } from './valueText'
 
 /** The most characters of an operation, which is written as the call it is. */
 const OPERATION_CHARS = 60
-/** The most members of one state a figure shows, and the most characters of each. */
+/** The most members of one state a figure shows, and the most characters of the name and of the value of each. */
 const SHOWN_MEMBERS = { count: 12, chars: 40 }
 
 /** 動作イメージ: one thing after each of several operations, from top to bottom. It has one path for all stops: a value that goes on under another name is a 運搬型. */
@@ -67,7 +65,7 @@ export const operationStateChainSchema = z.strictObject({
     .max(8),
 })
 type OperationStateChainRecord = z.infer<typeof operationStateChainSchema>
-/** One member of a state: an element of a list, or a field of an object with its name. */
+/** One member of a state: an element of a list or a Set, a field of an object with its name, or an entry of a Map with its key. */
 type StateMember = {
   name?: string
   text: string
@@ -116,29 +114,15 @@ function checkChain(
   if (states.filter(({ gap }) => !gap).length < 2)
     report.add('states', 'at least two states need a recorded value.')
 }
-/** Reads the members of a state that is a list or an object, when the recording holds all of them. Called by {@link resolveOperationStateChain}. @example membersAt(stop, 'history', cell) // => [{ text: "'/'" }, { text: "'/list'" }] */
-function membersAt(
+/** Reads the members of a state that is a list, an object or a collection, when the recording holds all of them. Called by {@link resolveOperationStateChain}. @example membersAt(stop, 'history', cell)?.map(({ text }) => text) // => ["'/'", "'/list'"] */
+const membersAt = (
   stop: RecordedStop,
   fact: string,
   cell: ReadCell,
-): readonly RecordedMember[] | undefined {
-  const hasMembers =
-    'text' in cell && cell.text !== REDACTION_MASK && !isPlainValue(cell.text)
-  return hasMembers ? recordedMembersAt(stop, fact) : undefined
-}
-/** Says whether a member is not in the state before, or not so. Two members whose names are hidden in part can be two of one name, so nothing is said of them. Called by {@link shownMembersOf}. @example isNewMember({ name: '1', text: "'/list'" }, [{ name: '0', text: "'/'" }]) // => true */
-function isNewMember(
-  { name, text }: RecordedMember,
-  before: readonly RecordedMember[],
-): boolean {
-  if (name.includes(REDACTION_MASK)) return false
-  const earlier = before.find((member) => member.name === name)
-  return (
-    !earlier || isOtherValue({ variables: earlier.text }, { variables: text })
-  )
-}
-/** What is known of a member beside the state before: that it is not there or not so, that nothing shows a change, or nothing at all. */
-type Comparison = 'new' | 'same' | 'unknown'
+): readonly RecordedMember[] | undefined =>
+  'text' in cell && !isPlainValue(cell.text)
+    ? recordedMembersAt(stop, fact)
+    : undefined
 /** The state before as a member is compared with it; it is one variable with the state that is drawn. */
 type StateBefore = {
   fact: string
@@ -147,34 +131,41 @@ type StateBefore = {
   /** Its members, when the recording holds all of them. */
   members: readonly RecordedMember[] | undefined
 }
-/** Writes the path of a member as a chat would. Called by {@link compareMember}. @example memberPathOf('cart', { name: '[0]', text: '1', isElement: true }) // => 'cart[0]' */
+/** Writes the path of a member as a chat would. Called by {@link compareWithBefore}. @example memberPathOf('cart', { name: '[0]', isElement: true }) // => 'cart[0]' */
 const memberPathOf = (
   fact: string,
-  { name, isElement }: RecordedMember,
+  { name, isElement }: Pick<RecordedMember, 'name' | 'isElement'>,
 ): string =>
   isElement ? `${fact}[${name.replace(/^\[|\]$/g, '')}]` : `${fact}.${name}`
 /**
  * Compares one member with the state before: with all its members where the recording holds them, else with the same member read there by itself, as a run inspects `state.message` of an object that was not recorded whole.
  * Called by {@link comparedMembersOf}.
- * @example compareMember({ name: 'message', text: "'Missing'" }, before) // => 'new' when the stop before inspected another state.message
+ * @example compareWithBefore(message, before) // => 'other' when the stop before inspected another state.message
  */
-function compareMember(
+function compareWithBefore(
   member: RecordedMember,
   { fact, above, here, members }: StateBefore,
 ): Comparison {
-  if (members) return isNewMember(member, members) ? 'new' : 'same'
+  if (members) return compareMember(member, { members, isWhole: true })
   const path = memberPathOf(fact, member)
   const earlier = recordedFactAt(above, path)
   const now = recordedFactAt(here, path)
-  if (earlier.status !== 'recorded' || now.status !== 'recorded')
-    return 'unknown'
-  if (isOtherValue(earlier.readings, now.readings)) return 'new'
-  return isSameValue(earlier.readings, now.readings) ? 'same' : 'unknown'
+  return earlier.status === 'recorded' && now.status === 'recorded'
+    ? compareReadings(earlier.readings, now.readings)
+    : 'unknown'
 }
 /** How many members without a comparison a state names. */
 const NAMED_MEMBERS = 3
 /** What stands without a comparison when nothing of a state has one. */
 const WHOLE_STATE = 'compared with the state before'
+/** Calls a member as a sentence can: an element of a list by its place. Called by {@link gapOfComparison}. @example calledOf({ name: '0', isElement: true }) // => '[0]' */
+const calledOf = ({
+  name,
+  isElement,
+}: Pick<RecordedMember, 'name' | 'isElement'>): string =>
+  isElement && /^\d+$/.test(name)
+    ? `[${name}]`
+    : startOfText(name, SHOWN_MEMBERS.chars)
 /** Words what was not compared: the whole state, or the members it names. Called by {@link shownMembersOf}. @example gapOfComparison([errors], 2) // => 'compared with the state before: errors' */
 function gapOfComparison(
   unknown: readonly RecordedMember[],
@@ -184,10 +175,10 @@ function gapOfComparison(
   const more = unknown.length - NAMED_MEMBERS
   return `${WHOLE_STATE}: ${unknown
     .slice(0, NAMED_MEMBERS)
-    .map(({ name }) => name)
+    .map(calledOf)
     .join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
-/** Gives the members of a state a figure shows, each whole until it leaves for its reader ({@link startOfText}), with a mark on each that the state before does not hold so. Called by {@link drawnStateOf}. @param compare - Compares a member with the state before; undefined for the first state, which has none. @example shownMembersOf([{ name: '1', text: "'/list'", isElement: true }], () => 'new') // => { members: [{ text: "'/list'", isNew: true }] } */
+/** Gives the members of a state a figure shows, each whole until it leaves for its reader ({@link startOfText}), with a mark on each that the state before does not hold so. Called by {@link drawnStateOf}. @param compare - Compares a member with the state before; undefined for the first state, which has none. @example shownMembersOf([list], () => 'other') // => { members: [{ text: "'/list'", isNew: true }] } */
 function shownMembersOf(
   members: readonly RecordedMember[],
   compare: ((member: RecordedMember) => Comparison) | undefined,
@@ -199,7 +190,7 @@ function shownMembersOf(
     members: members.slice(0, SHOWN_MEMBERS.count).map((member, index) => ({
       ...(member.isElement ? {} : { name: member.name }),
       text: member.text,
-      ...(known[index] === 'new' ? { isNew: true } : {}),
+      ...(known[index] === 'other' ? { isNew: true } : {}),
     })),
     ...(more > 0 ? { more } : {}),
     ...(unknown.length > 0
@@ -216,7 +207,7 @@ function comparedMembersOf(
   if (members.length === 0 && !before?.members)
     return { members: [], notCompared: WHOLE_STATE }
   return shownMembersOf(members, (member) =>
-    before ? compareMember(member, before) : 'unknown',
+    before ? compareWithBefore(member, before) : 'unknown',
   )
 }
 /** What a stop holds of the thing a chain is about. */
@@ -310,9 +301,12 @@ export const viewOfOperationStateChain = (
       cell: cellViewOf(cell, SHOWN_VALUE_CHARS['operation-state-chain']),
       ...(members
         ? {
-            members: members.map((member) => ({
-              ...member,
-              text: startOfText(member.text, SHOWN_MEMBERS.chars),
+            members: members.map(({ name, text, isNew }) => ({
+              ...(name === undefined
+                ? {}
+                : { name: startOfText(name, SHOWN_MEMBERS.chars) }),
+              text: startOfText(text, SHOWN_MEMBERS.chars),
+              ...(isNew ? { isNew } : {}),
             })),
           }
         : {}),
@@ -341,7 +335,7 @@ function tellState(
     })
   const shown = members.map(
     ({ name, text, isNew }) =>
-      `${name === undefined ? '' : `${name}: `}${startOfText(maskText(text), SHOWN_MEMBERS.chars)}${isNew ? ' (new)' : ''}`,
+      `${name === undefined ? '' : `${startOfText(maskText(name), SHOWN_MEMBERS.chars)}: `}${startOfText(maskText(text), SHOWN_MEMBERS.chars)}${isNew ? ' (new)' : ''}`,
   )
   return `${fact} = ${shown.length > 0 ? shown.join(' | ') : 'empty'}${more === undefined ? '' : ` and ${more} more`}${notCompared === undefined ? '' : `; not ${notCompared}`}`
 }

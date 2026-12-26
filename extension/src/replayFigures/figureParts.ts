@@ -1,15 +1,11 @@
 import { REDACTION_MASK } from '../constants'
 import { formatEventSeconds } from '../utils/formatEventSeconds'
 
-import {
-  isOtherValue,
-  namesHeldBy,
-  recordedFactAt,
-  type FactReadings,
-  type RecordedFact,
-} from './recordedFact'
+import { compareReadings, type FactReadings } from './compareValues'
+import { namesHeldBy, recordedFactAt, type RecordedFact } from './recordedFact'
 import type { RecordedStop } from './recordedStops'
 import { excerptOf } from './recordFields'
+import { isPreview } from './valueText'
 
 /** What stands where a stop does not hold a value. */
 export const NOT_RECORDED = 'Not recorded at this moment'
@@ -18,7 +14,7 @@ export type FigureCell =
   | {
       /** The whole recorded text. Its reader's form is cut where it leaves for the page or the chat ({@link startOfText}), after every mask. */
       text: string
-      /** Set when the recording proves that the variable ({@link createVariableCheck}) has another value than in the row above ({@link isOtherValue}). */
+      /** Set when the recording proves that the variable ({@link createVariableCheck}) has another value than in the row above ({@link compareReadings}). */
       isChanged?: true
       type?: string
       scope: string
@@ -193,7 +189,7 @@ export const isOtherCell = (
   above !== undefined &&
   !('isGap' in above) &&
   !('isGap' in cell) &&
-  isOtherValue(above.readings, cell.readings)
+  compareReadings(above.readings, cell.readings) === 'other'
 /** Gives a cell as a figure shows it. Called for every kind of figure. @param isChanged - Whether the recording proves that the variable changed since the row above. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, true) // => { text: '2', scope: 'Locals', isChanged: true } */
 export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
   if ('isGap' in cell) return { isGap: true }
@@ -207,31 +203,15 @@ type ValueLimit = { chars: number; why: string }
 const SHORT_VALUE: ValueLimit = { chars: 40, why: 'that read at one look' }
 /** A state, which can be a sentence: its box shows a label ({@link stateLabelsOf}), its stop the whole. No recording cuts a text as short as this. */
 export const STATE_VALUE: ValueLimit = { chars: 1000, why: 'a state may have' }
-/** A text in quotation marks, which is a whole value whatever stands in it. */
-const QUOTED = /^(["'`]).*\1$/s
-/** A number or a name with a meaning of its own, which is no text without its quotation marks. */
-const LITERAL =
-  /^(?:-?[\d._]+(?:e[+-]?\d+)?n?|-?Infinity|NaN|true|false|null|undefined|nil|None)$/i
-/** Says whether a text is a number or a name with a meaning of its own. @example isLiteral('120') // => true */
-export const isLiteral = (text: string): boolean => LITERAL.test(text)
-/** Says whether a value has nothing inside it: a number, such a name or a quoted text. @example isPlainValue("'open'") // => true */
-export const isPlainValue = (text: string): boolean =>
-  isLiteral(text) || QUOTED.test(text)
-/** How a debugger or an inspection writes an object, a list, a function or an address: `{a: 1}`, `Cart {…}`, `Map(2) {…}`, `(2) [1, 2]`, `(3)`, `([0]="a")`, `Array(3)`, `2 values`, `size=2`, `ƒ open()`, `0x00006000`. Two of them can read alike and differ. */
-const PREVIEW =
-  /^\{|^[\w.$:<>]+(?:\(\d+\))? ?\{|^(?:\(\d+\) ?)?\[(?!not set\]$)|^\((?:\d+\)$|\[)|^\w*(?:Array|List|Map|Set)\(\d+\)|^\d+ (?:values?|elements?|key\/value pairs?)$|^size=\d+|^(?:ƒ|function|class)\b|^0x[\da-f]+/i
-/** What a debugger writes for no value at all, with a type of the same name. */
-const NO_VALUE = /^(?:undefined|null|nil|None)$/
 /** Says why a value cannot stand for itself, or nothing; a text that is only the name of its type stands for an object whose content the recording keeps back. Called by {@link shortValueOf}. @example problemOfShort('{a: 1}', undefined) // => 'is an object, a list or a function' */
 function problemOfShort(
   text: string,
   type: string | undefined,
 ): string | undefined {
   if (text.includes(REDACTION_MASK)) return 'is hidden'
-  const isTypeName = text === type && !NO_VALUE.test(text)
-  if (isTypeName || (!QUOTED.test(text) && PREVIEW.test(text)))
-    return 'is an object, a list or a function'
-  return undefined
+  return isPreview(text, type)
+    ? 'is an object, a list or a function'
+    : undefined
 }
 /** Says that a value is too long for its figure, or nothing. Called by {@link shortValueOf}. @example problemOfLength('x'.repeat(41), SHORT_VALUE) // => 'has 41 characters, more than the 40 that read at one look,' */
 const problemOfLength = (

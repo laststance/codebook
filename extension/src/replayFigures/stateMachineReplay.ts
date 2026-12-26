@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { compareReadings, type FactReadings } from './compareValues'
 import { createVariableCheck } from './createVariableCheck'
 import {
   cellOf,
@@ -22,7 +23,7 @@ import {
   type FigurePositions,
   type MaskText,
 } from './figureViews'
-import { isSameValue } from './recordedFact'
+import { recordedFactAt } from './recordedFact'
 import type { RecordedStop } from './recordedStops'
 import {
   commonFields,
@@ -37,6 +38,8 @@ import { EMPTY_TEXT, stateLabelsOf } from './stateLabels'
 
 /** How many different values one figure draws as states, so that a narrow summary holds them all. */
 const MOST_STATES = 8
+/** How many stops one figure follows the variable through. */
+const MOST_EVENTS = 24
 
 /** State Machine Replay: one variable whose value is a state, and what happened before each stop. It has one path for all stops: that another name stands for the same variable is nothing a recording proves. */
 export const stateMachineReplaySchema = z.strictObject({
@@ -52,7 +55,7 @@ export const stateMachineReplaySchema = z.strictObject({
       }),
     )
     .min(2)
-    .max(24),
+    .max(MOST_EVENTS),
 })
 type StateMachineReplayRecord = z.infer<typeof stateMachineReplaySchema>
 /** A State Machine Replay with its recorded states, in the order in which the run first had them. */
@@ -81,13 +84,18 @@ export type StateMachineReplayView = Pick<
   moves: { from: number; to: number; events: number[] }[]
 }
 
-/** Finds the place of a state among those met so far, or gives it the next one. Called by {@link resolveStateMachineReplay}. @example placeAmong([open], open) // => 0 */
-function placeAmong(states: ShortValue[], value: ShortValue): number {
-  const place = states.findIndex((state) =>
-    isSameValue(state.readings, value.readings),
+/** Finds the place of a state among those met so far, or gives it the next one. Called by {@link resolveStateMachineReplay}. @returns Nothing when the recording cannot tell the value from one of them. @example placeAmong([open], open) // => 0 */
+function placeAmong(
+  states: ShortValue[],
+  value: ShortValue,
+): number | undefined {
+  const proofs = states.map((state) =>
+    compareReadings(state.readings, value.readings),
   )
+  const place = proofs.indexOf('same')
   const known = states[place]
-  if (!known) return states.push(value) - 1
+  if (!known)
+    return proofs.includes('unknown') ? undefined : states.push(value) - 1
   // A state that both records of a stop write is told from the next ones by either.
   known.readings = { ...value.readings, ...known.readings }
   return place
@@ -131,6 +139,68 @@ function checkOneVariable(
     before = stop
   })
 }
+/** An event with a recorded state, for the look at what stands between two of them. */
+type ReadEvent = { event: number; stop: RecordedStop; readings: FactReadings }
+/**
+ * Finds the stops between two events that a figure cannot leave out: at each the variable has another state than right before, and the page says that none is recorded there.
+ * Called by {@link checkPassedStates}. The last change is the event's own when it leads to its state: it was only seen earlier than the event cites it.
+ * @param between - The stops the recording holds there, in its order, that read the variable of both events.
+ * @example passedStatesOf(open, open, [failedStop], 'status') // => [failedStop]
+ */
+function passedStatesOf(
+  above: FactReadings,
+  here: FactReadings,
+  between: readonly RecordedStop[],
+  fact: string,
+): RecordedStop[] {
+  let last = above
+  const changes = between.filter((stop) => {
+    const held = recordedFactAt(stop, fact)
+    const isChange =
+      held.status === 'recorded' &&
+      compareReadings(last, held.readings) === 'other'
+    if (isChange) last = held.readings
+    return isChange
+  })
+  return compareReadings(last, here) === 'other'
+    ? changes
+    : changes.slice(0, -1)
+}
+/**
+ * Refuses events that leave out a stop with another state, so that no arrow and no “stays” denies what the recording holds. Called by {@link resolveStateMachineReplay}.
+ * @param read - The events with a state, in the order of the recording.
+ * @example checkPassedStates(read, 'status', stops, report) // notes “events[1]: between stop 2 and stop 4, “status” has another state at stop 3. …”
+ */
+function checkPassedStates(
+  read: readonly ReadEvent[],
+  fact: string,
+  stops: StopsBySequence,
+  report: Report,
+): void {
+  const isOneVariable = createVariableCheck()
+  read.forEach(({ event, stop: here, readings }, index) => {
+    const above = read[index - 1]
+    if (!above) return
+    const between = [...stops.values()].filter(
+      (stop) =>
+        stop.withdrawal === undefined &&
+        stop.moment > above.stop.moment &&
+        stop.moment < here.moment &&
+        isOneVariable(above.stop, stop, fact),
+    )
+    const passed = passedStatesOf(above.readings, readings, between, fact)
+    if (passed.length > 0)
+      report.add(
+        `events[${event}]`,
+        `between stop ${above.stop.sequence} and stop ${here.sequence}, “${excerptOf(fact)}” has another state at ${passed.length === 1 ? 'stop' : 'stops'} ${passed
+          .slice(0, MOST_EVENTS)
+          .map(({ sequence }) => sequence)
+          .join(
+            ', ',
+          )}. Add what is left out, so that the figure does not deny it, or take a Trace Table.`,
+      )
+  })
+}
 /** Reads the states of a State Machine Replay. Called by {@link resolveExplainer}. @example resolveStateMachineReplay(record, stops, report).states // => ['"connecting"', '"open"'] */
 export function resolveStateMachineReplay(
   { kind, id, title, point, fact, events }: StateMachineReplayRecord,
@@ -162,16 +232,31 @@ export function resolveStateMachineReplay(
     fact,
     report,
   )
+  checkPassedStates(
+    cited.flatMap((stop, event) => {
+      const readings = values[event]?.readings
+      return stop && readings ? [{ event, stop, readings }] : []
+    }),
+    fact,
+    stops,
+    report,
+  )
   const states: ShortValue[] = []
   const drawn = events.flatMap(({ label, gap }, event) => {
     const stop = cited[event]
     const value = values[event]
     if (!stop || (!value && !gap)) return []
+    const state = value && placeAmong(states, value)
+    if (value && state === undefined)
+      report.add(
+        `events[${event}]`,
+        `the recording does not tell whether “${excerptOf(fact)}” at stop ${stop.sequence} is a state of an earlier event or another one. Leave this stop out.`,
+      )
     return [
       {
         ...momentOf(stop),
         label,
-        ...(value ? { state: placeAmong(states, value) } : {}),
+        ...(state === undefined ? {} : { state }),
       },
     ]
   })

@@ -1,19 +1,21 @@
-import { REDACTION_MASK } from '../constants'
 import { isReplayValueStandIn } from '../utils/isReplayValueStandIn'
 import {
   frameVariablesOf,
   membersOf,
-  shownTextOf,
   variablesAt,
   type SnapshotVariable,
   type Way,
 } from '../utils/snapshotPaths'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
+import {
+  insideOf,
+  readingsOf,
+  type FactReadings,
+  type RecordedMember,
+} from './compareValues'
 import type { RecordedStop } from './recordedStops'
 
-/** One value as the run's inspection and as the debugger's variables write it; either can be missing, and the two can write the same value differently. */
-export type FactReadings = { inspected?: string; variables?: string }
 /** A value a stop holds. */
 type RecordedValue = {
   status: 'recorded'
@@ -21,7 +23,7 @@ type RecordedValue = {
   type?: string
   /** The scope the variable stands in, or that the run inspected the path itself. */
   scope: string
-  /** The value as each record of the stop writes it, for a comparison with another stop ({@link isOtherValue}). */
+  /** The value as each record of the stop writes it, for a comparison with another stop ({@link compareReadings}). */
   readings: FactReadings
 }
 /** What a stop holds at a path. */
@@ -69,7 +71,7 @@ function inspectedFactAt(
     text,
     ...(type === undefined ? {} : { type }),
     scope: INSPECTED_SCOPE,
-    readings: { inspected: text },
+    readings: { inspected: text, ...(type === undefined ? {} : { type }) },
   }
 }
 
@@ -88,7 +90,8 @@ export function recordedFactAt(stop: RecordedStop, path: string): RecordedFact {
   const inspected = inspectedFactAt(stop, path)
   const reached = variablesAt(stop.snapshot, path)
   const [first] = reached
-  if (inspected?.status === 'recorded') return withVariable(inspected, reached)
+  if (inspected?.status === 'recorded')
+    return withVariable(inspected, reached, stop)
   if (inspected) return inspected
   if (!first || reached.every(({ variable }) => isReplayValueStandIn(variable)))
     return first || inspectedAt(stop, path, 'value').length > 0
@@ -99,54 +102,34 @@ export function recordedFactAt(stop: RecordedStop, path: string): RecordedFact {
       status: 'ambiguous',
       names: [...new Set(reached.map(({ from }) => from.ownName))],
     }
-  return variableFactOf(first)
+  return variableFactOf(first, stop)
 }
-/** Reads a value as the debugger's variables hold it. Called by {@link recordedFactAt} and {@link withVariable}. @example variableFactOf(way) // => { status: 'recorded', text: '900', type: 'Double', scope: 'Locals', readings: { variables: '900' } } */
-function variableFactOf({ from, variable }: Way): RecordedValue {
-  const text = shownTextOf(variable)
-  const { type } = variable
+/** Reads a value as the debugger's variables hold it. Called by {@link recordedFactAt} and {@link withVariable}. @example variableFactOf(way, stop).text // => '900' */
+function variableFactOf(
+  { from, variable }: Way,
+  { snapshot }: RecordedStop,
+): RecordedValue {
+  const readings = readingsOf({ variable, snapshot })
+  const { variables: text = '', type } = readings
   return {
     status: 'recorded',
     text,
-    ...(type === undefined ? {} : { type: stripTerminalControls(type) }),
+    ...(type === undefined ? {} : { type }),
     scope: stripTerminalControls(from.scope),
-    readings: { variables: text },
+    readings,
   }
 }
-/** Adds what the debugger's variables hold at an inspected path, for a comparison with a stop that did not inspect it. Called by {@link recordedFactAt}. @example withVariable(inspected, variablesAt(stop.snapshot, 'x')).readings // => { inspected: '412', variables: '412' } */
+/** Adds what the debugger's variables hold at an inspected path, for a comparison with a stop that did not inspect it. Called by {@link recordedFactAt}. @example withVariable(inspected, variablesAt(stop.snapshot, 'x'), stop).readings.variables // => '412' */
 function withVariable(
   inspected: RecordedValue,
   reached: readonly Way[],
+  stop: RecordedStop,
 ): RecordedValue {
   const [only] = reached
   if (reached.length !== 1 || !only || isReplayValueStandIn(only.variable))
     return inspected
-  const { readings } = variableFactOf(only)
+  const { readings } = variableFactOf(only, stop)
   return { ...inspected, readings: { ...inspected.readings, ...readings } }
-}
-
-/** A text that is a whole value and no preview of one: a number, a name such as `true` or `nil`, or a quoted text. Its quotation marks are taken off, since the inspection and the variables can use different ones. Called by {@link isOtherValue}. @example wholeValueOf("'ada'") // => 'ada' */
-function wholeValueOf(text: string): string | undefined {
-  if (/^-?[\w.]+$/.test(text)) return text
-  return /^(["'`])([^"'`\\…]*)\1$/.exec(text)?.[2]
-}
-/**
- * Says whether two stops hold different values at a path, only where their records prove it: two texts of the same kind of record that differ, else two whole values. A masked text proves nothing, and neither do two equal texts, which can be previews: a Bash array reads `(3)` as a variable and `([0]="3" …)` where it was inspected, so one equal record never outweighs the other.
- * Called for a cell of a Trace Table and the one above it.
- * @example isOtherValue({ variables: '900' }, { inspected: '412', variables: '412' }) // => true
- * @example isOtherValue({ variables: '(3)', inspected: '([0]="3")' }, { variables: '(3)', inspected: '([0]="1")' }) // => true
- * @example isOtherValue({ variables: "'ada'" }, { inspected: '"ada"' }) // => false
- */
-export function isOtherValue(above: FactReadings, here: FactReadings): boolean {
-  const texts = [above, here].flatMap((readings) => Object.values(readings))
-  if (texts.some((text) => text.includes(REDACTION_MASK))) return false
-  const shared = (['variables', 'inspected'] as const).filter(
-    (record) => above[record] !== undefined && here[record] !== undefined,
-  )
-  if (shared.length > 0)
-    return shared.some((record) => above[record] !== here[record])
-  const [one, other] = texts.map(wholeValueOf)
-  return one !== undefined && other !== undefined && one !== other
 }
 
 /** Writes a path one way for a comparison with another: `stats["hits"]` as `stats.hits`. Called by {@link isOneValueAt}. @example comparablePathOf("stats['hits']") // => 'stats.hits' */
@@ -172,68 +155,20 @@ export function isOneValueAt(
   )
 }
 
-/** One member of a list or an object as the debugger recorded it. */
-export type RecordedMember = {
-  name: string
-  text: string
-  /** Set for an element of a list, whose name is its place. */
-  isElement?: true
-}
-/** What a debugger lists beside the members of a value: `[[Prototype]]`, `[[Entries]]`, `__proto__`. */
-const DEBUGGER_ENTRY = /^(?:\[\[.*\]\]|__proto__)$/
-/** The name of a list's element: `0` in JavaScript, `[0]` in LLDB. */
-const ELEMENT_NAME = /^(?:\d+|\[\d+\])$/
 /**
- * Reads the members of the one list or object a stop holds at a path, each masked as {@link recordedFactAt} masks a value.
+ * Reads the members of the one list, object or collection a stop holds at a path, each masked as {@link recordedFactAt} masks a value.
  * Called by {@link resolveOperationStateChain}.
  * @returns The members, none for an empty list; undefined when the recording does not hold all of them, or the path leads to no such value.
- * @example recordedMembersAt(stop, 'history') // => [{ name: '0', text: "'/'", isElement: true }]
+ * @example recordedMembersAt(stop, 'history')?.map(({ text }) => text) // => ["'/'"]
  */
 export function recordedMembersAt(
   stop: RecordedStop,
   path: string,
-): RecordedMember[] | undefined {
+): readonly RecordedMember[] | undefined {
   const [only, ...others] = variablesAt(stop.snapshot, path)
   if (!only || others.length > 0) return undefined
-  const { children, unavailable, value } = only.variable
-  if (unavailable !== undefined || value === REDACTION_MASK) return undefined
-  const members = membersOf(only.variable, stop.snapshot)
-    .map(({ variable }) => variable)
-    .filter(({ name }) => !DEBUGGER_ENTRY.test(name))
-  if (members.some((member) => isReplayValueStandIn(member))) return undefined
-  const isList =
-    members.every(({ name }) => ELEMENT_NAME.test(name) || name === 'length') &&
-    children.length > 0
-  return children.length === 0
-    ? undefined
-    : members
-        .filter(({ name }) => !isList || name !== 'length')
-        .map((member) => ({
-          name: stripTerminalControls(member.name),
-          text: shownTextOf(member),
-          ...(isList ? { isElement: true } : {}),
-        }))
-}
-
-/** Takes the quotation marks off a text: a test's inspection writes a text without them. Called by {@link isSameValue}. @example withoutQuotes("'open'") // => 'open' */
-const withoutQuotes = (text: string | undefined): string | undefined =>
-  text === undefined ? undefined : (/^(["'`])(.*)\1$/s.exec(text)?.[2] ?? text)
-/**
- * Says whether two stops hold one value at a path, for values that stand for themselves ({@link shortValueOf}): by the records both stops have, else by their texts without quotation marks.
- * Called for the states of a State Machine Replay.
- * @example isSameValue({ variables: "'open'" }, { inspected: 'open' }) // => true
- * @example isSameValue({ variables: "'1'", inspected: '1' }, { variables: '1', inspected: '1' }) // => false
- */
-export function isSameValue(one: FactReadings, other: FactReadings): boolean {
-  const shared = (['variables', 'inspected'] as const).filter(
-    (record) => one[record] !== undefined && other[record] !== undefined,
-  )
-  if (shared.length > 0)
-    return shared.every((record) => one[record] === other[record])
-  return (
-    withoutQuotes(one.variables ?? one.inspected) ===
-    withoutQuotes(other.variables ?? other.inspected)
-  )
+  const inside = insideOf({ variable: only.variable, snapshot: stop.snapshot })
+  return inside?.isWhole ? inside.members : undefined
 }
 
 /** Finds the deepest variable a path does go through, for the names inside it. Called by {@link namesHeldBy}. @example holderOf(stop, 'card.orign.x')?.name // => 'card' */

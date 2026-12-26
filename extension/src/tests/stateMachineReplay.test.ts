@@ -339,6 +339,37 @@ test('a value in a masked place, and an object that reads as its class alone, ar
   )
 })
 
+// Value: protects=the learner whose state holds an emoji where its label is cut; fails_when=the label ends with half of it, which reads as an unknown character; why_new=review of 0.2.198; seam=none
+test('the label of a long state never ends inside an emoji', () => {
+  // Arrange
+  const sentence = (end: string) =>
+    `'abcdefghij😀 ${'y'.repeat(40)} one ${end}'`
+  const stops = [
+    recordedStopEntry(2, { values: { status: sentence('two') } }),
+    recordedStopEntry(4, { values: { status: sentence('six') } }),
+  ]
+
+  // Act
+  const { figure } = shownAt(
+    {
+      ...CONNECTION,
+      events: [
+        { stop: 2, label: 'starts' },
+        { stop: 4, label: 'goes on' },
+      ],
+    },
+    stops,
+    4,
+  )
+
+  // Assert
+  assert.deepEqual(
+    figure.kind === 'state-machine-replay' &&
+      figure.states.map(({ label }) => label),
+    ["'abcdefghij…one two'", "'abcdefghij…one six'"],
+  )
+})
+
 // Value: protects=the learner whose form keeps a whole sentence in its state, which starts empty: they see each state, can tell two that begin alike, and read the one they stand at whole; fails_when=the sentence is refused, two sentences become one state because their labels are cut alike, an empty text leaves a box without words, or the answer to the chat shows half of a typed secret; why_new=seen natively in Devin Desktop: `state.message` of an invoice form, 43 characters, was refused; seam=none
 test('a state can be a sentence: its box shows a label, its stop the whole, and two that begin alike stay two states', () => {
   // Arrange
@@ -411,5 +442,78 @@ test('the answer to a save tells each event with the state it left and the one i
   assert.equal(
     masked[1],
     `stop 4 (server answers): status "connecting" → '[masked]'`,
+  )
+})
+
+// Value: protects=the learner from a machine that denies what the recording holds: “stays open” over a stop where it had failed; fails_when=a stop with another state between two events is left out without a word, or one that only sees the change earlier, or another variable of that name, refuses a true record; why_new=review of 0.2.198: the page adds that no state is recorded between two stops; seam=none
+test('a stop with another state between two events is asked for, and one that shows nothing new is not', () => {
+  // Arrange
+  const loop = (sequence: number, status: string, functionName = 'poll') =>
+    recordedStopEntry(sequence, {
+      functionName,
+      line: sequence,
+      scopes: [['Local', { status }]],
+    })
+  const stops = [
+    loop(2, "'open'"),
+    loop(3, "'failed'"),
+    loop(4, "'failed'"),
+    loop(5, "'open'"),
+    loop(6, "'closed'"),
+    loop(7, "'closed'"),
+    loop(8, "'lost'", 'retry'),
+    loop(9, "'closed'"),
+  ]
+  const answerFor = (...cited: number[]) =>
+    refusalOf(
+      [
+        {
+          ...CONNECTION,
+          events: cited.map((stop) => ({ stop, label: 'goes on' })),
+        },
+      ],
+      stops,
+    )
+
+  // Act and assert
+  assert.equal(
+    answerFor(2, 5, 7),
+    '1 place in the figures (explainers) must be corrected:\n- “connection” events[1]: between stop 2 and stop 5, “status” has another state at stop 3. Add what is left out, so that the figure does not deny it, or take a Trace Table.',
+  )
+  assert.match(
+    answerFor(2, 7),
+    /events\[1\]: between stop 2 and stop 7, “status” has another state at stops 3, 5\./,
+  )
+  assert.equal(answerFor(2, 3, 5, 7), 'saved')
+  assert.equal(answerFor(2, 4, 5, 9), 'saved')
+})
+
+// Value: protects=the learner whose recording writes one text in two ways; fails_when=a text with an apostrophe becomes two states because the inspection and the debugger escape it differently, or a state is guessed where the recording cannot tell; why_new=review of 0.2.198, one rule for what two recorded values prove; seam=none
+test('a text is one state however its quotation marks are escaped, and a value the recording cannot tell is refused', () => {
+  // Arrange
+  const stops = [
+    recordedStopEntry(2, { values: { status: '"it\'s on"' } }),
+    recordedStopEntry(4, { scopes: [['Local', { status: "'it\\'s on'" }]] }),
+    recordedStopEntry(6, { scopes: [['Local', { status: "'off'" }]] }),
+    recordedStopEntry(8, { scopes: [['Local', { status: "'1'" }]] }),
+    recordedStopEntry(9, { values: { status: '1' } }),
+  ]
+  const recordOf = (...cited: number[]) => ({
+    ...CONNECTION,
+    events: cited.map((stop) => ({ stop, label: 'goes on' })),
+  })
+
+  // Act and assert
+  assert.deepEqual(
+    drawnFigureOf(figureFrom(recordOf(2, 4, 6), stops), (text) => text).shows,
+    [
+      'stop 2 (goes on): status is "it\'s on"',
+      'stop 4 (goes on): status stays "it\'s on"',
+      "stop 6 (goes on): status \"it's on\" → 'off'",
+    ],
+  )
+  assert.match(
+    refusalOf([recordOf(6, 8, 9)], stops),
+    /events\[2\]: the recording does not tell whether “status” at stop 9 is a state of an earlier event or another one\. Leave this stop out\./,
   )
 })

@@ -2,9 +2,9 @@ import { z } from 'zod'
 
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
+import { compareReadings } from './compareValues'
 import {
   cellOf,
-  isLiteral,
   momentOf,
   shortValueOf,
   stopAt,
@@ -19,7 +19,7 @@ import {
   type FigureMomentView,
   type FigurePositions,
 } from './figureViews'
-import { isSameValue, recordedFactAt } from './recordedFact'
+import { recordedFactAt } from './recordedFact'
 import {
   commonFields,
   factPath,
@@ -27,6 +27,7 @@ import {
   stopSequence,
   TEXT_LIMITS,
 } from './recordFields'
+import { isLiteral } from './valueText'
 
 /** Place Your Bets: one question about one recorded value, with other answers a reader may think of. The record never holds the recorded one: the author would then write a value ({@link choicesOf} adds it). */
 export const placeYourBetsSchema = z.strictObject({
@@ -111,7 +112,7 @@ const answerMomentsOf = (
   [...stops.values()].flatMap((stop) => {
     const held = recordedFactAt(stop, fact)
     return held.status === 'recorded' &&
-      isSameValue(held.readings, answer.readings)
+      compareReadings(held.readings, answer.readings) === 'same'
       ? [stop.moment]
       : []
   })

@@ -1,3 +1,5 @@
+import { cutToSavedTextLimit } from '../utils/cutToSavedTextLimit'
+
 import { startOfText } from './startOfText'
 
 /** The most characters a label of a state has: what two lines of a box hold in a narrow summary. */
@@ -22,13 +24,14 @@ function labelWithDifference(value: string, alike: readonly string[]): string {
   )
   // The word before the difference is kept, where one begins near it.
   const word = value.lastIndexOf(' ', differsAt - 2) + 1
-  const from = differsAt - word > WORD_REACH_CHARS ? differsAt - 6 : word
-  return from <= KEPT_START_CHARS
-    ? startOfText(value, LABEL_CHARS)
-    : startOfText(
-        `${value.slice(0, KEPT_START_CHARS)}…${value.slice(from)}`,
-        LABEL_CHARS,
-      )
+  const reach = differsAt - word > WORD_REACH_CHARS ? differsAt - 6 : word
+  if (reach <= KEPT_START_CHARS) return startOfText(value, LABEL_CHARS)
+  // Both cuts leave a character of two halves, as an emoji is, whole.
+  const from = cutToSavedTextLimit(value, reach, '').length
+  return startOfText(
+    `${cutToSavedTextLimit(value, KEPT_START_CHARS, '')}…${value.slice(from)}`,
+    LABEL_CHARS,
+  )
 }
 /**
  * Gives each state of a figure a label that fits its box and that a reader can tell from the others. The states are compared by their whole values before: a label only names one.

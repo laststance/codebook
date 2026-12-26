@@ -94,6 +94,7 @@ One variable whose value is a state, and what moved it on. Codebook draws each r
 - `fact`: the variable that holds the state: a number, a name or a text, not an object. A text can be a whole sentence, such as a form's message; Codebook shortens it in the drawing and shows it whole at its stop. Every stop must read one variable: a variable of one function, seen again when the function pauses once more, or one of a block that holds both stops. The same name in another function, block, page or worker is another variable, and the save is refused; take a `trace-table` there.
 - `events`: 2 to 24, each `stop` and `label` (what happened just before this stop, at most 40 characters). Optional `"gap": true` where the stop does not hold it.
 - It needs two states at least and takes eight at most. With one state write a sentence; with many values take a `trace-table`.
+- Leave out no stop at which the variable had another state: the figure says that no other one is recorded between two events, so the save is refused and names the stops to add. A stop that shows nothing new can stay out.
 - A stop is one look. Between two stops the thing can pass a state nobody recorded, so never write that it goes “directly” from one to the other.
 
 ```json
@@ -147,10 +148,10 @@ The same lines of code under two to four conditions, such as the good way and a 
 
 ## operation-state-chain
 
-One thing and what each of three to six calls does to it, from top to bottom: state, operation, next state. Take it for a list or an object: Codebook shows its recorded members one by one and marks those the state before does not hold so. For one value that turns into another take `carry`.
+One thing and what each of three to six calls does to it, from top to bottom: state, operation, next state. Take it for a list, an object, a Map or a Set: Codebook shows its recorded members one by one, a Map's entries under their keys, and marks those the state before does not hold so. For one value that turns into another take `carry`.
 
 - `fact`: the variable that holds the thing, the same thing at every stop.
-- Codebook marks what is new only where the recording proves one variable: two lines of one function with a name, or of one block. It compares all members when both stops recorded the thing whole, else each member that both stops hold: inspect `state.message` at both. The state names what was “Not compared with the state before”; do not say of it that a call added or changed nothing.
+- Codebook marks what is new only where the recording proves one variable: two lines of one function with a name, or of one block. It compares all members when both stops recorded the thing whole, else each member that both stops hold: inspect `state.message` at both. A member that reads alike, as `{…}` does, is compared by what was recorded inside it. The state names what was “Not compared with the state before”: a hidden member, a function, an object that was not recorded whole; do not say of it that a call added or changed nothing.
 - `states`: 2 to 8, each `stop`, `operation` (what ran between the state before and this one, as the code calls it, at most 60 characters; the first state has none), optional `note` (at most 200 characters), and `"gap": true` where the stop does not hold it.
 - A stop pauses before its line runs, so cite the stop after the call.
 - It shows at most 12 members of a state, and the value as one text when the recording does not hold all of them.
