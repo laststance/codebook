@@ -2373,6 +2373,8 @@ export class ReplayOpening {
       throw new Error(
         'Recorded source has not reached the matching native reader.',
       )
+    // The source may stand in a column made for it, which no arrangement measured.
+    await this.host.renewReceiptOfReturnedSource(sourceReturn, signal)
     watch.lap('source')
     // Keep Application loading until native Run and Debug loads the historical values or its short grace elapses.
     let inspection: ReplayInspection | undefined

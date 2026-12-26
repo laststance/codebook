@@ -7353,6 +7353,11 @@ export class StudyWorkspace {
         sourcePlacement = reentryReceipt
       else if (reentry === undefined && this.applicationGroup)
         sourcePlacement = reentryReceipt
+      await this.prepareSourceColumnOfStandingReplay(
+        signal,
+        { firstOpen, compositionChanged },
+        this.replayOpening.sourceReturnOfEntry(origin, forAgent),
+      )
       await this.renderSelection(
         true,
         (origin === 'study' && !this.loading && !this.sourceReady()) ||
@@ -8224,11 +8229,15 @@ export class StudyWorkspace {
       // The learner's Return supersedes every test replay entry still waiting for its turn (Cycle 0052 task 12).
       this.supersedeReplayEntries()
       await this.returnCurrentSelection()
+      await this.renewReceiptOfReturnedSource('learner')
     }
     if (action === 'source') {
       // A test replay's source is its recorded-source slot; the Study's own selection shows no article source (F156), so Focus source fronts the slot (F383).
       if (this.testReplayHoldsComposition()) await this.focusNodeSourceSlot()
-      else await this.renderSelection(false)
+      else {
+        await this.renderSelection(false)
+        await this.renewReceiptOfReturnedSource('learner')
+      }
     }
     if (action === 'focus-app') await this.focusApplication(fromPane)
     if (action === 'focus-context') {
@@ -15137,7 +15146,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render.
+   * Makes the group beside the Application the main editor's last active group before a recording shows its source, so that Cursor's Agent part does not send that show into the Application's own group; {@link ReplayOpening.presentPlayback} calls it before each moment's source render, and {@link prepareSourceColumnOfStandingReplay} before the first render of a replay that takes over standing panes.
    *
    * A recording's new Application group does this when it is allocated ({@link ReplayOpening.ensureReplayViewport}). An Application that stands already (a live run's pane, or the recording's own after the learner closed only the source tab) needs it each time the source is shown again, as a live run's reuse of the kept pane does ({@link prepareRetainedStopFileDestination}).
    * Nothing is run while this recording's source stands in an editor, when the render would refuse to place it ({@link admitsRecordedSourceReturn}), without a retained Application at Codebook's own placement, in VS Code, beside a chat editor window, and while another main group was active last ({@link keptApplicationNeedsStopFileDestination}).
@@ -15165,6 +15174,28 @@ export class StudyWorkspace {
         return
     }
     await this.prepareDestinationBesideRetainedApplication(signal)
+  }
+
+  /**
+   * Makes a column for the source of a browser replay that takes over a replay's standing panes; called by {@link open} before its first render.
+   * Why: a test replay's source can be alone in its column, which closes with the replay. Beside Cursor's Agent part the next show then opened in the Application's column, in front of the recorded application (Cycle 0200 task 5d).
+   * @param signal - The entry's cancellation.
+   * @param entry - Whether the entry is a first open or changes the composition; either prepares its own columns.
+   * @param recordedSourceReturn - How the entry returns the source ({@link ReplayOpening.sourceReturnOfEntry}).
+   * @throws What {@link prepareRecordedSourceDestination} throws.
+   * @example await this.prepareSourceColumnOfStandingReplay(signal, { firstOpen: false, compositionChanged: false }, 'learner')
+   */
+  private async prepareSourceColumnOfStandingReplay(
+    signal: AbortSignal | undefined,
+    entry: { firstOpen: boolean; compositionChanged: boolean },
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+  ): Promise<void> {
+    if (entry.firstOpen || entry.compositionChanged || !this.recordingActive)
+      return
+    await this.prepareRecordedSourceDestination(
+      signal ?? new AbortController().signal,
+      recordedSourceReturn,
+    )
   }
 
   /**
@@ -28331,6 +28362,20 @@ export class StudyWorkspace {
   ): void {
     owned.layout = layout
     this.groupSizesBeforeExpand = undefined
+    this.errors.delete('layout')
+    this.writeMeasuredReceipt(layout, panes)
+  }
+
+  /**
+   * Writes the receipt of an arrangement that stands, from a layout just measured; called by {@link adoptManualApplicationLayout} and {@link renewReceiptOfStandingPanes}.
+   * @param layout - The measured layout of the main editor.
+   * @param panes - The Study panes as they stand now.
+   * @example this.writeMeasuredReceipt(layout, this.studyPanePositions())
+   */
+  private writeMeasuredReceipt(
+    layout: unknown,
+    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+  ): void {
     this.layoutReceipt = {
       mode: 'study',
       signature: JSON.stringify(layout),
@@ -28340,8 +28385,68 @@ export class StudyWorkspace {
       })),
       panes,
     }
-    this.errors.delete('layout')
     this.publish()
+  }
+
+  /**
+   * Gives the panes that stand now a layout receipt of their own, when the receipt still speaks of the panes before Codebook changed them itself: a browser replay took over a test replay's panes, or a pane or source that had been closed came back.
+   * Why: an entry into a standing composition arranges nothing, so the receipt of the panes before it stayed, and the Learning summary told a layout that stands right as wrong for as long as the replay was open (Cycle 0200 task 5d).
+   * Called by {@link arrange} for such an entry, inside the layout queue, and by {@link renewReceiptOfReturnedSource}. It moves and resizes nothing. A pane outside its column, an enlarged pane and a layout that cannot be measured keep the receipt, so nothing is confirmed that nobody checked.
+   * @param readLayout - Measures the main editor.
+   * @param assertCurrent - Throws when the entry is no longer the current one.
+   * @throws What `assertCurrent` throws; a failed measurement leaves the receipt as it is.
+   * @example await this.renewReceiptOfStandingPanes(() => this.readPassivePresentationLayout(), assertCurrent)
+   */
+  private async renewReceiptOfStandingPanes(
+    readLayout: () => Promise<unknown>,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (
+      this.hasActiveEnlargeOrRead() ||
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    // The replay opens without its receipt too: the summary then says that the layout is not confirmed.
+    const layout = await readLayout().catch(() => undefined)
+    assertCurrent()
+    if (
+      editorLayoutGroupCount(layout) === undefined ||
+      isCollapsedEditorLayout(layout) ||
+      // The learner may have moved a pane while the editor answered.
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    const owned = this.reusableOwnedApplicationGroup()
+    // The Application's own record of the grid follows when it speaks of these columns; a column the learner added is theirs.
+    if (owned && this.hasOpenLayoutCount(layout, owned.count))
+      owned.layout = layout
+    // A line about the layout stays: this very display may have told it (a tab that the editor did not close).
+    this.writeMeasuredReceipt(layout, this.studyPanePositions())
+  }
+
+  /**
+   * Renews the receipt after Codebook showed a source again that the learner asked for, whose old column had closed with the source's tab.
+   * Called by {@link ReplayOpening.presentPlayback} once a moment's source is shown, and by {@link action} after **Focus source** and **Return to current pause**: none of them opens the reader, so nothing arranges the panes after the show.
+   * It measures without taking the keyboard: the learner may be pressing a step in the Learning Outline.
+   * @param recordedSourceReturn - How the show was asked for; only `learner` renews, so a moment that nobody asked for never confirms columns the learner changed while it loaded.
+   * @param signal - The presentation's cancellation; omitted for a control of the learner's.
+   * @example await this.renewReceiptOfReturnedSource('learner', signal) // after Open replay of a replay whose source tab the learner had closed
+   */
+  private async renewReceiptOfReturnedSource(
+    recordedSourceReturn: RecordedSourceReturn | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (
+      recordedSourceReturn !== 'learner' ||
+      !this.presentationReceipts.standsUnderEarlierReceipt()
+    )
+      return
+    await this.withLayout(signal, async (_lifetime, assertCurrent) =>
+      this.renewReceiptOfStandingPanes(
+        () => this.readPassivePresentationLayout(),
+        assertCurrent,
+      ),
+    )
   }
 
   /** Returns the active non-parked Application group when its live Application webview still sits in that native group; otherwise `undefined`. */
@@ -28689,10 +28794,15 @@ export class StudyWorkspace {
       if (ownedOnly) {
         const receipt = this.layoutReceipt
         if (!receipt || receipt.mode === mode) {
+          await this.renewReceiptOfStandingPanes(
+            async () =>
+              (await this.readMainEditorGrid(signal, assertCurrent)).layout,
+            assertCurrent,
+          )
           await this.maybeReconcileRetainedStudyEntry(
             mode,
             preserveManualLayout,
-            receipt,
+            this.layoutReceipt,
             assertCurrent,
           )
           return

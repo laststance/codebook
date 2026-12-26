@@ -161,7 +161,25 @@ export class PresentationReceipts {
   }
 
   /**
-   * Reads how the panes stand against the current mode's arrangement, for {@link presentationState}'s `layoutConfirmed` and {@link openArrangedPresentation}, so both apply one rule.
+   * Says whether the panes stand in the mode's columns with the source in front while the layout receipt still describes the panes before that source came: a browser replay that took over a test replay's panes, or a source whose column had closed with its tab.
+   * Asked by {@link StudyWorkspace.renewReceiptOfStandingPanes}, which then measures the editor and writes the receipt of what stands.
+   * @returns `true` for a Study receipt, also one a reentry left unpromoted, that does not speak of the panes that stand now; `false` when a pane stands outside its column, so a learner's move keeps its receipt and is told.
+   * @example this.standsUnderEarlierReceipt() // => true right after a browser replay showed its source over a test replay
+   */
+  standsUnderEarlierReceipt(): boolean {
+    const { matchingColumns, currentSourceReady, matchingLayoutReceipt } =
+      this.arrangementAgainstMode()
+    return (
+      this.host.layoutReceipt !== undefined &&
+      this.host.layoutReceipt.mode !== 'repository' &&
+      matchingColumns &&
+      currentSourceReady &&
+      !matchingLayoutReceipt
+    )
+  }
+
+  /**
+   * Reads how the panes stand against the current mode's arrangement, for {@link presentationState}'s `layoutConfirmed`, {@link standsUnderEarlierReceipt} and {@link openArrangedPresentation}, so all apply one rule.
    * @returns Whether the panes stand in the mode's destinations, whether the source of the composition is shown, and whether the layout receipt is the Study's for these panes.
    * @example const { matchingColumns } = this.arrangementAgainstMode()
    */
@@ -941,33 +959,53 @@ export class PresentationReceipts {
     )
   }
 
-  /** Rejects learner pane moves while allowing wrapper resync and the explicit source relocation owned by a reentry receipt. @example this.sameStudyPanePositions(receipt.panes, receipt.sourceTargetColumn) */
+  /**
+   * Rejects learner pane moves while allowing wrapper resync and the explicit source relocation owned by a reentry receipt.
+   * While a test replay holds the composition, the captured source is no pane of it: its tab may close or stay beside the replay's own recorded source, whose place {@link layoutSourceReady} checks.
+   * @example this.sameStudyPanePositions(receipt.panes, receipt.sourceTargetColumn)
+   */
   sameStudyPanePositions(
     previous: ReturnType<StudyWorkspace['studyPanePositions']>,
     sourceTargetColumn?: vscode.ViewColumn,
   ): boolean {
-    const current = this.host.studyPanePositions(),
-      sourceIdentity =
-        previous.sourceGroup &&
-        this.host.editorGroupIdentities.get(previous.sourceGroup)
-    const sourceRetained =
-      previous.sourceColumn === current.sourceColumn &&
-      (previous.sourceGroup === current.sourceGroup ||
-        Boolean(
-          sourceIdentity &&
-          current.sourceGroup &&
-          sourceIdentity ===
-            this.host.editorGroupIdentities.get(current.sourceGroup),
-        ))
-    const sourceRestored =
-      sourceTargetColumn !== undefined &&
-      current.sourceColumn === sourceTargetColumn
+    const current = this.host.studyPanePositions()
     return (
       previous.app === current.app &&
       previous.appColumn === current.appColumn &&
       previous.context === current.context &&
       previous.contextColumn === current.contextColumn &&
-      (sourceRetained || sourceRestored)
+      (this.host.testReplayHoldsComposition() ||
+        this.keepsSourcePane(previous, current, sourceTargetColumn))
+    )
+  }
+
+  /**
+   * Says whether the captured source stands where a receipt names it; called by {@link sameStudyPanePositions}.
+   * @param previous - The panes the receipt names.
+   * @param current - The panes as they stand now.
+   * @param sourceTargetColumn - The column a reentry receipt gives the source.
+   * @returns `true` for the same group, also under a new wrapper, and for a source that reached its reentry column.
+   * @example this.keepsSourcePane(receipt.panes, this.host.studyPanePositions(), undefined)
+   */
+  private keepsSourcePane(
+    previous: ReturnType<StudyWorkspace['studyPanePositions']>,
+    current: ReturnType<StudyWorkspace['studyPanePositions']>,
+    sourceTargetColumn: vscode.ViewColumn | undefined,
+  ): boolean {
+    if (
+      sourceTargetColumn !== undefined &&
+      current.sourceColumn === sourceTargetColumn
+    )
+      return true
+    if (previous.sourceColumn !== current.sourceColumn) return false
+    if (previous.sourceGroup === current.sourceGroup) return true
+    const identity =
+      previous.sourceGroup &&
+      this.host.editorGroupIdentities.get(previous.sourceGroup)
+    return Boolean(
+      identity &&
+      current.sourceGroup &&
+      identity === this.host.editorGroupIdentities.get(current.sourceGroup),
     )
   }
 }
