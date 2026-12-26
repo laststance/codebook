@@ -810,8 +810,9 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
     await reuseHarness.close()
   }
 
-  // Arrange: unfocused window -> rejects cleanly without creating a group
+  // Arrange: unfocused Cursor window, whose first group only a focus command reaches -> rejects cleanly without creating a group
   const unfocusedHarness = await workspaceHarness(false)
+  unfocusedHarness.useHostAppName('Cursor')
   unfocusedHarness.changeWindowFocus(false)
   try {
     await assert.rejects(

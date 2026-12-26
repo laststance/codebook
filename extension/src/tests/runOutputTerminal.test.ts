@@ -314,15 +314,17 @@ test('openNodeProcessOutputTerminal always sanitizes causes and preserves StudyE
   assert.equal(cause.includes('demo-bearer-value'), false)
 })
 
-// Value: protects=OwnedNodeTestRun's terminal placement fallback (falling back to editor-area `ViewColumn.One` instead of opening the bottom panel when `prepareOutputTerminalPlace` throws while presentation is injected, omitting `location` only when no presentation is injected, and disposing leaked terminals if `ready()` rejects on any branch); fails_when=a reservation refusal drops `location` and reopens the bottom panel, post-reservation failure skips `release()`, or a rejected `ready()` leaks the terminal; no_claim=Vitest/Bun process execution
-test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation refusal, disposes on ready failure, and releases empty group on finalize failure', async () => {
+// Value: protects=a test whose output column the editor refuses: no terminal opens over the learner's source, and none in the bottom panel; `location` is omitted only when no presentation is injected, and a terminal is disposed when it never gets ready or its column cannot be completed; fails_when=a refusal opens the terminal in the source's column or in the panel, a failure after the reservation skips `release()`, or a rejected `ready()` leaks the terminal; no_claim=Vitest/Bun process execution, and when the waiting terminal opens (studyWorkspaceOutputUnfocused.test.ts)
+test('a refused column opens no terminal over the source, and a terminal that fails to open or to be placed is closed with its column', async () => {
   // Arrange: reservation refusal with presentation injected
   const { editor, created } = createFakeEditor()
-  const fallbackErrors: unknown[] = []
+  const refusals: unknown[] = []
   const signal = new AbortController().signal
 
   // Act
-  const fallback = await openNodeTestOutputTerminal({
+  const waiting = await openNodeTestOutputTerminal({
+    runId: '12345678-test',
+    editor,
     signal,
     createTerminal: (location) =>
       new NodeTestOutputTerminal('12345678-test', editor, undefined, location),
@@ -331,22 +333,40 @@ test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation ref
         'Focus this Codebook window before preparing its output terminal group.',
       )
     },
-    fallbackViewColumn: 1,
     onPlacementFallback: (error) => {
-      fallbackErrors.push(error)
+      refusals.push(error)
     },
+    onClosedByLearner: () => undefined,
+  })
+  waiting.terminal.write({
+    sequence: 1,
+    elapsedMs: 5,
+    channel: 'stdout',
+    text: 'RUN\n',
   })
 
-  // Assert: opened in editor area ViewColumn.One (never bottom panel)
-  assert.equal(fallbackErrors.length, 1)
-  assert.deepEqual(created[0]!.location, { viewColumn: 1, preserveFocus: true })
-  assert.equal(created[0]!.isTransient, true)
-  fallback.terminal.dispose()
-  await fallback.release()
+  // Assert
+  assert.equal(refusals.length, 1)
+  assert.equal(waiting.terminalName, undefined)
+  assert.equal(created.length, 0)
+  // The order of what the test printed is checked as in a terminal.
+  assert.throws(
+    () =>
+      waiting.terminal.write({
+        sequence: 1,
+        elapsedMs: 6,
+        channel: 'stdout',
+        text: 'again',
+      }),
+    /missing, repeated or out of order/,
+  )
+  waiting.terminal.dispose()
+  await waiting.release()
 
   // Arrange: no presentation injected (plain-Node test path)
   const { editor: plainEditor, created: plainCreated } = createFakeEditor()
   const plain = await openNodeTestOutputTerminal({
+    runId: '87654321-test',
     signal,
     createTerminal: (location) =>
       new NodeTestOutputTerminal(
@@ -356,17 +376,18 @@ test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation ref
         location,
       ),
     onPlacementFallback: () => undefined,
+    onClosedByLearner: () => undefined,
   })
   assert.equal(plainCreated[0]!.location, undefined)
   assert.equal(plainCreated[0]!.isTransient, undefined)
   plain.terminal.dispose()
 
-  // Arrange: ready() abort on fallback path must dispose created terminal instead of leaking
+  // Arrange: a terminal cancelled before it was ready must be disposed instead of leaking
   const readyAbort = new AbortController()
   const { editor: leakEditor, created: leakCreated } = createFakeEditor({
     autoOpen: false,
   })
-  const pendingFallback = openNodeTestOutputTerminal({
+  const pendingTerminal = openNodeTestOutputTerminal({
     signal: readyAbort.signal,
     createTerminal: (location) =>
       new NodeTestOutputTerminal(
@@ -375,15 +396,18 @@ test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation ref
         undefined,
         location,
       ),
-    preparePlace: async () => {
-      throw new Error('unfocused')
-    },
-    fallbackViewColumn: 1,
+    preparePlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async () => undefined,
+    }),
+    runId: '12345678-test',
+    onClosedByLearner: () => undefined,
     onPlacementFallback: () => undefined,
   })
   await settle(2)
   readyAbort.abort(new Error('cancelled while waiting for terminal ready'))
-  await assert.rejects(pendingFallback, /cancelled/i)
+  await assert.rejects(pendingTerminal, /cancelled/i)
   assert.equal(leakCreated.length, 1)
   assert.equal(leakCreated[0]!.disposed, true)
 
@@ -409,7 +433,8 @@ test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation ref
           releasedOnFail = true
         },
       }),
-      fallbackViewColumn: 1,
+      runId: '12345678-test',
+      onClosedByLearner: () => undefined,
       onPlacementFallback: () => undefined,
     }),
     /lock rejected/,
@@ -439,12 +464,18 @@ test('a test starts with its ready output terminal when the window loses the foc
         releases += 1
       },
     }),
-    fallbackViewColumn: 1,
+    runId: '12345678-test',
+    onClosedByLearner: () => undefined,
     onPlacementFallback: (error) => {
       fallbacks.push(error)
     },
   })
-  opened.terminal.writeText('RUN  v5.1.1\n')
+  opened.terminal.write({
+    sequence: 1,
+    elapsedMs: 5,
+    channel: 'stdout',
+    text: 'RUN  v5.1.1\n',
+  })
 
   // Assert
   assert.equal(created.length, 1)
@@ -866,52 +897,48 @@ test('a stopped server leaves its log to the window, which closes it and its col
   assert.equal(place.releases(), 1)
 })
 
-for (const place of ['a column of its own', 'the tabs that are there'] as const)
-  // protects=the output of a Node test closes when the test is released, also when its terminal had to open beside the learner's tabs.
-  test(`a Node test’s output in ${place} can be left to the window, and is no longer the test’s to lose`, async () => {
-    // Arrange
-    const { editor, created } = createFakeEditor()
-    const window = placeThatKeepsOutput()
-    let closesHeardByRun = 0
-    const opened = await openNodeTestOutputTerminal({
-      signal: new AbortController().signal,
-      createTerminal: (location) =>
-        new NodeTestOutputTerminal(
-          '12345678-test',
-          editor,
-          () => {
-            closesHeardByRun += 1
-          },
-          location,
-        ),
-      preparePlace: async (_signal, isBesideTabs) => {
-        if (place === 'the tabs that are there' && !isBesideTabs)
-          throw new Error('Focus this Codebook window first.')
-        return window.placement()
-      },
-      fallbackViewColumn: 1,
-      onPlacementFallback: () => undefined,
-    })
-    const isLeftWithoutOutput = opened.leaveToWindow()
-    opened.terminal.write({
-      sequence: 1,
-      elapsedMs: 5,
-      channel: 'stdout',
-      text: '1 passed\n',
-    })
-
-    // Act
-    const isLeft = opened.leaveToWindow()
-    created[0]!.pty.close()
-    await settle(2)
-
-    // Assert
-    assert.equal(isLeftWithoutOutput, false)
-    assert.equal(isLeft, true)
-    assert.equal(window.kept.length, 1)
-    assert.equal(closesHeardByRun, 0)
-    assert.equal(window.releases(), place === 'a column of its own' ? 1 : 0)
+// protects=the output of a Node test closes when the test is released.
+test('a Node test’s output can be left to the window, and is no longer the test’s to lose', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  const window = placeThatKeepsOutput()
+  let closesHeardByRun = 0
+  const opened = await openNodeTestOutputTerminal({
+    signal: new AbortController().signal,
+    createTerminal: (location) =>
+      new NodeTestOutputTerminal(
+        '12345678-test',
+        editor,
+        () => {
+          closesHeardByRun += 1
+        },
+        location,
+      ),
+    preparePlace: window.placement,
+    runId: '12345678-test',
+    onClosedByLearner: () => undefined,
+    onPlacementFallback: () => undefined,
   })
+  const isLeftWithoutOutput = opened.leaveToWindow()
+  opened.terminal.write({
+    sequence: 1,
+    elapsedMs: 5,
+    channel: 'stdout',
+    text: '1 passed\n',
+  })
+
+  // Act
+  const isLeft = opened.leaveToWindow()
+  created[0]!.pty.close()
+  await settle(2)
+
+  // Assert
+  assert.equal(isLeftWithoutOutput, false)
+  assert.equal(isLeft, true)
+  assert.equal(window.kept.length, 1)
+  assert.equal(closesHeardByRun, 0)
+  assert.equal(window.releases(), 1)
+})
 
 // Value: protects=ProcessOutputTerminalSlot awaiting in-flight open cleanup on close() and ignoring open() after close(), OwnedNodeServerRun checking assertPortFree AFTER openOutputTerminal so ports claimed during terminal setup abort before launch, and nodeServerEventDetail whitelisting bounded cause for node-server.output-surface-unavailable; fails_when=close() returns before in-flight open releases its group, server spawns onto a port occupied during terminal setup, or production journal drops output-surface-unavailable cause to { omitted: true }; why_new=Pass 1 review findings in openRunOutputTerminal.ts, ownedNodeServerRun.ts, and nodeServerEventDetail.ts; seam=none; no_claim=real OS port bind race after assertPortFree
 test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs assertPortFree after terminal open, and production journal preserves output-surface-unavailable cause', async () => {
@@ -1605,7 +1632,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
             testReleased = true
           },
         }),
-        fallbackViewColumn: 1,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
         onPlacementFallback: () => undefined,
       })
       opened.terminal.dispose()
@@ -1684,7 +1712,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
             testAbortReleased = true
           },
         }),
-        fallbackViewColumn: 1,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
         releaseBound: { clock: runClock, timeoutMs: 300 },
         onPlacementFallback: () => undefined,
       })
@@ -1727,7 +1756,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
             throw new Error('sync release failure')
           },
         }),
-        fallbackViewColumn: 1,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
         onPlacementFallback: () => undefined,
       })
       syncThrowOpened.terminal.dispose()
@@ -1885,7 +1915,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
           }
         },
         releaseBound: { clock: runClock, timeoutMs: 250 },
-        fallbackViewColumn: 1,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
         onPlacementFallback: () => undefined,
       }).then(
         () => undefined,
@@ -1926,7 +1957,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
               disposeFailureReleased = true
             },
           }),
-          fallbackViewColumn: 1,
+          runId: '12345678-test',
+          onClosedByLearner: () => undefined,
           onPlacementFallback: () => undefined,
         }),
         /terminal ready failed/,
@@ -2017,7 +2049,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
             notedClosedCalls += 1
           },
         }),
-        fallbackViewColumn: 1,
+        runId: '12345678-test',
+        onClosedByLearner: () => undefined,
         onPlacementFallback: () => undefined,
       })
       // Act (Case B): user manually dismisses the test output terminal tab
