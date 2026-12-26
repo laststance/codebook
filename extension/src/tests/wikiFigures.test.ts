@@ -747,29 +747,33 @@ test('a Wiki the depth rule covers is rendered with a newer figure of a known ki
 // Value: protects=the learner whose pages answer with figures they operate instead of diagrams; fails_when=a page whose only figure is an Explainer Pattern is refused as bare, or a second figure is asked for; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that the figure reads well
 test('one figure of an Explainer Pattern is enough for each page of a larger Wiki, and a page without any is refused', async (context) => {
   // Arrange
-  const callouts = {
+  // Each page has words of its own: the publisher refuses the same words, or the same but for a number, beside lines of three pages.
+  const subjects = ['basket', 'invoice', 'parcel']
+  const calloutsOf = (page: number) => ({
     id: 'steps',
     kind: 'numbered-callouts',
     title: 'The first steps',
     point: 'They run in this order.',
     code: { path: 'src/steps.ts', line: 1, endLine: 3 },
     callouts: [
-      { line: 1, has: 'step(0)', text: 'The first.' },
-      { line: 2, has: 'step(1)', text: 'The second.' },
-      { line: 3, has: 'step(2)', text: 'The third.' },
+      { line: 1, has: 'step(0)', text: `Opens the ${subjects[page]}.` },
+      { line: 2, has: 'step(1)', text: `Checks the ${subjects[page]}.` },
+      { line: 3, has: 'step(2)', text: `Hands the ${subjects[page]} on.` },
     ],
-  }
+  })
 
   // Act
   const drawn = await renderedWiki(
     context,
     LONG_FILE,
-    deepPages(1_500, () => ({ records: [callouts] })),
+    deepPages(1_500, (page) => ({ records: [calloutsOf(page)] })),
   )
   const bare = await renderedWiki(
     context,
     LONG_FILE,
-    deepPages(1_500, (page) => (page === 2 ? {} : { records: [callouts] })),
+    deepPages(1_500, (page) =>
+      page === 2 ? {} : { records: [calloutsOf(page)] },
+    ),
   )
 
   // Assert
