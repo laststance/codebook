@@ -1,14 +1,9 @@
 import { REDACTION_MASK } from '../constants'
-import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
-import {
-  checkedMembersText,
-  hidingVariablesOf,
-  isBareClassName,
-} from './checkedMembersText'
+import { isBareClassName } from './checkedVariables'
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { isReplayValueStandIn } from './isReplayValueStandIn'
-import { maskedStateOf } from './maskSavedDebugSnapshot'
+import type { maskedStateOf } from './maskSavedDebugSnapshot'
 import {
   GETTER_VALUE,
   isFound,
@@ -18,10 +13,8 @@ import {
   type Way,
 } from './snapshotPaths'
 
-/** A stop's debugger state, masked ({@link maskedStateOf}), with the variables that hold a hidden one. */
-type MaskedState = ReturnType<typeof maskedStateOf> & {
-  hiding: ReadonlySet<number>
-}
+/** A stop's debugger state, masked. */
+type MaskedState = ReturnType<typeof maskedStateOf>
 /**
  * Says whether a path leads to a place the debugger's variables hide, or into one: whatever hid it, its members are gone and nothing says that they were not recorded.
  *
@@ -52,11 +45,13 @@ function shownVariable<Value>(
   const shown = shownTextOf(variable)
   if (String(value) === shown || isReplayValueStandIn(variable)) return value
   if (isBareClassName(variable)) return shown
-  if (!state.hiding.has(variables.indexOf(variable))) return value
+  const index = variables.indexOf(variable)
   // What a getter gives stands below it, under its name.
-  const given = variables[variable.children[0] ?? -1]
-  const opened = given && variable.value === GETTER_VALUE ? given : variable
-  return checkedMembersText(opened, variables, String(value))
+  const givenIndex =
+    variable.value === GETTER_VALUE ? variable.children[0] : undefined
+  const text = String(value)
+  const checked = state.checked.textOf(index, text, givenIndex)
+  return checked === text ? value : checked
 }
 /**
  * Gives what may be shown of an inspected value beside the debugger's variables of its stop.
@@ -93,33 +88,28 @@ const VALUE_KEY = /^value:(.+)$/s
  *
  * A path that ends where the variables say that they recorded no more keeps its value, and so does one whose scope was not recorded. A type is no value.
  * @param facts - The stop's facts, as a list (`[{ path, mode, display }]`) or by name (`{ 'value:card.id': '7' }`).
- * @param debuggerSnapshot - The debugger state saved with the stop.
+ * @param state - The debugger state saved with the stop, masked by {@link maskedStateOf}. Whoever masks facts one by one prepares it once: it reads every variable of the stop.
  * @returns The facts in the same form.
  * @example
- * maskInspections([{ path: 'entry.value.id', mode: 'value', display: "'opaque-runtime-7'" }], snapshot) // => [{ path: 'entry.value.id', mode: 'value', display: '[masked]' }]
- * maskInspections({ 'value:entry.value.id': 'opaque-runtime-7', 'value:card.id': 7 }, snapshot) // => { 'value:entry.value.id': '[masked]', 'value:card.id': 7 }
+ * maskInspections([{ path: 'entry.value.id', mode: 'value', display: "'opaque-runtime-7'" }], maskedStateOf(snapshot)) // => [{ path: 'entry.value.id', mode: 'value', display: '[masked]' }]
+ * maskInspections({ 'value:entry.value.id': 'opaque-runtime-7', 'value:card.id': 7 }, maskedStateOf(snapshot)) // => { 'value:entry.value.id': '[masked]', 'value:card.id': 7 }
  */
 export function maskInspections<Fact extends NodeTestFact>(
   facts: readonly Fact[],
-  debuggerSnapshot: ReplayDebugSnapshot,
+  state: MaskedState,
 ): Fact[]
 export function maskInspections<Value>(
   facts: Readonly<Record<string, Value>>,
-  debuggerSnapshot: ReplayDebugSnapshot,
+  state: MaskedState,
 ): Record<string, Value | string>
 export function maskInspections(
   facts: readonly NodeTestFact[] | Readonly<Record<string, unknown>>,
-  debuggerSnapshot: ReplayDebugSnapshot,
+  state: MaskedState,
 ): NodeTestFact[] | Record<string, unknown>
 export function maskInspections(
   facts: readonly NodeTestFact[] | Readonly<Record<string, unknown>>,
-  debuggerSnapshot: ReplayDebugSnapshot,
+  state: MaskedState,
 ): NodeTestFact[] | Record<string, unknown> {
-  const masked = maskedStateOf(debuggerSnapshot)
-  const state = {
-    ...masked,
-    hiding: hidingVariablesOf(masked.snapshot.variables),
-  }
   if (isFactList(facts))
     return facts.map((fact) =>
       fact.mode === 'value'

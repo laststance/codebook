@@ -125,13 +125,16 @@ function cutNoteOf({ rows, total }: CutCollection): string {
 
 /**
  * Gives a frame name or file name as the snapshot keeps it: private folders hidden and secrets masked on the whole text, then cut to the snapshot's text bound.
- * Called by {@link buildRustStopSnapshot} for every frame name and caller location.
+ * Called by {@link buildRustStopSnapshot} for every frame name and caller location, and by {@link buildBashStopSnapshot} for the paused function.
  * @param text - The debugger's text.
  * @param hideRoots - Hides the window's private folders.
  * @returns The kept text.
  * @example shownText('closest_match', (text) => text) // => 'closest_match'
  */
-function shownText(text: string, hideRoots: (text: string) => string): string {
+export function shownText(
+  text: string,
+  hideRoots: (text: string) => string,
+): string {
   return cutTextToLength(
     redactSecretText(hideRoots(text)),
     REPLAY_DEBUG_TEXT_LIMIT_CHARS,

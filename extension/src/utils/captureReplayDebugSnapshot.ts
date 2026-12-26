@@ -23,10 +23,9 @@ import {
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
 import { boundedClassNameOf } from './boundedClassNameOf'
-import { cutToSavedTextLimit } from './cutToSavedTextLimit'
 import {
-  cutMaskedTextSafely,
-  secretSafeTruncationSuffix,
+  createSnapshotTextMask,
+  type TextRule,
 } from './formatMaskedBoundedText'
 import { isEngineInternalVariable } from './isEngineInternalVariable'
 import { isInsideFolder } from './isInsideFolder'
@@ -321,35 +320,23 @@ function savesNoValuesOf(
 }
 
 /**
- * Builds the text shortener for one snapshot capture: strips terminal controls, masks credentials and known run secrets, and bounds the result to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} without splitting `[masked]` or re-introducing a masked short argument via the truncation suffix.
+ * Gives the rule every text of one capture passes: terminal controls go, then credentials and the run's known secrets are masked, all on the whole text.
  *
  * Called by {@link captureReplayDebugSnapshot}.
  *
- * @param maskKnownText - Optional run-scoped masker for known secrets or CLI arguments.
- * @returns Shortener that strips controls, masks secrets, and cuts safely to the saved text limit.
+ * @param maskKnownText - Run-scoped masker for known secrets or CLI arguments, if the run holds any.
+ * @returns The rule, which cuts nothing ({@link createSnapshotTextMask} does, after it).
  * @example
- * createSnapshotTextShortener()('plain') // => 'plain'
+ * captureRuleOf()('\u001b[34mplain') // => 'plain'
  */
-function createSnapshotTextShortener(
-  maskKnownText?: (text: string) => string,
-): (value: string) => string {
-  if (!maskKnownText) {
-    return (value: string): string =>
-      cutToSavedTextLimit(redactSecretText(stripTerminalControls(value)))
-  }
-  return (value: string): string => {
-    const plain = stripTerminalControls(value)
-    // Redact credential shapes before known-text masking so 1-char CLI args never split `Bearer ` or query keys, then run known-text masking before truncation so secrets straddling 4,096 chars leave no fragment.
-    const masked = redactSecretText(maskKnownText(redactSecretText(plain)))
-    if (masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS) return masked
-    const suffix = secretSafeTruncationSuffix(maskKnownText)
-    return cutMaskedTextSafely(
-      masked,
-      REPLAY_DEBUG_TEXT_LIMIT_CHARS,
-      suffix,
-      maskKnownText,
+function captureRuleOf(maskKnownText?: TextRule): TextRule {
+  if (!maskKnownText)
+    return (text) => redactSecretText(stripTerminalControls(text))
+  // Redact credential shapes before known-text masking so 1-char CLI args never split `Bearer ` or query keys.
+  return (text) =>
+    redactSecretText(
+      maskKnownText(redactSecretText(stripTerminalControls(text))),
     )
-  }
 }
 
 /**
@@ -405,38 +392,6 @@ function savedScopeOf(
   }
 }
 
-/**
- * Applies known-text masking, secret redaction, and secret-safe length bounds to every saved variable field after {@link maskSavedDebugSnapshot} finishes classifying raw variable names and types.
- *
- * Why it exists: running `maskKnownText` on variable names or types before {@link maskSavedDebugSnapshot} corrupts names like `AWS_ACCOUNT_ID` or `accessToken` when a run passes short CLI arguments (`_`, `A`, `E`, `tok`). Called by {@link captureReplayDebugSnapshot}.
- *
- * @param snapshot - Snapshot already classified and redacted by {@link maskSavedDebugSnapshot}.
- * @param shorten - Known-text masking and secret-safe truncation helper.
- * @returns Snapshot copy with masked, length-bounded variable fields.
- * @example
- * maskSnapshotVariables(snapshot, (text) => text) // => snapshot with shortened variables
- */
-function maskSnapshotVariables(
-  snapshot: ReplayDebugSnapshot,
-  shorten: (value: string) => string,
-): ReplayDebugSnapshot {
-  return {
-    ...snapshot,
-    variables: snapshot.variables.map((variable) => ({
-      ...variable,
-      name: shorten(variable.name),
-      value:
-        variable.value === REDACTION_MASK
-          ? REDACTION_MASK
-          : shorten(variable.value),
-      ...(variable.type === undefined ? {} : { type: shorten(variable.type) }),
-      ...(variable.unavailable === undefined
-        ? {}
-        : { unavailable: shorten(variable.unavailable) }),
-    })),
-  }
-}
-
 /** Called at a verified live pause to persist bounded values, never live DAP handles; stale pauses abort the whole capture. Only the stopped frame's local scopes are copied ({@link shouldCaptureReplayScope}), and a module evaluation's own module scope ({@link moduleScopePositionOf}). @example await captureReplayDebugSnapshot({ stack, verifiedSource, request, assertCurrent }) */
 export async function captureReplayDebugSnapshot(
   input: CaptureInput,
@@ -479,7 +434,8 @@ export async function captureReplayDebugSnapshot(
   const deadline = performance.now() + timeoutMs
   // Masks secrets before the cut, for every field: a secret straddling the cut would otherwise leave a fragment shorter than any pattern's minimum.
   // Terminal controls go first: js-debug colors a DOM node's preview with ANSI SGR codes (`\u001b[34m<button …`), which are display noise in a saved value and would otherwise split a secret pattern.
-  const shorten = createSnapshotTextShortener(input.maskKnownText)
+  const rule = captureRuleOf(input.maskKnownText)
+  const shorten = createSnapshotTextMask(rule)
   const read = async (
     command: 'scopes' | 'variables',
     arguments_: Record<string, number>,
@@ -765,8 +721,6 @@ export async function captureReplayDebugSnapshot(
   }
   input.assertCurrent()
   input.signal?.throwIfAborted()
-  // The saved-history rule runs over raw variable names and types first, then known-text masking bounds every variable field so short CLI args never break secret-name or env-alias classification.
-  return replayDebugSnapshotSchema.parse(
-    maskSnapshotVariables(maskSavedDebugSnapshot(snapshot), shorten),
-  )
+  // The saved-history mask judges raw variable names and types before it applies the run's own rule, so short CLI args never break secret-name or env-alias classification.
+  return replayDebugSnapshotSchema.parse(maskSavedDebugSnapshot(snapshot, rule))
 }

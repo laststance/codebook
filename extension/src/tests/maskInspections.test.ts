@@ -5,7 +5,10 @@ import { runInNewContext } from 'node:vm'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { captureReplayDebugSnapshot } from '../utils/captureReplayDebugSnapshot'
 import { maskInspections } from '../utils/maskInspections'
-import { maskSavedDebugSnapshot } from '../utils/maskSavedDebugSnapshot'
+import {
+  maskedStateOf,
+  maskSavedDebugSnapshot,
+} from '../utils/maskSavedDebugSnapshot'
 
 import { OPAQUE_ID } from './utils/olderRecording'
 import {
@@ -22,7 +25,7 @@ const stateWith = (
 ): ReplayDebugSnapshot => debuggerStateOf('poll', [['Local: poll', locals]])
 /** What an inspection of `entry` that read `text` shows beside the given debugger state. */
 const shownEntry = (text: string, state: ReplayDebugSnapshot): string =>
-  maskInspections({ 'value:entry': text }, state)['value:entry']!
+  maskInspections({ 'value:entry': text }, maskedStateOf(state))['value:entry']!
 /** What the debugger's row of `entry` reads in a replay. */
 const rowOfEntry = (state: ReplayDebugSnapshot): string | undefined =>
   maskSavedDebugSnapshot(state).variables[0]?.value
@@ -253,8 +256,11 @@ test('the folder a Bash script works in reads as recorded, also in a recording w
   const facts = { 'value:PWD': '"<workspace>/scripts"', 'value:DB_PWD': '"x"' }
 
   // Act
-  const older = maskInspections(facts, bash('[masked]'))
-  const newer = maskInspections(facts, bash('"<workspace>/scripts"'))
+  const older = maskInspections(facts, maskedStateOf(bash('[masked]')))
+  const newer = maskInspections(
+    facts,
+    maskedStateOf(bash('"<workspace>/scripts"')),
+  )
   const row = maskSavedDebugSnapshot(
     bash('"<workspace>/scripts"'),
   ).variables.at(-1)?.value
@@ -280,7 +286,9 @@ test('a value is still read beside a recorded name of many masks', () => {
     'readRecording()',
     {
       readRecording: () => {
-        read.push(maskInspections({ [`value:${path}`]: '9' }, state))
+        read.push(
+          maskInspections({ [`value:${path}`]: '9' }, maskedStateOf(state)),
+        )
       },
     },
     { timeout: READING_DEADLINE_MS },

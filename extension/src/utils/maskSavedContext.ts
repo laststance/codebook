@@ -4,7 +4,7 @@ import type { RecordingContext } from '../recordingSchemas'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { resolveObservationKey } from './format28Fields'
 import { maskInspections } from './maskInspections'
-import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
+import { maskedStateOf } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 
 type SavedStudy = RecordingContext['study']
@@ -25,19 +25,18 @@ function maskedObservationOf(
       study.observations,
       observation.id,
     )?.stop.inspections ?? []
+  // Every variable of the stop is read for it, so it is prepared once for all values, all cited facts and the state itself.
+  const state = observation.debugger && maskedStateOf(observation.debugger)
   /** Masks the value an inspection read, by its shape and then by its place. */
   const maskedValueOf = (
     key: string,
     value: ConfiguredFactValue,
   ): ConfiguredFactValue => {
     const masked = maskSavedFacts(value)
-    if (!observation.debugger) return masked
+    if (!state) return masked
     // A study of format 28 can name an inspection by its number alone.
     const named = resolveObservationKey(key, declared, true) ?? key
-    return (
-      maskInspections({ [named]: masked }, observation.debugger)[named] ??
-      masked
-    )
+    return maskInspections({ [named]: masked }, state)[named] ?? masked
   }
   return {
     ...observation,
@@ -55,14 +54,12 @@ function maskedObservationOf(
           : fact,
       ),
     })),
-    ...(observation.debugger && {
-      debugger: maskSavedDebugSnapshot(observation.debugger),
-    }),
+    ...(state && { debugger: state.snapshot }),
   }
 }
 
 /**
- * Masks what each observation of a recording context holds beside its recorded source text, so a recording made before a mask existed shows and serves no cookie, credential or secret URL query value, and no inspected value that stands in a place its debugger snapshot masks: the snapshot ({@link maskSavedDebugSnapshot}), the captured values and the facts each explanation cites ({@link maskSavedFacts}, {@link maskInspections}). The recorded source text stays as recorded.
+ * Masks what each observation of a recording context holds beside its recorded source text, so a recording made before a mask existed shows and serves no cookie, credential or secret URL query value, and no inspected value that stands in a place its debugger snapshot masks: the snapshot ({@link maskedStateOf}), the captured values and the facts each explanation cites ({@link maskSavedFacts}, {@link maskInspections}). The recorded source text stays as recorded.
  * Called by {@link RecordingStore.readContext} for whoever shows or serves a context, after its hash was verified.
  * @param context - The verified recording context.
  * @returns The context with each observation masked.

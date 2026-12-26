@@ -3,6 +3,7 @@ import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { maskInspections } from './maskInspections'
+import { maskedStateOf } from './maskSavedDebugSnapshot'
 
 /** A stop entry of any history: a test history lists its facts, every other keeps them by `<mode>:<path>`. */
 type StopWithInspections = {
@@ -29,6 +30,6 @@ export function maskStopInspections<Entry extends object>(entry: Entry): Entry {
   if (!holdsInspections(entry)) return entry
   return {
     ...entry,
-    facts: maskInspections(entry.facts, entry.debuggerSnapshot),
+    facts: maskInspections(entry.facts, maskedStateOf(entry.debuggerSnapshot)),
   }
 }

@@ -63,6 +63,7 @@ import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { maskInspections } from './utils/maskInspections'
+import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
 import { requestContextAnswerOf } from './utils/requestContextAnswerOf'
@@ -2360,7 +2361,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       frameName: frame.name,
       sourceHash: target.hash,
       // The snapshot knows the neighbours of an inspected value, which can name it a secret; the live run, its chat and the history all read it from here.
-      facts: maskInspections(inspected.facts, snapshot),
+      facts: maskInspections(inspected.facts, maskedStateOf(snapshot)),
       unavailable: inspected.unavailable,
       snapshot,
     }

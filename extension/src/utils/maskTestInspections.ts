@@ -2,6 +2,7 @@ import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 
 import type { inspectNodeTestVariables } from './inspectNodeTestVariables'
 import { maskInspections } from './maskInspections'
+import { maskedStateOf } from './maskSavedDebugSnapshot'
 
 /** What a stop of a test inspected: each fact with the debugger's variable it came from, at the same place of the other list. */
 type InspectedTestStop = Pick<
@@ -23,16 +24,17 @@ export function maskTestInspections(
   { facts, variables }: InspectedTestStop,
   debuggerSnapshot: ReplayDebugSnapshot,
 ): InspectedTestStop {
+  const state = maskedStateOf(debuggerSnapshot)
   const values = maskInspections(
     variables.map(({ value }, index) => ({
       path: facts[index]?.path ?? '',
       mode: 'value' as const,
       display: value,
     })),
-    debuggerSnapshot,
+    state,
   )
   return {
-    facts: maskInspections(facts, debuggerSnapshot),
+    facts: maskInspections(facts, state),
     variables: variables.map((variable, index) => ({
       ...variable,
       value: values[index]?.display ?? variable.value,

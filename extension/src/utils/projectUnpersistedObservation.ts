@@ -23,6 +23,7 @@ import {
 import { formatMaskedBoundedText } from './formatMaskedBoundedText'
 import { isExactSecretScalar } from './isExactSecretScalar'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
+import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 
 /** Masks a key colliding with `secrets` into its snapshot-scoped `inspection:<index>` alias when declared on the stop. */
 function projectObservationKey(
@@ -92,7 +93,9 @@ function projectDebuggerSnapshot(
   secrets: ReadonlySet<string>,
 ): ReplayDebugSnapshot {
   return {
-    ...snapshot,
+    ...maskSavedDebugSnapshot(snapshot, (text) =>
+      maskLearnerSecretText(text, secrets),
+    ),
     frames: snapshot.frames.map((frame) => ({
       ...frame,
       name: formatMaskedBoundedText(
@@ -128,25 +131,6 @@ function projectDebuggerSnapshot(
       })),
       ...(frame.unavailable !== undefined && {
         unavailable: projectDebugText(frame.unavailable, secrets),
-      }),
-    })),
-    variables: snapshot.variables.map((variable) => ({
-      ...variable,
-      name: formatMaskedBoundedText(
-        variable.name,
-        secrets,
-        REPLAY_DEBUG_TEXT_LIMIT_CHARS,
-      ),
-      value: formatMaskedBoundedText(
-        variable.value,
-        secrets,
-        REPLAY_DEBUG_TEXT_LIMIT_CHARS,
-      ),
-      ...(variable.type !== undefined && {
-        type: projectDebugText(variable.type, secrets),
-      }),
-      ...(variable.unavailable !== undefined && {
-        unavailable: projectDebugText(variable.unavailable, secrets),
       }),
     })),
     limitations: snapshot.limitations.map((line) =>

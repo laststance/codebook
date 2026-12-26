@@ -13,7 +13,7 @@ import {
   replayDebugSnapshotSchema,
 } from '../replayDebugSchemas'
 
-import { callerFrameOf } from './buildRustStopSnapshot'
+import { callerFrameOf, shownText } from './buildRustStopSnapshot'
 import { cutTextToLength } from './cutTextToLength'
 import { recordedPath } from './recordedPath'
 
@@ -210,7 +210,7 @@ export function buildBashStopSnapshot(input: {
     version: 1,
     frames: [
       {
-        name: cutTextToLength(top.name, REPLAY_DEBUG_TEXT_LIMIT_CHARS),
+        name: shownText(top.name, input.hideRoots),
         line: top.line,
         column: 1,
         source: {
