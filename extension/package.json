@@ -878,7 +878,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-ts-prefixer": "5.1.0",
-    "fallow": "4.0.0",
+    "fallow": "4.0.1",
     "lint-staged": "17.7.1",
     "typescript": "6.0.3",
     "webpack": "5.114.3",
