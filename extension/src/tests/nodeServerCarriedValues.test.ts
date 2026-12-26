@@ -388,3 +388,31 @@ test(
     )
   },
 )
+
+// protects=a form that sends the browser on to the cart it just made: the address holds the cookie's own value; fails_when=the run, an event or the saved replay shows it; no_claim=a redirect to another origin, whose address is never shown
+test(
+  'a redirect to an address that holds a carried cookie shows and saves it masked',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async (t) => {
+    // Arrange
+    const { run, events, issued, sealAndRead, savedDirectory } =
+      await carriedRun(t, {
+        request: { method: 'POST', path: '/cart/form' },
+        additionalRequests: [{ ...WHO, carries: { cookies: true } }],
+        stops: [{ at: 'who' }],
+      })
+
+    // Act
+    await run.sendRequest('first')
+    const first = await throughStops(run)
+    await sealAndRead()
+    const [cart] = await issued()
+
+    // Assert
+    assert.ok(cart)
+    assert.equal(first.response?.status, 303)
+    assert.equal(first.response?.location, '/cart/[masked]')
+    assert.equal(JSON.stringify(events).includes(cart), false)
+    assert.equal((await savedBytesOf(savedDirectory)).includes(cart), false)
+  },
+)
