@@ -3486,6 +3486,9 @@ async function check(page, options, collected) {
           const row = document.querySelector('tr.xp-lit td')
           return {
             articleOverflowPx: article.scrollWidth - article.clientWidth,
+            // From 700 px on only the article moves, never the whole reader.
+            windowOverflowPx:
+              document.documentElement.scrollHeight - innerHeight,
             figuresPastTheArticle: [
               ...document.querySelectorAll('figure[data-explainer] *'),
             ].filter(
@@ -3538,12 +3541,15 @@ async function check(page, options, collected) {
     const layouts = Object.values(measured)
     // Assert
     record(
-      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
+      'the three figures keep inside the article at 1600, 1280 and 720 px in the light and the dark theme, the reader itself does not move with its article, and the words of a lit row, a lit step and a step still ahead and the number of every code line keep a contrast of at least 4.5',
       measured,
       {
         doesNothingOverflow: layouts.every(
           (layout) =>
             layout.articleOverflowPx <= 0 && layout.figuresPastTheArticle === 0,
+        ),
+        doesTheReaderStay: layouts.every(
+          (layout) => layout.windowOverflowPx <= 0,
         ),
         isEveryWordReadable: layouts.every(
           (layout) =>

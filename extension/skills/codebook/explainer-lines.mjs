@@ -346,9 +346,9 @@ function startExplainers(root) {
 }
 /** Every function of the page script, each written so that it needs only the others of this list and the page. */
 const PAGE_FUNCTIONS = [combinationsOf, fitsAnswers, isWholeTable, isCounted, holdsParts, toButton, operateDecisionTable, operateCallouts, operateTour, startExplainers];
-/** The style every figure shares, with that of the three kinds of this family, in the colours, sizes and spacing of the Wiki's shell: one accent, for what is chosen now, and no motion. Printed only into a page with figures. No rule needs a style attribute, which the Study's policy refuses. */
+/** The style every figure shares, with that of the three kinds of this family, in the colours, sizes and spacing of the Wiki's shell: one accent, for what is chosen now, and no motion. A figure holds its own hidden sentences (`position`), which else would make the whole window longer than the page. Printed only into a page with figures. No rule needs a style attribute, which the Study's policy refuses. */
 const LINE_STYLES = `
-.codebook-explainer{--lit:color-mix(in srgb,var(--link) 14%,transparent);container-type:inline-size;margin:1.5rem 0;padding:.8rem 0 .9rem;border-block:1px solid var(--border);font-size:.875rem}
+.codebook-explainer{--lit:color-mix(in srgb,var(--link) 14%,transparent);container-type:inline-size;position:relative;margin:1.5rem 0;padding:.8rem 0 .9rem;border-block:1px solid var(--border);font-size:.875rem}
 .wiki-article .codebook-explainer p{margin:.35rem 0}.codebook-explainer figcaption{font-size:1rem;margin-bottom:.6rem}.codebook-explainer figcaption p{margin:.1rem 0 0}
 .xp-at{font-size:.75rem;font-weight:400;overflow-wrap:break-word}.xp-why{display:block;margin-top:.15rem;font-size:.8rem;color:var(--muted)}.xp-still{font-size:.75rem;color:var(--muted)}[data-live] .xp-still{display:none}
 .xp-mark{flex:none;display:inline-block;min-width:1.2rem;border-radius:.6rem;background:var(--panel-2);color:var(--text);font:600 .7rem/1.2rem system-ui,sans-serif;text-align:center}
