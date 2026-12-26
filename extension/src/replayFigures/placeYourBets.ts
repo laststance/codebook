@@ -105,7 +105,8 @@ function choicesOf(
 function holdsValue(text: string, value: string): boolean {
   const bare = (quotedPartsOf(value)?.inner ?? value).trim()
   if (bare === '') return false
-  const literal = bare.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')
+  // A hyphen is no sign of its own here, and with the flag `u` an escaped one is an error.
+  const literal = bare.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
   return new RegExp(`(?<![\\w.])${literal}(?!\\w|[.,]\\d)`, 'u').test(text)
 }
 /** Finds every moment at which the debugger can show the answer under its own name, also as one of several values of that name or inside the preview of an object that was not opened. Called by {@link resolvePlaceYourBets}. @example answerMomentsOf('delay', answer, stops) // => [5, 8] when stop 5 held the value of stop 8 already */

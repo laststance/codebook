@@ -70,11 +70,7 @@ test('a thousand log lines that waited are saved as few entries, in their order 
   // Arrange
   const { history, reports } = timedReports()
   for (let line = 0; line < 1_000; line += 1)
-    history.output(
-      line * 500,
-      line % 2 === 0 ? 'stdout' : 'stderr',
-      `line ${line}\n`,
-    )
+    history.output(line * 500, 'stdout', `line ${line}\n`)
   history.markRequestSent(500_000, 1)
   history.output(500_100, 'stdout', 'after the request\n')
 
@@ -85,10 +81,7 @@ test('a thousand log lines that waited are saved as few entries, in their order 
   const outputs = reports.filter(({ name }) => name === 'output')
   assert.ok(outputs.length <= 201, `${outputs.length} entries`)
   assert.deepEqual(
-    outputs
-      .flatMap(({ text }) => text?.match(/\d+/g) ?? [])
-      .map(Number)
-      .sort((a, b) => a - b),
+    outputs.flatMap(({ text }) => text?.match(/\d+/g) ?? []).map(Number),
     Array.from({ length: 1_000 }, (_, line) => line),
   )
   assert.equal(reports.at(-2)?.name, 'markRequestSent')
@@ -99,6 +92,37 @@ test('a thousand log lines that waited are saved as few entries, in their order 
     assert.equal(lines[0]! * 500, elapsedMs)
     assert.ok(lines.at(-1)! * 500 - elapsedMs <= 12_800)
   }
+})
+
+// protects=the order in which a server printed an error and what came after it; fails_when=lines of the two channels stand in another order than they were printed, a run that prints on both in turn writes more entries than the seal has time for, or lines are left out without a word; no_claim=lines the two channels print in one moment
+test('lines that two channels wrote in turn stay in the order they were printed, and what is too much is said to be left out', () => {
+  // Arrange
+  const { history, reports } = timedReports()
+  for (let line = 0; line < 1_000; line += 1)
+    history.output(
+      line * 500,
+      line % 2 === 0 ? 'stdout' : 'stderr',
+      `line ${line}\n`,
+    )
+  history.markRequestSent(500_000, 1)
+
+  // Act
+  history.release()
+
+  // Assert
+  const outputs = reports.filter(({ name }) => name === 'output')
+  assert.deepEqual(
+    outputs.slice(0, 200).map(({ text }) => text),
+    Array.from({ length: 200 }, (_, line) => `line ${line}\n`),
+  )
+  assert.deepEqual(outputs.slice(200), [
+    {
+      name: 'output',
+      elapsedMs: 100_000,
+      text: '[Codebook left out more output here: stdout and stderr were written in turn too often while an answer was awaited.]\n',
+    },
+  ])
+  assert.equal(reports.at(-1)?.name, 'markRequestSent')
 })
 
 // protects=the times of an ordinary server's few log lines; fails_when=lines that were printed a second apart are saved as one; no_claim=lines printed within 50 ms, which every history joins

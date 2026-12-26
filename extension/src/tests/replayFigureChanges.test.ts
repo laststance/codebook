@@ -187,6 +187,35 @@ test('a variable of a loop is marked as changed at each stop that shows it chang
   assert.deepEqual(counter, ['0', '0', '0', '1*', '1', '1'])
 })
 
+// Value: protects=the learner from a change that nobody saw: the debugger lists a getter as `(...)` until it is opened; fails_when=a getter opened at one stop alone marks its object as changed, or hides a change of a member beside it; why_new=review of 0.2.198; seam=none
+test('a getter that was opened at one stop alone is no change of its object, and a member beside it that changed is one', () => {
+  // Arrange
+  const lines = [
+    'function poll(order) {',
+    '  /*before*/ wait(order)',
+    '  /*after*/ wait(order)',
+    '}',
+  ]
+  const orderOf = (count: string, total: string): WrittenScope[] =>
+    inPoll([], { order: { value: '{…}', members: { count, total } } })
+  const orderAt = (before: WrittenScope[], after: WrittenScope[]) =>
+    columnOver(
+      'order',
+      stopsAtMarks(lines, [
+        { at: 'before', scopes: before },
+        { at: 'after', scopes: after },
+      ]),
+    )
+
+  // Act
+  const openedLater = orderAt(orderOf('1', '(...)'), orderOf('1', '42'))
+  const changedBeside = orderAt(orderOf('1', '(...)'), orderOf('2', '42'))
+
+  // Assert
+  assert.deepEqual(openedLater, ['{…}', '{…}'])
+  assert.deepEqual(changedBeside, ['{…}', '{…}*'])
+})
+
 // Value: protects=the learner of a function whose variable changes inside its blocks; fails_when=a variable of the function itself, or of the code around it, counts as another one in each block, or because the debugger state had no room for the whole scope; why_new=0.2.196 hosted review; seam=none
 test('a variable of the function itself stays one variable in every block of it', () => {
   // Arrange: `tries` is the function's own, `limit` stands around it; at the last two stops the function's scope found no room.

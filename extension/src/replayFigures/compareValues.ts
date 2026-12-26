@@ -198,10 +198,14 @@ function compareAcross(one: FactReadings, other: FactReadings): Comparison {
 const isHidden = (readings: FactReadings): boolean =>
   RECORDS.some((record) => readings[record]?.includes(REDACTION_MASK))
 
+/** Says whether the recording holds a member's value: a getter that nobody opened has none to compare. Called by {@link compareMember}. @example isReadIn({ name: 'total', text: '(...)', readings }) // => false */
+const isReadIn = ({ readings: { held } }: RecordedMember): boolean =>
+  !held || !isUnrecorded(held.variable)
+
 /**
  * Compares a member with what is inside another value: with the one member of its name.
  * Called by {@link compareInsides} and for the members of a 動作イメージ figure.
- * @returns `other` also for a member the other value does not have, where the recording holds all of it; `unknown` for a name that is hidden in part or stands twice.
+ * @returns `other` also for a member the other value does not have, where the recording holds all of it; `unknown` for a name that is hidden in part or stands twice, and for a member that one of the two did not record.
  * @example compareMember({ name: '1', text: "'/list'", … }, insideOf(before)) // => 'other'
  */
 export function compareMember(
@@ -212,7 +216,10 @@ export function compareMember(
   const { name } = member
   const [found, ...others] = members.filter((one) => one.name === name)
   if (name.includes(REDACTION_MASK) || others.length > 0) return 'unknown'
-  if (found) return compareReadings(found.readings, member.readings, level + 1)
+  if (found)
+    return isReadIn(found) && isReadIn(member)
+      ? compareReadings(found.readings, member.readings, level + 1)
+      : 'unknown'
   const isTold =
     isWhole && !members.some((one) => one.name.includes(REDACTION_MASK))
   return isTold ? 'other' : 'unknown'

@@ -1,5 +1,6 @@
 import {
   NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT,
+  NODE_SERVER_HELD_OUTPUT_LEFT_OUT,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
 } from '../constants'
@@ -29,32 +30,46 @@ function continues(
   )
 }
 
-/** Joins the chunks between two reports within a window. A window of the history's own keeps the two channels apart as they came; a longer one joins each channel for itself. */
+/** Joins the chunks that one channel wrote behind each other within a window. Nothing joins across another report or the other channel: the replay would show a later line before an earlier one. */
 function joinWithin<Report extends object>(
   entries: readonly (HeldOutput | Report)[],
   windowMs: number,
 ): (JoinedOutput | Report)[] {
   const joined: (JoinedOutput | Report)[] = []
-  const open = new Map<HeldOutput['channel'], JoinedOutput>()
+  let open: JoinedOutput | undefined
   for (const entry of entries) {
-    // Another report stands between two chunks: nothing joins across it.
     if (!isHeldOutput(entry)) {
-      open.clear()
+      open = undefined
       joined.push(entry)
-      continue
+    } else if (
+      open?.channel === entry.channel &&
+      continues(open, entry, windowMs)
+    ) {
+      open.text += entry.text
+      open.lastMs = entry.elapsedMs
+    } else {
+      open = { ...entry, lastMs: entry.elapsedMs }
+      joined.push(open)
     }
-    const last = open.get(entry.channel)
-    if (last && continues(last, entry, windowMs)) {
-      last.text += entry.text
-      last.lastMs = entry.elapsedMs
-      continue
-    }
-    if (windowMs === NODE_SERVER_OUTPUT_COALESCE_MS) open.clear()
-    const next = { ...entry, lastMs: entry.elapsedMs }
-    open.set(entry.channel, next)
-    joined.push(next)
   }
   return joined
+}
+
+/** Keeps the first pieces of output and says where the rest is missing: two channels that write in turn cannot be joined, and all their pieces would outlast the seal. Called by {@link joinHeldOutput}. */
+function withinLimit<Report extends object>(
+  joined: readonly (HeldOutput | Report)[],
+): (HeldOutput | Report)[] {
+  const outputs = joined.filter(isHeldOutput)
+  const firstLeftOut = outputs[NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT]
+  if (!firstLeftOut) return [...joined]
+  const kept = new Set<object>(
+    outputs.slice(0, NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT),
+  )
+  return joined.flatMap((entry) => {
+    if (entry === firstLeftOut)
+      return [{ ...firstLeftOut, text: NODE_SERVER_HELD_OUTPUT_LEFT_OUT }]
+    return !isHeldOutput(entry) || kept.has(entry) ? [entry] : []
+  })
 }
 
 /** Tells a chunk of output from another report. */
@@ -67,9 +82,9 @@ function isHeldOutput<Report extends object>(
 /**
  * Joins the output that waited for a history to as few entries as can be written when the run ends.
  *
- * Why it exists: every entry is made durable by itself, and a run that learned its last value only at its end writes all of them then; a thousand log lines would outlast the bound of the seal, and the whole replay would be lost. Lines printed together are joined as the history always does; only a server that printed more than {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT} pieces meanwhile has its neighbouring ones joined over a longer time, each at the time of its first line. Called by {@link HeldServerHistory} when it writes what waited.
+ * Why it exists: every entry is made durable by itself, and a run that learned its last value only at its end writes all of them then; a thousand log lines would outlast the bound of the seal, and the whole replay would be lost. Lines printed together are joined as the history always does; only a server that printed more than {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT} pieces meanwhile has its neighbouring ones joined over a longer time, each at the time of its first line; what is still more than that is left out, and the history says so. Called by {@link HeldServerHistory} when it writes what waited.
  * @param entries - The output and the other reports, in their order.
- * @returns The same with the output joined; every other report keeps its place.
+ * @returns The same with the output joined, in the order it was printed; every other report keeps its place.
  * @example joinHeldOutput([{ elapsedMs: 1, channel: 'stdout', text: 'a' }, { elapsedMs: 9, channel: 'stdout', text: 'b' }])[0] // => the text 'ab' at 1 ms
  */
 export function joinHeldOutput<Report extends object>(
@@ -87,5 +102,5 @@ export function joinHeldOutput<Report extends object>(
     windowMs *= 2
     joined = joinWithin(entries, windowMs)
   }
-  return joined
+  return withinLimit(joined)
 }

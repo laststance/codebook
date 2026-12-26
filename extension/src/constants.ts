@@ -3375,6 +3375,9 @@ export const NODE_SERVER_HELD_HISTORY_OUTPUT_LIMIT_CHARS =
   2 * NODE_SERVER_OUTPUT_BUDGET_BYTES
 /** How many output entries a history that waited may write at once before neighbouring ones are joined over a longer time ({@link joinHeldOutput}): each takes about 10 ms on a busy disk, and the seal behind them has {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS}. */
 export const NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT = 200
+/** What stands in a saved history for the output past {@link NODE_SERVER_HELD_HISTORY_OUTPUT_ENTRY_LIMIT}, at the time of its first line. */
+export const NODE_SERVER_HELD_OUTPUT_LEFT_OUT =
+  '[Codebook left out more output here: stdout and stderr were written in turn too often while an answer was awaited.]\n'
 /** Journal bytes kept free of output for the request, sources, stops, terminal entry and `end`. */
 export const NODE_SERVER_STRUCTURAL_HEADROOM_BYTES = 1_048_576
 /** Journal entries kept free of output for the request, sources, stops, terminal entry and `end`. */

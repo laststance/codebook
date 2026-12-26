@@ -160,6 +160,39 @@ test('a value in a masked place is no answer, and a guess is compared as it is s
   )
 })
 
+// Value: protects=a figure about a number below zero, or a text with a hyphen; fails_when=the question cannot be saved because an earlier stop shows the value inside an object that was not opened, or that stop shows it before the guess; why_new=review of 0.2.198; seam=none
+test('an answer with a hyphen is found inside an object that an earlier stop did not open', () => {
+  // Arrange
+  const stopsWith = (value: string) => [
+    recordedStopEntry(2, {
+      scopes: [['Local', { cart: `{total: ${value}}` }]],
+    }),
+    recordedStopEntry(5, {
+      line: 18,
+      scopes: [
+        ['Local', { cart: { value: '{…}', members: { total: value } } }],
+      ],
+    }),
+  ]
+  const betOn = (value: string, guess: string) =>
+    shownAt(
+      { ...ROWS, fact: 'cart.total', guesses: [guess] },
+      stopsWith(value),
+      2,
+    )
+
+  // Act
+  const number = betOn('-1', '4').figure
+  const text = betOn("'on-hold'", 'sent').figure
+
+  // Assert
+  assert.deepEqual(number && 'choices' in number && number.choices, ['-1', '4'])
+  assert.deepEqual(text && 'choices' in text && text.choices, [
+    "'on-hold'",
+    "'sent'",
+  ])
+})
+
 // Value: protects=the chat that has to see whether its question gives the answer away and its reason fits; fails_when=the answer to the save leaves out the choices or the recorded value; why_new=Cycle 0209; seam=none
 test('the answer to a save tells what a reader sees before the guess and after it', () => {
   // Act
