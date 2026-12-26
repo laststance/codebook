@@ -6,7 +6,7 @@ type Report = (sink: NodeServerHistorySink) => void
 /**
  * A run's history that can wait before it writes.
  *
- * Why it exists: a request may create the very cookie or token a later request carries. At a stop before its answer nobody knows that value yet, so no mask can hide it, and a journal is never rewritten. While such an answer is awaited the reports wait here, in memory and in their order, and are written once the value is on the run's mask list. Created by the node-server run when a request carries something ({@link CarriedValues}).
+ * Why it exists: a request may create the very cookie or token a later request carries, or renew the session of a run that signed in. At a stop before its answer nobody knows that value yet, so no mask can hide it, and a journal is never rewritten. While such an answer is awaited the reports wait here, in memory and in their order, and are written once the value is on the run's mask list. Created by the node-server run when it signs in or a request carries something ({@link CarriedValues}).
  * @example
  * const history = new HeldServerHistory(sink, (read) => maskLearnerSecretData(read, secrets))
  * history.hold()

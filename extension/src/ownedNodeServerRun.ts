@@ -370,12 +370,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       ...(configuration.additionalRequests ?? []),
     ]
     this.carried = new CarriedValues(configuration)
-    if (
-      input.history &&
-      this.declaredRequests.some((_request, index) =>
-        this.carried.isNeededLater(index + 1),
-      )
-    )
+    if (input.history && this.carried.isUsed)
       this.heldHistory = new HeldServerHistory(input.history, (value) =>
         maskLearnerSecretData(value, this.localSecrets),
       )
@@ -1030,9 +1025,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           }),
         )
         this.recordSentRequest(exchange)
-        // A stop of this request may show what a later one carries before the answer says that it is a secret.
-        if (this.carried.isNeededLater(exchange.number))
-          this.heldHistory?.hold()
+        // A stop of this request may show a session, a cookie or a token before the answer says that it is one.
+        if (this.awaitedAnswers.has(exchange)) this.heldHistory?.hold()
       },
       signal: exchange.abort.signal,
       // A sign-in's own answer is no answer of the declared request, so only the latter is followed while it is open.
