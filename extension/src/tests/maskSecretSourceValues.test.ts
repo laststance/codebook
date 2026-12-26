@@ -228,6 +228,45 @@ test('every line keeps its number, also in a private key and in a value that goe
   ])
 })
 
+// Bug: a whole component was hidden because its name ends in "Token" (`ExtensionToken` of laststance/nsx, 200 lines).
+test('the body of a component or a callback named for a secret is read line by line, and a computed secret stays hidden', () => {
+  // Arrange
+  const component = [
+    'const ExtensionToken: React.FC = memo(() => {',
+    "  const [name, setName] = useState('')",
+    "  const token = 'hunter2'",
+    '  return <p title="x">{name}</p>',
+    '})',
+    'const TokenInput = React.memo(',
+    '  forwardRef<HTMLInputElement, Props>((props, ref) => {',
+    '    return <input title="x" ref={ref} />',
+    '  }),',
+    ')',
+    'const refreshToken = useCallback(async () => {',
+    "  await post('/api')",
+    '}, [post])',
+  ]
+  // What these calls answer can be the secret, or hold it beside the function.
+  const values = [
+    ['const password = useMemo(() => {', "  return 'hunter2'", '}, [])'],
+    ['const password = (() => {', "  return 'hunter2'", '})()'],
+    ['const password = vault.memo(() => {', "  return 'hunter2'", '})'],
+    ['const password = decode(memo(() => {', "  return 'hunter2'", '}))'],
+    ['const password = memo(join, () => {', "  return 'hunter2'", '})'],
+    ['const password = useCallback(() => {', '  run()', "}, ['hunter2'])"],
+  ]
+
+  // Act
+  const masked = maskSecretSourceValues(component, 'src/token.tsx')
+  const shown = values.filter((lines) =>
+    maskSecretSourceValues(lines, 'src/a.ts').join('\n').includes('hunter2'),
+  )
+
+  // Assert
+  assert.deepEqual(masked, component.with(2, '  const token = [masked]'))
+  assert.deepEqual(shown, [])
+})
+
 // Bug: a file built to be slow (one long line of names, quotes or blanks) stopped the editor's extension host.
 for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
   test(`a megabyte in one line of ${path} is masked at once, whatever it repeats`, () => {
@@ -257,6 +296,7 @@ for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md'])
       `for ${name} in `.repeat(60_000),
       `${name} == `.repeat(100_000),
       `${name} = function () `.repeat(40_000),
+      `${name} = memo(`.repeat(70_000),
       `${name}.`.repeat(160_000),
       `obj${'.key'.repeat(250_000)} ${name}`,
     ]

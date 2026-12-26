@@ -1045,6 +1045,57 @@ test('words that repeat a hidden value are refused in every figure of the page, 
   assert.match(alone, /^<figure class="codebook-explainer"/)
 })
 
+// Value: protects=the reader who takes hidden lines for empty ones, and the chat that cites one again and again; fails_when=a line that is hidden whole is drawn without the mask, or the refusal does not say which lines show nothing; why_new=review of 0.2.196 (maskSecretSourceValues.ts:21 and explainer-patterns.mjs:161); seam=none (the real search)
+test('every hidden line carries the mask, and citing one names all the lines that show nothing', async () => {
+  // Arrange
+  const sources = {
+    'src/door.ts': [
+      'export const secret = {',
+      "  value: 'inner-1',",
+      '',
+      '  size: 4,',
+      '}',
+      'export const angle = 90',
+      'export const speed = 2',
+      'export const label = 1',
+    ],
+  }
+  const record = {
+    ...DOOR_CALLOUTS,
+    code: { path: 'src/door.ts', line: 1, endLine: 8 },
+    callouts: [
+      { line: 6, has: 'angle = 90', text: 'A whole opening.' },
+      { line: 7, has: 'speed = 2', text: 'Slow.' },
+      { line: 8, has: 'label =', text: 'Shown on the bell.' },
+    ],
+  }
+  const citesHidden = withValueAt(
+    withValueAt(record, 'callouts.0.line', 4),
+    'callouts.0.has',
+    'size: 4',
+  )
+
+  // Act
+  const html = await outcomeOf([record], { sources })
+  const refusal = await outcomeOf([citesHidden], { sources })
+  const shown = [
+    ...html.matchAll(/<span data-line="[1-5]" class="xp-line">(.*)\n/g),
+  ].map(([, line]) => line)
+
+  // Assert
+  assert.deepEqual(shown, [
+    'export const secret = [masked]',
+    '  [masked]',
+    '',
+    '  [masked]',
+    '[masked]',
+  ])
+  assert.equal(
+    refusal.split('\n')[1],
+    '- “open-lines” callouts[0].line: nothing of src/door.ts:4 is shown, because lines 2 to 5 can hold a secret. Cite a line outside them, or say it in a sentence.',
+  )
+})
+
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read
 test('a row that cites a return for the opposite of the condition on its line is refused', async () => {
   // Arrange

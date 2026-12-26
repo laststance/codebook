@@ -159,8 +159,24 @@ function linesHolding({ raw, shown }, piece) {
   const inFile = raw.flatMap((line, index) => squeezed(line).includes(piece) ? [index + 1] : []);
   return { inFile, shown: inFile.filter(number => squeezed(shown[number - 1]).includes(piece)) };
 }
-/** Says that a cited piece touches a part hidden as a possible secret, without repeating it. */
-const HIDDEN_PIECE = 'the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.';
+/** The text that stands for a hidden part of a line. */
+const MASK = '[masked]';
+/** Whether a line shows nothing a citation could copy, because it is hidden as a possible secret. Called by {@link hiddenPieceProblemOf}. @example isHiddenWhole({ shown: ['  [masked]'] }, 1) // => true */
+const isHiddenWhole = ({ shown }, number) => (shown[number - 1] ?? '').includes(MASK) && squeezed(shown[number - 1].replaceAll(MASK, '')).length < PIECE_MIN;
+/**
+ * Says that a cited piece touches a part hidden as a possible secret, without repeating it, and names the lines around when nothing of the line is shown.
+ * Called by {@link citationProblemOf}.
+ * @example hiddenPieceProblemOf('a.ts', 2, { shown: ['key = [masked]', '  [masked]', '[masked]'] }) // => 'nothing of a.ts:2 is shown, because lines 2 to 3 can hold a secret. Cite a line outside them, or say it in a sentence.'
+ */
+function hiddenPieceProblemOf(path, line, source) {
+  if (!isHiddenWhole(source, line)) return 'the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.';
+  // An empty line between two hidden ones shows nothing either.
+  const isWithout = number => number >= 1 && number <= source.shown.length && (isHiddenWhole(source, number) || !source.shown[number - 1].trim());
+  let first = line, last = line;
+  for (let number = line - 1; isWithout(number); number -= 1) if (isHiddenWhole(source, number)) first = number;
+  for (let number = line + 1; isWithout(number); number += 1) if (isHiddenWhole(source, number)) last = number;
+  return `nothing of ${path}:${line} is shown, because ${first === last ? 'it' : `lines ${first} to ${last}`} can hold a secret. Cite a line outside ${first === last ? 'it' : 'them'}, or say it in a sentence.`;
+}
 /**
  * Says what is wrong with one citation and names the right line where the piece stands elsewhere.
  * The sentence never repeats the cited piece, and quotes a line only as Codebook shows it, with possible secrets hidden.
@@ -173,7 +189,8 @@ const HIDDEN_PIECE = 'the piece in “has” touches a part that Codebook hides 
 function citationProblemOf({ path, line, has }, source) {
   const found = linesHolding(source, squeezed(has));
   if (found.shown.includes(line)) return undefined;
-  if (found.inFile.includes(line) || (found.inFile.length && !found.shown.length)) return HIDDEN_PIECE;
+  if (found.inFile.includes(line)) return hiddenPieceProblemOf(path, line, source);
+  if (found.inFile.length && !found.shown.length) return hiddenPieceProblemOf(path, found.inFile[0], source);
   if (found.shown.length) return `${path}:${line} does not hold the piece in “has”. It stands on line ${found.shown.slice(0, 5).join(', ')}.`;
   if (line > source.shown.length) return `${path} has only ${source.shown.length} lines, and none holds the piece in “has”.`;
   return `${path}:${line} does not hold the piece in “has”, and no other line does. Line ${line} is “${excerptOf(squeezed(source.shown[line - 1]))}”.`;

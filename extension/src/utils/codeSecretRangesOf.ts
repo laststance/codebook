@@ -24,11 +24,66 @@ function afterParametersOf(
     : undefined
 }
 
-/** Finds the body in braces of a function a value is, or ends with: code, whose own names say what is secret in it. Called by {@link hiddenPartOf}. @returns The body's opening brace; `undefined` for a value that ends with no such body. */
-function bodyOf(
+/** The functions of React that answer the function they are given, so a name given to one names code. `useMemo` is none: it answers what its function returns, which can be the secret. */
+const FUNCTION_KEEPING_CALL = /^(?:memo|forwardRef|useCallback)$/
+/** The most calls around one function that are looked through: `memo(forwardRef(…))`. */
+const KEEPING_CALLS_MAX = 2
+/** The most tokens of the types a call is given (`forwardRef<HTMLInputElement, Props>(`). */
+const CALL_TYPES_MAX_TOKENS = 60
+
+/** Finds the name of the call whose brackets open at a token, behind the types it is given. Called by {@link keptFunctionOf}. @returns The name, with `.` before one that belongs to anything but `React`. @example calleeOf(source, 4) // => 'memo' for `React.memo<Props>(` */
+function calleeOf({ text, tokens }: MaskedSource, open: number): string {
+  const textOf = (index: number): string => tokenTextOf(text, tokens, index)
+  let callee = open - 1
+  let typeLists = 0
+  while (open - callee < CALL_TYPES_MAX_TOKENS) {
+    if (textOf(callee) === '>') typeLists++
+    if (typeLists === 0) break
+    if (textOf(callee) === '<') typeLists--
+    callee--
+  }
+  const isMember = textOf(callee - 1) === '.' && textOf(callee - 2) !== 'React'
+  return `${isMember ? '.' : ''}${textOf(callee)}`
+}
+
+/** Whether a stretch of tokens is one argument of a call. What it walks counts against the source as in {@link secretValueTokensOf}. Called by {@link keptFunctionOf}. @example isOneArgument(source, 2, 5) // => false for `a, b` */
+function isOneArgument(
+  { tokens, walk }: MaskedSource,
+  first: number,
+  end: number,
+): boolean {
+  for (let at = first; at < end; at = Math.max(at, tokens.pairs[at]!) + 1) {
+    walk.left -= 1
+    if (tokens.kinds[at] === 'comma' || walk.left < 0) return false
+  }
+  return first < end
+}
+
+/** Finds the function a value hands to a call that keeps it ({@link FUNCTION_KEEPING_CALL}), when nothing beside that function could be the secret. Called by {@link bodyOf}. @returns The function's tokens; `undefined` for any other value. @example keptFunctionOf(source, { first: 0, end: 9 }) // => { first: 2, end: 8 } for `memo(() => { run() })` */
+function keptFunctionOf(
   source: MaskedSource,
   { first, end }: ValueTokens,
-): number | undefined {
+): ValueTokens | undefined {
+  const { text, tokens, unclear } = source
+  const open = tokens.pairs[end - 1] ?? -1
+  if (open <= first || !FUNCTION_KEEPING_CALL.test(calleeOf(source, open)))
+    return undefined
+  let last = tokens.kinds[end - 2] === 'comma' ? end - 2 : end - 1
+  // What a callback depends on stands behind it in a list.
+  const list = tokens.pairs[last - 1] ?? -1
+  if (list > open && text[tokens.starts[list]!] === '[') last = list - 1
+  const isClear =
+    unclear[open] === unclear[first] && unclear[last] === unclear[end]
+  return isClear && isOneArgument(source, open + 1, last)
+    ? { first: open + 1, end: last }
+    : undefined
+}
+
+/** Finds the body in braces of a function a value is, or ends with: code, whose own names say what is secret in it. Called by {@link hiddenPartOf}. @returns The body's opening brace; `undefined` for a value that ends with no such body. */
+function bodyOf(source: MaskedSource, value: ValueTokens): number | undefined {
+  let { first, end } = value
+  for (let calls = 0; calls < KEEPING_CALLS_MAX; calls++)
+    ({ first, end } = keptFunctionOf(source, { first, end }) ?? { first, end })
   const { text, tokens } = source
   const brace = tokens.pairs[end - 1] ?? -1
   if (brace < first || tokenTextOf(text, tokens, brace) !== '{')
