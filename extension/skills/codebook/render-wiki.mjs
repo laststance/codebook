@@ -522,14 +522,18 @@ const uncountedClauseOf = ({ repeated, listed, copied }) => {
 };
 /** Names up to {@link DEPTH_MAX_NAMED_PAGES} of the thinnest pages with their counted explanation and what did not count. Called by {@link depthShortfallsOf}. @example thinnestPagesOf([{ path: 'a.html', length: 9, repeated: 0, listed: 0, copied: 0 }]) // => 'a.html (9 characters)' */
 const thinnestPagesOf = measured => [...measured].sort((a, b) => a.length - b.length || a.path.localeCompare(b.path)).slice(0, DEPTH_MAX_NAMED_PAGES).map(page => `${page.path} (${page.length} characters${uncountedClauseOf(page)})`).join(', ');
-/** Answers the failure sentences about the page tree: child pages and page count. A page needs no number of figures: it holds one where it answers sooner than a sentence. Called by {@link depthShortfallsOf}. @example structureShortfallsOf(manifest.pages, 12) // => [] */
+/** Whether a page draws at least one figure: a flow or sequence diagram, or a figure of an Explainer Pattern. Called by {@link structureShortfallsOf}. @example hasFigure({ diagrams: [], explainers: { version: 1, records: [{ id: 'tour' }] } }) // => true @example hasFigure({ diagrams: [] }) // => false */
+const hasFigure = page => Boolean(page.diagrams?.length || page.explainers?.records?.length);
+/** Answers the failure sentences about the page tree: child pages, page count and pages without a figure. DeepWiki draws on every page, so one figure of any kind is the floor of each page; beyond it no number is asked for. Called by {@link depthShortfallsOf}. @example structureShortfallsOf(manifest.pages, 12) // => [] */
 function structureShortfallsOf(pages, explainedCount) {
   const children = pages.filter(page => page.parent).length;
   // Past 240 explained files the floor stays at DEPTH_MAX_REQUIRED_PAGES, as the text total stays at DEPTH_MAX_REQUIRED_TEXT.
   const neededPages = Math.min(Math.ceil(explainedCount / DEPTH_FILES_PER_PAGE), DEPTH_MAX_REQUIRED_PAGES);
+  const bare = pages.filter(page => !hasFigure(page)).map(page => page.path);
   const shortfalls = [];
   if (children < DEPTH_MIN_CHILD_PAGES) shortfalls.push(`The Wiki has ${children} pages with a parent but needs at least ${DEPTH_MIN_CHILD_PAGES}: add child pages under subsystem chapters for their modules and flows.`);
   if (pages.length < neededPages) shortfalls.push(`The Wiki has ${pages.length} pages but needs at least ${neededPages} for ${explainedCount} explained code files (about one page per ${DEPTH_FILES_PER_PAGE} files, up to ${DEPTH_MAX_REQUIRED_PAGES}): split the large chapters by module and flow.`);
+  if (bare.length) shortfalls.push(`${bare.length} page${bare.length === 1 ? ' has' : 's have'} no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on ${bare.slice(0, DEPTH_MAX_NAMED_PAGES).join(', ')}${bare.length > DEPTH_MAX_NAMED_PAGES ? ` and ${bare.length - DEPTH_MAX_NAMED_PAGES} more` : ''}.`);
   return shortfalls;
 }
 /** Answers the failure sentences about the explanation: the total and the stub pages, in weighted characters of counted explanation ({@link countedTextOf}), each naming what did not count. Called by {@link depthShortfallsOf}. @example textShortfallsOf(measured, 12) // => [] */
@@ -556,7 +560,7 @@ async function explainedLinesOf(paths, textOf) {
   for (const path of paths) total += lineCountOf(await textOf(path));
   return total;
 }
-/** Measures a Wiki against the depth rules for the code it covers: from {@link DEPTH_MIN_EXPLAINED_FILES} explained code files (included code files no `coverageExceptions` entry covers), or fewer files that hold {@link DEPTH_MIN_EXPLAINED_LINES} lines in total, it needs a chapter tree, enough pages, enough counted explanation in total (CJK counted twice; {@link countedTextOf}) and no stub page. Called by {@link requireWikiDepthAndWorkspace}, which {@link renderWikiPages} calls right after {@link requireCodeCoverage}, so a refusal comes before anything is written.
+/** Measures a Wiki against the depth rules for the code it covers: from {@link DEPTH_MIN_EXPLAINED_FILES} explained code files (included code files no `coverageExceptions` entry covers), or fewer files that hold {@link DEPTH_MIN_EXPLAINED_LINES} lines in total, it needs a chapter tree, enough pages, a figure on every page ({@link hasFigure}), enough counted explanation in total (CJK counted twice; {@link countedTextOf}) and no stub page. Called by {@link requireWikiDepthAndWorkspace}, which {@link renderWikiPages} calls right after {@link requireCodeCoverage}, so a refusal comes before anything is written.
  * @param pageTexts - `citedTextsOf` answers a page's cited sources as quotable text, for the copied-text rule; `figureTextsOf` the texts of its drawn figures.
  * @param textOf - Reads an included source's text by path, to count the lines of a repository below the file threshold.
  * @returns One sentence for each failed rule, naming the measured value, the required value and what to add; empty for a deep enough Wiki or a small repository (below the file threshold and below the line threshold). @example await wikiDepthShortfallsOf(manifest, indexedSources, { citedTextsOf: () => [], figureTextsOf: () => [] }, textOf) // => [] */

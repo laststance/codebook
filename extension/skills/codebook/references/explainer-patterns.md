@@ -6,7 +6,7 @@ An Explainer Pattern is a figure that answers one question about code sooner tha
 
 ## Choose
 
-1. Write down the question the figure answers. Without a question there is no figure; no page needs a number of them.
+1. Write down the question the figure answers. Without a question there is no figure; a Wiki of twelve or more explained code files needs one on every page, and no page needs more than its questions do.
 2. Take the simplest pattern that answers it. When a sentence answers it as soon, write the sentence.
 3. Put the answer into `point`. Prose beside the figure adds to it and never repeats it, so shorten a paragraph the figure replaces.
 

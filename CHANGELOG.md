@@ -11,11 +11,11 @@ Cycle 0198 ([Issue #500](https://github.com/laststance/codebook/issues/500)), a 
 - **Trace Table and carry (運搬型) in a saved replay.** A Trace Table has one row for each stop and one column for each value, in bold where the recording shows a change in the same function; a carry figure follows one value through its steps. For test, server, script, Rust, Swift, Bash and Chrome Extension replays. Press a row, a value or a step, and the application, the source and the debugger move there.
 - **A draft from the recording.** When values you asked about changed from stop to stop, Codebook hands the chat a Trace Table of them, so the chat only adds the words or leaves it out.
 - **Values come from the recording, never from the chat.** Codebook reads each value, its order and its time, masked as in the debugger. What a stop does not hold reads **Not recorded at this moment**.
-- **Secrets stay out of figures.** A figure whose words repeat a password, a key or another hidden value is refused; the message names the place, not the value.
+- **Secrets stay out of figures.** A figure whose words repeat a password, a key or another value that Codebook recognizes as hidden is refused; the message names the place, not the value. A password of several words, or one of plain letters inside a sentence, is not found.
 
 ### Changed
 
-- **No Wiki page needs a number of diagrams.** A page holds a figure where it answers sooner than a sentence, and none otherwise.
+- **Every page of a larger Wiki needs one figure, of any kind.** Before, it needed a flow or sequence diagram, and the whole Wiki three for every two pages. A Decision Table, a Code Step Tour or Numbered Callouts now count as well, and beyond the first figure no number is asked for.
 - **Setting up the skill** checks every file the Wiki publisher loads, so an incomplete installation is named at once instead of failing at each Wiki update.
 - **A Wiki too large for a reader to open is refused** before anything is written.
 - **Bundled skill `1.1.13`** has two more reference files, one for the figures of a Wiki and one for those of a replay.

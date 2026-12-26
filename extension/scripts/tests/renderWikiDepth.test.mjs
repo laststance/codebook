@@ -170,7 +170,7 @@ async function inProject(body) {
   }
 }
 
-// Value: protects=the learner who opens an LLM Wiki of a 12-file repository and finds a deep chapter tree and real explanation; fails_when=the renderer rejects a Wiki that meets every depth rule; why_new=Cycle 0113 (C113-W3); seam=none (the real renderer); no_claim=that the content is good
+// Value: protects=the learner who opens an LLM Wiki of a 12-file repository and finds a deep chapter tree, a figure on every page and real explanation; fails_when=the renderer rejects a Wiki that meets every depth rule; why_new=Cycle 0113 (C113-W3); seam=none (the real renderer); no_claim=that the content is good
 test('a 12-file Wiki with child pages, diagrams, enough text and no stub page is rendered', async () => {
   await inProject(async (root) => {
     // Arrange
@@ -211,14 +211,78 @@ test('a 12-file Wiki without any child page is refused with the chapter tree sen
   })
 })
 
-// Value: protects=the learner who reads a Wiki whose pages hold a figure only where it answers sooner than a sentence; fails_when=a deep 12-file Wiki without any diagram is refused, or a refusal asks for a number of diagrams again; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that a page without a figure explains well
-test('a 12-file Wiki with enough explanation and no diagram at all is rendered', async () => {
+// Value: protects=the learner who gets a Wiki of long pages without a single picture, where DeepWiki draws on every page; fails_when=a 12-file Wiki with two pages that draw nothing is rendered, or the refusal does not name these two pages; why_new=an ordinary chat published thirty pages of reduxjs/redux without a figure, Cycle 0198; seam=none (the real renderer); no_claim=that a figure answers its page's question
+test('a 12-file Wiki with two pages that draw nothing is refused naming these pages', async () => {
   await inProject(async (root) => {
     // Arrange
     const manifest = await wikiOf(root, {
       fileCount: 12,
       pageTexts: [1500, 1500, 1500, 1500],
       childCount: 3,
+      diagramCounts: [1, 0, 1, 0],
+    })
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      '2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on page-1.html, page-3.html.',
+    )
+  })
+})
+
+// Value: protects=the learner whose page answers with a figure they operate instead of a diagram; fails_when=a page whose only figure is an Explainer Pattern is refused as bare, or a second figure is asked for; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that the figure reads well
+test('one figure of an Explainer Pattern is enough for a page without a diagram', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await wikiOf(root, {
+      fileCount: 12,
+      pageTexts: [1500, 1500, 1500, 1500],
+      childCount: 3,
+      diagramCounts: [1, 1, 1, 0],
+      extraFiles: {
+        'retry.ts':
+          'export const tries = 3;\nexport const wait = 2;\nexport const last = 1;\n',
+      },
+    })
+    manifest.pages[3].contentHtml +=
+      '<figure data-codebook-explainer="retry"></figure>'
+    manifest.pages[3].explainers = {
+      version: 1,
+      records: [
+        {
+          id: 'retry',
+          kind: 'numbered-callouts',
+          title: 'How often a request is tried',
+          point: 'Three times, with a wait of two.',
+          code: { path: 'retry.ts', line: 1, endLine: 3 },
+          callouts: [
+            { line: 1, has: 'tries = 3', text: 'The number of tries.' },
+            { line: 2, has: 'wait = 2', text: 'The wait.' },
+            { line: 3, has: 'last = 1', text: 'The last one.' },
+          ],
+        },
+      ],
+    }
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(outcome, 'rendered')
+  })
+})
+
+// Value: protects=the chat that has to add figures to many pages and reads one sentence instead of a list of thirty; fails_when=the refusal names more than ten of twelve bare pages, or hides that there are more; why_new=Cycle 0198; seam=none (the real renderer); no_claim=none
+test('the refusal names ten of twelve pages without a figure and says that two more need one', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await wikiOf(root, {
+      fileCount: 12,
+      pageTexts: Array.from({ length: 12 }, () => 1500),
+      childCount: 11,
       diagramCounts: [],
     })
 
@@ -226,7 +290,10 @@ test('a 12-file Wiki with enough explanation and no diagram at all is rendered',
     const outcome = await outcomeOf(manifest, root)
 
     // Assert
-    assert.equal(outcome, 'rendered')
+    assert.equal(
+      outcome,
+      '12 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html, page-2.html, page-3.html, page-4.html, page-5.html, page-6.html, page-7.html, page-8.html, page-9.html and 2 more.',
+    )
   })
 })
 
@@ -291,7 +358,7 @@ test('a 12-file Wiki failing every depth rule is refused with one sentence for e
     // Assert
     assert.equal(
       outcome,
-      'The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).',
+      'The Wiki has 0 pages with a parent but needs at least 2: add child pages under subsystem chapters for their modules and flows. 2 pages have no figure but every page needs at least one: write down the question each page answers and draw what answers it soonest, a flow or sequence diagram or an Explainer Pattern of references/explainer-patterns.md, on index.html, page-1.html. The Wiki has 200 characters of explanation (CJK characters counted twice) but needs at least 4800 for 12 explained code files: write longer explanations, starting with the thinnest pages: index.html (100 characters), page-1.html (100 characters). 2 pages have fewer than 1200 characters of explanation (CJK characters counted twice; repeated sentences count once, lists of names and text copied from cited sources do not count): deepen index.html (100 characters), page-1.html (100 characters).',
     )
   })
 })
