@@ -416,6 +416,13 @@ function completedStateOf(
     : 'result'
 }
 
+/** Lists the declared stops a test run went on without; none for every other run. @example stopsLeftOutOf(record) // => [{ declaredIndex: 1, stop: 'src/slug.ts:9', reason: '…' }] */
+function stopsLeftOutOf(
+  record: StudyRecord,
+): NonNullable<NodeTestRuntime['stopsNotReached']> {
+  return record.nodeRun?.stopsNotReached ?? []
+}
+
 /** Names an action call for its receipt, so a repeat of the same call after a lost response is told from another call under the same key. @example actionSignature({ key: 'op-2', action: 'repository-operation', correctedSelector: '#q' }) // => '["op-2","repository-operation","#q"]' */
 function actionSignature(
   input: Pick<ActionInput, 'key' | 'action' | 'correctedSelector'>,
@@ -8205,28 +8212,9 @@ export class StudyService {
     record: StudyRecord,
     writer: NodeTestHistoryWriter,
   ): { complete: boolean; reason?: string } {
-    const expectedStops = record.nodePrepared
-      ? 1 + (record.nodePrepared.configuration.additionalStops?.length ?? 0)
-      : Number.POSITIVE_INFINITY
-    const passed =
-      nodeTestResultKind(record.nodeResult) === 'passed' &&
-      record.nodeResult?.reportFailure === undefined
-    const notReached = record.nodeRun?.stopsNotReached ?? []
-    const passedAll =
-      record.nodePhase === 'completed' &&
-      passed &&
-      (record.nodeStops?.length ?? 0) + notReached.length === expectedStops
-    // A stop the run went on without and a required fact nobody read are evidence the question asked for, however the test ended.
-    const gaps = describeTestRunGaps({
-      stops: notReached.map(({ stop }) => stop),
-      facts: (record.nodeStops ?? []).flatMap((stop) =>
-        this.unreadRequiredFacts(record, stop).map(
-          (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
-        ),
-      ),
-    })
+    const gaps = this.nodeTestGaps(record)
     // A run that did not pass, or did not get past every declared stop, ends partial for its own cause.
-    if (!passedAll)
+    if (!this.hasPassedEveryStop(record))
       return {
         complete: false,
         reason: reasonAfterGaps(
@@ -8240,11 +8228,11 @@ export class StudyService {
         reason: this.sanitizedCause(
           [
             `The test passed, but ${gaps}.`,
-            ...notReached.map(({ reason }) => reason),
+            ...stopsLeftOutOf(record).map(({ reason }) => reason),
           ].join(' '),
         ),
       }
-    // So does one whose stops a Bun or Node-native run attributed to no test.
+    // Stops that a Bun or Node-native run attributed to no test are no evidence for the cited one.
     const stopsRefusal = isReportAttributedNodeTestAdapter(
       writer.header.configuration.adapter,
     )
@@ -8253,6 +8241,44 @@ export class StudyService {
     return stopsRefusal === undefined
       ? { complete: true }
       : { complete: false, reason: this.sanitizedCause(stopsRefusal) }
+  }
+
+  /**
+   * Says whether a test verifiably passed and its run got past every declared stop, captured or named as not reached; asked by {@link StudyService.nodeHistorySealOutcome}.
+   * @param record - The test run.
+   * @returns `false` also for a run that ended before its configuration was prepared.
+   * @example this.hasPassedEveryStop(record) // => false after codebook_stop at the last stop
+   */
+  private hasPassedEveryStop(record: StudyRecord): boolean {
+    const { nodePrepared, nodeResult } = record
+    if (record.nodePhase !== 'completed' || !nodePrepared || !nodeResult)
+      return false
+    if (
+      nodeTestResultKind(nodeResult) !== 'passed' ||
+      nodeResult.reportFailure !== undefined
+    )
+      return false
+    return (
+      (record.nodeStops?.length ?? 0) + stopsLeftOutOf(record).length ===
+      declaredInspectionsByStop(nodePrepared.configuration).length
+    )
+  }
+
+  /**
+   * Words the stops a test run went on without and the required facts nobody could read: evidence the question asked for, however the test ended. Asked by {@link StudyService.nodeHistorySealOutcome}.
+   * @param record - The test run.
+   * @returns The clause of {@link describeTestRunGaps}; `undefined` for a run that got everything.
+   * @example this.nodeTestGaps(record) // => 'the run has no pause at src/slug.ts:9'
+   */
+  private nodeTestGaps(record: StudyRecord): string | undefined {
+    return describeTestRunGaps({
+      stops: stopsLeftOutOf(record).map(({ stop }) => stop),
+      facts: (record.nodeStops ?? []).flatMap((stop) =>
+        this.unreadRequiredFacts(record, stop).map(
+          (fact) => `${fact} at ${stop.source.path}:${stop.frame.line}`,
+        ),
+      ),
+    })
   }
 
   /**

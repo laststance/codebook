@@ -11,6 +11,7 @@ import {
   type NodeHistoryProfile,
 } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
+import type { RecordingCatalogEntry } from '../recordingSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
 import { STUDY_UI_OPTIONS } from '../ui/constants'
@@ -81,6 +82,35 @@ function outcomeWordsOf(study: RetainedStudy): string {
   return 'operations' in study && isDeclaredResultNotSeen(study)
     ? 'declared result not seen'
     : study.finalOutcome
+}
+
+/**
+ * Reads from a browser study what its hover text says beside the outcome: its question, what the run went on without, and how many stops the chat explained.
+ * Called by {@link SavedReplays.details} for a study that could be read.
+ * @param study - The validated archive.
+ * @returns The question, absent without a saved summary; the gaps, absent for a run without any; and the stops: one counts as explained when an explanation or a step of the summary cites it.
+ * @example studyFactsOf(study) // => { gaps: 'Went on without 1 declared stop', stops: { total: 2, explained: 1 } }
+ */
+function studyFactsOf(
+  study: RetainedStudy,
+): Pick<SavedReplayFacts, 'question' | 'gaps' | 'stops'> {
+  const summary = study.learningSummary?.content
+  const cited = new Set(
+    summary?.steps.flatMap(({ reference }) =>
+      reference && 'snapshotUri' in reference ? [reference.snapshotUri] : [],
+    ),
+  )
+  return {
+    ...(summary ? { question: summary.question } : {}),
+    gaps: describeRunGaps(study),
+    stops: {
+      total: study.observations.length,
+      explained: study.observations.filter(
+        ({ snapshotUri, interpretations }) =>
+          interpretations.length > 0 || cited.has(snapshotUri),
+      ).length,
+    },
+  }
 }
 
 /** The newest first, as the Saved studies list has them. */
@@ -677,45 +707,36 @@ export class SavedReplays {
   private async browserFacts(
     replay: SavedReplay,
   ): Promise<Omit<SavedReplayFacts, 'savedAt'>> {
-    const { library, recordings } = this.host
+    const { library } = this.host
     const study = await library
       ?.readStudy(replay.studyId)
       .catch(() => undefined)
-    const recording = (await recordings?.list().catch(() => []))?.find(
-      ({ studyId }) => studyId === replay.studyId,
-    )
-    const gaps = study && describeRunGaps(study)
-    const summary = study?.learningSummary?.content
-    const cited = new Set(
-      summary?.steps.flatMap(({ reference }) =>
-        reference && 'snapshotUri' in reference ? [reference.snapshotUri] : [],
-      ),
-    )
+    const facts = study && studyFactsOf(study)
     return {
-      ...(summary ? { question: summary.question } : {}),
+      ...facts,
       result: [
         replay.kind,
         ...(study ? [outcomeWordsOf(study)] : []),
-        describeBrowserCapture(recording?.status, gaps),
+        describeBrowserCapture(
+          await this.recordingStatusOf(replay.studyId),
+          facts?.gaps,
+        ),
       ].join(' · '),
-      ...(study
-        ? {
-            gaps,
-            stops: {
-              total: study.observations.length,
-              explained: study.observations.filter(
-                ({ snapshotUri, interpretations }) =>
-                  interpretations.length > 0 || cited.has(snapshotUri),
-              ).length,
-            },
-          }
-        : {}),
       understanding: await this.marksOf(
         library,
         replay.studyId,
-        summary?.steps,
+        study?.learningSummary?.content.steps,
       ),
     }
+  }
+
+  /** Reads the state of a browser replay's recording; `undefined` without one, and when the recordings cannot be listed. @example await this.recordingStatusOf(studyId) // => 'finalized' */
+  private async recordingStatusOf(
+    studyId: string,
+  ): Promise<RecordingCatalogEntry['status'] | undefined> {
+    const recordings = await this.host.recordings?.list().catch(() => [])
+    return recordings?.find((recording) => recording.studyId === studyId)
+      ?.status
   }
 
   /**
