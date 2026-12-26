@@ -351,7 +351,7 @@ test('the README says that an answer names files by path, links each sentence to
   )
   assert.ok(
     readme.includes(
-      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer one line such as `2 sources · what was not read` opens the list of all cited lines and what the model did not see. A file that changed after the Wiki was made, and an answer that names no source line, are named under the answer without a press. A citation of a line the model was not sent, also inside a range of lines, is left out and counted among what was not read, and the rest of the answer stays; one whose brackets the model writes in another way than asked is a link all the same.',
+      'Beside a sentence stands a link such as `BashResult.tsx:21` that opens the line it rests on in your editor, and under the answer one line such as `2 sources · what was not read` opens the list of all cited lines and what the model did not see. A file that changed after the Wiki was made, and an answer that names no source line, are named under the answer without a press. A citation of a line the model was not sent, also inside a range of lines, is left out and counted among what was not read, and the rest of the answer stays; one that the model closes with one bracket, or in which it puts each place in brackets of its own, is a link all the same.',
     ),
   )
 })
