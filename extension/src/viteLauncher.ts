@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import type { Server } from 'node:http'
-import { open as openInspector } from 'node:inspector'
+import { open as openInspector, url as inspectorUrl } from 'node:inspector'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFlagsFromString } from 'node:v8'
@@ -535,16 +535,21 @@ async function exchangeFactsAndAwaitCommand(
 /**
  * Lets the extension's debugger into the process that runs the app's server code, before the server takes its first request.
  *
- * Why it exists: a run with a server stop attaches to this very process and asks a paused frame which request it serves. Called by {@link handleFactsCommand} once the extension accepted the settings, so a refused run opens no inspector. The inspector is opened here, not by a flag of the process, so no worker or child of the app inherits it.
+ * Why it exists: a run with a server stop attaches to this very process and asks a paused frame which request it serves. Called by {@link handleFactsCommand} once the extension accepted the settings, so a refused run opens no inspector. The inspector is opened here, not by a flag of the process, so no worker or child of the app inherits it. One that the project opened itself (`NODE_OPTIONS=--inspect` in its `dev` script) is used as it is: Node has only one in a thread.
  * @param server - The created dev server.
  * @param tracker - Names the request the server's code serves.
+ * @returns The inspector's address, which the `listening` report hands to the extension; `undefined` when Node opened none.
  * @example
- * admitDebugger(server, tracker) // prints Node's "Debugger listening on ws://127.0.0.1:…" line, which the extension reads
+ * admitDebugger(server, tracker) // => 'ws://127.0.0.1:43210/11111111-1111-4111-8111-111111111111'
  */
-function admitDebugger(server: ViteServer, tracker: ViteRequestTracker): void {
+function admitDebugger(
+  server: ViteServer,
+  tracker: ViteRequestTracker,
+): string | undefined {
   if (server.httpServer) tracker.track(server.httpServer)
   proveServerSourceMaps(server.environments ?? {})
-  openInspector(0, VITE_LOOPBACK_HOST)
+  if (inspectorUrl() === undefined) openInspector(0, VITE_LOOPBACK_HOST)
+  return inspectorUrl()
 }
 
 /** Starts listening, attaches post-listen IPC command handlers, and announces the bound port. */
@@ -553,6 +558,7 @@ async function startListeningAndServe(
   observer: ReturnType<typeof createViteTransformObserver>,
   shutdown: ReturnType<typeof createShutdownController>,
   send: (report: ViteLauncherReport) => Promise<void>,
+  inspector: string | undefined,
 ): Promise<void> {
   await server.listen()
   if (shutdown.isRequested()) return
@@ -575,6 +581,7 @@ async function startListeningAndServe(
       typeof address === 'object' && address !== null && 'port' in address
         ? Number(address.port)
         : (server.config.server.port ?? VITE_DEFAULT_PORT),
+    ...(inspector === undefined ? {} : { inspectorUrl: inspector }),
   })
 }
 
@@ -660,8 +667,8 @@ async function handleFactsCommand(
     return
   }
   onListen()
-  if (tracker) admitDebugger(server, tracker)
-  await startListeningAndServe(server, observer, shutdown, send)
+  const inspector = tracker && admitDebugger(server, tracker)
+  await startListeningAndServe(server, observer, shutdown, send, inspector)
 }
 
 /**

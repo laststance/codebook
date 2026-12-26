@@ -70,7 +70,12 @@ export type ViteLauncherReport =
       /** Values of the env files, read best-effort, for masking the first line by value. */
       envValues: string[]
     }
-  | { type: 'vite-listening'; port: number }
+  | {
+      type: 'vite-listening'
+      port: number
+      /** The address of the process's own inspector; present only for a run with a server stop. */
+      inspectorUrl?: string
+    }
   /** The dependency optimizer of Vite's client environment has nothing left to process (or there is none). */
   | { type: 'vite-optimizer-idle' }
   /** The answer to one {@link ViteLibraryModulesCommand}. */

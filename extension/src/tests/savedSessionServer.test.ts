@@ -64,6 +64,9 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
     declarePort: () => {
       throw unusedBySetup('declarePort')
     },
+    declareInspector: () => {
+      throw unusedBySetup('declareInspector')
+    },
     verifyInspector: async () => {
       throw unusedBySetup('verifyInspector')
     },

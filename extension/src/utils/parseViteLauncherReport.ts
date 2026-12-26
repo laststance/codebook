@@ -58,6 +58,7 @@ const reportSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal(VITE_LAUNCHER_MESSAGES.listening),
     port: z.number().int(),
+    inspectorUrl: z.string().optional(),
   }),
   z.object({ type: z.literal(VITE_LAUNCHER_MESSAGES.optimizerIdle) }),
   z.object({

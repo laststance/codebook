@@ -40,7 +40,7 @@ return note
 /**
  * Starts the product's launcher on the stand-in Vite with one server module, as the Vite adapter does.
  * @param context - The test, whose end stops the server.
- * @param options - Whether the run has a server stop, and how the stand-in runs its server module.
+ * @param options - Whether the run has a server stop, how the stand-in runs its server module, the app's `dev` script, and a script that runs before the launcher in its process.
  * @returns The start (a promise), the app once it runs, the steps taken and the repository.
  * @example const vite = await startVite(context, { inspectServer: true })
  */
@@ -49,9 +49,11 @@ async function startVite(
   options: {
     inspectServer: boolean
     serverModule?: Partial<NonNullable<StubViteBehavior['serverModule']>>
+    dev?: string
+    beforeLauncher?: string
   },
 ) {
-  const repository = await createViteRepository(context)
+  const repository = await createViteRepository(context, { dev: options.dev })
   const port = await freePort()
   await repository.behave({
     port,
@@ -60,6 +62,11 @@ async function startVite(
   const stopPath = join(repository.root, SERVER_MODULE)
   await mkdir(dirname(stopPath), { recursive: true })
   await writeFile(stopPath, SERVER_SOURCE)
+  const launcher = join(repository.root, 'node_modules/launcher.cjs')
+  await writeFile(
+    launcher,
+    `${options.beforeLauncher ?? ''}\nrequire(${JSON.stringify(LAUNCHER)})\n`,
+  )
   const controller = new AbortController()
   const steps: string[] = []
   let app: DevelopmentApp | undefined
@@ -85,7 +92,7 @@ async function startVite(
       process.execPath,
       controller.signal,
     ),
-    LAUNCHER,
+    options.beforeLauncher === undefined ? LAUNCHER : launcher,
   )
   return {
     started,
@@ -159,6 +166,65 @@ test("the server code of a click pauses in the launched Vite's own process, name
     4,
   )
   assert.deepEqual(await answer, { id: 2, title: 'Buy milk' })
+})
+
+/** What Node prints for the inspector of another process. */
+const CHILD_ANNOUNCEMENT =
+  'Debugger listening on ws://127.0.0.1:9/11111111-1111-4111-8111-111111111111'
+
+// Protects from: an app whose dev script opens Node's inspector itself: the run ended with "Vite could not start listening: Inspector is already activated", although the same script starts for page stops.
+test('a dev script that opens the inspector itself is attached to there, whatever a child of the app prints', async (context) => {
+  // Arrange
+  const vite = await startVite(context, {
+    inspectServer: true,
+    dev: 'NODE_OPTIONS=--inspect=127.0.0.1:0 vite',
+    // A child of the app inherits the option and prints its own address into the same output.
+    beforeLauncher: `process.stderr.write(${JSON.stringify(`${CHILD_ANNOUNCEMENT}\n`)})`,
+  })
+  // Act
+  await vite.started
+  const endpoint = await vite.app().inspectorEndpoint(vite.signal)
+  const inspector = await Cdp.connect(endpoint, () => undefined)
+  context.after(() => inspector.close())
+  const owner = await vite.app().verifyInspector(inspector, vite.signal)
+  // Assert
+  assert.equal(owner.pid, vite.app().pid)
+  assert.equal(owner.isMainThread, true)
+  const announced = vite
+    .app()
+    .outputTail()
+    .match(/Debugger listening on (ws:\S+)/g)
+  assert.deepEqual(announced, [
+    `Debugger listening on ${endpoint}`,
+    CHILD_ANNOUNCEMENT,
+  ])
+})
+
+// Protects from: Codebook connecting to an inspector that every machine of the network can reach, or a run that ends without saying why it does not.
+test('an inspector that the dev script opens to the whole network is refused with what to change', async (context) => {
+  // Arrange
+  // The process keeps its own inspector on loopback and reports the address such a script would give it, so the test opens nothing to the network.
+  const vite = await startVite(context, {
+    inspectServer: true,
+    beforeLauncher: `
+      const send = process.send.bind(process)
+      process.send = (message, ...rest) =>
+        send(
+          message.inspectorUrl
+            ? { ...message, inspectorUrl: message.inspectorUrl.replace('127.0.0.1', '0.0.0.0') }
+            : message,
+          ...rest,
+        )`,
+  })
+  // Act
+  const error: unknown = await vite.started.catch((cause: unknown) => cause)
+  // Assert
+  assert.ok(error instanceof StudyError, String(error))
+  assert.equal(error.code, 'VITE_LAUNCHER_FAILED')
+  assert.equal(
+    error.message,
+    "The app opens Node's inspector on another address than 127.0.0.1 (for example with --inspect=0.0.0.0 in the dev script's NODE_OPTIONS), and Codebook attaches to a server stop on that address only. Start it with --inspect=127.0.0.1, or without --inspect, for a run with a server stop.",
+  )
 })
 
 // Protects from: a run that waits for a pause in code Codebook cannot debug, after the app was started and used.

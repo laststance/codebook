@@ -240,7 +240,8 @@ export function launchDevelopmentServer(
     flushes.push(flush)
   }
   stderr.on('data', (chunk: Buffer) => {
-    if (!inspectServer || inspectorError) return
+    // A launcher Codebook wrote says its inspector's address itself ({@link declareInspector}): a child of the app can print a line like Node's too.
+    if (!inspectServer || spec || inspectorError) return
     inspectorLog = Buffer.concat([inspectorLog, chunk]).subarray(
       -REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
     )
@@ -392,6 +393,12 @@ export function launchDevelopmentServer(
     declarePort(resolved: number): void {
       declaredPort = resolved
       claim ??= claimOwnedDevelopmentPort(resolved)
+    },
+    /** Takes the address of the inspector that a launcher reported for its own process; the process behind it is verified before control as every other one ({@link verifyInspector}). @throws When it is no loopback endpoint. @example app.declareInspector('ws://127.0.0.1:43210/11111111-1111-4111-8111-111111111111') */
+    declareInspector(endpoint: string): void {
+      inspectorCandidate = readNodeInspectorEndpoint(
+        `Debugger listening on ${endpoint}\n`,
+      )
     },
     /** Checks the selected native inspector against this launch before granting server control. @example await app.verifyInspector(cdp, signal) */
     async verifyInspector(

@@ -418,6 +418,29 @@ function listenFailureRefusal(
 }
 
 /**
+ * Hands the address of the launcher's inspector to the app, for a run with a server stop.
+ * Called by {@link launchViteDevelopmentServer} once the server listens; does nothing for a run of page stops only.
+ * @param app - The launcher process.
+ * @param endpoint - What the launcher reported.
+ * @throws `VITE_LAUNCHER_FAILED` for an inspector the project opened on another address than `127.0.0.1`, which Codebook never connects to.
+ * @example declareInspector(app, 'ws://127.0.0.1:43210/11111111-1111-4111-8111-111111111111')
+ */
+function declareInspector(
+  app: DevelopmentApp,
+  endpoint: string | undefined,
+): void {
+  if (endpoint === undefined) return
+  try {
+    app.declareInspector(endpoint)
+  } catch {
+    throw viteRefusal(
+      'VITE_LAUNCHER_FAILED',
+      "The app opens Node's inspector on another address than 127.0.0.1 (for example with --inspect=0.0.0.0 in the dev script's NODE_OPTIONS), and Codebook attaches to a server stop on that address only. Start it with --inspect=127.0.0.1, or without --inspect, for a run with a server stop.",
+    )
+  }
+}
+
+/**
  * Says whether the run is a nested Vite app (below the repository root), the only run whose transient-file cleanup leaves a shared ancestor `node_modules` alone (decision D8).
  * Called by {@link launchViteDevelopmentServer} for the timestamp snapshot and its cleanup.
  * @param vitePackage - The Vite app the run resolved, when it resolved one.
@@ -653,6 +676,7 @@ export async function launchViteDevelopmentServer(
       'VITE_LAUNCHER_FAILED',
       `Vite listens on another port than the one its config resolved (${facts.port}).`,
     )
+  declareInspector(app, listening.inspectorUrl)
   return {
     app,
     port: facts.port,
