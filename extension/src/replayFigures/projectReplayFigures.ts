@@ -206,12 +206,14 @@ function stateOf(
       : moments.filter(
           (moment) => positions.has(moment) && positionOf(moment) <= here,
         ).length
-  // Inside a pause that lasts over several events, the row of that pause is where the reader stands.
-  const from = current.length > 0 ? positionOf(shownStop) : here
+  // Both are sought from the playhead, so that Next never goes back over a pause that opened inside a longer one. Inside a pause that lasts over several events its own row is where the reader stands, also while the replay is on its way there, so Back leads to the one before.
   const previous = moments.findLast(
-    (moment) => positions.has(moment) && positionOf(moment) < from,
+    (moment) =>
+      moment !== shownStop &&
+      positions.has(moment) &&
+      positionOf(moment) < here,
   )
-  const next = moments.find((moment) => positionOf(moment) > from)
+  const next = moments.find((moment) => positionOf(moment) > here)
   return {
     current,
     reached,

@@ -133,6 +133,41 @@ test('inside a pause that lasts over later events its row stays lit, and Back le
   })
 })
 
+// Value: protects=the learner who steps through an Extension replay whose worker paused while its page stood still: Next goes on and Back goes back; fails_when=Next selects the worker's pause, which lies behind the playhead, or no button leads to it any more; why_new=0.2.196 review; seam=none
+test('inside a longer pause Next never goes back to a pause that opened and closed in it, and Back leads there', () => {
+  // Arrange: the page's pause of event 2 lasts to event 5; the worker's of event 4 lies in it.
+  const timeline = { shownStop: 2 }
+
+  // Act
+  const state = stateAt(5, timeline)
+
+  // Assert
+  assert.deepEqual(state, {
+    current: [0],
+    reached: 2,
+    now: 'At row 1 of 3',
+    previous: 4,
+    next: 6,
+    selected: 5,
+  })
+})
+
+// Value: protects=the learner who presses Back while an Extension replay is still on its way to a frame inside a pause; fails_when=Back aims at the row of that same pause, so the press changes nothing the learner sees; why_new=0.2.196 review; seam=none
+test('while a frame inside a pause loads, Back leads to the row before that pause, not to its own', () => {
+  // Act
+  const state = stateAt(5, { shownStop: 4, isPending: true })
+
+  // Assert
+  assert.deepEqual(state, {
+    current: [],
+    reached: 2,
+    now: 'Loading…',
+    previous: 2,
+    next: 6,
+    selected: 5,
+  })
+})
+
 // Value: protects=a carry figure that reads two values at one stop; fails_when=only one of the two steps is lit, or Next stays at the moment the learner is at; why_new=Cycle 0199; seam=none
 test('two steps of one stop are lit together, and Next leaves both', () => {
   // Arrange
