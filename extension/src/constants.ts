@@ -1895,7 +1895,7 @@ export const WIKI_SHELL_SCRIPT_HASHES: readonly string[] = [
   // The shell since Cycle 0055 3b: its offline note names Codebook: Open LLM Wiki in Browser.
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
   // The shell since Cycle 0214: a field above the chapter list finds the headings of all pages.
-  'nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94=',
+  'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
 ]
 /**
  * The SHA-256 hashes (base64) of the inline scripts a published page with figures carries after the shell's own, one for each family of `explainer-families.mjs` that the page needs. The Wiki reader lets exactly these run beside {@link WIKI_SHELL_SCRIPT_HASHES}; each works without the others. A new family adds one line.

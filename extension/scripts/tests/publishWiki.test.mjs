@@ -8786,8 +8786,8 @@ test('a published page carries a Content-Security-Policy that lets only the shel
         scripts: page.match(/<script\b/g)?.length,
       },
       {
-        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94='; object-src 'none'; base-uri 'none'\">\n",
-        scriptHash: 'nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94=',
+        head: "<!doctype html>\n<html lang=\"en\" data-codebook-reader=\"2\">\n<head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'\">\n",
+        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
         scripts: 1,
       },
     )
@@ -8831,8 +8831,8 @@ test('a page rendered from a reader shell with CRLF line endings is written with
       {
         hasCarriageReturn: false,
         policy:
-          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94='; object-src 'none'; base-uri 'none'",
-        scriptHash: 'nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94=',
+          "default-src 'none'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; connect-src 'self'; frame-src 'none'; form-action 'self'; script-src 'self' 'sha256-rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='; object-src 'none'; base-uri 'none'",
+        scriptHash: 'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
       },
     )
   } finally {

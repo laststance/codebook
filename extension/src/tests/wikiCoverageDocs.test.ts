@@ -867,7 +867,7 @@ test('the README describes the second look at the source and the field that find
   )
   assert.ok(
     readme.includes(
-      'Press `/` outside a text field to go there, the arrow keys to reach a hit, Enter to open the first one or the chosen one, and Esc to clear the field.',
+      'Press `/` outside a text field to go there, the arrow keys to reach a hit, Enter to open the first hit or the chosen link, and Esc to clear the field.',
     ),
   )
 })

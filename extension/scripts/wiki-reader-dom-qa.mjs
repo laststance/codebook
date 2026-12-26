@@ -2916,6 +2916,16 @@ async function check(page, options, collected) {
     const opened = await foundHeadings()
     await page.keyboard.type('VALUE decides')
     const found = await foundHeadings()
+    // The Enter that ends the input of a Japanese word, as Safari sends it.
+    const isWordEnterTaken = await page.evaluate(() => {
+      const enter = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      })
+      return !document.activeElement.dispatchEvent(enter)
+    })
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('ArrowDown')
     const onHit = await foundHeadings()
@@ -2928,6 +2938,26 @@ async function check(page, options, collected) {
     const backInField = await foundHeadings()
     await page.fill('#codebook-heading-query', 'figure draws')
     const bySentence = await foundHeadings()
+    // More hits than the column shows: down through them and up again, below the field that stays in view.
+    await page.fill('#codebook-heading-query', 'e')
+    const longList = { hits: 0, behindTheField: [] }
+    for (const key of ['ArrowDown', 'ArrowUp'])
+      for (let press = 0; press < 25; press += 1) {
+        await page.keyboard.press(key)
+        const reached = await page.evaluate(() => {
+          const field = document.querySelector('.heading-search')
+          const link = document.activeElement
+          return {
+            words: link.textContent,
+            isHidden:
+              link.localName === 'a' &&
+              link.getBoundingClientRect().top <
+                field.getBoundingClientRect().bottom - 1,
+          }
+        })
+        longList.hits += 1
+        if (reached.isHidden) longList.behindTheField.push(reached.words)
+      }
     await page.fill('#codebook-heading-query', 'zebra crossing')
     const nothing = await foundHeadings()
     await page.keyboard.press('Escape')
@@ -2938,14 +2968,14 @@ async function check(page, options, collected) {
         () => document.querySelector('.wiki-article').scrollTop,
       ))
     await page.keyboard.type('value decides')
-    await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => location.hash === '#drawings')
     const arrived = await foundHeadings()
     return {
       opened,
       found,
+      isWordEnterTaken,
+      longList,
       onHit,
       ring,
       backInField,
@@ -2986,6 +3016,9 @@ async function check(page, options, collected) {
       (step) => step.doesNothingOverflow !== false,
     ),
     doesEnterOpenTheSection: seen.arrived.address === 'diagrams.html#drawings',
+    doesTheEnterOfAWordOpenNothing: !seen.isWordEnterTaken,
+    isNoHitBehindTheField:
+      seen.longList.hits === 50 && seen.longList.behindTheField.length === 0,
   })
   const findHeadings = async () => {
     // Arrange: the overview as the reader serves it, and what its published file shows before any script runs.
@@ -3019,7 +3052,7 @@ async function check(page, options, collected) {
     await page.keyboard.press('Escape')
     // Assert
     record(
-      'the field above the chapter list finds headings of all pages by the keyboard: the / key opens it and keeps the reading place, a hit is one line below its page, arrows reach it with a visible ring, Enter opens its section, a first sentence is shown where it is the reason, Escape clears, the key types a / in the question field and stands in the list of shortcuts, and before any script the chapter list is all there is',
+      'the field above the chapter list finds headings of all pages by the keyboard: the / key opens it and keeps the reading place, a hit is one line below its page, arrows reach it with a visible ring and never behind the field, Enter in the field opens the section of the first hit, the Enter that ends a Japanese word opens nothing, a first sentence is shown where it is the reason, Escape clears, the key types a / in the question field and stands in the list of shortcuts, and before any script the chapter list is all there is',
       { asPublished, served, inTheQuestion, listed },
       {
         ...findingChecks(served),

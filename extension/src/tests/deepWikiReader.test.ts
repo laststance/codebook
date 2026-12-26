@@ -1580,7 +1580,7 @@ const SERVED_SCRIPT_HASHES = [
   'yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s=',
   'IQM/39cvrMJGhTu7L3jOcv4X2HfR2w4pg1fpcbs7+lE=',
   'GoGWOnobpjAQPs0FqLJ0VBDun38ornPsvhcQ6D2WJxI=',
-  'nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94=',
+  'rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI=',
   // One script for each family of figures.
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   'oJijQPSrEpzbSwClkd+pY2iZng3/vBKeNi2HVkzGYlQ=',
@@ -5716,7 +5716,7 @@ test('the reader’s policy names the hash of the one script the shell of this b
     },
     {
       scriptHashes: [
-        ['nHw9Sc5liD+CR617ShzSgR8ZEU4sOrmqhqzpRsnrN94='],
+        ['rlXOXAU6GL3z297hQbhJwGffqesrVDcthGl7PGPsdKI='],
         ['yZ7XQG21AcjN1eDrvBaukNy20JSJCNwWq5GLQSr8J3s='],
       ],
       policy: SERVED_PAGE_POLICY,

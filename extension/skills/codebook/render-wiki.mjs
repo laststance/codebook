@@ -629,10 +629,10 @@ const FRAME_MIN_PAGES = 3, FRAME_MAX_NAMED = 10, FRAME_MAX_NAMED_PAGES = 3;
 const SECTION_HEADING = /<h([23])(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/h\1\s*>/gi;
 /** A link with its text. Read by {@link isLinkList} and {@link sourceLabelsIn}. */
 const LINK_WITH_TEXT = /<a(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/a\s*>/gi;
-/** The sections of an article: each heading's text and id, and the HTML from it to the next heading. Called by {@link framableHeadingsOf} and {@link searchableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', id: 'a', body: '<p>Text</p>' }] */
+/** The sections of an article: each heading's text, level and id, and the HTML from it to the next heading. Called by {@link framableHeadingsOf} and {@link searchableHeadingsOf}. @example sectionsOf('<h2 id="a">One</h2><p>Text</p>') // => [{ heading: 'One', level: 2, id: 'a', body: '<p>Text</p>' }] */
 const sectionsOf = contentHtml => {
   const html = contentHtml.replace(/<!--[\s\S]*?-->/g, ' '), starts = [...html.matchAll(SECTION_HEADING)];
-  return starts.map((start, index) => ({ heading: articleTextOf(start[2]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
+  return starts.map((start, index) => ({ heading: articleTextOf(start[2]), level: Number(start[1]), id: [...contentIdsOf(start[0])][0], body: html.slice(start.index + start[0].length, starts[index + 1]?.index) }));
 };
 /** Whether a section only leads elsewhere: links make up at least half of its text and it holds no figure. Its heading names a list, as “Related chapters” does in any language, and states no fact. Called by {@link framableHeadingsOf}. @example isLinkList('<p>See also <a href="b.html">How the cache forgets</a>.</p>') // => true */
 const isLinkList = body => {
@@ -3121,9 +3121,14 @@ function explainersOf(page, read) {
 const titleText = text => escapeHtml(withoutCodeMarks(text));
 /** The most bytes the list of all headings takes in each page, and the longest sentence it holds, in characters. Every page carries the whole list, so a page opened from disk searches without a server. Read by {@link fittingHeadingListOf} and {@link searchableHeadingsOf}. */
 const HEADING_LIST_LIMIT_BYTES = 65_536, HEADING_SENTENCE_LIMIT = 160;
-/** The headings of a page that a reader may look for, each with its anchor and the first sentence below it; a heading above a list of links leads elsewhere and is none. Called by {@link headingListOf}. @returns `{ heading, id, sentence }` for each; `id` is undefined where neither the heading nor the outline names one. */
-function searchableHeadingsOf(page) {
-  return sectionsOf(page.contentHtml).filter(({ body }) => !isLinkList(body)).map(({ heading, id, body }) => {
+/** What the list holds beside the page titles, the most telling first: each heading with the first sentence below it, the headings, those of the first level, nothing. Read by {@link fittingHeadingListOf}. */
+const HEADING_LISTS = [{ deepestLevel: 3, hasSentences: true }, { deepestLevel: 3, hasSentences: false }, { deepestLevel: 2, hasSentences: false }, { deepestLevel: 0, hasSentences: false }];
+/** The entries of a page's outline with the ids its elements are published with. Called by {@link renderWikiPages} for the outline and for the list of headings. @param renames - The ids of the page that the reader has too, each with its new one. @example publishedOutlineOf({ outline: [{ id: 'qa-form', label: 'Ask' }] }, new Map([['qa-form', 'page-qa-form']])) // => [{ id: 'page-qa-form', label: 'Ask' }] */
+const publishedOutlineOf = ({ outline }, renames) => outline.map(({ id, label }) => ({ id: renames.get(id) ?? id, label }));
+/** The headings of a page that a reader may look for, each with its level, its anchor and the first sentence below it; a heading above a list of links leads elsewhere and is none. Called by {@link renderWikiPages}. @param page - The page as it is published: its content and its outline with the published ids. @returns `{ heading, level, id, sentence }` for each; `id` is undefined where neither the heading nor the outline names one. */
+function searchableHeadingsOf({ contentHtml, outline }) {
+  const idByLabel = new Map(outline.map(({ id, label }) => [withoutCodeMarks(label), id]).reverse());
+  return sectionsOf(contentHtml).filter(({ body }) => !isLinkList(body)).map(({ heading, level, id, body }) => {
     const sentence = articleSentencesOf(body)[0] ?? '';
     return { heading, level, id: id ?? idByLabel.get(withoutCodeMarks(heading)), sentence: sentence.length > HEADING_SENTENCE_LIMIT ? `${sentence.slice(0, HEADING_SENTENCE_LIMIT - 1)}…` : sentence };
   });
@@ -3133,7 +3138,7 @@ function searchableHeadingsOf(page) {
  * Called by {@link renderWikiPages} for each page, whose links are relative to it.
  * @param pages - Each page with its `path`, `title` and `headings` ({@link searchableHeadingsOf}).
  * @param options.hrefOf - Answers the address of a page from the page that shows the list.
- * @param options.hasSentences - Whether the first sentences fit ({@link HEADING_LIST_LIMIT_BYTES}).
+ * @param options.deepestLevel - The last level of headings it holds, 0 for none, and `hasSentences`, whether their first sentences stand with them ({@link HEADING_LISTS}).
  * @returns The list items.
  * @example headingListOf([{ path: 'a.html', title: 'A', headings: [{ heading: 'It ends', level: 2, id: 'end', sentence: '' }] }], { hrefOf: path => path, deepestLevel: 3, hasSentences: false }) // => '<li hidden><a class="hit-page" href="a.html">A</a><ul><li hidden><a href="a.html#end">It ends</a></li></ul></li>'
  */
@@ -3141,6 +3146,8 @@ const headingListOf = (pages, { hrefOf, deepestLevel, hasSentences }) => pages.m
   const rows = headings.filter(({ level }) => level <= deepestLevel).map(({ heading, id, sentence }) => `<li hidden><a href="${hrefOf(path)}${id ? `#${escapeHtml(id)}` : ''}">${titleText(heading)}</a>${hasSentences && sentence ? `<span class="hit-sentence">${titleText(sentence)}</span>` : ''}</li>`);
   return `<li hidden><a class="hit-page" href="${hrefOf(path)}">${titleText(title)}</a><ul>${rows.join('')}</ul></li>`;
 }).join('');
+/** The first of {@link HEADING_LISTS} that stays below {@link HEADING_LIST_LIMIT_BYTES}, measured in a page of the Wiki's own folder; the last one where none does. Called by {@link renderWikiPages}. @example fittingHeadingListOf([]) // => { deepestLevel: 3, hasSentences: true } */
+const fittingHeadingListOf = pages => HEADING_LISTS.find(kind => Buffer.byteLength(headingListOf(pages, { hrefOf: escapeHtml, ...kind })) <= HEADING_LIST_LIMIT_BYTES) ?? HEADING_LISTS.at(-1);
 /** Renders shared offline pages for {@link publishWiki}; the agent still authors every article, diagram and figure record. @throws When the reader data are invalid ({@link validatePages}), the manifest names no ISO 8601 `generated.at` ({@link requireGeneratedTime}) or no time later than the published Wiki's ({@link requireLaterThanPublished}), the source index holds a file that can hold credentials or a page links to one ({@link requireNoCredentialSources}, {@link requireNoCredentialLinks}), a citation does not match its source, or a rendered page is larger than the reader opens ({@link PAGE_FILE_LIMIT_BYTES}). @example await renderWikiPages(manifest, { projectRoot: '/repo', outputDirectory: '/repo/.codebook/wiki' }) */
 export async function renderWikiPages(manifest, { projectRoot, outputDirectory }) {
   validatePages(manifest);
@@ -3185,8 +3192,9 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
     if (exactQuote) requireExactQuote(source, reference, endLine, lines);
     return `<a href="${escapeHtml(sourceAddress(source, reference.line))}">${escapeHtml(reference.label ?? citedLocationOf(source, reference, endLine))}</a>`;
   };
-  const searchable = manifest.pages.map(page => ({ path: page.path, title: page.title, headings: searchableHeadingsOf({ ...page, contentHtml: withRenamedContentIds(page, renamesByPage) }) }));
-  const hasSentences = Buffer.byteLength(headingListOf(searchable, { hrefOf: escapeHtml, hasSentences: true })) <= HEADING_LIST_LIMIT_BYTES;
+  const outlineOf = page => publishedOutlineOf(page, renamesByPage.get(page.path));
+  const searchable = manifest.pages.map(page => ({ path: page.path, title: page.title, headings: searchableHeadingsOf({ contentHtml: withRenamedContentIds(page, renamesByPage), outline: outlineOf(page) }) }));
+  const listKind = fittingHeadingListOf(searchable);
   for (const page of manifest.pages) {
     const sourceLinks = [];
     for (const reference of page.sources) sourceLinks.push(`<li>${await sourceLink(reference)}</li>`);
@@ -3200,9 +3208,9 @@ export async function renderWikiPages(manifest, { projectRoot, outputDirectory }
     const navigation = [...new Set(manifest.pages.map(candidate => candidate.section))].map(section => `<div class="chapter-group"><p class="group-label">${titleText(section)}</p>${navigationList(section, undefined)}</div>`).join('');
     const revision = manifest.generated?.revision ?? 'Unknown';
     const values = {
-      TITLE: titleText(page.title), REPOSITORY: escapeHtml(basename(projectRoot)), NAVIGATION: navigation, HEADINGS: headingListOf(searchable, { hrefOf: pageHref, hasSentences }),
+      TITLE: titleText(page.title), REPOSITORY: escapeHtml(basename(projectRoot)), NAVIGATION: navigation, HEADINGS: headingListOf(searchable, { hrefOf: pageHref, ...listKind }),
       ARTICLE: article, SOURCES: sourceLinks.join(''),
-      OUTLINE: page.outline.map(entry => `<li><a href="#${escapeHtml(renamesByPage.get(page.path).get(entry.id) ?? entry.id)}">${titleText(entry.label)}</a></li>`).join(''),
+      OUTLINE: outlineOf(page).map(({ id, label }) => `<li><a href="#${escapeHtml(id)}">${titleText(label)}</a></li>`).join(''),
       REVISION: escapeHtml(String(revision).slice(0, 8)), DATE: escapeHtml(String(manifest.generated?.at ?? 'Unknown').slice(0, 10)),
       INDEX_TIME: escapeHtml(manifest.generated?.at ?? 'Unknown'), SOURCE_COUNT: String(indexedSources.size),
       EXCLUSIONS: escapeHtml(Array.isArray(manifest.excludedPaths) ? manifest.excludedPaths.join(', ') : 'Not recorded'),
