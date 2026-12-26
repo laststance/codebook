@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { WIKI_FIGURE_KINDS } from '../constants'
 import { readFigureSource, type FigureSource } from '../wikiFigureSource'
 
 import {
@@ -1120,6 +1121,16 @@ test('a very long line is cut around the piece a figure cites of it, in all thre
 
   // Assert: the row, the lit line of the step and the numbered line.
   assert.deepEqual(cuts, [240, 240, 240])
+})
+
+// Value: protects=the reader question that is answered by a file only a figure shows; fails_when=the page guide of the extension knows other kinds of figures than the publisher draws; why_new=review of 0.2.196 (wikiPageGuideOf.ts:164); seam=none (the publisher's own refusal)
+test('the page guide reads the kinds of figures the publisher draws', async () => {
+  // Act
+  const refusal = await outcomeOf([{ ...DOOR_CALLOUTS, kind: 'quiz' }])
+  const drawn = /it draws ([a-z, -]+)\./.exec(refusal)?.[1]?.split(', ')
+
+  // Assert
+  assert.deepEqual(drawn, [...WIKI_FIGURE_KINDS])
 })
 
 // Value: protects=the reader who learns from a table which branch does what; fails_when=two rows with swapped branches pass, although the cited line itself says under which condition it returns; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:178); seam=the lines of an invented function; no_claim=a branch whose condition is not the cited piece itself, which the author has to read

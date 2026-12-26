@@ -1,5 +1,5 @@
 import {
-  WIKI_FIGURES_VERSION,
+  WIKI_FIGURE_KINDS,
   WIKI_PAGE_GUIDE_LINK_QUERY_CHARS,
   WIKI_PAGE_GUIDE_SCAN_CHARS,
   WIKI_PAGE_GUIDE_SUMMARY_CHARS,
@@ -125,21 +125,22 @@ function diagramSourcesOf(diagrams: unknown): string[] {
 }
 
 /**
- * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record. The publisher has checked each of them; a field of a newer version ({@link WIKI_FIGURES_VERSION}) holds figures nobody could check here, so it counts for nothing.
+ * The source paths a page's figures cite (Explainer Patterns, `explainer-patterns.mjs`), from every cited line of every record whose kind this version knows ({@link WIKI_FIGURE_KINDS}), whatever version its field carries: the publisher checks and draws those in a field of a newer version too. A record of a newer kind is one nobody could check here, so it counts for nothing.
  * Called by {@link citedSourcesOf} after the page's diagrams.
  * @param explainers - The page's `explainers` field, as published.
  * @returns The paths, in record order, repeats included.
- * @example explainerSourcesOf({ version: 1, records: [{ code: { path: 'src/a.ts' }, callouts: [] }] }) // => ['src/a.ts']
+ * @example explainerSourcesOf({ version: 1, records: [{ kind: 'numbered-callouts', code: { path: 'src/a.ts' }, callouts: [] }] }) // => ['src/a.ts']
  */
 function explainerSourcesOf(explainers: unknown): string[] {
   if (typeof explainers !== 'object' || explainers === null) return []
-  const isKnown =
-    'version' in explainers && explainers.version === WIKI_FIGURES_VERSION
   const records = 'records' in explainers ? explainers.records : undefined
-  if (!isKnown || !Array.isArray(records)) return []
+  if (!Array.isArray(records)) return []
   // A record holds its cited lines in lists of items, or as one object for a piece of code.
   return records.flatMap((record: unknown) =>
-    typeof record === 'object' && record !== null
+    typeof record === 'object' &&
+    record !== null &&
+    'kind' in record &&
+    WIKI_FIGURE_KINDS.has(record.kind)
       ? pathsOf(Object.values(record).flat())
       : [],
   )

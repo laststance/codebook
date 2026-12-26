@@ -1855,8 +1855,12 @@ export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 export const WIKI_SENTENCE_MIN_WORDS = 2
 /** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
 export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
-/** The version of a Wiki page's `explainers` field this Codebook knows, as the publisher's `explainer-patterns.mjs` does, which imports no constant of the extension; the tests of the page guide and of the publisher each read version 1 and take nothing from version 2. */
-export const WIKI_FIGURES_VERSION = 1
+/** The kinds of figures this Codebook draws in a Wiki page, as the publisher's `explainer-patterns.mjs` lists them, which imports no constant of the extension; a test draws one of each and compares. */
+export const WIKI_FIGURE_KINDS: ReadonlySet<unknown> = new Set([
+  'decision-table',
+  'code-step-tour',
+  'numbered-callouts',
+])
 export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
 export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
