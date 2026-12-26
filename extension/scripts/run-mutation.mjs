@@ -18,9 +18,11 @@
 //    files that fail without any change, and the files of the checkout that a test changed.
 //
 // The whole script ends within `--budget-seconds`; what did not run then is no failure as long as some mutants did.
-// Exit 0: passed, or nothing to change. Exit 1: the score of a whole run is below `--min-score`.
+// Exit 0: passed, or nothing to try: no mutant in the changed lines, or only ones Fallow leaves out by its own rules.
+// Exit 1: the score of a whole run is below `--min-score`.
 // Exit 2: the run could not start or broke, or it measured nothing: every chosen test fails without any change, none was
-//    chosen or loaded the changed code, or the time ran out before the first mutant was decided.
+//    chosen or loaded the changed code, the time ran out before the first mutant was decided, or the plan names mutants in
+//    words this script does not know.
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
@@ -30,6 +32,7 @@ import { parseArgs } from 'node:util'
 
 import { chooseMutationTests } from './utils/chooseMutationTests.mjs'
 import {
+  describeEmptyPlan,
   describeMutationRun,
   describeNothingMeasured,
 } from './utils/describeMutationRun.mjs'
@@ -216,7 +219,7 @@ async function publishTimeOut() {
 /** Counts the mutants of each changed file and answers the files, most mutants first. @example changedFilesOf(plan) // => ['src/a.ts', 'skills/codebook/b.mjs'] */
 function changedFilesOf(plan) {
   const counts = new Map()
-  for (const { file, disposition } of plan.mutants)
+  for (const { file, disposition } of plan.mutants ?? [])
     if (disposition === 'planned') counts.set(file, (counts.get(file) ?? 0) + 1)
   return [...counts]
     .toSorted((left, right) => right[1] - left[1])
@@ -265,12 +268,11 @@ async function main() {
   if (plan === undefined) return publishTimeOut()
   const changedFiles = changedFilesOf(plan.answer)
   if (changedFiles.length === 0) {
-    await publish({
-      summary:
-        '## Mutation\n\nNo line of the shipped code changed in a way a test could be tried on.\n',
-      annotations: [],
+    const result = describeEmptyPlan(plan.answer, {
+      hasFallowFailed: plan.hasFailed,
     })
-    return 0
+    await publish(result)
+    return result.exitCode
   }
   // Every test process from here on, those of Fallow too, runs the compiled tests through the loader.
   process.env.NODE_OPTIONS =

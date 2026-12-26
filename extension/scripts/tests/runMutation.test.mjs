@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import {
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   realpath,
@@ -467,4 +468,134 @@ test('a source changed by Fallow runs in place of its compiled file, and an unch
     same: 'compiled',
     read: true,
   })
+})
+
+/** What a run of the script says and ends with, for a stand-in of Fallow that ends with `status` and writes `report` when there is one. */
+async function runScriptWithFallow(context, { status, report }) {
+  const folder = await folderWith(context, {
+    'node_modules/fallow/bin/fallow': `
+      const { writeFileSync } = require('node:fs')
+      const report = ${JSON.stringify(report === undefined ? null : JSON.stringify(report))}
+      const file = process.argv[process.argv.indexOf('--output-file') + 1]
+      if (report !== null) writeFileSync(file, report)
+      process.exit(${status})
+    `,
+  })
+  await copyFile(
+    fileURLToPath(new URL('../run-mutation.mjs', import.meta.url)),
+    join(await makeFolder(folder, 'scripts'), 'run-mutation.mjs'),
+  )
+  await cp(
+    fileURLToPath(new URL('../utils', import.meta.url)),
+    join(folder, 'scripts/utils'),
+    { recursive: true },
+  )
+  // On a runner the script would write into the summary of the job this test runs in.
+  const { GITHUB_ACTIONS, GITHUB_STEP_SUMMARY, ...environment } = process.env
+  const ended = await run(
+    process.execPath,
+    [join(folder, 'scripts/run-mutation.mjs'), '--min-score', '55'],
+    { cwd: folder, env: environment },
+  ).then(
+    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+    ({ code, stdout, stderr }) => ({ code, stdout, stderr }),
+  )
+  return { code: ended.code, text: ended.stdout + ended.stderr }
+}
+
+/** Makes a folder below another one and answers its path. @example await makeFolder('/tmp/a', 'scripts') // => '/tmp/a/scripts' */
+async function makeFolder(folder, name) {
+  await mkdir(join(folder, name), { recursive: true })
+  return join(folder, name)
+}
+
+/** A plan of Fallow 4 with one mutant for each given disposition. @example planOf(['pruned']).counts.total // => 1 */
+function planOf(dispositions) {
+  return {
+    kind: 'mutation-plan',
+    counts: { total: dispositions.length },
+    mutants: dispositions.map((disposition, index) => ({
+      mutant_id: `id${index}`,
+      file: 'src/a.ts',
+      line: index + 1,
+      disposition,
+      ...(disposition === 'pruned' ? { prune_reason: 'side-effect-sink' } : {}),
+    })),
+  }
+}
+
+// Value: protects=the mutation job from staying green while it tries nothing: Fallow that cannot run, that dies before it writes, or whose plan this script no longer understands after an update; fails_when=one of them ends with exit 0, or with exit 1, which says that the score is too low; why_new=only the parts of the script were tested, never the script itself, and a plan without the word `planned` ended as "No line of the shipped code changed"; seam=a stand-in for Fallow in a temporary folder with a copy of the scripts; no_claim=what Fallow itself writes (its plans were read by hand from version 4.0.1)
+test('the mutation script ends with 2 when Fallow fails, writes no report, or plans its changes in words the script does not know', async (context) => {
+  // Arrange
+  const runs = [
+    [
+      'an error',
+      {
+        status: 2,
+        report: {
+          error: true,
+          message: 'base ref origin/main was not found',
+          help: 'Fetch it first.',
+        },
+      },
+      /Fallow could not run: base ref origin\/main was not found\. Fetch it first\./,
+    ],
+    ['no report', { status: 1 }, /Fallow could not run: it wrote no report\./],
+    [
+      'other words',
+      { status: 0, report: planOf(['scheduled', 'scheduled', 'pruned']) },
+      /Nothing was measured, so this run is no pass\. Fallow's plan holds 3 changes and calls none of them planned: scheduled \(2\), pruned \(1\)\./,
+    ],
+    [
+      'counts without changes',
+      { status: 0, report: { counts: { total: 12 }, mutants: [] } },
+      /Nothing was measured, so this run is no pass\. Fallow's plan counts 12 changes and lists none\./,
+    ],
+    [
+      'no list',
+      { status: 0, report: { counts: { total: 0 } } },
+      /Nothing was measured, so this run is no pass\. Fallow's plan has no list of changes\./,
+    ],
+    [
+      'a broken plan',
+      { status: 2, report: planOf([]) },
+      /Nothing was measured, so this run is no pass\. Fallow broke off while it planned\./,
+    ],
+  ]
+  for (const [name, fallow, words] of runs) {
+    // Act
+    const { code, text } = await runScriptWithFallow(context, fallow)
+
+    // Assert
+    assert.equal(code, 2, `${name}: ${text}`)
+    assert.match(text, words)
+  }
+})
+
+// Value: protects=a pull request whose shipped lines hold nothing to try, such as a comment or a type, or only code that writes files, from failing for a test nobody can write; fails_when=an empty plan or a plan in which Fallow left every change out by its own rule ends with another code than 0, or says that no line changed although some did; why_new=the test above makes the script strict; seam=the same stand-in; no_claim=that Fallow leaves out the right functions
+test('the mutation script passes when the changed lines hold nothing to try and says what Fallow left out', async (context) => {
+  // Arrange
+  const nothing = { status: 0, report: planOf([]) }
+  const leftOut = { status: 0, report: planOf(['pruned', 'pruned']) }
+
+  // Act
+  const ends = [
+    await runScriptWithFallow(context, nothing),
+    await runScriptWithFallow(context, leftOut),
+  ]
+
+  // Assert
+  assert.deepEqual(
+    ends.map(({ code }) => code),
+    [0, 0],
+  )
+  assert.match(
+    ends[0].text,
+    /No line of the shipped code changed in a way a test could be tried on\./,
+  )
+  assert.match(
+    ends[1].text,
+    /No test was tried: Fallow left out all 2 changes it could make to the changed lines \(side-effect-sink: 2\)\./,
+  )
+  assert.doesNotMatch(ends[1].text, /No line of the shipped code changed/)
 })

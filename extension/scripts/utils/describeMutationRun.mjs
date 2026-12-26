@@ -210,7 +210,7 @@ function besidesAnnotations({ failing, changedPaths }) {
 
 /**
  * Words a run that measured nothing, which is no pass.
- * Called by {@link describeMutationRun}, and by `scripts/run-mutation.mjs` when Fallow wrote no report in time.
+ * Called by {@link describeMutationRun} and {@link describeEmptyPlan}, and by `scripts/run-mutation.mjs` when Fallow wrote no report in time.
  * @param cause - Why nothing was measured, as a sentence.
  * @returns `{ exitCode: 2, summary, annotations }` with one error that names the cause.
  * @example describeNothingMeasured('The time ran out before a change was tried.').summary // => '## Mutation\n\nNothing was measured, so this run is no pass. The time ran out before a change was tried.\n'
@@ -222,6 +222,59 @@ export function describeNothingMeasured(cause) {
     summary: `## Mutation\n\n${text}\n`,
     annotations: [`::error title=Mutation::${commandText(text)}`],
   }
+}
+
+/** Counts equal words and lists them, the most frequent first. @example countedWords(['a', 'b', 'b']) // => 'b (2), a (1)' */
+function countedWords(words, write = (word, count) => `${word} (${count})`) {
+  const counts = new Map()
+  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
+  return [...counts]
+    .toSorted((left, right) => right[1] - left[1])
+    .map(([word, count]) => write(word, count))
+    .join(', ')
+}
+
+/**
+ * Says why a plan without a planned change cannot be read as "nothing to try".
+ * Called by {@link describeEmptyPlan}.
+ * @returns The cause as a sentence; `undefined` for a whole plan that lists nothing, or only changes Fallow left out by its own rules.
+ * @example causeOfUnreadPlan({ mutants: [{ disposition: 'scheduled' }, { disposition: 'pruned' }] }, false) // => "Fallow's plan holds 2 changes and calls none of them planned: scheduled (1), pruned (1). …"
+ */
+function causeOfUnreadPlan({ mutants, counts }, hasFallowFailed) {
+  if (hasFallowFailed) return 'Fallow broke off while it planned.'
+  const reader =
+    'Compare the plan of this Fallow version with what scripts/run-mutation.mjs reads.'
+  if (!Array.isArray(mutants))
+    return `Fallow's plan has no list of changes. ${reader}`
+  if (mutants.length === 0 && counts?.total > 0)
+    return `Fallow's plan counts ${counts.total} changes and lists none. ${reader}`
+  const dispositions = mutants.map(({ disposition }) => String(disposition))
+  return dispositions.every((disposition) => disposition === 'pruned')
+    ? undefined
+    : `Fallow's plan holds ${mutants.length} changes and calls none of them planned: ${countedWords(dispositions)}. ${reader}`
+}
+
+/**
+ * Words the end of a run whose plan names no change to try, and decides whether that is a pass.
+ *
+ * Why: a pull request that changes a comment, a type or only code that writes files has nothing to try and must not fail; a plan this script cannot read, after an update of Fallow, looks the same and kept the job green while it measured nothing.
+ * Called by `scripts/run-mutation.mjs` after the plan.
+ * @param plan - The plan of `fallow mutation --plan --format json`.
+ * @param options.hasFallowFailed - Whether Fallow ended with its code for a run that broke.
+ * @returns `{ exitCode, summary, annotations }`: 0 when there was nothing to try, with what Fallow left out and why; 2 when the plan cannot be read.
+ * @example describeEmptyPlan({ counts: { total: 0 }, mutants: [] }, { hasFallowFailed: false }).exitCode // => 0
+ */
+export function describeEmptyPlan(plan, { hasFallowFailed }) {
+  const cause = causeOfUnreadPlan(plan, hasFallowFailed)
+  if (cause !== undefined) return describeNothingMeasured(cause)
+  const reasons = plan.mutants.map(
+    ({ prune_reason: reason }) => reason ?? 'no reason given',
+  )
+  const text =
+    reasons.length === 0
+      ? 'No line of the shipped code changed in a way a test could be tried on.'
+      : `No test was tried: Fallow left out all ${reasons.length} changes it could make to the changed lines (${countedWords(reasons, (reason, count) => `${reason}: ${count}`)}).`
+  return { exitCode: 0, summary: `## Mutation\n\n${text}\n`, annotations: [] }
 }
 
 /**
