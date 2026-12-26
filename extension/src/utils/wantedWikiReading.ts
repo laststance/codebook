@@ -25,11 +25,15 @@ type ReadableSource = {
   role?: 'asked' | 'definition' | 'context'
 }
 
+/** Takes the marks off that a model writes around an item. Called by {@link wantedReadingOf} and {@link wantedSourcesOf}. @example bareItemOf(' `src/a.ts`.') // => 'src/a.ts' */
+const bareItemOf = (item: string): string =>
+  item.trim().replace(/^[`'"[(]+|[`'")\].]+$/g, '')
+
 /**
  * Reads what a reply asks to read before it answers.
  * Called by {@link answerDeepWikiQuestionWithPrompt} once a reply is complete.
  * @param reply - The model's text.
- * @returns At most {@link WIKI_WANTED_READING_LIMIT} paths, places and names; `undefined` for a reply that is an answer.
+ * @returns At most {@link WIKI_WANTED_READING_LIMIT} paths, places and names, as the commas part them, for a path can hold a space; `undefined` for a reply that is an answer.
  * @example
  * wantedReadingOf('READ: src/a.ts:120-200, `saveRow`') // => ['src/a.ts:120-200', 'saveRow']
  * wantedReadingOf('It saves the row [[S1:4]].')        // => undefined
@@ -37,8 +41,8 @@ type ReadableSource = {
 export function wantedReadingOf(reply: string): string[] | undefined {
   const wanted = WANTED_READING.exec(reply)?.[1]
   return wanted
-    ?.split(/[\s,;]+/)
-    .map((item) => item.replace(/^[`'"[(]+|[`'")\].]+$/g, ''))
+    ?.split(/[,;]/)
+    .map(bareItemOf)
     .filter(Boolean)
     .slice(0, WIKI_WANTED_READING_LIMIT)
 }
@@ -140,10 +144,18 @@ export function wantedSourcesOf<Source extends ReadableSource>(
   terms: readonly string[],
 ): Source[] {
   const found = new Map<string, Source>()
-  const sources = wanted.flatMap(
-    (item) =>
-      wantedByPath(item, candidates) ?? wantedByName(item, candidates, terms),
-  )
+  const sources = wanted
+    // What is no path as a whole may be several, written without commas.
+    .flatMap((item) =>
+      wantedByPath(item, candidates)
+        ? [item]
+        : item.split(/\s+/).map(bareItemOf).filter(Boolean),
+    )
+    .slice(0, WIKI_WANTED_READING_LIMIT)
+    .flatMap(
+      (item) =>
+        wantedByPath(item, candidates) ?? wantedByName(item, candidates, terms),
+    )
   for (const source of sources) {
     const known = found.get(source.path)
     found.set(source.path, {

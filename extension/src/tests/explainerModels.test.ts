@@ -184,6 +184,8 @@ test('a result is shown whole up to three decimals or six digits, and a longer o
     ['1234.5', '1234.5'],
     ['1234567.125', '1234567.125'],
     ['123456789012345', '123456789012345'],
+    ['12345678901234.5', '≈12345678901235'],
+    ['1234567890123.5', '1234567890123.5'],
     ['-0.0015', '-0.0015'],
     ['0.1 * 3 - 0.3', '≈0.0000000000000000555'],
     ['0.7 + 0.1 + 0.2', '1'],
@@ -246,6 +248,36 @@ test('the axis, the sentence and the control of a model with small numbers show 
     ['0', '0.0005', '0.001', '0.0015', '0.002'],
   )
   assert.match(html, /: at 0\.0004\. </)
+})
+
+// Value: protects=the learner who moves a control by its smallest step; fails_when=two values the control takes read alike, on the screen or for a screen reader, or its range names one number for both ends; why_new=review of 0.2.198; seam=an invented model with a fine step
+test('two neighbouring values of an input never read alike', async () => {
+  // Arrange
+  const fine = {
+    ...calculating('n'),
+    inputs: [
+      {
+        type: 'number',
+        id: 'n',
+        label: 'Rate',
+        min: 1000.0001,
+        max: 1000.0003,
+        step: 0.0001,
+        start: 1000.0002,
+      },
+    ],
+    expect: [1000.0001, 1000.0003].map((n) => ({
+      with: { n },
+      is: 'used > 0',
+    })),
+  }
+
+  // Act
+  const html = await drawn(fine)
+
+  // Assert
+  assert.equal(wordsIn(html, 'xp-given'), 'Rate: 1000.0002')
+  assert.match(html, /Rate, 1000\.0001 to 1000\.0003 in steps of 0\.0001/)
 })
 
 // Value: protects=the reader who would read a number that means nothing, and the browser of a page with an endless formula; fails_when=a division by zero, an overflow, a text taken for a number, a place outside a list or too much work gives a result instead of a refusal; why_new=Cycle 0208; seam=an invented model of one formula

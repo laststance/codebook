@@ -96,3 +96,31 @@ test('a wanted place brings its lines, a wanted name the file that declares it, 
   )
   assert.deepEqual(nothing, [])
 })
+
+// protects=a question about a file whose path holds a space; fails_when=the end of such a path is taken for another file, or paths that a model wrote without commas are read as one; no_claim=a path that holds a comma
+test('a wanted path that holds a space is that file, and paths without a comma between them are several', () => {
+  // Arrange
+  const candidates = [
+    candidateOf('src/my file.ts', ['a', 'b', 'c']),
+    candidateOf('file.ts', ['x', 'y', 'z']),
+    candidateOf('src/rows.ts', ['1', '2', '3']),
+  ]
+  const readFor = (reply: string) =>
+    wantedSourcesOf(wantedReadingOf(reply) ?? [], candidates, []).map(
+      ({ path, selectedLines }) => ({ path, selectedLines }),
+    )
+
+  // Act
+  const spaced = readFor('READ: `src/my file.ts:2`, src/rows.ts:3')
+  const listed = readFor('READ: src/rows.ts:1 file.ts:2')
+
+  // Assert
+  assert.deepEqual(spaced, [
+    { path: 'src/my file.ts', selectedLines: [1] },
+    { path: 'src/rows.ts', selectedLines: [2] },
+  ])
+  assert.deepEqual(listed, [
+    { path: 'src/rows.ts', selectedLines: [0] },
+    { path: 'file.ts', selectedLines: [1] },
+  ])
+})
