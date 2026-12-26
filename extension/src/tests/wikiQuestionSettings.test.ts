@@ -156,16 +156,172 @@ test('a secret that a YAML file writes on the lines below its name, or beside it
     '      - 5432',
     'env:',
     '  - name: DB_PASSWORD',
-    '    [masked]',
+    '    value: [masked]',
     '  - name: LOG_LEVEL',
     '    value: debug',
-    '  [masked]',
+    '  - value: [masked]',
     '    name: API_TOKEN',
-    '    group: main',
+    // Nobody can tell that a key of the project's own holds something else.
+    '    group: [masked]',
     'tokens[masked]',
     '[masked]',
     '[masked]',
     'region: eu',
+  ])
+})
+
+// protects=a value that YAML's own structure gives to a secret's name is hidden however it is written; fails_when=a quoted key, a comment between, braces, an anchor, an option of a list or a settings file inside a block lets one out; no_claim=a secret under a name that says nothing
+for (const [how, lines, kept] of [
+  [
+    'a key in quotes',
+    [
+      '- name: DB_PASSWORD',
+      '  "value": orchard',
+      "- 'name': DB_PASSWORD",
+      "  'value': orchard",
+    ],
+    '- name: DB_PASSWORD',
+  ],
+  [
+    'a comment that stands further left',
+    [
+      'db:',
+      '    password:',
+      '# for the shop',
+      '        orchard',
+      '    host: local',
+    ],
+    '    host: local',
+  ],
+  [
+    'braces over several lines',
+    [
+      'env: {',
+      '  name: DB_PASSWORD,',
+      '  value:',
+      '    orchard',
+      '}',
+      'region: eu',
+    ],
+    'region: eu',
+  ],
+  [
+    'a text in quotes that goes on at the left edge',
+    ['password: "first', 'orchard"', 'region: eu'],
+    // The parser refuses it, so nothing says where the value ends.
+    'region:[masked]',
+  ],
+  [
+    'an anchor that stands before the name',
+    ['shared: &first', '  orchard', 'region: eu', 'password: *first'],
+    'region: eu',
+  ],
+  [
+    'an anchor inside the value',
+    [
+      'shared: &first',
+      '  orchard',
+      'region: eu',
+      'password:',
+      '  main: *first',
+    ],
+    'region: eu',
+  ],
+  [
+    'an option of a command',
+    ['command:', '  - run', '  - --password', '  - orchard', '  - --verbose'],
+    '  - --verbose',
+  ],
+  [
+    'a key of the project',
+    ['- name: DB_PASSWORD', '  plain: orchard', '  description: of the shop'],
+    '  description: of the shop',
+  ],
+  ['an explicit key', ['? password', ': orchard', 'region: eu'], 'region: eu'],
+  [
+    'a settings file inside a block',
+    [
+      'data:',
+      '  app.yml: |',
+      '    region: eu',
+      '    password:',
+      '      orchard',
+    ],
+    '    region: eu',
+  ],
+  [
+    'the second document of a file',
+    ['region: eu', '---', 'password:', '  orchard'],
+    'region: eu',
+  ],
+] as const)
+  test(`a secret in YAML never reaches the model when it is written with ${how}`, () => {
+    // Act
+    const masked = maskSecretSourceValues(lines, 'deploy/app.yaml')
+
+    // Assert
+    assert.doesNotMatch(masked.join('\n'), /orchard/)
+    assert.equal(masked.length, lines.length)
+    assert.ok(masked.includes(kept), masked.join('\n'))
+  })
+
+// protects=a file whose secrets nobody can tell apart keeps none of its values, and every key; fails_when=a template that no parser reads goes to the model as it stands; no_claim=a template that names no secret
+test('a YAML template that no parser reads and that names a secret goes to the model without the values of its lines', () => {
+  // Arrange
+  const lines = [
+    '# The shop.',
+    'metadata:',
+    '  name: {{ .Values.name }}-db',
+    '{{- if .Values.password }}',
+    '  password:',
+    '    orchard',
+    '{{- end }}',
+  ]
+
+  // Act
+  const masked = maskSecretSourceValues(lines, 'templates/db.yaml')
+
+  // Assert
+  assert.deepEqual(masked, [
+    '# The shop.',
+    'metadata:',
+    '  name:[masked]',
+    '[masked]',
+    '  password[masked]',
+    '    [masked]',
+    '[masked]',
+  ])
+})
+
+// protects=a workflow stays readable; fails_when=a script inside a step is hidden because no parser reads it as YAML, or a step because its text mentions a token; no_claim=what the script's own lines hide
+test('a workflow whose steps name a token keeps its scripts, but for the lines that name it', () => {
+  // Arrange
+  const lines = [
+    'jobs:',
+    '  release:',
+    '    steps:',
+    '      - name: Check the token',
+    '        run: |',
+    '          if [ -z "$TOKEN" ]; then exit 1; fi',
+    '          node release.mjs: [',
+    '        env:',
+    '          NODE_ENV: production',
+  ]
+
+  // Act
+  const masked = maskSecretSourceValues(lines, '.github/workflows/release.yml')
+
+  // Assert
+  assert.deepEqual(masked, [
+    'jobs:',
+    '  release:',
+    '    steps:',
+    '      - name: Check the token',
+    '        run: |',
+    '          if [ -z "$TOKEN[masked]',
+    '          node release.mjs: [',
+    '        env:',
+    '          NODE_ENV: production',
   ])
 })
 

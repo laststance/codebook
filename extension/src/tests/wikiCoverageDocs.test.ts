@@ -364,7 +364,7 @@ test('the README says that the values of names of secrets do not leave for the m
   // Assert
   assert.ok(
     readme.includes(
-      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too, in a YAML file also the lines below such a name and the `value:` beside it. A value on another line than its name can still be sent in other files.',
+      'A line that names a secret (`API_KEY`, `password`, `sessionId`, `"signing key"`) goes to the model without its values: everything from the first quote mark (`\'`, `"` or a backquote) or digit to the end of the line reads `[masked]`, and in settings files, shell scripts, comments and documents everything behind the name does too, in a YAML file also the value that its structure gives to such a name on other lines, and what stands beside `name: DB_PASSWORD` in the same item. A YAML file that names a secret and cannot be read as YAML, such as a Helm template, goes without the values of all its lines. A value on another line than its name can still be sent in other files.',
     ),
   )
   assert.ok(

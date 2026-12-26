@@ -115,7 +115,7 @@ export function secretRangesOf(
     return joinedRanges([
       ...known,
       ...onNamedLines,
-      ...yamlSecretRangesOf(lines, lineStartsOf(text), names),
+      ...yamlSecretRangesOf(text, names),
     ])
   const onOtherLines =
     language === 'writing'
