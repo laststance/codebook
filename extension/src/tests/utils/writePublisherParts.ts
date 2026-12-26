@@ -7,6 +7,7 @@ import { WIKI_FIGURE_MODULES } from '../../explainerFamilies'
 export const PUBLISHER_PARTS: readonly string[] = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
+  'skills/codebook/second-look.mjs',
   ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',

@@ -357,7 +357,7 @@ export const DIAGRAMS_PAGE = {
   path: 'pages/diagrams.html',
   title: 'Drawings',
   section: 'Guide',
-  contentHtml: `<h2 id="drawings">What \`value\` decides</h2>${DRAWING_RECORDS.map(({ id }) => `<figure data-codebook-diagram="${id}"></figure>`).join('')}`,
+  contentHtml: `<h2 id="drawings">What \`value\` decides</h2><p>Nothing else is asked.</p>${DRAWING_RECORDS.map(({ id }) => `<figure data-codebook-diagram="${id}"></figure>`).join('')}<h2 id="sentences">Sentences</h2><p>Each figure draws one answer. The rest stands beside it.</p>`,
   sources: [{ path: 'src/a.ts', line: 1 }],
   outline: [{ id: 'drawings', label: 'What `value` decides' }],
   diagrams: DRAWING_RECORDS,

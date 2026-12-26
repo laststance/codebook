@@ -1,10 +1,17 @@
 import { createHiddenTextCheck } from './utils/createHiddenTextCheck'
+import { lineStartsOf } from './utils/maskedSource'
 import {
   maskSecretSourceValues,
   secretRangesOf,
 } from './utils/maskSecretSourceValues'
 import { rangesByLine } from './utils/rangesByLine'
+import {
+  sourceDecisionsOf,
+  type SourceDecision,
+} from './utils/sourceDecisionsOf'
 import { sourceFlowOf, type SourceFlow } from './utils/sourceFlowOf'
+import { sourceTokensOf } from './utils/sourceTokens'
+import { textRegionsOf } from './utils/textRegionsOf'
 
 /** A source file as a figure of the Wiki reads it. */
 export type FigureSource = {
@@ -18,6 +25,8 @@ export type FigureSource = {
   hiddenLineOf: (written: string) => number | undefined
   /** What the lines do to the function they stand in; read once, when a figure asks. */
   flow: () => SourceFlow
+  /** Where the lines decide what happens next, for the publisher's second look. */
+  decisions: () => SourceDecision[]
 }
 
 /**
@@ -51,5 +60,14 @@ export function readFigureSource(
     repeatsHidden: (written) => hiddenLineOf(written) !== undefined,
     hiddenLineOf,
     flow: () => (flow ??= sourceFlowOf(lines, path)),
+    decisions: () =>
+      sourceDecisionsOf(
+        {
+          text,
+          tokens: sourceTokensOf(text, textRegionsOf(text, path)),
+          lineStarts: lineStartsOf(text),
+        },
+        path,
+      ),
   }
 }

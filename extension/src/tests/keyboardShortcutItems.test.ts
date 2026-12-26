@@ -82,6 +82,12 @@ test('each group lists its shortcuts with keys and a detail that starts with the
     },
     {
       kind: 'shortcut',
+      label: 'Find a heading',
+      description: '/',
+      detail: 'DeepWiki reader · DeepWiki, outside text inputs',
+    },
+    {
+      kind: 'shortcut',
       label: 'Close keyboard shortcuts',
       description: 'Esc',
       detail: 'DeepWiki reader · Keyboard shortcuts dialog',
@@ -176,6 +182,7 @@ test('a search finds shortcuts by label, key and group name, trims its text and 
   assert.deepEqual(byGroup, [
     'DeepWiki reader',
     'Keyboard shortcuts',
+    'Find a heading',
     'Close keyboard shortcuts',
   ])
   assert.deepEqual(padded, ['No shortcuts match "zzz"'])

@@ -226,3 +226,55 @@ test('an update of a Wiki with one frame of headings is refused only once it wri
     ),
   )
 })
+
+// Value: protects=a reader of a figure, whose callouts say what their lines do here; fails_when=words that a script gives any line of a shape are rendered on three pages, or two pages with the same words, a table's results and texts that differ only by their own words are refused; why_new=Cycle 0214: 64 of the 67 callouts of a measured Wiki were such words, “This line marks a concrete step” on 15 pages among them; seam=none; no_claim=whether words that stand once are true
+test('words beside the lines of figures that stand on three pages are refused with the pages, and words of their own are not', async () => {
+  // Arrange
+  const pageOf = (name, text) => ({
+    ...pageWith(name, [
+      [
+        `The entry of ${name} expires`,
+        `${paragraphOf(name)}<figure data-codebook-explainer="limit"></figure>`,
+      ],
+    ]),
+    explainers: {
+      version: 1,
+      records: [
+        {
+          id: 'limit',
+          kind: 'numbered-callouts',
+          title: 'The limit',
+          point: 'Three tries are the most.',
+          code: { path: 'cache.ts', line: 1, endLine: 5 },
+          callouts: [
+            { line: 1, has: 'limit = 3', text },
+            { line: 2, has: 'tries', text: `Counts the tries of ${name}.` },
+            {
+              line: 3,
+              has: 'wait',
+              text: `Waits before ${name} is asked again.`,
+            },
+          ],
+        },
+      ],
+    },
+  })
+  const template = 'This line marks a step of the behavior above.'
+
+  // Act
+  const onThree = await outcomeOf(
+    ['index', 'cache', 'queue'].map((name) => pageOf(name, template)),
+  )
+  const onTwo = await outcomeOf([
+    pageOf('index', template),
+    pageOf('cache', template),
+    pageOf('queue', 'The queue gives up after the third try.'),
+  ])
+
+  // Assert
+  assert.equal(
+    onThree,
+    '1 text stands beside lines of figures on 3 or more of the pages this candidate writes or changes: “This line marks a step of the behavior above.” (3 pages: index.html, cache.html, queue.html). Words that fit any line tell nothing of this one: read the line in its function and say what it does here, such as “The third failure is the last one”, or take a figure that needs no such words.',
+  )
+  assert.equal(onTwo, 'rendered')
+})

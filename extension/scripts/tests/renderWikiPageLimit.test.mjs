@@ -71,7 +71,8 @@ async function overviewOfLetters(root, letterCount) {
         path: 'index.html',
         title: 'Overview',
         section: 'Guide',
-        contentHtml: `<h2 id="flow">Flow</h2><p>${'a'.repeat(letterCount)}</p>`,
+        // The first sentence stands in the list of headings too, so the letters come behind it.
+        contentHtml: `<h2 id="flow">Flow</h2><p>Letters follow. ${'a'.repeat(letterCount)}</p>`,
         sources: [{ path: 'source.ts', line: 1 }],
         outline: [{ id: 'flow', label: 'Flow' }],
       },

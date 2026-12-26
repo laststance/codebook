@@ -830,3 +830,44 @@ test('the README says that a Wiki is refused for a heading three pages share and
     ),
   )
 })
+
+// Value: protects=a chat reads the functions it explains and not a list of their first lines, and knows what the publisher's second look asks and where an answer belongs; fails_when=the skill loses the sentence about reading whole files, what the look asks, or `leftOut`; why_new=Cycle 0214: a chat wrote 30 pages from the first 18 matching lines of each file, and half of its Wiki's answers missed a step or a part of a condition; seam=none; no_claim=that a chat model reads them
+test('the bundled skill asks for whole files behind each explained behavior and says what the second look at the source wants', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      'Read the files whose behavior a page will explain whole: a list of their first lines, or of matches of a pattern, leaves out the condition in the middle and the `catch` at the end, which are what readers ask about.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      'Tell what happens in which order with every step between, what decides with all its parts, and what fails, when, and who learns of it: in the section whose heading asks for it, or in a new one, with the link beside its sentence.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      "Give a place no reader needs a reason of its own in the manifest's `leftOut`",
+    ),
+  )
+})
+
+// Value: protects=the learner's README says what the second look asks, what it does not judge, and how to find a heading; fails_when=the README loses one of these sentences while the publisher or the page still does it; why_new=Cycle 0214; seam=none; no_claim=the look (secondLook.test.mjs) and the field (wiki-reader-dom-qa.mjs)
+test('the README describes the second look at the source and the field that finds a heading', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'it names up to 120 lines where the code and the workflows that the pages explain decide something, catch a failure or start a run, and that no page links, spread over their files. An update that writes half of the pages or fewer is asked only about files that changed since the published Wiki, at most 40 lines.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Press `/` outside a text field to go there, the arrow keys to reach a hit, Enter to open the first one or the chosen one, and Esc to clear the field.',
+    ),
+  )
+})

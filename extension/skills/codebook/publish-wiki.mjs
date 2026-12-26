@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { codeLeftOutOf, READ_WITHOUT_WAITING, renderWikiPages } from './render-wiki.mjs';
+import { secondLookOf } from './second-look.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -404,28 +405,42 @@ function lineEndRefusalOf(output, root) {
 /** The refusal of a published file whose bytes differ from those its publication record names ({@link inspectOutput}): {@link lineEndRefusalOf} where they are the record's with CRLF line ends ({@link isOfCrlfCheckout}), so the learner learns the cause, which no recovery undoes; the step's own refusal otherwise. Called by {@link inspectOutput} for the manifest and for each owned file. @param bytes - The file's bytes; undefined for a missing manifest. @param recordedSha256 - The digest the record names for it. @param refusal - The step's own sentence. @returns The error to throw. @example changedFileRefusalOf(bytes, hash, 'A published Wiki file changed after generation: index.html', '/repo/.codebook/wiki', '/repo').message */
 const changedFileRefusalOf = (bytes, recordedSha256, refusal, output, root) => new Error(isOfCrlfCheckout(bytes, recordedSha256) ? lineEndRefusalOf(output, root) : refusal);
 
-/** Checks current output against its retained manifest before preview, replacement or recovery. A changed manifest or owned file is refused by {@link changedFileRefusalOf}, which names CRLF line ends that a checkout wrote. @example await inspectOutput('/wiki', '/repo') */
-async function inspectOutput(output, root, { allowLegacy = false, allowManifestDrift = false } = {}) {
+/** The folder of a published Wiki, or null where none stands. Called by {@link inspectOutput}. @throws For a link or a file at its path. */
+async function requireOutputFolder(output) {
   const stat = await lstat(output).catch(error => { if (isMissing(error)) return undefined; throw error; });
-  if (!stat) return null;
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('The prior Wiki output is not a regular directory.');
-  const files = await listFiles(output), receipt = await readReceipt(output, root, true);
+  if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw new Error('The prior Wiki output is not a regular directory.');
+  return stat ?? null;
+}
+/** Refuses a prior Wiki without a record that was not asked to be adopted, and one whose record is not published. Called by {@link inspectOutput}. */
+function requirePublishedRecord(receipt, allowLegacy) {
   if (!receipt && !allowLegacy) throw new Error('The prior Wiki has no publication record. Inspect it, then use --prepare with --adopt-existing.');
   if (receipt && receipt.kind !== 'published') throw new Error('The prior Wiki publication record is not published.');
-  const actual = await regularBytes(join(output, MANIFEST), Boolean(receipt));
-  const bytes = receipt ? Buffer.from(receipt.manifestText) : actual;
-  const parsed = parseManifest(bytes, root), hashes = Object.create(null);
-  if (receipt && !validHashes(parsed.manifest.ownedFiles)) throw new Error('The retained Wiki ownership inventory is invalid.');
-  // The receipt is independent of the mutable manifest that previously escaped every ownership check.
-  if (receipt && !allowManifestDrift && (actual === undefined || digest(actual) !== receipt.manifestSha256))
-    throw changedFileRefusalOf(actual, receipt.manifestSha256, 'The published Wiki manifest changed after generation. Preserve the edit and run --recover; do not adopt or republish it.', output, root);
-  for (const path of parsed.owned) {
+}
+/** Refuses a record without the hashes of its files, and a manifest that is not the one the record holds. The record is independent of the mutable manifest that previously escaped every ownership check. Called by {@link inspectOutput}. */
+function requireRecordedManifest({ parsed, actual, receipt, allowManifestDrift }, output, root) {
+  if (!validHashes(parsed.manifest.ownedFiles)) throw new Error('The retained Wiki ownership inventory is invalid.');
+  if (allowManifestDrift || (actual !== undefined && digest(actual) === receipt.manifestSha256)) return;
+  throw changedFileRefusalOf(actual, receipt.manifestSha256, 'The published Wiki manifest changed after generation. Preserve the edit and run --recover; do not adopt or republish it.', output, root);
+}
+/** The digest of every file a published Wiki owns. Called by {@link inspectOutput}. @throws For a file whose bytes are not those the manifest records. */
+async function ownedHashesOf({ manifest, owned }, output, root) {
+  const hashes = Object.create(null), recorded = manifest.ownedFiles;
+  for (const path of owned) {
     const fileBytes = await regularBytes(join(output, path));
     hashes[path] = digest(fileBytes);
-    if (parsed.manifest.ownedFiles && parsed.manifest.ownedFiles[path] !== hashes[path])
-      throw changedFileRefusalOf(fileBytes, parsed.manifest.ownedFiles[path], 'A published Wiki file changed after generation: ' + path, output, root);
+    if (recorded && recorded[path] !== hashes[path]) throw changedFileRefusalOf(fileBytes, recorded[path], 'A published Wiki file changed after generation: ' + path, output, root);
   }
-  return { ...parsed, bytes, actual, receipt, files, hashes };
+  return hashes;
+}
+/** Checks current output against its retained manifest before preview, replacement or recovery. A changed manifest or owned file is refused by {@link changedFileRefusalOf}, which names CRLF line ends that a checkout wrote. @example await inspectOutput('/wiki', '/repo') */
+async function inspectOutput(output, root, { allowLegacy = false, allowManifestDrift = false } = {}) {
+  if (await requireOutputFolder(output) === null) return null;
+  const files = await listFiles(output), receipt = await readReceipt(output, root, true);
+  requirePublishedRecord(receipt, allowLegacy);
+  const actual = await regularBytes(join(output, MANIFEST), Boolean(receipt));
+  const bytes = receipt ? Buffer.from(receipt.manifestText) : actual, parsed = parseManifest(bytes, root);
+  if (receipt) requireRecordedManifest({ parsed, actual, receipt, allowManifestDrift }, output, root);
+  return { ...parsed, bytes, actual, receipt, files, hashes: await ownedHashesOf(parsed, output, root) };
 }
 
 /** Captures the previous generation for {@link prepareWikiStage}; null denotes a new output. @example baselineOf(state) */
@@ -433,13 +448,17 @@ function baselineOf(state) {
   return state ? { manifestSha256: digest(state.bytes), manifestText: state.bytes.toString('utf8'), ownedFiles: state.hashes, legacy: !state.receipt } : null;
 }
 
+/** Whether two baselines name the same manifest, the same kind of Wiki and the same files. Called by {@link assertBaseline}. @example isSameBaseline(baseline, baseline) // => true */
+function isSameBaseline(expected, actual) {
+  if (expected.manifestSha256 !== actual.manifestSha256 || expected.legacy !== actual.legacy) return false;
+  const files = Object.entries(expected.ownedFiles);
+  return files.length === Object.keys(actual.ownedFiles).length && files.every(([path, hash]) => actual.ownedFiles[path] === hash);
+}
 /** Rejects a stale candidate before it can overwrite another publisher's newer generation. @example assertBaseline(receipt.baseline, state) */
 function assertBaseline(expected, state) {
   const actual = baselineOf(state);
   if (expected === null && actual === null) return;
-  if (!expected || !actual || expected.manifestSha256 !== actual.manifestSha256 || expected.legacy !== actual.legacy ||
-    Object.keys(expected.ownedFiles).length !== Object.keys(actual.ownedFiles).length ||
-    Object.entries(expected.ownedFiles).some(([path, hash]) => actual.ownedFiles[path] !== hash))
+  if (!expected || !actual || !isSameBaseline(expected, actual))
     throw new Error('The Wiki output changed since this candidate was prepared. Preserve it and inspect --recover (with --stage for a legacy adoption) before preparing again.');
 }
 
@@ -1161,6 +1180,11 @@ function uncheckedTreeRefusalOf(manifest, checkedTree) {
   const reading = readingLinesOf(manifest), condition = reading.length ? 'When every child passes and you have looked at what is named above' : 'When every child passes';
   return new Error([opening, 'Check this chapter tree against skill step 5:', ...chapterTreeOf(manifest), ...TREE_RULE_LINES, ...reading, `${condition}, publish again with --checked-tree ${chapterTreeDigestOf(manifest)}.`].join('\n'));
 }
+/** Refuses a publish from the command line while the pages explain a place where the source decides without linking its line, or saying why it is left out. Called by {@link publishWiki} once the pages have rendered and before the check of the chapter tree, so a tree is checked once, with its last pages. @throws With the places and what to ask at each ({@link secondLookOf}). */
+async function requireSecondLook(manifest, projectRoot, outputDirectory) {
+  const look = await secondLookOf(manifest, { projectRoot, outputDirectory });
+  if (look.length) throw new Error(look.join('\n'));
+}
 /**
  * Refuses a publish that needs the agent's check of the chapter tree (the command line's, never a `--render-only` preview) unless it names the digest of the candidate's current tree ({@link chapterTreeDigestOf}).
  * Called by {@link publishWiki} after every other check and before the publish lock, so a refused publish writes nothing.
@@ -1248,7 +1272,8 @@ export async function publishWiki({ projectRoot, outputDirectory, stageDirectory
   const inspectPrior = () => inspectOutput(output, root, { allowLegacy: receipt.baseline?.legacy === true });
   let prior = await inspectPrior();
   assertBaseline(receipt.baseline, prior);
-  // A command-line publish waits for the agent's check of the chapter tree (skill step 6): its refusal shows the tree and the digest that lets the publish through.
+  // A command-line publish waits for the agent's second look at the source (skill step 6), then for its check of the chapter tree: that refusal shows the tree and the digest that lets the publish through.
+  if (requireCheckedTree && !renderOnly) await requireSecondLook(manifest, root, output);
   requireTreeChecked(manifest, { renderOnly, requireCheckedTree, checkedTree });
   requireReadableMetadata(manifest, owned, receipt);
   const leftOutAnswer = await codeLeftOutAnswerOf(manifest, root, system);
@@ -1486,6 +1511,18 @@ const noneUnlessUnread = none => failure => {
   return none;
 };
 
+/** What a stopped publish left in its candidate: the files beside the manifest and the record, those two as it finalized them, and copies of the learner's files. Called by {@link restoreStoppedCandidate}. */
+async function leftInCandidate(record, wiki, { root, output, journal }) {
+  const { stage, id } = record;
+  // A journal of an earlier version names no id, and its publish wrote no file beside the manifest or the record.
+  const hasId = isRecordId(id);
+  const finalizing = hasId ? await finalizingFilesIn(stage, id) : [], finalized = hasId ? await finalizedFilesIn(record, stage, journal) : [];
+  if (!wiki) return { finalizing, finalized, copies: [] };
+  // The list of copies is read before the candidate is looked at: a read of it that fails stops the recovery, whose refusal no look below takes for none.
+  const begun = await copiesBegunOf(record, journal);
+  // A candidate whose copies cannot be judged, by a link in it or a manifest that is no JSON object, is left for the next publish to name; a read that fails at this moment stops the recovery instead.
+  return { finalizing, finalized, copies: await learnerCopiesIn(stage, wiki, output, root, begun).catch(noneUnlessUnread([])) };
+}
 /** Puts the candidate of a stopped publish back as it was prepared and removes what that publish left there that no next publish accepts as a file of the candidate: the files through which it put the finalized manifest and record in place ({@link finalizingFilesIn}), known by the journal's id; the manifest and the record it finalized, which take the prepared bytes the journal keeps again ({@link finalizedFilesIn}) while they hold the finalized bytes, so the learner's next edit is not refused as a change of a finalized candidate; and what the copies of the learner's files that its journal, or the list beside it, names as begun left ({@link copiesBegunOf}, {@link learnerCopiesIn}), which the Wiki still holds whole. All of it is looked at first, and nothing is written or removed before the candidate is proved this publication's own: a journal a cloned repository carries may name any folder beside the Wiki folder as its stage, another Wiki among them, with the digests of that folder's manifest and record, so only a stage by the name --prepare gives it or the one given with --stage now ({@link isNameableStage}) is changed; another one that holds something to change is refused with {@link UNREPEATED_STAGE_REFUSAL}, every file of it kept, and the journal is kept for a recovery with that --stage. A candidate that is gone, because it became the Wiki, or that is no folder of its own is left; so is any copy in a candidate without a manifest, with a manifest that is no JSON object or that holds a link, and the next publish names what it refuses. A look that fails at that moment (a file this user may not read, one a scanner or an indexer holds on Windows) is no answer, so the recovery stops there, before it changed anything in the candidate, or, at the recheck of a copy just before its removal, before it removed that copy, and keeps the journal, the list of copies and the side file for the next one ({@link noneUnlessUnread}). Each removal and write is held to the output's path ({@link holdOfPath}), to the candidate's folder it lies in ({@link folderLookOf}) and to a stage that is, as the folders stand then, neither the Wiki folder nor the kept prior Wiki under another name ({@link requireStageOfItsOwn}). A copy is removed only while it is still the file that was checked, with the bytes it had then ({@link isStillWrittenSeen}): a learner who saves the copy while the recovery puts the candidate back keeps that save, and the answer names the copy. Called by {@link restoreCandidateOfJournal} for a publish journal, once the prior Wiki, the new one or none stands in the Wiki folder. @param wiki - The Wiki in the Wiki folder, as {@link inspectOutput} read it; null for none. @returns The paths, relative to the candidate, of the copies that changed after they were checked and were kept; none where nothing changed. @throws The refusal of a hold ({@link candidateHoldOf}), that of a stage that names the Wiki folder or the kept prior Wiki among them, that of a stage the recovery cannot prove its own, and that of a look that failed ({@link unreadRecoveryRefusalOf}); the journal is kept then. @example await restoreStoppedCandidate(record, wiki, paths, requirePathHeld) // => [] */
 async function restoreStoppedCandidate(record, wiki, paths, requirePathHeld) {
   const { root, output } = paths, stage = record.stage, entry = await lookAt(stage);
@@ -1493,20 +1530,13 @@ async function restoreStoppedCandidate(record, wiki, paths, requirePathHeld) {
   if (entry === undefined || !(await isOwnFolder(stage, entry, root, paths.isOutputInProject))) return [];
   // The Wiki folder may stand only now, moved back from its backup name: a stage that names it under another name is refused before each removal and write.
   const requireHeld = candidateHoldOf(requirePathHeld, await folderLookOf(stage), () => requireStageOfItsOwn(record, output));
-  const removeHeld = async path => { await requireHeld(path); await unlink(path); };
-  // A journal of an earlier version names no id, and its publish wrote no file beside the manifest or the record.
-  const hasId = isRecordId(record.id);
-  const finalizing = hasId ? await finalizingFilesIn(stage, record.id) : [], finalized = hasId ? await finalizedFilesIn(record, stage, paths.journal) : [];
-  // The list of copies is read before the candidate is looked at: a read of it that fails stops the recovery, whose refusal no look below takes for none.
-  const begun = wiki ? await copiesBegunOf(record, paths.journal) : undefined;
-  // A candidate whose copies cannot be judged, by a link in it or a manifest that is no JSON object, is left for the next publish to name; a read that fails at this moment stops the recovery instead.
-  const copies = wiki ? await learnerCopiesIn(stage, wiki, output, root, begun).catch(noneUnlessUnread([])) : [];
+  const { finalizing, finalized, copies } = await leftInCandidate(record, wiki, paths);
   // A candidate that holds nothing the stopped publish left is as it was prepared, whoever's it is.
   if (finalizing.length + finalized.length + copies.length === 0) return [];
   await requireStageOfItsOwn(record, output);
   // Only a candidate proved this publication's own is changed: a stage by a name of the journal's own may be any folder beside the Wiki folder.
   if (nameableStageOf(record, paths) === undefined) throw new Error(UNREPEATED_STAGE_REFUSAL);
-  for (const path of finalizing) await removeHeld(path);
+  for (const path of finalizing) { await requireHeld(path); await unlink(path); }
   await restorePreparedFiles(finalized, record.id, stage, requireHeld);
   return removeCopiesStillWritten(copies, requireHeld);
 }
@@ -1785,10 +1815,13 @@ function ownerHere(system) {
 /** Whether a recorded boot is in the form {@link bootHere} gives: a boot id, or a boot time. Called by {@link isOwnerForm}. @example isBootForm({ atMs: 1790000000000 }) // => true */
 const isBootForm = boot => typeof boot?.id === 'string' || Number.isFinite(boot?.atMs);
 
+/** Whether a value is a text of a form. Called by {@link isOwnerForm}. @example isTextOf('ab', /^a/) // => true */
+const isTextOf = (value, form) => typeof value === 'string' && form.test(value);
+/** Whether a field a record may leave out is absent or in its form. Called by {@link isOwnerForm}. @example isAbsentOr(undefined, /^a/) // => true */
+const isAbsentOr = (value, form) => value === undefined || isTextOf(value, form);
 /** Whether a recorded owner is in the form {@link ownerHere} writes: a host name of {@link OWNER_HOST_FORM} and a space of {@link OWNER_SPACE_FORM}, which a refusal may name, a boot ({@link isBootForm}), if any, a start and, if any, the digest of the computer's id ({@link machineHere}), 64 hexadecimal digits and nothing else. Called by {@link requireOwnerForm}. @example isOwnerForm({ host: 'workstation', space: 'linux@4026531836', boot: { id: 'boot-1' } }) // => true */
-const isOwnerForm = owner => owner !== null && typeof owner === 'object' && typeof owner.host === 'string' && OWNER_HOST_FORM.test(owner.host) &&
-  typeof owner.space === 'string' && OWNER_SPACE_FORM.test(owner.space) && isBootForm(owner.boot) && (owner.start === undefined || typeof owner.start === 'string') &&
-  (owner.machine === undefined || typeof owner.machine === 'string' && HASH.test(owner.machine));
+const isOwnerForm = owner => owner !== null && typeof owner === 'object' && isTextOf(owner.host, OWNER_HOST_FORM) && isTextOf(owner.space, OWNER_SPACE_FORM) &&
+  isBootForm(owner.boot) && isAbsentOr(owner.start, /(?:)/) && isAbsentOr(owner.machine, HASH);
 
 /** Whether no process has an id here, probed with signal 0: `ESRCH` alone says so; a process of another user that runs answers `EPERM`, which says it exists. Called by {@link ownerStateOf} and {@link processStateOf}. @example isProcessIdFree(process.pid) // => false */
 function isProcessIdFree(pid) {
@@ -1801,22 +1834,25 @@ async function ownerStateOf({ pid, owner }, here, system) {
   return placeStateOf(owner, here) ?? processStateOf(pid, owner, system);
 }
 
+/** The state of an owner of this space under no boot id that differs. Called by {@link placeStateOf}. */
+function placeStateInOneSpace(owner, here, hasBootIds, isProvenMachine) {
+  // Without a boot id on both sides, only one digest of the computer's id on both tells this computer from another one with this host name.
+  if (!hasBootIds && !isProvenMachine) return 'elsewhere';
+  // A boot time apart is another boot as well, an earlier one of this machine by the digest just compared.
+  return isOfEarlierBootTime(owner, here, hasBootIds) ? 'gone' : undefined;
+}
+/** Whether an owner ran on another computer: under another host name and another boot, or with another digest of the computer's id, whatever its boot, where no process id can be probed here. Called by {@link placeStateOf}. */
+const isOnAnotherComputer = (owner, here) => (owner.host !== here.host && !isOfThisBoot(owner, here)) || isOfAnotherMachine(owner, here);
 /** Judges a recorded owner by where it ran, before its process id is probed: `elsewhere` for another machine (another host name, unless both name one boot id, {@link isOfThisBoot}, or another digest of the computer's id where both name one, {@link isOfAnotherMachine}), another space of process ids or a space that names none ({@link namesItsSpace}); another boot ({@link isOfEarlierBootTime} where neither names a boot id) is `gone`, an earlier boot of this machine, only where both name one digest of the computer's id ({@link isSameMachine}), and `elsewhere` otherwise: another computer may have this host name, and the first pid namespace of Linux has one number on every machine. Without a boot id on both sides (on Windows, which names its boots by no id, and on a Mac whose boot session could not be read) no boot tells another computer with this host name from this one, so such an owner is this machine's only where both name one digest of the computer's id, and `elsewhere` where one names none: a publisher that could not read the id (a failed `reg.exe` or `ioreg`, a Linux system without `/etc/machine-id`) records none, and a recovery that cannot read it has none to compare, while the process id would be probed here. The digest is compared before any boot, for the same reason. Called by {@link ownerStateOf}. @returns The state; undefined when the owner ran on this computer, under this boot, in this space, and its process id decides ({@link processStateOf}). @example placeStateOf({ host: 'workstation', space: 'linux@1', boot: { id: 'boot-1' } }, { host: 'workstation', space: 'linux@1', boot: { id: 'boot-2' }, machine: '4c0f…' }) // => 'elsewhere' */
 function placeStateOf(owner, here) {
-  const hasBootIds = owner.boot.id !== undefined && here.boot.id !== undefined;
+  const hasBootIds = [owner, here].every(({ boot }) => boot.id !== undefined), isProvenMachine = isSameMachine(owner, here);
   // A machine is known by its host name, or, under another one, by its exact boot.
-  if (owner.host !== here.host && !isOfThisBoot(owner, here)) return 'elsewhere';
-  // Another digest of the computer's id is another computer, whatever its boot: no process id of it can be probed here.
-  if (isOfAnotherMachine(owner, here)) return 'elsewhere';
+  if (isOnAnotherComputer(owner, here)) return 'elsewhere';
   // Another boot id is an earlier boot of this machine only by the digest of its id, whatever space ran under it: a pid namespace gets another number after a restart.
-  if (hasBootIds && owner.boot.id !== here.boot.id) return isSameMachine(owner, here) ? 'gone' : 'elsewhere';
+  if (hasBootIds && owner.boot.id !== here.boot.id) return isProvenMachine ? 'gone' : 'elsewhere';
   // A space that names no pid namespace may be any space of this machine, also where this recovery's names none either.
   if (owner.space !== here.space || !namesItsSpace(owner.space)) return 'elsewhere';
-  // Without a boot id on both sides, only one digest of the computer's id on both tells this computer from another one with this host name.
-  if (!hasBootIds && !isSameMachine(owner, here)) return 'elsewhere';
-  // A boot time apart is another boot as well, an earlier one of this machine by the digest just compared.
-  if (isOfEarlierBootTime(owner, here, hasBootIds)) return 'gone';
-  return undefined;
+  return placeStateInOneSpace(owner, here, hasBootIds, isProvenMachine);
 }
 
 /** Whether a recorded owner and this recovery name one boot by its id ({@link bootHere}): both name one, and it is the same, so both ran under one kernel of this computer, whatever their host names, spaces and computer's ids (a second WSL distribution, or a container, keeps an `/etc/machine-id` of its own). Called by {@link placeStateOf} and {@link elsewhereRefusalOf}. @example isOfThisBoot({ boot: { id: 'boot-1' } }, { boot: { id: 'boot-1' } }) // => true, and isOfThisBoot({ boot: { atMs: 0 } }, { boot: { atMs: 0 } }) // => false */
@@ -1863,18 +1899,29 @@ async function requireExited(recorded, { system, goneOwners = [] }) {
   throw new Error('The prior Wiki publisher process ' + pid + ' may still be running; inspect it before recovery.');
 }
 
+/** Why a recovery cannot look at an owner judged `elsewhere`. Called by {@link elsewhereRefusalOf}. */
+function elsewhereReasonOf(owner, here) {
+  // No recovery anywhere can look at a process of a space that names no pid namespace, so the learner's confirmation is the only way out.
+  if (!namesItsSpace(owner.space)) return 'unread space';
+  if (owner.host !== here.host) return 'another place';
+  const isOtherMachine = isOfAnotherMachine(owner, here);
+  // An owner of this host name whose computer's id has another digest ran on another computer, or on this one before its id changed; under this boot's id it ran in another space of this computer, which the place's sentence names.
+  if (isOtherMachine && !isOfThisBoot(owner, here)) return 'another machine';
+  // An owner of this host name under another boot that the digest of the computer's id does not prove this machine's may be this computer before a restart or another computer of that name.
+  if (isOfAnotherBoot(owner, here)) return 'another boot';
+  // An owner of this host name and space without a boot id on both sides is this computer's only by one digest of the computer's id on both, which one side does not name.
+  return owner.space === here.space && !isOtherMachine ? 'unproven machine' : 'another place';
+}
 /** The refusal of an owner judged `elsewhere` ({@link placeStateOf}) that the learner did not confirm gone, by why this recovery cannot look at it, each with the way out for a place that cannot come back: a space that names no pid namespace, which no recovery can look at, so that pair is the only way out; this host name with another digest of the computer's id ({@link isOfAnotherMachine}), another computer's, or this one's before its id changed, unless both name one boot id ({@link isOfThisBoot}): one kernel of this computer runs both, in another space (a second WSL distribution, or a container, that keeps an id of its own), which the place's sentence names; this host name under another boot that the digest does not prove this computer's ({@link isOfAnotherBoot}); this host name and space without a boot id on both sides, where one side names no digest; and otherwise another host name or space, a place of its own. Called by {@link requireExited}. @param wayOut - The options set to the owner's place, as the refusal names them. @returns The refusal's sentence. @example elsewhereRefusalOf(4242, { host: 'devbox', space: 'linux@1', boot: { id: 'boot-1' } }, { host: 'devbox', space: 'linux@2', boot: { id: 'boot-1' } }, '--gone-host and --gone-space set to that host name and space') // => 'The prior Wiki publisher process 4242 ran on "devbox" (linux@1), where this recovery cannot look at it. …' */
 function elsewhereRefusalOf(pid, owner, here, wayOut) {
-  const ran = 'The prior Wiki publisher process ' + pid + ' ran on ' + placeOf(owner), isThisHost = owner.host === here.host;
-  // No recovery anywhere can look at a process of a space that names no pid namespace, so the learner's confirmation is the only way out.
-  if (!namesItsSpace(owner.space)) return ran + ', a space of process ids whose pid namespace it could not read, where no recovery can look at it. Run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.';
-  // An owner of this host name whose computer's id has another digest ran on another computer, or on this one before its id changed; under this boot's id it ran in another space of this computer, which the place's sentence names.
-  if (isThisHost && isOfAnotherMachine(owner, here) && !isOfThisBoot(owner, here)) return ran + ' on another computer with the same host name: the digest of the computer’s id it records is not this computer’s. If that computer may be publishing this Wiki, run --recover there after it exits. If it cannot come back, or it was this computer before its id changed (a reinstall gives a new one), run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.';
-  // An owner of this host name under another boot that the digest of the computer's id does not prove this machine's may be this computer before a restart or another computer of that name.
-  if (isThisHost && isOfAnotherBoot(owner, here)) return ran + ' under another boot, which this recovery cannot prove was this computer before a restart: another computer may have the same host name. If another computer with this host name may be publishing this Wiki, run --recover there after it exits. Otherwise, or if that computer cannot come back, run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.';
-  // An owner of this host name and space without a boot id on both sides is this computer's only by one digest of the computer's id on both, which one side does not name.
-  if (isThisHost && owner.space === here.space && !isOfAnotherMachine(owner, here)) return ran + ', which this recovery cannot prove was this computer: ' + (owner.machine === undefined ? 'its record names no digest of the computer’s id' : 'this recovery cannot read this computer’s id') + ', and another computer may have the same host name. If a publish of this Wiki may still run on this computer, wait until it exits; if another computer with this host name may be publishing it, run --recover there after it exits. Otherwise, or if that computer cannot come back, run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.';
-  return ran + ', where this recovery cannot look at it. Run --recover there after it exits. If that place cannot come back (a rebuilt container, a machine that is gone), run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.';
+  const why = {
+    'unread space': ', a space of process ids whose pid namespace it could not read, where no recovery can look at it. Run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.',
+    'another machine': ' on another computer with the same host name: the digest of the computer’s id it records is not this computer’s. If that computer may be publishing this Wiki, run --recover there after it exits. If it cannot come back, or it was this computer before its id changed (a reinstall gives a new one), run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.',
+    'another boot': ' under another boot, which this recovery cannot prove was this computer before a restart: another computer may have the same host name. If another computer with this host name may be publishing this Wiki, run --recover there after it exits. Otherwise, or if that computer cannot come back, run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.',
+    'unproven machine': ', which this recovery cannot prove was this computer: ' + (owner.machine === undefined ? 'its record names no digest of the computer’s id' : 'this recovery cannot read this computer’s id') + ', and another computer may have the same host name. If a publish of this Wiki may still run on this computer, wait until it exits; if another computer with this host name may be publishing it, run --recover there after it exits. Otherwise, or if that computer cannot come back, run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.',
+    'another place': ', where this recovery cannot look at it. Run --recover there after it exits. If that place cannot come back (a rebuilt container, a machine that is gone), run --recover here with ' + wayOut + ', only after the learner confirms that no publisher runs there.',
+  };
+  return 'The prior Wiki publisher process ' + pid + ' ran on ' + placeOf(owner) + why[elsewhereReasonOf(owner, here)];
 }
 
 /** Refuses a journal or a recovery claim whose process id or owner is not in the form this publisher writes ({@link isOwnerForm}), before any refusal names its owner: a journal or a claim a cloned repository carries may name any text as its host name and space, which the agent would read and pass back on a command line. Called by {@link requireExited}, {@link requireGoneOwnersOf} and {@link claimOwnersOf}. @param recorded - The parsed journal or claim. @throws The refusal of an invalid owner. @example requireOwnerForm({ pid: 4242, owner: { host: 'devbox$(touch owned)', space: 'linux@1', boot: { id: 'boot-1' } } }) // throws: The Wiki recovery owner is invalid. */
@@ -1969,17 +2016,21 @@ async function endUnwrittenClaim(path) {
   await removeOwnedRecord(path, Buffer.alloc(0));
 }
 
-/** Uses a prepared adoption snapshot only when old output has no published receipt; recovery never bypasses a present record. @example await recoveryState('/repo', '/wiki', '/wiki.stage') */
-async function recoveryState(root, output, stageDirectory) {
-  if (stageDirectory === undefined || await regularBytes(join(output, RECEIPT), true)) return inspectOutput(output, root, { allowManifestDrift: true });
-  const { stage } = await locations(root, output, stageDirectory);
-  const prepared = await readReceipt(stage, root), baseline = prepared.baseline;
+/** The files of a legacy Wiki as its adoption's candidate recorded them, unless one changed since. Called by {@link recoveryState}. @throws For a candidate that holds no such record, one whose list is not whole, or a changed file. */
+async function legacyBaselineOf(prepared, output, root) {
+  const { baseline } = prepared;
   if (prepared.output !== output || !baseline?.legacy) throw new Error('This stage does not retain an inspected legacy Wiki baseline.');
   const bytes = Buffer.from(baseline.manifestText), parsed = parseManifest(bytes, root), files = await listFiles(output);
   if (Object.keys(baseline.ownedFiles).length !== parsed.owned.size) throw new Error('The legacy recovery inventory is incomplete.');
   for (const path of parsed.owned) {
     if (digest(await regularBytes(join(output, path))) !== baseline.ownedFiles[path]) throw new Error('A legacy Wiki file changed after preparation: ' + path);
   }
+  return { ...parsed, bytes, files };
+}
+/** Uses a prepared adoption snapshot only when old output has no published receipt; recovery never bypasses a present record. @example await recoveryState('/repo', '/wiki', '/wiki.stage') */
+async function recoveryState(root, output, stageDirectory) {
+  if (stageDirectory === undefined || await regularBytes(join(output, RECEIPT), true)) return inspectOutput(output, root, { allowManifestDrift: true });
+  const { stage } = await locations(root, output, stageDirectory), { bytes, files, ...parsed } = await legacyBaselineOf(await readReceipt(stage, root), output, root);
   return { ...parsed, bytes, actual: await regularBytes(join(output, MANIFEST), true), files, legacyRecovery: true };
 }
 

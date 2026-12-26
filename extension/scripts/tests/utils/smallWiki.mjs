@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** The one source file of the invented project, whose first line every citation of these tests quotes. */
-const SOURCE = { path: 'cache.ts', text: 'export const limit = 3\n' }
+const SOURCE = {
+  path: 'cache.ts',
+  text: 'export const limit = 3\nlet tries = 0\nconst wait = 200\n\nexport default wait\n',
+}
 
 /** The citation of that line, as a node and an arrow of a diagram record carry it. */
 export const CITED_LINE = {

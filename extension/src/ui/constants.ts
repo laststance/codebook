@@ -160,6 +160,13 @@ export const DEEP_WIKI_SHORTCUTS: ShortcutHelpEntry[] = [
     selector: '[data-shortcut-help]',
   },
   {
+    action: 'Find a heading',
+    keys: '/',
+    context: 'DeepWiki, outside text inputs',
+    // A page of an earlier Wiki has no such field, so its list names no such key.
+    selector: '#codebook-heading-query',
+  },
+  {
     action: 'Close keyboard shortcuts',
     keys: 'Esc',
     context: 'Keyboard shortcuts dialog',

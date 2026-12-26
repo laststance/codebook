@@ -106,6 +106,7 @@ One piece of code with a number at each line that matters, and the same numbers 
 
 - `code`: `path`, `line` and `endLine`: the lines shown, at most 40. About 20 keep the code and its reasons in one view.
 - `callouts`: 3 to 6, each `line` (inside the shown lines, one callout a line), `has`, `text` (what the line is for, at most 200 characters) and `inferred` where it applies. Codebook numbers them from top to bottom.
+- Read the line in its function before you write its `text`. Words that a script makes from the shape of a line (“This line returns the value”) fit any line; the publisher refuses them once they stand on three pages.
 
 ```json
 { "id": "retry", "kind": "numbered-callouts", "title": "How a failed request is tried again",

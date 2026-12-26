@@ -43,6 +43,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/publish-wiki.mjs',
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
+  'skills/codebook/second-look.mjs',
   ...EXPLAINER_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'THIRD_PARTY_NOTICES.md',

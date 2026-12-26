@@ -38,68 +38,84 @@ function text(value, maximum, context) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value)) throw new Error(`Invalid ${context}; use 1–${maximum} characters.`);
 }
 
+/** Whether a value is a list that holds something, and at most `maximum` entries. Called by {@link references} and {@link validateDiagram}. @example isFilledList([1], 2) // => true */
+const isFilledList = (value, maximum) => Array.isArray(value) && value.length > 0 && value.length <= maximum;
+/** Whether a citation names whole lines from 1 on, the last one not before the first. Called by {@link references}. @example hasLineRange({ line: 2, endLine: 4 }) // => true */
+const hasLineRange = ({ line, endLine }) => Number.isSafeInteger(line) && Number.isSafeInteger(endLine) && line >= 1 && endLine >= line;
 /** Requires explicit cited evidence for each authored graph element. @example references(node.sources, 'node a') */
 function references(values, context) {
-  if (!Array.isArray(values) || !values.length || values.length > LIMITS.references) throw new Error(`${context} needs 1–${LIMITS.references} source references.`);
+  if (!isFilledList(values, LIMITS.references)) throw new Error(`${context} needs 1–${LIMITS.references} source references.`);
   for (const reference of values) {
     record(reference, ['path', 'line', 'endLine', 'quote'], `${context} source`);
-    if (!Number.isSafeInteger(reference.line) || !Number.isSafeInteger(reference.endLine) || reference.line < 1 || reference.endLine < reference.line) throw new Error(`${context} needs an explicit source line range.`);
+    if (!hasLineRange(reference)) throw new Error(`${context} needs an explicit source line range.`);
     text(reference.quote, 8000, `${context} source quote`);
   }
 }
 
+/** Whether an id is safe in markup and not used yet. Called by {@link validateNode} and {@link validateEdge}. @example isNewId('a', new Set(['a'])) // => false */
+const isNewId = (id, used) => typeof id === 'string' && IDENTIFIER.test(id) && !used.has(id);
+/** Refuses a flow node outside the grid or in a cell that another one has. Called by {@link validateNode}. */
+function validateCell({ row, column }, cells) {
+  if (![row, column].every(value => Number.isInteger(value) && value >= 0 && value < LIMITS.grid)) throw new Error('Flow nodes need integer row/column positions in an 8x8 grid.');
+  const cell = `${row}:${column}`;
+  if (cells.has(cell)) throw new Error('Flow nodes cannot occupy the same grid cell.');
+  cells.add(cell);
+}
+/** Refuses a node with other fields than its kind of diagram has, an id used before, or no evidence. Called by {@link validateDiagram}. @param nodeIds - The ids of the nodes before it, to which its own is added. */
+function validateNode(node, isFlow, nodeIds, cells) {
+  record(node, isFlow ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], 'diagram node');
+  if (!isNewId(node.id, nodeIds)) throw new Error('Diagram node IDs must be safe and distinct.');
+  text(node.label, LIMITS.nodeLabel, 'node label'); references(node.sources, `Node ${node.id}`);
+  if (isFlow) validateCell(node, cells);
+  nodeIds.add(node.id);
+}
+/** Refuses an edge that joins an unknown node, has an id used before, no known kind, no evidence, or no condition where its kind needs one. Called by {@link validateDiagram}. */
+function validateEdge(edge, nodeIds, edgeIds) {
+  record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], 'diagram edge');
+  if (!isNewId(edge.id, edgeIds)) throw new Error('Diagram edge IDs must be safe and distinct.');
+  if (![edge.from, edge.to].every(id => nodeIds.has(id))) throw new Error(`Edge ${edge.id} references an unknown node.`);
+  if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind.`);
+  text(edge.label, LIMITS.edgeLabel, 'edge label'); references(edge.sources, `Edge ${edge.id}`);
+  if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, 'edge condition');
+  edgeIds.add(edge.id);
+}
 /** Validates explicit edge identity; node order never creates a relationship. @example validateDiagram({ id, title, caption, kind, nodes, edges }) */
 function validateDiagram(diagram) {
   record(diagram, ['id', 'title', 'caption', 'kind', 'nodes', 'edges'], 'diagram');
-  if (!IDENTIFIER.test(diagram.id) || typeof diagram.id !== 'string') throw new Error('A diagram needs a safe unique id.');
+  if (!isNewId(diagram.id, new Set())) throw new Error('A diagram needs a safe unique id.');
   text(diagram.title, 140, 'diagram title'); text(diagram.caption, 1000, 'diagram caption');
   if (!['flow', 'sequence'].includes(diagram.kind)) throw new Error('Diagram kind must be flow or sequence.');
-  if (!Array.isArray(diagram.nodes) || !diagram.nodes.length || diagram.nodes.length > LIMITS.nodes || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error('Split diagrams into at most 24 nodes and 64 edges.');
-  const nodes = new Map(), cells = new Set(), edgeIds = new Set();
-  for (const node of diagram.nodes) {
-    record(node, diagram.kind === 'flow' ? ['id', 'label', 'row', 'column', 'sources'] : ['id', 'label', 'sources'], 'diagram node');
-    if (typeof node.id !== 'string' || !IDENTIFIER.test(node.id) || nodes.has(node.id)) throw new Error('Diagram node IDs must be safe and distinct.');
-    text(node.label, LIMITS.nodeLabel, 'node label'); references(node.sources, `Node ${node.id}`);
-    if (diagram.kind === 'flow') {
-      if (![node.row, node.column].every(value => Number.isInteger(value) && value >= 0 && value < LIMITS.grid)) throw new Error('Flow nodes need integer row/column positions in an 8x8 grid.');
-      const cell = `${node.row}:${node.column}`;
-      if (cells.has(cell)) throw new Error('Flow nodes cannot occupy the same grid cell.');
-      cells.add(cell);
-    }
-    nodes.set(node.id, node);
-  }
-  for (const edge of diagram.edges) {
-    record(edge, ['id', 'from', 'to', 'label', 'kind', 'condition', 'sources'], 'diagram edge');
-    if (typeof edge.id !== 'string' || !IDENTIFIER.test(edge.id) || edgeIds.has(edge.id)) throw new Error('Diagram edge IDs must be safe and distinct.');
-    if (!nodes.has(edge.from) || !nodes.has(edge.to)) throw new Error(`Edge ${edge.id} references an unknown node.`);
-    if (!EDGE_KINDS.has(edge.kind)) throw new Error(`Edge ${edge.id} needs a supported relationship kind.`);
-    text(edge.label, LIMITS.edgeLabel, 'edge label'); references(edge.sources, `Edge ${edge.id}`);
-    if (edge.condition !== undefined || ['branch', 'pending'].includes(edge.kind)) text(edge.condition, LIMITS.condition, 'edge condition');
-    edgeIds.add(edge.id);
-  }
+  if (!isFilledList(diagram.nodes, LIMITS.nodes) || !Array.isArray(diagram.edges) || diagram.edges.length > LIMITS.edges) throw new Error('Split diagrams into at most 24 nodes and 64 edges.');
+  const nodeIds = new Set(), cells = new Set(), edgeIds = new Set();
+  for (const node of diagram.nodes) validateNode(node, diagram.kind === 'flow', nodeIds, cells);
+  for (const edge of diagram.edges) validateEdge(edge, nodeIds, edgeIds);
 }
 
-/** Keeps ordinary words intact when graph text wraps; long tokens still fit without dropping characters. @example wrap('Read source', 20) // ['Read source'] */
-function wrap(value, maximum) {
-  const lines = []; let line = '', width = 0;
-  for (const word of value.replace(/\s+/g, ' ').trim().split(' ')) {
-    const wordWidth = [...word].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
-    if (line && width + 1 + wordWidth <= maximum) { line += ` ${word}`; width += 1 + wordWidth; continue; }
-    // Preserve a boundary space on the prior SVG line; concatenated text must still read correctly.
-    if (line) { lines.push(`${line} `); line = ''; width = 0; }
-    // Prefer a PascalCase boundary for long symbol names before falling back to characters.
-    for (const segment of word.split(/(?<=[a-z\d])(?=[A-Z])/u)) {
-      const segmentWidth = [...segment].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
-      if (line && width + segmentWidth > maximum) { lines.push(line); line = ''; width = 0; }
-      for (const character of segment) {
-        const nextWidth = character.codePointAt(0) > 255 ? 2 : 1;
-        // A single oversized segment or wide-script token still remains complete.
-        if (width + nextWidth > maximum) { lines.push(line); line = ''; width = 0; }
-        line += character; width += nextWidth;
-      }
+/** How wide a text is drawn, in Latin letters: a wide sign counts two. Called by {@link wrap}, {@link wrappedWord} and {@link labelAt}. @example letterWidthOf('a漢') // => 3 */
+const letterWidthOf = value => [...value].reduce((sum, character) => sum + (character.codePointAt(0) > 255 ? 2 : 1), 0);
+/** A word that begins a line, over as many lines as it needs: at a PascalCase boundary where one fits, else at a character, so an oversized or wide-script token still remains complete. Called by {@link wrap}. @returns Its lines; the last one may go on. @example wrappedWord('RenderPendingResponse', 14) // => ['RenderPending', 'Response'] */
+function wrappedWord(word, maximum) {
+  const lines = [''];
+  const isFull = part => lines.at(-1) !== '' && letterWidthOf(lines.at(-1) + part) > maximum;
+  for (const segment of word.split(/(?<=[a-z\d])(?=[A-Z])/u)) {
+    if (isFull(segment)) lines.push('');
+    for (const character of segment) {
+      if (isFull(character)) lines.push('');
+      lines[lines.length - 1] += character;
     }
   }
-  if (line) lines.push(line);
+  return lines;
+}
+/** Keeps ordinary words intact when graph text wraps; long tokens still fit without dropping characters. @example wrap('Read source', 20) // ['Read source'] */
+function wrap(value, maximum) {
+  const lines = [];
+  for (const word of value.replace(/\s+/g, ' ').trim().split(' ')) {
+    const line = lines.at(-1);
+    if (line !== undefined && letterWidthOf(`${line} ${word}`) <= maximum) { lines[lines.length - 1] += ` ${word}`; continue; }
+    // Preserve a boundary space on the prior SVG line; concatenated text must still read correctly.
+    if (line !== undefined) lines[lines.length - 1] += ' ';
+    lines.push(...wrappedWord(word, maximum));
+  }
   return lines;
 }
 
@@ -118,7 +134,7 @@ function nodeSvg(node, box) {
 
 /** The label of an arrow: its lines, the place of its first line, and the opaque box behind them, wide enough for the widest letters. Called by {@link flowArrowOf}, {@link loopOf} and {@link sequenceOf}. @example labelAt(['Read data'], 364, 61).box // => { x: 315.88, y: 46, width: 96.24, height: 18 } */
 function labelAt(lines, x, y) {
-  const longest = Math.max(...lines.map(line => [...line].reduce((width, character) => width + (character.codePointAt(0) > 255 ? 2 : 1), 0)));
+  const longest = Math.max(...lines.map(letterWidthOf));
   const width = longest * LAYOUT.fontSize * .72 + 12;
   return { lines, x, y, box: { x: x - width / 2, y: y - LAYOUT.fontSize - 2, width, height: lines.length * LAYOUT.lineHeight + 1 } };
 }

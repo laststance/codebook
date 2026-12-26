@@ -202,6 +202,8 @@ const READER_IDS = [
   'qa-form',
   'qa-input',
   'qa-response',
+  'codebook-heading-query',
+  'codebook-heading-hits',
   'codebook-open-target',
   'codebook-update-status',
   'shortcut-title',
@@ -695,6 +697,7 @@ async function publishWikiFromCrlfShell() {
       'publish-wiki.mjs',
       'render-wiki.mjs',
       'render-wiki-diagrams.mjs',
+      'second-look.mjs',
       ...EXPLAINER_MODULES,
       'reader-shell.html',
     ]) {
@@ -2874,6 +2877,183 @@ async function check(page, options, collected) {
       },
     )
   }
+  /** What the field above the chapter list shows: its words, its status, the links it found, the chapter list and what has the focus. @example (await foundHeadings()).links // => ['Drawings', 'What value decides'] */
+  const foundHeadings = () =>
+    page.evaluate(() => {
+      const isShown = (element) => element.getClientRects().length > 0
+      const column = document.querySelector('.chapters')
+      const right = column.getBoundingClientRect().left + column.clientWidth
+      const links = [
+        ...document.querySelectorAll('#codebook-heading-hits a'),
+      ].filter(isShown)
+      return {
+        words: document.querySelector('#codebook-heading-query').value,
+        status: document.querySelector('.heading-status').textContent,
+        links: links.map((link) => link.textContent),
+        sentences: [...document.querySelectorAll('.hit-sentence')]
+          .filter(isShown)
+          .map((sentence) => sentence.textContent),
+        isChapterListShown: isShown(document.querySelector('.chapter-list')),
+        focus:
+          document.activeElement.id ||
+          document.activeElement.textContent.trim(),
+        doesNothingOverflow:
+          column.scrollWidth <= column.clientWidth &&
+          links.every(
+            (link) => link.getBoundingClientRect().right <= right + 1,
+          ),
+        address: location.pathname.split('/').at(-1) + location.hash,
+      }
+    })
+  /** Uses the field as a reader does who never touches the pointer, on the page that is open. @returns What it showed after each step. */
+  const findByKeyboard = async () => {
+    // Act: the key from the page, words of a heading, down to the hit and back to the field, then a word of a first sentence, words nobody wrote, and the empty field again.
+    await page.evaluate(() => document.activeElement.blur())
+    const scrolledTo = await page.evaluate(
+      () => document.querySelector('.wiki-article').scrollTop,
+    )
+    await page.keyboard.press('/')
+    const opened = await foundHeadings()
+    await page.keyboard.type('VALUE decides')
+    const found = await foundHeadings()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    const onHit = await foundHeadings()
+    const ring = await page.evaluate(() => {
+      const style = getComputedStyle(document.activeElement)
+      return `${style.outlineStyle} ${style.outlineWidth}`
+    })
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowUp')
+    const backInField = await foundHeadings()
+    await page.fill('#codebook-heading-query', 'figure draws')
+    const bySentence = await foundHeadings()
+    await page.fill('#codebook-heading-query', 'zebra crossing')
+    const nothing = await foundHeadings()
+    await page.keyboard.press('Escape')
+    const cleared = await foundHeadings()
+    const isScrollKept =
+      scrolledTo ===
+      (await page.evaluate(
+        () => document.querySelector('.wiki-article').scrollTop,
+      ))
+    await page.keyboard.type('value decides')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => location.hash === '#drawings')
+    const arrived = await foundHeadings()
+    return {
+      opened,
+      found,
+      onHit,
+      ring,
+      backInField,
+      bySentence,
+      nothing,
+      cleared,
+      isScrollKept,
+      arrived,
+    }
+  }
+  /** What {@link findByKeyboard} has to show, served and opened from disk alike. */
+  const findingChecks = (seen) => ({
+    doesTheKeyOpenTheField:
+      seen.opened.focus === 'codebook-heading-query' &&
+      seen.opened.words === '',
+    isAHeadingFoundWithoutCase:
+      seen.found.status === '1 match' &&
+      seen.found.links.join('|') === 'Drawings|What value decides' &&
+      !seen.found.isChapterListShown,
+    doArrowsReachTheHitAndTheField:
+      seen.onHit.focus === 'What value decides' &&
+      seen.ring === 'solid 2px' &&
+      seen.backInField.focus === 'codebook-heading-query',
+    isAFirstSentenceShownWhereItIsTheReason:
+      seen.bySentence.links.includes('Sentences') &&
+      seen.bySentence.sentences.join('|') === 'Each figure draws one answer.',
+    isNothingFoundSaid:
+      seen.nothing.status === 'No heading matches.' &&
+      seen.nothing.links.length === 0 &&
+      seen.nothing.isChapterListShown,
+    doesEscapeClear:
+      seen.cleared.words === '' &&
+      seen.cleared.status === '' &&
+      seen.cleared.focus === 'codebook-heading-query' &&
+      seen.cleared.isChapterListShown,
+    isTheReadingPlaceKept: seen.isScrollKept,
+    doesNothingOverflow: Object.values(seen).every(
+      (step) => step.doesNothingOverflow !== false,
+    ),
+    doesEnterOpenTheSection: seen.arrived.address === 'diagrams.html#drawings',
+  })
+  const findHeadings = async () => {
+    // Arrange: the overview as the reader serves it, and what its published file shows before any script runs.
+    await openWiki(1200, 720)
+    const asPublished = await page.evaluate((text) => {
+      const own = new DOMParser().parseFromString(text, 'text/html')
+      return {
+        isFieldHidden: own.querySelector('.heading-search').hidden,
+        isListHidden: own.querySelector('#codebook-heading-hits').hidden,
+        isChapterListHidden: own.querySelector('.chapter-list').hidden,
+      }
+    }, options.chaptersAsPublished)
+    // Act
+    const served = await findByKeyboard()
+    await openWiki(1200, 720)
+    await page.focus('#qa-input')
+    await page.keyboard.type('a/b')
+    const inTheQuestion = await page.evaluate(() => ({
+      words: document.querySelector('#qa-input').value,
+      focus: document.activeElement.id,
+    }))
+    await page.fill('#qa-input', '')
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press('?')
+    const listed = await page.evaluate(() =>
+      [...document.querySelectorAll('.shortcut-row')].map(
+        (row) =>
+          `${row.querySelector('span').textContent} ${row.querySelector('kbd').textContent}`,
+      ),
+    )
+    await page.keyboard.press('Escape')
+    // Assert
+    record(
+      'the field above the chapter list finds headings of all pages by the keyboard: the / key opens it and keeps the reading place, a hit is one line below its page, arrows reach it with a visible ring, Enter opens its section, a first sentence is shown where it is the reason, Escape clears, the key types a / in the question field and stands in the list of shortcuts, and before any script the chapter list is all there is',
+      { asPublished, served, inTheQuestion, listed },
+      {
+        ...findingChecks(served),
+        isOnlyTheChapterListThereWithoutTheScript:
+          asPublished.isFieldHidden &&
+          asPublished.isListHidden &&
+          !asPublished.isChapterListHidden,
+        doesTheQuestionFieldKeepTheKey:
+          inTheQuestion.words === 'a/b' && inTheQuestion.focus === 'qa-input',
+        isTheKeyListed: listed.includes('Find a heading /'),
+      },
+    )
+  }
+  const findHeadingsOffline = async () => {
+    // Arrange: a chapter opened from disk, where the page's own script and policy are all there is; the hit lies in another file of the folder.
+    await page.setViewportSize({ width: 1200, height: 720 })
+    await page.goto(options.offlinePageWithContentScript)
+    // Act
+    const seen = await findByKeyboard()
+    await page.goto(options.offlinePageWithContentScript)
+    await page.click('button#theme-toggle')
+    await page.fill('#codebook-heading-query', 'value')
+    await page.screenshot({ path: `${options.output}/found-headings-dark.png` })
+    // Assert
+    record(
+      'the field above the chapter list finds headings by the keyboard on a page opened from disk, and opens the section in its own file',
+      seen,
+      {
+        ...findingChecks(seen),
+        isOpenedFromDisk:
+          (await page.evaluate(() => location.protocol)) === 'file:',
+      },
+    )
+  }
   /** Opens the page with figures and gives what the steps below read of it. @example await openFigures(1280) */
   const openFigures = (width) => openWiki(width, 800, options.figuresPage)
   /** Reads a figure as it stands: what is lit, what its live line says and which control has the focus. @example await figureState('decision-table') */
@@ -3553,6 +3733,8 @@ async function check(page, options, collected) {
     usePagePublishedWithReaderIdsTwice,
     usePageWithContentScript,
     useOfflinePageWithContentScript,
+    findHeadings,
+    findHeadingsOffline,
     usePageWithPlantedScript,
     usePagesPointingAtAPlantedScriptFile,
     usePageWithForeignEditorLinks,
@@ -3737,6 +3919,10 @@ try {
       offlinePageWithContentScript: pathToFileURL(
         join(wiki.outputDirectory, PAGE_WITH_CONTENT_SCRIPT),
       ).href,
+      // The column of the chapters as the published file holds it, which no script has touched.
+      chaptersAsPublished: /<nav class="chapters"[^]*?<\/nav>/.exec(
+        await readFile(join(wiki.outputDirectory, 'index.html'), 'utf8'),
+      )[0],
       crlfShellUrl: crlfReader.url,
       crlfShellFile: pathToFileURL(join(crlfWiki.outputDirectory, 'index.html'))
         .href,

@@ -133,6 +133,7 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
 const WIKI_PUBLISHER_PART_RELATIVE_PATHS = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
+  'skills/codebook/second-look.mjs',
   ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',
