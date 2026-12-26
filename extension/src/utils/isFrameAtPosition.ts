@@ -2,6 +2,8 @@ import { resolve } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import { isSameSourcePath } from './isSameSourcePath'
+
 /**
  * Tells whether a native top frame sits in a file at an exact position, for {@link ConfiguredBrowserRun} when it commits a pause and when it re-checks one after a stack refresh.
  * The position is the caller's: at a commit the place the debugger bound, which may differ from the requested column and, by the stop's binding rule, lie on a later line than the declared one; at a refresh before the binding is known, the declared line or a later line the stop accepts, with the frame's own column (see {@link isRefreshedFrameAtStop}).
@@ -22,14 +24,11 @@ export function isFrameAtPosition(
   options: { lineOnly?: boolean } = {},
 ): frame is DebugProtocol.StackFrame {
   if (!frame?.source?.path || !position) return false
-  // A library stop compares file and line only; every other stop compares file, line and column as one location.
-  if (options.lineOnly)
-    return (
-      `${resolve(frame.source.path)}:${frame.line}` ===
-      `${sourcePath}:${position.line}`
-    )
-  return (
-    `${resolve(frame.source.path)}:${frame.line}:${frame.column}` ===
-    `${sourcePath}:${position.line}:${position.column}`
+  if (
+    !isSameSourcePath(resolve(frame.source.path), sourcePath) ||
+    frame.line !== position.line
   )
+    return false
+  // A library stop compares file and line only; every other stop the column too.
+  return options.lineOnly === true || frame.column === position.column
 }

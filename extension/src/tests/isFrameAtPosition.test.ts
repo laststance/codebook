@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { isFrameAtPosition } from '../utils/isFrameAtPosition'
@@ -58,4 +59,31 @@ test('a missing frame, a frame without a source path and a stop that has not bou
     false,
   )
   assert.equal(isFrameAtPosition(frame, '/app/auth.ts', undefined), false)
+})
+
+// protects=a page run on Windows commits the pause it reached; fails_when=the debugger's small drive letter makes the same place another one, so the run ends with "DAP frame differs from the bound configured source position" (seen on Windows 11, 2026-12-26)
+test('a frame of the bound file is at the bound position on Windows whatever the case of its drive letter', (context) => {
+  // Arrange
+  context.mock.property(process, 'platform', 'win32')
+  const windowsFrame = {
+    ...frame,
+    source: { path: 'c:\\app\\actions.ts' },
+    line: 32,
+    column: 11,
+  }
+
+  // Act
+  const answers = [
+    isFrameAtPosition(windowsFrame, resolve('C:\\app\\actions.ts'), {
+      line: 32,
+      column: 11,
+    }),
+    isFrameAtPosition(windowsFrame, resolve('C:\\app\\data.ts'), {
+      line: 32,
+      column: 11,
+    }),
+  ]
+
+  // Assert
+  assert.deepEqual(answers, [true, false])
 })
