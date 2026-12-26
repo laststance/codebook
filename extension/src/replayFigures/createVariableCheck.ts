@@ -162,7 +162,7 @@ export type VariableCheck = (
  * Makes the check whether a path means the same variable at two stops; only then can its value have changed.
  *
  * Why: two blocks of a function, two functions, and the page and the worker of an extension can each have a variable of that name. The check uses what the recording holds: the program and the function a stop ran in, the scopes, and the executed text, which shows whether two stops stand in one block. Where none of it proves one variable the answer is no: a missing mark is true, a wrong one is not.
- * Called by {@link resolveExplainer} for a Trace Table and by {@link figureDraftOf}, once for all their stops, since it reads each source once.
+ * Called by {@link resolveTraceTable} and by {@link figureDraftOf}, once for all their stops, since it reads each source once.
  *
  * @returns The check; it takes the two stops, in any order, and the path as the record writes it.
  * @example

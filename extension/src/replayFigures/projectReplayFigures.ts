@@ -1,59 +1,17 @@
-import { stripTerminalControls } from '../utils/stripTerminalControls'
-
+import { viewOfCarry, type CarryView } from './carry'
+import { NOT_RECORDED } from './figureParts'
+import { shownWords, type FigurePositions } from './figureViews'
 import {
-  NOT_RECORDED,
-  type FigureCell,
-  type FigureMoment,
+  momentsOf,
+  PART_NAMES,
+  type DrawnFigure,
   type SavedFigure,
 } from './resolveExplainer'
-import { SHOWN_TYPE_CHARS, SHOWN_VALUE_CHARS, startOfText } from './startOfText'
+import { viewOfTraceTable, type TraceTableView } from './traceTable'
 
-/** A value in a figure as the page draws it. */
-type FigureCellView = {
-  text: string
-  isGap?: true
-  isChanged?: true
-  /** Where the value was read, and that the figure shows only its start; the page shows it on hover. */
-  hint?: string
-}
-/** The moment of a row or a step as the page draws it: pressing it moves the shared playhead there. */
-type FigureMomentView = {
-  /** The event the press selects; absent when the replay's timeline lacks it. */
-  sequence?: number
-  /** The time, as the replay's position line writes it, and the line: `7.76 s · casing.ts:31`. The number of a stop is left out: it counts the declared stops, whose order need not be the recording's. */
-  when: string
-  wholePlace: string
-}
 /** A figure as the page draws it once; what follows the playhead is its {@link ReplayFigureState}. */
 export type ReplayFigureView =
-  | {
-      kind: 'trace-table'
-      id: string
-      title: string
-      point: string
-      columns: { label: string; fact: string }[]
-      rows: (FigureMomentView & { label?: string; cells: FigureCellView[] })[]
-    }
-  | {
-      kind: 'carry'
-      id: string
-      title: string
-      point: string
-      steps: (FigureMomentView & {
-        label: string
-        note?: string
-        /** The path with the type, where one is recorded: `columnName · string`. */
-        fact: string
-        cell: FigureCellView
-      })[]
-    }
-  | {
-      kind: 'notice'
-      id: string
-      title: string
-      point?: string
-      notice: string
-    }
+  CarryView | TraceTableView | Extract<SavedFigure, { kind: 'notice' }>
 /** What a figure shows of the shared playhead: it has no moment of its own. */
 export type ReplayFigureState = {
   /** The rows or steps of the stop whose values the replay shows now; none in a gap, at another stop and while a moment loads. */
@@ -84,86 +42,31 @@ export type FigureTimeline = {
   isPending: boolean
 }
 
-/** Words a cell for the page, a long value by its start. Called by {@link figureViewOf}. @param most - The most characters the figure shows of a value ({@link SHOWN_VALUE_CHARS}). @example cellViewOf({ isGap: true }, 80) // => { text: 'Not recorded at this moment', isGap: true } */
-function cellViewOf(cell: FigureCell, most: number): FigureCellView {
-  if ('isGap' in cell) return { text: NOT_RECORDED, isGap: true }
-  const { text, scope, isChanged } = cell
-  return {
-    text: startOfText(text, most),
-    ...(isChanged ? { isChanged } : {}),
-    hint:
-      text.length > most
-        ? `${scope} · cut here; the debugger holds more at this moment`
-        : scope,
+/** Gives a drawn figure its form for the page, by its kind. Called by {@link figureViewOf}. @example drawnViewOf(figure, positions).kind // => 'carry' */
+function drawnViewOf(
+  figure: DrawnFigure,
+  positions: FigurePositions,
+): CarryView | TraceTableView {
+  switch (figure.kind) {
+    case 'trace-table':
+      return viewOfTraceTable(figure, positions)
+    case 'carry':
+      return viewOfCarry(figure, positions)
   }
 }
-/** Words the moment of a row or a step, and names its event when the timeline has it. @example momentViewOf(row, positions) // => { sequence: 4, when: '0.42 s · a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
-const momentViewOf = (
-  { moment, time, place, wholePlace }: FigureMoment,
-  positions: ReadonlyMap<number, number>,
-): FigureMomentView => ({
-  ...(positions.has(moment) ? { sequence: moment } : {}),
-  when: `${time} · ${stripTerminalControls(place)}`,
-  wholePlace: stripTerminalControls(wholePlace),
-})
-/** Gives a figure its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).kind // => 'carry' */
+/** Gives a figure, or what stands in its place, its form for the page; the words of the author lose terminal and bidirectional controls, as every text of the summary does. Called by {@link projectReplayFigures}. @example figureViewOf(figure, positions).title // => 'How long each try waits' */
 function figureViewOf(
   figure: SavedFigure,
-  positions: ReadonlyMap<number, number>,
+  positions: FigurePositions,
 ): ReplayFigureView {
-  const { id } = figure,
-    title = stripTerminalControls(figure.title)
-  if (figure.kind === 'notice')
-    return {
-      ...figure,
-      title,
-      ...(figure.point === undefined
-        ? {}
-        : { point: stripTerminalControls(figure.point) }),
-    }
-  const point = stripTerminalControls(figure.point)
-  if (figure.kind === 'trace-table')
-    return {
-      ...{ kind: figure.kind, id, title, point },
-      columns: figure.columns.map(({ label, fact }) => ({
-        label: stripTerminalControls(label),
-        fact: stripTerminalControls(fact),
-      })),
-      rows: figure.rows.map((row) => ({
-        ...momentViewOf(row, positions),
-        ...(row.label === undefined
-          ? {}
-          : { label: stripTerminalControls(row.label) }),
-        cells: row.cells.map((cell) =>
-          cellViewOf(cell, SHOWN_VALUE_CHARS['trace-table']),
-        ),
-      })),
-    }
+  if (figure.kind !== 'notice') return drawnViewOf(figure, positions)
+  const { point, title } = figure
   return {
-    ...{ kind: figure.kind, id, title, point },
-    steps: figure.steps.map((step) => ({
-      ...momentViewOf(step, positions),
-      label: stripTerminalControls(step.label),
-      ...(step.note === undefined
-        ? {}
-        : { note: stripTerminalControls(step.note) }),
-      fact: [
-        stripTerminalControls(step.fact),
-        ...('type' in step.cell && step.cell.type
-          ? [startOfText(step.cell.type, SHOWN_TYPE_CHARS)]
-          : []),
-      ].join(' · '),
-      cell: cellViewOf(step.cell, SHOWN_VALUE_CHARS.carry),
-    })),
+    ...figure,
+    ...shownWords({ title, ...(point === undefined ? {} : { point }) }),
   }
 }
 
-/** Lists the moments of a figure's rows or steps. @example momentsOf(figure) // => [2, 3, 6] */
-function momentsOf(figure: SavedFigure): number[] {
-  if (figure.kind === 'notice') return []
-  const parts = figure.kind === 'trace-table' ? figure.rows : figure.steps
-  return parts.map(({ moment }) => moment)
-}
 /** Says in words where the playhead stands in a figure. Called by {@link stateOf}. @example nowOf({ part: 'row', count: 5, current: [], reached: 2 }, timeline) // => 'Not recorded at this moment · after row 2' */
 function nowOf(
   {
@@ -172,7 +75,7 @@ function nowOf(
     current,
     reached,
   }: Pick<ReplayFigureState, 'current' | 'reached'> & {
-    part: 'row' | 'step'
+    part: string
     count: number
   },
   { isPending, selected, shownStop }: FigureTimeline,
@@ -189,7 +92,7 @@ function nowOf(
 function stateOf(
   figure: SavedFigure,
   timeline: FigureTimeline,
-  positions: ReadonlyMap<number, number>,
+  positions: FigurePositions,
 ): ReplayFigureState {
   const { selected, shownStop, isPending } = timeline
   const moments = momentsOf(figure)
@@ -219,7 +122,7 @@ function stateOf(
     reached,
     now: nowOf(
       {
-        part: figure.kind === 'trace-table' ? 'row' : 'step',
+        part: figure.kind === 'notice' ? '' : PART_NAMES[figure.kind],
         count: moments.length,
         current,
         reached,

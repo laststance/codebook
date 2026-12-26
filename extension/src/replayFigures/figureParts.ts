@@ -1,0 +1,197 @@
+import { formatEventSeconds } from '../utils/formatEventSeconds'
+
+import {
+  isOtherValue,
+  namesHeldBy,
+  recordedFactAt,
+  type FactReadings,
+  type RecordedFact,
+} from './recordedFact'
+import type { RecordedStop } from './recordedStops'
+import { excerptOf } from './recordFields'
+
+/** What stands where a stop does not hold a value. */
+export const NOT_RECORDED = 'Not recorded at this moment'
+/** A value of a figure, or a gap: a fact its stop does not hold. */
+export type FigureCell =
+  | {
+      /** The whole recorded text. Its reader's form is cut where it leaves for the page or the chat ({@link startOfText}), after every mask. */
+      text: string
+      /** Set when the recording proves that the variable ({@link createVariableCheck}) has another value than in the row above ({@link isOtherValue}). */
+      isChanged?: true
+      type?: string
+      scope: string
+    }
+  | { isGap: true }
+/** The recorded moment a row or a step stands for. */
+export type FigureMoment = {
+  /** The stop as the record cites it. */
+  stop: number
+  /** The event the shared playhead selects for it. */
+  moment: number
+  /** The time of that event, as every surface of the replay writes it: `7.76 s`. */
+  time: string
+  /** The file's name with the line, `casing.ts:31`. */
+  place: string
+  /** The stopped function with the whole path and line, `getColumnCasing · src/casing.ts:31`. */
+  wholePlace: string
+}
+
+/** How many stops a refusal names. */
+const NAMED_STOPS = 40
+
+/** A cell as it is read, with what a comparison with the cell above needs. */
+type ReadCell =
+  | (Extract<FigureCell, { text: string }> & { readings: FactReadings })
+  | Extract<FigureCell, { isGap: true }>
+/** Collects what is wrong with a record. */
+export type Report = {
+  /** Notes a problem at a place. @example report.add('rows[0].stop', 'is no stop.') */
+  add: (place: string, sentence: string) => void
+  /** Gives a sentence the first time and nothing after it, so the names a stop holds stand once in a refusal. @example report.once('Stop 2 holds a, b.') */
+  once: (sentence: string) => string
+}
+/** Every stop of the history by the sequence a record cites. */
+export type StopsBySequence = ReadonlyMap<number, RecordedStop>
+
+/** Names where a stop ran. @example momentOf(stop) // => { stop: 3, moment: 3, time: '0.42 s', place: 'casing.ts:31', wholePlace: 'getColumnCasing · src/casing.ts:31' } */
+export const momentOf = (stop: RecordedStop): FigureMoment => {
+  const place = `${stop.path}:${stop.line}`
+  return {
+    stop: stop.sequence,
+    moment: stop.moment,
+    time: `${formatEventSeconds(stop.elapsedMs)} s`,
+    place: place.slice(place.lastIndexOf('/') + 1),
+    wholePlace: stop.functionName ? `${stop.functionName} · ${place}` : place,
+  }
+}
+
+/**
+ * Finds the stop a row or a step cites. Called for every kind of figure.
+ * @returns The stop, or undefined after noting why it cannot be cited.
+ * @example stopAt(7, 'rows[0]', stops, report) // notes “rows[0].stop: 7 is no stop of this recording. Its stops are 2 (src/a.ts:3), 5 (src/a.ts:9).”
+ */
+export function stopAt(
+  sequence: number,
+  place: string,
+  stops: StopsBySequence,
+  report: Report,
+): RecordedStop | undefined {
+  const stop = stops.get(sequence)
+  if (!stop) {
+    const named = [...stops.values()]
+      .filter(({ withdrawal }) => withdrawal === undefined)
+      .slice(0, NAMED_STOPS)
+      .map((known) => `${known.sequence} (${known.path}:${known.line})`)
+    const known =
+      named.length > 0
+        ? `Its stops are ${named.join(', ')}.`
+        : 'It has none a figure may cite.'
+    report.add(
+      `${place}.stop`,
+      `${sequence} is no stop of this recording. ${report.once(known)}`.trimEnd(),
+    )
+    return undefined
+  }
+  if (stop.withdrawal === undefined) return stop
+  report.add(
+    `${place}.stop`,
+    `stop ${sequence} is attributed to no test, so no figure may cite it (${stop.withdrawal.replace(/\.$/, '')}).`,
+  )
+  return undefined
+}
+/**
+ * Refuses rows or steps in another order than the recording's: a figure shows what happened first above what happened later. Called for every kind of figure.
+ * @param stops - The cited stops, undefined where one could not be found.
+ * @example checkOrder([stop6, stop3], 'steps', report) // notes “steps[1].stop: stop 3 comes before stop 6 in the recording. …”
+ */
+export function checkOrder(
+  stops: readonly (RecordedStop | undefined)[],
+  list: string,
+  report: Report,
+): void {
+  stops.forEach((stop, index) => {
+    const before = stops[index - 1]
+    if (stop && before && stop.moment < before.moment)
+      report.add(
+        `${list}[${index}].stop`,
+        `stop ${stop.sequence} comes before stop ${before.sequence} in the recording. Write the ${list} in the order of the recording.`,
+      )
+  })
+}
+
+/** Refuses a stop that stands twice in a list where each stop has one place. Called by {@link resolveTraceTable}. @example checkOneEach([{ stop: 2 }, { stop: 2 }], 'rows', report) // notes “rows[1].stop: stop 2 has rows[0] already; a stop has one row.” */
+export function checkOneEach(
+  parts: readonly { stop: number }[],
+  list: string,
+  report: Report,
+): void {
+  parts.forEach(({ stop }, index) => {
+    const first = parts.findIndex((other) => other.stop === stop)
+    if (first < index)
+      report.add(
+        `${list}[${index}].stop`,
+        `stop ${stop} has ${list}[${first}] already; a stop has one ${list.replace(/s$/, '')}.`,
+      )
+  })
+}
+
+/** Says why a value cannot be drawn, without repeating any value. Called by {@link cellOf}. @example problemOf({ status: 'missing' }, 'card.x', stop, report) // => 'stop 18 does not hold “card.x”. Stop 18 holds userPlaced, reading.' */
+function problemOf(
+  fact: Exclude<RecordedFact, { status: 'recorded' }>,
+  path: string,
+  stop: RecordedStop,
+  report: Report,
+): string {
+  if (fact.status === 'missing' && fact.isNamed)
+    return `the value of “${excerptOf(path)}” was not recorded at stop ${stop.sequence}. Mark it as a gap.`
+  if (fact.status === 'missing')
+    return `stop ${stop.sequence} does not hold “${excerptOf(path)}”. ${report.once(namesHeldBy(stop, path))}`.trimEnd()
+  return fact.names.length > 1
+    ? `“${excerptOf(path)}” is the name of ${fact.names.length} values at stop ${stop.sequence}. Name one of them: ${fact.names.join(', ')}.`
+    : `“${excerptOf(path)}” has several values at stop ${stop.sequence} that no name tells apart. Leave it out.`
+}
+/**
+ * Reads one value of a figure, or checks its gap: a missing value that the record does not mark is refused, and so is a gap for a value that is recorded.
+ * Called for every value of every kind of figure.
+ * @param cited - The path, whether the record marks it as a gap, and the stop.
+ * @param place - Where the path stands in the record.
+ * @returns The cell with the text as it is recorded, or undefined after noting what is wrong.
+ * @example cellOf({ fact: 'frame.origin.x', isGap: true, stop }, 'rows[0]', report) // => { isGap: true }
+ */
+export function cellOf(
+  { fact, isGap, stop }: { fact: string; isGap: boolean; stop: RecordedStop },
+  place: string,
+  report: Report,
+): ReadCell | undefined {
+  const recorded = recordedFactAt(stop, fact)
+  if (isGap) {
+    if (recorded.status === 'missing') return { isGap: true }
+    report.add(
+      place,
+      `“${excerptOf(fact)}” is recorded at stop ${stop.sequence}, so it is no gap. Take the gap out.`,
+    )
+    return undefined
+  }
+  if (recorded.status !== 'recorded') {
+    report.add(place, problemOf(recorded, fact, stop, report))
+    return undefined
+  }
+  const { status: _status, ...cell } = recorded
+  return cell
+}
+/** Says whether two cells of a column hold values that prove to differ. Called by {@link resolveTraceTable}. @example isOtherCell({ isGap: true }, cell) // => false */
+export const isOtherCell = (
+  above: ReadCell | undefined,
+  cell: ReadCell,
+): boolean =>
+  above !== undefined &&
+  !('isGap' in above) &&
+  !('isGap' in cell) &&
+  isOtherValue(above.readings, cell.readings)
+/** Gives a cell as a figure shows it. Called for every kind of figure. @param isChanged - Whether the recording proves that the variable changed since the row above. @example shownCellOf({ text: '2', scope: 'Locals', readings: { variables: '2' } }, true) // => { text: '2', scope: 'Locals', isChanged: true } */
+export function shownCellOf(cell: ReadCell, isChanged: boolean): FigureCell {
+  if ('isGap' in cell) return { isGap: true }
+  const { readings: _readings, ...shown } = cell
+  return isChanged ? { ...shown, isChanged } : shown
+}
