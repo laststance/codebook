@@ -15,6 +15,7 @@ import {
   verifiedLineSchema,
   verifiedPlaceSchema,
 } from './utils/configuredBrowserRunHelpers'
+import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 import { StopNotPlacedError } from './utils/stopNotPlacedError'
 
 export { verifiedLineSchema, verifiedPlaceSchema }
@@ -246,11 +247,7 @@ export class OwnedRepositoryBreakpoint {
     const retirement = this.retirement
     if (request.command !== 'setBreakpoints') return
     const source = requestSourceSchema.safeParse(request.arguments)
-    if (
-      source.success &&
-      resolve(source.data.source.path) !== resolve(this.path)
-    )
-      return
+    if (source.success && !this.isOwnedPath(source.data.source.path)) return
     const parsed = requestSchema.safeParse(request.arguments)
     if (!parsed.success) {
       // An unparseable replacement cannot leave the preceding registration authoritative.
@@ -430,7 +427,7 @@ export class OwnedRepositoryBreakpoint {
           selectedLine: binding?.line ?? null,
           selectedColumn: binding?.column ?? null,
           selectedSourceMatches: binding?.source?.path
-            ? resolve(binding.source.path) === resolve(this.path)
+            ? this.isOwnedPath(binding.source.path)
             : null,
         })}`
         registration.refusedAt = this.refusedReplyPlace(binding, isOwnAnswer)
@@ -499,12 +496,20 @@ export class OwnedRepositoryBreakpoint {
     )
   }
 
+  /**
+   * Tells {@link onRequest} and {@link onResponse} whether a path the editor or the adapter names is the owned file.
+   * The editor keeps one source for all spellings of a file on a file system without letter case and sends the one the adapter announced last, which need not be the one the breakpoint was added under.
+   * @param path - The named path.
+   * @returns `true` for the owned path, and for the same file written in another letter case.
+   * @example this.isOwnedPath('/repo/src/App.tsx') // => true for a breakpoint in /repo/src/app.tsx where both lead to one file
+   */
+  private isOwnedPath(path: string): boolean {
+    return isSameFileInAnyCase(resolve(path), resolve(this.path))
+  }
+
   /** Tells {@link onResponse} whether the reply's entry lies in the owned source; an entry that names no source is taken as the owned one's. @example this.isInOwnedSource({ verified: true, source: { path: '/other/file.ts' } }) // => false */
   private isInOwnedSource(binding: RegistrationBinding): boolean {
-    return !(
-      binding.source?.path &&
-      resolve(binding.source.path) !== resolve(this.path)
-    )
+    return !(binding.source?.path && !this.isOwnedPath(binding.source.path))
   }
 
   /**

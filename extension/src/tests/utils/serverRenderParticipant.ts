@@ -1139,6 +1139,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
      * @example harness.server.announceScript('3794')
      */
     announceScript: announce,
+    /** Lists the files the editor's breakpoints stand in, as the run added them. @example harness.server.breakpointPaths() // ['/repo/src/server/notes.ts'] */
+    breakpointPaths: (): string[] => parts.breakpoints.map(pathOfBreakpoint),
     /**
      * Announces one of React's fabricated copies of the sealed module (`about://React/Server/<sealed address>?<n>`).
      * @example harness.server.announceReactCopy('3670', 107)

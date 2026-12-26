@@ -468,6 +468,8 @@ export async function configuredRuntimeHarness(
     additionalStopFileStops?: number[]
     /** With `additionalStopFile` in a run of the Vite stand-in: the page has not loaded that file, as one that runs on the server only. It is sealed under an address of its own, which no script carries until {@link loadStopFile} is called. */
     isStopFileUnloaded?: boolean
+    /** In a run of the Vite stand-in with `realSourceRoot`: the page loads the first stop's file under this repository-relative path, the file's own in other letters. As js-debug does, the stand-in adapter then names the page's frames by that path and binds a breakpoint set under it only (measured on macOS, js-debug 1.151). */
+    pageLoadsFirstFileAs?: string
     /** The configuration's entry path (default: none, so `/`). */
     entryPath?: string
     /** Makes the stand-in browser's first `close` fail, as a close that could not confirm Chrome's exit does; the second succeeds. */
@@ -890,6 +892,10 @@ export async function configuredRuntimeHarness(
     javascript = options.serverModuleSourceUrl
       ? `${baseJavascript}\n//# sourceURL=webpack-internal:///(${serverLayerOf(options.serverSeal)})/./${packageSourcePath}`
       : baseJavascript
+  // The path the page's debugger names the first stop's file by.
+  const pageSourcePath = options.pageLoadsFirstFileAs
+    ? join(sourceRoot, options.pageLoadsFirstFileAs)
+    : sourcePath
   const bundle: BundleSource = {
     sourcePath,
     source,
@@ -1311,7 +1317,7 @@ export async function configuredRuntimeHarness(
             {
               id: 1,
               name: 'configured',
-              source: { path: sourcePath },
+              source: { path: pageSourcePath },
               line: currentLine,
               column: currentColumn,
             },
@@ -1416,7 +1422,11 @@ export async function configuredRuntimeHarness(
         !verifiableLines.includes(owned.location.range.start.line + 1)
       )
         return undefined
-      return bound && !rejectBinding && owned
+      // js-debug keeps breakpoints by path, letter for letter.
+      const isBoundUnderPath =
+        !options.pageLoadsFirstFileAs ||
+        owned?.location.uri.fsPath === pageSourcePath
+      return bound && !rejectBinding && owned && isBoundUnderPath
         ? {
             id: browserAdapterIdOf(owned.id),
             verified: true,
@@ -2125,7 +2135,10 @@ export async function configuredRuntimeHarness(
           if (!options.viteLibrary?.lazy && !areStopModulesWithheld)
             listeners.get('Debugger.scriptParsed')?.({
               scriptId: 'actual',
-              url: announcedPageUrlOf(bundle.scriptUrl),
+              url: options.pageLoadsFirstFileAs
+                ? new URL(`/${options.pageLoadsFirstFileAs}`, bundle.scriptUrl)
+                    .href
+                : announcedPageUrlOf(bundle.scriptUrl),
               executionContextId: 1,
             })
           if (emitPreparationResume) {

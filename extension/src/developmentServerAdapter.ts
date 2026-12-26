@@ -14,6 +14,7 @@ import type {
   FrozenLibraryBuild,
   LibraryPackage,
 } from './utils/libraryBuildStop'
+import type { LoadedModuleName } from './utils/moduleLoadedInOtherCase'
 import type { DeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
 import type { DevelopmentServerLayer } from './utils/readDevelopmentBundle'
 import type {
@@ -155,6 +156,8 @@ export type DevelopmentBundleRequest = {
   viteLibrary?: ViteLibraryStopSealInput
   /** Launcher IPC verifier for `vite-dev` direct plain-JS import-rewrite sealing; absent for every other adapter. */
   verifyViteImportRewrite?: ViteImportRewriteVerifier
+  /** The name the page loaded the stop's file under when it differs from the file's own in letter case ({@link moduleLoadedInOtherCase}); absent for every other seal. */
+  viteLoadedAs?: LoadedModuleName
 }
 
 /** What the Vite library seal needs besides the stop: the detected library and the generation's module source. */

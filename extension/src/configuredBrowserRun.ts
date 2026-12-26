@@ -445,6 +445,7 @@ import {
   liveConditionNote,
   transparentConditionNote,
 } from './utils/liveConditionNote'
+import { watchedServerPathOf } from './utils/loadedServerPathsOf'
 import { maskInspections } from './utils/maskInspections'
 import { maskEnvValues } from './utils/maskKnownValues'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -455,6 +456,10 @@ import {
   matchSignInPath,
   type SignInPageLocation,
 } from './utils/matchSignInPath'
+import {
+  moduleLoadedInOtherCase,
+  type LoadedModuleName,
+} from './utils/moduleLoadedInOtherCase'
 import { moduleNotLoadedReason } from './utils/moduleNotLoadedReason'
 import { navigatedDocumentOf } from './utils/navigatedDocumentOf'
 import {
@@ -467,6 +472,7 @@ import { nextServerOnlyStopMessage } from './utils/nextServerOnlyStopMessage'
 import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
 import { operationRefusalText } from './utils/operationRefusalText'
 import { operationRefusedOf } from './utils/operationRefusedOf'
+import { otherPageCopyNote, otherServerCopyNote } from './utils/otherCopyNote'
 import { OutstandingPageRequests } from './utils/outstandingPageRequests'
 import {
   browserOriginOf,
@@ -587,6 +593,7 @@ import {
   suggestNextPackageRoots,
   suggestVitePackageRoots,
 } from './utils/scanNextPackages'
+import { sealedFileStemOf } from './utils/sealedFileStemOf'
 import { runUnderSecretWriteGate } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import {
@@ -7212,6 +7219,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @param index - Its zero-based place among the declared stops.
    * @param adapter - The run's development-server adapter, whose `readBundle` reads the served module.
    * @param ownedOrigin - The origin the owned server reported, which the module is fetched from.
+   * @param loadedAs - The name the page loaded the file under, for a seal of that module.
    * @param generation - The page generation a renewal belongs to; absent for the first seal. Only the first seal journals the position decisions of the stop (`breakpoint.column-on-blank-line`, `breakpoint.armed-after-self-declaring-line`), because a renewal reaches the same decisions again.
    * @returns The prepared stop for the freshly sealed bytes; its sealed files and journal entry are written.
    * @throws When the module cannot be sealed or the run is no longer alive.
@@ -7226,6 +7234,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
     generation?: number,
+    loadedAs?: LoadedModuleName,
   ): Promise<PreparedStop> {
     // A version 2 server stop, or a browser stop in `_document` or an API route, is refused before its own chunks are read; a version 3 server stop is sealed from the page's server build below.
     if (this.pagesRun) this.refuseServerOnlyPagesStop(stop, this.pagesRun)
@@ -7257,6 +7266,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       entryPath: this.definition.configuration.entryPath ?? '/',
       execution: stop.participant === 'server' ? 'server-action' : 'browser',
       ownedOrigin,
+      viteLoadedAs: loadedAs,
       record: (type, detail) => this.evidence.record(type, detail),
       ...(this.pagesRun
         ? {
@@ -7283,9 +7293,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
     if (isFirstSeal) this.journalSealDecisions(prepared, acquired)
     // A renewal keeps the first seal's files, so each journal entry names the bytes of its own files.
-    const fileStem = isFirstSeal
-      ? `sealed-${index}`
-      : `sealed-${index}-generation-${generation}`
+    const fileStem = sealedFileStemOf(index, generation, loadedAs)
     const archivedModule = await this.saveSealedEvidence(
       fileStem,
       prepared.bundle,
@@ -7449,17 +7457,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // An API stop is sealed at its pause from the script the API executed, never from the page's modules (Cycle 0100).
       if (this.routeHandlerStops.some((entry) => entry.index === index))
         continue
+      // `this.stops` holds the sealed (non-API) stops only, so the target is found by its declared index, never by position.
+      const target = this.stops.find((sealed) => sealed.declaredIndex === index)
       const renewed = await this.sealDeclaredStop(
         stop,
         index,
         adapter,
         ownedOrigin,
         generation,
+        target?.loadedAs,
       ).catch((error: unknown) => {
         throw viteResealFailure(error, generation)
       })
-      // `this.stops` holds the sealed (non-API) stops only, so the target is found by its declared index, never by position.
-      const target = this.stops.find((sealed) => sealed.declaredIndex === index)
       if (target) Object.assign(target, renewed)
     }
     this.freezeSealedStops()
@@ -8853,7 +8862,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await waitUntil(
         () => stop.script,
         `the loaded module of declared stop ${place} (${phase})`,
-        this.participants.browser.runtimePaused ? 0 : ACTIVE_TIMEOUT_MS,
+        // A file under another name is loaded already and only being sealed.
+        this.participants.browser.runtimePaused && !stop.loadedAs
+          ? 0
+          : ACTIVE_TIMEOUT_MS,
         this.abort.signal,
       )
     } catch (error) {
@@ -10674,7 +10686,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The same module parsed for another webpack layer is a further instance of the stop's module, placed by its own map.
     if (isModuleInAnotherLayerOfStop(stop, name, event))
       this.track(this.adoptInstance(stop, name, event))
-    if (!this.isModuleOfStop(stop, name, event)) return true
+    if (!this.isModuleOfStop(stop, name, event)) {
+      const loadedAs = this.loadedNameOf(stop, name, event.url)
+      if (loadedAs) this.track(this.sealAsLoaded(stop, loadedAs, event))
+      return true
+    }
     if (!isSealedAsAnotherScript(stop, event)) {
       this.acceptParsedModule(stop, name, event)
       return true
@@ -10686,6 +10702,64 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     this.fail(this.changedAfterSealingText(stop))
     return false
+  }
+
+  /**
+   * Gives the name a page script loaded a stop's file under when the page wrote it in another letter case ({@link moduleLoadedInOtherCase}), for {@link bindScriptToStop}.
+   * @param stop - A declared stop the script is not the sealed module of.
+   * @param name - The participant whose runtime announced the script.
+   * @param scriptUrl - The announced address.
+   * @returns The name; `undefined` for any other script, outside a Vite run, and for a stop whose breakpoint stands: it keeps its module, and {@link otherPageCopyNote} names the other one.
+   * @example this.loadedNameOf(stop, 'browser', 'http://localhost:3010/src/App.tsx')?.path // '/repo/src/App.tsx' for a stop in src/app.tsx
+   */
+  private loadedNameOf(
+    stop: PreparedStop,
+    name: Participant,
+    scriptUrl: string,
+  ): LoadedModuleName | undefined {
+    if (name !== 'browser' || stop.participant !== name || stop.breakpoint)
+      return undefined
+    return this.adapter?.name === 'vite-dev'
+      ? moduleLoadedInOtherCase(stop.bundle, scriptUrl)
+      : undefined
+  }
+
+  /**
+   * Seals a page stop's file again as the page loaded it, for {@link bindScriptToStop}: the module of the other name has its own bytes, and js-debug binds a breakpoint in it only under that name.
+   * Of two copies the one loaded last is the stop's, because the editor sends every breakpoint of the file under the name the adapter announced last.
+   * @param stop - The page stop.
+   * @param loadedAs - The name, from {@link loadedNameOf}.
+   * @param event - The announced script.
+   * @example this.track(this.sealAsLoaded(stop, loadedAs, event)) // the stop in src/app.tsx now stands in /src/App.tsx
+   */
+  private async sealAsLoaded(
+    stop: PreparedStop,
+    loadedAs: LoadedModuleName,
+    event: Protocol.Debugger.ScriptParsedEvent,
+  ): Promise<void> {
+    const { pageGeneration } = this,
+      index = stop.declaredIndex
+    stop.loadedAs = loadedAs
+    stop.script = undefined
+    try {
+      const renewed = await this.sealDeclaredStop(
+        configuredStops(this.definition.configuration)[index]!,
+        index,
+        this.adapter!,
+        loadedAs.origin,
+        pageGeneration,
+        loadedAs,
+      )
+      // Another copy of the file, or a new page, came while this one was read.
+      if (stop.loadedAs !== loadedAs || pageGeneration !== this.pageGeneration)
+        return
+      Object.assign(stop, renewed)
+      this.freezeSealedStops()
+      this.acceptParsedModule(stop, 'browser', event)
+    } catch (error) {
+      if (!(error instanceof StudyError)) throw error
+      this.fail(`${error.code}: ${error.message}`)
+    }
   }
 
   /**
@@ -10701,6 +10775,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     event: Protocol.Debugger.ScriptParsedEvent,
   ): void {
     stop.script = event
+    // The sealed copy was announced while another one was being read ({@link sealAsLoaded}): the last one counts.
+    if (stop.loadedAs?.url !== stop.bundle.scriptUrl) stop.loadedAs = undefined
     // A browser stop of the entry load is armed before its module exists, so the executed bytes are compared with the sealed ones as soon as the module is parsed.
     if (isEntryBrowserStop(stop))
       this.track(this.assertExecutedModuleSealed(stop, 'entry load'))
@@ -13057,6 +13133,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return isViteServedCopyOfSource(scriptUrl, {
         inApp: this.vitePackage?.toPackageRelative(stop.source.path),
         inRepository: stop.source.path,
+        appFolder: this.packageRoot,
+        repositoryFolder: this.options.workspace,
       })
     if (isPageStubOfSource(scriptUrl, this.nextModulePathOf(stop))) return true
     return (
@@ -14135,7 +14213,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     return formatRefusalFailure(
       'SERVER_STOP_NOT_REACHED',
-      `Declared stop ${place} (${handlerKindWords(entry)}) was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${entry.operationIndex}. ${entry.kind === 'node-api' ? this.apiProcessWords() : ''}${notReachedPossibilities(entry)} The inputs were sent and their side effects are unknown: explain what ran, offer the partial replay and do not start again unasked.`,
+      `Declared stop ${place} (${handlerKindWords(entry)}) was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${entry.operationIndex}. ${entry.kind === 'node-api' ? this.apiProcessWords() : ''}${notReachedPossibilities(entry)}${otherServerCopyNote(entry, this.participants.server.scriptUrls)} The inputs were sent and their side effects are unknown: explain what ran, offer the partial replay and do not start again unasked.`,
     )
   }
 
@@ -14597,6 +14675,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!session) throw new Error('Declared debugger was not acquired')
       const citationEndLine =
         this.definition.descriptor.anchors[entry.stop.anchorIndex]!.endLine
+      entry.sourcePath = watchedServerPathOf(
+        entry,
+        this.participants.server.scriptUrls,
+      )
       entry.breakpoint = new OwnedRepositoryBreakpoint(
         entry.sourcePath,
         entry.requestedLine,
@@ -19979,7 +20061,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       since = isAfterStop
         ? 'after the stop before it was continued'
         : `after operation ${index} was accepted`,
-      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.`,
+      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`,
       moved = this.movedPlace(stop)
     if (moved)
       return `${opening} Its breakpoint stood at ${moved.line}:${moved.column}.`

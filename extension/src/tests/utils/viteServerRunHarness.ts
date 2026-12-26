@@ -143,7 +143,7 @@ export async function sendPageRequest(
 /**
  * Sends the hit of the server stop's breakpoint in the Vite process: the script is the file's module, named by its path, with the inline map Vite writes.
  * @param harness - The run's harness.
- * @param options - `file` names the module that runs (the server stop's by default); `mappings` and `retained` change the module's map; `hit` holds further fields of the hit.
+ * @param options - `file` names the module that runs (the server stop's by default), in the letters the server loaded it by; `mappings` and `retained` change the module's map; `hit` holds further fields of the hit.
  * @returns The number of the hit.
  * @example await viteServerHit(harness)
  */

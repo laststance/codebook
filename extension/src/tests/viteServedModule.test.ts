@@ -578,8 +578,14 @@ test("a page script counts as the served copy of a file by the file's own addres
   const paths = {
     inApp: 'src/routes/[id].tsx',
     inRepository: 'apps/web/src/routes/[id].tsx',
+    appFolder: '/repo/apps/web',
+    repositoryFolder: '/repo',
   }
-  const shared = { inApp: undefined, inRepository: 'packages/db/src/notes.ts' }
+  const shared = {
+    ...paths,
+    inApp: undefined,
+    inRepository: 'packages/db/src/notes.ts',
+  }
   // Act
   const answers = [
     isViteServedCopyOfSource(

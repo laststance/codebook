@@ -28,6 +28,7 @@ import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import type { FrameDocument } from './isSameFrameDocument'
 import type { launchDevelopmentServer } from './launchDevelopmentServer'
 import type { FrozenLibraryBuild } from './libraryBuildStop'
+import type { LoadedModuleName } from './moduleLoadedInOtherCase'
 import type { PagesDataFunctionHitVerdict } from './pagesDataFunctionHitVerdictOf'
 import type { DevelopmentServerLayer } from './readDevelopmentBundle'
 import type { RouteHandlerResumeReason } from './routeHandlerHitVerdictOf'
@@ -230,6 +231,8 @@ export type PreparedStop = ReturnType<typeof configuredStops>[number] & {
   bundle: BundleSource
   verifier: ReturnType<typeof createBundleVerifier>
   script?: Protocol.Debugger.ScriptParsedEvent
+  /** The name the page loaded the file under when it differs from the file's own in letter case; the stop is sealed and watched under it. */
+  loadedAs?: LoadedModuleName
   instances: Map<string, StopInstance>
   unusableInstances: Map<string, { url: string; reason: string }>
   sealedLayer?: DevelopmentServerLayer
