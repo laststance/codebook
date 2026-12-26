@@ -30,7 +30,7 @@ const stepsRecord = (id, condition = () => undefined) =>
 const pageOf = (path, diagram, paragraph) => ({
   path,
   title: `Page ${path}`,
-  contentHtml: `<h2 id="top">Limit</h2><p>${paragraph ?? `The page ${path} reads the limit.`}</p><figure data-codebook-diagram="${diagram.id}"></figure>`,
+  contentHtml: `<h2 id="top">Page ${path}</h2><p>${paragraph ?? `The page ${path} reads the limit.`}</p><figure data-codebook-diagram="${diagram.id}"></figure>`,
   diagrams: [diagram],
 })
 
@@ -175,7 +175,7 @@ test('the answer of a preparation asks for the plan of the pages before any scri
     // Assert
     assert.equal(
       planFirst,
-      'Before you write a page or a script that fills pages, write the plan of skill step 3: for each page its question, the lines that answer it and what answers it soonest. Then write the script from that plan.',
+      'Before you write a page or a script that fills pages, write the plan of skill step 3: for each page its question, the lines that answer it, what answers it soonest, and its headings, each a fact. Then write the script from that plan.',
     )
     await assert.rejects(readFile(manifest, 'utf8'), { code: 'ENOENT' })
   })

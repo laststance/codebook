@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { renderWikiPages } from '../../skills/codebook/render-wiki.mjs'
+
+import { inSmallProject } from './utils/smallWiki.mjs'
+
+/**
+ * A page made of sections, its outline naming each of their headings.
+ * Called by the tests below.
+ * @param {string} name - The page's file name without its ending; its title is `Page <name>`.
+ * @param {[string, string][]} sections - Each section's heading and the HTML below it.
+ * @returns The page, as an agent writes it into a candidate.
+ * @example pageWith('index', [['Three tries are the limit', '<p>The fourth one throws.</p>']])
+ */
+const pageWith = (name, sections) => ({
+  path: `${name}.html`,
+  title: `Page ${name}`,
+  contentHtml: sections
+    .map(
+      ([heading, body], index) =>
+        `<h2 id="part-${index}">${heading}</h2>${body}`,
+    )
+    .join(''),
+  outline: sections.map(([heading], index) => ({
+    id: `part-${index}`,
+    label: heading,
+  })),
+})
+
+/** A paragraph that only the named page holds. */
+const paragraphOf = (name) => `<p>The entry of ${name} expires on its own.</p>`
+
+/**
+ * Renders a candidate as `--render-only` does and tells what the publisher says.
+ * Called by the tests below.
+ * @param {object[]} pages - The candidate's pages.
+ * @param {object[]} [publishedPages] - The pages of the Wiki that stands in the output folder; none stands there without them.
+ * @returns {Promise<string>} `rendered`, or the refusal.
+ */
+const outcomeOf = (pages, publishedPages) =>
+  inSmallProject(async (root, manifestOf) => {
+    const outputDirectory = join(root, '.codebook/wiki')
+    if (publishedPages) {
+      await mkdir(outputDirectory, { recursive: true })
+      await writeFile(
+        join(outputDirectory, 'codebook-wiki.json'),
+        JSON.stringify({
+          ...manifestOf(publishedPages),
+          generated: { revision: '0987654321', at: '2026-11-01' },
+        }),
+      )
+    }
+    return renderWikiPages(manifestOf(pages), {
+      projectRoot: root,
+      outputDirectory,
+    }).then(
+      () => 'rendered',
+      (error) => error.message,
+    )
+  })
+
+// Value: protects=a reader who chooses a page and a section by its heading: a script that gives every page one frame of headings is refused before the Wiki is out; fails_when=three pages with one heading are rendered, two are refused, or the refusal leaves out the heading, the number of its pages, what a heading is for or its example; why_new=Cycle 0212: a measured Wiki had the same six headings on all 30 pages, and its reader searched 3,232 words for one answer; seam=none; no_claim=whether a heading that stands once says a fact
+test('a heading that stands on three pages is refused with the number of its pages, and one that stands on two pages is not', async () => {
+  // Arrange
+  const pageOf = (name, heading) =>
+    pageWith(name, [[heading, paragraphOf(name)]])
+
+  // Act
+  const onThree = await outcomeOf([
+    pageOf('index', 'The direct answer'),
+    pageOf('cache', 'The direct answer'),
+    pageOf('queue', 'The direct answer'),
+    pageOf('clock', 'A tick lasts one second'),
+  ])
+  const onTwo = await outcomeOf([
+    pageOf('index', 'The direct answer'),
+    pageOf('cache', 'The direct answer'),
+    pageOf('queue', 'A full queue refuses the job'),
+    pageOf('clock', 'A tick lasts one second'),
+  ])
+
+  // Assert
+  assert.equal(
+    onThree,
+    '1 heading stands on 3 or more of the pages this candidate writes or changes, so it says nothing about its page: “The direct answer” (3 pages: index.html, cache.html, queue.html). A reader chooses a page and a section by its heading, without the text below it: let each heading state the fact its section holds, such as “An entry expires after its limit”, in the article and in the outline. Only a heading above a list of links may repeat.',
+  )
+  assert.equal(onTwo, 'rendered')
+})
+
+// Value: protects=the same reader against a frame that a script fills with a number or the page's title; fails_when=headings that differ only in case, in a number or in the title of their page count as different ones; why_new=Cycle 0212; seam=none; no_claim=frames filled with other words
+for (const [name, headingOf] of [
+  [
+    'their case',
+    (index) => ['How it works', 'HOW IT WORKS', 'how it Works'][index],
+  ],
+  ['a number', (index) => `Part ${index + 1}: overview`],
+  ['the title of their page', (_index, title) => `What ${title} is about`],
+])
+  test(`headings on three pages that differ only in ${name} are refused as one heading`, async () => {
+    // Arrange
+    const pages = ['index', 'cache', 'queue'].map((page, index) =>
+      pageWith(page, [[headingOf(index, `Page ${page}`), paragraphOf(page)]]),
+    )
+
+    // Act
+    const outcome = await outcomeOf(pages)
+
+    // Assert
+    assert.match(outcome, /^1 heading stands on 3 or more of the pages/)
+    assert.ok(outcome.includes(`“${headingOf(0, 'Page index')}” (3 pages`))
+  })
+
+// Value: protects=a page whose heading is its own title, and three pages about languages or versions of one thing; fails_when=headings that hold nothing beside their page's title or a number count as one heading; why_new=Cycle 0212; seam=none; no_claim=whether such a heading is a good one
+test('three pages whose heading is their own title are rendered', async () => {
+  // Arrange
+  const pages = ['index', 'cache', 'queue'].map((name) =>
+    pageWith(name, [[`Page ${name}`, paragraphOf(name)]]),
+  )
+
+  // Act
+  const outcome = await outcomeOf(pages)
+
+  // Assert
+  assert.equal(outcome, 'rendered')
+})
+
+// Value: protects=the outline on the right, the part of a page a reader chooses from; fails_when=three pages may give their outline one frame while their headings differ; why_new=Cycle 0212; seam=none; no_claim=an outline entry that differs from its heading in another way
+test('an outline entry that stands on three pages is refused also when the headings of the articles differ', async () => {
+  // Arrange
+  const pages = ['index', 'cache', 'queue'].map((name) => ({
+    ...pageWith(name, [[`The entry of ${name} expires`, paragraphOf(name)]]),
+    outline: [{ id: 'part-0', label: 'Overview' }],
+  }))
+
+  // Act
+  const outcome = await outcomeOf(pages)
+
+  // Assert
+  assert.ok(outcome.includes('“Overview” (3 pages'))
+})
+
+// Value: protects=a page's list of related chapters, whose heading names what it is and not a fact; fails_when=the heading above such a list is refused in an English or a Japanese Wiki, or one above a sentence that leads nowhere is let through because of its words; why_new=Cycle 0212: a measured Wiki closed all 30 pages with “Related chapters”, a good use, and another one closed 8 with a sentence that names no page; seam=none; no_claim=whether a list leads to useful pages
+test('a heading above a list of links may stand on every page, and the same heading above a general sentence may not', async () => {
+  // Arrange
+  const names = ['index', 'cache', 'queue', 'clock']
+  const pagesEndingWith = (heading, body) =>
+    names.map((name) =>
+      pageWith(name, [
+        [`The entry of ${name} expires`, paragraphOf(name)],
+        [heading, body],
+      ]),
+    )
+
+  // Act
+  const list = await outcomeOf(
+    pagesEndingWith(
+      'Related chapters',
+      '<ul><li><a href="cache.html">How the cache forgets</a></li><li><a href="queue.html">A full queue</a></li></ul>',
+    ),
+  )
+  const japaneseList = await outcomeOf(
+    pagesEndingWith(
+      '関連ページ',
+      '<p>次は <a href="cache.html">キャッシュが忘れる条件</a> へ。</p>',
+    ),
+  )
+  const sentence = await outcomeOf(
+    pagesEndingWith(
+      'Related chapters',
+      '<p>Use the chapter list to go on with the parts of the system that interest you.</p>',
+    ),
+  )
+
+  // Assert
+  assert.equal(list, 'rendered')
+  assert.equal(japaneseList, 'rendered')
+  assert.ok(sentence.includes('“Related chapters” (4 pages'))
+})
+
+// Value: protects=a learner whose Wiki an earlier version published with one frame of headings: its update is about the changed source and goes through; fails_when=pages that keep their text, also with new source hashes in their links or under a new file name, are refused for their headings, or pages this update writes anew are not; why_new=Cycle 0212; seam=the published Wiki is a manifest written into the output folder, because this publisher publishes no such Wiki any more; no_claim=the time a chat needs for new headings on the pages it changes
+test('an update of a Wiki with one frame of headings is refused only once it writes three such pages itself', async () => {
+  // Arrange
+  const names = ['index', 'cache', 'queue', 'clock', 'store']
+  const framed = (name, text, hash = 'a') =>
+    pageWith(name, [
+      [
+        'The direct answer',
+        `<p>${text} <a href="vscode://laststance.codebook/source?root=/repo&path=cache.ts&line=1&sha256=${hash.repeat(64)}">the limit</a></p>`,
+      ],
+    ])
+  const published = names.map((name) => framed(name, `Old words of ${name}.`))
+  const updateOf = (changed) =>
+    names.map((name) =>
+      changed.includes(name)
+        ? framed(name, `New words of ${name}.`)
+        : framed(name, `Old words of ${name}.`, 'b'),
+    )
+
+  // Act
+  const onlyLinks = await outcomeOf(updateOf([]), published)
+  const twoPages = await outcomeOf(updateOf(['cache', 'queue']), published)
+  const renamed = await outcomeOf(
+    updateOf([]).map((page) =>
+      page.path === 'index.html'
+        ? page
+        : { ...page, path: `parts/${page.path}` },
+    ),
+    published,
+  )
+  const threePages = await outcomeOf(
+    updateOf(['cache', 'queue', 'clock']),
+    published,
+  )
+
+  // Assert
+  assert.deepEqual(
+    { onlyLinks, twoPages, renamed },
+    { onlyLinks: 'rendered', twoPages: 'rendered', renamed: 'rendered' },
+  )
+  assert.ok(
+    threePages.includes(
+      '“The direct answer” (3 pages: cache.html, queue.html, clock.html)',
+    ),
+  )
+})

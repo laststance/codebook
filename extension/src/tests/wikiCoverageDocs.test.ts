@@ -717,12 +717,12 @@ test('the bundled skill asks for a plan with each page’s question and soonest 
   )
   assert.ok(
     skill.includes(
-      '**Where two mechanisms meet** (one wraps, calls, replaces or goes around the other): one section, on one page, says what passes through both and what goes around one of them. Its heading names both, and the other pages link to it (`page.html#section-id`) instead of telling it again.',
+      '**Where two mechanisms meet** (one wraps, calls, replaces or goes around the other): one section, on one page, says what passes through both and what goes around one of them, the calls each of them makes on its own included. Its heading names both, and the other pages link to it (`page.html#section-id`) instead of telling it again.',
     ),
   )
   assert.ok(
     skill.includes(
-      'Then write the pages, or the script that fills them, from this file: one function for each kind of figure the plan names, never one function that draws the same figure for every page.',
+      "Then write the pages, or the script that fills them, from this file: headings, text and figures are the plan's data for each page, and no section, heading or figure comes from the script for all of them.",
     ),
   )
 })
@@ -773,6 +773,60 @@ test('the README says that a diagram wider than the article is laid out anew, th
   assert.ok(
     readme.includes(
       'The refusal that shows the chapter tree also names, for a second look, the pages whose flow diagram has no branch, once three or more pages draw one, and words that more than half of all paragraphs and captions start with; the editor AI may publish them as they are.',
+    ),
+  )
+})
+
+// Value: protects=a page's headings are written in the plan, as facts, before a script can bring one frame for all pages, and the chat knows the refusal of a frame; fails_when=the skill loses the headings of the plan with their reason, or the sentence about the refusal; why_new=Cycle 0212: a chat planned each page and then gave all 30 the same six headings, and its reader opened every section of a page to find one answer; seam=none; no_claim=that a chat model follows it
+test('the bundled skill asks for each page’s headings in the plan, as facts, and names the refusal of a heading that three pages share', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      '**Headings:** one for each section, stating the fact it holds (`A full queue refuses the job`), never the name of a point of this plan. They stand here, before the script, because a script that brings its own headings gives every page the same ones, and a reader, who chooses by headings alone, then opens every section.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      "The renderer refuses a heading or an outline entry that stands on three or more of the pages you write, except above a list of links, and a Wiki whose pages cite none of the repository's automation files.",
+    ),
+  )
+})
+
+// Value: protects=a newcomer learns what runs on a pull request, a push or a release; fails_when=the skill no longer names the automation as a part of the source index and the plan, or no longer says that a list by code extension leaves it out; why_new=Cycle 0212: a chat indexed files by their code extension and left the workflows out, two others indexed them and cited none; seam=none; no_claim=what a page says of them
+test('the bundled skill counts the automation of a repository’s host among the sources to read and the chapters to plan', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      'and the automation that checks, builds and publishes the repository on its host, also in a hidden folder (`.github/workflows/`, `.gitlab-ci.yml`, `Jenkinsfile`): a list of files made by code extension leaves it out.',
+    ),
+  )
+  assert.ok(
+    skill.includes(
+      'the automation (what starts each run, what it does, when it is skipped)',
+    ),
+  )
+})
+
+// Value: protects=the learner's README names the two refusals and what an update is not asked for; fails_when=the README loses a sentence while the publisher still refuses; why_new=Cycle 0212; seam=none; no_claim=the refusals themselves (renderWikiHeadings.test.mjs, renderWikiAutomation.test.mjs)
+test('the README says that a Wiki is refused for a heading three pages share and for automation no page cites, and what an update is not refused for', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      "A repository of any size gets no Wiki with one heading on three or more pages, compared without case, numbers and the page's title, in the articles or their outlines; only a heading above a list of links may repeat. An update is refused for headings only on pages whose text it changes, and not for automation that the published Wiki never cited.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'It also refuses such a Wiki when none of its pages cites the automation that a host runs for your repository',
     ),
   )
 })

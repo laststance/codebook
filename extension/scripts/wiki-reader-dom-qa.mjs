@@ -357,10 +357,10 @@ function sampleManifest(projectRoot, sources) {
         section: 'Guide',
         contentHtml:
           path === PACKAGE_MANIFEST_PAGES.asPublished
-            ? `<h2 id="scripts">Its scripts</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
-            : '<h2 id="scripts">Its scripts</h2><p>Explained from source.</p>',
+            ? `<h2 id="scripts">The package manifest</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
+            : '<h2 id="scripts">The package manifest</h2><p>Explained from source.</p>',
         sources: [PACKAGE_MANIFEST, { path: 'src/a.ts', line: 1 }],
-        outline: [{ id: 'scripts', label: 'Its scripts' }],
+        outline: [{ id: 'scripts', label: 'The package manifest' }],
       })),
       ...chapterTitles.map((title, index) => ({
         path: `pages/chapter-${index + 1}.html`,
