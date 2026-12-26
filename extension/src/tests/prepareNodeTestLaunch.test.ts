@@ -180,7 +180,8 @@ test('a cited Vitest 5 test runs only its file with a literal anchored title pat
     )
     assert.equal(
       (await stat(launch.report.directory)).mode & 0o777,
-      0o700,
+      // Windows keeps no permission bits: the folder lies in the user's own temporary folder there.
+      process.platform === 'win32' ? 0o666 : 0o700,
       'the report folder is private to this user',
     )
   } finally {

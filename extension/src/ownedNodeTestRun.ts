@@ -3877,7 +3877,7 @@ export class OwnedNodeTestRun {
           : repositoryPath &&
               !repositoryPath.startsWith('..') &&
               !isAbsolute(repositoryPath)
-            ? repositoryPath
+            ? repositoryPosixPath(this.launch!.workspace, pausedPath)
             : basename(pausedPath),
       line: pausedFrame?.line ?? null,
       column: pausedFrame?.column ?? null,

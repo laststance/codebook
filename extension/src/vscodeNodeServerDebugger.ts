@@ -67,6 +67,7 @@ import { maskInspections } from './utils/maskInspections'
 import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
+import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import { requestContextAnswerOf } from './utils/requestContextAnswerOf'
 import { requestContextVerdict } from './utils/requestContextVerdict'
 import { SharedAttempt } from './utils/sharedAttempt'
@@ -2226,7 +2227,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     const backedByRepositoryFile =
       inWorkspace && (!existsSync(this.input.workspace) || existsSync(filePath))
-    if (backedByRepositoryFile) return { path: inside, line: frame.line }
+    if (backedByRepositoryFile)
+      return {
+        path: repositoryPosixPath(this.input.workspace, filePath),
+        line: frame.line,
+      }
     const rawName = basename(filePath)
     return {
       path: this.input.maskKnownText?.(rawName) ?? rawName,
