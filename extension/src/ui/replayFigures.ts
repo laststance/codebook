@@ -486,36 +486,45 @@ export function installReplayFigures(
       },
     }
   }
+  /** Draws what a thing holds after an operation: one chip for each member, or its value as one. Called by {@link drawChain}. */
+  const drawMembers = ({
+    members,
+    more,
+    cell,
+  }: Extract<
+    ReplayFigureView,
+    { kind: 'operation-state-chain' }
+  >['states'][number]): HTMLElement[] => {
+    if (!members) return [drawValue(draw('span'), cell)]
+    const chips = members.map(({ name, text, isNew }) =>
+      draw(
+        'span',
+        isNew ? 'figure-new' : '',
+        `${name === undefined ? '' : `${name}: `}${text}`,
+        ...(isNew ? [draw('span', 'visually-hidden', ' (new)')] : []),
+      ),
+    )
+    if (more !== undefined)
+      chips.push(draw('span', 'figure-gap', `and ${more} more`))
+    return chips.length > 0 ? chips : [draw('span', 'figure-gap', 'empty')]
+  }
   /** Draws one thing after each operation: the operation beside its arrow, what the thing holds then as one chip for each member. */
   const drawChain = (
     figure: Extract<ReplayFigureView, { kind: 'operation-state-chain' }>,
   ): DrawnBody => {
     const parts = figure.states.map((state) => {
-      const { operation, members, more, note, cell, isNotCompared } = state
+      const { operation, note, isNotCompared } = state
       const press = drawPress({ ...state, label: operation })
       if (operation !== undefined) {
         const arrow = draw('span', '', '↓ ')
         arrow.setAttribute('aria-hidden', 'true')
         press.prepend(arrow)
       }
-      const chips = (members ?? []).map(({ name, text, isNew }) =>
-        draw(
-          'span',
-          isNew ? 'figure-new' : '',
-          `${name === undefined ? '' : `${name}: `}${text}`,
-          ...(isNew ? [draw('span', 'visually-hidden', ' (new)')] : []),
-        ),
-      )
-      if (more !== undefined)
-        chips.push(draw('span', 'figure-gap', `and ${more} more`))
-      if (members && chips.length === 0)
-        chips.push(draw('span', 'figure-gap', 'empty'))
-      if (!members) chips.push(drawValue(draw('span'), cell))
       const element = draw(
         'li',
         '',
         press,
-        draw('div', 'figure-chips', ...chips),
+        draw('div', 'figure-chips', ...drawMembers(state)),
         ...(isNotCompared
           ? [draw('small', '', 'Not compared with the state before.')]
           : []),

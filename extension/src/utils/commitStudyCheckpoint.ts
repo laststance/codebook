@@ -445,11 +445,14 @@ function isAlreadyCommittedRevision(
   return isDeepStrictEqual(normalizedArchive, priorArchive)
 }
 
-/** Names the explanations whose learning summaries the given studies hold: the archive and the recording's context can hold different ones when a context could not be saved. Called by {@link executeAtomicCheckpointCommit}. @example summaryIdsOf(priorArchive, undefined) // => ['3f0c…'] */
+/** Names the explanations whose learning summaries the given studies hold: the archive and the recording's context can hold different ones when a context could not be saved. Called by {@link executeAtomicCheckpointCommit}. @param contexts - The context that counts first: the one just saved, then the one that stood there. @example summaryIdsOf(priorArchive, undefined) // => ['3f0c…'] */
 const summaryIdsOf = (
-  ...studies: (Pick<RetainedStudy, 'learningSummary'> | undefined)[]
+  archive: Pick<RetainedStudy, 'learningSummary'> | undefined,
+  ...contexts: ({ context: RecordingContext } | undefined)[]
 ): string[] =>
-  studies.flatMap((study) => study?.learningSummary?.explanationId ?? [])
+  [archive, contexts.find((saved) => saved)?.context.study].flatMap(
+    (study) => study?.learningSummary?.explanationId ?? [],
+  )
 
 /**
  * Writes the figures of the checkpoint's learning summary before its archive is published ({@link addSummaryFigures}).
@@ -557,7 +560,7 @@ async function executeAtomicCheckpointCommit(options: {
           await addFiguresOfSummary(
             library,
             raw,
-            summaryIdsOf(priorArchive, previousContext?.context.study),
+            summaryIdsOf(priorArchive, previousContext),
             secretSnapshot.secrets,
           )
           const recordingDir = record.recording?.directory
@@ -591,7 +594,8 @@ async function executeAtomicCheckpointCommit(options: {
             raw.id,
             summaryIdsOf(
               committedArchive,
-              (contextOutcome.savedContext ?? previousContext)?.context.study,
+              contextOutcome.savedContext,
+              previousContext,
             ),
           )
           await removeWriterRecordsOfSealedRecordings(

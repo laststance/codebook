@@ -108,6 +108,17 @@ function figureViewOf(
 
 /** Writes several numbers in a sentence: `1, 2 and 3`. */
 const NUMBERS = new Intl.ListFormat('en-GB')
+/** Names the parts of a figure the playhead stands at: by their number, or by their name in a figure whose parts have no one order. Called by {@link nowOf}. @example partsAt(figure, [1], 5) // => 'At row 2 of 5' */
+function partsAt(
+  figure: DrawnFigure,
+  current: readonly number[],
+  count: number,
+): string {
+  if (figure.kind === 'scenario-switch')
+    return `At ${current.map((index) => partNameOf(figure, index)).join(' and ')}`
+  const part = `${PART_NAMES[figure.kind]}${current.length > 1 ? 's' : ''}`
+  return `At ${part} ${NUMBERS.format(current.map((index) => String(index + 1)))} of ${count}`
+}
 /** Says in words where the playhead stands in a figure. Called by {@link stateOf}. @example nowOf(figure, { count: 5, current: [], reached: 2 }, timeline) // => 'Not recorded at this moment · after row 2' */
 function nowOf(
   figure: DrawnFigure,
@@ -120,13 +131,11 @@ function nowOf(
 ): string {
   if (selected === undefined) return ''
   if (isPending) return 'Loading…'
-  const part = PART_NAMES[figure.kind]
-  if (current.length > 0 && figure.kind === 'scenario-switch')
-    return `At ${current.map((index) => partNameOf(figure, index)).join(' and ')}`
-  if (current.length > 0)
-    return `At ${part}${current.length > 1 ? 's' : ''} ${NUMBERS.format(current.map((index) => String(index + 1)))} of ${count}`
+  if (current.length > 0) return partsAt(figure, current, count)
   const what =
-    shownStop === undefined ? NOT_RECORDED : `This stop has no ${part} here`
+    shownStop === undefined
+      ? NOT_RECORDED
+      : `This stop has no ${PART_NAMES[figure.kind]} here`
   return `${what} · ${reached === 0 ? `before ${partNameOf(figure, 0)}` : `after ${partNameOf(figure, reached - 1)}`}`
 }
 /** Reads where the shared playhead stands in a figure. Called by {@link projectReplayFigures} at every Study message. @example stateOf(figure, timeline, positions).current // => [1] */
