@@ -19,7 +19,7 @@ Cycle 0198 ([Issue #500](https://github.com/laststance/codebook/issues/500)), a 
 - **Setting up the skill** checks every file the Wiki publisher loads, so an incomplete installation is named at once instead of failing at each Wiki update.
 - **A Wiki too large for a reader to open is refused** before anything is written.
 - **Bundled skill `1.1.13`** has two more reference files, one for the figures of a Wiki and one for those of a replay.
-- **Maintainers use Fallow 4.0.1.** A pull request above 300 files gets four reviews by area before its first gate.
+- **Maintainers use Fallow 4.0.1**, and new code stays below a CRAP score of 25 instead of 30. A pull request above 300 files gets four reviews by area before its first gate.
 
 ### Fixed
 

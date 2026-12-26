@@ -130,7 +130,7 @@ function shown(names) {
   return `${names.slice(0, SHOWN_NAME_LIMIT).join(', ')}${more}`
 }
 
-/** Reads one dotted field of a record. @example fieldOf({ limits: { maxCrap: 30 } }, 'limits.maxCrap') // => 30 */
+/** Reads one dotted field of a record. @example fieldOf({ limits: { maxCrap: 25 } }, 'limits.maxCrap') // => 25 */
 function fieldOf(record, field) {
   return field.split('.').reduce((value, key) => value?.[key], record)
 }
@@ -525,7 +525,7 @@ function assertScoredWithCoverage(summary, files) {
  * @param summary - The `summary` of Fallow's JSON report.
  * @param limits - The reference's `limits`.
  * @example
- * assertLimits({ max_cyclomatic_threshold: 20, max_cognitive_threshold: 15, max_crap_threshold: 30 }, { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 }) // => undefined
+ * assertLimits({ max_cyclomatic_threshold: 20, max_cognitive_threshold: 15, max_crap_threshold: 25 }, { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 25 }) // => undefined
  */
 function assertLimits(summary, limits) {
   const used = [

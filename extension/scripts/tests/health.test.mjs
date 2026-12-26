@@ -32,7 +32,7 @@ const EMPTY_BASELINE = `{
       "thresholds": {
         "max_cyclomatic": 20,
         "max_cognitive": 15,
-        "max_crap": 30.0,
+        "max_crap": 25.0,
         "max_file_lines": 0,
         "max_unit_size": 60,
         "cyclomatic_policy": "standard",
@@ -216,7 +216,7 @@ async function writeReference(repository, changes) {
         await textOf('extension/fallow-health-measured-baseline.json'),
       ),
     },
-    limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 },
+    limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 25 },
     producers: { ...recorded.producers, node: process.versions.node },
     settings: {
       '.node-version': sha256(await textOf('.node-version')),
@@ -285,8 +285,8 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
-// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 06ab7d70a (Fallow 4.0.1 and Node 24.24.0; findings of src/studyWorkspace.ts and src/repositorySource.ts fixed by Cycle 0198 dropped) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
-test('the measured gate keeps the budget retaken on revision 06ab7d70a at the 20/15/30 limits', async () => {
+// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision ef4843b62 (Fallow 4.0.1 and Node 24.24.0; findings of src/studyWorkspace.ts and src/repositorySource.ts fixed by Cycle 0198 dropped) at cyclomatic 20, cognitive 15 and CRAP 25; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
+test('the measured gate keeps the budget retaken on revision ef4843b62 at the 20/15/25 limits', async () => {
   // Arrange
   const reference = JSON.parse(
     await readFile(join(extension, 'fallow-health-reference.json'), 'utf8'),
@@ -307,17 +307,17 @@ test('the measured gate keeps the budget retaken on revision 06ab7d70a at the 20
   // Assert: a baseline taken again from later source, or looser limits, fail here.
   assert.deepEqual(pinned, {
     mode: 'measured-istanbul',
-    sourceRevision: '06ab7d70a8feba659fb53d7a948e9267248339b5',
+    sourceRevision: 'ef4843b6246197868684523116361a64f3bfc95e',
     baseline: {
       file: 'fallow-health-measured-baseline.json',
       sha256:
-        'f7c5fbdecd40d7da011fb3d72c568e1ac8e50b38968e00781023fa2bf48a9c14',
+        '3cbbbbff9975dd25e68dbc468cdb8679d7d6439e6db3ce612a35891c19de45c6',
     },
-    limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 },
+    limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 25 },
   })
   assert.equal(
     sha256(baseline.replaceAll('\r\n', '\n')),
-    'f7c5fbdecd40d7da011fb3d72c568e1ac8e50b38968e00781023fa2bf48a9c14',
+    '3cbbbbff9975dd25e68dbc468cdb8679d7d6439e6db3ce612a35891c19de45c6',
   )
 })
 
@@ -710,7 +710,7 @@ test('a baseline saved with other limits refuses health and names the reason', a
   // Arrange
   const fixture = await createFixture(context, {
     'extension/fallow-health-measured-baseline.json': EMPTY_BASELINE.replace(
-      '"max_crap": 30.0',
+      '"max_crap": 25.0',
       '"max_crap": 40.0',
     ),
   })

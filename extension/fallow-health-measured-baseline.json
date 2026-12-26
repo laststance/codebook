@@ -8,7 +8,7 @@
       "thresholds": {
         "max_cyclomatic": 20,
         "max_cognitive": 15,
-        "max_crap": 30.0,
+        "max_crap": 25.0,
         "max_file_lines": 0,
         "max_unit_size": 60,
         "cyclomatic_policy": "standard",
@@ -22,6 +22,21 @@
       }
     },
     "identity_finding_counts": {
+      "skills/codebook/explainer-patterns.mjs\u0000operateTour": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "skills/codebook/explainer-patterns.mjs\u0000reachAfter": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "skills/codebook/publish-wiki.mjs\u0000assertBaseline": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "skills/codebook/publish-wiki.mjs\u0000elsewhereRefusalOf": {
         "crap_moderate": {
           "count": 1
@@ -45,6 +60,11 @@
           "count": 1
         }
       },
+      "skills/codebook/publish-wiki.mjs\u0000recoveryState": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "skills/codebook/publish-wiki.mjs\u0000restoreStoppedCandidate": {
         "crap_moderate": {
           "count": 1
@@ -55,6 +75,11 @@
           "count": 1
         },
         "crap_high": {
+          "count": 1
+        }
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000references": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -79,11 +104,26 @@
           "count": 1
         }
       },
+      "skills/codebook/render-wiki.mjs\u0000inlineModNameAtBrace": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "skills/codebook/render-wiki.mjs\u0000staticBraceStringValue": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "skills/codebook/render-wiki.mjs\u0000validatePages": {
         "complexity_critical": {
           "count": 1
         },
         "crap_critical": {
+          "count": 1
+        }
+      },
+      "skills/codebook/render-wiki.mjs\u0000walkTargetModules": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -94,6 +134,9 @@
       },
       "src/configuredBrowserRun.ts\u0000inspect": {
         "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -108,6 +151,9 @@
       "src/configuredBrowserRun.ts\u0000prepareOwned": {
         "complexity_moderate": {
           "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
         }
       },
       "src/cursorSkillDeployment.ts\u0000readPending": {
@@ -120,6 +166,21 @@
       },
       "src/deepWikiReader.ts\u0000readDeepWikiManifest": {
         "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/devServerDeclarationSchema.ts\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/extension.ts\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/extension.ts\u0000attempt": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -156,8 +217,26 @@
           "count": 1
         }
       },
+      "src/nodeProcessRun.ts\u0000armed": {
+        "crap_moderate": {
+          "count": 2
+        }
+      },
       "src/nodeTestHistoryStore.ts\u0000read": {
         "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ownedNodeScriptRun.ts\u0000constructor": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ownedNodeTestRun.ts\u0000<arrow>": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -266,6 +345,9 @@
       "src/runtimeSupport/cursorCdpBridge.ts\u0000relay": {
         "complexity_moderate": {
           "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
         }
       },
       "src/runtimeSupport/cursorCdpBridge.ts\u0000upstream.on(\"message\")": {
@@ -291,6 +373,11 @@
       },
       "src/runtimeSupport/hostBrowser.ts\u0000reveal": {
         "crap_high": {
+          "count": 1
+        }
+      },
+      "src/runtimeSupport/secretFrameGate.ts\u0000readPage": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -329,6 +416,9 @@
       "src/service.ts\u0000continue": {
         "complexity_moderate": {
           "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
         }
       },
       "src/service.ts\u0000explain": {
@@ -336,6 +426,11 @@
           "count": 1
         },
         "crap_high": {
+          "count": 1
+        }
+      },
+      "src/service.ts\u0000observations": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -363,7 +458,7 @@
           "count": 4
         },
         "crap_moderate": {
-          "count": 3
+          "count": 4
         }
       },
       "src/studyWorkspace.ts\u0000action": {
@@ -381,6 +476,9 @@
       },
       "src/studyWorkspace.ts\u0000checkpoint": {
         "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -418,6 +516,9 @@
           "count": 1
         },
         "crap_high": {
+          "count": 1
+        },
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -505,7 +606,7 @@
           "count": 1
         },
         "crap_moderate": {
-          "count": 1
+          "count": 2
         }
       },
       "src/studyWorkspace/presentationGuards.ts\u0000admitPresentation": {
@@ -522,6 +623,11 @@
         },
         "crap_high": {
           "count": 1
+        }
+      },
+      "src/studyWorkspace/presentationState.ts\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 2
         }
       },
       "src/studyWorkspace/presentationState.ts\u0000presentationState": {
@@ -550,6 +656,9 @@
       "src/studyWorkspace/replayOpening.ts\u0000presentPlayback": {
         "complexity_high": {
           "count": 1
+        },
+        "crap_high": {
+          "count": 1
         }
       },
       "src/ui/repositoryHtml.ts\u0000<arrow>": {
@@ -575,9 +684,29 @@
           "count": 1
         }
       },
+      "src/ui/studyHtml.ts\u0000addEventListener(\"change\")": {
+        "crap_moderate": {
+          "count": 4
+        }
+      },
       "src/ui/studyHtml.ts\u0000addEventListener(\"keydown\")": {
         "crap_high": {
           "count": 2
+        }
+      },
+      "src/ui/studyHtml.ts\u0000answerRemovalRequest": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000capturePose": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000createOperationMark": {
+        "crap_moderate": {
+          "count": 1
         }
       },
       "src/ui/studyHtml.ts\u0000document.addEventListener(\"click\")": {
@@ -593,12 +722,32 @@
           "count": 1
         }
       },
+      "src/ui/studyHtml.ts\u0000foldPaneControlsForTab": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "src/ui/studyHtml.ts\u0000matchesPose": {
         "crap_moderate": {
           "count": 1
         }
       },
+      "src/ui/studyHtml.ts\u0000operationStep": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "src/ui/studyHtml.ts\u0000recordedStep": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000renderTestReplayLearning": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000renderTestReplayMoves": {
         "crap_moderate": {
           "count": 1
         }
@@ -613,8 +762,23 @@
           "count": 1
         }
       },
+      "src/ui/studyHtml.ts\u0000showStudyNote": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "src/ui/studyHtml.ts\u0000studyClient": {
         "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000testReplayMoveLimits": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/ui/studyHtml.ts\u0000toNodeProfile": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -628,6 +792,11 @@
       },
       "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
         "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/assertObservationFormatFields.ts\u0000hasNewField": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -721,8 +890,18 @@
           "count": 1
         }
       },
+      "src/utils/launchDevelopmentServer.ts\u0000stderr.on(\"data\")": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "src/utils/listWikiCandidates.ts\u0000listWikiCandidates": {
         "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/minifiedPathOf.ts\u0000<arrow>": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -765,11 +944,24 @@
           "count": 1
         },
         "crap_moderate": {
-          "count": 1
+          "count": 2
         }
       },
       "src/utils/refreshCursorMcpCatalog.ts\u0000parseReceipt": {
         "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/secretShapes.ts\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/utils/sourceImportBindings.ts\u0000<arrow>": {
+        "crap_moderate": {
           "count": 1
         }
       },
@@ -796,9 +988,29 @@
         "crap_critical": {
           "count": 1
         }
+      },
+      "src/vscodeRustLldbDebugger.ts\u0000<arrow>": {
+        "crap_moderate": {
+          "count": 1
+        }
       }
     },
     "anchors": {
+      "skills/codebook/explainer-patterns.mjs\u0000operateTour": {
+        "cyclomatic": 9,
+        "cognitive": 5,
+        "lines": 31
+      },
+      "skills/codebook/explainer-patterns.mjs\u0000reachAfter": {
+        "cyclomatic": 9,
+        "cognitive": 6,
+        "lines": 7
+      },
+      "skills/codebook/publish-wiki.mjs\u0000assertBaseline": {
+        "cyclomatic": 9,
+        "cognitive": 4,
+        "lines": 8
+      },
       "skills/codebook/publish-wiki.mjs\u0000elsewhereRefusalOf": {
         "cyclomatic": 11,
         "cognitive": 9,
@@ -819,6 +1031,11 @@
         "cognitive": 13,
         "lines": 16
       },
+      "skills/codebook/publish-wiki.mjs\u0000recoveryState": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 12
+      },
       "skills/codebook/publish-wiki.mjs\u0000restoreStoppedCandidate": {
         "cyclomatic": 10,
         "cognitive": 9,
@@ -828,6 +1045,11 @@
         "cyclomatic": 15,
         "cognitive": 18,
         "lines": 27
+      },
+      "skills/codebook/render-wiki-diagrams.mjs\u0000references": {
+        "cyclomatic": 9,
+        "cognitive": 6,
+        "lines": 8
       },
       "skills/codebook/render-wiki-diagrams.mjs\u0000renderWikiDiagrams": {
         "cyclomatic": 16,
@@ -844,10 +1066,25 @@
         "cognitive": 24,
         "lines": 22
       },
+      "skills/codebook/render-wiki.mjs\u0000inlineModNameAtBrace": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 11
+      },
+      "skills/codebook/render-wiki.mjs\u0000staticBraceStringValue": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 8
+      },
       "skills/codebook/render-wiki.mjs\u0000validatePages": {
         "cyclomatic": 40,
         "cognitive": 39,
         "lines": 46
+      },
+      "skills/codebook/render-wiki.mjs\u0000walkTargetModules": {
+        "cyclomatic": 9,
+        "cognitive": 13,
+        "lines": 20
       },
       "src/agentConsole.ts\u0000main": {
         "cyclomatic": 8,
@@ -857,9 +1094,9 @@
       "src/configuredBrowserRun.ts\u0000inspect": {
         "cyclomatic": 28,
         "cognitive": 24,
-        "lines": 312,
+        "lines": 314,
         "crap": 28.0,
-        "coverage": 98.37133550488599
+        "coverage": 98.38187702265373
       },
       "src/configuredBrowserRun.ts\u0000onEvent": {
         "cyclomatic": 82,
@@ -888,6 +1125,21 @@
         "lines": 101,
         "crap": 24.0,
         "coverage": 100.0
+      },
+      "src/devServerDeclarationSchema.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 9,
+        "lines": 27
+      },
+      "src/extension.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 6,
+        "lines": 46
+      },
+      "src/extension.ts\u0000attempt": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 30
       },
       "src/extension.ts\u0000handleUri": {
         "cyclomatic": 17,
@@ -923,12 +1175,27 @@
         "cognitive": 27,
         "lines": 193
       },
+      "src/nodeProcessRun.ts\u0000armed": {
+        "cyclomatic": 9,
+        "cognitive": 5,
+        "lines": 26
+      },
       "src/nodeTestHistoryStore.ts\u0000read": {
         "cyclomatic": 26,
         "cognitive": 22,
         "lines": 77,
         "crap": 26.0,
         "coverage": 98.68421052631578
+      },
+      "src/ownedNodeScriptRun.ts\u0000constructor": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 94
+      },
+      "src/ownedNodeTestRun.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 14,
+        "lines": 36
       },
       "src/ownedNodeTestRun.ts\u0000target": {
         "cyclomatic": 11,
@@ -1016,9 +1283,9 @@
       "src/resources.ts\u0000readResource": {
         "cyclomatic": 141,
         "cognitive": 149,
-        "lines": 690,
+        "lines": 688,
         "crap": 141.7,
-        "coverage": 96.78362573099415
+        "coverage": 96.7741935483871
       },
       "src/runtimeSupport/browserViewport.ts\u0000<arrow>": {
         "cyclomatic": 49,
@@ -1058,6 +1325,11 @@
         "crap": 90.0,
         "coverage": 0.0
       },
+      "src/runtimeSupport/secretFrameGate.ts\u0000readPage": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 27
+      },
       "src/runtimeSupport/utils/installWebviewFocus.ts\u0000window.addEventListener(\"message\")": {
         "cyclomatic": 29,
         "cognitive": 17,
@@ -1091,6 +1363,11 @@
         "lines": 209,
         "crap": 45.1,
         "coverage": 97.02970297029702
+      },
+      "src/service.ts\u0000observations": {
+        "cyclomatic": 9,
+        "cognitive": 2,
+        "lines": 36
       },
       "src/service.ts\u0000prepare": {
         "cyclomatic": 59,
@@ -1147,9 +1424,9 @@
       "src/studyWorkspace.ts\u0000openRepositoryEvidence": {
         "cyclomatic": 46,
         "cognitive": 41,
-        "lines": 208,
+        "lines": 211,
         "crap": 46.0,
-        "coverage": 97.95918367346938
+        "coverage": 97.98994974874373
       },
       "src/studyWorkspace.ts\u0000operation": {
         "cyclomatic": 12,
@@ -1255,6 +1532,11 @@
         "crap": 49.0,
         "coverage": 100.0
       },
+      "src/studyWorkspace/presentationState.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 50
+      },
       "src/studyWorkspace/presentationState.ts\u0000presentationState": {
         "cyclomatic": 31,
         "cognitive": 27,
@@ -1310,10 +1592,30 @@
         "cognitive": 12,
         "lines": 40
       },
+      "src/ui/studyHtml.ts\u0000addEventListener(\"change\")": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 21
+      },
       "src/ui/studyHtml.ts\u0000addEventListener(\"keydown\")": {
         "cyclomatic": 17,
         "cognitive": 13,
         "lines": 32
+      },
+      "src/ui/studyHtml.ts\u0000answerRemovalRequest": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 16
+      },
+      "src/ui/studyHtml.ts\u0000capturePose": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 50
+      },
+      "src/ui/studyHtml.ts\u0000createOperationMark": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 34
       },
       "src/ui/studyHtml.ts\u0000document.addEventListener(\"click\")": {
         "cyclomatic": 24,
@@ -1325,15 +1627,35 @@
         "cognitive": 13,
         "lines": 43
       },
+      "src/ui/studyHtml.ts\u0000foldPaneControlsForTab": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 18
+      },
       "src/ui/studyHtml.ts\u0000matchesPose": {
         "cyclomatic": 13,
         "cognitive": 2,
+        "lines": 17
+      },
+      "src/ui/studyHtml.ts\u0000operationStep": {
+        "cyclomatic": 9,
+        "cognitive": 6,
         "lines": 17
       },
       "src/ui/studyHtml.ts\u0000recordedStep": {
         "cyclomatic": 10,
         "cognitive": 4,
         "lines": 16
+      },
+      "src/ui/studyHtml.ts\u0000renderTestReplayLearning": {
+        "cyclomatic": 9,
+        "cognitive": 5,
+        "lines": 49
+      },
+      "src/ui/studyHtml.ts\u0000renderTestReplayMoves": {
+        "cyclomatic": 9,
+        "cognitive": 6,
+        "lines": 14
       },
       "src/ui/studyHtml.ts\u0000resolveFocus": {
         "cyclomatic": 16,
@@ -1345,12 +1667,27 @@
         "cognitive": 13,
         "lines": 85
       },
+      "src/ui/studyHtml.ts\u0000showStudyNote": {
+        "cyclomatic": 9,
+        "cognitive": 8,
+        "lines": 34
+      },
       "src/ui/studyHtml.ts\u0000studyClient": {
         "cyclomatic": 10,
         "cognitive": 5,
         "lines": 5582,
         "crap": 110.0,
         "coverage": 0.0
+      },
+      "src/ui/studyHtml.ts\u0000testReplayMoveLimits": {
+        "cyclomatic": 9,
+        "cognitive": 4,
+        "lines": 14
+      },
+      "src/ui/studyHtml.ts\u0000toNodeProfile": {
+        "cyclomatic": 9,
+        "cognitive": 1,
+        "lines": 17
       },
       "src/ui/studyHtml.ts\u0000window.addEventListener(\"message\")": {
         "cyclomatic": 248,
@@ -1364,6 +1701,11 @@
         "crap": 15.1,
         "coverage": 93.33333333333333
       },
+      "src/utils/assertObservationFormatFields.ts\u0000hasNewField": {
+        "cyclomatic": 9,
+        "cognitive": 1,
+        "lines": 10
+      },
       "src/utils/assertStudyCheckpoint.ts\u0000assertStudyCheckpoint": {
         "cyclomatic": 43,
         "cognitive": 34,
@@ -1374,7 +1716,7 @@
       "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
         "cyclomatic": 20,
         "cognitive": 22,
-        "lines": 332,
+        "lines": 331,
         "crap": 20.0,
         "coverage": 100.0
       },
@@ -1463,12 +1805,22 @@
         "crap": 13.0,
         "coverage": 100.0
       },
+      "src/utils/launchDevelopmentServer.ts\u0000stderr.on(\"data\")": {
+        "cyclomatic": 9,
+        "cognitive": 7,
+        "lines": 14
+      },
       "src/utils/listWikiCandidates.ts\u0000listWikiCandidates": {
         "cyclomatic": 15,
         "cognitive": 17,
         "lines": 48,
         "crap": 15.1,
         "coverage": 91.48936170212765
+      },
+      "src/utils/minifiedPathOf.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 6,
+        "lines": 21
       },
       "src/utils/prepareRepositoryInputs.ts\u0000inspectInput": {
         "cyclomatic": 20,
@@ -1517,6 +1869,16 @@
         "crap": 28.0,
         "coverage": 100.0
       },
+      "src/utils/secretShapes.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 4,
+        "lines": 16
+      },
+      "src/utils/sourceImportBindings.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 4,
+        "lines": 7
+      },
       "src/utils/validateConfiguredStudyEvidence.ts\u0000validateConfiguredStudyEvidence": {
         "cyclomatic": 94,
         "cognitive": 91,
@@ -1537,6 +1899,11 @@
         "lines": 129,
         "crap": 37.1,
         "coverage": 95.34883720930233
+      },
+      "src/vscodeRustLldbDebugger.ts\u0000<arrow>": {
+        "cyclomatic": 9,
+        "cognitive": 9,
+        "lines": 38
       }
     },
     "runtime_coverage_findings": [],
@@ -1560,6 +1927,7 @@
       "src/utils/configuredDomExpression.ts:high impact",
       "src/playbackController.ts:complexity",
       "src/configuredBrowserRun.ts:complexity",
+      "src/utils/functionBodiesOf.ts:high impact",
       "src/server.ts:complexity",
       "src/ownedRepositoryBreakpoint.ts:complexity",
       "src/repositoryReader.ts:complexity",
@@ -1569,10 +1937,12 @@
       "src/utils/validateRepositoryBook.ts:complexity",
       "skills/codebook/render-wiki-diagrams.mjs:complexity",
       "src/runtimeSupport/hostBrowser.ts:complexity",
+      "skills/codebook/explainer-patterns.mjs:untested risk",
       "src/studyWorkspace/presentationGuards.ts:complexity",
       "src/ui/repositoryHtml.ts:complexity",
       "src/replayDebugAdapter.ts:complexity",
       "src/studyWorkspace/replayOpening.ts:complexity",
+      "src/runtimeSupport/cursorCdpBridge.ts:untested risk",
       "src/replayDebugger.ts:hidden coupling",
       "src/utils/readRecordingResource.ts:complexity"
     ]
