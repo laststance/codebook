@@ -265,7 +265,13 @@ test('the request asks for every part of the question, the normal way first, who
   assert.match(prompts[0]!, /- Every part has its answer\./)
   assert.match(prompts[0]!, /- The normal way comes first\./)
   assert.match(prompts[0]!, /- A condition is whole: /)
+  assert.match(prompts[0]!, /the order of the calls, not of the definitions/)
+  assert.match(
+    prompts[0]!,
+    /- What was asked for stands in the answer itself: /,
+  )
   assert.match(prompts[0]!, /- A reason is complete: /)
+  assert.match(prompts[0]!, /- Each sentence is true as it stands: /)
   assert.match(prompts[0]!, /about 120 words, fewer when the question is small/)
   // One small file is read whole and there is no other, so nothing can be asked for.
   assert.doesNotMatch(prompts[0]!, /READ:/)
